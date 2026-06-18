@@ -28,6 +28,19 @@ interface CachedUrl {
 const URL_TTL_MS = 10 * 60 * 1000;
 
 /**
+ * The local storage backend returns relative signed-download paths like
+ * "/attachments/signed-download?token=...". Such paths must go through the
+ * Next.js dev proxy (/api/:path* -> backend) or the browser will hit a 404
+ * on the Next.js server. Absolute URLs (Supabase) are returned unchanged.
+ */
+function toBrowserUrl(url: string): string {
+  if (url.startsWith("/") && !url.startsWith("/api/")) {
+    return `/api${url}`;
+  }
+  return url;
+}
+
+/**
  * Resolves stable `attachment:<uuid>` placeholders (in img[src] / a[href])
  * to fresh short-lived signed download URLs. Used by both the wiki reader
  * and the Tiptap editor so persisted page HTML never embeds expiring URLs.
@@ -94,7 +107,7 @@ export function useResolveAttachments({
       for (const entry of entries) {
         if (!entry) continue;
         const [id, url] = entry;
-        cache.set(id, { url, fetchedAt: Date.now() });
+        cache.set(id, { url: toBrowserUrl(url), fetchedAt: Date.now() });
       }
       for (const { el, id, isImg } of plan) {
         const cached = cache.get(id);
