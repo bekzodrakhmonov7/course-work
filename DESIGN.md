@@ -1,0 +1,204 @@
+# Course Work — Design System
+
+## Brand Identity
+
+Course Work is a knowledge-management wiki platform. The brand voice is **professional, trustworthy, and scholarly** — a digital workspace for academic and enterprise knowledge, not a casual note-taking app.
+
+- **Tone:** Clear, direct, confident. Avoids playful or overly casual language.
+- **Tagline:** "Your knowledge base, organized."
+
+---
+
+## Visual Foundation
+
+### Color Palette
+
+| Token | Hex | Usage |
+|---|---|---|
+| Primary | `#2563EB` | Buttons, links, interactive states, primary actions |
+| Primary Container | `#DBE1FF` | Selected nav items, info banners, active states |
+| On Primary | `#FFFFFF` | Text/icon on primary surfaces |
+| Surface | `#F8F9FF` | Page background |
+| Surface Container Lowest | `#FFFFFF` | Cards, modals, elevated surfaces |
+| Surface Container Low | `#EFF4FF` | Sidebar background, secondary surfaces |
+| Surface Container High | `#DCE9FF` | Hover states, elevated cards |
+| Surface Variant | `#D3E4FE` | Dividers, muted borders |
+| Outline Variant | `#C3C6D7` | Input borders, dividers |
+| On Surface | `#0B1C30` | Primary text color |
+| On Surface Variant | `#434655` | Secondary/body text |
+| Secondary | `#565E74` | Secondary actions, muted labels |
+| Error | `#BA1A1A` | Validation errors, destructive actions |
+| Error Container | `#FFDAD6` | Error alert background |
+| Tertiary | `#3E3FCC` | Accent elements, badges |
+| Tertiary Container | `#585BE6` | Success states, confirmations |
+
+### Typography
+
+- **Font:** Inter (weights: 400, 500, 600, 700, 800)
+- **Scale:**
+
+| Level | Size | Line Height | Weight | Letter Spacing | Usage |
+|---|---|---|---|---|---|
+| Display | 48px | 1.1 | 800 | -0.02em | Hero headings, 404 pages |
+| Headline LG | 32px | 1.2 | 700 | -0.01em | Page titles |
+| Headline MD | 24px | 1.3 | 600 | normal | Section headings |
+| Headline SM | 20px | 1.4 | 600 | normal | Card titles, modals |
+| Body LG | 18px | 1.6 | 400 | normal | Lead paragraphs |
+| Body MD | 16px | 1.5 | 400 | normal | Default body text |
+| Body SM | 14px | 1.5 | 400 | normal | Captions, metadata |
+| Label MD | 14px | 1.0 | 500 | 0.01em | Button text, form labels |
+| Label SM | 12px | 1.0 | 600 | normal | Badge text, timestamps |
+
+### Shape & Spacing
+
+- **Border Radius:** 4px (default), 8px (lg), 12px (xl), full (pill)
+- **Spacing Scale:** xs (4px), sm (8px), md (16px), lg (24px), xl (40px)
+- **Shadows:** `0 4px 6px -1px rgba(0,0,0,0.1), 0 2px 4px -1px rgba(0,0,0,0.06)` for cards
+
+### Iconography
+
+- **Library:** Google Material Symbols (filled + outlined variants)
+- **Weight:** 400 default, variable `wght` from 100–700
+- **Sizing:** Inline `text-[20px]` default, `text-[16px]` for metadata icons
+- **Centering:** `inline-flex items-center justify-center align-middle leading-none select-none`
+
+---
+
+## Layout Architecture
+
+Auth pages use a **centered single-column** layout (max-width 480px card on `#F8F9FF` background).
+
+Wiki pages use a **sidebar + content** layout:
+- **Sidebar:** 256px fixed, `#EFF4FF` background, contains logo, tree nav, user menu, sign-out
+- **Top bar:** Full-width breadcrumbs + actions
+- **Content area:** Fills remaining width with 32px padding (mobile: 16px)
+
+Editor uses a **minimal full-width** layout:
+- No sidebar. Compact top bar. Split pane (markdown input | preview).
+
+---
+
+## Component Patterns
+
+### Buttons
+- **Primary:** `bg-[#2563EB] text-white` rounded-lg, hover opacity 90%, active scale 98%
+- **Secondary/Outline:** `border border-outline-variant` on white bg
+- **Ghost:** No background, hover shows `bg-surface-container-high`
+- **Icon button:** Same ghost style, 36×36px (or 40×40px), icon centered
+
+### Form Inputs
+- Background: `bg-surface-container-lowest`
+- Border: `border-outline-variant`, rounded-lg
+- Focus: `ring-2 ring-primary border-transparent`
+- Placeholder: `text-outline` (muted gray-blue)
+- Label above input: `text-on-surface-variant`, body SM weight
+
+### Cards
+- Background: `bg-surface-container-lowest` (white)
+- Border: `border-outline-variant` (1px solid)
+- Border radius: lg (8px)
+- Shadow soft
+
+### Auth Card
+- Centered, max-width 480px
+- Icon + branding at top
+- Form in middle
+- Footer links (Help Center, Contact Support, Terms)
+- Copyright: `© 2024 Course Work`
+
+### Tree Navigation (Sidebar)
+- Hub items: collapsible, indented children
+- Active page: `bg-primary-container text-primary` with left border accent
+- Hover: `bg-surface-container-high` rounded-md
+- Icons aligned left, text truncates with ellipsis
+
+### Breadcrumbs
+- Inline, separated by chevron_right icon
+- Current page: bold, non-clickable
+- Ancestors: clickable links
+
+### TOC (Reader)
+- Right sidebar on large screens
+- Sticky, scrolls with content
+- Links auto-generated from h2/h3 in page content
+- Active heading highlighted
+
+### Editor Toolbar
+- Horizontal bar with formatting buttons
+- Each button: icon only, 36×36px, ghost style
+- Active formatting state: `bg-surface-container-high`
+- Groups separated by 1px divider
+
+### Loading States
+- Spinner: `animate-spin material-symbols-outlined` (progress_activity icon)
+- Centered in container
+- Skeleton: pulsing gray blocks for content placeholders
+
+---
+
+## Page Patterns
+
+### Login (`/login`)
+- Email + password fields
+- Password visibility toggle (eye icon)
+- "Sign in" primary button with arrow_forward icon
+- Link to register ("Don't have an account?")
+- Footer links: Help Center, Contact Support, Terms
+
+### Register (`/register`)
+- Full name + email + password fields
+- Password hint: "At least 12 characters" with info icon
+- Terms checkbox (can be removed)
+- "Create account" primary button
+- Link to sign in
+
+### Dashboard (`/dashboard`)
+- "Welcome, {Name}" heading
+- Hub card grid (2–3 columns)
+- Each card: hub name, description, page count, "Go to hub" link
+- Sign-out in top-right or sidebar
+
+### Hub Dashboard (`/hubs/[hubId]`)
+- Welcome card with hub description
+- Top bar: New Page button only (no Search — no search endpoint)
+- Page grid (cards with title, snippet, updated date)
+- Recent activity list (timeline of page updates)
+
+### Wiki Reader (`/hubs/[hubId]/pages/[pageId]`)
+- Top bar: breadcrumbs + Edit button only (no Bookmark/More — no backend support)
+- Page title (h1)
+- Metadata line: last updated time, author
+- HTML rendered content with typographic spacing
+- Auto-generated TOC sidebar (right) from h2/h3 headings
+- Footer: minimal — just copyright or nothing (no likes/share/views — no backend support)
+
+### Wiki Editor (`/hubs/[hubId]/pages/[pageId]/edit`)
+- Minimal top bar: back arrow, hub name, Preview and Save buttons
+- Formatting toolbar: Bold, Italic, H1, H2, List, Link, Code (no Zen Mode — unnecessary)
+- Split pane: markdown textarea (left) + preview (right)
+- Footer: word count, auto-save indicator (no Draft badge — no publish workflow in backend)
+
+### New Page (`/hubs/[hubId]/pages/new`)
+- Title input with auto-slug generation
+- Content textarea (markdown)
+- Create / Cancel buttons
+
+---
+
+## Responsive Behavior
+
+- **Desktop (>1024px):** Full sidebar, TOC visible, multi-column grids
+- **Tablet (768–1024px):** Collapsible sidebar, no TOC, 2-column grids
+- **Mobile (<768px):** Hidden sidebar (hamburger menu), single-column, reduced padding to 16px
+- Editor on mobile: stacked panes (tab between edit/preview) instead of side-by-side
+
+---
+
+## Motion
+
+- Button hover: 200ms opacity transition
+- Button active: 100ms scale(0.98)
+- Sidebar collapse: 250ms ease
+- Input focus: 150ms ring transition
+- Page transitions: subtle fade-in (200ms)
+- Loading spinner: continuous 1s rotation
