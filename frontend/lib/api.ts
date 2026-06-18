@@ -1,0 +1,271 @@
+const API_BASE = "/api";
+
+export interface TokenResponse {
+  access_token: string;
+  token_type: string;
+}
+
+export interface UserPublic {
+  id: string;
+  email: string;
+  full_name: string | null;
+  is_active: boolean;
+  is_superuser: boolean;
+  created_at: string;
+}
+
+export interface RegisterPayload {
+  email: string;
+  password: string;
+  full_name?: string | null;
+}
+
+export interface ApiError {
+  detail: string;
+}
+
+async function handleResponse<T>(res: Response): Promise<T> {
+  if (!res.ok) {
+    let message: string;
+    try {
+      const body = await res.json();
+      message = (body as ApiError).detail || `HTTP ${res.status}`;
+    } catch {
+      // Non-JSON error response (proxy HTML, server down, etc.)
+      if (res.status === 401) message = "Authentication required";
+      else if (res.status === 403) message = "Permission denied";
+      else if (res.status === 404) message = "Not found";
+      else if (res.status === 409) message = "Conflict — already exists";
+      else if (res.status === 422) message = "Invalid request data";
+      else if (res.status >= 500) message = "Server error";
+      else message = `Request failed (HTTP ${res.status})`;
+    }
+    throw new Error(message);
+  }
+  return res.json() as Promise<T>;
+}
+
+export async function register(
+  payload: RegisterPayload
+): Promise<UserPublic> {
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}/auth/register`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+  } catch (err) {
+    console.error("Network error:", err);
+    throw new Error("Unable to connect to server. Is the backend running?");
+  }
+  return handleResponse<UserPublic>(res);
+}
+
+export async function login(
+  email: string,
+  password: string
+): Promise<TokenResponse> {
+  const formData = new URLSearchParams();
+  formData.append("username", email);
+  formData.append("password", password);
+
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}/auth/token`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+      },
+      body: formData.toString(),
+    });
+  } catch (err) {
+    console.error("Network error:", err);
+    throw new Error("Unable to connect to server. Is the backend running?");
+  }
+  return handleResponse<TokenResponse>(res);
+}
+
+export async function getMe(token: string): Promise<UserPublic> {
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}/auth/me`, {
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+    });
+  } catch (err) {
+    console.error("Network error:", err);
+    throw new Error("Unable to connect to server. Is the backend running?");
+  }
+  return handleResponse<UserPublic>(res);
+}
+
+export async function fetchWithAuth<T>(
+  url: string,
+  token: string,
+  options?: RequestInit
+): Promise<T> {
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${token}`,
+  };
+  if (options?.body && typeof options.body === "string") {
+    headers["Content-Type"] = "application/json";
+  }
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}${url}`, {
+      ...options,
+      headers: { ...options?.headers, ...headers },
+    });
+  } catch (err) {
+    // fetch() throws TypeError on network failures (server down, CORS, DNS, etc.)
+    console.error("Network error:", err);
+    throw new Error("Unable to connect to server. Is the backend running?");
+  }
+  return handleResponse<T>(res);
+}
+
+export interface HubPublic {
+  id: string;
+  name: string;
+  description: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface UserBrief {
+  id: string;
+  email: string;
+  full_name: string | null;
+}
+
+export interface PagePublic {
+  id: string;
+  hub_id: string;
+  parent_id: string | null;
+  title: string;
+  content: string;
+  properties: Record<string, unknown>;
+  created_by_id: string | null;
+  updated_by_id: string | null;
+  created_by: UserBrief | null;
+  updated_by: UserBrief | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PageCreatePayload {
+  title: string;
+  content?: string;
+  parent_id?: string | null;
+  properties?: Record<string, unknown>;
+}
+
+export interface PageUpdatePayload {
+  title?: string;
+  content?: string;
+  parent_id?: string | null;
+  properties?: Record<string, unknown>;
+}
+
+export interface PageVersionPublic {
+  id: string;
+  page_id: string;
+  version_number: number;
+  title: string;
+  content: string;
+  properties: Record<string, unknown>;
+  created_by_id: string | null;
+  created_at: string;
+}
+
+export interface HubMembershipPublic {
+  hub_id: string;
+  user_id: string;
+  role: "viewer" | "editor" | "admin";
+  created_at: string;
+  updated_at: string;
+}
+
+export interface HubCreatePayload {
+  name: string;
+  description?: string | null;
+}
+
+export async function createHub(
+  payload: HubCreatePayload,
+  token: string
+): Promise<HubPublic> {
+  return fetchWithAuth<HubPublic>("/hubs", token, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function fetchHubs(token: string): Promise<HubPublic[]> {
+  return fetchWithAuth<HubPublic[]>("/hubs", token);
+}
+
+export async function fetchHub(
+  hubId: string,
+  token: string
+): Promise<HubPublic> {
+  return fetchWithAuth<HubPublic>(`/hubs/${hubId}`, token);
+}
+
+export async function fetchHubPages(
+  hubId: string,
+  token: string
+): Promise<PagePublic[]> {
+  return fetchWithAuth<PagePublic[]>(`/hubs/${hubId}/pages`, token);
+}
+
+export async function fetchPage(
+  hubId: string,
+  pageId: string,
+  token: string
+): Promise<PagePublic> {
+  return fetchWithAuth<PagePublic>(
+    `/hubs/${hubId}/pages/${pageId}`,
+    token
+  );
+}
+
+export async function createPage(
+  hubId: string,
+  payload: PageCreatePayload,
+  token: string
+): Promise<PagePublic> {
+  return fetchWithAuth<PagePublic>(`/hubs/${hubId}/pages`, token, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updatePage(
+  hubId: string,
+  pageId: string,
+  payload: PageUpdatePayload,
+  token: string
+): Promise<PagePublic> {
+  return fetchWithAuth<PagePublic>(
+    `/hubs/${hubId}/pages/${pageId}`,
+    token,
+    {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
+export async function fetchPageVersions(
+  hubId: string,
+  pageId: string,
+  token: string
+): Promise<PageVersionPublic[]> {
+  return fetchWithAuth<PageVersionPublic[]>(
+    `/hubs/${hubId}/pages/${pageId}/versions`,
+    token
+  );
+}
