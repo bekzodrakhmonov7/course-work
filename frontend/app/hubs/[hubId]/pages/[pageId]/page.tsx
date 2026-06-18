@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { useAuth } from "@/components/auth-provider";
 import { WikiLayout, WikiTopbar, WikiSkeleton } from "@/components/wiki-layout";
 import { Icon } from "@/components/ui/icon";
+import { useResolveAttachments } from "@/components/use-resolve-attachments";
 import {
   fetchHub,
   fetchPage,
@@ -19,6 +20,7 @@ export default function PageReaderPage() {
   const [hub, setHub] = useState<HubPublic | null>(null);
   const [page, setPage] = useState<PagePublic | null>(null);
   const [loading, setLoading] = useState(true);
+  const contentRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!token || !params.hubId || !params.pageId) return;
@@ -34,6 +36,14 @@ export default function PageReaderPage() {
       .catch(() => router.push("/dashboard"))
       .finally(() => setLoading(false));
   }, [token, params.hubId, params.pageId, router]);
+
+  useResolveAttachments({
+    containerRef: contentRef,
+    hubId: params.hubId,
+    pageId: params.pageId,
+    token,
+    attachments: page?.attachments ?? [],
+  });
 
   if (loading) {
     return (
@@ -97,7 +107,7 @@ export default function PageReaderPage() {
 
             <hr className="border-[#C3C6D7] mb-10" />
 
-            <div className="prose-content">
+            <div ref={contentRef} className="prose-content">
               {page.content ? (
                 <div dangerouslySetInnerHTML={{ __html: page.content }} />
               ) : (

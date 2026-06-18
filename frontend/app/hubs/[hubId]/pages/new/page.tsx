@@ -64,6 +64,8 @@ export default function NewPagePage() {
     <WikiLayout hubId={params.hubId}>
       <PageEditor
         hubName={hub.name}
+        hubId={hub.id}
+        token={token}
         onSave={handleCreate}
         onCancel={handleCancel}
         saveLabel="Create"

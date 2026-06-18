@@ -1,11 +1,13 @@
 import pytest
 from httpx import ASGITransport, AsyncClient
+from pathlib import Path
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
 
 from course_work.database import Base
 from course_work.deps import get_db
 from course_work.main import create_app
+from course_work.services.storage import get_storage_service
 
 
 @pytest.fixture
@@ -580,4 +582,124 @@ async def test_attachments_feature(client: AsyncClient):
     )
     assert list_after.status_code == 200
     assert len(list_after.json()) == 0
+
+
+async def _setup_hub_with_page(client: AsyncClient) -> tuple[str, str, str]:
+    """Helper: create a superuser, a hub, and a page. Returns (hub_id, page_id, token)."""
+    await register(client, "owner@example.com")
+    token = await login(client, "owner@example.com")
+    hub_resp = await client.post(
+        "/hubs", headers=auth_header(token), json={"name": "Upload Hub"}
+    )
+    assert hub_resp.status_code == 201, hub_resp.text
+    hub_id = hub_resp.json()["id"]
+    page_resp = await client.post(
+        f"/hubs/{hub_id}/pages",
+        headers=auth_header(token),
+        json={"title": "Upload Page", "content": "initial"},
+    )
+    assert page_resp.status_code == 201, page_resp.text
+    page_id = page_resp.json()["id"]
+    return hub_id, page_id, token
+
+
+async def test_attachment_upload_rejects_disallowed_content_type(client: AsyncClient):
+    hub_id, page_id, token = await _setup_hub_with_page(client)
+    files = {"file": ("evil.exe", b"\x4d\x5a" + b"\x00" * 100, "application/x-msdownload")}
+    resp = await client.post(
+        f"/hubs/{hub_id}/pages/{page_id}/attachments",
+        headers=auth_header(token),
+        files=files,
+    )
+    assert resp.status_code == 415, resp.text
+    assert "Unsupported" in resp.json()["detail"]
+
+
+async def test_attachment_upload_rejects_oversized_image(client: AsyncClient):
+    hub_id, page_id, token = await _setup_hub_with_page(client)
+    # 11 MB image payload, exceeds the 10 MB image limit.
+    oversized = b"\x89PNG\r\n\x1a\n" + b"\x00" * (11 * 1024 * 1024)
+    files = {"file": ("big.png", oversized, "image/png")}
+    resp = await client.post(
+        f"/hubs/{hub_id}/pages/{page_id}/attachments",
+        headers=auth_header(token),
+        files=files,
+    )
+    assert resp.status_code == 413, resp.text
+    assert "too large" in resp.json()["detail"].lower()
+
+
+async def test_attachment_public_includes_is_image(client: AsyncClient):
+    hub_id, page_id, token = await _setup_hub_with_page(client)
+
+    image_files = {"file": ("pic.png", b"\x89PNG\r\n\x1a\n" + b"\x00" * 16, "image/png")}
+    img_resp = await client.post(
+        f"/hubs/{hub_id}/pages/{page_id}/attachments",
+        headers=auth_header(token),
+        files=image_files,
+    )
+    assert img_resp.status_code == 201, img_resp.text
+    assert img_resp.json()["is_image"] is True
+
+    doc_files = {"file": ("doc.pdf", b"%PDF-1.4\n%test", "application/pdf")}
+    doc_resp = await client.post(
+        f"/hubs/{hub_id}/pages/{page_id}/attachments",
+        headers=auth_header(token),
+        files=doc_files,
+    )
+    assert doc_resp.status_code == 201, doc_resp.text
+    assert doc_resp.json()["is_image"] is False
+
+
+async def test_page_public_includes_attachments(client: AsyncClient):
+    hub_id, page_id, token = await _setup_hub_with_page(client)
+    files = {"file": ("notes.pdf", b"some pdf bytes", "application/pdf")}
+    upload = await client.post(
+        f"/hubs/{hub_id}/pages/{page_id}/attachments",
+        headers=auth_header(token),
+        files=files,
+    )
+    assert upload.status_code == 201, upload.text
+    attachment_id = upload.json()["id"]
+
+    page_resp = await client.get(
+        f"/hubs/{hub_id}/pages/{page_id}", headers=auth_header(token)
+    )
+    assert page_resp.status_code == 200
+    page = page_resp.json()
+    assert "attachments" in page
+    assert len(page["attachments"]) == 1
+    assert page["attachments"][0]["id"] == attachment_id
+    assert page["attachments"][0]["is_image"] is False
+
+
+async def test_attachment_delete_cleans_up_empty_dirs(client: AsyncClient):
+    hub_id, page_id, token = await _setup_hub_with_page(client)
+    files = {"file": ("cleanup.txt", b"temp content", "text/plain")}
+    upload = await client.post(
+        f"/hubs/{hub_id}/pages/{page_id}/attachments",
+        headers=auth_header(token),
+        files=files,
+    )
+    assert upload.status_code == 201, upload.text
+    attachment = upload.json()
+    storage_path = attachment["storage_path"]
+
+    storage = get_storage_service()
+    leaf_dir = (storage.local_dir / storage_path).parent  # .../{attachment_id}
+    page_dir = leaf_dir.parent  # .../{page_id}
+    hub_dir = page_dir.parent  # .../{hub_id}
+    assert leaf_dir.exists()
+
+    del_resp = await client.delete(
+        f"/hubs/{hub_id}/pages/{page_id}/attachments/{attachment['id']}",
+        headers=auth_header(token),
+    )
+    assert del_resp.status_code == 204
+
+    # The file and its now-empty ancestor directories should be removed
+    # down to (but not including) the storage root.
+    assert not leaf_dir.exists()
+    assert not page_dir.exists()
+    assert not hub_dir.exists()
 

@@ -75,7 +75,11 @@ export default function PageEditorPage() {
       <PageEditor
         initialTitle={page.title}
         initialContent={page.content || "<p></p>"}
+        initialAttachments={page.attachments ?? []}
         hubName={hub.name}
+        hubId={hub.id}
+        pageId={page.id}
+        token={token}
         onSave={handleSave}
         onCancel={handleCancel}
         saveLabel="Save"

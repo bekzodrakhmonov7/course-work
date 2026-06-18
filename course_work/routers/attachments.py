@@ -14,6 +14,36 @@ from course_work.services.storage import get_storage_service
 
 router = APIRouter(tags=["attachments"])
 
+# Upload validation: allowed content types and size limits.
+ALLOWED_IMAGE_TYPES = {
+    "image/png",
+    "image/jpeg",
+    "image/gif",
+    "image/webp",
+    "image/svg+xml",
+}
+ALLOWED_DOC_TYPES = {
+    "text/plain",
+    "text/markdown",
+    "text/csv",
+    "text/html",
+    "application/json",
+    "application/x-yaml",
+    "application/pdf",
+    "application/msword",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "application/rtf",
+}
+ALLOWED_CONTENT_TYPES = ALLOWED_IMAGE_TYPES | ALLOWED_DOC_TYPES
+MAX_IMAGE_SIZE = 10 * 1024 * 1024  # 10 MB
+MAX_DOC_SIZE = 50 * 1024 * 1024  # 50 MB
+
+
+def _is_image_content_type(content_type: str) -> bool:
+    return content_type.lower().startswith("image/")
+
 
 async def _get_page_or_404(session: AsyncSession, hub_id: UUID, page_id: UUID) -> Page:
     page = await session.scalar(
@@ -48,17 +78,33 @@ async def upload_attachment(
     content = await file.read()
     file_size = len(content)
     filename = file.filename or "unnamed_file"
-    content_type = file.content_type or "application/octet-stream"
+    # Normalize content type: strip any "; charset=..." suffix and lowercase.
+    raw_content_type = (file.content_type or "").split(";")[0].strip().lower()
+    content_type = raw_content_type or "application/octet-stream"
 
-    # 2. Generate attachment ID and storage path
+    # 2. Validate content type and size
+    if content_type not in ALLOWED_CONTENT_TYPES:
+        raise HTTPException(
+            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            detail=f"Unsupported file type: {content_type}. Allowed types: images (png, jpeg, gif, webp, svg) and common document formats (pdf, docx, xlsx, pptx, txt, md, csv, json, yaml, rtf, html).",
+        )
+    max_size = MAX_IMAGE_SIZE if _is_image_content_type(content_type) else MAX_DOC_SIZE
+    if file_size > max_size:
+        limit_mb = max_size // (1024 * 1024)
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail=f"File too large ({file_size} bytes). Maximum size for this file type is {limit_mb} MB.",
+        )
+
+    # 3. Generate attachment ID and storage path
     attachment_id = uuid.uuid4()
     storage_path = f"{hub_id}/{page_id}/{attachment_id}/{filename}"
 
-    # 3. Upload file to storage backend
+    # 4. Upload file to storage backend
     storage_service = get_storage_service()
     await storage_service.upload_file(storage_path, content, content_type)
 
-    # 4. Save metadata to database
+    # 5. Save metadata to database
     attachment = Attachment(
         id=attachment_id,
         page_id=page_id,

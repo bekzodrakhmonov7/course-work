@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, computed_field
 
 from course_work.models import HubRole
 
@@ -106,6 +106,7 @@ class PagePublic(BaseModel):
     updated_by: UserBrief | None = None
     created_at: datetime
     updated_at: datetime
+    attachments: list["AttachmentPublic"] = Field(default_factory=list)
 
 
 class PageVersionPublic(BaseModel):
@@ -194,7 +195,16 @@ class AttachmentPublic(BaseModel):
     created_at: datetime
     updated_at: datetime
 
+    @computed_field  # type: ignore[misc]
+    @property
+    def is_image(self) -> bool:
+        return self.content_type.lower().startswith("image/")
+
 
 class SignedUrlResponse(BaseModel):
     url: str
     expires_in: int
+
+
+# Resolve forward references (PagePublic references AttachmentPublic above).
+PagePublic.model_rebuild()

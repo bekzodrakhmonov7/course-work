@@ -153,6 +153,25 @@ export interface PagePublic {
   updated_by: UserBrief | null;
   created_at: string;
   updated_at: string;
+  attachments: AttachmentPublic[];
+}
+
+export interface AttachmentPublic {
+  id: string;
+  page_id: string;
+  filename: string;
+  content_type: string;
+  file_size: number;
+  storage_path: string;
+  created_by_id: string | null;
+  created_at: string;
+  updated_at: string;
+  is_image: boolean;
+}
+
+export interface SignedUrlResponse {
+  url: string;
+  expires_in: number;
 }
 
 export interface PageCreatePayload {
@@ -267,5 +286,60 @@ export async function fetchPageVersions(
   return fetchWithAuth<PageVersionPublic[]>(
     `/hubs/${hubId}/pages/${pageId}/versions`,
     token
+  );
+}
+
+export async function uploadAttachment(
+  hubId: string,
+  pageId: string,
+  file: File,
+  token: string
+): Promise<AttachmentPublic> {
+  const formData = new FormData();
+  formData.append("file", file);
+  return fetchWithAuth<AttachmentPublic>(
+    `/hubs/${hubId}/pages/${pageId}/attachments`,
+    token,
+    {
+      method: "POST",
+      body: formData,
+    }
+  );
+}
+
+export async function listAttachments(
+  hubId: string,
+  pageId: string,
+  token: string
+): Promise<AttachmentPublic[]> {
+  return fetchWithAuth<AttachmentPublic[]>(
+    `/hubs/${hubId}/pages/${pageId}/attachments`,
+    token
+  );
+}
+
+export async function getAttachmentSignedUrl(
+  hubId: string,
+  pageId: string,
+  attachmentId: string,
+  token: string,
+  expiresIn: number = 900
+): Promise<SignedUrlResponse> {
+  return fetchWithAuth<SignedUrlResponse>(
+    `/hubs/${hubId}/pages/${pageId}/attachments/${attachmentId}/signed-url?expires_in=${expiresIn}`,
+    token
+  );
+}
+
+export async function deleteAttachment(
+  hubId: string,
+  pageId: string,
+  attachmentId: string,
+  token: string
+): Promise<void> {
+  await fetchWithAuth<void>(
+    `/hubs/${hubId}/pages/${pageId}/attachments/${attachmentId}`,
+    token,
+    { method: "DELETE" }
   );
 }

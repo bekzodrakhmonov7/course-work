@@ -16,7 +16,11 @@ router = APIRouter(prefix="/hubs/{hub_id}/pages", tags=["pages"])
 async def _get_hub_page(session: AsyncSession, hub_id: UUID, page_id: UUID) -> Page:
     page = await session.scalar(
         select(Page)
-        .options(selectinload(Page.created_by), selectinload(Page.updated_by))
+        .options(
+            selectinload(Page.created_by),
+            selectinload(Page.updated_by),
+            selectinload(Page.attachments),
+        )
         .where(Page.id == page_id, Page.hub_id == hub_id)
     )
     if page is None:
@@ -103,7 +107,11 @@ async def list_pages(
     )
     result = await session.scalars(
         select(Page)
-        .options(selectinload(Page.created_by), selectinload(Page.updated_by))
+        .options(
+            selectinload(Page.created_by),
+            selectinload(Page.updated_by),
+            selectinload(Page.attachments),
+        )
         .where(Page.hub_id == hub_id)
         .order_by(Page.updated_at.desc())
     )

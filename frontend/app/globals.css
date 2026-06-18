@@ -311,3 +311,49 @@ body {
   color: #2563eb;
   font-weight: 500;
 }
+
+/* ============================================
+   Embedded attachment styles (images + file links)
+   Shared by the editor (.ProseMirror) and reader (.prose-content)
+   ============================================ */
+
+.ProseMirror img,
+.prose-content img {
+  max-width: 100%;
+  height: auto;
+  display: block;
+  margin: 24px 0;
+  border-radius: 8px;
+  border: 1px solid #c3c6d7;
+}
+
+.ProseMirror a.file-attachment,
+.prose-content a.file-attachment {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: #f1f4ff;
+  color: #2563eb;
+  border: 1px solid #c3c6d7;
+  text-decoration: none;
+  font-weight: 500;
+  font-size: 13px;
+  line-height: 1.4;
+  transition: background-color 0.15s ease;
+}
+
+.ProseMirror a.file-attachment::before,
+.prose-content a.file-attachment::before {
+  content: "attach_file";
+  font-family: "Material Symbols Outlined";
+  font-size: 16px;
+  font-variation-settings: "FILL" 0, "wght" 400, "GRAD" 0, "opsz" 24;
+  line-height: 1;
+}
+
+.ProseMirror a.file-attachment:hover,
+.prose-content a.file-attachment:hover {
+  background: #eaedff;
+}

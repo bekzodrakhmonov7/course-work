@@ -95,6 +95,15 @@ class StorageService:
             dest = self.local_dir / path
             if dest.exists():
                 dest.unlink()
+            # Remove now-empty parent directories up to (but not including) the root.
+            parent = dest.parent
+            while parent != self.local_dir and parent.exists():
+                try:
+                    parent.rmdir()
+                except OSError:
+                    # Directory not empty (or other error); stop cleaning up.
+                    break
+                parent = parent.parent
 
     def generate_signed_download_token(self, attachment_id: uuid.UUID, expires_in: int) -> str:
         """Generates a secure signed JWT token for downloading a local attachment."""
