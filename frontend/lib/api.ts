@@ -399,3 +399,219 @@ export async function deleteComment(
     { method: "DELETE" }
   );
 }
+
+// --- Admin: Users ---
+
+export interface UserAdminCreatePayload {
+  email: string;
+  password: string;
+  full_name?: string | null;
+  is_superuser?: boolean;
+  is_active?: boolean;
+}
+
+export interface UserAdminUpdatePayload {
+  full_name?: string | null;
+  is_active?: boolean;
+  is_superuser?: boolean;
+}
+
+export async function listUsers(token: string): Promise<UserPublic[]> {
+  return fetchWithAuth<UserPublic[]>("/users", token);
+}
+
+export async function createUser(
+  payload: UserAdminCreatePayload,
+  token: string
+): Promise<UserPublic> {
+  return fetchWithAuth<UserPublic>("/users", token, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateUser(
+  userId: string,
+  payload: UserAdminUpdatePayload,
+  token: string
+): Promise<UserPublic> {
+  return fetchWithAuth<UserPublic>(`/users/${userId}`, token, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+// --- Admin: Groups ---
+
+export interface GroupPublic {
+  id: string;
+  name: string;
+  description: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface GroupCreatePayload {
+  name: string;
+  description?: string | null;
+}
+
+export interface GroupUpdatePayload {
+  name?: string;
+  description?: string | null;
+}
+
+export interface GroupMemberPublic {
+  group_id: string;
+  user_id: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface GroupMemberAddPayload {
+  user_id: string;
+}
+
+export async function listGroups(token: string): Promise<GroupPublic[]> {
+  return fetchWithAuth<GroupPublic[]>("/groups", token);
+}
+
+export async function fetchGroup(
+  groupId: string,
+  token: string
+): Promise<GroupPublic> {
+  return fetchWithAuth<GroupPublic>(`/groups/${groupId}`, token);
+}
+
+export async function createGroup(
+  payload: GroupCreatePayload,
+  token: string
+): Promise<GroupPublic> {
+  return fetchWithAuth<GroupPublic>("/groups", token, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateGroup(
+  groupId: string,
+  payload: GroupUpdatePayload,
+  token: string
+): Promise<GroupPublic> {
+  return fetchWithAuth<GroupPublic>(`/groups/${groupId}`, token, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function deleteGroup(
+  groupId: string,
+  token: string
+): Promise<void> {
+  await fetchWithAuth<void>(`/groups/${groupId}`, token, {
+    method: "DELETE",
+  });
+}
+
+export async function listGroupMembers(
+  groupId: string,
+  token: string
+): Promise<GroupMemberPublic[]> {
+  return fetchWithAuth<GroupMemberPublic[]>(`/groups/${groupId}/members`, token);
+}
+
+export async function addGroupMember(
+  groupId: string,
+  payload: GroupMemberAddPayload,
+  token: string
+): Promise<GroupMemberPublic> {
+  return fetchWithAuth<GroupMemberPublic>(`/groups/${groupId}/members`, token, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function removeGroupMember(
+  groupId: string,
+  userId: string,
+  token: string
+): Promise<void> {
+  await fetchWithAuth<void>(`/groups/${groupId}/members/${userId}`, token, {
+    method: "DELETE",
+  });
+}
+
+// --- Hub Administration ---
+
+export interface HubMembershipAssignPayload {
+  user_id: string;
+  role: "viewer" | "editor" | "admin";
+}
+
+export interface HubGroupPermissionPublic {
+  hub_id: string;
+  group_id: string;
+  role: "viewer" | "editor" | "admin";
+  created_at: string;
+  updated_at: string;
+}
+
+export interface HubGroupPermissionAssignPayload {
+  group_id: string;
+  role: "viewer" | "editor" | "admin";
+}
+
+export async function listHubMembers(
+  hubId: string,
+  token: string
+): Promise<HubMembershipPublic[]> {
+  return fetchWithAuth<HubMembershipPublic[]>(`/hubs/${hubId}/members`, token);
+}
+
+export async function assignHubMember(
+  hubId: string,
+  payload: HubMembershipAssignPayload,
+  token: string
+): Promise<HubMembershipPublic> {
+  return fetchWithAuth<HubMembershipPublic>(`/hubs/${hubId}/members`, token, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function listHubGroupPermissions(
+  hubId: string,
+  token: string
+): Promise<HubGroupPermissionPublic[]> {
+  return fetchWithAuth<HubGroupPermissionPublic[]>(
+    `/hubs/${hubId}/group-permissions`,
+    token
+  );
+}
+
+export async function assignHubGroupPermission(
+  hubId: string,
+  payload: HubGroupPermissionAssignPayload,
+  token: string
+): Promise<HubGroupPermissionPublic> {
+  return fetchWithAuth<HubGroupPermissionPublic>(
+    `/hubs/${hubId}/group-permissions`,
+    token,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
+export async function revokeHubGroupPermission(
+  hubId: string,
+  groupId: string,
+  token: string
+): Promise<void> {
+  await fetchWithAuth<void>(
+    `/hubs/${hubId}/group-permissions/${groupId}`,
+    token,
+    { method: "DELETE" }
+  );
+}

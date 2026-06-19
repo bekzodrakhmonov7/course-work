@@ -1,11 +1,10 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useRouter, useParams } from "next/navigation";
+import { useRouter } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
 import { useAuth } from "@/components/auth-provider";
-import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { Icon } from "@/components/ui/icon";
 import { cn } from "@/lib/utils";
@@ -154,10 +153,35 @@ export function WikiSidebar({
                   );
                 })
               )}
-             </div>
-           </div>
-         </nav>
-       </div>
+              </div>
+            </div>
+
+            {/* Admin Section */}
+            {user?.is_superuser && (
+              <div className="mt-4">
+                <div className="flex items-center gap-2 px-3 py-1 text-xs font-semibold text-[#737686] uppercase tracking-wider">
+                  Admin
+                </div>
+                <div className="pl-3 space-y-1">
+                  <Link
+                    href="/admin/users"
+                    className="flex items-center gap-3 text-[#737686] hover:bg-[#EAEDFF] transition-all px-3 py-1.5 rounded-lg"
+                  >
+                    <Icon name="people" className="text-[18px]" />
+                    <span className="text-[13px] font-medium">Users</span>
+                  </Link>
+                  <Link
+                    href="/admin/groups"
+                    className="flex items-center gap-3 text-[#737686] hover:bg-[#EAEDFF] transition-all px-3 py-1.5 rounded-lg"
+                  >
+                    <Icon name="groups" className="text-[18px]" />
+                    <span className="text-[13px] font-medium">Groups</span>
+                  </Link>
+                </div>
+              </div>
+            )}
+          </nav>
+        </div>
 
       <div className="mt-auto p-4 border-t border-[#C3C6D7]">
         <div className="flex items-center gap-2">
@@ -223,7 +247,6 @@ export function WikiTopbar({
 export function WikiLayout({ children, hubId, currentPageId }: WikiLayoutProps) {
   const { user, isLoading } = useAuth();
   const router = useRouter();
-  const params = useParams();
 
   useEffect(() => {
     if (!isLoading && !user) {

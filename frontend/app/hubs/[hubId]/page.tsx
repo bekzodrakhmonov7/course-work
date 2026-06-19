@@ -7,7 +7,6 @@ import Image from "next/image";
 import { useAuth } from "@/components/auth-provider";
 import { WikiLayout, WikiSkeleton } from "@/components/wiki-layout";
 import { Button } from "@/components/ui/button";
-import { Spinner } from "@/components/ui/spinner";
 import { Icon } from "@/components/ui/icon";
 import {
   fetchHub,
@@ -69,14 +68,23 @@ export default function HubDashboardPage() {
               <span className="text-[#0B1C30] font-bold">{hub.name}</span>
             </nav>
           </div>
-          <Button
-            size="sm"
-            onClick={() => router.push(`/hubs/${hub.id}/pages/new`)}
-            className="bg-[#2563EB] hover:bg-[#1D4ED8] text-white"
-          >
-            <Icon name="add" className="text-[16px] mr-1" />
-            New Page
-          </Button>
+          <div className="flex items-center gap-2">
+            <Link
+              href={`/hubs/${hub.id}/settings`}
+              className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-[#737686] transition-colors hover:bg-[#F1F4FF] hover:text-[#2563EB]"
+              title="Hub settings"
+            >
+              <Icon name="settings" className="text-[20px]" />
+            </Link>
+            <Button
+              size="sm"
+              onClick={() => router.push(`/hubs/${hub.id}/pages/new`)}
+              className="bg-[#2563EB] hover:bg-[#1D4ED8] text-white"
+            >
+              <Icon name="add" className="text-[16px] mr-1" />
+              New Page
+            </Button>
+          </div>
         </header>
 
         {/* Main Content */}
