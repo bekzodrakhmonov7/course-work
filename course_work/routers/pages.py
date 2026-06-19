@@ -5,7 +5,6 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from course_work.audit import add_audit_log
 from course_work.deps import get_current_user, get_db, get_hub_or_404, require_hub_role
 from course_work.models import Page, PageVersion, HubRole, User
 from course_work.schemas import PageCreate, PagePublic, PageUpdate, PageVersionPublic
@@ -71,7 +70,6 @@ async def create_page(
         parent_id=payload.parent_id,
         title=payload.title,
         content=payload.content,
-        properties=payload.properties,
         created_by_id=current_user.id,
         updated_by_id=current_user.id,
     )
@@ -83,17 +81,9 @@ async def create_page(
             version_number=1,
             title=page.title,
             content=page.content,
-            properties=page.properties,
             created_by_id=current_user.id,
             is_latest=True,
         )
-    )
-    add_audit_log(
-        session,
-        action="page.created",
-        actor_user_id=current_user.id,
-        hub_id=hub_id,
-        page_id=page.id,
     )
     await session.commit()
     return await _get_hub_page(session, hub_id, page.id)
@@ -176,9 +166,6 @@ async def update_page(
     if payload.content is not None and payload.content != page.content:
         page.content = payload.content
         changed = True
-    if payload.properties is not None and payload.properties != page.properties:
-        page.properties = payload.properties
-        changed = True
 
     if not changed:
         # No-op: don't touch updated_by/updated_at, don't write a version, don't audit.
@@ -202,21 +189,10 @@ async def update_page(
             version_number=next_version_number,
             title=page.title,
             content=page.content,
-            properties=page.properties,
             created_by_id=current_user.id,
             is_latest=True,
         )
     )
-    add_audit_log(
-        session,
-        action="page.updated",
-        actor_user_id=current_user.id,
-        hub_id=hub_id,
-        page_id=page.id,
-        metadata={"version_number": next_version_number},
-    )
-    await session.commit()
-    return await _get_hub_page(session, hub_id, page.id)
     await session.commit()
     return await _get_hub_page(session, hub_id, page.id)
 

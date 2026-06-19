@@ -4,7 +4,6 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from course_work.audit import add_audit_log
 from course_work.deps import get_db, require_superuser
 from course_work.models import User
 from course_work.schemas import UserAdminCreate, UserAdminUpdate, UserPublic
@@ -39,12 +38,6 @@ async def create_user(
     )
     session.add(user)
     await session.flush()
-    add_audit_log(
-        session,
-        action="user.created",
-        actor_user_id=current_user.id,
-        metadata={"user_id": str(user.id), "email": user.email},
-    )
     await session.commit()
     await session.refresh(user)
     return user
@@ -74,12 +67,6 @@ async def update_user(
         user.is_superuser = payload.is_superuser
         changed_fields.append("is_superuser")
 
-    add_audit_log(
-        session,
-        action="user.updated",
-        actor_user_id=current_user.id,
-        metadata={"user_id": str(user.id), "changed_fields": changed_fields},
-    )
     await session.commit()
     await session.refresh(user)
     return user

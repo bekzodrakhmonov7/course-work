@@ -150,7 +150,6 @@ export interface PagePublic {
   parent_id: string | null;
   title: string;
   content: string;
-  properties: Record<string, unknown>;
   created_by_id: string | null;
   updated_by_id: string | null;
   created_by: UserBrief | null;
@@ -183,14 +182,12 @@ export interface PageCreatePayload {
   title: string;
   content?: string;
   parent_id?: string | null;
-  properties?: Record<string, unknown>;
 }
 
 export interface PageUpdatePayload {
   title?: string;
   content?: string;
   parent_id?: string | null;
-  properties?: Record<string, unknown>;
 }
 
 export interface PageVersionPublic {
@@ -199,7 +196,6 @@ export interface PageVersionPublic {
   version_number: number;
   title: string;
   content: string;
-  properties: Record<string, unknown>;
   created_by_id: string | null;
   created_by: UserBrief | null;
   is_latest: boolean;

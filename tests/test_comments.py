@@ -365,24 +365,4 @@ async def test_404_on_missing_comment(client: AsyncClient):
     assert delete.status_code == 404
 
 
-async def test_audit_log_recorded_for_comment_actions(client: AsyncClient):
-    ctx = await _setup_hub_with_members(client)
-    url = COMMENTS_BASE.format(hub_id=ctx["hub_id"], page_id=ctx["page_id"])
 
-    created = await client.post(url, headers=auth_header(ctx["editor_token"]), json={"body": "c"})
-    cid = created.json()["id"]
-    await client.patch(
-        f"{url}/{cid}", headers=auth_header(ctx["editor_token"]), json={"body": "c2"}
-    )
-    await client.delete(f"{url}/{cid}", headers=auth_header(ctx["editor_token"]))
-
-    audit = await client.get(
-        f"/hubs/{ctx['hub_id']}/audit-logs", headers=auth_header(ctx["admin_token"])
-    )
-    assert audit.status_code == 200
-    actions = {e["action"] for e in audit.json()}
-    assert {
-        "page.comment_created",
-        "page.comment_updated",
-        "page.comment_deleted",
-    } <= actions

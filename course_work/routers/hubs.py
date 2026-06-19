@@ -4,7 +4,6 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from course_work.audit import add_audit_log
 from course_work.deps import get_current_user, get_db, get_hub_or_404, require_hub_role, require_superuser
 from course_work.models import Group, GroupMember, Hub, HubGroupPermission, HubMembership, HubRole, User
 from course_work.schemas import HubCreate, HubGroupPermissionAssign, HubGroupPermissionPublic, HubMembershipAssign, HubMembershipPublic, HubPublic
@@ -22,12 +21,6 @@ async def create_hub(
     session.add(hub)
     await session.flush()
     session.add(HubMembership(hub_id=hub.id, user_id=current_user.id, role=HubRole.admin))
-    add_audit_log(
-        session,
-        action="hub.created",
-        actor_user_id=current_user.id,
-        hub_id=hub.id,
-    )
     await session.commit()
     await session.refresh(hub)
     return hub
@@ -95,14 +88,6 @@ async def assign_hub_member(
         session.add(membership)
 
     membership.role = payload.role
-    membership.assigned_by_id = current_user.id
-    add_audit_log(
-        session,
-        action="hub.member_assigned",
-        actor_user_id=current_user.id,
-        hub_id=hub_id,
-        metadata={"user_id": str(payload.user_id), "role": payload.role.value},
-    )
     await session.commit()
     await session.refresh(membership)
     return membership
@@ -160,14 +145,6 @@ async def assign_hub_group_permission(
         session.add(permission)
 
     permission.role = payload.role
-    
-    add_audit_log(
-        session,
-        action="hub.group_permission_assigned",
-        actor_user_id=current_user.id,
-        hub_id=hub_id,
-        metadata={"group_id": str(payload.group_id), "role": payload.role.value},
-    )
     await session.commit()
     await session.refresh(permission)
     return permission
@@ -188,12 +165,4 @@ async def remove_hub_group_permission(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Group permission not found")
 
     await session.delete(permission)
-    
-    add_audit_log(
-        session,
-        action="hub.group_permission_removed",
-        actor_user_id=current_user.id,
-        hub_id=hub_id,
-        metadata={"group_id": str(group_id)},
-    )
     await session.commit()

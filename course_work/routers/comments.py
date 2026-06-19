@@ -1,11 +1,10 @@
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from course_work.audit import add_audit_log
 from course_work.deps import get_current_user, get_db, get_hub_or_404, require_hub_role
 from course_work.models import HubRole, Page, PageComment, User
 from course_work.schemas import CommentCreate, CommentPublic, CommentUpdate
@@ -78,20 +77,6 @@ async def create_comment(
     )
     session.add(comment)
     await session.flush()
-
-    add_audit_log(
-        session,
-        action="page.comment_created",
-        actor_user_id=current_user.id,
-        hub_id=hub_id,
-        page_id=page_id,
-        metadata={
-            "comment_id": str(comment.id),
-            "parent_comment_id": str(payload.parent_comment_id)
-            if payload.parent_comment_id
-            else None,
-        },
-    )
     await session.commit()
     await session.refresh(comment)
     # Eager-load created_by for the response.
@@ -140,14 +125,6 @@ async def update_comment(
         )
 
     comment.body = payload.body
-    add_audit_log(
-        session,
-        action="page.comment_updated",
-        actor_user_id=current_user.id,
-        hub_id=hub_id,
-        page_id=page_id,
-        metadata={"comment_id": str(comment.id)},
-    )
     await session.commit()
     await session.refresh(comment)
     await session.refresh(comment, attribute_names=["created_by"])
@@ -178,24 +155,5 @@ async def delete_comment(
             detail="You can only delete your own comments or moderate as an editor/admin",
         )
 
-    # Count replies for audit before cascade removes them.
-    replies_count = await session.scalar(
-        select(func.count(PageComment.id)).where(
-            PageComment.parent_comment_id == comment.id
-        )
-    )
-    had_replies = int(replies_count or 0) > 0
-
     await session.delete(comment)
-    add_audit_log(
-        session,
-        action="page.comment_deleted",
-        actor_user_id=current_user.id,
-        hub_id=hub_id,
-        page_id=page_id,
-        metadata={
-            "comment_id": str(comment_id),
-            "had_replies": had_replies,
-        },
-    )
     await session.commit()

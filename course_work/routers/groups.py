@@ -4,7 +4,6 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from course_work.audit import add_audit_log
 from course_work.deps import get_db, require_superuser
 from course_work.models import Group, GroupMember, User
 from course_work.schemas import (
@@ -33,13 +32,6 @@ async def create_group(
     group = Group(name=payload.name, description=payload.description)
     session.add(group)
     await session.flush()
-
-    add_audit_log(
-        session,
-        action="group.created",
-        actor_user_id=current_user.id,
-        metadata={"group_id": str(group.id), "name": group.name},
-    )
     await session.commit()
     await session.refresh(group)
     return group
@@ -95,12 +87,6 @@ async def update_group(
     if payload.description is not None:
         group.description = payload.description
 
-    add_audit_log(
-        session,
-        action="group.updated",
-        actor_user_id=current_user.id,
-        metadata={"group_id": str(group.id), "name": group.name},
-    )
     await session.commit()
     await session.refresh(group)
     return group
@@ -119,12 +105,6 @@ async def delete_group(
         )
 
     await session.delete(group)
-    add_audit_log(
-        session,
-        action="group.deleted",
-        actor_user_id=current_user.id,
-        metadata={"group_id": str(group_id), "name": group.name},
-    )
     await session.commit()
 
 
@@ -186,13 +166,6 @@ async def add_group_member(
 
     member = GroupMember(group_id=group_id, user_id=payload.user_id)
     session.add(member)
-
-    add_audit_log(
-        session,
-        action="group.member_added",
-        actor_user_id=current_user.id,
-        metadata={"group_id": str(group_id), "user_id": str(payload.user_id)},
-    )
     await session.commit()
     await session.refresh(member)
     return member
@@ -214,11 +187,4 @@ async def remove_group_member(
         )
 
     await session.delete(member)
-
-    add_audit_log(
-        session,
-        action="group.member_removed",
-        actor_user_id=current_user.id,
-        metadata={"group_id": str(group_id), "user_id": str(user_id)},
-    )
     await session.commit()

@@ -1,7 +1,6 @@
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from course_work.audit import add_audit_log
 from course_work.models import Hub, HubMembership, HubRole, Page, PageVersion, User
 
 
@@ -27,7 +26,6 @@ async def bootstrap_starter_hub(session: AsyncSession, user: User) -> None:
         hub_id=hub.id,
         user_id=user.id,
         role=HubRole.admin,
-        assigned_by_id=user.id,
     )
     session.add(membership)
 
@@ -47,7 +45,6 @@ async def bootstrap_starter_hub(session: AsyncSession, user: User) -> None:
             "cillum dolore eu fugiat nulla pariatur. Excepteur sint occaecat cupidatat "
             "non proident, sunt in culpa qui officia deserunt mollit anim id est laborum."
         ),
-        properties={"tags": ["welcome", "starter"]},
         created_by_id=user.id,
         updated_by_id=user.id,
     )
@@ -60,29 +57,8 @@ async def bootstrap_starter_hub(session: AsyncSession, user: User) -> None:
         version_number=1,
         title=page.title,
         content=page.content,
-        properties=page.properties,
         created_by_id=user.id,
     )
     session.add(version)
 
-    # 5. Create audit logs
-    add_audit_log(
-        session,
-        action="hub.created",
-        actor_user_id=user.id,
-        hub_id=hub.id,
-    )
-    add_audit_log(
-        session,
-        action="hub.member_assigned",
-        actor_user_id=user.id,
-        hub_id=hub.id,
-        metadata={"user_id": str(user.id), "role": HubRole.admin.value},
-    )
-    add_audit_log(
-        session,
-        action="page.created",
-        actor_user_id=user.id,
-        hub_id=hub.id,
-        page_id=page.id,
-    )
+

@@ -168,12 +168,6 @@ async def test_hub_membership_controls_page_access_and_versions(client: AsyncCli
     versions = versions_response.json()
     assert [version["version_number"] for version in versions] == [2, 1]
 
-    audit_response = await client.get(
-        f"/hubs/{hub_id}/audit-logs", headers=auth_header(admin_token)
-    )
-    assert audit_response.status_code == 200, audit_response.text
-    actions = {entry["action"] for entry in audit_response.json()}
-    assert {"hub.created", "hub.member_assigned", "page.created", "page.updated"} <= actions
 
 
 async def test_supabase_jwt_auto_provisioning_and_role_sync(client: AsyncClient):
@@ -255,7 +249,7 @@ async def test_supabase_jwt_auto_provisioning_and_role_sync(client: AsyncClient)
     assert response.json()["is_superuser"] is False
 
 
-async def test_document_pages_hierarchy_and_properties(client: AsyncClient):
+async def test_document_pages_hierarchy(client: AsyncClient):
     # 1. Register & login
     await register(client, "admin@example.com")
     admin_token = await login(client, "admin@example.com")
@@ -269,20 +263,18 @@ async def test_document_pages_hierarchy_and_properties(client: AsyncClient):
     assert hub_response.status_code == 201
     hub_id = hub_response.json()["id"]
     
-    # 3. Create a parent page with JSONB properties
+    # 3. Create a parent page
     parent_response = await client.post(
         f"/hubs/{hub_id}/pages",
         headers=auth_header(admin_token),
         json={
             "title": "Engineering Wiki",
             "content": "Root page",
-            "properties": {"tags": ["eng", "root"], "pinned": True}
         }
     )
     assert parent_response.status_code == 201, parent_response.text
     parent_data = parent_response.json()
     parent_id = parent_data["id"]
-    assert parent_data["properties"] == {"tags": ["eng", "root"], "pinned": True}
     assert parent_data["parent_id"] is None
 
     # 4. Create a child page under the parent page
@@ -293,14 +285,12 @@ async def test_document_pages_hierarchy_and_properties(client: AsyncClient):
             "title": "Coding Standards",
             "content": "Python standards",
             "parent_id": parent_id,
-            "properties": {"language": "python"}
         }
     )
     assert child_response.status_code == 201, child_response.text
     child_data = child_response.json()
     child_id = child_data["id"]
     assert child_data["parent_id"] == parent_id
-    assert child_data["properties"] == {"language": "python"}
 
     # 5. Verify invalid parent_id returns 404
     import uuid
@@ -331,14 +321,6 @@ async def test_document_pages_hierarchy_and_properties(client: AsyncClient):
     )
     assert circular_parent_response.status_code == 400
     
-    # 8. Test updating properties
-    update_response = await client.patch(
-        f"/hubs/{hub_id}/pages/{child_id}",
-        headers=auth_header(admin_token),
-        json={"properties": {"language": "python", "version": "3.13"}}
-    )
-    assert update_response.status_code == 200, update_response.text
-    assert update_response.json()["properties"] == {"language": "python", "version": "3.13"}
 
 
 async def test_group_access_control(client: AsyncClient):
@@ -998,31 +980,4 @@ async def test_setting_parent_id_to_same_value_is_no_op(client: AsyncClient):
     )
     assert len(versions.json()) == 1
 
-
-async def test_changing_properties_creates_new_version(client: AsyncClient):
-    ctx = await _setup_hub_with_editor(client)
-    page_resp = await client.post(
-        f"/hubs/{ctx['hub_id']}/pages",
-        headers=auth_header(ctx["editor_token"]),
-        json={"title": "Props", "content": "x", "properties": {"a": 1}},
-    )
-    page_id = page_resp.json()["id"]
-
-    props_change = await client.patch(
-        f"/hubs/{ctx['hub_id']}/pages/{page_id}",
-        headers=auth_header(ctx["editor_token"]),
-        json={"properties": {"a": 2}},
-    )
-    assert props_change.status_code == 200
-    assert props_change.json()["latest_version_number"] == 2
-
-    versions = await client.get(
-        f"/hubs/{ctx['hub_id']}/pages/{page_id}/versions",
-        headers=auth_header(ctx["editor_token"]),
-    )
-    items = versions.json()
-    assert len(items) == 2
-    assert items[0]["is_latest"] is True
-    assert items[0]["properties"] == {"a": 2}
-    assert items[1]["properties"] == {"a": 1}
 

@@ -81,14 +81,12 @@ class PageCreate(BaseModel):
     title: str = Field(min_length=1, max_length=255)
     content: str = ""
     parent_id: UUID | None = None
-    properties: dict[str, object] = Field(default_factory=dict)
 
 
 class PageUpdate(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=255)
     content: str | None = None
     parent_id: UUID | None = None
-    properties: dict[str, object] | None = None
 
 
 class PagePublic(BaseModel):
@@ -99,7 +97,6 @@ class PagePublic(BaseModel):
     parent_id: UUID | None
     title: str
     content: str
-    properties: dict[str, object]
     created_by_id: UUID | None
     updated_by_id: UUID | None
     created_by: UserBrief | None = None
@@ -118,22 +115,9 @@ class PageVersionPublic(BaseModel):
     version_number: int
     title: str
     content: str
-    properties: dict[str, object]
     created_by_id: UUID | None
     created_by: UserBrief | None = None
     is_latest: bool
-    created_at: datetime
-
-
-class AuditLogPublic(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    id: UUID
-    actor_user_id: UUID | None
-    hub_id: UUID | None
-    page_id: UUID | None
-    action: str
-    metadata_: dict[str, object] = Field(serialization_alias="metadata")
     created_at: datetime
 
 

@@ -6,7 +6,6 @@ from fastapi.responses import FileResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from course_work.audit import add_audit_log
 from course_work.deps import get_current_user, get_db, get_hub_or_404, require_hub_role
 from course_work.models import Attachment, HubRole, Page, User
 from course_work.schemas import AttachmentPublic, SignedUrlResponse
@@ -115,19 +114,6 @@ async def upload_attachment(
         created_by_id=current_user.id,
     )
     session.add(attachment)
-
-    add_audit_log(
-        session,
-        action="page.attachment_uploaded",
-        actor_user_id=current_user.id,
-        hub_id=hub_id,
-        page_id=page_id,
-        metadata={
-            "attachment_id": str(attachment_id),
-            "filename": filename,
-            "file_size": file_size,
-        },
-    )
     await session.commit()
     await session.refresh(attachment)
     return attachment
@@ -231,18 +217,6 @@ async def delete_attachment(
 
     # 2. Delete from database
     await session.delete(attachment)
-
-    add_audit_log(
-        session,
-        action="page.attachment_deleted",
-        actor_user_id=current_user.id,
-        hub_id=hub_id,
-        page_id=page_id,
-        metadata={
-            "attachment_id": str(attachment_id),
-            "filename": attachment.filename,
-        },
-    )
     await session.commit()
 
 
