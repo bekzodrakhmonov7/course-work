@@ -310,17 +310,6 @@ export async function uploadAttachment(
   );
 }
 
-export async function listAttachments(
-  hubId: string,
-  pageId: string,
-  token: string
-): Promise<AttachmentPublic[]> {
-  return fetchWithAuth<AttachmentPublic[]>(
-    `/hubs/${hubId}/pages/${pageId}/attachments`,
-    token
-  );
-}
-
 export async function getAttachmentSignedUrl(
   hubId: string,
   pageId: string,
@@ -331,19 +320,6 @@ export async function getAttachmentSignedUrl(
   return fetchWithAuth<SignedUrlResponse>(
     `/hubs/${hubId}/pages/${pageId}/attachments/${attachmentId}/signed-url?expires_in=${expiresIn}`,
     token
-  );
-}
-
-export async function deleteAttachment(
-  hubId: string,
-  pageId: string,
-  attachmentId: string,
-  token: string
-): Promise<void> {
-  await fetchWithAuth<void>(
-    `/hubs/${hubId}/pages/${pageId}/attachments/${attachmentId}`,
-    token,
-    { method: "DELETE" }
   );
 }
 

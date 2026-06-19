@@ -306,11 +306,6 @@ body {
   margin: 16px 0;
 }
 
-/* Table of Contents active state */
-.toc-active {
-  color: #2563eb;
-  font-weight: 500;
-}
 
 /* ============================================
    Embedded attachment styles (images + file links)

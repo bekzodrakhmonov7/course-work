@@ -21,8 +21,6 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
           variant === "secondary" &&
             "border border-border bg-white text-foreground hover:bg-muted",
           variant === "ghost" && "text-foreground hover:bg-muted",
-          variant === "destructive" &&
-            "bg-destructive text-white hover:bg-destructive-hover",
           size === "sm" && "h-9 px-3 text-sm",
           size === "md" && "h-10 px-4 text-sm",
           size === "lg" && "h-12 px-6 text-base",
