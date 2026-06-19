@@ -154,6 +154,7 @@ export interface PagePublic {
   created_at: string;
   updated_at: string;
   attachments: AttachmentPublic[];
+  latest_version_number?: number | null;
 }
 
 export interface AttachmentPublic {
@@ -196,6 +197,8 @@ export interface PageVersionPublic {
   content: string;
   properties: Record<string, unknown>;
   created_by_id: string | null;
+  created_by: UserBrief | null;
+  is_latest: boolean;
   created_at: string;
 }
 

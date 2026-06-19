@@ -703,3 +703,326 @@ async def test_attachment_delete_cleans_up_empty_dirs(client: AsyncClient):
     assert not page_dir.exists()
     assert not hub_dir.exists()
 
+
+async def _setup_hub_with_editor(client: AsyncClient) -> dict:
+    """Shared helper: admin + hub + editor member. Returns ids/tokens."""
+    await register(client, "admin@example.com")
+    admin_token = await login(client, "admin@example.com")
+    editor = await create_user(client, admin_token, "editor@example.com")
+
+    hub_resp = await client.post(
+        "/hubs", headers=auth_header(admin_token), json={"name": "Versioning Hub"}
+    )
+    assert hub_resp.status_code == 201, hub_resp.text
+    hub_id = hub_resp.json()["id"]
+
+    assign = await client.post(
+        f"/hubs/{hub_id}/members",
+        headers=auth_header(admin_token),
+        json={"user_id": editor["id"], "role": "editor"},
+    )
+    assert assign.status_code == 200, assign.text
+
+    return {
+        "hub_id": hub_id,
+        "admin_token": admin_token,
+        "editor_token": await login(client, "editor@example.com"),
+    }
+
+
+async def test_create_page_writes_single_latest_version(client: AsyncClient):
+    ctx = await _setup_hub_with_editor(client)
+    page_resp = await client.post(
+        f"/hubs/{ctx['hub_id']}/pages",
+        headers=auth_header(ctx["editor_token"]),
+        json={"title": "V Test", "content": "first"},
+    )
+    assert page_resp.status_code == 201, page_resp.text
+    page_id = page_resp.json()["id"]
+
+    # PagePublic exposes latest_version_number (create = version 1).
+    assert page_resp.json()["latest_version_number"] == 1
+
+    versions = await client.get(
+        f"/hubs/{ctx['hub_id']}/pages/{page_id}/versions",
+        headers=auth_header(ctx["editor_token"]),
+    )
+    assert versions.status_code == 200
+    items = versions.json()
+    assert len(items) == 1
+    assert items[0]["version_number"] == 1
+    assert items[0]["is_latest"] is True
+    assert items[0]["title"] == "V Test"
+    assert items[0]["content"] == "first"
+
+
+async def test_update_page_flips_is_latest_and_preserves_old_snapshot(client: AsyncClient):
+    ctx = await _setup_hub_with_editor(client)
+    page_resp = await client.post(
+        f"/hubs/{ctx['hub_id']}/pages",
+        headers=auth_header(ctx["editor_token"]),
+        json={"title": "Doc", "content": "original body"},
+    )
+    page_id = page_resp.json()["id"]
+
+    update_resp = await client.patch(
+        f"/hubs/{ctx['hub_id']}/pages/{page_id}",
+        headers=auth_header(ctx["editor_token"]),
+        json={"title": "Doc v2", "content": "new body"},
+    )
+    assert update_resp.status_code == 200, update_resp.text
+    # latest_version_number ticks to 2 on the updated PagePublic.
+    assert update_resp.json()["latest_version_number"] == 2
+
+    versions = await client.get(
+        f"/hubs/{ctx['hub_id']}/pages/{page_id}/versions",
+        headers=auth_header(ctx["editor_token"]),
+    )
+    items = versions.json()
+    assert [v["version_number"] for v in items] == [2, 1]
+
+    # New version is latest; old version is not; old content/title preserved verbatim.
+    v2 = next(v for v in items if v["version_number"] == 2)
+    v1 = next(v for v in items if v["version_number"] == 1)
+    assert v2["is_latest"] is True
+    assert v2["title"] == "Doc v2"
+    assert v2["content"] == "new body"
+    assert v1["is_latest"] is False
+    assert v1["title"] == "Doc"
+    assert v1["content"] == "original body"
+
+
+async def test_exactly_one_latest_version_after_multiple_updates(client: AsyncClient):
+    ctx = await _setup_hub_with_editor(client)
+    page_resp = await client.post(
+        f"/hubs/{ctx['hub_id']}/pages",
+        headers=auth_header(ctx["editor_token"]),
+        json={"title": "Counter", "content": "0"},
+    )
+    page_id = page_resp.json()["id"]
+
+    for n in (1, 2, 3):
+        await client.patch(
+            f"/hubs/{ctx['hub_id']}/pages/{page_id}",
+            headers=auth_header(ctx["editor_token"]),
+            json={"content": str(n)},
+        )
+
+    versions = await client.get(
+        f"/hubs/{ctx['hub_id']}/pages/{page_id}/versions",
+        headers=auth_header(ctx["editor_token"]),
+    )
+    items = versions.json()
+    # 1 (create) + 3 updates = 4 versions.
+    assert len(items) == 4
+    latest_rows = [v for v in items if v["is_latest"] is True]
+    assert len(latest_rows) == 1
+    assert latest_rows[0]["version_number"] == 4
+    assert latest_rows[0]["content"] == "3"
+
+    # Reader endpoint also reports latest_version_number = 4.
+    read_resp = await client.get(
+        f"/hubs/{ctx['hub_id']}/pages/{page_id}",
+        headers=auth_header(ctx["editor_token"]),
+    )
+    assert read_resp.json()["latest_version_number"] == 4
+
+
+async def test_old_version_content_immutable_across_updates(client: AsyncClient):
+    """Updating a page must never mutate prior page_versions rows."""
+    ctx = await _setup_hub_with_editor(client)
+    page_resp = await client.post(
+        f"/hubs/{ctx['hub_id']}/pages",
+        headers=auth_header(ctx["editor_token"]),
+        json={"title": "Immutable", "content": "frozen"},
+    )
+    page_id = page_resp.json()["id"]
+
+    await client.patch(
+        f"/hubs/{ctx['hub_id']}/pages/{page_id}",
+        headers=auth_header(ctx["editor_token"]),
+        json={"content": "changed"},
+    )
+    await client.patch(
+        f"/hubs/{ctx['hub_id']}/pages/{page_id}",
+        headers=auth_header(ctx["editor_token"]),
+        json={"content": "changed again"},
+    )
+
+    versions = await client.get(
+        f"/hubs/{ctx['hub_id']}/pages/{page_id}/versions",
+        headers=auth_header(ctx["editor_token"]),
+    )
+    v1 = next(v for v in versions.json() if v["version_number"] == 1)
+    # The original snapshot is untouched.
+    assert v1["content"] == "frozen"
+    assert v1["title"] == "Immutable"
+    assert v1["is_latest"] is False
+
+
+async def test_list_pages_does_not_populate_latest_version_number(client: AsyncClient):
+    """list_pages leaves latest_version_number null — only single-page reads compute it."""
+    ctx = await _setup_hub_with_editor(client)
+    await client.post(
+        f"/hubs/{ctx['hub_id']}/pages",
+        headers=auth_header(ctx["editor_token"]),
+        json={"title": "List Test", "content": "x"},
+    )
+    listed = await client.get(
+        f"/hubs/{ctx['hub_id']}/pages", headers=auth_header(ctx["editor_token"])
+    )
+    assert listed.status_code == 200
+    pages = listed.json()
+    assert len(pages) == 1
+    # Field is absent (None) on the list endpoint to avoid per-page max() queries.
+    assert pages[0].get("latest_version_number") in (None,)
+
+
+async def test_page_versions_endpoint_includes_is_latest_for_every_row(client: AsyncClient):
+    ctx = await _setup_hub_with_editor(client)
+    page_resp = await client.post(
+        f"/hubs/{ctx['hub_id']}/pages",
+        headers=auth_header(ctx["editor_token"]),
+        json={"title": "Flag", "content": "a"},
+    )
+    page_id = page_resp.json()["id"]
+    await client.patch(
+        f"/hubs/{ctx['hub_id']}/pages/{page_id}",
+        headers=auth_header(ctx["editor_token"]),
+        json={"content": "b"},
+    )
+
+    versions = await client.get(
+        f"/hubs/{ctx['hub_id']}/pages/{page_id}/versions",
+        headers=auth_header(ctx["editor_token"]),
+    )
+    items = versions.json()
+    # Every row carries the is_latest field; exactly one is true.
+    assert all("is_latest" in v for v in items)
+    assert sum(1 for v in items if v["is_latest"]) == 1
+
+
+async def test_no_op_update_does_not_create_new_version(client: AsyncClient):
+    """Sending identical fields must not bump the version number."""
+    ctx = await _setup_hub_with_editor(client)
+    page_resp = await client.post(
+        f"/hubs/{ctx['hub_id']}/pages",
+        headers=auth_header(ctx["editor_token"]),
+        json={"title": "Stable", "content": "body"},
+    )
+    page_id = page_resp.json()["id"]
+    original_updated_at = page_resp.json()["updated_at"]
+
+    # Send exactly the same title and content as the editor does when user saves unchanged.
+    no_op = await client.patch(
+        f"/hubs/{ctx['hub_id']}/pages/{page_id}",
+        headers=auth_header(ctx["editor_token"]),
+        json={"title": "Stable", "content": "body"},
+    )
+    assert no_op.status_code == 200, no_op.text
+    assert no_op.json()["latest_version_number"] == 1
+    assert no_op.json()["updated_at"] == original_updated_at
+
+    versions = await client.get(
+        f"/hubs/{ctx['hub_id']}/pages/{page_id}/versions",
+        headers=auth_header(ctx["editor_token"]),
+    )
+    items = versions.json()
+    assert len(items) == 1
+    assert items[0]["version_number"] == 1
+    assert items[0]["is_latest"] is True
+
+
+async def test_only_changed_field_triggers_new_version(client: AsyncClient):
+    ctx = await _setup_hub_with_editor(client)
+    page_resp = await client.post(
+        f"/hubs/{ctx['hub_id']}/pages",
+        headers=auth_header(ctx["editor_token"]),
+        json={"title": "T", "content": "C"},
+    )
+    page_id = page_resp.json()["id"]
+
+    # Change title only -> version bump.
+    title_only = await client.patch(
+        f"/hubs/{ctx['hub_id']}/pages/{page_id}",
+        headers=auth_header(ctx["editor_token"]),
+        json={"title": "T2", "content": "C"},
+    )
+    assert title_only.json()["latest_version_number"] == 2
+
+    # Change content only -> version bump.
+    content_only = await client.patch(
+        f"/hubs/{ctx['hub_id']}/pages/{page_id}",
+        headers=auth_header(ctx["editor_token"]),
+        json={"title": "T2", "content": "C2"},
+    )
+    assert content_only.json()["latest_version_number"] == 3
+
+    # Same title/content again -> no new version.
+    no_op = await client.patch(
+        f"/hubs/{ctx['hub_id']}/pages/{page_id}",
+        headers=auth_header(ctx["editor_token"]),
+        json={"title": "T2", "content": "C2"},
+    )
+    assert no_op.json()["latest_version_number"] == 3
+
+
+async def test_setting_parent_id_to_same_value_is_no_op(client: AsyncClient):
+    ctx = await _setup_hub_with_editor(client)
+    parent = await client.post(
+        f"/hubs/{ctx['hub_id']}/pages",
+        headers=auth_header(ctx["editor_token"]),
+        json={"title": "Parent", "content": "p"},
+    )
+    parent_id = parent.json()["id"]
+
+    child = await client.post(
+        f"/hubs/{ctx['hub_id']}/pages",
+        headers=auth_header(ctx["editor_token"]),
+        json={"title": "Child", "content": "c", "parent_id": parent_id},
+    )
+    child_id = child.json()["id"]
+
+    # Re-assigning the same parent_id should not bump version.
+    same_parent = await client.patch(
+        f"/hubs/{ctx['hub_id']}/pages/{child_id}",
+        headers=auth_header(ctx["editor_token"]),
+        json={"parent_id": parent_id},
+    )
+    assert same_parent.status_code == 200
+    assert same_parent.json()["latest_version_number"] == 1
+
+    versions = await client.get(
+        f"/hubs/{ctx['hub_id']}/pages/{child_id}/versions",
+        headers=auth_header(ctx["editor_token"]),
+    )
+    assert len(versions.json()) == 1
+
+
+async def test_changing_properties_creates_new_version(client: AsyncClient):
+    ctx = await _setup_hub_with_editor(client)
+    page_resp = await client.post(
+        f"/hubs/{ctx['hub_id']}/pages",
+        headers=auth_header(ctx["editor_token"]),
+        json={"title": "Props", "content": "x", "properties": {"a": 1}},
+    )
+    page_id = page_resp.json()["id"]
+
+    props_change = await client.patch(
+        f"/hubs/{ctx['hub_id']}/pages/{page_id}",
+        headers=auth_header(ctx["editor_token"]),
+        json={"properties": {"a": 2}},
+    )
+    assert props_change.status_code == 200
+    assert props_change.json()["latest_version_number"] == 2
+
+    versions = await client.get(
+        f"/hubs/{ctx['hub_id']}/pages/{page_id}/versions",
+        headers=auth_header(ctx["editor_token"]),
+    )
+    items = versions.json()
+    assert len(items) == 2
+    assert items[0]["is_latest"] is True
+    assert items[0]["properties"] == {"a": 2}
+    assert items[1]["properties"] == {"a": 1}
+

@@ -97,7 +97,10 @@ class PageVersion(Base):
     content: Mapped[str] = mapped_column(Text, default="", server_default="")
     properties: Mapped[dict[str, object]] = mapped_column(JSON, default=dict, server_default="{}")
     created_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    is_latest: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false", index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    created_by: Mapped["User | None"] = relationship()
 
 
 class AuditLog(Base):
@@ -113,6 +116,7 @@ class AuditLog(Base):
 
 
 Index("ix_page_versions_page_created_at", PageVersion.page_id, PageVersion.created_at)
+Index("ix_page_versions_page_is_latest", PageVersion.page_id, PageVersion.is_latest)
 Index("ix_pages_properties_gin", Page.properties, postgresql_using="gin")
 
 

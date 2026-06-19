@@ -107,6 +107,7 @@ class PagePublic(BaseModel):
     created_at: datetime
     updated_at: datetime
     attachments: list["AttachmentPublic"] = Field(default_factory=list)
+    latest_version_number: int | None = None
 
 
 class PageVersionPublic(BaseModel):
@@ -119,6 +120,8 @@ class PageVersionPublic(BaseModel):
     content: str
     properties: dict[str, object]
     created_by_id: UUID | None
+    created_by: UserBrief | None = None
+    is_latest: bool
     created_at: datetime
 
 

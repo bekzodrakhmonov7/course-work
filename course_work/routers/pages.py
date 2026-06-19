@@ -1,7 +1,7 @@
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -25,6 +25,12 @@ async def _get_hub_page(session: AsyncSession, hub_id: UUID, page_id: UUID) -> P
     )
     if page is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found")
+    # Populate latest_version_number for the response (uses max(version_number) so the
+    # badge stays correct even if the is_latest flag ever drifts).
+    latest = await session.scalar(
+        select(func.max(PageVersion.version_number)).where(PageVersion.page_id == page.id)
+    )
+    page.latest_version_number = int(latest or 0)
     return page
 
 
@@ -79,6 +85,7 @@ async def create_page(
             content=page.content,
             properties=page.properties,
             created_by_id=current_user.id,
+            is_latest=True,
         )
     )
     add_audit_log(
@@ -146,7 +153,9 @@ async def update_page(
     await get_hub_or_404(session, hub_id)
     await require_hub_role(session, hub_id, current_user, {HubRole.admin, HubRole.editor})
     page = await _get_hub_page(session, hub_id, page_id)
-    
+
+    changed = False
+
     if payload.parent_id is not None:
         if payload.parent_id == page.id:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="A page cannot be its own parent")
@@ -157,28 +166,45 @@ async def update_page(
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Parent page not found in this hub")
         if await _is_descendant(session, payload.parent_id, page.id):
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cannot set a descendant page as parent")
-        page.parent_id = payload.parent_id
-        
-    if payload.title is not None:
+        if payload.parent_id != page.parent_id:
+            page.parent_id = payload.parent_id
+            changed = True
+
+    if payload.title is not None and payload.title != page.title:
         page.title = payload.title
-    if payload.content is not None:
+        changed = True
+    if payload.content is not None and payload.content != page.content:
         page.content = payload.content
-    if payload.properties is not None:
+        changed = True
+    if payload.properties is not None and payload.properties != page.properties:
         page.properties = payload.properties
-        
+        changed = True
+
+    if not changed:
+        # No-op: don't touch updated_by/updated_at, don't write a version, don't audit.
+        return await _get_hub_page(session, hub_id, page.id)
+
     page.updated_by_id = current_user.id
 
     current_version = await session.scalar(
         select(func.coalesce(func.max(PageVersion.version_number), 0)).where(PageVersion.page_id == page.id)
     )
+    next_version_number = int(current_version or 0) + 1
+    # Flip the previously-latest version to false in the same transaction as the new insert.
+    await session.execute(
+        update(PageVersion)
+        .where(PageVersion.page_id == page.id, PageVersion.is_latest.is_(True))
+        .values(is_latest=False)
+    )
     session.add(
         PageVersion(
             page_id=page.id,
-            version_number=int(current_version or 0) + 1,
+            version_number=next_version_number,
             title=page.title,
             content=page.content,
             properties=page.properties,
             created_by_id=current_user.id,
+            is_latest=True,
         )
     )
     add_audit_log(
@@ -187,7 +213,10 @@ async def update_page(
         actor_user_id=current_user.id,
         hub_id=hub_id,
         page_id=page.id,
+        metadata={"version_number": next_version_number},
     )
+    await session.commit()
+    return await _get_hub_page(session, hub_id, page.id)
     await session.commit()
     return await _get_hub_page(session, hub_id, page.id)
 
@@ -209,6 +238,7 @@ async def list_page_versions(
     await _get_hub_page(session, hub_id, page_id)
     result = await session.scalars(
         select(PageVersion)
+        .options(selectinload(PageVersion.created_by))
         .where(PageVersion.page_id == page_id)
         .order_by(PageVersion.version_number.desc())
     )
