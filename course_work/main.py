@@ -3,7 +3,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from course_work.config import get_settings
-from course_work.routers import attachments, audit_logs, auth, groups, pages, hubs, users
+from course_work.routers import attachments, audit_logs, auth, comments, groups, pages, hubs, users
 
 
 def create_app() -> FastAPI:
@@ -29,6 +29,7 @@ def create_app() -> FastAPI:
     app.include_router(users.router)
     app.include_router(hubs.router)
     app.include_router(pages.router)
+    app.include_router(comments.router)
     app.include_router(groups.router)
     app.include_router(attachments.router)
 

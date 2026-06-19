@@ -82,6 +82,7 @@ class Page(TimestampMixin, Base):
     parent: Mapped["Page | None"] = relationship("Page", remote_side=[id], back_populates="children")
     children: Mapped[list["Page"]] = relationship("Page", back_populates="parent", cascade="all, delete-orphan")
     attachments: Mapped[list["Attachment"]] = relationship("Attachment", back_populates="page", cascade="all, delete-orphan")
+    comments: Mapped[list["PageComment"]] = relationship("PageComment", back_populates="page", cascade="all, delete-orphan")
     created_by: Mapped["User | None"] = relationship(foreign_keys=[created_by_id])
     updated_by: Mapped["User | None"] = relationship(foreign_keys=[updated_by_id])
 
@@ -166,4 +167,25 @@ class Attachment(TimestampMixin, Base):
     created_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
 
     page: Mapped[Page] = relationship(back_populates="attachments")
+    created_by: Mapped[User | None] = relationship()
+
+
+class PageComment(TimestampMixin, Base):
+    __tablename__ = "page_comments"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    page_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("pages.id", ondelete="CASCADE"), index=True)
+    parent_comment_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("page_comments.id", ondelete="CASCADE"), index=True, nullable=True
+    )
+    body: Mapped[str] = mapped_column(Text)
+    created_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
+
+    page: Mapped[Page] = relationship(back_populates="comments")
+    parent: Mapped["PageComment | None"] = relationship(
+        "PageComment", remote_side=[id], back_populates="replies"
+    )
+    replies: Mapped[list["PageComment"]] = relationship(
+        "PageComment", back_populates="parent", cascade="all, delete-orphan"
+    )
     created_by: Mapped[User | None] = relationship()

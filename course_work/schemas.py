@@ -209,5 +209,27 @@ class SignedUrlResponse(BaseModel):
     expires_in: int
 
 
+class CommentCreate(BaseModel):
+    body: str = Field(min_length=1, max_length=10000)
+    parent_comment_id: UUID | None = None
+
+
+class CommentUpdate(BaseModel):
+    body: str = Field(min_length=1, max_length=10000)
+
+
+class CommentPublic(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    page_id: UUID
+    parent_comment_id: UUID | None
+    body: str
+    created_by_id: UUID | None
+    created_by: UserBrief | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
 # Resolve forward references (PagePublic references AttachmentPublic above).
 PagePublic.model_rebuild()

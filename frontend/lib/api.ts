@@ -42,6 +42,10 @@ async function handleResponse<T>(res: Response): Promise<T> {
     }
     throw new Error(message);
   }
+  // 204 No Content (and any empty body) has nothing to parse as JSON.
+  if (res.status === 204 || res.headers.get("content-length") === "0") {
+    return undefined as T;
+  }
   return res.json() as Promise<T>;
 }
 
@@ -342,6 +346,83 @@ export async function deleteAttachment(
 ): Promise<void> {
   await fetchWithAuth<void>(
     `/hubs/${hubId}/pages/${pageId}/attachments/${attachmentId}`,
+    token,
+    { method: "DELETE" }
+  );
+}
+
+export interface CommentPublic {
+  id: string;
+  page_id: string;
+  parent_comment_id: string | null;
+  body: string;
+  created_by_id: string | null;
+  created_by: UserBrief | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CommentCreatePayload {
+  body: string;
+  parent_comment_id?: string | null;
+}
+
+export interface CommentUpdatePayload {
+  body: string;
+}
+
+export async function listComments(
+  hubId: string,
+  pageId: string,
+  token: string
+): Promise<CommentPublic[]> {
+  return fetchWithAuth<CommentPublic[]>(
+    `/hubs/${hubId}/pages/${pageId}/comments`,
+    token
+  );
+}
+
+export async function createComment(
+  hubId: string,
+  pageId: string,
+  payload: CommentCreatePayload,
+  token: string
+): Promise<CommentPublic> {
+  return fetchWithAuth<CommentPublic>(
+    `/hubs/${hubId}/pages/${pageId}/comments`,
+    token,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
+export async function updateComment(
+  hubId: string,
+  pageId: string,
+  commentId: string,
+  payload: CommentUpdatePayload,
+  token: string
+): Promise<CommentPublic> {
+  return fetchWithAuth<CommentPublic>(
+    `/hubs/${hubId}/pages/${pageId}/comments/${commentId}`,
+    token,
+    {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
+export async function deleteComment(
+  hubId: string,
+  pageId: string,
+  commentId: string,
+  token: string
+): Promise<void> {
+  await fetchWithAuth<void>(
+    `/hubs/${hubId}/pages/${pageId}/comments/${commentId}`,
     token,
     { method: "DELETE" }
   );
