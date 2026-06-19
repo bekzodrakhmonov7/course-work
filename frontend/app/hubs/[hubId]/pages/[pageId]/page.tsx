@@ -5,22 +5,37 @@ import { useParams, useRouter } from "next/navigation";
 import { useAuth } from "@/components/auth-provider";
 import { WikiLayout, WikiTopbar, WikiSkeleton } from "@/components/wiki-layout";
 import { Icon } from "@/components/ui/icon";
+import { Spinner } from "@/components/ui/spinner";
 import { useResolveAttachments } from "@/components/use-resolve-attachments";
+import { PageComments } from "@/components/page-comments";
 import {
   fetchHub,
   fetchPage,
+  fetchPageVersions,
   type HubPublic,
   type PagePublic,
+  type PageVersionPublic,
 } from "@/lib/api";
 
 export default function PageReaderPage() {
   const params = useParams<{ hubId: string; pageId: string }>();
   const router = useRouter();
-  const { token } = useAuth();
+  const { token, user } = useAuth();
   const [hub, setHub] = useState<HubPublic | null>(null);
   const [page, setPage] = useState<PagePublic | null>(null);
   const [loading, setLoading] = useState(true);
   const contentRef = useRef<HTMLDivElement>(null);
+
+  // Version dropdown / browsing state
+  const [versions, setVersions] = useState<PageVersionPublic[]>([]);
+  const [versionsOpen, setVersionsOpen] = useState(false);
+  const [versionsLoading, setVersionsLoading] = useState(false);
+  const [viewingVersion, setViewingVersion] = useState<PageVersionPublic | null>(null);
+  const [contentRevision, setContentRevision] = useState(0);
+  const dropdownRef = useRef<HTMLDivElement>(null);
+
+  const displayedTitle = viewingVersion ? viewingVersion.title : page?.title ?? "";
+  const displayedContent = viewingVersion ? viewingVersion.content : page?.content ?? "";
 
   useEffect(() => {
     if (!token || !params.hubId || !params.pageId) return;
@@ -37,13 +52,53 @@ export default function PageReaderPage() {
       .finally(() => setLoading(false));
   }, [token, params.hubId, params.pageId, router]);
 
+  // Click outside to close the version dropdown.
+  useEffect(() => {
+    if (!versionsOpen) return;
+    function handleClick(e: MouseEvent) {
+      if (
+        dropdownRef.current &&
+        !dropdownRef.current.contains(e.target as Node)
+      ) {
+        setVersionsOpen(false);
+      }
+    }
+    document.addEventListener("mousedown", handleClick);
+    return () => document.removeEventListener("mousedown", handleClick);
+  }, [versionsOpen]);
+
+  async function openVersions() {
+    if (!token || !params.hubId || !params.pageId) return;
+    setVersionsOpen(true);
+    if (versions.length === 0) {
+      setVersionsLoading(true);
+      try {
+        const list = await fetchPageVersions(params.hubId, params.pageId, token);
+        setVersions(list);
+      } catch {
+        // ignore; dropdown remains empty
+      } finally {
+        setVersionsLoading(false);
+      }
+    }
+  }
+
+  // Resolve attachment:<uuid> placeholders in the rendered HTML.
+  // revisionKey changes whenever the displayed content source changes so the hook re-runs.
   useResolveAttachments({
     containerRef: contentRef,
     hubId: params.hubId,
     pageId: params.pageId,
     token,
     attachments: page?.attachments ?? [],
+    revision: contentRevision,
   });
+
+  // Bump the revision whenever we switch which version is displayed so the
+  // attachment resolver rescans the DOM for any attachment:<uuid> placeholders.
+  useEffect(() => {
+    setContentRevision((r) => r + 1);
+  }, [viewingVersion?.id]);
 
   if (loading) {
     return (
@@ -55,9 +110,7 @@ export default function PageReaderPage() {
 
   if (!hub || !page) return null;
 
-  const tocItems = page.content
-    ? extractHeadings(page.content)
-    : [];
+  const tocItems = displayedContent ? extractHeadings(displayedContent) : [];
 
   return (
     <WikiLayout hubId={params.hubId} currentPageId={params.pageId}>
@@ -82,14 +135,14 @@ export default function PageReaderPage() {
 
       <main className="flex flex-1 overflow-hidden">
         <article className="flex-1 overflow-y-auto">
-          <div className="mx-auto max-w-[768px] px-16 py-12">
-            <header className="mb-10">
-              <h1 className="text-4xl font-bold text-[#0B1C30] mb-4">
-                {page.title}
+          <div className="mx-auto max-w-5xl px-10 py-8">
+            <header className="mb-6">
+              <h1 className="text-2xl font-bold text-[#0B1C30] mb-3">
+                {displayedTitle}
               </h1>
               <div className="flex items-center gap-3 text-sm text-[#737686]">
                 <div className="flex items-center gap-1">
-                  <Icon name="person" className="text-[18px]" />
+                  <Icon name="person" className="text-[16px]" />
                   <span>
                     Written by{" "}
                     <span className="text-[#2563EB] font-medium">
@@ -99,23 +152,117 @@ export default function PageReaderPage() {
                 </div>
                 <span className="mx-2 text-[#C3C6D7]">•</span>
                 <div className="flex items-center gap-1">
-                  <Icon name="schedule" className="text-[18px]" />
+                  <Icon name="schedule" className="text-[16px]" />
                   <span>Updated {timeAgo(page.updated_at)}</span>
                 </div>
+                {page.latest_version_number ? (
+                  <>
+                    <span className="mx-2 text-[#C3C6D7]">•</span>
+                    <div className="relative" ref={dropdownRef}>
+                      <button
+                        onClick={() =>
+                          versionsOpen ? setVersionsOpen(false) : openVersions()
+                        }
+                        className="inline-flex items-center gap-1 rounded-md px-2 py-1 hover:bg-[#F1F4FF] transition-colors"
+                      >
+                        <Icon name="history" className="text-[16px]" />
+                        <span>v{page.latest_version_number}</span>
+                        <Icon name="expand_more" className="text-[16px]" />
+                      </button>
+
+                      {versionsOpen && (
+                        <div className="absolute left-0 top-full z-20 mt-1 w-72 rounded-xl border border-[#C3C6D7] bg-white shadow-2xl overflow-hidden">
+                          <div className="px-4 py-2 border-b border-[#C3C6D7] bg-[#F8F9FE]">
+                            <span className="text-xs font-semibold uppercase tracking-wider text-[#737686]">
+                              Version history
+                            </span>
+                          </div>
+                          {versionsLoading ? (
+                            <div className="flex items-center justify-center py-6">
+                              <Spinner />
+                            </div>
+                          ) : (
+                            <div className="max-h-80 overflow-y-auto py-1">
+                              {versions.map((v) => (
+                                <button
+                                  key={v.id}
+                                  onClick={() => {
+                                    setViewingVersion(v);
+                                    setVersionsOpen(false);
+                                  }}
+                                  className={`w-full px-4 py-2.5 text-left hover:bg-[#F1F4FF] transition-colors flex items-center justify-between gap-2 ${
+                                    viewingVersion?.id === v.id
+                                      ? "bg-[#F1F4FF]"
+                                      : ""
+                                  }`}
+                                >
+                                  <div className="min-w-0">
+                                    <div className="flex items-center gap-2">
+                                      <span className="text-sm font-medium text-[#0B1C30]">
+                                        v{v.version_number}
+                                      </span>
+                                      {v.is_latest && (
+                                        <span className="inline-flex items-center rounded-full bg-[#F1F4FF] px-1.5 py-0.5 text-[10px] font-semibold text-[#2563EB] border border-[#C3C6D7]">
+                                          Latest
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div className="text-xs text-[#737686] truncate">
+                                      {v.created_by?.full_name || v.created_by?.email || "Unknown"}
+                                      {" "}• {timeAgo(v.created_at)}
+                                    </div>
+                                  </div>
+                                  {viewingVersion?.id === v.id && (
+                                    <Icon name="check" className="text-[#2563EB] text-[16px] shrink-0" />
+                                  )}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </>
+                ) : null}
               </div>
             </header>
 
-            <hr className="border-[#C3C6D7] mb-10" />
+            {viewingVersion && !viewingVersion.is_latest && (
+              <div className="mb-6 rounded-lg border border-[#C3C6D7] bg-[#F8F9FE] px-4 py-3 flex items-center justify-between gap-4">
+                <div className="text-sm text-[#0B1C30]">
+                  Viewing version{" "}
+                  <span className="font-semibold">v{viewingVersion.version_number}</span>
+                  {" "}from {timeAgo(viewingVersion.created_at)} — not the latest.
+                </div>
+                <button
+                  onClick={() => setViewingVersion(null)}
+                  className="inline-flex items-center justify-center rounded-md bg-[#2563EB] px-3 py-1.5 text-sm font-medium text-white hover:bg-[#1D4ED8] active:scale-[0.98] transition-all shrink-0"
+                >
+                  Back to latest
+                </button>
+              </div>
+            )}
+
+            <hr className="border-[#C3C6D7] mb-6" />
 
             <div ref={contentRef} className="prose-content">
-              {page.content ? (
-                <div dangerouslySetInnerHTML={{ __html: page.content }} />
+              {displayedContent ? (
+                <div dangerouslySetInnerHTML={{ __html: displayedContent }} />
               ) : (
                 <p className="text-[#737686] italic">No content yet.</p>
               )}
             </div>
 
-            <footer className="mt-16 pt-8 border-t border-[#C3C6D7] flex justify-between items-center text-sm text-[#737686]">
+            {token && (
+              <PageComments
+                hubId={params.hubId}
+                pageId={params.pageId}
+                token={token}
+                currentUserId={user?.id ?? null}
+              />
+            )}
+
+            <footer className="mt-10 pt-6 border-t border-[#C3C6D7] flex justify-between items-center text-sm text-[#737686]">
               <span>&copy; 2024 Course Work</span>
             </footer>
           </div>

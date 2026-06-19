@@ -243,7 +243,7 @@ export function PageEditor({
 
       {/* Toolbar */}
       <div className="flex items-center gap-1 border-b border-[#C3C6D7] bg-white/80 backdrop-blur-md px-6 py-2 sticky top-0 z-20">
-        <div className="max-w-[800px] mx-auto w-full flex items-center gap-1">
+        <div className="max-w-5xl mx-auto w-full flex items-center gap-1">
           <ToolbarButton
             editor={editor}
             command={() => editor.chain().focus().toggleBold().run()}
@@ -331,9 +331,9 @@ export function PageEditor({
 
       {/* Editor Area */}
       <div className="flex flex-1 overflow-hidden">
-        <div className="flex flex-1 flex-col max-w-[800px] mx-auto w-full">
+        <div className="flex flex-1 flex-col max-w-5xl mx-auto w-full">
           {error && (
-            <div className="mx-8 mt-4 rounded-lg bg-red-50 border border-red-200 p-3 text-sm text-[#BA1A1A] flex items-start gap-2">
+            <div className="mx-10 mt-4 rounded-lg bg-red-50 border border-red-200 p-3 text-sm text-[#BA1A1A] flex items-start gap-2">
               <Icon name="error" className="text-[18px] shrink-0 mt-0.5" />
               <span>{error}</span>
             </div>
@@ -344,7 +344,7 @@ export function PageEditor({
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             placeholder="Page title"
-            className="border-0 border-b border-[#C3C6D7] px-8 py-6 text-[32px] font-bold text-[#0B1C30] placeholder:text-[#737686] outline-none ring-0 focus:ring-0 bg-transparent"
+            className="border-0 border-b border-[#C3C6D7] px-10 py-5 text-2xl font-bold text-[#0B1C30] placeholder:text-[#737686] outline-none ring-0 focus:ring-0 bg-transparent"
             autoFocus={!initialTitle}
           />
 
@@ -352,7 +352,7 @@ export function PageEditor({
           <div ref={editorContainerRef} className="flex-1 overflow-hidden">
             <EditorContent
               editor={editor}
-              className="prose-editor h-full px-8 py-6"
+              className="prose-editor h-full px-10 py-6"
             />
           </div>
         </div>

@@ -60,8 +60,8 @@ body {
 .ProseMirror {
   outline: none;
   min-height: 100%;
-  font-size: 14px;
-  line-height: 1.8;
+  font-size: 13px;
+  line-height: 1.6;
   color: #0b1c30;
 }
 
@@ -75,44 +75,44 @@ body {
 
 /* Headings */
 .ProseMirror h1 {
-  font-size: 28px;
+  font-size: 26px;
   font-weight: 700;
   color: #0b1c30;
-  margin-top: 32px;
-  margin-bottom: 16px;
+  margin-top: 20px;
+  margin-bottom: 10px;
   line-height: 1.3;
 }
 
 .ProseMirror h2 {
-  font-size: 22px;
+  font-size: 20px;
   font-weight: 600;
   color: #0b1c30;
-  margin-top: 28px;
-  margin-bottom: 12px;
+  margin-top: 18px;
+  margin-bottom: 8px;
   line-height: 1.4;
 }
 
 .ProseMirror h3 {
-  font-size: 18px;
+  font-size: 17px;
   font-weight: 600;
   color: #0b1c30;
-  margin-top: 24px;
-  margin-bottom: 10px;
+  margin-top: 16px;
+  margin-bottom: 6px;
   line-height: 1.4;
 }
 
 .ProseMirror h4 {
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 600;
   color: #0b1c30;
-  margin-top: 20px;
-  margin-bottom: 8px;
+  margin-top: 14px;
+  margin-bottom: 6px;
   line-height: 1.4;
 }
 
 /* Paragraphs */
 .ProseMirror p {
-  margin-bottom: 16px;
+  margin-bottom: 10px;
 }
 
 .ProseMirror p:last-child {
@@ -122,18 +122,18 @@ body {
 /* Lists */
 .ProseMirror ul {
   list-style-type: disc;
-  padding-left: 24px;
-  margin-bottom: 16px;
+  padding-left: 20px;
+  margin-bottom: 10px;
 }
 
 .ProseMirror ol {
   list-style-type: decimal;
-  padding-left: 24px;
-  margin-bottom: 16px;
+  padding-left: 20px;
+  margin-bottom: 10px;
 }
 
 .ProseMirror li {
-  margin-bottom: 4px;
+  margin-bottom: 2px;
 }
 
 .ProseMirror li p {
@@ -143,8 +143,8 @@ body {
 /* Blockquote */
 .ProseMirror blockquote {
   border-left: 3px solid #2563eb;
-  padding-left: 16px;
-  margin: 16px 0;
+  padding-left: 12px;
+  margin: 10px 0;
   font-style: italic;
   color: #737686;
 }
@@ -155,22 +155,22 @@ body {
   padding: 2px 6px;
   border-radius: 4px;
   font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
-  font-size: 13px;
+  font-size: 12px;
   color: #0b1c30;
 }
 
 .ProseMirror pre {
   background-color: #f8f9fe;
-  padding: 16px;
+  padding: 12px;
   border-radius: 8px;
-  margin: 16px 0;
+  margin: 10px 0;
   overflow-x: auto;
 }
 
 .ProseMirror pre code {
   background-color: transparent;
   padding: 0;
-  font-size: 13px;
+  font-size: 12px;
   color: #0b1c30;
 }
 
@@ -178,7 +178,7 @@ body {
 .ProseMirror hr {
   border: none;
   border-top: 1px solid #c3c6d7;
-  margin: 24px 0;
+  margin: 16px 0;
 }
 
 /* Links */
@@ -193,49 +193,49 @@ body {
    ============================================ */
 
 .prose-content {
-  font-size: 14px;
-  line-height: 1.8;
+  font-size: 13px;
+  line-height: 1.6;
   color: #0b1c30;
 }
 
 .prose-content h1 {
-  font-size: 32px;
+  font-size: 26px;
   font-weight: 700;
   color: #0b1c30;
   margin-top: 0;
-  margin-bottom: 24px;
+  margin-bottom: 16px;
   line-height: 1.3;
 }
 
 .prose-content h2 {
-  font-size: 24px;
-  font-weight: 600;
-  color: #0b1c30;
-  margin-top: 32px;
-  margin-bottom: 16px;
-  line-height: 1.4;
-}
-
-.prose-content h3 {
   font-size: 20px;
   font-weight: 600;
   color: #0b1c30;
-  margin-top: 28px;
-  margin-bottom: 12px;
-  line-height: 1.4;
-}
-
-.prose-content h4 {
-  font-size: 16px;
-  font-weight: 600;
-  color: #0b1c30;
-  margin-top: 24px;
+  margin-top: 20px;
   margin-bottom: 10px;
   line-height: 1.4;
 }
 
+.prose-content h3 {
+  font-size: 17px;
+  font-weight: 600;
+  color: #0b1c30;
+  margin-top: 18px;
+  margin-bottom: 8px;
+  line-height: 1.4;
+}
+
+.prose-content h4 {
+  font-size: 15px;
+  font-weight: 600;
+  color: #0b1c30;
+  margin-top: 16px;
+  margin-bottom: 6px;
+  line-height: 1.4;
+}
+
 .prose-content p {
-  margin-bottom: 16px;
+  margin-bottom: 10px;
 }
 
 .prose-content p:last-child {
@@ -244,18 +244,18 @@ body {
 
 .prose-content ul {
   list-style-type: disc;
-  padding-left: 24px;
-  margin-bottom: 16px;
+  padding-left: 20px;
+  margin-bottom: 10px;
 }
 
 .prose-content ol {
   list-style-type: decimal;
-  padding-left: 24px;
-  margin-bottom: 16px;
+  padding-left: 20px;
+  margin-bottom: 10px;
 }
 
 .prose-content li {
-  margin-bottom: 4px;
+  margin-bottom: 2px;
 }
 
 .prose-content li p {
@@ -264,8 +264,8 @@ body {
 
 .prose-content blockquote {
   border-left: 3px solid #2563eb;
-  padding-left: 16px;
-  margin: 16px 0;
+  padding-left: 12px;
+  margin: 10px 0;
   font-style: italic;
   color: #737686;
 }
@@ -275,22 +275,22 @@ body {
   padding: 2px 6px;
   border-radius: 4px;
   font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
-  font-size: 13px;
+  font-size: 12px;
   color: #0b1c30;
 }
 
 .prose-content pre {
   background-color: #f8f9fe;
-  padding: 16px;
+  padding: 12px;
   border-radius: 8px;
-  margin: 16px 0;
+  margin: 10px 0;
   overflow-x: auto;
 }
 
 .prose-content pre code {
   background-color: transparent;
   padding: 0;
-  font-size: 13px;
+  font-size: 12px;
   color: #0b1c30;
 }
 
@@ -303,7 +303,7 @@ body {
 .prose-content hr {
   border: none;
   border-top: 1px solid #c3c6d7;
-  margin: 24px 0;
+  margin: 16px 0;
 }
 
 /* Table of Contents active state */
@@ -322,7 +322,7 @@ body {
   max-width: 100%;
   height: auto;
   display: block;
-  margin: 24px 0;
+  margin: 16px 0;
   border-radius: 8px;
   border: 1px solid #c3c6d7;
 }
