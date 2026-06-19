@@ -73,16 +73,16 @@ export function WikiSidebar({
   }
 
   return (
-    <aside className="flex h-dvh w-[260px] flex-col border-r border-[#C3C6D7] bg-[#F2F3FF] overflow-y-auto">
-      <div className="p-6">
-        <Link href="/dashboard" className="block mb-8">
+    <aside className="flex h-dvh w-[220px] flex-col border-r border-[#C3C6D7] bg-[#F2F3FF] overflow-y-auto">
+      <div className="p-4">
+        <Link href="/dashboard" className="block mb-5">
           <Image src="/logo.svg" alt="Course Work" width={40} height={40} className="object-contain" />
         </Link>
-        <h1 className="text-xl font-bold text-[#0B1C30] mb-1">Wiki Directory</h1>
-        <p className="text-sm text-[#737686] mb-6">Academic Workspace</p>
+        <h1 className="text-base font-bold text-[#0B1C30] mb-1">Wiki Directory</h1>
+        <p className="text-[13px] text-[#737686] mb-4">Academic Workspace</p>
         <button
           onClick={onNewPage}
-          className="w-full mb-8 bg-[#2563EB] text-white py-2 px-4 rounded-lg text-sm font-semibold flex items-center justify-center gap-2 hover:opacity-90 transition-all"
+          className="w-full mb-5 bg-[#2563EB] text-white py-1.5 px-3 rounded-lg text-[13px] font-semibold flex items-center justify-center gap-2 hover:opacity-90 transition-all"
         >
           <Icon name="add" className="text-sm" />
           New Page
@@ -92,18 +92,18 @@ export function WikiSidebar({
           {/* Home */}
           <Link
             href="/dashboard"
-            className="flex items-center gap-3 text-[#737686] hover:bg-[#EAEDFF] transition-all px-4 py-2 rounded-lg"
+            className="flex items-center gap-3 text-[#737686] hover:bg-[#EAEDFF] transition-all px-3 py-1.5 rounded-lg"
           >
-            <Icon name="home" className="text-[20px]" />
-            <span className="text-sm font-medium">Home</span>
+            <Icon name="home" className="text-[18px]" />
+            <span className="text-[13px] font-medium">Home</span>
           </Link>
 
           {/* Hubs Section */}
           <div className="mt-4">
-            <div className="flex items-center gap-2 px-4 py-2 text-xs font-semibold text-[#737686] uppercase tracking-wider">
+            <div className="flex items-center gap-2 px-3 py-1 text-xs font-semibold text-[#737686] uppercase tracking-wider">
               Hubs
             </div>
-            <div className="pl-4 space-y-1">
+            <div className="pl-3 space-y-1">
               {loading ? (
                 <div className="flex justify-center py-4">
                   <Spinner className="h-4 w-4" />
@@ -114,27 +114,27 @@ export function WikiSidebar({
                   const isActive = hub.id === hubId;
                   return (
                     <div key={hub.id}>
-                      <button
+                        <button
                         onClick={() => toggleHub(hub.id)}
                         className={cn(
-                          "flex w-full items-center gap-2 px-4 py-2 text-left text-sm transition-colors",
+                          "flex w-full items-center gap-2 px-3 py-1.5 text-left text-[13px] transition-colors",
                           isActive
                             ? "text-[#2563EB] font-medium"
                             : "text-[#737686] hover:bg-[#EAEDFF]"
                         )}
                       >
-                        <Icon name="folder" className="text-[18px] shrink-0" />
+                        <Icon name="folder" className="text-[16px] shrink-0" />
                         <span className="truncate">{hub.name}</span>
                       </button>
                       {isExpanded && hub.id === hubId && (
-                        <div className="ml-8 border-l border-[#C3C6D7]">
+                        <div className="ml-6 border-l border-[#C3C6D7]">
                           {pages.length > 0 ? (
                             pages.map((page) => (
                               <Link
                                 key={page.id}
                                 href={`/hubs/${hub.id}/pages/${page.id}`}
                                 className={cn(
-                                  "flex items-center gap-3 px-4 py-2 text-sm transition-all",
+                                  "flex items-center gap-3 px-3 py-1 text-[13px] transition-all",
                                   page.id === currentPageId
                                     ? "text-[#2563EB] font-bold border-l-4 border-[#2563EB] bg-[#2563EB]/10"
                                     : "text-[#737686] hover:bg-[#EAEDFF]"
@@ -144,7 +144,7 @@ export function WikiSidebar({
                               </Link>
                             ))
                           ) : (
-                            <p className="px-4 py-2 text-xs text-[#737686]">
+                            <p className="px-3 py-1 text-xs text-[#737686]">
                               No pages yet
                             </p>
                           )}
@@ -159,9 +159,9 @@ export function WikiSidebar({
          </nav>
        </div>
 
-      <div className="mt-auto p-6 border-t border-[#C3C6D7]">
+      <div className="mt-auto p-4 border-t border-[#C3C6D7]">
         <div className="flex items-center gap-2">
-          <div className="flex h-8 w-8 items-center justify-center rounded-full bg-[#2563EB] text-xs font-bold text-white">
+          <div className="flex h-7 w-7 items-center justify-center rounded-full bg-[#2563EB] text-xs font-bold text-white">
             {user?.full_name?.charAt(0)?.toUpperCase() || user?.email?.charAt(0)?.toUpperCase() || "?"}
           </div>
           <div className="flex-1 truncate text-xs text-[#737686]">
@@ -191,8 +191,8 @@ export function WikiTopbar({
   actions?: React.ReactNode;
 }) {
   return (
-    <header className="flex h-16 items-center justify-between border-b border-[#C3C6D7] bg-[#F8F9FF] px-6">
-      <nav className="flex items-center gap-2 text-sm text-[#737686]">
+    <header className="flex h-12 items-center justify-between border-b border-[#C3C6D7] bg-[#F8F9FF] px-4">
+      <nav className="flex items-center gap-2 text-[13px] text-[#737686]">
         {breadcrumbs.map((crumb, i) => (
           <span key={i} className="flex items-center gap-2">
             {i > 0 && <Icon name="chevron_right" className="text-sm text-[#737686]" />}
@@ -211,7 +211,7 @@ export function WikiTopbar({
           </span>
         ))}
       </nav>
-      <div className="flex items-center gap-4">
+      <div className="flex items-center gap-2">
         {actions && <div className="flex items-center gap-1">{actions}</div>}
       </div>
     </header>

@@ -364,8 +364,8 @@ body {
    ============================================ */
 
 .comment-body {
-  font-size: 14px;
-  line-height: 1.6;
+  font-size: 13px;
+  line-height: 1.5;
   color: #0b1c30;
 }
 
@@ -387,37 +387,37 @@ body {
 }
 
 .comment-body h1 {
-  font-size: 18px;
-  margin-top: 16px;
-  margin-bottom: 8px;
-}
-
-.comment-body h2 {
   font-size: 16px;
-  margin-top: 14px;
-  margin-bottom: 6px;
-}
-
-.comment-body h3 {
-  font-size: 15px;
   margin-top: 12px;
   margin-bottom: 6px;
 }
 
-.comment-body h4 {
+.comment-body h2 {
+  font-size: 15px;
+  margin-top: 12px;
+  margin-bottom: 5px;
+}
+
+.comment-body h3 {
   font-size: 14px;
   margin-top: 10px;
+  margin-bottom: 5px;
+}
+
+.comment-body h4 {
+  font-size: 13px;
+  margin-top: 8px;
   margin-bottom: 4px;
 }
 
 .comment-body p {
-  margin-bottom: 10px;
+  margin-bottom: 8px;
 }
 
 .comment-body ul,
 .comment-body ol {
-  padding-left: 22px;
-  margin-bottom: 10px;
+  padding-left: 18px;
+  margin-bottom: 8px;
 }
 
 .comment-body ul {
@@ -429,7 +429,7 @@ body {
 }
 
 .comment-body li {
-  margin-bottom: 2px;
+  margin-bottom: 1px;
 }
 
 .comment-body li > p {
@@ -439,7 +439,7 @@ body {
 .comment-body blockquote {
   border-left: 3px solid #2563eb;
   padding-left: 12px;
-  margin: 10px 0;
+  margin: 8px 0;
   font-style: italic;
   color: #737686;
 }
@@ -449,22 +449,22 @@ body {
   padding: 1px 5px;
   border-radius: 4px;
   font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
-  font-size: 13px;
+  font-size: 12px;
   color: #0b1c30;
 }
 
 .comment-body pre {
   background-color: #f8f9fe;
-  padding: 12px;
+  padding: 10px;
   border-radius: 8px;
-  margin: 10px 0;
+  margin: 8px 0;
   overflow-x: auto;
 }
 
 .comment-body pre code {
   background-color: transparent;
   padding: 0;
-  font-size: 13px;
+  font-size: 12px;
   color: #0b1c30;
 }
 
@@ -477,20 +477,20 @@ body {
 .comment-body hr {
   border: none;
   border-top: 1px solid #c3c6d7;
-  margin: 14px 0;
+  margin: 10px 0;
 }
 
 .comment-body table {
   width: 100%;
   border-collapse: collapse;
-  margin: 10px 0;
-  font-size: 13px;
+  margin: 8px 0;
+  font-size: 12px;
 }
 
 .comment-body th,
 .comment-body td {
   border: 1px solid #c3c6d7;
-  padding: 6px 10px;
+  padding: 5px 8px;
   text-align: left;
 }
 

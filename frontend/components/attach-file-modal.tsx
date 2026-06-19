@@ -152,9 +152,9 @@ export function AttachFileModal({
 
   return (
     <Modal isOpen={isOpen} onClose={handleClose} title="Attach File">
-      <div className="space-y-5">
+      <div className="space-y-4">
         {error && (
-          <div className="rounded-lg bg-red-50 border border-red-200 p-3 text-sm text-[#BA1A1A] flex items-start gap-2">
+          <div className="rounded-lg bg-red-50 border border-red-200 p-2.5 text-sm text-[#BA1A1A] flex items-start gap-2">
             <Icon name="error" className="text-[18px] shrink-0 mt-0.5" />
             <span>{error}</span>
           </div>
@@ -168,7 +168,7 @@ export function AttachFileModal({
         />
 
         {file ? (
-          <div className="flex items-center gap-3 rounded-lg border border-[#C3C6D7] bg-[#F8F9FF] p-3">
+          <div className="flex items-center gap-3 rounded-lg border border-[#C3C6D7] bg-[#F8F9FF] p-2.5">
             <Icon
               name={isImage ? "image" : "description"}
               className="text-[20px] text-[#2563EB] shrink-0"
@@ -192,9 +192,9 @@ export function AttachFileModal({
         ) : (
           <button
             onClick={() => inputRef.current?.click()}
-            className="flex w-full flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed border-[#C3C6D7] bg-[#F8F9FF] py-8 text-[#737686] hover:border-[#2563EB] hover:bg-[#F1F4FF] transition-colors"
+            className="flex w-full flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed border-[#C3C6D7] bg-[#F8F9FF] py-6 text-[#737686] hover:border-[#2563EB] hover:bg-[#F1F4FF] transition-colors"
           >
-            <Icon name="attach_file" className="text-[28px]" />
+            <Icon name="attach_file" className="text-[24px]" />
             <span className="text-sm font-medium">Choose a file to upload</span>
             <span className="text-xs">
               Images up to 10 MB, documents up to 50 MB

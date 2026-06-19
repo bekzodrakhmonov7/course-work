@@ -136,7 +136,7 @@ export default function PageReaderPage() {
       <main className="flex flex-1 overflow-hidden">
         <article className="flex-1 overflow-y-auto">
           <div className="mx-auto max-w-5xl px-10 py-8">
-            <header className="mb-6">
+            <header className="mb-4">
               <h1 className="text-2xl font-bold text-[#0B1C30] mb-3">
                 {displayedTitle}
               </h1>
@@ -171,8 +171,8 @@ export default function PageReaderPage() {
                       </button>
 
                       {versionsOpen && (
-                        <div className="absolute left-0 top-full z-20 mt-1 w-72 rounded-xl border border-[#C3C6D7] bg-white shadow-2xl overflow-hidden">
-                          <div className="px-4 py-2 border-b border-[#C3C6D7] bg-[#F8F9FE]">
+                        <div className="absolute left-0 top-full z-20 mt-1 w-64 rounded-xl border border-[#C3C6D7] bg-white shadow-2xl overflow-hidden">
+                          <div className="px-3 py-1.5 border-b border-[#C3C6D7] bg-[#F8F9FE]">
                             <span className="text-xs font-semibold uppercase tracking-wider text-[#737686]">
                               Version history
                             </span>
@@ -190,7 +190,7 @@ export default function PageReaderPage() {
                                     setViewingVersion(v);
                                     setVersionsOpen(false);
                                   }}
-                                  className={`w-full px-4 py-2.5 text-left hover:bg-[#F1F4FF] transition-colors flex items-center justify-between gap-2 ${
+                                  className={`w-full px-3 py-1.5 text-left hover:bg-[#F1F4FF] transition-colors flex items-center justify-between gap-2 ${
                                     viewingVersion?.id === v.id
                                       ? "bg-[#F1F4FF]"
                                       : ""
@@ -228,7 +228,7 @@ export default function PageReaderPage() {
             </header>
 
             {viewingVersion && !viewingVersion.is_latest && (
-              <div className="mb-6 rounded-lg border border-[#C3C6D7] bg-[#F8F9FE] px-4 py-3 flex items-center justify-between gap-4">
+              <div className="mb-4 rounded-lg border border-[#C3C6D7] bg-[#F8F9FE] px-3 py-2 flex items-center justify-between gap-4">
                 <div className="text-sm text-[#0B1C30]">
                   Viewing version{" "}
                   <span className="font-semibold">v{viewingVersion.version_number}</span>
@@ -243,7 +243,7 @@ export default function PageReaderPage() {
               </div>
             )}
 
-            <hr className="border-[#C3C6D7] mb-6" />
+            <hr className="border-[#C3C6D7] mb-4" />
 
             <div ref={contentRef} className="prose-content">
               {displayedContent ? (
@@ -262,15 +262,15 @@ export default function PageReaderPage() {
               />
             )}
 
-            <footer className="mt-10 pt-6 border-t border-[#C3C6D7] flex justify-between items-center text-sm text-[#737686]">
+            <footer className="mt-8 pt-4 border-t border-[#C3C6D7] flex justify-between items-center text-sm text-[#737686]">
               <span>&copy; 2024 Course Work</span>
             </footer>
           </div>
         </article>
 
         {tocItems.length > 0 && (
-          <aside className="hidden w-56 shrink-0 border-l border-[#C3C6D7] p-4 xl:block">
-            <h3 className="mb-3 text-xs font-semibold uppercase tracking-wider text-[#737686]">
+          <aside className="hidden w-48 shrink-0 border-l border-[#C3C6D7] p-3 xl:block">
+            <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-[#737686]">
               On this page
             </h3>
             <nav className="space-y-1">
@@ -278,7 +278,7 @@ export default function PageReaderPage() {
                 <a
                   key={i}
                   href={item.id}
-                  className="block text-sm text-[#737686] hover:text-[#0B1C30] transition-colors"
+                  className="block text-[13px] text-[#737686] hover:text-[#0B1C30] transition-colors"
                   style={{ paddingLeft: `${(item.level - 1) * 12}px` }}
                 >
                   {item.text}

@@ -200,21 +200,21 @@ export function PageEditor({
   return (
     <div className="flex flex-1 min-h-0 flex-col bg-white">
       {/* Header */}
-      <header className="flex h-[60px] shrink-0 items-center justify-between border-b border-[#C3C6D7] bg-white px-6">
+      <header className="flex h-12 shrink-0 items-center justify-between border-b border-[#C3C6D7] bg-white px-4">
         <div className="flex items-center gap-3">
           {backButton}
-          <span className="text-sm font-medium text-[#0B1C30]">{hubName}</span>
+          <span className="text-[13px] font-medium text-[#0B1C30]">{hubName}</span>
         </div>
         <div className="flex items-center gap-3">
           <button
-            className="px-4 py-2 text-sm font-medium text-[#737686] hover:bg-[#F1F4FF] rounded-lg transition-colors active:scale-[0.98]"
+            className="px-3 py-1.5 text-[13px] font-medium text-[#737686] hover:bg-[#F1F4FF] rounded-lg transition-colors active:scale-[0.98]"
             onClick={onCancel}
             disabled={loading}
           >
             Cancel
           </button>
           <button
-            className="px-4 py-2 text-sm font-medium text-[#2563EB] bg-[#F1F4FF] hover:bg-[#EAEDFF] rounded-lg transition-colors active:scale-[0.98] disabled:opacity-50"
+            className="px-3 py-1.5 text-[13px] font-medium text-[#2563EB] bg-[#F1F4FF] hover:bg-[#EAEDFF] rounded-lg transition-colors active:scale-[0.98] disabled:opacity-50"
             onClick={handleSave}
             disabled={loading || !title.trim()}
           >
@@ -242,7 +242,7 @@ export function PageEditor({
       </header>
 
       {/* Toolbar */}
-      <div className="flex items-center gap-1 border-b border-[#C3C6D7] bg-white/80 backdrop-blur-md px-6 py-2 sticky top-0 z-20">
+      <div className="flex items-center gap-1 border-b border-[#C3C6D7] bg-white/80 backdrop-blur-md px-4 py-1.5 sticky top-0 z-20">
         <div className="max-w-5xl mx-auto w-full flex items-center gap-1">
           <ToolbarButton
             editor={editor}
@@ -333,7 +333,7 @@ export function PageEditor({
       <div className="flex flex-1 overflow-hidden">
         <div className="flex flex-1 flex-col max-w-5xl mx-auto w-full">
           {error && (
-            <div className="mx-10 mt-4 rounded-lg bg-red-50 border border-red-200 p-3 text-sm text-[#BA1A1A] flex items-start gap-2">
+            <div className="mx-8 mt-3 rounded-lg bg-red-50 border border-red-200 p-2.5 text-sm text-[#BA1A1A] flex items-start gap-2">
               <Icon name="error" className="text-[18px] shrink-0 mt-0.5" />
               <span>{error}</span>
             </div>
@@ -344,7 +344,7 @@ export function PageEditor({
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             placeholder="Page title"
-            className="border-0 border-b border-[#C3C6D7] px-10 py-5 text-2xl font-bold text-[#0B1C30] placeholder:text-[#737686] outline-none ring-0 focus:ring-0 bg-transparent"
+            className="border-0 border-b border-[#C3C6D7] px-8 py-4 text-xl font-bold text-[#0B1C30] placeholder:text-[#737686] outline-none ring-0 focus:ring-0 bg-transparent"
             autoFocus={!initialTitle}
           />
 
@@ -352,7 +352,7 @@ export function PageEditor({
           <div ref={editorContainerRef} className="flex-1 overflow-hidden">
             <EditorContent
               editor={editor}
-              className="prose-editor h-full px-10 py-6"
+              className="prose-editor h-full px-8 py-5"
             />
           </div>
         </div>
@@ -442,7 +442,7 @@ function ToolbarButton({
       onClick={command}
       title={title}
       disabled={disabled}
-      className={`rounded-lg p-2 transition-colors ${
+      className={`rounded-lg p-1.5 transition-colors ${
         isActive
           ? "bg-[#2563EB] text-white shadow-sm"
           : "text-[#737686] hover:bg-[#F1F4FF] hover:text-[#0B1C30]"

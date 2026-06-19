@@ -34,9 +34,9 @@ export function Modal({ isOpen, onClose, title, children }: ModalProps) {
         if (e.target === overlayRef.current) onClose();
       }}
     >
-      <div className="w-full max-w-[480px] rounded-2xl bg-white shadow-2xl border border-[#C3C6D7]/50 animate-modal-in">
-        <div className="flex items-center justify-between px-6 py-4 border-b border-[#C3C6D7]/50">
-          <h2 className="text-lg font-semibold text-[#0B1C30]">{title}</h2>
+      <div className="w-full max-w-[420px] rounded-2xl bg-white shadow-2xl border border-[#C3C6D7]/50 animate-modal-in">
+        <div className="flex items-center justify-between px-5 py-3 border-b border-[#C3C6D7]/50">
+          <h2 className="text-base font-semibold text-[#0B1C30]">{title}</h2>
           <button
             onClick={onClose}
             className="rounded-lg p-1.5 text-[#737686] hover:bg-[#F1F4FF] transition-colors"
@@ -44,7 +44,7 @@ export function Modal({ isOpen, onClose, title, children }: ModalProps) {
             <Icon name="close" />
           </button>
         </div>
-        <div className="px-6 py-6">{children}</div>
+        <div className="px-5 py-4">{children}</div>
       </div>
     </div>
   );

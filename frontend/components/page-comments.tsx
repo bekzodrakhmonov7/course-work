@@ -157,9 +157,9 @@ export function PageComments({
 
   if (loading) {
     return (
-      <section className="mt-16 pt-8 border-t border-[#C3C6D7]">
-        <h2 className="text-xl font-semibold text-[#0B1C30] mb-6">Comments</h2>
-        <div className="flex items-center justify-center py-8">
+      <section className="mt-10 pt-5 border-t border-[#C3C6D7]">
+        <h2 className="text-base font-semibold text-[#0B1C30] mb-4">Comments</h2>
+        <div className="flex items-center justify-center py-6">
           <Spinner />
         </div>
       </section>
@@ -167,28 +167,28 @@ export function PageComments({
   }
 
   return (
-    <section className="mt-16 pt-8 border-t border-[#C3C6D7]">
-      <h2 className="text-xl font-semibold text-[#0B1C30] mb-6">
+    <section className="mt-10 pt-5 border-t border-[#C3C6D7]">
+      <h2 className="text-base font-semibold text-[#0B1C30] mb-4">
         Comments {comments.length > 0 && `(${comments.length})`}
       </h2>
 
       {error && (
-        <div className="mb-4 rounded-lg border border-[#DC2626]/30 bg-[#DC2626]/5 px-4 py-3 text-sm text-[#DC2626]">
+        <div className="mb-4 rounded-lg border border-[#DC2626]/30 bg-[#DC2626]/5 px-3 py-2 text-sm text-[#DC2626]">
           {error}
         </div>
       )}
 
       {/* Top-level composer */}
-      <div className="mb-8">
+      <div className="mb-5">
         {composerOpen ? (
           <>
             <textarea
               value={composerBody}
               onChange={(e) => setComposerBody(e.target.value)}
               placeholder="Write a comment… (Markdown supported)"
-              rows={3}
+              rows={2}
               autoFocus
-              className="w-full rounded-lg border border-[#C3C6D7] bg-white px-4 py-3 text-sm text-[#0B1C30] placeholder:text-[#737686] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20 transition-colors resize-y"
+              className="w-full rounded-lg border border-[#C3C6D7] bg-white px-3 py-2 text-sm text-[#0B1C30] placeholder:text-[#737686] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20 transition-colors resize-y"
             />
             <div className="mt-2 flex justify-end gap-2">
               <button
@@ -197,14 +197,14 @@ export function PageComments({
                   setComposerBody("");
                 }}
                 disabled={submitting}
-                className="inline-flex items-center justify-center rounded-md px-4 py-2 text-sm font-medium text-[#737686] hover:bg-[#F1F4FF] transition-colors disabled:opacity-50"
+                className="inline-flex items-center justify-center rounded-md px-3 py-1.5 text-[13px] font-medium text-[#737686] hover:bg-[#F1F4FF] transition-colors disabled:opacity-50"
               >
                 Cancel
               </button>
               <button
                 onClick={handleSubmitTopLevel}
                 disabled={!composerBody.trim() || submitting}
-                className="inline-flex items-center justify-center rounded-md bg-[#2563EB] px-4 py-2 text-sm font-medium text-white hover:bg-[#1D4ED8] active:scale-[0.98] transition-all disabled:cursor-not-allowed disabled:opacity-50"
+                className="inline-flex items-center justify-center rounded-md bg-[#2563EB] px-3 py-1.5 text-[13px] font-medium text-white hover:bg-[#1D4ED8] active:scale-[0.98] transition-all disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {submitting ? "Posting…" : "Comment"}
               </button>
@@ -213,9 +213,9 @@ export function PageComments({
         ) : (
           <button
             onClick={() => setComposerOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-md bg-[#2563EB] px-4 py-2 text-sm font-medium text-white hover:bg-[#1D4ED8] active:scale-[0.98] transition-all"
+            className="inline-flex items-center gap-1.5 rounded-md bg-[#2563EB] px-3 py-1.5 text-[13px] font-medium text-white hover:bg-[#1D4ED8] active:scale-[0.98] transition-all"
           >
-            <Icon name="add_comment" className="text-[18px]" />
+            <Icon name="add_comment" className="text-[16px]" />
             Comment
           </button>
         )}
@@ -226,7 +226,7 @@ export function PageComments({
           No comments yet. Start the conversation.
         </p>
       ) : (
-        <div className="space-y-4">
+        <div className="space-y-3">
           {tree.map((node) => (
             <CommentItem
               key={node.id}
@@ -324,13 +324,13 @@ function CommentItem({
   };
 
   return (
-    <div className={depth > 0 ? "pl-5 border-l border-[#C3C6D7]" : ""}>
-      <div className="py-3">
-        <div className="flex items-center gap-2 mb-2">
-          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#F1F4FF] text-xs font-semibold text-[#2563EB]">
+    <div className={depth > 0 ? "pl-4 border-l border-[#C3C6D7]" : ""}>
+      <div className="py-2">
+        <div className="flex items-center gap-2 mb-1.5">
+          <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#F1F4FF] text-xs font-semibold text-[#2563EB]">
             {initials(node.created_by?.full_name ?? null, node.created_by?.email ?? null)}
           </div>
-          <span className="text-sm font-medium text-[#0B1C30]">{displayName}</span>
+          <span className="text-[13px] font-medium text-[#0B1C30]">{displayName}</span>
           <span className="text-xs text-[#737686]">{timeAgo(node.created_at)}</span>
           {edited && (
             <span className="text-xs text-[#737686] italic">(edited)</span>
@@ -342,7 +342,7 @@ function CommentItem({
             <textarea
               value={editBody}
               onChange={(e) => setEditBody(e.target.value)}
-              rows={3}
+              rows={2}
               autoFocus
               className="w-full rounded-lg border border-[#C3C6D7] bg-white px-3 py-2 text-sm text-[#0B1C30] focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20 transition-colors resize-y"
             />
@@ -367,7 +367,7 @@ function CommentItem({
             </div>
           </div>
         ) : (
-          <div className="comment-body text-sm text-[#0B1C30] ml-9">
+          <div className="comment-body text-sm text-[#0B1C30] ml-7">
             <ReactMarkdown remarkPlugins={[remarkGfm]}>
               {node.body}
             </ReactMarkdown>
@@ -375,12 +375,12 @@ function CommentItem({
         )}
 
         {error && (
-          <div className="ml-9 mt-2 text-xs text-[#DC2626]">{error}</div>
+          <div className="ml-7 mt-1.5 text-xs text-[#DC2626]">{error}</div>
         )}
 
         {/* Actions */}
         {!editing && (
-          <div className="ml-9 mt-2 flex items-center gap-3">
+          <div className="ml-7 mt-1.5 flex items-center gap-3">
             <button
               onClick={() => {
                 setReplyOpen((v) => !v);
@@ -437,7 +437,7 @@ function CommentItem({
 
         {/* Reply composer */}
         {replyOpen && (
-          <div className="ml-9 mt-3">
+          <div className="ml-7 mt-2">
             <textarea
               value={replyBody}
               onChange={(e) => setReplyBody(e.target.value)}

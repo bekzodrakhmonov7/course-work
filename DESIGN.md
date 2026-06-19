@@ -46,6 +46,7 @@ Course Work is a knowledge-management wiki platform. The brand voice is **profes
 | Body LG | 18px | 1.6 | 400 | normal | Lead paragraphs |
 | Body MD | 16px | 1.5 | 400 | normal | Default body text |
 | Body SM | 14px | 1.5 | 400 | normal | Captions, metadata |
+| Body XS | 13px | 1.5 | 400 | normal | Compact UI text, comments, reader/editor body |
 | Label MD | 14px | 1.0 | 500 | 0.01em | Button text, form labels |
 | Label SM | 12px | 1.0 | 600 | normal | Badge text, timestamps |
 
@@ -69,9 +70,9 @@ Course Work is a knowledge-management wiki platform. The brand voice is **profes
 Auth pages use a **centered single-column** layout (max-width 480px card on `#F8F9FF` background).
 
 Wiki pages use a **sidebar + content** layout:
-- **Sidebar:** 256px fixed, `#EFF4FF` background, contains logo, tree nav, user menu, sign-out
-- **Top bar:** Full-width breadcrumbs + actions
-- **Content area:** Fills remaining width with 32px padding (mobile: 16px)
+- **Sidebar:** 220px fixed, `#EFF4FF` background, contains logo, tree nav, user menu, sign-out
+- **Top bar:** Full-width breadcrumbs + actions, `h-12`
+- **Content area:** Fills remaining width with 24–32px padding (reader `px-10`, editor `px-8`; mobile: 16px)
 
 Editor uses a **minimal full-width** layout:
 - No sidebar. Compact top bar. Split pane (markdown input | preview).
@@ -107,7 +108,7 @@ Editor uses a **minimal full-width** layout:
 - Copyright: `© 2024 Course Work`
 
 ### Tree Navigation (Sidebar)
-- Hub items: collapsible, indented children
+- Hub items: collapsible, indented children; `text-[13px]`, `px-3 py-1.5`
 - Active page: `bg-primary-container text-primary` with left border accent
 - Hover: `bg-surface-container-high` rounded-md
 - Icons aligned left, text truncates with ellipsis
@@ -153,30 +154,30 @@ Editor uses a **minimal full-width** layout:
 - Link to sign in
 
 ### Dashboard (`/dashboard`)
-- "Welcome, {Name}" heading
-- Hub card grid (2–3 columns)
-- Each card: hub name, description, page count, "Go to hub" link
-- Sign-out in top-right or sidebar
+- Top header: `h-12`
+- "Welcome, {Name}" heading (`text-xl`)
+- Hub card grid (2–3 columns), compact cards (`p-3.5`, `min-h-[160px]`)
+- Each card: hub name, description, "Go to hub" affordance
+- Sign-out in top-right
 
 ### Hub Dashboard (`/hubs/[hubId]`)
-- Welcome card with hub description
-- Top bar: New Page button only (no Search — no search endpoint)
-- Page grid (cards with title, snippet, updated date)
-- Recent activity list (timeline of page updates)
+- Top header: `h-12`, breadcrumbs + New Page button (no Search — no search endpoint)
+- Welcome card: `p-4` with hub description
+- Page grid: compact cards (`p-3`, 2–3 columns) with title, snippet, updated date
 
 ### Wiki Reader (`/hubs/[hubId]/pages/[pageId]`)
-- Top bar: breadcrumbs + Edit button only (no Bookmark/More — no backend support)
-- Page title (h1)
-- Metadata line: last updated time, author
-- HTML rendered content with typographic spacing
-- Auto-generated TOC sidebar (right) from h2/h3 headings
+- Top bar: `h-12`, breadcrumbs + Edit button only (no Bookmark/More — no backend support)
+- Page title (h1, `text-2xl`)
+- Metadata line: last updated time, author, version history dropdown (`text-[13px]`)
+- HTML rendered content: `max-w-5xl`, 13px body, compact heading scale
+- Auto-generated TOC sidebar (right, `w-48`) on large screens
 - Footer: minimal — just copyright or nothing (no likes/share/views — no backend support)
 
 ### Wiki Editor (`/hubs/[hubId]/pages/[pageId]/edit`)
-- Minimal top bar: back arrow, hub name, Preview and Save buttons
-- Formatting toolbar: Bold, Italic, H1, H2, List, Link, Code (no Zen Mode — unnecessary)
-- Split pane: markdown textarea (left) + preview (right)
-- Footer: word count, auto-save indicator (no Draft badge — no publish workflow in backend)
+- Minimal top bar: `h-12`, back arrow, hub name, Cancel/Save/Close buttons
+- Formatting toolbar: Bold, Italic, H1-H3, Lists, Blockquote, Code Block, Link, Attach (`p-1.5` icon buttons)
+- Single-pane Tiptap editor: `max-w-5xl`, 13px body, compact heading scale
+- Footer: word count (no Draft badge — no publish workflow in backend)
 
 ### New Page (`/hubs/[hubId]/pages/new`)
 - Title input with auto-slug generation
