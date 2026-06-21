@@ -20,8 +20,16 @@ export interface RegisterPayload {
   full_name?: string | null;
 }
 
-export interface ApiError {
+export interface ApiErrorBody {
   detail: string;
+}
+
+export class ApiRequestError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
 }
 
 async function handleResponse<T>(res: Response): Promise<T> {
@@ -29,7 +37,7 @@ async function handleResponse<T>(res: Response): Promise<T> {
     let message: string;
     try {
       const body = await res.json();
-      message = (body as ApiError).detail || `HTTP ${res.status}`;
+      message = (body as ApiErrorBody).detail || `HTTP ${res.status}`;
     } catch {
       // Non-JSON error response (proxy HTML, server down, etc.)
       if (res.status === 401) message = "Authentication required";
@@ -40,7 +48,7 @@ async function handleResponse<T>(res: Response): Promise<T> {
       else if (res.status >= 500) message = "Server error";
       else message = `Request failed (HTTP ${res.status})`;
     }
-    throw new Error(message);
+    throw new ApiRequestError(message, res.status);
   }
   // 204 No Content (and any empty body) has nothing to parse as JSON.
   if (res.status === 204 || res.headers.get("content-length") === "0") {
@@ -202,6 +210,65 @@ export interface PageVersionPublic {
   created_at: string;
 }
 
+export interface MyHubRole {
+  role: "viewer" | "editor" | "admin" | null;
+  is_superuser: boolean;
+}
+
+export interface ProviderModelInfo {
+  name: string;
+  dim?: number | null;
+}
+
+export interface ProviderPublic {
+  id: string;
+  label: string;
+  requires_key: boolean;
+  supports_base_url: boolean;
+  key_env_hint: string;
+  default_base_url: string | null;
+  default_temperature: number | null;
+  llm_models: string[];
+  embedding_models: ProviderModelInfo[];
+  has_llm: boolean;
+  has_embedding: boolean;
+}
+
+export interface UserAISettingsPublic {
+  llm_provider: string | null;
+  llm_model: string | null;
+  has_llm_api_key: boolean;
+}
+
+export interface SystemAISettingsPublic {
+  embedding_provider: string | null;
+  embedding_model: string | null;
+  has_embedding_api_key: boolean;
+}
+
+export interface AISettingsResponse {
+  providers: ProviderPublic[];
+  settings: UserAISettingsPublic;
+  is_superuser: boolean;
+}
+
+export interface AdminAISettingsResponse {
+  providers: ProviderPublic[];
+  settings: SystemAISettingsPublic;
+}
+
+export interface UserAISettingsUpdatePayload {
+  llm_provider?: string | null;
+  llm_model?: string | null;
+  llm_api_key?: string | null;
+}
+
+export interface SystemAISettingsUpdatePayload {
+  embedding_provider?: string | null;
+  embedding_model?: string | null;
+  embedding_api_key?: string | null;
+}
+
 export interface HubMembershipPublic {
   hub_id: string;
   user_id: string;
@@ -234,6 +301,13 @@ export async function fetchHub(
   token: string
 ): Promise<HubPublic> {
   return fetchWithAuth<HubPublic>(`/hubs/${hubId}`, token);
+}
+
+export async function fetchMyHubRole(
+  hubId: string,
+  token: string
+): Promise<MyHubRole> {
+  return fetchWithAuth<MyHubRole>(`/hubs/${hubId}/my-role`, token);
 }
 
 export async function fetchHubPages(
@@ -289,6 +363,19 @@ export async function fetchPageVersions(
   return fetchWithAuth<PageVersionPublic[]>(
     `/hubs/${hubId}/pages/${pageId}/versions`,
     token
+  );
+}
+
+export async function restorePageVersion(
+  hubId: string,
+  pageId: string,
+  versionId: string,
+  token: string
+): Promise<PagePublic> {
+  return fetchWithAuth<PagePublic>(
+    `/hubs/${hubId}/pages/${pageId}/versions/${versionId}/restore`,
+    token,
+    { method: "POST" }
   );
 }
 
@@ -614,4 +701,181 @@ export async function revokeHubGroupPermission(
     token,
     { method: "DELETE" }
   );
+}
+
+// --- Chat ---
+
+export interface ChatSessionPublic {
+  id: string;
+  user_id: string;
+  hub_id: string | null;
+  title: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ChatMessagePublic {
+  id: string;
+  session_id: string;
+  role: string;
+  content: string;
+  sources: ChatSource[] | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ChatSource {
+  chunk_id: string;
+  page_id: string;
+  hub_id: string;
+  chunk_index: number;
+  source_type: string;
+  attachment_id: string | null;
+  content: string;
+}
+
+export interface ChatSessionDetailPublic extends ChatSessionPublic {
+  messages: ChatMessagePublic[];
+}
+
+export interface ChatSessionCreatePayload {
+  title?: string | null;
+  hub_id?: string | null;
+}
+
+export interface ChatMessageCreatePayload {
+  content: string;
+}
+
+export interface ChatStreamEvent {
+  type: string;
+  content?: string | null;
+  message_id?: string | null;
+  sources?: ChatSource[] | null;
+}
+
+export async function listChatSessions(
+  token: string,
+  hubId?: string | null
+): Promise<ChatSessionPublic[]> {
+  const query = hubId ? `?hub_id=${encodeURIComponent(hubId)}` : "";
+  return fetchWithAuth<ChatSessionPublic[]>(`/chat/sessions${query}`, token);
+}
+
+export async function createChatSession(
+  payload: ChatSessionCreatePayload,
+  token: string
+): Promise<ChatSessionPublic> {
+  return fetchWithAuth<ChatSessionPublic>("/chat/sessions", token, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function getChatSession(
+  sessionId: string,
+  token: string
+): Promise<ChatSessionDetailPublic> {
+  return fetchWithAuth<ChatSessionDetailPublic>(`/chat/sessions/${sessionId}`, token);
+}
+
+export async function deleteChatSession(
+  sessionId: string,
+  token: string
+): Promise<void> {
+  await fetchWithAuth<void>(`/chat/sessions/${sessionId}`, token, {
+    method: "DELETE",
+  });
+}
+
+export async function sendChatMessage(
+  sessionId: string,
+  payload: ChatMessageCreatePayload,
+  token: string,
+  onEvent: (event: ChatStreamEvent) => void
+): Promise<void> {
+  const res = await fetch(`${API_BASE}/chat/sessions/${sessionId}/messages`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${token}`,
+      Accept: "text/event-stream",
+    },
+    body: JSON.stringify(payload),
+  });
+
+  if (!res.ok) {
+    let message: string;
+    try {
+      const body = await res.json();
+      message = (body as { detail?: string }).detail || `HTTP ${res.status}`;
+    } catch {
+      message = `Request failed (HTTP ${res.status})`;
+    }
+    throw new ApiRequestError(message, res.status);
+  }
+
+  const reader = res.body?.getReader();
+  if (!reader) {
+    throw new Error("No response body");
+  }
+
+  const decoder = new TextDecoder();
+  let buffer = "";
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+
+    const lines = buffer.split("\n");
+    buffer = lines.pop() || "";
+
+    for (const line of lines) {
+      if (line.startsWith("data: ")) {
+        const jsonStr = line.slice(6);
+        if (jsonStr) {
+          try {
+            const event = JSON.parse(jsonStr) as ChatStreamEvent;
+            onEvent(event);
+            if (event.type === "done" || event.type === "error") {
+              return;
+            }
+          } catch {
+            // Ignore malformed SSE lines
+          }
+        }
+      }
+    }
+  }
+}
+
+// --- AI Settings ---
+
+export async function fetchMyAISettings(token: string): Promise<AISettingsResponse> {
+  return fetchWithAuth<AISettingsResponse>("/me/ai-settings", token);
+}
+
+export async function updateMyAISettings(
+  payload: UserAISettingsUpdatePayload,
+  token: string
+): Promise<UserAISettingsPublic> {
+  return fetchWithAuth<UserAISettingsPublic>("/me/ai-settings", token, {
+    method: "PUT",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function fetchAdminAISettings(token: string): Promise<AdminAISettingsResponse> {
+  return fetchWithAuth<AdminAISettingsResponse>("/admin/ai-settings", token);
+}
+
+export async function updateAdminAISettings(
+  payload: SystemAISettingsUpdatePayload,
+  token: string
+): Promise<SystemAISettingsPublic> {
+  return fetchWithAuth<SystemAISettingsPublic>("/admin/ai-settings", token, {
+    method: "PUT",
+    body: JSON.stringify(payload),
+  });
 }
