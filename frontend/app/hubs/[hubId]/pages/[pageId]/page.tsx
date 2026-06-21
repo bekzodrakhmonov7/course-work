@@ -10,9 +10,12 @@ import { useResolveAttachments } from "@/components/use-resolve-attachments";
 import { PageComments } from "@/components/page-comments";
 import {
   fetchHub,
+  fetchMyHubRole,
   fetchPage,
   fetchPageVersions,
+  restorePageVersion,
   type HubPublic,
+  type MyHubRole,
   type PagePublic,
   type PageVersionPublic,
 } from "@/lib/api";
@@ -23,6 +26,7 @@ export default function PageReaderPage() {
   const { token, user } = useAuth();
   const [hub, setHub] = useState<HubPublic | null>(null);
   const [page, setPage] = useState<PagePublic | null>(null);
+  const [myRole, setMyRole] = useState<MyHubRole | null>(null);
   const [loading, setLoading] = useState(true);
   const contentRef = useRef<HTMLDivElement>(null);
 
@@ -43,10 +47,12 @@ export default function PageReaderPage() {
     Promise.all([
       fetchHub(params.hubId, token),
       fetchPage(params.hubId, params.pageId, token),
+      fetchMyHubRole(params.hubId, token),
     ])
-      .then(([h, p]) => {
+      .then(([h, p, r]) => {
         setHub(h);
         setPage(p);
+        setMyRole(r);
       })
       .catch(() => router.push("/dashboard"))
       .finally(() => setLoading(false));
@@ -80,6 +86,23 @@ export default function PageReaderPage() {
       } finally {
         setVersionsLoading(false);
       }
+    }
+  }
+
+  async function handleRestore() {
+    if (!token || !params.hubId || !params.pageId || !viewingVersion) return;
+    try {
+      const restored = await restorePageVersion(
+        params.hubId,
+        params.pageId,
+        viewingVersion.id,
+        token
+      );
+      setPage(restored);
+      setVersions([]); // force refetch on next dropdown open
+      setViewingVersion(null);
+    } catch (err) {
+      console.error("Restore failed:", err);
     }
   }
 
@@ -234,12 +257,20 @@ export default function PageReaderPage() {
                   <span className="font-semibold">v{viewingVersion.version_number}</span>
                   {" "}from {timeAgo(viewingVersion.created_at)} — not the latest.
                 </div>
-                <button
-                  onClick={() => setViewingVersion(null)}
-                  className="inline-flex items-center justify-center rounded-md bg-[#2563EB] px-3 py-1.5 text-sm font-medium text-white hover:bg-[#1D4ED8] active:scale-[0.98] transition-all shrink-0"
-                >
-                  Back to latest
-                </button>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    onClick={handleRestore}
+                    className="inline-flex items-center justify-center rounded-md bg-[#2563EB] px-3 py-1.5 text-sm font-medium text-white hover:bg-[#1D4ED8] active:scale-[0.98] transition-all"
+                  >
+                    Restore this version
+                  </button>
+                  <button
+                    onClick={() => setViewingVersion(null)}
+                    className="inline-flex items-center justify-center rounded-md bg-white border border-[#C3C6D7] px-3 py-1.5 text-sm font-medium text-[#0B1C30] hover:bg-[#F1F4FF] active:scale-[0.98] transition-all"
+                  >
+                    Back to latest
+                  </button>
+                </div>
               </div>
             )}
 
@@ -259,6 +290,11 @@ export default function PageReaderPage() {
                 pageId={params.pageId}
                 token={token}
                 currentUserId={user?.id ?? null}
+                canModerate={
+                  user?.is_superuser === true ||
+                  myRole?.role === "admin" ||
+                  myRole?.role === "editor"
+                }
               />
             )}
 

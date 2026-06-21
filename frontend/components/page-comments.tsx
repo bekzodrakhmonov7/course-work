@@ -18,6 +18,7 @@ interface PageCommentsProps {
   pageId: string;
   token: string;
   currentUserId: string | null;
+  canModerate?: boolean;
 }
 
 interface CommentNode extends CommentPublic {
@@ -62,6 +63,7 @@ export function PageComments({
   pageId,
   token,
   currentUserId,
+  canModerate,
 }: PageCommentsProps) {
   const [comments, setComments] = useState<CommentPublic[]>([]);
   const [loading, setLoading] = useState(true);
@@ -233,6 +235,7 @@ export function PageComments({
               node={node}
               depth={0}
               currentUserId={currentUserId}
+              canModerate={canModerate}
               submitting={submitting}
               onCreateReply={handleCreate}
               onUpdate={handleUpdate}
@@ -249,6 +252,7 @@ interface CommentItemProps {
   node: CommentNode;
   depth: number;
   currentUserId: string | null;
+  canModerate?: boolean;
   submitting: boolean;
   onCreateReply: (body: string, parentId: string) => Promise<CommentPublic>;
   onUpdate: (commentId: string, body: string) => Promise<void>;
@@ -259,6 +263,7 @@ function CommentItem({
   node,
   depth,
   currentUserId,
+  canModerate,
   submitting,
   onCreateReply,
   onUpdate,
@@ -381,28 +386,32 @@ function CommentItem({
         {/* Actions */}
         {!editing && (
           <div className="ml-7 mt-1.5 flex items-center gap-3">
-            <button
-              onClick={() => {
-                setReplyOpen((v) => !v);
-                setReplyBody("");
-              }}
-              className="inline-flex items-center gap-1 text-xs font-medium text-[#737686] hover:text-[#2563EB] transition-colors"
-            >
-              <Icon name="reply" className="text-[14px]" />
-              Reply
-            </button>
+            {depth < 2 && (
+              <button
+                onClick={() => {
+                  setReplyOpen((v) => !v);
+                  setReplyBody("");
+                }}
+                className="inline-flex items-center gap-1 text-xs font-medium text-[#737686] hover:text-[#2563EB] transition-colors"
+              >
+                <Icon name="reply" className="text-[14px]" />
+                Reply
+              </button>
+            )}
             {isOwn && (
+              <button
+                onClick={() => {
+                  setEditing(true);
+                  setEditBody(node.body);
+                }}
+                className="inline-flex items-center gap-1 text-xs font-medium text-[#737686] hover:text-[#2563EB] transition-colors"
+              >
+                <Icon name="edit" className="text-[14px]" />
+                Edit
+              </button>
+            )}
+            {(isOwn || canModerate) && (
               <>
-                <button
-                  onClick={() => {
-                    setEditing(true);
-                    setEditBody(node.body);
-                  }}
-                  className="inline-flex items-center gap-1 text-xs font-medium text-[#737686] hover:text-[#2563EB] transition-colors"
-                >
-                  <Icon name="edit" className="text-[14px]" />
-                  Edit
-                </button>
                 {confirmDelete ? (
                   <>
                     <span className="text-xs text-[#737686]">Delete?</span>
@@ -477,6 +486,7 @@ function CommentItem({
               node={child}
               depth={depth + 1}
               currentUserId={currentUserId}
+              canModerate={canModerate}
               submitting={submitting}
               onCreateReply={onCreateReply}
               onUpdate={onUpdate}
