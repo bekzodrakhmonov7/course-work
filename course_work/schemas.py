@@ -193,6 +193,11 @@ class SignedUrlResponse(BaseModel):
     expires_in: int
 
 
+class MyHubRoleResponse(BaseModel):
+    role: HubRole | None
+    is_superuser: bool
+
+
 class CommentCreate(BaseModel):
     body: str = Field(min_length=1, max_length=10000)
     parent_comment_id: UUID | None = None
@@ -213,6 +218,131 @@ class CommentPublic(BaseModel):
     created_by: UserBrief | None = None
     created_at: datetime
     updated_at: datetime
+
+
+class ProviderModelInfo(BaseModel):
+    name: str
+    dim: int | None = None
+
+
+class ProviderPublic(BaseModel):
+    id: str
+    label: str
+    requires_key: bool
+    supports_base_url: bool
+    key_env_hint: str
+    default_base_url: str | None = None
+    default_temperature: float | None = None
+    llm_models: list[str]
+    embedding_models: list[ProviderModelInfo]
+    has_llm: bool
+    has_embedding: bool
+
+
+class UserAISettingsUpdate(BaseModel):
+    llm_provider: str | None = None
+    llm_model: str | None = None
+    llm_api_key: str | None = None
+
+
+class UserAISettingsPublic(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    llm_provider: str | None = None
+    llm_model: str | None = None
+    has_llm_api_key: bool
+
+
+class SystemAISettingsUpdate(BaseModel):
+    embedding_provider: str | None = None
+    embedding_model: str | None = None
+    embedding_api_key: str | None = None
+
+
+class SystemAISettingsPublic(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    embedding_provider: str | None = None
+    embedding_model: str | None = None
+    has_embedding_api_key: bool
+
+
+class AISettingsResponse(BaseModel):
+    providers: list[ProviderPublic]
+    settings: UserAISettingsPublic
+    is_superuser: bool
+
+
+class AdminAISettingsResponse(BaseModel):
+    providers: list[ProviderPublic]
+    settings: SystemAISettingsPublic
+
+
+class ChatSessionCreate(BaseModel):
+    title: str | None = Field(default=None, max_length=255)
+    hub_id: UUID | None = None
+
+
+class ChatSessionPublic(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    user_id: UUID
+    hub_id: UUID | None = None
+    title: str | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class ChatMessageCreate(BaseModel):
+    content: str = Field(min_length=1, max_length=50000)
+
+
+class ChatSource(BaseModel):
+    chunk_id: UUID
+    page_id: UUID
+    hub_id: UUID
+    chunk_index: int
+    source_type: str
+    attachment_id: UUID | None = None
+    content: str = Field(max_length=2000)
+
+
+class ChatMessagePublic(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    session_id: UUID
+    role: str
+    content: str
+    sources: list[ChatSource] | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class ChatSessionDetailPublic(ChatSessionPublic):
+    messages: list[ChatMessagePublic] = Field(default_factory=list)
+
+
+class ChatStreamEvent(BaseModel):
+    type: str  # "token", "sources", "done", "error"
+    content: str | None = None
+    message_id: UUID | None = None
+    sources: list[ChatSource] | None = None
+
+
+class ReindexResult(BaseModel):
+    page_id: UUID
+    status: str  # "ok" | "error"
+    chunks: int | None = None
+    error: str | None = None
+
+
+class ReindexResponse(BaseModel):
+    total_pages: int
+    reindexed: int
+    failed: int
+    results: list[ReindexResult]
 
 
 # Resolve forward references (PagePublic references AttachmentPublic above).

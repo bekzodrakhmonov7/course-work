@@ -25,6 +25,20 @@ class Settings(BaseSettings):
     supabase_bucket: str = "attachments"
     local_storage_dir: str = "uploads"
 
+    # AI Configuration
+    ai_settings_enc_key: str | None = None
+    ai_llm_provider: str | None = None
+    ai_llm_model: str | None = None
+    ai_llm_api_key: str | None = None
+    ai_llm_base_url: str | None = None
+    ai_embedding_provider: str | None = None
+    ai_embedding_model: str | None = None
+    ai_embedding_api_key: str | None = None
+    ai_embedding_base_url: str | None = None
+    ai_chunk_tokenizer: str = "sentence-transformers/all-MiniLM-L6-v2"
+    ai_chunk_size: int = 500
+    ai_chunk_overlap: int = 50
+
     @property
     def sqlalchemy_database_url(self) -> str:
         if self.database_url.startswith("postgresql://"):

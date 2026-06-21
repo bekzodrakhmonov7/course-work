@@ -35,6 +35,13 @@ engine_url, engine_connect_args = _engine_options()
 engine = create_async_engine(engine_url, connect_args=engine_connect_args, pool_pre_ping=True)
 AsyncSessionLocal = async_sessionmaker(engine, expire_on_commit=False)
 
+# pgvector type registration: pgvector.sqlalchemy.Vector handles serialization
+# via bind/result processors, so ORM INSERTs and UPDATEs work out of the box.
+# For raw text() queries that pass vectors as parameters (e.g. distance search
+# with the <=> operator), use pgvector.Vector._to_db() to produce the canonical
+# text representation.  The pgvector asyncpg binary codec is not registered
+# here, so raw SQL parameters are sent as text and parsed by Postgres.
+
 
 async def get_session() -> AsyncIterator[AsyncSession]:
     async with AsyncSessionLocal() as session:

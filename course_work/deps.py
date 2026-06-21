@@ -159,3 +159,20 @@ async def require_hub_role(
     if membership is None or membership.role not in allowed_roles:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient hub role")
     return membership
+
+
+async def get_accessible_hub_ids(session: AsyncSession, user: User) -> list[UUID]:
+    """Return all hub IDs the user can access (for RAG retriever RBAC)."""
+    if user.is_superuser:
+        result = await session.scalars(select(Hub.id))
+        return list(result)
+
+    direct = await session.scalars(
+        select(HubMembership.hub_id).where(HubMembership.user_id == user.id)
+    )
+    via_group = await session.scalars(
+        select(HubGroupPermission.hub_id)
+        .join(GroupMember, GroupMember.group_id == HubGroupPermission.group_id)
+        .where(GroupMember.user_id == user.id)
+    )
+    return list(set(direct) | set(via_group))

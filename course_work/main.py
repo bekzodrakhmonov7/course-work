@@ -3,7 +3,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from course_work.config import get_settings
-from course_work.routers import attachments, auth, comments, groups, pages, hubs, users
+from course_work.routers import ai_settings, attachments, auth, chat, comments, groups, pages, hubs, users
 
 
 def create_app() -> FastAPI:
@@ -30,7 +30,9 @@ def create_app() -> FastAPI:
     app.include_router(pages.router)
     app.include_router(comments.router)
     app.include_router(groups.router)
+    app.include_router(ai_settings.router)
     app.include_router(attachments.router)
+    app.include_router(chat.router)
 
     @app.get("/health", tags=["health"])
     async def health() -> dict[str, str]:
