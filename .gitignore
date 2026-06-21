@@ -17,6 +17,7 @@ uploads/
 
 # Test artifacts
 test.db
+test-results/
 
 
 # Frontend build output
