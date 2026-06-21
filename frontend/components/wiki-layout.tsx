@@ -97,6 +97,15 @@ export function WikiSidebar({
             <span className="text-[13px] font-medium">Home</span>
           </Link>
 
+          {/* Chat */}
+          <Link
+            href="/chat"
+            className="flex items-center gap-3 text-[#737686] hover:bg-[#EAEDFF] transition-all px-3 py-1.5 rounded-lg"
+          >
+            <Icon name="chat" className="text-[18px]" />
+            <span className="text-[13px] font-medium">Chat</span>
+          </Link>
+
           {/* Hubs Section */}
           <div className="mt-4">
             <div className="flex items-center gap-2 px-3 py-1 text-xs font-semibold text-[#737686] uppercase tracking-wider">
@@ -180,6 +189,21 @@ export function WikiSidebar({
                 </div>
               </div>
             )}
+
+            <div className="mt-4">
+              <div className="flex items-center gap-2 px-3 py-1 text-xs font-semibold text-[#737686] uppercase tracking-wider">
+                Settings
+              </div>
+              <div className="pl-3 space-y-1">
+                <Link
+                  href="/settings/ai"
+                  className="flex items-center gap-3 text-[#737686] hover:bg-[#EAEDFF] transition-all px-3 py-1.5 rounded-lg"
+                >
+                  <Icon name="settings" className="text-[18px]" />
+                  <span className="text-[13px] font-medium">AI Settings</span>
+                </Link>
+              </div>
+            </div>
           </nav>
         </div>
 
