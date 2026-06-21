@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from course_work.deps import get_current_user, get_db
-from course_work.models import ChatMessage, ChatMessageRole, ChatSession, User
+from course_work.models import Attachment, ChatMessage, ChatMessageRole, ChatSession, Page, User
 from course_work.schemas import (
     ChatMessageCreate,
     ChatMessagePublic,
@@ -54,20 +54,62 @@ def _format_docs(docs: list) -> str:
     )
 
 
-def _docs_to_sources(docs: list) -> list[ChatSource]:
-    """Convert retrieved Documents to ChatSource schemas."""
+async def _docs_to_sources(session: AsyncSession, docs: list) -> list[ChatSource]:
+    """Convert retrieved Documents to ChatSource schemas with titles."""
+    from uuid import UUID
+
+    # Collect unique page_ids and attachment_ids for batch lookup
+    page_ids: set[UUID] = set()
+    attachment_ids: set[UUID] = set()
+    for doc in docs:
+        meta = doc.metadata
+        pid = meta.get("page_id")
+        if pid:
+            page_ids.add(UUID(str(pid)))
+        aid = meta.get("attachment_id")
+        if aid:
+            attachment_ids.add(UUID(str(aid)))
+
+    # Batch query page titles
+    page_titles: dict[str, str] = {}
+    if page_ids:
+        result = await session.execute(
+            select(Page.id, Page.title).where(Page.id.in_(list(page_ids)))
+        )
+        for row in result.mappings():
+            page_titles[str(row["id"])] = row["title"] or "Untitled page"
+
+    # Batch query attachment filenames
+    attachment_names: dict[str, str] = {}
+    if attachment_ids:
+        result = await session.execute(
+            select(Attachment.id, Attachment.filename).where(Attachment.id.in_(list(attachment_ids)))
+        )
+        for row in result.mappings():
+            attachment_names[str(row["id"])] = row["filename"] or "Unnamed file"
+
     sources = []
     for doc in docs:
         meta = doc.metadata
+        source_type = meta.get("source_type", "page")
+        attachment_id = meta.get("attachment_id")
+        page_id = meta.get("page_id")
+
+        if source_type == "attachment" and attachment_id:
+            title = attachment_names.get(str(attachment_id), "Unknown attachment")
+        else:
+            title = page_titles.get(str(page_id), "Unknown page")
+
         sources.append(
             ChatSource(
                 chunk_id=meta.get("chunk_id"),
-                page_id=meta.get("page_id"),
+                page_id=page_id,
                 hub_id=meta.get("hub_id"),
                 chunk_index=meta.get("chunk_index", 0),
-                source_type=meta.get("source_type", "page"),
-                attachment_id=meta.get("attachment_id"),
+                source_type=source_type,
+                attachment_id=attachment_id,
                 content=doc.page_content[:2000],
+                title=title,
             )
         )
     return sources
@@ -98,7 +140,7 @@ async def _stream_chat_response(
             hub_scope=chat_session.hub_id,
         )
         docs = await retriever._aget_relevant_documents(user_message.content)
-        sources = _docs_to_sources(docs)
+        sources = await _docs_to_sources(session, docs)
 
         # Yield sources event so UI can show citations immediately
         yield f"data: {json.dumps({'type': 'sources', 'sources': [s.model_dump(mode='json') for s in sources]})}\n\n"

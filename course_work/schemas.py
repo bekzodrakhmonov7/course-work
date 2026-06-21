@@ -306,6 +306,7 @@ class ChatSource(BaseModel):
     source_type: str
     attachment_id: UUID | None = None
     content: str = Field(max_length=2000)
+    title: str = "Unknown"
 
 
 class ChatMessagePublic(BaseModel):

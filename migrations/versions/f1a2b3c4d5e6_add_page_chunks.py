@@ -10,8 +10,6 @@ import uuid
 from alembic import op
 import sqlalchemy as sa
 
-from course_work.config import get_settings
-
 try:
     from pgvector.sqlalchemy import Vector as PGVector
 except ImportError:
@@ -29,7 +27,10 @@ def upgrade() -> None:
     if dialect == "postgresql":
         op.execute("CREATE EXTENSION IF NOT EXISTS vector")
 
-    dim = get_settings().ai_embedding_dim
+    # Hardcoded 1536 — this migration is superseded by m2n3o4p5q6r7 which
+    # changes the column to PGVector(4096). The initial dim only needs to
+    # be valid for the CREATE COLUMN statement.
+    dim = 1536
 
     op.create_table(
         "page_chunks",

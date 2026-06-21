@@ -34,12 +34,14 @@ def _get_chunker() -> Any:
     global _chunker
     if _chunker is None:
         from docling_core.transforms.chunker import HybridChunker
+        from docling_core.transforms.chunker.tokenizer.huggingface import HuggingFaceTokenizer
 
         settings = get_settings()
-        _chunker = HybridChunker(
+        tokenizer = HuggingFaceTokenizer(
             tokenizer=settings.ai_chunk_tokenizer,
-            chunk_size=settings.ai_chunk_size,
+            max_tokens=settings.ai_chunk_size,
         )
+        _chunker = HybridChunker(tokenizer=tokenizer)
     return _chunker
 
 
@@ -53,7 +55,28 @@ def _docling_convert(path: Path) -> Any:
 def _chunk_document(doc: Any) -> list[str]:
     """Run HybridChunker on a DoclingDocument and return chunk texts."""
     chunker = _get_chunker()
-    return [chunk.text for chunk in chunker.chunk(doc) if chunk.text]
+    chunks = [chunk.text for chunk in chunker.chunk(doc) if chunk.text]
+    return _apply_overlap(chunks)
+
+
+def _apply_overlap(chunks: list[str]) -> list[str]:
+    """Add overlap between adjacent chunks by prepending the tail of the previous chunk.
+
+    HybridChunker doesn't support overlap natively, so we post-process:
+    for each chunk after the first, prepend the last `overlap` characters
+    of the previous chunk (approximating token overlap as char overlap).
+    """
+    settings = get_settings()
+    overlap = settings.ai_chunk_overlap
+    if overlap <= 0 or len(chunks) < 2:
+        return chunks
+    # Convert token overlap to approximate char overlap (~4 chars/token)
+    overlap_chars = overlap * 4
+    result = [chunks[0]]
+    for i in range(1, len(chunks)):
+        prev_tail = chunks[i - 1][-overlap_chars:]
+        result.append(prev_tail + " " + chunks[i])
+    return result
 
 
 def _write_temp(content: bytes | str, suffix: str) -> Path:

@@ -7,6 +7,7 @@ import { WikiLayout, WikiTopbar, WikiSkeleton } from "@/components/wiki-layout";
 import { Icon } from "@/components/ui/icon";
 import { Spinner } from "@/components/ui/spinner";
 import { useResolveAttachments } from "@/components/use-resolve-attachments";
+import { useAttachmentClicks } from "@/components/use-attachment-clicks";
 import { PageComments } from "@/components/page-comments";
 import {
   fetchHub,
@@ -115,6 +116,15 @@ export default function PageReaderPage() {
     token,
     attachments: page?.attachments ?? [],
     revision: contentRevision,
+  });
+
+  // Proxy attachment downloads through the backend to avoid CORS.
+  useAttachmentClicks({
+    containerRef: contentRef,
+    hubId: params.hubId,
+    pageId: params.pageId,
+    token,
+    ready: !loading && !!page,
   });
 
   // Bump the revision whenever we switch which version is displayed so the

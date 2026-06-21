@@ -2,7 +2,7 @@ import uuid
 from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, UploadFile, status
-from fastapi.responses import FileResponse
+from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -101,7 +101,7 @@ async def upload_attachment(
     attachment_id = uuid.uuid4()
     storage_path = f"{hub_id}/{page_id}/{attachment_id}/{filename}"
 
-    # 4. Upload file to storage backend
+    # 4. Upload file to Supabase Storage
     storage_service = get_storage_service()
     await storage_service.upload_file(storage_path, content, content_type)
 
@@ -187,6 +187,54 @@ async def get_attachment_signed_url(
     return {"url": url, "expires_in": expires_in}
 
 
+@router.get(
+    "/hubs/{hub_id}/pages/{page_id}/attachments/{attachment_id}/download",
+)
+async def download_attachment_proxy(
+    hub_id: UUID,
+    page_id: UUID,
+    attachment_id: UUID,
+    session: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Proxy download through the backend to avoid CORS issues with Supabase signed URLs."""
+    await get_hub_or_404(session, hub_id)
+    await require_hub_role(
+        session,
+        hub_id,
+        current_user,
+        {HubRole.admin, HubRole.editor, HubRole.viewer},
+    )
+    await _get_page_or_404(session, hub_id, page_id)
+
+    attachment = await session.scalar(
+        select(Attachment).where(
+            Attachment.id == attachment_id, Attachment.page_id == page_id
+        )
+    )
+    if attachment is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Attachment not found"
+        )
+
+    storage_service = get_storage_service()
+    try:
+        file_bytes = await storage_service.download_file(attachment.storage_path)
+    except RuntimeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Failed to retrieve file from storage: {exc}",
+        )
+
+    return StreamingResponse(
+        iter([file_bytes]),
+        media_type=attachment.content_type or "application/octet-stream",
+        headers={
+            "Content-Disposition": f'attachment; filename="{attachment.filename}"'
+        },
+    )
+
+
 @router.delete(
     "/hubs/{hub_id}/pages/{page_id}/attachments/{attachment_id}",
     status_code=status.HTTP_204_NO_CONTENT,
@@ -215,7 +263,7 @@ async def delete_attachment(
             status_code=status.HTTP_404_NOT_FOUND, detail="Attachment not found"
         )
 
-    # 1. Delete from storage backend
+    # 1. Delete from Supabase Storage
     storage_service = get_storage_service()
     await storage_service.delete_file(attachment.storage_path)
 
@@ -223,43 +271,3 @@ async def delete_attachment(
     await session.delete(attachment)
     await session.commit()
     background_tasks.add_task(bg_delete_attachment_chunks, attachment_id)
-
-
-@router.get("/attachments/signed-download")
-async def signed_download(
-    token: str,
-    session: AsyncSession = Depends(get_db),
-) -> FileResponse:
-    storage_service = get_storage_service()
-    try:
-        attachment_id = storage_service.verify_signed_download_token(token)
-    except ValueError as e:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)
-        ) from e
-
-    attachment = await session.get(Attachment, attachment_id)
-    if attachment is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Attachment not found"
-        )
-
-    if storage_service.backend == "supabase":
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Signed download only supported on local storage backend. Use generated Supabase signed URL.",
-        )
-
-    # Serve file from local storage
-    file_path = storage_service.local_dir / attachment.storage_path
-    if not file_path.exists():
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Physical file not found on storage server",
-        )
-
-    return FileResponse(
-        path=file_path,
-        filename=attachment.filename,
-        media_type=attachment.content_type,
-    )

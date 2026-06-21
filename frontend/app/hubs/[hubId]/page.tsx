@@ -70,9 +70,9 @@ export default function HubDashboardPage() {
           </div>
           <div className="flex items-center gap-2">
             <Link
-              href={`/hubs/${hub.id}/chat`}
+              href="/chat"
               className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-[#737686] transition-colors hover:bg-[#F1F4FF] hover:text-[#2563EB]"
-              title="Chat about this hub"
+              title="Chat"
             >
               <Icon name="chat" className="text-[20px]" />
             </Link>

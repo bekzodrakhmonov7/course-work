@@ -6,26 +6,14 @@ import {
   ChatSessionPublic,
   createChatSession,
   deleteChatSession,
-  getChatSession,
   listChatSessions,
 } from "@/lib/api";
 import { useAuth } from "@/components/auth-provider";
 import { Icon } from "@/components/ui/icon";
 import { ChatPanel } from "@/components/chat-panel";
 
-function timeAgo(dateStr: string): string {
-  const seconds = Math.floor((Date.now() - new Date(dateStr).getTime()) / 1000);
-  if (seconds < 60) return "just now";
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return `${minutes}m ago`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}h ago`;
-  const days = Math.floor(hours / 24);
-  return `${days}d ago`;
-}
-
 export default function ChatPage() {
-  const { token, user } = useAuth();
+  const { token } = useAuth();
   const router = useRouter();
   const [sessions, setSessions] = useState<ChatSessionPublic[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
@@ -46,10 +34,6 @@ export default function ChatPage() {
     } catch (err) {
       console.error("Failed to load sessions:", err);
     }
-  }
-
-  async function selectSession(sessionId: string) {
-    setActiveSessionId(sessionId);
   }
 
   async function handleNewSession() {
@@ -77,9 +61,7 @@ export default function ChatPage() {
     }
   }
 
-  if (!token) {
-    return null;
-  }
+  if (!token) return null;
 
   return (
     <div className="flex h-screen bg-[#F8FAFC]">
@@ -98,7 +80,7 @@ export default function ChatPage() {
           {sessions.map((session) => (
             <div
               key={session.id}
-              onClick={() => selectSession(session.id)}
+              onClick={() => setActiveSessionId(session.id)}
               className={`group flex items-center justify-between px-3 py-2.5 rounded-lg cursor-pointer text-sm transition-colors ${
                 activeSessionId === session.id
                   ? "bg-[#EFF6FF] text-[#2563EB]"

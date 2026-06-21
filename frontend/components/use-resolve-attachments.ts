@@ -10,13 +10,11 @@ import {
 export const ATTACHMENT_PREFIX = "attachment:";
 
 interface UseResolveAttachmentsArgs {
-  /** Container element whose descendant img/a nodes will be resolved. */
   containerRef: React.RefObject<HTMLElement | null>;
   hubId?: string | null;
   pageId?: string | null;
   token?: string | null;
   attachments: AttachmentPublic[];
-  /** Bumps when the rendered DOM content changes (e.g. editor transactions). */
   revision?: number;
 }
 
@@ -25,30 +23,8 @@ interface CachedUrl {
   fetchedAt: number;
 }
 
-// Slightly under the backend's 15-minute default signed-URL lifetime.
 const URL_TTL_MS = 10 * 60 * 1000;
 
-/**
- * The local storage backend returns relative signed-download paths like
- * "/attachments/signed-download?token=...". Such paths must go through the
- * Next.js dev proxy (/api/:path* -> backend) or the browser will hit a 404
- * on the Next.js server. Absolute URLs (Supabase) are returned unchanged.
- */
-function toBrowserUrl(url: string): string {
-  if (url.startsWith("/") && !url.startsWith("/api/")) {
-    return `/api${url}`;
-  }
-  return url;
-}
-
-/**
- * Resolves stable `attachment:<uuid>` placeholders (in img[src] / a[href])
- * to fresh short-lived signed download URLs. Used by both the wiki reader
- * and the Tiptap editor so persisted page HTML never embeds expiring URLs.
- *
- * 404 responses are treated as definitive "unavailable on this page" and the
- * element is replaced with a styled placeholder; other errors are retried.
- */
 export function useResolveAttachments({
   containerRef,
   hubId,
@@ -59,54 +35,59 @@ export function useResolveAttachments({
 }: UseResolveAttachmentsArgs) {
   const cacheRef = useRef<Map<string, CachedUrl>>(new Map());
   const failedIdsRef = useRef<Set<string>>(new Set());
+  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useLayoutEffect(() => {
     const container = containerRef.current;
     if (!container || !hubId || !pageId || !token) return;
 
-    const selector = `img[src^="${ATTACHMENT_PREFIX}"], a[href^="${ATTACHMENT_PREFIX}"]`;
-    const els = Array.from(
-      container.querySelectorAll<HTMLElement>(selector)
-    );
-    if (els.length === 0) return;
-
+    const _hubId = hubId;
+    const _pageId = pageId;
+    const _token = token;
     const byId = new Map(attachments.map((a) => [a.id, a]));
     const cache = cacheRef.current;
     const failedIds = failedIdsRef.current;
-    const now = Date.now();
 
-    // Collect unique attachment ids that still need a (fresh) signed URL.
-    const idsToFetch = new Set<string>();
-    const plan: { el: HTMLElement; id: string; isImg: boolean }[] = [];
+    function resolve() {
+      if (!container) return;
+      const els = Array.from(
+        container.querySelectorAll<HTMLElement>(
+          `img[src^="${ATTACHMENT_PREFIX}"], a[href^="${ATTACHMENT_PREFIX}"]`
+        )
+      );
+      if (els.length === 0) return;
 
-    for (const el of els) {
-      const isImg = el.tagName.toLowerCase() === "img";
-      const raw = el.getAttribute(isImg ? "src" : "href") || "";
-      const id = raw.slice(ATTACHMENT_PREFIX.length);
-      if (!id) continue;
+      const now = Date.now();
+      const idsToFetch = new Set<string>();
+      const plan: { el: HTMLElement; id: string; isImg: boolean }[] = [];
 
-      if (failedIds.has(id)) {
-        applyUnavailable(el, isImg);
-        continue;
+      for (const el of els) {
+        const isImg = el.tagName.toLowerCase() === "img";
+        const raw = el.getAttribute(isImg ? "src" : "href") || "";
+        if (!raw.startsWith(ATTACHMENT_PREFIX)) continue;
+        const id = raw.slice(ATTACHMENT_PREFIX.length);
+        if (!id) continue;
+
+        if (failedIds.has(id)) {
+          applyUnavailable(el, isImg);
+          continue;
+        }
+
+        const cached = cache.get(id);
+        if (cached && now - cached.fetchedAt < URL_TTL_MS) {
+          applyResolvedUrl(el, isImg, cached.url, byId.get(id));
+        } else {
+          idsToFetch.add(id);
+          plan.push({ el, id, isImg });
+        }
       }
 
-      const cached = cache.get(id);
-      if (cached && now - cached.fetchedAt < URL_TTL_MS) {
-        applyResolvedUrl(el, isImg, cached.url, byId.get(id));
-      } else {
-        idsToFetch.add(id);
-      }
-      plan.push({ el, id, isImg });
-    }
+      if (idsToFetch.size === 0) return;
 
-    if (idsToFetch.size === 0) return;
-    let cancelled = false;
-
-    (async () => {
-      const entries = await Promise.all(
+      Promise.all(
         Array.from(idsToFetch).map(async (id) => {
           try {
-            const res = await getAttachmentSignedUrl(hubId, pageId, id, token);
+            const res = await getAttachmentSignedUrl(_hubId, _pageId, id, _token);
             return [id, res.url] as const;
           } catch (err) {
             if (err instanceof ApiRequestError && err.status === 404) {
@@ -116,31 +97,38 @@ export function useResolveAttachments({
             return null;
           }
         })
-      );
-      if (cancelled) return;
-      for (const entry of entries) {
-        if (!entry) continue;
-        const [id, url] = entry;
-        cache.set(id, { url: toBrowserUrl(url), fetchedAt: Date.now() });
-      }
-      for (const { el, id, isImg } of plan) {
-        if (failedIds.has(id)) {
-          applyUnavailable(el, isImg);
-          continue;
+      ).then((entries) => {
+        for (const entry of entries) {
+          if (!entry) continue;
+          const [id, url] = entry;
+          cache.set(id, { url, fetchedAt: Date.now() });
         }
-        const cached = cache.get(id);
-        if (!cached) continue;
-        const stillPlaceholder =
-          (el.getAttribute(isImg ? "src" : "href") || "").startsWith(
+        for (const { el, id, isImg } of plan) {
+          if (failedIds.has(id)) {
+            applyUnavailable(el, isImg);
+            continue;
+          }
+          const cached = cache.get(id);
+          if (!cached) continue;
+          const stillPlaceholder = (el.getAttribute(isImg ? "src" : "href") || "").startsWith(
             ATTACHMENT_PREFIX
           );
-        if (!stillPlaceholder) continue;
-        applyResolvedUrl(el, isImg, cached.url, byId.get(id));
-      }
-    })();
+          if (!stillPlaceholder) continue;
+          applyResolvedUrl(el, isImg, cached.url, byId.get(id));
+        }
+      });
+    }
+
+    // Debounce so rapid revision bumps (e.g. every keystroke in Tiptap)
+    // don't trigger a DOM scan on each one.
+    if (debounceRef.current) clearTimeout(debounceRef.current);
+    debounceRef.current = setTimeout(resolve, 200);
 
     return () => {
-      cancelled = true;
+      if (debounceRef.current) {
+        clearTimeout(debounceRef.current);
+        debounceRef.current = null;
+      }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [containerRef, hubId, pageId, token, attachments, revision]);
@@ -161,9 +149,12 @@ function applyResolvedUrl(
       if (!el.getAttribute("title")) el.setAttribute("title", meta.filename);
     }
   } else {
-    el.setAttribute("href", url);
+    // Replace href with a no-op so the browser doesn't try to open
+    // attachment: as an external protocol (xdg-open).
+    el.setAttribute("href", "javascript:void(0)");
     el.removeAttribute("data-unavailable");
     if (meta) {
+      el.setAttribute("data-attachment-id", meta.id);
       el.setAttribute("download", meta.filename);
       if (!el.getAttribute("title")) {
         el.setAttribute("title", `Download ${meta.filename}`);
@@ -178,7 +169,7 @@ function applyUnavailable(el: HTMLElement, isImg: boolean) {
     el.setAttribute("alt", "Attachment unavailable");
     el.setAttribute("data-unavailable", "true");
   } else {
-    el.removeAttribute("href");
+    el.setAttribute("href", "javascript:void(0)");
     el.textContent = "Attachment unavailable";
     el.setAttribute("data-unavailable", "true");
   }

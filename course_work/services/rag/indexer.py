@@ -58,9 +58,26 @@ async def _get_embedding_model(session: AsyncSession):
 
 
 async def _embed_chunks(session: AsyncSession, texts: list[str]) -> tuple[list[list[float]], int]:
-    """Embed a list of text chunks using the system embedding model. Returns (padded_vectors, dimension)."""
+    """Embed a list of text chunks using the system embedding model. Returns (padded_vectors, dimension).
+
+    Handles rate-limit errors gracefully: if the provider returns 429, log a clear
+    message and return empty vectors so the caller can decide whether to abort.
+    """
     embedding = await _get_embedding_model(session)
-    vectors = await embedding.aembed_documents(texts)
+    try:
+        vectors = await embedding.aembed_documents(texts)
+    except Exception as exc:
+        # Detect rate-limit / quota-exceeded errors from common providers
+        err_str = str(exc).lower()
+        if any(k in err_str for k in ("rate limit", "quota", "resource_exhausted", "429")):
+            logger.warning(
+                "Embedding rate limit hit (%s). Skipping indexing for %d chunks. "
+                "Chunks will not be searchable until rate limit resets.",
+                type(exc).__name__,
+                len(texts),
+            )
+            return [], 0
+        raise
     dim = len(vectors[0]) if vectors else 0
     padded = [_pad_vector(v) for v in vectors]
     return padded, dim
@@ -114,22 +131,11 @@ async def index_attachment(session: AsyncSession, page: Page, attachment: Attach
     """Download attachment, extract, chunk, embed, and store. Returns chunk count."""
     storage = get_storage_service()
 
-    # Determine storage backend to read file
-    if storage.backend == "supabase":
-        # For Supabase, we need to download the file
-        # This requires a signed URL or direct download
-        # For now, we'll skip Supabase attachments in indexing
-        # (local storage reads directly from disk)
-        logger.warning("Supabase attachment indexing not yet implemented: %s", attachment.id)
+    try:
+        content = await storage.download_file(attachment.storage_path)
+    except RuntimeError as exc:
+        logger.warning("Failed to download attachment %s: %s", attachment.id, exc)
         return 0
-
-    # Local storage: read directly
-    file_path = storage.local_dir / attachment.storage_path
-    if not file_path.exists():
-        logger.warning("Attachment file not found: %s", file_path)
-        return 0
-
-    content = file_path.read_bytes()
     chunks = extract_and_chunk_bytes(content, attachment.content_type, attachment.filename)
     if not chunks:
         await _delete_attachment_chunks(session, attachment.id)

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
 import { useAuth } from "@/components/auth-provider";
@@ -9,8 +9,11 @@ import { Spinner } from "@/components/ui/spinner";
 import { Icon } from "@/components/ui/icon";
 import { cn } from "@/lib/utils";
 import {
+  deleteChatSession,
   fetchHubs,
   fetchHubPages,
+  listChatSessions,
+  type ChatSessionPublic,
   type HubPublic,
   type PagePublic,
 } from "@/lib/api";
@@ -40,8 +43,12 @@ export function WikiSidebar({
 }) {
   const { token, user, clearSession } = useAuth();
   const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const activeSessionId = searchParams.get("session");
   const [hubs, setHubs] = useState<HubPublic[]>([]);
   const [pages, setPages] = useState<PagePublic[]>([]);
+  const [chatSessions, setChatSessions] = useState<ChatSessionPublic[]>([]);
   const [expandedHubs, setExpandedHubs] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(true);
 
@@ -63,12 +70,38 @@ export function WikiSidebar({
     fetchHubPages(hubId, token).then(setPages).catch(() => {});
   }, [token, hubId]);
 
+  // Fetch hub-scoped chat sessions when inside a hub
+  useEffect(() => {
+    if (!token || !hubId) {
+      setChatSessions([]);
+      return;
+    }
+    listChatSessions(token, hubId)
+      .then(setChatSessions)
+      .catch(() => setChatSessions([]));
+  }, [token, hubId, pathname]);
+
   function toggleHub(id: string) {
     setExpandedHubs((prev) => {
       const next = new Set(prev);
       next.has(id) ? next.delete(id) : next.add(id);
       return next;
     });
+  }
+
+  async function handleDeleteChatSession(
+    sessionId: string,
+    e: React.MouseEvent
+  ) {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!token) return;
+    try {
+      await deleteChatSession(sessionId, token);
+      setChatSessions((prev) => prev.filter((s) => s.id !== sessionId));
+    } catch (err) {
+      console.error("Failed to delete chat session:", err);
+    }
   }
 
   return (
@@ -97,14 +130,53 @@ export function WikiSidebar({
             <span className="text-[13px] font-medium">Home</span>
           </Link>
 
-          {/* Chat */}
+          {/* Chat — hub-scoped when inside a hub, global otherwise */}
           <Link
-            href="/chat"
-            className="flex items-center gap-3 text-[#737686] hover:bg-[#EAEDFF] transition-all px-3 py-1.5 rounded-lg"
+            href={hubId ? `/hubs/${hubId}/chat` : "/chat"}
+            className={cn(
+              "flex items-center gap-3 transition-all px-3 py-1.5 rounded-lg",
+              pathname?.includes("/chat")
+                ? "text-[#2563EB] font-medium bg-[#EAEDFF]"
+                : "text-[#737686] hover:bg-[#EAEDFF]"
+            )}
           >
             <Icon name="chat" className="text-[18px]" />
             <span className="text-[13px] font-medium">Chat</span>
           </Link>
+
+          {/* Hub-scoped chat sessions (shown when inside a hub) */}
+          {hubId && pathname?.includes("/chat") && (
+            <div className="ml-6 border-l border-[#C3C6D7]">
+              {chatSessions.length > 0 ? (
+                chatSessions.map((session) => (
+                  <Link
+                    key={session.id}
+                    href={`/hubs/${hubId}/chat?session=${session.id}`}
+                    className={cn(
+                      "group flex items-center justify-between px-3 py-1 text-[13px] transition-all",
+                      activeSessionId === session.id
+                        ? "text-[#2563EB] font-bold border-l-4 border-[#2563EB] bg-[#2563EB]/10"
+                        : "text-[#737686] hover:bg-[#EAEDFF]"
+                    )}
+                  >
+                    <span className="truncate flex-1">
+                      {session.title || "New chat"}
+                    </span>
+                    <button
+                      onClick={(e) => handleDeleteChatSession(session.id, e)}
+                      className="opacity-0 group-hover:opacity-100 p-0.5 hover:bg-[#E2E8F0] rounded transition-opacity shrink-0"
+                    >
+                      <Icon name="delete" className="text-[14px] text-[#94A3B8]" />
+                    </button>
+                  </Link>
+                ))
+              ) : (
+                <p className="px-3 py-1 text-xs text-[#737686]">
+                  No chats yet
+                </p>
+              )}
+            </div>
+          )}
 
           {/* Hubs Section */}
           <div className="mt-4">

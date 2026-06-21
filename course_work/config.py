@@ -17,13 +17,11 @@ class Settings(BaseSettings):
     access_token_expire_minutes: int = 60
     allow_public_registration: bool = False
     database_ca_cert_path: str | None = None
-    
-    # Storage Configuration
-    storage_backend: str = "local"  # "local" or "supabase"
+
+    # Supabase Storage Configuration (required)
     supabase_url: str | None = None
     supabase_key: str | None = None
     supabase_bucket: str = "attachments"
-    local_storage_dir: str = "uploads"
 
     # AI Configuration
     ai_settings_enc_key: str | None = None

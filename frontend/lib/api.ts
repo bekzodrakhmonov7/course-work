@@ -410,6 +410,31 @@ export async function getAttachmentSignedUrl(
   );
 }
 
+export async function downloadAttachment(
+  hubId: string,
+  pageId: string,
+  attachmentId: string,
+  token: string
+): Promise<Blob> {
+  const res = await fetch(
+    `${API_BASE}/hubs/${hubId}/pages/${pageId}/attachments/${attachmentId}/download`,
+    {
+      headers: { Authorization: `Bearer ${token}` },
+    }
+  );
+  if (!res.ok) {
+    let message: string;
+    try {
+      const body = await res.json();
+      message = (body as ApiErrorBody).detail || `HTTP ${res.status}`;
+    } catch {
+      message = `Download failed (HTTP ${res.status})`;
+    }
+    throw new ApiRequestError(message, res.status);
+  }
+  return res.blob();
+}
+
 export interface CommentPublic {
   id: string;
   page_id: string;
@@ -732,6 +757,7 @@ export interface ChatSource {
   source_type: string;
   attachment_id: string | null;
   content: string;
+  title: string;
 }
 
 export interface ChatSessionDetailPublic extends ChatSessionPublic {

@@ -546,3 +546,141 @@ body {
   background-color: #f1f4ff;
   font-weight: 600;
 }
+
+/* ============================================
+   Chat markdown (AI assistant answers)
+   ============================================ */
+
+.chat-markdown {
+  font-size: 13px;
+  line-height: 1.6;
+  color: #1e293b;
+}
+
+.chat-markdown > *:first-child {
+  margin-top: 0;
+}
+
+.chat-markdown > *:last-child {
+  margin-bottom: 0;
+}
+
+.chat-markdown h1,
+.chat-markdown h2,
+.chat-markdown h3,
+.chat-markdown h4 {
+  font-weight: 600;
+  color: #0f172a;
+  line-height: 1.4;
+}
+
+.chat-markdown h1 {
+  font-size: 18px;
+  margin-top: 16px;
+  margin-bottom: 8px;
+}
+
+.chat-markdown h2 {
+  font-size: 16px;
+  margin-top: 14px;
+  margin-bottom: 6px;
+}
+
+.chat-markdown h3 {
+  font-size: 15px;
+  margin-top: 12px;
+  margin-bottom: 5px;
+}
+
+.chat-markdown h4 {
+  font-size: 14px;
+  margin-top: 10px;
+  margin-bottom: 4px;
+}
+
+.chat-markdown p {
+  margin-bottom: 10px;
+}
+
+.chat-markdown ul,
+.chat-markdown ol {
+  padding-left: 20px;
+  margin-bottom: 10px;
+}
+
+.chat-markdown ul {
+  list-style-type: disc;
+}
+
+.chat-markdown ol {
+  list-style-type: decimal;
+}
+
+.chat-markdown li {
+  margin-bottom: 2px;
+}
+
+.chat-markdown li > p {
+  margin-bottom: 0;
+}
+
+.chat-markdown blockquote {
+  border-left: 3px solid #2563eb;
+  padding-left: 14px;
+  margin: 10px 0;
+  font-style: italic;
+  color: #64748b;
+}
+
+.chat-markdown code {
+  background-color: #f1f4ff;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 12px;
+  color: #2563eb;
+}
+
+.chat-markdown pre {
+  margin: 8px 0;
+}
+
+.chat-markdown a {
+  color: #2563eb;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.chat-markdown hr {
+  border: none;
+  border-top: 1px solid #e2e8f0;
+  margin: 12px 0;
+}
+
+.chat-markdown table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 10px 0;
+  font-size: 12px;
+}
+
+.chat-markdown th,
+.chat-markdown td {
+  border: 1px solid #e2e8f0;
+  padding: 6px 10px;
+  text-align: left;
+}
+
+.chat-markdown th {
+  background-color: #f8fafc;
+  font-weight: 600;
+}
+
+.chat-markdown strong {
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.chat-markdown em {
+  font-style: italic;
+}

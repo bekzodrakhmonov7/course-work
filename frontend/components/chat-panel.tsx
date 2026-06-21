@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import {
   ChatMessagePublic,
   ChatSessionPublic,
@@ -9,14 +10,98 @@ import {
   createChatSession,
   sendChatMessage,
   getChatSession,
+  downloadAttachment as downloadAttachmentApi,
 } from "@/lib/api";
 import { useAuth } from "@/components/auth-provider";
 import { Icon } from "@/components/ui/icon";
+import { MarkdownRenderer } from "@/components/markdown-renderer";
 
 interface ChatPanelProps {
   hubId?: string;
   headerTitle?: string;
   initialSessionId?: string | null;
+}
+
+function dedupeSources(sources: ChatSource[]): ChatSource[] {
+  const seen = new Set<string>();
+  return sources.filter((s) => {
+    const key = s.attachment_id
+      ? `attachment:${s.attachment_id}`
+      : `page:${s.page_id}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+async function downloadAttachment(
+  hubId: string,
+  pageId: string,
+  attachmentId: string,
+  filename: string,
+  token: string
+) {
+  try {
+    const blob = await downloadAttachmentApi(hubId, pageId, attachmentId, token);
+    const blobUrl = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = blobUrl;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(blobUrl);
+  } catch (err) {
+    console.error("Failed to download attachment:", err);
+  }
+}
+
+function SourceLinks({
+  sources,
+  token,
+}: {
+  sources: ChatSource[] | null;
+  token: string;
+}) {
+  if (!sources || sources.length === 0) return null;
+  const unique = dedupeSources(sources);
+
+  return (
+    <div className="flex flex-wrap gap-2 mt-3">
+      {unique.map((source) => {
+        if (source.source_type === "attachment" && source.attachment_id) {
+          return (
+            <button
+              key={`attachment-${source.attachment_id}`}
+              onClick={() =>
+                downloadAttachment(
+                  source.hub_id,
+                  source.page_id,
+                  source.attachment_id!,
+                  source.title,
+                  token
+                )
+              }
+              className="inline-flex items-center gap-1.5 bg-[#F1F4FF] hover:bg-[#E2E8F0] text-[#2563EB] text-xs font-medium px-2.5 py-1.5 rounded-lg transition-colors cursor-pointer"
+            >
+              <Icon name="attach_file" className="text-[13px]" />
+              {source.title}
+            </button>
+          );
+        }
+        return (
+          <Link
+            key={`page-${source.page_id}`}
+            href={`/hubs/${source.hub_id}/pages/${source.page_id}`}
+            className="inline-flex items-center gap-1.5 bg-[#F1F4FF] hover:bg-[#E2E8F0] text-[#2563EB] text-xs font-medium px-2.5 py-1.5 rounded-lg transition-colors"
+          >
+            <Icon name="description" className="text-[13px]" />
+            {source.title}
+          </Link>
+        );
+      })}
+    </div>
+  );
 }
 
 export function ChatPanel({ hubId, headerTitle, initialSessionId }: ChatPanelProps) {
@@ -25,10 +110,10 @@ export function ChatPanel({ hubId, headerTitle, initialSessionId }: ChatPanelPro
   const [messages, setMessages] = useState<ChatMessagePublic[]>([]);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
-  const [sources, setSources] = useState<ChatSource[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const pendingSourcesRef = useRef<ChatSource[] | null>(null);
 
   // Load existing session messages on mount if initialSessionId is provided
   useEffect(() => {
@@ -52,7 +137,7 @@ export function ChatPanel({ hubId, headerTitle, initialSessionId }: ChatPanelPro
     setInput("");
     setLoading(true);
     setError(null);
-    setSources(null);
+    pendingSourcesRef.current = null;
 
     const optimisticUserMsg: ChatMessagePublic = {
       id: `temp-${Date.now()}`,
@@ -78,6 +163,7 @@ export function ChatPanel({ hubId, headerTitle, initialSessionId }: ChatPanelPro
 
       let assistantContent = "";
       let assistantMsgId: string | null = null;
+      let currentSources: ChatSource[] | null = null;
 
       await sendChatMessage(
         sessionId,
@@ -85,7 +171,8 @@ export function ChatPanel({ hubId, headerTitle, initialSessionId }: ChatPanelPro
         token,
         (event: ChatStreamEvent) => {
           if (event.type === "sources") {
-            setSources(event.sources || null);
+            currentSources = event.sources || null;
+            pendingSourcesRef.current = currentSources;
           } else if (event.type === "token") {
             assistantContent += event.content || "";
             setMessages((prev) => {
@@ -93,7 +180,11 @@ export function ChatPanel({ hubId, headerTitle, initialSessionId }: ChatPanelPro
               if (last && last.role === "assistant") {
                 return [
                   ...prev.slice(0, -1),
-                  { ...last, content: assistantContent },
+                  {
+                    ...last,
+                    content: assistantContent,
+                    sources: currentSources ?? last.sources,
+                  },
                 ];
               }
               return [
@@ -103,7 +194,7 @@ export function ChatPanel({ hubId, headerTitle, initialSessionId }: ChatPanelPro
                   session_id: sessionId || "",
                   role: "assistant",
                   content: assistantContent,
-                  sources: null,
+                  sources: currentSources,
                   created_at: new Date().toISOString(),
                   updated_at: new Date().toISOString(),
                 },
@@ -111,6 +202,20 @@ export function ChatPanel({ hubId, headerTitle, initialSessionId }: ChatPanelPro
             });
           } else if (event.type === "done") {
             assistantMsgId = event.message_id || null;
+            setMessages((prev) => {
+              const last = prev[prev.length - 1];
+              if (last && last.role === "assistant") {
+                return [
+                  ...prev.slice(0, -1),
+                  {
+                    ...last,
+                    id: event.message_id || last.id,
+                    sources: currentSources ?? last.sources,
+                  },
+                ];
+              }
+              return prev;
+            });
           } else if (event.type === "error") {
             setError(event.content || "An error occurred");
           }
@@ -120,6 +225,7 @@ export function ChatPanel({ hubId, headerTitle, initialSessionId }: ChatPanelPro
       setError(err instanceof Error ? err.message : "Failed to send message");
     } finally {
       setLoading(false);
+      pendingSourcesRef.current = null;
     }
   }
 
@@ -167,13 +273,26 @@ export function ChatPanel({ hubId, headerTitle, initialSessionId }: ChatPanelPro
                 </div>
               )}
               <div
-                className={`max-w-[80%] rounded-2xl px-5 py-3 text-sm leading-relaxed ${
-                  msg.role === "user"
-                    ? "bg-[#2563EB] text-white"
-                    : "bg-white border border-[#E2E8F0] text-[#1E293B]"
+                className={`max-w-[80%] ${
+                  msg.role === "user" ? "" : "w-full"
                 }`}
               >
-                {msg.content}
+                <div
+                  className={`rounded-2xl px-5 py-3 text-sm leading-relaxed ${
+                    msg.role === "user"
+                      ? "bg-[#2563EB] text-white"
+                      : "bg-white border border-[#E2E8F0] text-[#1E293B] chat-markdown"
+                  }`}
+                >
+                  {msg.role === "assistant" ? (
+                    <MarkdownRenderer content={msg.content} />
+                  ) : (
+                    msg.content
+                  )}
+                </div>
+                {msg.role === "assistant" && msg.sources && msg.sources.length > 0 && (
+                  <SourceLinks sources={msg.sources} token={token || ""} />
+                )}
               </div>
               {msg.role === "user" && (
                 <div className="w-8 h-8 bg-[#F1F4FF] rounded-lg flex items-center justify-center shrink-0">
@@ -201,33 +320,6 @@ export function ChatPanel({ hubId, headerTitle, initialSessionId }: ChatPanelPro
           <div ref={messagesEndRef} />
         </div>
       </div>
-
-      {/* Sources panel */}
-      {sources && sources.length > 0 && (
-        <div className="bg-white border-t border-[#E2E8F0] px-6 py-3 shrink-0">
-          <div className="max-w-3xl mx-auto">
-            <div className="flex items-center gap-2 mb-2">
-              <Icon name="source_notes" className="text-[14px] text-[#2563EB]" />
-              <span className="text-xs font-medium text-[#2563EB]">Sources</span>
-            </div>
-            <div className="flex gap-2 overflow-x-auto pb-1">
-              {sources.map((source, i) => (
-                <div
-                  key={source.chunk_id}
-                  className="shrink-0 bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg px-3 py-2 text-xs max-w-xs"
-                >
-                  <div className="font-medium text-[#0F172A] mb-1">
-                    Source {i + 1} · {source.source_type}
-                  </div>
-                  <div className="text-[#64748B] line-clamp-2">
-                    {source.content}
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* Error */}
       {error && (
@@ -261,7 +353,7 @@ export function ChatPanel({ hubId, headerTitle, initialSessionId }: ChatPanelPro
               <Icon name="arrow_upward" className="text-[16px]" />
             </button>
           </div>
-          <p className="text-xs text-[#94A3B8] mt-2 text-center">
+          <p className="text-[11px] text-[#94A3B8] mt-2 text-center">
             AI responses are generated based on your knowledge base. Always verify important information.
           </p>
         </form>

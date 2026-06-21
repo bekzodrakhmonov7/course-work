@@ -1,13 +1,39 @@
 import pytest
+from unittest.mock import patch
 from httpx import ASGITransport, AsyncClient
-from pathlib import Path
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
 
 from course_work.database import Base
 from course_work.deps import get_db
 from course_work.main import create_app
-from course_work.services.storage import get_storage_service
+
+
+class FakeStorageService:
+    """In-memory fake of StorageService for unit tests."""
+
+    def __init__(self):
+        self._files: dict[str, bytes] = {}
+
+    async def upload_file(self, path: str, content: bytes, content_type: str) -> str:
+        self._files[path] = content
+        return path
+
+    async def download_file(self, path: str) -> bytes:
+        if path not in self._files:
+            raise RuntimeError("File not found")
+        return self._files[path]
+
+    async def delete_file(self, path: str) -> None:
+        self._files.pop(path, None)
+
+    async def generate_signed_url(self, path, attachment_id, expires_in=900):
+        return f"http://fake-supabase.test/download/{attachment_id}"
+
+
+@pytest.fixture
+async def fake_storage():
+    return FakeStorageService()
 
 
 @pytest.fixture
@@ -26,10 +52,13 @@ async def client():
         async with testing_session() as session:
             yield session
 
-    app = create_app()
-    app.dependency_overrides[get_db] = override_get_db
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as test_client:
-        yield test_client
+    fake_storage = FakeStorageService()
+    with patch("course_work.routers.attachments.get_storage_service", return_value=fake_storage), \
+         patch("course_work.services.rag.indexer.get_storage_service", return_value=fake_storage):
+        app = create_app()
+        app.dependency_overrides[get_db] = override_get_db
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as test_client:
+            yield test_client
 
     await engine.dispose()
 
@@ -529,27 +558,26 @@ async def test_attachments_feature(client: AsyncClient):
     )
     assert signed_resp.status_code == 200
     signed_data = signed_resp.json()
-    assert "token=" in signed_data["url"]
-    
-    # 6. Access signed download (unauthenticated public request)
-    download_url = signed_data["url"]
-    download_resp = await client.get(download_url)
+    assert signed_data["url"].startswith("http://fake-supabase.test/download/")
+
+    # 6. Download proxy: viewer succeeds
+    download_resp = await client.get(
+        f"/hubs/{hub_id}/pages/{page_id}/attachments/{attachment_id}/download",
+        headers=auth_header(viewer_token),
+    )
     assert download_resp.status_code == 200
     assert download_resp.content == b"Some pdf file content"
     assert download_resp.headers["content-type"] == "application/pdf"
-    assert "filename=\"notes.pdf\"" in download_resp.headers["content-disposition"]
-    
-    # Try invalid token
-    bad_download_resp = await client.get("/attachments/signed-download?token=invalid-token")
-    assert bad_download_resp.status_code == 400
-    
+    cd = download_resp.headers["content-disposition"]
+    assert 'attachment; filename="notes.pdf"' in cd
+
     # 7. Delete attachment: viewer fails
     del_viewer = await client.delete(
         f"/hubs/{hub_id}/pages/{page_id}/attachments/{attachment_id}",
         headers=auth_header(viewer_token),
     )
     assert del_viewer.status_code == 403
-    
+
     # 8. Delete attachment: editor succeeds
     del_editor = await client.delete(
         f"/hubs/{hub_id}/pages/{page_id}/attachments/{attachment_id}",
@@ -653,37 +681,6 @@ async def test_page_public_includes_attachments(client: AsyncClient):
     assert len(page["attachments"]) == 1
     assert page["attachments"][0]["id"] == attachment_id
     assert page["attachments"][0]["is_image"] is False
-
-
-async def test_attachment_delete_cleans_up_empty_dirs(client: AsyncClient):
-    hub_id, page_id, token = await _setup_hub_with_page(client)
-    files = {"file": ("cleanup.txt", b"temp content", "text/plain")}
-    upload = await client.post(
-        f"/hubs/{hub_id}/pages/{page_id}/attachments",
-        headers=auth_header(token),
-        files=files,
-    )
-    assert upload.status_code == 201, upload.text
-    attachment = upload.json()
-    storage_path = attachment["storage_path"]
-
-    storage = get_storage_service()
-    leaf_dir = (storage.local_dir / storage_path).parent  # .../{attachment_id}
-    page_dir = leaf_dir.parent  # .../{page_id}
-    hub_dir = page_dir.parent  # .../{hub_id}
-    assert leaf_dir.exists()
-
-    del_resp = await client.delete(
-        f"/hubs/{hub_id}/pages/{page_id}/attachments/{attachment['id']}",
-        headers=auth_header(token),
-    )
-    assert del_resp.status_code == 204
-
-    # The file and its now-empty ancestor directories should be removed
-    # down to (but not including) the storage root.
-    assert not leaf_dir.exists()
-    assert not page_dir.exists()
-    assert not hub_dir.exists()
 
 
 async def _setup_hub_with_editor(client: AsyncClient) -> dict:

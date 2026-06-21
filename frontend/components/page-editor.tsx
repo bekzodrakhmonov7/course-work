@@ -14,6 +14,7 @@ import {
   useResolveAttachments,
   ATTACHMENT_PREFIX,
 } from "@/components/use-resolve-attachments";
+import { useAttachmentClicks } from "@/components/use-attachment-clicks";
 import type { AttachmentPublic } from "@/lib/api";
 
 interface PageEditorProps {
@@ -83,6 +84,15 @@ export function PageEditor({
     token,
     attachments,
     revision: editorTick,
+  });
+
+  // Proxy attachment downloads through the backend to avoid CORS.
+  useAttachmentClicks({
+    containerRef: editorContainerRef,
+    hubId,
+    pageId,
+    token,
+    ready: !!editor,
   });
 
   // Force re-render on every editor transaction so toolbar active-states update
