@@ -1,7 +1,7 @@
 import uuid
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, UploadFile, status
 from fastapi.responses import FileResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from course_work.deps import get_current_user, get_db, get_hub_or_404, require_hub_role
 from course_work.models import Attachment, HubRole, Page, User
 from course_work.schemas import AttachmentPublic, SignedUrlResponse
+from course_work.services.rag.indexer import bg_delete_attachment_chunks, bg_index_attachment
 from course_work.services.storage import get_storage_service
 
 router = APIRouter(tags=["attachments"])
@@ -63,6 +64,7 @@ async def _get_page_or_404(session: AsyncSession, hub_id: UUID, page_id: UUID) -
 async def upload_attachment(
     hub_id: UUID,
     page_id: UUID,
+    background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
     session: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
@@ -116,6 +118,7 @@ async def upload_attachment(
     session.add(attachment)
     await session.commit()
     await session.refresh(attachment)
+    background_tasks.add_task(bg_index_attachment, page_id, attachment.id)
     return attachment
 
 
@@ -192,6 +195,7 @@ async def delete_attachment(
     hub_id: UUID,
     page_id: UUID,
     attachment_id: UUID,
+    background_tasks: BackgroundTasks,
     session: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> None:
@@ -218,6 +222,7 @@ async def delete_attachment(
     # 2. Delete from database
     await session.delete(attachment)
     await session.commit()
+    background_tasks.add_task(bg_delete_attachment_chunks, attachment_id)
 
 
 @router.get("/attachments/signed-download")
