@@ -1,130 +1,33 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
-import {
-  ChatSessionPublic,
-  createChatSession,
-  deleteChatSession,
-  listChatSessions,
-} from "@/lib/api";
-import { useAuth } from "@/components/auth-provider";
-import { Icon } from "@/components/ui/icon";
+import { Suspense } from "react";
+import { useSearchParams } from "next/navigation";
+import { WikiLayout, WikiTopbar } from "@/components/wiki-layout";
 import { ChatPanel } from "@/components/chat-panel";
 
-export default function ChatPage() {
-  const { token } = useAuth();
-  const router = useRouter();
-  const [sessions, setSessions] = useState<ChatSessionPublic[]>([]);
-  const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!token) {
-      router.push("/login");
-      return;
-    }
-    loadSessions();
-  }, [token]);
-
-  async function loadSessions() {
-    if (!token) return;
-    try {
-      const data = await listChatSessions(token);
-      setSessions(data);
-    } catch (err) {
-      console.error("Failed to load sessions:", err);
-    }
-  }
-
-  async function handleNewSession() {
-    if (!token) return;
-    try {
-      const session = await createChatSession({}, token);
-      setSessions((prev) => [session, ...prev]);
-      setActiveSessionId(session.id);
-    } catch (err) {
-      console.error("Failed to create session:", err);
-    }
-  }
-
-  async function handleDeleteSession(sessionId: string, e: React.MouseEvent) {
-    e.stopPropagation();
-    if (!token) return;
-    try {
-      await deleteChatSession(sessionId, token);
-      setSessions((prev) => prev.filter((s) => s.id !== sessionId));
-      if (activeSessionId === sessionId) {
-        setActiveSessionId(null);
-      }
-    } catch (err) {
-      console.error("Failed to delete session:", err);
-    }
-  }
-
-  if (!token) return null;
+function ChatPageContent() {
+  const searchParams = useSearchParams();
+  const sessionId = searchParams.get("session");
 
   return (
-    <div className="flex h-screen bg-[#F8FAFC]">
-      {/* Sessions Sidebar */}
-      <aside className="w-64 bg-white border-r border-[#E2E8F0] flex flex-col">
-        <div className="p-4 border-b border-[#E2E8F0]">
-          <button
-            onClick={handleNewSession}
-            className="w-full flex items-center justify-center gap-2 bg-[#2563EB] text-white px-4 py-2.5 rounded-lg text-sm font-medium hover:bg-[#1D4ED8] transition-colors"
-          >
-            <Icon name="add" className="text-[18px]" />
-            New chat
-          </button>
-        </div>
-        <div className="flex-1 overflow-y-auto p-2 space-y-1">
-          {sessions.map((session) => (
-            <div
-              key={session.id}
-              onClick={() => setActiveSessionId(session.id)}
-              className={`group flex items-center justify-between px-3 py-2.5 rounded-lg cursor-pointer text-sm transition-colors ${
-                activeSessionId === session.id
-                  ? "bg-[#EFF6FF] text-[#2563EB]"
-                  : "text-[#1E293B] hover:bg-[#F1F5F9]"
-              }`}
-            >
-              <div className="flex items-center gap-2 min-w-0">
-                <Icon
-                  name="chat_bubble"
-                  className={`text-[16px] shrink-0 ${
-                    activeSessionId === session.id ? "text-[#2563EB]" : "text-[#94A3B8]"
-                  }`}
-                />
-                <span className="truncate">
-                  {session.title || "New chat"}
-                </span>
-              </div>
-              <button
-                onClick={(e) => handleDeleteSession(session.id, e)}
-                className="opacity-0 group-hover:opacity-100 p-1 hover:bg-[#E2E8F0] rounded transition-opacity"
-              >
-                <Icon name="delete" className="text-[14px] text-[#94A3B8]" />
-              </button>
-            </div>
-          ))}
-          {sessions.length === 0 && (
-            <div className="text-center text-sm text-[#94A3B8] py-8">
-              No chats yet
-            </div>
-          )}
-        </div>
-      </aside>
+    <WikiLayout>
+      <WikiTopbar
+        breadcrumbs={[
+          { label: "Home", href: "/dashboard" },
+          { label: "Chat" },
+        ]}
+      />
+      <div className="flex-1 min-h-0">
+        <ChatPanel hideHeader initialSessionId={sessionId} />
+      </div>
+    </WikiLayout>
+  );
+}
 
-      {/* Main Chat Area */}
-      <main className="flex-1 flex flex-col min-w-0">
-        <ChatPanel
-          headerTitle={
-            activeSessionId
-              ? sessions.find((s) => s.id === activeSessionId)?.title || "Chat"
-              : "AI Assistant"
-          }
-          initialSessionId={activeSessionId}
-        />
-      </main>
-    </div>
+export default function ChatPage() {
+  return (
+    <Suspense fallback={null}>
+      <ChatPageContent />
+    </Suspense>
   );
 }

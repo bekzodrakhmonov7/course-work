@@ -10,6 +10,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { Input } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
 import { AttachFileModal } from "@/components/attach-file-modal";
+import { WikiTopbar } from "@/components/wiki-layout";
 import {
   useResolveAttachments,
   ATTACHMENT_PREFIX,
@@ -210,46 +211,43 @@ export function PageEditor({
   return (
     <div className="flex flex-1 min-h-0 flex-col bg-white">
       {/* Header */}
-      <header className="flex h-12 shrink-0 items-center justify-between border-b border-[#C3C6D7] bg-white px-4">
-        <div className="flex items-center gap-3">
-          {backButton}
-          <span className="text-[13px] font-medium text-[#0B1C30]">{hubName}</span>
-        </div>
-        <div className="flex items-center gap-3">
-          <button
-            className="px-3 py-1.5 text-[13px] font-medium text-[#737686] hover:bg-[#F1F4FF] rounded-lg transition-colors active:scale-[0.98]"
-            onClick={onCancel}
-            disabled={loading}
-          >
-            Cancel
-          </button>
-          <button
-            className="px-3 py-1.5 text-[13px] font-medium text-[#2563EB] bg-[#F1F4FF] hover:bg-[#EAEDFF] rounded-lg transition-colors active:scale-[0.98] disabled:opacity-50"
-            onClick={handleSave}
-            disabled={loading || !title.trim()}
-          >
-            {loading ? (
-              <span className="flex items-center gap-2">
-                <Spinner className="h-4 w-4 border-[#2563EB]" />
-                {saveLabel}...
-              </span>
-            ) : (
-              <span className="flex items-center gap-2">
-                <Icon name="save" />
-                {saveLabel}
-              </span>
-            )}
-          </button>
-          <div className="w-px h-6 bg-[#C3C6D7]" />
-          <button
-            className="p-1.5 text-[#737686] hover:bg-[#F1F4FF] rounded-lg transition-colors"
-            onClick={onCancel}
-            disabled={loading}
-          >
-            <Icon name="close" />
-          </button>
-        </div>
-      </header>
+      <WikiTopbar
+        breadcrumbs={[
+          { label: "Home", href: "/dashboard" },
+          { label: "Hubs", href: "/dashboard" },
+          { label: hubName },
+          { label: saveLabel === "Create" ? "New Page" : "Edit" },
+        ]}
+        actions={
+          <div className="flex items-center gap-3">
+            {backButton}
+            <button
+              className="px-3 py-1.5 text-[13px] font-medium text-[#737686] hover:bg-[#F1F4FF] rounded-lg transition-colors active:scale-[0.98]"
+              onClick={onCancel}
+              disabled={loading}
+            >
+              Cancel
+            </button>
+            <button
+              className="px-3 py-1.5 text-[13px] font-medium text-[#2563EB] bg-[#F1F4FF] hover:bg-[#EAEDFF] rounded-lg transition-colors active:scale-[0.98] disabled:opacity-50"
+              onClick={handleSave}
+              disabled={loading || !title.trim()}
+            >
+              {loading ? (
+                <span className="flex items-center gap-2">
+                  <Spinner className="h-4 w-4 border-[#2563EB]" />
+                  {saveLabel}...
+                </span>
+              ) : (
+                <span className="flex items-center gap-2">
+                  <Icon name="save" />
+                  {saveLabel}
+                </span>
+              )}
+            </button>
+          </div>
+        }
+      />
 
       {/* Toolbar */}
       <div className="flex items-center gap-1 border-b border-[#C3C6D7] bg-white/80 backdrop-blur-md px-4 py-1.5 sticky top-0 z-20">

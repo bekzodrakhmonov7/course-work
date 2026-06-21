@@ -1,11 +1,10 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
-import Image from "next/image";
 import { useAuth } from "@/components/auth-provider";
 import { Spinner } from "@/components/ui/spinner";
 import { Icon } from "@/components/ui/icon";
+import { WikiLayout, WikiTopbar } from "@/components/wiki-layout";
 import {
   fetchMyAISettings,
   updateMyAISettings,
@@ -17,8 +16,7 @@ import {
 } from "@/lib/api";
 
 export default function AISettingsPage() {
-  const router = useRouter();
-  const { user, isLoading, token } = useAuth();
+  const { user, token } = useAuth();
 
   const [data, setData] = useState<AISettingsResponse | null>(null);
   const [adminData, setAdminData] = useState<AdminAISettingsResponse | null>(null);
@@ -38,12 +36,6 @@ export default function AISettingsPage() {
   const [embModel, setEmbModel] = useState("");
   const [embKey, setEmbKey] = useState("");
   const [embKeyChanged, setEmbKeyChanged] = useState(false);
-
-  useEffect(() => {
-    if (!isLoading && !user) {
-      router.push("/login");
-    }
-  }, [user, isLoading, router]);
 
   useEffect(() => {
     if (!token) return;
@@ -141,38 +133,29 @@ export default function AISettingsPage() {
     }
   }
 
-  if (isLoading || loading) {
+  if (loading) {
     return (
-      <div className="flex min-h-dvh items-center justify-center bg-[#F8F9FF]">
-        <Spinner className="h-8 w-8" />
-      </div>
+      <WikiLayout>
+        <WikiTopbar breadcrumbs={[{ label: "Home", href: "/dashboard" }, { label: "Settings" }, { label: "AI Settings" }]} />
+        <div className="flex flex-1 items-center justify-center">
+          <Spinner className="h-8 w-8" />
+        </div>
+      </WikiLayout>
     );
   }
 
   if (!user) return null;
 
   return (
-    <div className="min-h-dvh bg-[#F1F5F9] flex flex-col">
-      {/* Header */}
-      <header className="sticky top-0 z-50 flex h-12 items-center justify-between border-b border-[#C3C6D7] bg-white px-4">
-        <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-[#EBF1FF] overflow-hidden">
-            <Image src="/logo.svg" alt="Course Work" width={28} height={28} className="object-contain" />
-          </div>
-          <span className="text-base font-bold text-[#0B1C30]">Course Work</span>
-        </div>
-        <div className="flex items-center gap-4">
-          <span className="hidden text-[13px] text-[#737686] sm:block">{user.email}</span>
-          <button
-            onClick={() => router.push("/dashboard")}
-            className="rounded-lg px-2.5 py-1 text-[13px] text-[#737686] transition-colors hover:bg-[#F2F3FF]"
-          >
-            Dashboard
-          </button>
-        </div>
-      </header>
-
-      <main className="flex-1">
+    <WikiLayout>
+      <WikiTopbar
+        breadcrumbs={[
+          { label: "Home", href: "/dashboard" },
+          { label: "Settings" },
+          { label: "AI Settings" },
+        ]}
+      />
+      <main className="flex-1 overflow-y-auto bg-[#F8F9FF]">
         <div className="mx-auto max-w-2xl px-4 py-8">
           <h1 className="text-xl font-semibold text-[#0B1C30] mb-1">AI Settings</h1>
           <p className="text-[13px] text-[#737686] mb-6">
@@ -234,8 +217,6 @@ export default function AISettingsPage() {
                       }}
                     />
                   )}
-
-
                 </>
               )}
 
@@ -299,8 +280,6 @@ export default function AISettingsPage() {
                         }}
                       />
                     )}
-
-
                   </>
                 )}
 
@@ -319,7 +298,7 @@ export default function AISettingsPage() {
           )}
         </div>
       </main>
-    </div>
+    </WikiLayout>
   );
 }
 

@@ -820,7 +820,10 @@ export async function sendChatMessage(
   token: string,
   onEvent: (event: ChatStreamEvent) => void
 ): Promise<void> {
-  const res = await fetch(`${API_BASE}/chat/sessions/${sessionId}/messages`, {
+  // Bypass the Next.js dev proxy for SSE streaming — the proxy buffers
+  // the entire response, which defeats token-by-token streaming.
+  const baseUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+  const res = await fetch(`${baseUrl}/chat/sessions/${sessionId}/messages`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",

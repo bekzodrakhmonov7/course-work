@@ -51,6 +51,20 @@ export function WikiSidebar({
   const [chatSessions, setChatSessions] = useState<ChatSessionPublic[]>([]);
   const [expandedHubs, setExpandedHubs] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(true);
+  const [collapsed, setCollapsed] = useState(false);
+
+  useEffect(() => {
+    const saved = localStorage.getItem("course_work_sidebar_collapsed");
+    if (saved === "true") setCollapsed(true);
+  }, []);
+
+  function toggleCollapsed() {
+    setCollapsed((prev) => {
+      const next = !prev;
+      localStorage.setItem("course_work_sidebar_collapsed", String(next));
+      return next;
+    });
+  }
 
   useEffect(() => {
     if (!token) return;
@@ -81,6 +95,16 @@ export function WikiSidebar({
       .catch(() => setChatSessions([]));
   }, [token, hubId, pathname]);
 
+  // Fetch global chat sessions when NOT inside a hub but on /chat
+  useEffect(() => {
+    if (!token || hubId || !pathname?.startsWith("/chat")) {
+      return;
+    }
+    listChatSessions(token)
+      .then(setChatSessions)
+      .catch(() => setChatSessions([]));
+  }, [token, hubId, pathname]);
+
   function toggleHub(id: string) {
     setExpandedHubs((prev) => {
       const next = new Set(prev);
@@ -105,47 +129,86 @@ export function WikiSidebar({
   }
 
   return (
-    <aside className="flex h-dvh w-[220px] flex-col border-r border-[#C3C6D7] bg-[#F2F3FF] overflow-y-auto">
-      <div className="p-4">
-        <Link href="/dashboard" className="block mb-5">
-          <Image src="/logo.svg" alt="Course Work" width={40} height={40} className="object-contain" />
-        </Link>
-        <h1 className="text-base font-bold text-[#0B1C30] mb-1">Wiki Directory</h1>
-        <p className="text-[13px] text-[#737686] mb-4">Academic Workspace</p>
+    <aside
+      className={cn(
+        "flex h-dvh flex-col border-r border-[#C3C6D7] bg-[#F2F3FF] overflow-y-auto transition-all duration-200",
+        collapsed ? "w-14" : "w-[220px]"
+      )}
+    >
+      <div className={cn("p-4", collapsed && "px-2 py-3")}>
+        {/* Logo + collapse toggle */}
+        <div className={cn("flex items-center mb-5", collapsed ? "justify-center" : "justify-between")}>
+          <Link href="/dashboard" className={cn(collapsed && "hidden")}>
+            <Image src="/logo.svg" alt="Course Work" width={40} height={40} className="object-contain" />
+          </Link>
+          {collapsed && (
+            <Link href="/dashboard" className="flex items-center justify-center">
+              <Image src="/logo.svg" alt="Course Work" width={24} height={24} className="object-contain" />
+            </Link>
+          )}
+          {!collapsed && (
+            <button
+              onClick={toggleCollapsed}
+              className="p-1 text-[#737686] hover:bg-[#EAEDFF] rounded-lg transition-colors"
+              title="Collapse sidebar"
+            >
+              <Icon name="menu_open" className="text-[18px]" />
+            </button>
+          )}
+        </div>
+
+        {!collapsed && (
+          <>
+            <h1 className="text-base font-bold text-[#0B1C30] mb-1">Wiki Directory</h1>
+            <p className="text-[13px] text-[#737686] mb-4">Academic Workspace</p>
+          </>
+        )}
+
+        {/* New Page button */}
         <button
           onClick={onNewPage}
-          className="w-full mb-5 bg-[#2563EB] text-white py-1.5 px-3 rounded-lg text-[13px] font-semibold flex items-center justify-center gap-2 hover:opacity-90 transition-all"
+          title="New Page"
+          className={cn(
+            "w-full mb-5 bg-[#2563EB] text-white py-1.5 rounded-lg text-[13px] font-semibold flex items-center hover:opacity-90 transition-all",
+            collapsed ? "justify-center px-2" : "justify-center gap-2 px-3"
+          )}
         >
           <Icon name="add" className="text-sm" />
-          New Page
+          {!collapsed && <span>New Page</span>}
         </button>
 
         <nav className="space-y-1">
           {/* Home */}
           <Link
             href="/dashboard"
-            className="flex items-center gap-3 text-[#737686] hover:bg-[#EAEDFF] transition-all px-3 py-1.5 rounded-lg"
+            title="Home"
+            className={cn(
+              "flex items-center gap-3 text-[#737686] hover:bg-[#EAEDFF] transition-all px-3 py-1.5 rounded-lg",
+              collapsed && "justify-center px-2"
+            )}
           >
             <Icon name="home" className="text-[18px]" />
-            <span className="text-[13px] font-medium">Home</span>
+            {!collapsed && <span className="text-[13px] font-medium">Home</span>}
           </Link>
 
           {/* Chat — hub-scoped when inside a hub, global otherwise */}
           <Link
             href={hubId ? `/hubs/${hubId}/chat` : "/chat"}
+            title="Chat"
             className={cn(
               "flex items-center gap-3 transition-all px-3 py-1.5 rounded-lg",
+              collapsed ? "justify-center px-2" : "",
               pathname?.includes("/chat")
                 ? "text-[#2563EB] font-medium bg-[#EAEDFF]"
                 : "text-[#737686] hover:bg-[#EAEDFF]"
             )}
           >
             <Icon name="chat" className="text-[18px]" />
-            <span className="text-[13px] font-medium">Chat</span>
+            {!collapsed && <span className="text-[13px] font-medium">Chat</span>}
           </Link>
 
-          {/* Hub-scoped chat sessions (shown when inside a hub) */}
-          {hubId && pathname?.includes("/chat") && (
+          {/* Hub-scoped chat sessions */}
+          {!collapsed && hubId && pathname?.includes("/chat") && (
             <div className="ml-6 border-l border-[#C3C6D7]">
               {chatSessions.length > 0 ? (
                 chatSessions.map((session) => (
@@ -178,12 +241,48 @@ export function WikiSidebar({
             </div>
           )}
 
+          {/* Global chat sessions */}
+          {!collapsed && !hubId && pathname?.startsWith("/chat") && (
+            <div className="ml-6 border-l border-[#C3C6D7]">
+              {chatSessions.length > 0 ? (
+                chatSessions.map((session) => (
+                  <Link
+                    key={session.id}
+                    href={`/chat?session=${session.id}`}
+                    className={cn(
+                      "group flex items-center justify-between px-3 py-1 text-[13px] transition-all",
+                      activeSessionId === session.id
+                        ? "text-[#2563EB] font-bold border-l-4 border-[#2563EB] bg-[#2563EB]/10"
+                        : "text-[#737686] hover:bg-[#EAEDFF]"
+                    )}
+                  >
+                    <span className="truncate flex-1">
+                      {session.title || "New chat"}
+                    </span>
+                    <button
+                      onClick={(e) => handleDeleteChatSession(session.id, e)}
+                      className="opacity-0 group-hover:opacity-100 p-0.5 hover:bg-[#E2E8F0] rounded transition-opacity shrink-0"
+                    >
+                      <Icon name="delete" className="text-[14px] text-[#94A3B8]" />
+                    </button>
+                  </Link>
+                ))
+              ) : (
+                <p className="px-3 py-1 text-xs text-[#737686]">
+                  No chats yet
+                </p>
+              )}
+            </div>
+          )}
+
           {/* Hubs Section */}
           <div className="mt-4">
-            <div className="flex items-center gap-2 px-3 py-1 text-xs font-semibold text-[#737686] uppercase tracking-wider">
-              Hubs
-            </div>
-            <div className="pl-3 space-y-1">
+            {!collapsed && (
+              <div className="flex items-center gap-2 px-3 py-1 text-xs font-semibold text-[#737686] uppercase tracking-wider">
+                Hubs
+              </div>
+            )}
+            <div className={cn("space-y-1", !collapsed && "pl-3")}>
               {loading ? (
                 <div className="flex justify-center py-4">
                   <Spinner className="h-4 w-4" />
@@ -194,19 +293,31 @@ export function WikiSidebar({
                   const isActive = hub.id === hubId;
                   return (
                     <div key={hub.id}>
-                        <button
-                        onClick={() => toggleHub(hub.id)}
-                        className={cn(
-                          "flex w-full items-center gap-2 px-3 py-1.5 text-left text-[13px] transition-colors",
-                          isActive
-                            ? "text-[#2563EB] font-medium"
-                            : "text-[#737686] hover:bg-[#EAEDFF]"
+                      <div className={cn("flex items-center", collapsed && "justify-center")}>
+                        {!collapsed && (
+                          <button
+                            onClick={() => toggleHub(hub.id)}
+                            className="p-0.5 text-[#737686] hover:bg-[#EAEDFF] rounded transition-colors shrink-0"
+                          >
+                            <Icon name={isExpanded ? "expand_more" : "chevron_right"} className="text-[14px]" />
+                          </button>
                         )}
-                      >
-                        <Icon name="folder" className="text-[16px] shrink-0" />
-                        <span className="truncate">{hub.name}</span>
-                      </button>
-                      {isExpanded && hub.id === hubId && (
+                        <Link
+                          href={`/hubs/${hub.id}`}
+                          title={hub.name}
+                          className={cn(
+                            "flex flex-1 items-center gap-2 text-left text-[13px] transition-colors min-w-0",
+                            collapsed ? "justify-center px-1 py-1.5" : "px-2 py-1.5",
+                            isActive
+                              ? "text-[#2563EB] font-medium"
+                              : "text-[#737686] hover:bg-[#EAEDFF]"
+                          )}
+                        >
+                          <Icon name="folder" className="text-[16px] shrink-0" />
+                          {!collapsed && <span className="truncate">{hub.name}</span>}
+                        </Link>
+                      </div>
+                      {!collapsed && isExpanded && hub.id === hubId && (
                         <div className="ml-6 border-l border-[#C3C6D7]">
                           {pages.length > 0 ? (
                             pages.map((page) => (
@@ -234,65 +345,96 @@ export function WikiSidebar({
                   );
                 })
               )}
-              </div>
             </div>
+          </div>
 
-            {/* Admin Section */}
-            {user?.is_superuser && (
-              <div className="mt-4">
+          {/* Admin Section */}
+          {user?.is_superuser && (
+            <div className="mt-4">
+              {!collapsed && (
                 <div className="flex items-center gap-2 px-3 py-1 text-xs font-semibold text-[#737686] uppercase tracking-wider">
                   Admin
                 </div>
-                <div className="pl-3 space-y-1">
-                  <Link
-                    href="/admin/users"
-                    className="flex items-center gap-3 text-[#737686] hover:bg-[#EAEDFF] transition-all px-3 py-1.5 rounded-lg"
-                  >
-                    <Icon name="people" className="text-[18px]" />
-                    <span className="text-[13px] font-medium">Users</span>
-                  </Link>
-                  <Link
-                    href="/admin/groups"
-                    className="flex items-center gap-3 text-[#737686] hover:bg-[#EAEDFF] transition-all px-3 py-1.5 rounded-lg"
-                  >
-                    <Icon name="groups" className="text-[18px]" />
-                    <span className="text-[13px] font-medium">Groups</span>
-                  </Link>
-                </div>
-              </div>
-            )}
-
-            <div className="mt-4">
-              <div className="flex items-center gap-2 px-3 py-1 text-xs font-semibold text-[#737686] uppercase tracking-wider">
-                Settings
-              </div>
-              <div className="pl-3 space-y-1">
+              )}
+              <div className={cn("space-y-1", !collapsed && "pl-3")}>
                 <Link
-                  href="/settings/ai"
-                  className="flex items-center gap-3 text-[#737686] hover:bg-[#EAEDFF] transition-all px-3 py-1.5 rounded-lg"
+                  href="/admin/users"
+                  title="Users"
+                  className={cn(
+                    "flex items-center gap-3 text-[#737686] hover:bg-[#EAEDFF] transition-all px-3 py-1.5 rounded-lg",
+                    collapsed && "justify-center px-2"
+                  )}
                 >
-                  <Icon name="settings" className="text-[18px]" />
-                  <span className="text-[13px] font-medium">AI Settings</span>
+                  <Icon name="people" className="text-[18px]" />
+                  {!collapsed && <span className="text-[13px] font-medium">Users</span>}
+                </Link>
+                <Link
+                  href="/admin/groups"
+                  title="Groups"
+                  className={cn(
+                    "flex items-center gap-3 text-[#737686] hover:bg-[#EAEDFF] transition-all px-3 py-1.5 rounded-lg",
+                    collapsed && "justify-center px-2"
+                  )}
+                >
+                  <Icon name="groups" className="text-[18px]" />
+                  {!collapsed && <span className="text-[13px] font-medium">Groups</span>}
                 </Link>
               </div>
             </div>
-          </nav>
-        </div>
+          )}
 
-      <div className="mt-auto p-4 border-t border-[#C3C6D7]">
-        <div className="flex items-center gap-2">
-          <div className="flex h-7 w-7 items-center justify-center rounded-full bg-[#2563EB] text-xs font-bold text-white">
+          {/* Settings Section */}
+          <div className="mt-4">
+            {!collapsed && (
+              <div className="flex items-center gap-2 px-3 py-1 text-xs font-semibold text-[#737686] uppercase tracking-wider">
+                Settings
+              </div>
+            )}
+            <div className={cn("space-y-1", !collapsed && "pl-3")}>
+              <Link
+                href="/settings/ai"
+                title="AI Settings"
+                className={cn(
+                  "flex items-center gap-3 text-[#737686] hover:bg-[#EAEDFF] transition-all px-3 py-1.5 rounded-lg",
+                  collapsed && "justify-center px-2"
+                )}
+              >
+                <Icon name="settings" className="text-[18px]" />
+                {!collapsed && <span className="text-[13px] font-medium">AI Settings</span>}
+              </Link>
+            </div>
+          </div>
+
+          {/* Expand button (only when collapsed) */}
+          {collapsed && (
+            <button
+              onClick={toggleCollapsed}
+              className="mt-4 w-full flex items-center justify-center p-2 text-[#737686] hover:bg-[#EAEDFF] rounded-lg transition-colors"
+              title="Expand sidebar"
+            >
+              <Icon name="menu" className="text-[18px]" />
+            </button>
+          )}
+        </nav>
+      </div>
+
+      {/* Footer */}
+      <div className={cn("mt-auto p-4 border-t border-[#C3C6D7]", collapsed && "px-2 py-3")}>
+        <div className={cn("flex items-center gap-2", collapsed && "flex-col gap-1.5")}>
+          <div className="flex h-7 w-7 items-center justify-center rounded-full bg-[#2563EB] text-xs font-bold text-white shrink-0" title={user?.full_name || user?.email || ""}>
             {user?.full_name?.charAt(0)?.toUpperCase() || user?.email?.charAt(0)?.toUpperCase() || "?"}
           </div>
-          <div className="flex-1 truncate text-xs text-[#737686]">
-            {user?.full_name || user?.email}
-          </div>
+          {!collapsed && (
+            <div className="flex-1 truncate text-xs text-[#737686]">
+              {user?.full_name || user?.email}
+            </div>
+          )}
           <button
             onClick={() => {
               clearSession();
               router.push("/login");
             }}
-            className="rounded p-1 text-[#737686] hover:bg-[#EAEDFF]"
+            className="rounded p-1 text-[#737686] hover:bg-[#EAEDFF] transition-colors"
             title="Sign out"
           >
             <Icon name="logout" className="text-sm" />
@@ -311,7 +453,7 @@ export function WikiTopbar({
   actions?: React.ReactNode;
 }) {
   return (
-    <header className="flex h-12 items-center justify-between border-b border-[#C3C6D7] bg-[#F8F9FF] px-4">
+    <header className="flex h-12 shrink-0 items-center justify-between border-b border-[#C3C6D7] bg-white px-4">
       <nav className="flex items-center gap-2 text-[13px] text-[#737686]">
         {breadcrumbs.map((crumb, i) => (
           <span key={i} className="flex items-center gap-2">

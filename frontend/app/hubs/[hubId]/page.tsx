@@ -3,9 +3,8 @@
 import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
-import Image from "next/image";
 import { useAuth } from "@/components/auth-provider";
-import { WikiLayout, WikiSkeleton } from "@/components/wiki-layout";
+import { WikiLayout, WikiTopbar, WikiSkeleton } from "@/components/wiki-layout";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import {
@@ -18,7 +17,7 @@ import {
 export default function HubDashboardPage() {
   const params = useParams<{ hubId: string }>();
   const router = useRouter();
-  const { token, user } = useAuth();
+  const { token } = useAuth();
   const [hub, setHub] = useState<HubPublic | null>(null);
   const [pages, setPages] = useState<PagePublic[]>([]);
   const [loading, setLoading] = useState(true);
@@ -50,24 +49,13 @@ export default function HubDashboardPage() {
 
   return (
     <WikiLayout hubId={params.hubId}>
-      <div className="min-h-screen bg-[#F8F9FF]">
-        {/* Top Header */}
-        <header className="sticky top-0 z-50 flex h-12 items-center justify-between border-b border-[#C3C6D7] bg-white px-4">
-          <div className="flex items-center gap-2">
-            <Link href="/dashboard" className="flex items-center gap-2">
-              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#EBF1FF] overflow-hidden">
-                <Image src="/logo.svg" alt="Course Work" width={20} height={20} className="object-contain" />
-              </div>
-              <span className="text-sm font-bold text-[#0B1C30] hidden sm:block">Wiki Hub</span>
-            </Link>
-            <nav className="flex items-center gap-2 ml-3 text-[13px] text-[#737686]">
-              <Link href="/dashboard" className="hover:text-[#2563EB] transition-colors">Home</Link>
-              <Icon name="chevron_right" className="text-[14px]" />
-              <Link href="/dashboard" className="hover:text-[#2563EB] transition-colors">Hubs</Link>
-              <Icon name="chevron_right" className="text-[14px]" />
-              <span className="text-[#0B1C30] font-bold">{hub.name}</span>
-            </nav>
-          </div>
+      <WikiTopbar
+        breadcrumbs={[
+          { label: "Home", href: "/dashboard" },
+          { label: "Hubs", href: "/dashboard" },
+          { label: hub.name },
+        ]}
+        actions={
           <div className="flex items-center gap-2">
             <Link
               href="/chat"
@@ -92,10 +80,12 @@ export default function HubDashboardPage() {
               New Page
             </Button>
           </div>
-        </header>
+        }
+      />
 
-        {/* Main Content */}
-        <main className="max-w-[1280px] mx-auto px-4 py-5">
+      {/* Main Content */}
+      <main className="flex-1 overflow-y-auto bg-[#F8F9FF]">
+        <div className="max-w-[1280px] mx-auto px-4 py-5">
           {/* Welcome Card */}
           <section className="bg-white border border-[#C3C6D7] rounded-xl p-4 shadow-sm flex flex-col md:flex-row items-start gap-4 overflow-hidden relative mb-4">
             <div className="absolute -right-12 -top-12 w-48 h-48 bg-[#2563EB]/5 rounded-full blur-3xl" />
@@ -166,8 +156,8 @@ export default function HubDashboardPage() {
               </div>
             )}
           </div>
-         </main>
-      </div>
+        </div>
+      </main>
     </WikiLayout>
   );
 }

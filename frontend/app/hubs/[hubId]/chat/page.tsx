@@ -1,10 +1,11 @@
 "use client";
 
+import { Suspense } from "react";
 import { useParams, useSearchParams } from "next/navigation";
 import { WikiLayout, WikiTopbar } from "@/components/wiki-layout";
 import { ChatPanel } from "@/components/chat-panel";
 
-export default function HubChatPage() {
+function HubChatPageContent() {
   const params = useParams<{ hubId: string }>();
   const searchParams = useSearchParams();
   const hubId = params.hubId;
@@ -23,11 +24,19 @@ export default function HubChatPage() {
         <div className="flex-1 min-h-0">
           <ChatPanel
             hubId={hubId}
-            headerTitle="Hub Chat"
+            hideHeader
             initialSessionId={sessionId}
           />
         </div>
       </div>
     </WikiLayout>
+  );
+}
+
+export default function HubChatPage() {
+  return (
+    <Suspense fallback={null}>
+      <HubChatPageContent />
+    </Suspense>
   );
 }

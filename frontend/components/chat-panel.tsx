@@ -20,6 +20,7 @@ interface ChatPanelProps {
   hubId?: string;
   headerTitle?: string;
   initialSessionId?: string | null;
+  hideHeader?: boolean;
 }
 
 function dedupeSources(sources: ChatSource[]): ChatSource[] {
@@ -104,13 +105,14 @@ function SourceLinks({
   );
 }
 
-export function ChatPanel({ hubId, headerTitle, initialSessionId }: ChatPanelProps) {
+export function ChatPanel({ hubId, headerTitle, initialSessionId, hideHeader }: ChatPanelProps) {
   const { token, user } = useAuth();
   const [activeSessionId, setActiveSessionId] = useState<string | null>(initialSessionId ?? null);
   const [messages, setMessages] = useState<ChatMessagePublic[]>([]);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [streamingId, setStreamingId] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const pendingSourcesRef = useRef<ChatSource[] | null>(null);
@@ -174,6 +176,10 @@ export function ChatPanel({ hubId, headerTitle, initialSessionId }: ChatPanelPro
             currentSources = event.sources || null;
             pendingSourcesRef.current = currentSources;
           } else if (event.type === "token") {
+            if (!assistantMsgId) {
+              assistantMsgId = `streaming-${Date.now()}`;
+              setStreamingId(assistantMsgId);
+            }
             assistantContent += event.content || "";
             setMessages((prev) => {
               const last = prev[prev.length - 1];
@@ -201,7 +207,7 @@ export function ChatPanel({ hubId, headerTitle, initialSessionId }: ChatPanelPro
               ];
             });
           } else if (event.type === "done") {
-            assistantMsgId = event.message_id || null;
+            setStreamingId(null);
             setMessages((prev) => {
               const last = prev[prev.length - 1];
               if (last && last.role === "assistant") {
@@ -217,6 +223,7 @@ export function ChatPanel({ hubId, headerTitle, initialSessionId }: ChatPanelPro
               return prev;
             });
           } else if (event.type === "error") {
+            setStreamingId(null);
             setError(event.content || "An error occurred");
           }
         }
@@ -225,6 +232,7 @@ export function ChatPanel({ hubId, headerTitle, initialSessionId }: ChatPanelPro
       setError(err instanceof Error ? err.message : "Failed to send message");
     } finally {
       setLoading(false);
+      setStreamingId(null);
       pendingSourcesRef.current = null;
     }
   }
@@ -238,12 +246,14 @@ export function ChatPanel({ hubId, headerTitle, initialSessionId }: ChatPanelPro
 
   return (
     <div className="flex flex-col h-full bg-[#F8FAFC]">
-      {/* Header */}
-      <header className="h-14 bg-white border-b border-[#E2E8F0] flex items-center px-6 shrink-0">
-        <h1 className="text-base font-semibold text-[#0F172A]">
-          {headerTitle || "AI Assistant"}
-        </h1>
-      </header>
+      {/* Header (hidden when used inside WikiLayout which has its own WikiTopbar) */}
+      {!hideHeader && (
+        <header className="h-12 bg-white border-b border-[#C3C6D7] flex items-center px-6 shrink-0">
+          <h1 className="text-base font-semibold text-[#0F172A]">
+            {headerTitle || "AI Assistant"}
+          </h1>
+        </header>
+      )}
 
       {/* Messages */}
       <div className="flex-1 overflow-y-auto px-6 py-6">
@@ -285,7 +295,14 @@ export function ChatPanel({ hubId, headerTitle, initialSessionId }: ChatPanelPro
                   }`}
                 >
                   {msg.role === "assistant" ? (
-                    <MarkdownRenderer content={msg.content} />
+                    streamingId === msg.id ? (
+                      <div className="whitespace-pre-wrap break-words">
+                        {msg.content}
+                        <span className="inline-block w-[2px] h-[1em] bg-[#2563EB] ml-0.5 align-middle animate-pulse" />
+                      </div>
+                    ) : (
+                      <MarkdownRenderer content={msg.content} />
+                    )
                   ) : (
                     msg.content
                   )}
