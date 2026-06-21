@@ -981,3 +981,277 @@ async def test_setting_parent_id_to_same_value_is_no_op(client: AsyncClient):
     assert len(versions.json()) == 1
 
 
+async def _setup_hub_with_members(client: AsyncClient) -> dict:
+    """Shared helper: admin + hub + editor + viewer + outsider. Returns ids/tokens."""
+    await register(client, "admin@example.com")
+    admin_token = await login(client, "admin@example.com")
+    editor = await create_user(client, admin_token, "editor@example.com")
+    viewer = await create_user(client, admin_token, "viewer@example.com")
+    outsider = await create_user(client, admin_token, "outsider@example.com")
+
+    hub_resp = await client.post(
+        "/hubs", headers=auth_header(admin_token), json={"name": "Member Hub"}
+    )
+    assert hub_resp.status_code == 201, hub_resp.text
+    hub_id = hub_resp.json()["id"]
+
+    for user, role in [(editor, "editor"), (viewer, "viewer")]:
+        assign = await client.post(
+            f"/hubs/{hub_id}/members",
+            headers=auth_header(admin_token),
+            json={"user_id": user["id"], "role": role},
+        )
+        assert assign.status_code == 200, assign.text
+
+    return {
+        "hub_id": hub_id,
+        "admin_token": admin_token,
+        "editor_token": await login(client, "editor@example.com"),
+        "viewer_token": await login(client, "viewer@example.com"),
+        "outsider_token": await login(client, "outsider@example.com"),
+    }
+
+
+# ── Restore tests ──────────────────────────────────────────────────────────
+
+async def test_restore_old_version_appends_new_latest(client: AsyncClient):
+    ctx = await _setup_hub_with_editor(client)
+    page_resp = await client.post(
+        f"/hubs/{ctx['hub_id']}/pages",
+        headers=auth_header(ctx["editor_token"]),
+        json={"title": "Doc", "content": "original"},
+    )
+    assert page_resp.status_code == 201, page_resp.text
+    page_id = page_resp.json()["id"]
+
+    # Edit -> v2
+    edit = await client.patch(
+        f"/hubs/{ctx['hub_id']}/pages/{page_id}",
+        headers=auth_header(ctx["editor_token"]),
+        json={"title": "Doc v2", "content": "new body"},
+    )
+    assert edit.json()["latest_version_number"] == 2
+
+    # Fetch versions to get v1 id
+    versions = await client.get(
+        f"/hubs/{ctx['hub_id']}/pages/{page_id}/versions",
+        headers=auth_header(ctx["editor_token"]),
+    )
+    items = versions.json()
+    v1 = next(v for v in items if v["version_number"] == 1)
+
+    # Restore v1
+    restore = await client.post(
+        f"/hubs/{ctx['hub_id']}/pages/{page_id}/versions/{v1['id']}/restore",
+        headers=auth_header(ctx["editor_token"]),
+    )
+    assert restore.status_code == 200, restore.text
+    body = restore.json()
+    assert body["latest_version_number"] == 3
+    assert body["title"] == "Doc"
+    assert body["content"] == "original"
+
+    # Verify version rows
+    versions_after = await client.get(
+        f"/hubs/{ctx['hub_id']}/pages/{page_id}/versions",
+        headers=auth_header(ctx["editor_token"]),
+    )
+    rows = versions_after.json()
+    assert [r["version_number"] for r in rows] == [3, 2, 1]
+    assert next(r for r in rows if r["version_number"] == 3)["is_latest"] is True
+    assert next(r for r in rows if r["version_number"] == 2)["is_latest"] is False
+    assert next(r for r in rows if r["version_number"] == 1)["is_latest"] is False
+    assert next(r for r in rows if r["version_number"] == 2)["title"] == "Doc v2"
+    assert next(r for r in rows if r["version_number"] == 2)["content"] == "new body"
+
+
+async def test_restore_then_edit_appends_again(client: AsyncClient):
+    """Restore v1 from v2, then edit -> v4; v2 remains intact (linear append)."""
+    ctx = await _setup_hub_with_editor(client)
+    page_resp = await client.post(
+        f"/hubs/{ctx['hub_id']}/pages",
+        headers=auth_header(ctx["editor_token"]),
+        json={"title": "First", "content": "one"},
+    )
+    page_id = page_resp.json()["id"]
+
+    await client.patch(
+        f"/hubs/{ctx['hub_id']}/pages/{page_id}",
+        headers=auth_header(ctx["editor_token"]),
+        json={"title": "Second", "content": "two"},
+    )
+    versions = await client.get(
+        f"/hubs/{ctx['hub_id']}/pages/{page_id}/versions",
+        headers=auth_header(ctx["editor_token"]),
+    )
+    v1 = next(v for v in versions.json() if v["version_number"] == 1)
+
+    # Restore v1 -> v3
+    await client.post(
+        f"/hubs/{ctx['hub_id']}/pages/{page_id}/versions/{v1['id']}/restore",
+        headers=auth_header(ctx["editor_token"]),
+    )
+    # Edit restored content -> v4
+    edit = await client.patch(
+        f"/hubs/{ctx['hub_id']}/pages/{page_id}",
+        headers=auth_header(ctx["editor_token"]),
+        json={"title": "Fourth", "content": "four"},
+    )
+    assert edit.json()["latest_version_number"] == 4
+
+    all_versions = await client.get(
+        f"/hubs/{ctx['hub_id']}/pages/{page_id}/versions",
+        headers=auth_header(ctx["editor_token"]),
+    )
+    rows = all_versions.json()
+    v2 = next(r for r in rows if r["version_number"] == 2)
+    v4 = next(r for r in rows if r["version_number"] == 4)
+    assert v2["title"] == "Second"
+    assert v2["content"] == "two"
+    assert v2["is_latest"] is False
+    assert v4["is_latest"] is True
+
+
+async def test_restore_latest_version_returns_400(client: AsyncClient):
+    ctx = await _setup_hub_with_editor(client)
+    page_resp = await client.post(
+        f"/hubs/{ctx['hub_id']}/pages",
+        headers=auth_header(ctx["editor_token"]),
+        json={"title": "Only", "content": "one"},
+    )
+    page_id = page_resp.json()["id"]
+    versions = await client.get(
+        f"/hubs/{ctx['hub_id']}/pages/{page_id}/versions",
+        headers=auth_header(ctx["editor_token"]),
+    )
+    v1 = versions.json()[0]
+
+    resp = await client.post(
+        f"/hubs/{ctx['hub_id']}/pages/{page_id}/versions/{v1['id']}/restore",
+        headers=auth_header(ctx["editor_token"]),
+    )
+    assert resp.status_code == 400
+
+
+async def test_viewer_cannot_restore(client: AsyncClient):
+    ctx = await _setup_hub_with_members(client)
+    page_resp = await client.post(
+        f"/hubs/{ctx['hub_id']}/pages",
+        headers=auth_header(ctx["editor_token"]),
+        json={"title": "X", "content": "y"},
+    )
+    page_id = page_resp.json()["id"]
+    versions = await client.get(
+        f"/hubs/{ctx['hub_id']}/pages/{page_id}/versions",
+        headers=auth_header(ctx["editor_token"]),
+    )
+    v1 = versions.json()[0]
+
+    resp = await client.post(
+        f"/hubs/{ctx['hub_id']}/pages/{page_id}/versions/{v1['id']}/restore",
+        headers=auth_header(ctx["viewer_token"]),
+    )
+    assert resp.status_code == 403
+
+
+async def test_non_member_cannot_restore(client: AsyncClient):
+    ctx = await _setup_hub_with_members(client)
+    page_resp = await client.post(
+        f"/hubs/{ctx['hub_id']}/pages",
+        headers=auth_header(ctx["editor_token"]),
+        json={"title": "X", "content": "y"},
+    )
+    page_id = page_resp.json()["id"]
+    versions = await client.get(
+        f"/hubs/{ctx['hub_id']}/pages/{page_id}/versions",
+        headers=auth_header(ctx["editor_token"]),
+    )
+    v1 = versions.json()[0]
+
+    resp = await client.post(
+        f"/hubs/{ctx['hub_id']}/pages/{page_id}/versions/{v1['id']}/restore",
+        headers=auth_header(ctx["outsider_token"]),
+    )
+    assert resp.status_code == 403
+
+
+async def test_restore_nonexistent_version_404(client: AsyncClient):
+    ctx = await _setup_hub_with_editor(client)
+    page_resp = await client.post(
+        f"/hubs/{ctx['hub_id']}/pages",
+        headers=auth_header(ctx["editor_token"]),
+        json={"title": "X", "content": "y"},
+    )
+    page_id = page_resp.json()["id"]
+    import uuid as _uuid
+
+    resp = await client.post(
+        f"/hubs/{ctx['hub_id']}/pages/{page_id}/versions/{_uuid.uuid4()}/restore",
+        headers=auth_header(ctx["editor_token"]),
+    )
+    assert resp.status_code == 404
+
+
+# ── My role tests ──────────────────────────────────────────────────────────
+
+async def test_my_role_admin(client: AsyncClient):
+    ctx = await _setup_hub_with_members(client)
+    # The first registered user is superuser; create a non-superuser admin.
+    admin2 = await create_user(client, ctx["admin_token"], "admin2@example.com")
+    await client.post(
+        f"/hubs/{ctx['hub_id']}/members",
+        headers=auth_header(ctx["admin_token"]),
+        json={"user_id": admin2["id"], "role": "admin"},
+    )
+    token = await login(client, "admin2@example.com")
+    resp = await client.get(
+        f"/hubs/{ctx['hub_id']}/my-role",
+        headers=auth_header(token),
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["role"] == "admin"
+    assert resp.json()["is_superuser"] is False
+
+
+async def test_my_role_editor(client: AsyncClient):
+    ctx = await _setup_hub_with_members(client)
+    resp = await client.get(
+        f"/hubs/{ctx['hub_id']}/my-role",
+        headers=auth_header(ctx["editor_token"]),
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["role"] == "editor"
+    assert resp.json()["is_superuser"] is False
+
+
+async def test_my_role_viewer(client: AsyncClient):
+    ctx = await _setup_hub_with_members(client)
+    resp = await client.get(
+        f"/hubs/{ctx['hub_id']}/my-role",
+        headers=auth_header(ctx["viewer_token"]),
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["role"] == "viewer"
+    assert resp.json()["is_superuser"] is False
+
+
+async def test_my_role_superuser(client: AsyncClient):
+    ctx = await _setup_hub_with_members(client)
+    resp = await client.get(
+        f"/hubs/{ctx['hub_id']}/my-role",
+        headers=auth_header(ctx["admin_token"]),
+    )
+    assert resp.status_code == 200
+    assert resp.json()["role"] is None
+    assert resp.json()["is_superuser"] is True
+
+
+async def test_my_role_non_member(client: AsyncClient):
+    ctx = await _setup_hub_with_members(client)
+    resp = await client.get(
+        f"/hubs/{ctx['hub_id']}/my-role",
+        headers=auth_header(ctx["outsider_token"]),
+    )
+    assert resp.status_code == 403
+
+

@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -8,6 +8,7 @@ from sqlalchemy.orm import selectinload
 from course_work.deps import get_current_user, get_db, get_hub_or_404, require_hub_role
 from course_work.models import Page, PageVersion, HubRole, User
 from course_work.schemas import PageCreate, PagePublic, PageUpdate, PageVersionPublic
+from course_work.services.rag.indexer import bg_reindex_page
 
 router = APIRouter(prefix="/hubs/{hub_id}/pages", tags=["pages"])
 
@@ -48,10 +49,38 @@ async def _is_descendant(session: AsyncSession, potential_descendant_id: UUID, c
     return False
 
 
+async def _append_page_version(session: AsyncSession, page: Page, user: User) -> int:
+    """Flip the current latest version to False and insert a new latest snapshot.
+    Returns the new version_number."""
+    current_version = await session.scalar(
+        select(func.coalesce(func.max(PageVersion.version_number), 0)).where(
+            PageVersion.page_id == page.id
+        )
+    )
+    next_version_number = int(current_version or 0) + 1
+    await session.execute(
+        update(PageVersion)
+        .where(PageVersion.page_id == page.id, PageVersion.is_latest.is_(True))
+        .values(is_latest=False)
+    )
+    session.add(
+        PageVersion(
+            page_id=page.id,
+            version_number=next_version_number,
+            title=page.title,
+            content=page.content,
+            created_by_id=user.id,
+            is_latest=True,
+        )
+    )
+    return next_version_number
+
+
 @router.post("", response_model=PagePublic, status_code=status.HTTP_201_CREATED)
 async def create_page(
     hub_id: UUID,
     payload: PageCreate,
+    background_tasks: BackgroundTasks,
     session: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> Page:
@@ -86,6 +115,7 @@ async def create_page(
         )
     )
     await session.commit()
+    background_tasks.add_task(bg_reindex_page, page.id)
     return await _get_hub_page(session, hub_id, page.id)
 
 
@@ -137,6 +167,7 @@ async def update_page(
     hub_id: UUID,
     page_id: UUID,
     payload: PageUpdate,
+    background_tasks: BackgroundTasks,
     session: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> Page:
@@ -172,28 +203,9 @@ async def update_page(
         return await _get_hub_page(session, hub_id, page.id)
 
     page.updated_by_id = current_user.id
-
-    current_version = await session.scalar(
-        select(func.coalesce(func.max(PageVersion.version_number), 0)).where(PageVersion.page_id == page.id)
-    )
-    next_version_number = int(current_version or 0) + 1
-    # Flip the previously-latest version to false in the same transaction as the new insert.
-    await session.execute(
-        update(PageVersion)
-        .where(PageVersion.page_id == page.id, PageVersion.is_latest.is_(True))
-        .values(is_latest=False)
-    )
-    session.add(
-        PageVersion(
-            page_id=page.id,
-            version_number=next_version_number,
-            title=page.title,
-            content=page.content,
-            created_by_id=current_user.id,
-            is_latest=True,
-        )
-    )
+    await _append_page_version(session, page, current_user)
     await session.commit()
+    background_tasks.add_task(bg_reindex_page, page.id)
     return await _get_hub_page(session, hub_id, page.id)
 
 
@@ -219,3 +231,36 @@ async def list_page_versions(
         .order_by(PageVersion.version_number.desc())
     )
     return list(result)
+
+
+@router.post("/{page_id}/versions/{version_id}/restore", response_model=PagePublic)
+async def restore_page_version(
+    hub_id: UUID,
+    page_id: UUID,
+    version_id: UUID,
+    background_tasks: BackgroundTasks,
+    session: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> Page:
+    await get_hub_or_404(session, hub_id)
+    await require_hub_role(session, hub_id, current_user, {HubRole.admin, HubRole.editor})
+    page = await _get_hub_page(session, hub_id, page_id)
+
+    version = await session.scalar(
+        select(PageVersion).where(
+            PageVersion.id == version_id,
+            PageVersion.page_id == page_id,
+        )
+    )
+    if version is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Version not found")
+    if version.is_latest:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Already the latest version")
+
+    page.title = version.title
+    page.content = version.content
+    page.updated_by_id = current_user.id
+    await _append_page_version(session, page, current_user)
+    await session.commit()
+    background_tasks.add_task(bg_reindex_page, page.id)
+    return await _get_hub_page(session, hub_id, page_id)

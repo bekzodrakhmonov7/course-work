@@ -13,6 +13,7 @@ router = APIRouter(prefix="/hubs/{hub_id}/pages/{page_id}/comments", tags=["comm
 
 _COMMENTER_ROLES = {HubRole.admin, HubRole.editor, HubRole.viewer}
 _MODERATOR_ROLES = {HubRole.admin, HubRole.editor}
+_MAX_COMMENT_DEPTH = 3
 
 
 async def _get_page_or_404(session: AsyncSession, hub_id: UUID, page_id: UUID) -> Page:
@@ -44,6 +45,20 @@ async def _get_comment_or_404(
     return comment
 
 
+async def _comment_level(session: AsyncSession, comment_id: UUID) -> int:
+    """Return the nesting level (1-indexed) of a comment."""
+    level = 1
+    current = comment_id
+    while True:
+        parent_id = await session.scalar(
+            select(PageComment.parent_comment_id).where(PageComment.id == current)
+        )
+        if parent_id is None:
+            return level
+        level += 1
+        current = parent_id
+
+
 @router.post("", response_model=CommentPublic, status_code=status.HTTP_201_CREATED)
 async def create_comment(
     hub_id: UUID,
@@ -67,6 +82,12 @@ async def create_comment(
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Parent comment not found on this page",
+            )
+        parent_level = await _comment_level(session, payload.parent_comment_id)
+        if parent_level >= _MAX_COMMENT_DEPTH:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Comment nesting depth limit (3) reached",
             )
 
     comment = PageComment(

@@ -4,9 +4,9 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from course_work.deps import get_current_user, get_db, get_hub_or_404, require_hub_role, require_superuser
+from course_work.deps import get_current_user, get_db, get_hub_or_404, require_hub_access, require_hub_role, require_superuser
 from course_work.models import Group, GroupMember, Hub, HubGroupPermission, HubMembership, HubRole, User
-from course_work.schemas import HubCreate, HubGroupPermissionAssign, HubGroupPermissionPublic, HubMembershipAssign, HubMembershipPublic, HubPublic
+from course_work.schemas import HubCreate, HubGroupPermissionAssign, HubGroupPermissionPublic, HubMembershipAssign, HubMembershipPublic, HubPublic, MyHubRoleResponse
 
 router = APIRouter(prefix="/hubs", tags=["hubs"])
 
@@ -59,7 +59,7 @@ async def read_hub(
     session: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> Hub:
-    hub = await get_hub_or_404(session, hub_id)
+    hub =     await get_hub_or_404(session, hub_id)
     await require_hub_role(
         session,
         hub_id,
@@ -67,6 +67,19 @@ async def read_hub(
         {HubRole.admin, HubRole.editor, HubRole.viewer},
     )
     return hub
+
+
+@router.get("/{hub_id}/my-role", response_model=MyHubRoleResponse)
+async def my_hub_role(
+    hub_id: UUID,
+    session: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> dict:
+    await get_hub_or_404(session, hub_id)
+    if current_user.is_superuser:
+        return {"role": None, "is_superuser": True}
+    membership = await require_hub_access(session, hub_id, current_user)
+    return {"role": membership.role, "is_superuser": False}
 
 
 @router.post("/{hub_id}/members", response_model=HubMembershipPublic)

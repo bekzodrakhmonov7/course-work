@@ -365,4 +365,41 @@ async def test_404_on_missing_comment(client: AsyncClient):
     assert delete.status_code == 404
 
 
+async def test_comment_depth_limit_3_levels_ok(client: AsyncClient):
+    """L1 -> L2 -> L3 should all succeed."""
+    ctx = await _setup_hub_with_members(client)
+    url = COMMENTS_BASE.format(hub_id=ctx["hub_id"], page_id=ctx["page_id"])
+
+    l1 = await client.post(url, headers=auth_header(ctx["editor_token"]), json={"body": "l1"})
+    assert l1.status_code == 201
+    l1_id = l1.json()["id"]
+
+    l2 = await client.post(url, headers=auth_header(ctx["editor_token"]), json={"body": "l2", "parent_comment_id": l1_id})
+    assert l2.status_code == 201
+    l2_id = l2.json()["id"]
+
+    l3 = await client.post(url, headers=auth_header(ctx["editor_token"]), json={"body": "l3", "parent_comment_id": l2_id})
+    assert l3.status_code == 201
+
+
+async def test_comment_depth_exceeds_3_rejected(client: AsyncClient):
+    """Replying to a level-3 comment (depth=2) should return 400."""
+    ctx = await _setup_hub_with_members(client)
+    url = COMMENTS_BASE.format(hub_id=ctx["hub_id"], page_id=ctx["page_id"])
+
+    l1 = await client.post(url, headers=auth_header(ctx["editor_token"]), json={"body": "l1"})
+    l1_id = l1.json()["id"]
+    l2 = await client.post(url, headers=auth_header(ctx["editor_token"]), json={"body": "l2", "parent_comment_id": l1_id})
+    l2_id = l2.json()["id"]
+    l3 = await client.post(url, headers=auth_header(ctx["editor_token"]), json={"body": "l3", "parent_comment_id": l2_id})
+    l3_id = l3.json()["id"]
+
+    l4 = await client.post(
+        url,
+        headers=auth_header(ctx["editor_token"]),
+        json={"body": "l4", "parent_comment_id": l3_id},
+    )
+    assert l4.status_code == 400
+    assert "depth limit" in l4.json()["detail"].lower()
+
 
