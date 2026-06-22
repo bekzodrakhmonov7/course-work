@@ -5,6 +5,7 @@ import { Modal } from "@/components/ui/modal";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { Icon } from "@/components/ui/icon";
+import { ErrorBanner } from "@/components/ui/error-banner";
 import { uploadAttachment, type AttachmentPublic } from "@/lib/api";
 
 // Mirrors the backend allow-list in course_work/routers/attachments.py.
@@ -149,12 +150,7 @@ export function AttachFileModal({
   return (
     <Modal isOpen={isOpen} onClose={handleClose} title="Attach File">
       <div className="space-y-4">
-        {error && (
-          <div className="rounded-lg bg-red-50 border border-red-200 p-2.5 text-sm text-[#BA1A1A] flex items-start gap-2">
-            <Icon name="error" className="text-[18px] shrink-0 mt-0.5" />
-            <span>{error}</span>
-          </div>
-        )}
+        <ErrorBanner message={error} />
 
         <input
           ref={inputRef}

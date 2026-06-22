@@ -19,6 +19,7 @@ import {
   type HubMembershipPublic,
   type UserPublic,
 } from "@/lib/api";
+import { formatDate } from "@/lib/utils";
 
 const ROLE_OPTIONS = [
   { value: "viewer", label: "Viewer" },
@@ -281,12 +282,4 @@ function RoleBadge({ role }: { role: "viewer" | "editor" | "admin" }) {
       {role.charAt(0).toUpperCase() + role.slice(1)}
     </span>
   );
-}
-
-function formatDate(iso: string) {
-  return new Date(iso).toLocaleDateString(undefined, {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-  });
 }

@@ -46,6 +46,7 @@ export function WikiSidebar({
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const activeSessionId = searchParams.get("session");
+  const showChatSessions = hubId ? pathname?.includes("/chat") : pathname?.startsWith("/chat");
   const [hubs, setHubs] = useState<HubPublic[]>([]);
   const [pages, setPages] = useState<PagePublic[]>([]);
   const [chatSessions, setChatSessions] = useState<ChatSessionPublic[]>([]);
@@ -84,25 +85,16 @@ export function WikiSidebar({
     fetchHubPages(hubId, token).then(setPages).catch(() => {});
   }, [token, hubId]);
 
-  // Fetch hub-scoped chat sessions when inside a hub
+  // Fetch chat sessions (hub-scoped or global depending on context).
   useEffect(() => {
-    if (!token || !hubId) {
+    if (!token) return;
+    if (hubId) {
+      listChatSessions(token, hubId).then(setChatSessions).catch(() => setChatSessions([]));
+    } else if (pathname?.startsWith("/chat")) {
+      listChatSessions(token).then(setChatSessions).catch(() => setChatSessions([]));
+    } else {
       setChatSessions([]);
-      return;
     }
-    listChatSessions(token, hubId)
-      .then(setChatSessions)
-      .catch(() => setChatSessions([]));
-  }, [token, hubId, pathname]);
-
-  // Fetch global chat sessions when NOT inside a hub but on /chat
-  useEffect(() => {
-    if (!token || hubId || !pathname?.startsWith("/chat")) {
-      return;
-    }
-    listChatSessions(token)
-      .then(setChatSessions)
-      .catch(() => setChatSessions([]));
   }, [token, hubId, pathname]);
 
   function toggleHub(id: string) {
@@ -207,66 +199,37 @@ export function WikiSidebar({
             {!collapsed && <span className="text-[13px] font-medium">Chat</span>}
           </Link>
 
-          {/* Hub-scoped chat sessions */}
-          {!collapsed && hubId && pathname?.includes("/chat") && (
+          {/* Chat sessions (hub-scoped or global) */}
+          {!collapsed && showChatSessions && (
             <div className="ml-6 border-l border-[#C3C6D7]">
               {chatSessions.length > 0 ? (
-                chatSessions.map((session) => (
-                  <Link
-                    key={session.id}
-                    href={`/hubs/${hubId}/chat?session=${session.id}`}
-                    className={cn(
-                      "group flex items-center justify-between px-3 py-1 text-[13px] transition-all",
-                      activeSessionId === session.id
-                        ? "text-[#2563EB] font-bold border-l-4 border-[#2563EB] bg-[#2563EB]/10"
-                        : "text-[#737686] hover:bg-[#EAEDFF]"
-                    )}
-                  >
-                    <span className="truncate flex-1">
-                      {session.title || "New chat"}
-                    </span>
-                    <button
-                      onClick={(e) => handleDeleteChatSession(session.id, e)}
-                      className="opacity-0 group-hover:opacity-100 p-0.5 hover:bg-[#E2E8F0] rounded transition-opacity shrink-0"
+                chatSessions.map((session) => {
+                  const href = hubId
+                    ? `/hubs/${hubId}/chat?session=${session.id}`
+                    : `/chat?session=${session.id}`;
+                  return (
+                    <Link
+                      key={session.id}
+                      href={href}
+                      className={cn(
+                        "group flex items-center justify-between px-3 py-1 text-[13px] transition-all",
+                        activeSessionId === session.id
+                          ? "text-[#2563EB] font-bold border-l-4 border-[#2563EB] bg-[#2563EB]/10"
+                          : "text-[#737686] hover:bg-[#EAEDFF]"
+                      )}
                     >
-                      <Icon name="delete" className="text-[14px] text-[#94A3B8]" />
-                    </button>
-                  </Link>
-                ))
-              ) : (
-                <p className="px-3 py-1 text-xs text-[#737686]">
-                  No chats yet
-                </p>
-              )}
-            </div>
-          )}
-
-          {/* Global chat sessions */}
-          {!collapsed && !hubId && pathname?.startsWith("/chat") && (
-            <div className="ml-6 border-l border-[#C3C6D7]">
-              {chatSessions.length > 0 ? (
-                chatSessions.map((session) => (
-                  <Link
-                    key={session.id}
-                    href={`/chat?session=${session.id}`}
-                    className={cn(
-                      "group flex items-center justify-between px-3 py-1 text-[13px] transition-all",
-                      activeSessionId === session.id
-                        ? "text-[#2563EB] font-bold border-l-4 border-[#2563EB] bg-[#2563EB]/10"
-                        : "text-[#737686] hover:bg-[#EAEDFF]"
-                    )}
-                  >
-                    <span className="truncate flex-1">
-                      {session.title || "New chat"}
-                    </span>
-                    <button
-                      onClick={(e) => handleDeleteChatSession(session.id, e)}
-                      className="opacity-0 group-hover:opacity-100 p-0.5 hover:bg-[#E2E8F0] rounded transition-opacity shrink-0"
-                    >
-                      <Icon name="delete" className="text-[14px] text-[#94A3B8]" />
-                    </button>
-                  </Link>
-                ))
+                      <span className="truncate flex-1">
+                        {session.title || "New chat"}
+                      </span>
+                      <button
+                        onClick={(e) => handleDeleteChatSession(session.id, e)}
+                        className="opacity-0 group-hover:opacity-100 p-0.5 hover:bg-[#E2E8F0] rounded transition-opacity shrink-0"
+                      >
+                        <Icon name="delete" className="text-[14px] text-[#94A3B8]" />
+                      </button>
+                    </Link>
+                  );
+                })
               ) : (
                 <p className="px-3 py-1 text-xs text-[#737686]">
                   No chats yet
@@ -446,8 +409,6 @@ export function WikiTopbar({
     </header>
   );
 }
-
-
 
 export function WikiLayout({ children, hubId, currentPageId }: WikiLayoutProps) {
   const { user, isLoading } = useAuth();

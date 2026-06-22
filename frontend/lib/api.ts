@@ -417,7 +417,6 @@ export async function downloadAttachment(
   return res.blob();
 }
 
-// --- Admin: Users ---
 
 export interface UserAdminCreatePayload {
   email: string;
@@ -458,7 +457,6 @@ export async function updateUser(
   });
 }
 
-// --- Chat ---
 
 export interface ChatSessionPublic {
   id: string;
@@ -550,8 +548,7 @@ export async function sendChatMessage(
   token: string,
   onEvent: (event: ChatStreamEvent) => void
 ): Promise<void> {
-  // Bypass the Next.js dev proxy for SSE streaming — the proxy buffers
-  // the entire response, which defeats token-by-token streaming.
+  // Bypass the Next.js dev proxy for SSE streaming (it buffers responses).
   const baseUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
   const res = await fetch(`${baseUrl}/chat/sessions/${sessionId}/messages`, {
     method: "POST",

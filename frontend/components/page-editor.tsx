@@ -9,6 +9,7 @@ import { Icon } from "@/components/ui/icon";
 import { Spinner } from "@/components/ui/spinner";
 import { Input } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
+import { ErrorBanner } from "@/components/ui/error-banner";
 import { AttachFileModal } from "@/components/attach-file-modal";
 import { WikiTopbar } from "@/components/wiki-layout";
 import {
@@ -75,9 +76,7 @@ export function PageEditor({
     autofocus: "end",
   });
 
-  // Resolve attachment:<uuid> placeholders to fresh signed URLs as the
-  // editor re-renders. editorTick bumps on every transaction so newly
-  // (re)rendered placeholders get resolved.
+  // Resolve attachment:<uuid> placeholders to fresh signed URLs.
   useResolveAttachments({
     containerRef: editorContainerRef,
     hubId,
@@ -87,7 +86,7 @@ export function PageEditor({
     revision: editorTick,
   });
 
-  // Proxy attachment downloads through the backend to avoid CORS.
+  // Proxy attachment downloads through the backend.
   useAttachmentClicks({
     containerRef: editorContainerRef,
     hubId,
@@ -96,7 +95,7 @@ export function PageEditor({
     ready: !!editor,
   });
 
-  // Force re-render on every editor transaction so toolbar active-states update
+  // Re-render on every editor transaction (toolbar active-states).
   useEffect(() => {
     if (!editor) return;
     const handler = () => setEditorTick((t) => t + 1);
@@ -106,7 +105,7 @@ export function PageEditor({
     };
   }, [editor]);
 
-  // Update editor content when initialContent changes (for edit mode)
+  // Set editor content when entering edit mode.
   useEffect(() => {
     if (editor && initialContent && editor.isEmpty) {
       editor.commands.setContent(initialContent);
@@ -195,6 +194,20 @@ export function PageEditor({
     );
   };
 
+  const TOOLBAR_ITEMS = [
+    { command: () => editor.chain().focus().toggleBold().run(), isActive: (e: typeof editor) => e.isActive("bold"), title: "Bold", icon: "format_bold", disabled: false },
+    { command: () => editor.chain().focus().toggleItalic().run(), isActive: (e: typeof editor) => e.isActive("italic"), title: "Italic", icon: "format_italic", disabled: false },
+    { command: () => editor.chain().focus().toggleHeading({ level: 1 }).run(), isActive: (e: typeof editor) => e.isActive("heading", { level: 1 }), title: "Heading 1", icon: "format_h1", disabled: false },
+    { command: () => editor.chain().focus().toggleHeading({ level: 2 }).run(), isActive: (e: typeof editor) => e.isActive("heading", { level: 2 }), title: "Heading 2", icon: "format_h2", disabled: false },
+    { command: () => editor.chain().focus().toggleHeading({ level: 3 }).run(), isActive: (e: typeof editor) => e.isActive("heading", { level: 3 }), title: "Heading 3", icon: "format_h3", disabled: false },
+    { command: () => editor.chain().focus().toggleBulletList().run(), isActive: (e: typeof editor) => e.isActive("bulletList"), title: "Bullet List", icon: "format_list_bulleted", disabled: false },
+    { command: () => editor.chain().focus().toggleOrderedList().run(), isActive: (e: typeof editor) => e.isActive("orderedList"), title: "Ordered List", icon: "format_list_numbered", disabled: false },
+    { command: () => editor.chain().focus().toggleBlockquote().run(), isActive: (e: typeof editor) => e.isActive("blockquote"), title: "Blockquote", icon: "format_quote", disabled: false },
+    { command: () => editor.chain().focus().toggleCodeBlock().run(), isActive: (e: typeof editor) => e.isActive("codeBlock"), title: "Code Block", icon: "code_blocks", disabled: false },
+    { command: openLinkModal, isActive: (e: typeof editor) => e.isActive("link"), title: "Link", icon: "link", disabled: false },
+    { command: openAttachModal, isActive: () => false, title: canAttach ? "Attach file" : "Save the page first to attach files", icon: "attach_file", disabled: !canAttach },
+  ];
+
   const wordCount = editor
     ? editor.getText().trim().split(/\s+/).filter(Boolean).length
     : 0;
@@ -252,87 +265,17 @@ export function PageEditor({
       {/* Toolbar */}
       <div className="flex items-center gap-1 border-b border-[#C3C6D7] bg-white/80 backdrop-blur-md px-4 py-1.5 sticky top-0 z-20">
         <div className="max-w-5xl mx-auto w-full flex items-center gap-1">
-          <ToolbarButton
-            editor={editor}
-            command={() => editor.chain().focus().toggleBold().run()}
-            isActive={editor.isActive("bold")}
-            title="Bold"
-            icon="format_bold"
-          />
-          <ToolbarButton
-            editor={editor}
-            command={() => editor.chain().focus().toggleItalic().run()}
-            isActive={editor.isActive("italic")}
-            title="Italic"
-            icon="format_italic"
-          />
-          <div className="mx-1 h-5 w-px bg-[#C3C6D7]" />
-          <ToolbarButton
-            editor={editor}
-            command={() => editor.chain().focus().toggleHeading({ level: 1 }).run()}
-            isActive={editor.isActive("heading", { level: 1 })}
-            title="Heading 1"
-            icon="format_h1"
-          />
-          <ToolbarButton
-            editor={editor}
-            command={() => editor.chain().focus().toggleHeading({ level: 2 }).run()}
-            isActive={editor.isActive("heading", { level: 2 })}
-            title="Heading 2"
-            icon="format_h2"
-          />
-          <ToolbarButton
-            editor={editor}
-            command={() => editor.chain().focus().toggleHeading({ level: 3 }).run()}
-            isActive={editor.isActive("heading", { level: 3 })}
-            title="Heading 3"
-            icon="format_h3"
-          />
-          <div className="mx-1 h-5 w-px bg-[#C3C6D7]" />
-          <ToolbarButton
-            editor={editor}
-            command={() => editor.chain().focus().toggleBulletList().run()}
-            isActive={editor.isActive("bulletList")}
-            title="Bullet List"
-            icon="format_list_bulleted"
-          />
-          <ToolbarButton
-            editor={editor}
-            command={() => editor.chain().focus().toggleOrderedList().run()}
-            isActive={editor.isActive("orderedList")}
-            title="Ordered List"
-            icon="format_list_numbered"
-          />
-          <div className="mx-1 h-5 w-px bg-[#C3C6D7]" />
-          <ToolbarButton
-            editor={editor}
-            command={() => editor.chain().focus().toggleBlockquote().run()}
-            isActive={editor.isActive("blockquote")}
-            title="Blockquote"
-            icon="format_quote"
-          />
-          <ToolbarButton
-            editor={editor}
-            command={() => editor.chain().focus().toggleCodeBlock().run()}
-            isActive={editor.isActive("codeBlock")}
-            title="Code Block"
-            icon="code_blocks"
-          />
-          <ToolbarButton
-            editor={editor}
-            command={openLinkModal}
-            isActive={editor.isActive("link")}
-            title="Link"
-            icon="link"
-          />
-          <ToolbarButton
-            editor={editor}
-            command={openAttachModal}
-            isActive={false}
-            title={canAttach ? "Attach file" : "Save the page first to attach files"}
-            icon="attach_file"
-            disabled={!canAttach}
-          />
+          {TOOLBAR_ITEMS.map((item, i) => (
+            <ToolbarButton
+              key={item.icon}
+              editor={editor}
+              command={item.command}
+              isActive={item.isActive(editor)}
+              title={item.title}
+              icon={item.icon}
+              disabled={item.disabled}
+            />
+          ))}
           <div className="flex-1" />
         </div>
       </div>
@@ -340,12 +283,9 @@ export function PageEditor({
       {/* Editor Area */}
       <div className="flex flex-1 overflow-hidden">
         <div className="flex flex-1 flex-col max-w-5xl mx-auto w-full">
-          {error && (
-            <div className="mx-8 mt-3 rounded-lg bg-red-50 border border-red-200 p-2.5 text-sm text-[#BA1A1A] flex items-start gap-2">
-              <Icon name="error" className="text-[18px] shrink-0 mt-0.5" />
-              <span>{error}</span>
-            </div>
-          )}
+          <div className="mx-8 mt-3">
+            <ErrorBanner message={error} />
+          </div>
           {/* Title Input */}
           <input
             type="text"

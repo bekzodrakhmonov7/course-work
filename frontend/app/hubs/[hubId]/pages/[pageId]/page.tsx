@@ -9,6 +9,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { useResolveAttachments } from "@/components/use-resolve-attachments";
 import { useAttachmentClicks } from "@/components/use-attachment-clicks";
 import { sanitizeHtml } from "@/lib/sanitize";
+import { displayName, timeAgo } from "@/lib/utils";
 import {
   deletePage,
   fetchHub,
@@ -220,7 +221,7 @@ export default function PageReaderPage() {
                   <span>
                     Written by{" "}
                     <span className="text-[#2563EB] font-medium">
-                      {page.created_by?.full_name || page.created_by?.email || "Unknown"}
+                      {displayName(page.created_by)}
                     </span>
                   </span>
                 </div>
@@ -282,7 +283,7 @@ export default function PageReaderPage() {
                                       )}
                                     </div>
                                     <div className="text-xs text-[#737686] truncate">
-                                      {v.created_by?.full_name || v.created_by?.email || "Unknown"}
+                                      {displayName(v.created_by)}
                                       {" "}• {timeAgo(v.created_at)}
                                     </div>
                                   </div>
@@ -376,18 +377,4 @@ function extractHeadings(html: string): { id: string; text: string; level: numbe
     items.push({ id: `#${id}`, text, level });
   }
   return items;
-}
-
-function timeAgo(dateStr: string): string {
-  const now = Date.now();
-  const date = new Date(dateStr).getTime();
-  const diff = now - date;
-  const mins = Math.floor(diff / 60000);
-  if (mins < 1) return "just now";
-  if (mins < 60) return `${mins}m ago`;
-  const hours = Math.floor(mins / 60);
-  if (hours < 24) return `${hours}h ago`;
-  const days = Math.floor(hours / 24);
-  if (days < 30) return `${days}d ago`;
-  return new Date(dateStr).toLocaleDateString();
 }

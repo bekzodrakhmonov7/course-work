@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { Icon } from "@/components/ui/icon";
+import { ErrorBanner } from "@/components/ui/error-banner";
 import { createHub, type HubPublic } from "@/lib/api";
 
 interface CreateHubModalProps {
@@ -53,12 +54,7 @@ export function CreateHubModal({ isOpen, onClose, onCreated, token }: CreateHubM
   return (
     <Modal isOpen={isOpen} onClose={handleClose} title="Create New Hub">
       <div className="space-y-4">
-        {error && (
-          <div className="rounded-lg bg-red-50 border border-red-200 p-2.5 text-sm text-[#BA1A1A] flex items-start gap-2">
-            <Icon name="error" className="text-[18px] shrink-0 mt-0.5" />
-            <span>{error}</span>
-          </div>
-        )}
+        <ErrorBanner message={error} />
         <Input
           label="Hub Name"
           type="text"

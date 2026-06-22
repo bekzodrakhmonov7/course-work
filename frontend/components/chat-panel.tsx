@@ -15,6 +15,7 @@ import {
 import { useAuth } from "@/components/auth-provider";
 import { Icon } from "@/components/ui/icon";
 import { MarkdownRenderer } from "@/components/markdown-renderer";
+import { triggerBlobDownload } from "@/lib/utils";
 
 interface ChatPanelProps {
   hubId?: string;
@@ -43,26 +44,26 @@ function buildTextFragment(content: string): string {
   return `#:~:text=${encodeURIComponent(snippet)}`;
 }
 
-async function downloadAttachment(
-  hubId: string,
-  pageId: string,
-  attachmentId: string,
-  filename: string,
-  token: string
-) {
-  try {
-    const blob = await downloadAttachmentApi(hubId, pageId, attachmentId, token);
-    const blobUrl = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = blobUrl;
-    link.download = filename;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(blobUrl);
-  } catch (err) {
-    console.error("Failed to download attachment:", err);
-  }
+function AssistantAvatar() {
+  return (
+    <div className="w-8 h-8 bg-[#2563EB] rounded-lg flex items-center justify-center shrink-0">
+      <Icon name="auto_awesome" className="text-[16px] text-white" />
+    </div>
+  );
+}
+
+function TypingDots() {
+  return (
+    <div className="flex gap-1">
+      {[0, 150, 300].map((delay) => (
+        <div
+          key={delay}
+          className="w-2 h-2 bg-[#94A3B8] rounded-full animate-bounce"
+          style={{ animationDelay: `${delay}ms` }}
+        />
+      ))}
+    </div>
+  );
 }
 
 function SourceLinks({
@@ -83,13 +84,9 @@ function SourceLinks({
             <button
               key={`attachment-${source.attachment_id}`}
               onClick={() =>
-                downloadAttachment(
-                  source.hub_id,
-                  source.page_id,
-                  source.attachment_id!,
-                  source.title,
-                  token
-                )
+                downloadAttachmentApi(source.hub_id, source.page_id, source.attachment_id!, token)
+                  .then((blob) => triggerBlobDownload(blob, source.title))
+                  .catch((err) => console.error("Failed to download attachment:", err))
               }
               className="inline-flex items-center gap-1.5 bg-[#F1F4FF] hover:bg-[#E2E8F0] text-[#2563EB] text-xs font-medium px-2.5 py-1.5 rounded-lg transition-colors cursor-pointer"
             >
@@ -122,8 +119,6 @@ export function ChatPanel({ hubId, headerTitle, initialSessionId, hideHeader }: 
   const [error, setError] = useState<string | null>(null);
   const [streamingId, setStreamingId] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLTextAreaElement>(null);
-  const pendingSourcesRef = useRef<ChatSource[] | null>(null);
 
   // Load existing session messages on mount if initialSessionId is provided
   useEffect(() => {
@@ -147,7 +142,6 @@ export function ChatPanel({ hubId, headerTitle, initialSessionId, hideHeader }: 
     setInput("");
     setLoading(true);
     setError(null);
-    pendingSourcesRef.current = null;
 
     const optimisticUserMsg: ChatMessagePublic = {
       id: `temp-${Date.now()}`,
@@ -182,7 +176,6 @@ export function ChatPanel({ hubId, headerTitle, initialSessionId, hideHeader }: 
         (event: ChatStreamEvent) => {
           if (event.type === "sources") {
             currentSources = event.sources || null;
-            pendingSourcesRef.current = currentSources;
           } else if (event.type === "token") {
             if (!assistantMsgId) {
               assistantMsgId = `streaming-${Date.now()}`;
@@ -241,7 +234,6 @@ export function ChatPanel({ hubId, headerTitle, initialSessionId, hideHeader }: 
     } finally {
       setLoading(false);
       setStreamingId(null);
-      pendingSourcesRef.current = null;
     }
   }
 
@@ -285,11 +277,7 @@ export function ChatPanel({ hubId, headerTitle, initialSessionId, hideHeader }: 
               key={msg.id}
               className={`flex gap-4 ${msg.role === "user" ? "justify-end" : "justify-start"}`}
             >
-              {msg.role === "assistant" && (
-                <div className="w-8 h-8 bg-[#2563EB] rounded-lg flex items-center justify-center shrink-0">
-                  <Icon name="auto_awesome" className="text-[16px] text-white" />
-                </div>
-              )}
+              {msg.role === "assistant" && <AssistantAvatar />}
               <div
                 className={`max-w-[80%] ${
                   msg.role === "user" ? "" : "w-full"
@@ -330,15 +318,9 @@ export function ChatPanel({ hubId, headerTitle, initialSessionId, hideHeader }: 
           ))}
           {loading && messages[messages.length - 1]?.role !== "assistant" && (
             <div className="flex gap-4">
-              <div className="w-8 h-8 bg-[#2563EB] rounded-lg flex items-center justify-center shrink-0">
-                <Icon name="auto_awesome" className="text-[16px] text-white" />
-              </div>
+              <AssistantAvatar />
               <div className="bg-white border border-[#E2E8F0] rounded-2xl px-5 py-3">
-                <div className="flex gap-1">
-                  <div className="w-2 h-2 bg-[#94A3B8] rounded-full animate-bounce" style={{ animationDelay: "0ms" }} />
-                  <div className="w-2 h-2 bg-[#94A3B8] rounded-full animate-bounce" style={{ animationDelay: "150ms" }} />
-                  <div className="w-2 h-2 bg-[#94A3B8] rounded-full animate-bounce" style={{ animationDelay: "300ms" }} />
-                </div>
+                <TypingDots />
               </div>
             </div>
           )}
@@ -361,7 +343,6 @@ export function ChatPanel({ hubId, headerTitle, initialSessionId, hideHeader }: 
         <form onSubmit={handleSubmit} className="max-w-3xl mx-auto">
           <div className="relative">
             <textarea
-              ref={inputRef}
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={handleKeyDown}

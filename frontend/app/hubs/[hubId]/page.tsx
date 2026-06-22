@@ -7,6 +7,7 @@ import { useAuth } from "@/components/auth-provider";
 import { WikiLayout, WikiTopbar, WikiSkeleton } from "@/components/wiki-layout";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
+import { timeAgo } from "@/lib/utils";
 import {
   fetchHub,
   fetchHubPages,
@@ -160,18 +161,4 @@ export default function HubDashboardPage() {
       </main>
     </WikiLayout>
   );
-}
-
-function timeAgo(dateStr: string): string {
-  const now = Date.now();
-  const date = new Date(dateStr).getTime();
-  const diff = now - date;
-  const mins = Math.floor(diff / 60000);
-  if (mins < 1) return "just now";
-  if (mins < 60) return `${mins}m ago`;
-  const hours = Math.floor(mins / 60);
-  if (hours < 24) return `${hours}h ago`;
-  const days = Math.floor(hours / 24);
-  if (days < 30) return `${days}d ago`;
-  return new Date(dateStr).toLocaleDateString();
 }

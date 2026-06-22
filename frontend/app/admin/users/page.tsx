@@ -20,6 +20,7 @@ import {
   type UserAdminUpdatePayload,
   type GlobalRole,
 } from "@/lib/api";
+import { formatDate } from "@/lib/utils";
 
 const ROLE_LABELS: Record<GlobalRole, string> = {
   user: "User",
@@ -512,12 +513,4 @@ function EditUserModal({
       )}
     </Modal>
   );
-}
-
-function formatDate(iso: string) {
-  return new Date(iso).toLocaleDateString(undefined, {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-  });
 }

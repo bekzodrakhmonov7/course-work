@@ -2,13 +2,13 @@
 
 import { useEffect } from "react";
 import { downloadAttachment } from "@/lib/api";
+import { triggerBlobDownload } from "@/lib/utils";
 
 interface UseAttachmentClicksArgs {
   containerRef: React.RefObject<HTMLElement | null>;
   hubId?: string | null;
   pageId?: string | null;
   token?: string | null;
-  /** Set to true once the container DOM is guaranteed to exist. */
   ready?: boolean;
 }
 
@@ -41,19 +41,8 @@ export function useAttachmentClicks({
         "download";
 
       downloadAttachment(hubId, pageId, id, token)
-        .then((blob) => {
-          const blobUrl = URL.createObjectURL(blob);
-          const link = document.createElement("a");
-          link.href = blobUrl;
-          link.download = filename;
-          document.body.appendChild(link);
-          link.click();
-          document.body.removeChild(link);
-          URL.revokeObjectURL(blobUrl);
-        })
-        .catch((err) => {
-          console.error("Failed to download attachment:", err);
-        });
+        .then((blob) => triggerBlobDownload(blob, filename))
+        .catch((err) => console.error("Failed to download attachment:", err));
     };
 
     container.addEventListener("click", handler, true);
