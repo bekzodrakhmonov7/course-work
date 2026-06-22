@@ -1,48 +1,7 @@
-"""AI Retrieval Logic — separated from the Chatbot Interaction router.
+"""AI Retrieval Logic — retrieve context chunks and stream LLM answers.
 
-This module is the "AI Retrieval Logic" process in the data flow diagram.
-It takes a user query + conversation history, retrieves relevant context
-chunks from the Vector Database, and streams an AI answer from the LLM
-Provider API. It knows nothing about SSE, chat sessions, or message
-persistence — that's the Chatbot Interaction router's job.
-
-BPMN State Machine — Chatbot Question Flow (SM1):
-    ┌─────────────────────────────────────────────────────────────────┐
-    │  START  ──[submit_question]──►  INITIATED                     │
-    │                                  │                             │
-    │                          [question_received]                   │
-    │                                  ▼                             │
-    │                              RECEIVING                        │
-    │                                  │                             │
-    │                          [history_loaded]                     │
-    │                                  ▼                             │
-    │                             RETRIEVING                       │
-    │                                  │                             │
-    │                          [chunks_ranked]                      │
-    │                                  ▼                             │
-    │                          ◇ DECISION ◇  "chunks found?"          │
-    │                              │         │                      │
-    │                       NO [yes]      [no]                      │
-    │                              │         │                      │
-    │                              ▼         ▼                      │
-    │                       GENERATING  NOT_FOUND                   │
-    │                              │     (terminal)                 │
-    │                    [llm_stream_complete]                       │
-    │                              ▼                                │
-    │                          GENERATED                            │
-    │                         (terminal)                            │
-    │                              │                                │
-    │                              ▼ [saved]                        │
-    │                          COMPLETED                            │
-    │                              │                                │
-    │                              ▼                                │
-    │                            END  (loops back to START)         │
-    └─────────────────────────────────────────────────────────────────┘
-
-Public API:
-    NO_RESULTS_MESSAGE — fixed string returned in the NOT_FOUND state
-    retrieve_context(session, user, query, hub_scope) -> (docs, sources)
-    stream_answer(docs, history) -> AsyncGenerator[str]
+Separated from the chat router: this module knows nothing about SSE,
+chat sessions, or message persistence.
 """
 
 from typing import AsyncGenerator
@@ -54,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from course_work.models import Attachment, ChatMessage, ChatMessageRole, Page, User
 from course_work.schemas import ChatSource
-from course_work.services.ai.factory import get_embedding, get_embedding_dimension, get_llm
+from course_work.services.ai.factory import get_llm
 from course_work.services.rag.retriever import HubScopedRetriever
 
 SYSTEM_PROMPT_TEMPLATE = """You are a helpful AI assistant for a knowledge management system. Use the following retrieved context from the user's knowledge base to answer their question. If the context doesn't contain enough information, say so honestly.

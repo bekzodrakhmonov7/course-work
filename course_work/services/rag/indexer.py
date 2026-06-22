@@ -9,44 +9,14 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from course_work.database import AsyncSessionLocal
-from course_work.models import Attachment, MAX_EMBEDDING_DIM, Page, PageChunk
-from course_work.services.ai.factory import get_embedding, get_embedding_dimension
+from course_work.models import Attachment, Page, PageChunk
+from course_work.services.ai.factory import get_embedding
+from course_work.services.rag.vectors import pad_vector
 from course_work.services.storage import get_storage_service
 
 from .extractor import extract_and_chunk_bytes, extract_and_chunk_html
 
 logger = logging.getLogger(__name__)
-
-
-def _pad_vector(vec: list[float]) -> list[float]:
-    """Pad a vector to MAX_EMBEDDING_DIM with zeros.
-
-    Handles numpy arrays (via .tolist()) and string representations
-    (via json.loads) so any embedding provider works.
-    """
-    import json
-
-    if vec is None:
-        return [0.0] * MAX_EMBEDDING_DIM
-
-    # Convert numpy array → list
-    if hasattr(vec, "tolist"):
-        vec = vec.tolist()
-
-    # Parse a JSON / pgvector string → list
-    if isinstance(vec, str):
-        try:
-            vec = json.loads(vec)
-        except json.JSONDecodeError:
-            # pgvector text format: [v1,v2,...]
-            vec = [float(v.strip()) for v in vec.strip("[]").split(",") if v.strip()]
-
-    if not isinstance(vec, list):
-        raise TypeError(f"Expected list-like vector, got {type(vec).__name__}")
-
-    if len(vec) >= MAX_EMBEDDING_DIM:
-        return vec[:MAX_EMBEDDING_DIM]
-    return vec + [0.0] * (MAX_EMBEDDING_DIM - len(vec))
 
 
 async def _get_embedding_model():
@@ -79,7 +49,7 @@ async def _embed_chunks(session: AsyncSession, texts: list[str]) -> tuple[list[l
             return [], 0
         raise
     dim = len(vectors[0]) if vectors else 0
-    padded = [_pad_vector(v) for v in vectors]
+    padded = [pad_vector(v) for v in vectors]
     return padded, dim
 
 
@@ -99,34 +69,14 @@ async def _delete_attachment_chunks(session: AsyncSession, attachment_id: UUID) 
 
 
 async def index_page_content(session: AsyncSession, page: Page) -> int:
-    """INGESTING state — extract text and generate vectors for page content.
-
-    Sub-state flow (BPMN):
-        PARSING ──text_extracted──► CHUNKING ──chunks_ready──►
-            EMBEDDING ──vectors_ready──► INDEXING ──indexed──►
-            INGESTED (terminal)
-
-    Returns chunk count.
-    """
-    # ── SUB-STATE: PARSING ─────────────────────────────────────────
-    # entry: load_html           → page.content (done by caller)
-    # exit:  text_extracted      → chunks list
+    """Extract, chunk, embed, and store page content. Returns chunk count."""
     chunks = extract_and_chunk_html(page.content, title=page.title)
     if not chunks:
         await _delete_page_content_chunks(session, page.id)
         await session.commit()
         return 0
-    # transition: text_extracted → next sub-state (CHUNKING)
 
-    # ── SUB-STATE: EMBEDDING ───────────────────────────────────────
-    # entry: chunks_ready        → chunks list (from PARSING)
-    # exit:  vectors_ready       → (vectors, dim) tuple
     vectors, dim = await _embed_chunks(session, chunks)
-    # transition: vectors_ready → next sub-state (INDEXING)
-
-    # ── SUB-STATE: INDEXING ─────────────────────────────────────────
-    # entry: vectors_ready       → (vectors, dim) tuple
-    # exit:  indexed             → PageChunk rows persisted
     await _delete_page_content_chunks(session, page.id)
 
     for idx, (text, vec) in enumerate(zip(chunks, vectors)):
@@ -143,52 +93,26 @@ async def index_page_content(session: AsyncSession, page: Page) -> int:
         )
 
     await session.commit()
-    # transition: indexed → INGESTED (terminal) → COMPLETED → END
     return len(chunks)
 
 
 async def index_attachment(session: AsyncSession, page: Page, attachment: Attachment) -> int:
-    """INGESTING state — extract text and generate vectors for an attachment.
-
-    Sub-state flow (BPMN):
-        DOWNLOADING ──file_downloaded──► PARSING ──text_extracted──►
-            CHUNKING ──chunks_ready──► EMBEDDING ──vectors_ready──►
-            INDEXING ──indexed──► INGESTED (terminal)
-
-    Returns chunk count.
-    """
+    """Download, extract, chunk, embed, and store an attachment. Returns chunk count."""
     storage = get_storage_service()
 
-    # ── SUB-STATE: DOWNLOADING ──────────────────────────────────────
-    # entry: get_storage_path    → attachment.storage_path
-    # exit:  file_downloaded      → raw bytes (or RuntimeError on failure)
     try:
         content = await storage.download_file(attachment.storage_path)
     except RuntimeError as exc:
         logger.warning("Failed to download attachment %s: %s", attachment.id, exc)
         return 0
-    # transition: file_downloaded → next sub-state (PARSING)
 
-    # ── SUB-STATE: PARSING + CHUNKING ───────────────────────────────
-    # PARSING: extract_text     → raw text (Docling DocumentConverter)
-    # CHUNKING: split_text      → chunks (HybridChunker)
-    # exit:  chunks_ready        → chunks list
     chunks = extract_and_chunk_bytes(content, attachment.content_type, attachment.filename)
     if not chunks:
         await _delete_attachment_chunks(session, attachment.id)
         await session.commit()
         return 0
-    # transition: chunks_ready → next sub-state (EMBEDDING)
 
-    # ── SUB-STATE: EMBEDDING ────────────────────────────────────────
-    # entry: chunks_ready        → chunks list
-    # exit:  vectors_ready       → (vectors, dim) tuple
     vectors, dim = await _embed_chunks(session, chunks)
-    # transition: vectors_ready → next sub-state (INDEXING)
-
-    # ── SUB-STATE: INDEXING ─────────────────────────────────────────
-    # entry: vectors_ready       → (vectors, dim) tuple
-    # exit:  indexed             → PageChunk rows persisted
     await _delete_attachment_chunks(session, attachment.id)
 
     for idx, (text, vec) in enumerate(zip(chunks, vectors)):

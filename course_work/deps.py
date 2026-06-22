@@ -13,6 +13,9 @@ from course_work.security import decode_access_token
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/token")
 
+HUB_READ_ROLES = {HubRole.admin, HubRole.editor, HubRole.viewer}
+HUB_WRITE_ROLES = {HubRole.admin, HubRole.editor}
+
 
 async def get_db() -> AsyncIterator[AsyncSession]:
     async for session in get_session():

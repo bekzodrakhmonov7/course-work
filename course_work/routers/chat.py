@@ -34,39 +34,15 @@ async def _stream_chat_response(
     user_message: ChatMessage,
     user: User,
 ) -> AsyncGenerator[str, None]:
-    """BPMN State Machine (SM1) — Chatbot Question Flow.
-
-    State Machine:
-        [START] ──submit_question──► INITIATED ──question_received──►
-            RECEIVING ──history_loaded──► RETRIEVING ──chunks_ranked──►
-            ◇ DECISION ◇ "chunks found?"
-                ├── NO  ──► NOT_FOUND (terminal)    ──saved──► COMPLETED ──► END
-                └── YES ──► GENERATING ──llm_stream_complete──►
-                                GENERATED (terminal) ──saved──► COMPLETED ──► END
-    """
+    # Flow: load history → retrieve context → stream LLM answer (or canned no-results)
     try:
-        # ── STATE: INITIATED ────────────────────────────────────────
-        # entry: log_start          → log "user question received"
-        # exit:  send_pending       → no-op (sources will be sent later)
-        # The user has submitted a technical question. It was already
-        # saved as a user ChatMessage by the endpoint before this
-        # generator was called.
-        # transition: question_received → next state
-
-        # ── STATE: RECEIVING ────────────────────────────────────────
-        # entry: load_history       → load conversation history for LLM
-        # exit:  validate_message    → implicit (already validated by API)
         result = await session.scalars(
             select(ChatMessage)
             .where(ChatMessage.session_id == chat_session.id)
             .order_by(ChatMessage.created_at.asc())
         )
         history = list(result)
-        # transition: history_loaded → next state
 
-        # ── STATE: RETRIEVING ───────────────────────────────────────
-        # entry: query_vector_db    → delegate to AI Retrieval Logic
-        # exit:  rank_results        → cosine distance ordering
         docs, sources = await retrieve_context(
             session=session,
             user=user,
@@ -74,18 +50,9 @@ async def _stream_chat_response(
             hub_scope=chat_session.hub_id,
         )
 
-        # Emit sources event so UI can show citations immediately
         yield f"data: {json.dumps({'type': 'sources', 'sources': [s.model_dump(mode='json') for s in sources]})}\n\n"
-        # transition: chunks_ranked → next state
 
-        # ── DECISION: "Are relevant context chunks found?" ──────────
         if not docs:
-            # ── STATE: NOT_FOUND (terminal) ───────────────────────
-            # entry: prepare_canned_message  → set NO_RESULTS_MESSAGE
-            # exit:  persist_message         → save to Chat History DB
-            # No relevant chunks were found. Return a canned message
-            # without calling the LLM. The user can submit a new
-            # question (loops back to START).
             full_response = NO_RESULTS_MESSAGE
             event = ChatStreamEvent(type="token", content=full_response)
             yield f"data: {event.model_dump_json()}\n\n"
@@ -102,12 +69,8 @@ async def _stream_chat_response(
 
             event = ChatStreamEvent(type="done", message_id=assistant_msg.id)
             yield f"data: {event.model_dump_json()}\n\n"
-            # transition: saved → COMPLETED (handled after GENERATED branch)
             return
 
-        # ── STATE: GENERATING ───────────────────────────────────────
-        # entry: stream_llm  → call LLM, yield tokens to client
-        # exit:  persist_answer → save to Chat History DB
         full_response = ""
         try:
             async for token in stream_answer(docs, history):
@@ -118,10 +81,7 @@ async def _stream_chat_response(
             logger.warning("LLM provider error: %s", exc)
             yield f"data: {json.dumps({'type': 'error', 'content': 'The AI provider returned an error. Please try again.'})}\n\n"
             return
-        # transition: llm_stream_complete → next state
 
-        # ── STATE: GENERATED (terminal) ────────────────────────────
-        # entry: persist_answer → save assistant message + sources
         assistant_msg = ChatMessage(
             session_id=chat_session.id,
             role=ChatMessageRole.assistant,
@@ -134,7 +94,6 @@ async def _stream_chat_response(
 
         event = ChatStreamEvent(type="done", message_id=assistant_msg.id)
         yield f"data: {event.model_dump_json()}\n\n"
-        # transition: saved → COMPLETED (common path for both branches)
 
     except Exception:
         logger.exception("Chat streaming error")

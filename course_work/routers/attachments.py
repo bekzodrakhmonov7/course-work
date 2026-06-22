@@ -11,8 +11,8 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from course_work.deps import get_current_user, get_db, get_hub_or_404, require_hub_role
-from course_work.models import Attachment, HubRole, Page, User
+from course_work.deps import HUB_READ_ROLES, HUB_WRITE_ROLES, get_current_user, get_db, get_hub_or_404, require_hub_role
+from course_work.models import Attachment, Page, User
 from course_work.rate_limit import limiter
 from course_work.schemas import AttachmentPublic, SignedUrlResponse
 from course_work.services.rag.indexer import bg_delete_attachment_chunks, bg_index_attachment
@@ -101,6 +101,21 @@ async def _get_page_or_404(session: AsyncSession, hub_id: UUID, page_id: UUID) -
     return page
 
 
+async def _get_attachment_or_404(
+    session: AsyncSession, page_id: UUID, attachment_id: UUID
+) -> Attachment:
+    attachment = await session.scalar(
+        select(Attachment).where(
+            Attachment.id == attachment_id, Attachment.page_id == page_id
+        )
+    )
+    if attachment is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Attachment not found"
+        )
+    return attachment
+
+
 def _validate_content_type(content_bytes: bytes, declared_type: str) -> None:
     """Use magic-byte sniffing to verify the file content matches the declared type.
 
@@ -134,23 +149,19 @@ async def upload_attachment(
     session: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> Attachment:
-    """BPMN State Machine (SM2) — Document Upload Flow."""
+    # Flow: validate → read+sniff → store in Supabase + DB → background index
     await get_hub_or_404(session, hub_id)
     await require_hub_role(
-        session, hub_id, current_user, {HubRole.admin, HubRole.editor}
+        session, hub_id, current_user, HUB_WRITE_ROLES
     )
     await _get_page_or_404(session, hub_id, page_id)
 
-    # ── STATE: INITIATED ─────────────────────────────────────────
-    # entry: log_upload_start   → log "upload request received"
-    # exit:  normalize_filename  → strip path, set fallback name
     content = await file.read()
     file_size = len(content)
     filename = sanitize_filename(file.filename)
     raw_content_type = (file.content_type or "").split(";")[0].strip().lower()
     content_type = raw_content_type or "application/octet-stream"
 
-    # ── DECISION: "Is the file format supported?" ────────────────
     if content_type not in ALLOWED_CONTENT_TYPES:
         raise HTTPException(
             status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
@@ -164,15 +175,8 @@ async def upload_attachment(
             detail=f"File too large ({file_size} bytes). Maximum size for this file type is {limit_mb} MB.",
         )
 
-    # ── STATE: RECEIVING ─────────────────────────────────────────
-    # entry: read_file           → read UploadFile bytes (done above)
-    # exit:  detect_content_type → parse Content-Type header
-    # Verify the file content matches the declared Content-Type (magic-byte sniffing)
     _validate_content_type(content, content_type)
 
-    # ── STATE: STORING ───────────────────────────────────────────
-    # entry: upload_to_storage   → PUT original file to Supabase Storage
-    # exit:  save_metadata       → insert Attachment row in DB
     attachment_id = uuid.uuid4()
     storage_path = f"{hub_id}/{page_id}/{attachment_id}/{filename}"
 
@@ -192,8 +196,6 @@ async def upload_attachment(
     await session.commit()
     await session.refresh(attachment)
 
-    # ── STATE: INGESTING ─────────────────────────────────────────
-    # entry: schedule_background_task → fire bg_index_attachment
     background_tasks.add_task(bg_index_attachment, page_id, attachment.id)
     return attachment
 
@@ -213,7 +215,7 @@ async def list_attachments(
         session,
         hub_id,
         current_user,
-        {HubRole.admin, HubRole.editor, HubRole.viewer},
+        HUB_READ_ROLES,
     )
     await _get_page_or_404(session, hub_id, page_id)
 
@@ -247,19 +249,11 @@ async def get_attachment_signed_url(
         session,
         hub_id,
         current_user,
-        {HubRole.admin, HubRole.editor, HubRole.viewer},
+        HUB_READ_ROLES,
     )
     await _get_page_or_404(session, hub_id, page_id)
 
-    attachment = await session.scalar(
-        select(Attachment).where(
-            Attachment.id == attachment_id, Attachment.page_id == page_id
-        )
-    )
-    if attachment is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Attachment not found"
-        )
+    attachment = await _get_attachment_or_404(session, page_id, attachment_id)
 
     storage_service = get_storage_service()
     url = await storage_service.generate_signed_url(
@@ -283,19 +277,11 @@ async def download_attachment_proxy(
         session,
         hub_id,
         current_user,
-        {HubRole.admin, HubRole.editor, HubRole.viewer},
+        HUB_READ_ROLES,
     )
     await _get_page_or_404(session, hub_id, page_id)
 
-    attachment = await session.scalar(
-        select(Attachment).where(
-            Attachment.id == attachment_id, Attachment.page_id == page_id
-        )
-    )
-    if attachment is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Attachment not found"
-        )
+    attachment = await _get_attachment_or_404(session, page_id, attachment_id)
 
     storage_service = get_storage_service()
     try:
@@ -329,19 +315,11 @@ async def delete_attachment(
 ) -> None:
     await get_hub_or_404(session, hub_id)
     await require_hub_role(
-        session, hub_id, current_user, {HubRole.admin, HubRole.editor}
+        session, hub_id, current_user, HUB_WRITE_ROLES
     )
     await _get_page_or_404(session, hub_id, page_id)
 
-    attachment = await session.scalar(
-        select(Attachment).where(
-            Attachment.id == attachment_id, Attachment.page_id == page_id
-        )
-    )
-    if attachment is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Attachment not found"
-        )
+    attachment = await _get_attachment_or_404(session, page_id, attachment_id)
 
     storage_service = get_storage_service()
     await storage_service.delete_file(attachment.storage_path)

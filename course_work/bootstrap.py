@@ -61,4 +61,3 @@ async def bootstrap_starter_hub(session: AsyncSession, user: User) -> None:
     )
     session.add(version)
 
-

@@ -76,57 +76,57 @@ def test_content_type_routing():
 # ---------- Pad vector test ----------
 
 
-def test_pad_vector():
-    from course_work.services.rag.indexer import _pad_vector
+def testpad_vector():
+    from course_work.services.rag.vectors import pad_vector
     from course_work.models import MAX_EMBEDDING_DIM
 
     short = [1.0, 2.0, 3.0]
-    padded = _pad_vector(short)
+    padded = pad_vector(short)
     assert len(padded) == MAX_EMBEDDING_DIM
     assert padded[:3] == [1.0, 2.0, 3.0]
     assert all(v == 0.0 for v in padded[3:])
 
     exact = [float(i) for i in range(MAX_EMBEDDING_DIM)]
-    padded_exact = _pad_vector(exact)
+    padded_exact = pad_vector(exact)
     assert len(padded_exact) == MAX_EMBEDDING_DIM
     assert padded_exact == exact
 
     long = [float(i) for i in range(MAX_EMBEDDING_DIM + 10)]
-    padded_long = _pad_vector(long)
+    padded_long = pad_vector(long)
     assert len(padded_long) == MAX_EMBEDDING_DIM
     assert padded_long == exact
 
 
-def test_pad_vector_numpy_array():
-    """_pad_vector must accept numpy arrays (converts via .tolist())."""
+def testpad_vector_numpy_array():
+    """pad_vector must accept numpy arrays (converts via .tolist())."""
     import numpy as np
-    from course_work.services.rag.indexer import _pad_vector
+    from course_work.services.rag.vectors import pad_vector
     from course_work.models import MAX_EMBEDDING_DIM
 
     arr = np.array([1.0, 2.0, 3.0])
-    padded = _pad_vector(arr)
+    padded = pad_vector(arr)
     assert len(padded) == MAX_EMBEDDING_DIM
     assert padded[:3] == [1.0, 2.0, 3.0]
     assert all(v == 0.0 for v in padded[3:])
     assert isinstance(padded, list)
 
 
-def test_pad_vector_string_json():
-    """_pad_vector must accept a JSON string representation."""
-    from course_work.services.rag.indexer import _pad_vector
+def testpad_vector_string_json():
+    """pad_vector must accept a JSON string representation."""
+    from course_work.services.rag.vectors import pad_vector
     from course_work.models import MAX_EMBEDDING_DIM
 
-    padded = _pad_vector("[1.0, 2.0, 3.0]")
+    padded = pad_vector("[1.0, 2.0, 3.0]")
     assert len(padded) == MAX_EMBEDDING_DIM
     assert padded[:3] == [1.0, 2.0, 3.0]
 
 
-def test_pad_vector_none():
-    """_pad_vector must accept None (returns all zeros)."""
-    from course_work.services.rag.indexer import _pad_vector
+def testpad_vector_none():
+    """pad_vector must accept None (returns all zeros)."""
+    from course_work.services.rag.vectors import pad_vector
     from course_work.models import MAX_EMBEDDING_DIM
 
-    padded = _pad_vector(None)
+    padded = pad_vector(None)
     assert len(padded) == MAX_EMBEDDING_DIM
     assert all(v == 0.0 for v in padded)
 

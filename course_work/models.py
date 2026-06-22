@@ -2,7 +2,7 @@ import enum
 import uuid
 from datetime import datetime
 
-from sqlalchemy import Float, JSON, Boolean, DateTime, Enum, ForeignKey, Index, Integer, String, Text, TypeDecorator, UniqueConstraint, Uuid, func
+from sqlalchemy import JSON, Boolean, DateTime, Enum, ForeignKey, Index, Integer, String, Text, TypeDecorator, UniqueConstraint, Uuid, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from course_work.config import get_settings
@@ -78,16 +78,12 @@ class User(TimestampMixin, Base):
     role: Mapped[GlobalRole] = mapped_column(Enum(GlobalRole), default=GlobalRole.user, server_default="user")
 
 
-
-
 class Hub(TimestampMixin, Base):
     __tablename__ = "hubs"
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
     name: Mapped[str] = mapped_column(String(200))
     description: Mapped[str | None] = mapped_column(Text)
-
-
 
 
 class HubMembership(TimestampMixin, Base):
@@ -98,8 +94,6 @@ class HubMembership(TimestampMixin, Base):
     role: Mapped[HubRole] = mapped_column(
         Enum(HubRole, name="hub_role"), default=HubRole.viewer, server_default=HubRole.viewer.value
     )
-
-
 
 
 class Page(TimestampMixin, Base):

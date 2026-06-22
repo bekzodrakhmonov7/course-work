@@ -5,7 +5,6 @@ from __future__ import annotations
 from typing import Any
 from uuid import UUID
 
-from langchain_core.callbacks import Callbacks
 from langchain_core.documents import Document
 from langchain_core.retrievers import BaseRetriever
 from pgvector import Vector
@@ -13,42 +12,11 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from course_work.deps import get_accessible_hub_ids
-from course_work.models import MAX_EMBEDDING_DIM, User
+from course_work.models import User
 from course_work.services.ai.factory import get_embedding, get_embedding_dimension
-
+from course_work.services.rag.vectors import pad_vector
 
 from pydantic import ConfigDict
-
-
-def _pad_vector(vec: list[float]) -> list[float]:
-    """Pad a vector to MAX_EMBEDDING_DIM with zeros.
-
-    Handles numpy arrays (via .tolist()) and string representations
-    (via json.loads) so any embedding provider works.
-    """
-    import json
-
-    if vec is None:
-        return [0.0] * MAX_EMBEDDING_DIM
-
-    # Convert numpy array → list
-    if hasattr(vec, "tolist"):
-        vec = vec.tolist()
-
-    # Parse a JSON / pgvector string → list
-    if isinstance(vec, str):
-        try:
-            vec = json.loads(vec)
-        except json.JSONDecodeError:
-            # pgvector text format: [v1,v2,...]
-            vec = [float(v.strip()) for v in vec.strip("[]").split(",") if v.strip()]
-
-    if not isinstance(vec, list):
-        raise TypeError(f"Expected list-like vector, got {type(vec).__name__}")
-
-    if len(vec) >= MAX_EMBEDDING_DIM:
-        return vec[:MAX_EMBEDDING_DIM]
-    return vec + [0.0] * (MAX_EMBEDDING_DIM - len(vec))
 
 
 class HubScopedRetriever(BaseRetriever):
@@ -72,7 +40,7 @@ class HubScopedRetriever(BaseRetriever):
         dim = get_embedding_dimension()
         if dim is None:
             dim = len(query_vec_raw)
-        query_vec = _pad_vector(query_vec_raw)
+        query_vec = pad_vector(query_vec_raw)
 
         # If a hub scope is set, verify the user has access and restrict to that hub.
         if self.hub_scope is not None:

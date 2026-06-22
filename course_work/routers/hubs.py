@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from course_work.deps import get_current_user, get_db, get_hub_or_404, require_hub_access, require_hub_role, require_admin
+from course_work.deps import HUB_READ_ROLES, get_current_user, get_db, get_hub_or_404, require_hub_access, require_hub_role, require_admin
 from course_work.models import GlobalRole, Hub, HubMembership, HubRole, User
 from course_work.schemas import HubCreate, HubMembershipAssign, HubMembershipPublic, HubPublic, MyHubRoleResponse
 
@@ -55,7 +55,7 @@ async def read_hub(
         session,
         hub_id,
         current_user,
-        {HubRole.admin, HubRole.editor, HubRole.viewer},
+        HUB_READ_ROLES,
     )
     return hub
 
