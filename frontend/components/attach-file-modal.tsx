@@ -8,18 +8,17 @@ import { Icon } from "@/components/ui/icon";
 import { uploadAttachment, type AttachmentPublic } from "@/lib/api";
 
 // Mirrors the backend allow-list in course_work/routers/attachments.py.
+// SVG and HTML are intentionally excluded (XSS vectors — backend rejects them).
 const ALLOWED_IMAGE_TYPES = [
   "image/png",
   "image/jpeg",
   "image/gif",
   "image/webp",
-  "image/svg+xml",
 ];
 const ALLOWED_DOC_TYPES = [
   "text/plain",
   "text/markdown",
   "text/csv",
-  "text/html",
   "application/json",
   "application/x-yaml",
   "application/pdf",
@@ -39,12 +38,9 @@ const EXT_TO_TYPE: Record<string, string> = {
   jpeg: "image/jpeg",
   gif: "image/gif",
   webp: "image/webp",
-  svg: "image/svg+xml",
   txt: "text/plain",
   md: "text/markdown",
   csv: "text/csv",
-  html: "text/html",
-  htm: "text/html",
   json: "application/json",
   yaml: "application/x-yaml",
   yml: "application/x-yaml",
@@ -116,7 +112,7 @@ export function AttachFileModal({
     if (!contentType || !ALLOWED_TYPES.has(contentType)) {
       setFile(null);
       setError(
-        "Unsupported file type. Allowed: images (png, jpeg, gif, webp, svg) and common documents (pdf, docx, xlsx, pptx, txt, md, csv, json, yaml, rtf, html)."
+        "Unsupported file type. Allowed: images (png, jpeg, gif, webp) and common documents (pdf, docx, xlsx, pptx, txt, md, csv, json, yaml, rtf)."
       );
       return;
     }
