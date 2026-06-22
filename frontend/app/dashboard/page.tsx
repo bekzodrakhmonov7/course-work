@@ -33,7 +33,7 @@ export default function DashboardPage() {
       <WikiTopbar
         breadcrumbs={[{ label: "Home" }]}
         actions={
-          user?.is_superuser ? (
+          user?.role !== "user" ? (
             <button
               onClick={() => setShowCreateModal(true)}
               className="flex items-center gap-2 rounded-lg bg-[#2563EB] px-3 py-1.5 text-[13px] font-semibold text-white shadow-sm transition-all hover:bg-[#1D4ED8] hover:shadow-md"
@@ -74,7 +74,7 @@ export default function DashboardPage() {
               {hubs.map((hub) => (
                 <HubCard key={hub.id} hub={hub} />
               ))}
-              {user?.is_superuser && (
+              {user?.role !== "user" && (
                 <button
                   onClick={() => setShowCreateModal(true)}
                   className="group flex flex-col items-center justify-center h-full min-h-[160px] rounded-lg border-2 border-dashed border-[#C3C6D7] bg-white p-3.5 transition-all hover:border-[#2563EB] hover:bg-[#F2F3FF]"

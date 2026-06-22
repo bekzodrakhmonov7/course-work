@@ -306,6 +306,17 @@ body {
   margin: 16px 0;
 }
 
+.prose-content mark {
+  background: #fef3c7;
+  color: inherit;
+  padding: 0 2px;
+  border-radius: 2px;
+}
+
+:target {
+  scroll-margin-top: 60px;
+}
+
 
 /* ============================================
    Embedded attachment styles (images + file links)
@@ -404,147 +415,6 @@ body {
   font-size: 16px;
   font-variation-settings: "FILL" 0, "wght" 400, "GRAD" 0, "opsz" 24;
   line-height: 1;
-}
-
-/* ============================================
-   Comment bodies (markdown rendered via react-markdown)
-   Scaled-down variant of .prose-content
-   ============================================ */
-
-.comment-body {
-  font-size: 13px;
-  line-height: 1.5;
-  color: #0b1c30;
-}
-
-.comment-body > *:first-child {
-  margin-top: 0;
-}
-
-.comment-body > *:last-child {
-  margin-bottom: 0;
-}
-
-.comment-body h1,
-.comment-body h2,
-.comment-body h3,
-.comment-body h4 {
-  font-weight: 600;
-  color: #0b1c30;
-  line-height: 1.4;
-}
-
-.comment-body h1 {
-  font-size: 16px;
-  margin-top: 12px;
-  margin-bottom: 6px;
-}
-
-.comment-body h2 {
-  font-size: 15px;
-  margin-top: 12px;
-  margin-bottom: 5px;
-}
-
-.comment-body h3 {
-  font-size: 14px;
-  margin-top: 10px;
-  margin-bottom: 5px;
-}
-
-.comment-body h4 {
-  font-size: 13px;
-  margin-top: 8px;
-  margin-bottom: 4px;
-}
-
-.comment-body p {
-  margin-bottom: 8px;
-}
-
-.comment-body ul,
-.comment-body ol {
-  padding-left: 18px;
-  margin-bottom: 8px;
-}
-
-.comment-body ul {
-  list-style-type: disc;
-}
-
-.comment-body ol {
-  list-style-type: decimal;
-}
-
-.comment-body li {
-  margin-bottom: 1px;
-}
-
-.comment-body li > p {
-  margin-bottom: 0;
-}
-
-.comment-body blockquote {
-  border-left: 3px solid #2563eb;
-  padding-left: 12px;
-  margin: 8px 0;
-  font-style: italic;
-  color: #737686;
-}
-
-.comment-body code {
-  background-color: #f1f4ff;
-  padding: 1px 5px;
-  border-radius: 4px;
-  font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
-  font-size: 12px;
-  color: #0b1c30;
-}
-
-.comment-body pre {
-  background-color: #f8f9fe;
-  padding: 10px;
-  border-radius: 8px;
-  margin: 8px 0;
-  overflow-x: auto;
-}
-
-.comment-body pre code {
-  background-color: transparent;
-  padding: 0;
-  font-size: 12px;
-  color: #0b1c30;
-}
-
-.comment-body a {
-  color: #2563eb;
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
-
-.comment-body hr {
-  border: none;
-  border-top: 1px solid #c3c6d7;
-  margin: 10px 0;
-}
-
-.comment-body table {
-  width: 100%;
-  border-collapse: collapse;
-  margin: 8px 0;
-  font-size: 12px;
-}
-
-.comment-body th,
-.comment-body td {
-  border: 1px solid #c3c6d7;
-  padding: 5px 8px;
-  text-align: left;
-}
-
-.comment-body th {
-  background-color: #f1f4ff;
-  font-weight: 600;
 }
 
 /* ============================================

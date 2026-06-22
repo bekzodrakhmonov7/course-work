@@ -28,11 +28,19 @@ function dedupeSources(sources: ChatSource[]): ChatSource[] {
   return sources.filter((s) => {
     const key = s.attachment_id
       ? `attachment:${s.attachment_id}`
-      : `page:${s.page_id}`;
+      : `page:${s.page_id}:${s.chunk_id}`;
     if (seen.has(key)) return false;
     seen.add(key);
     return true;
   });
+}
+
+function buildTextFragment(content: string): string {
+  const raw = content.slice(0, 100).trim();
+  if (!raw) return "";
+  const lastSpace = raw.lastIndexOf(" ");
+  const snippet = lastSpace > 50 ? raw.slice(0, lastSpace) : raw;
+  return `#:~:text=${encodeURIComponent(snippet)}`;
 }
 
 async function downloadAttachment(
@@ -92,8 +100,8 @@ function SourceLinks({
         }
         return (
           <Link
-            key={`page-${source.page_id}`}
-            href={`/hubs/${source.hub_id}/pages/${source.page_id}`}
+            key={`page-${source.page_id}-${source.chunk_id}`}
+            href={`/hubs/${source.hub_id}/pages/${source.page_id}${buildTextFragment(source.content)}`}
             className="inline-flex items-center gap-1.5 bg-[#F1F4FF] hover:bg-[#E2E8F0] text-[#2563EB] text-xs font-medium px-2.5 py-1.5 rounded-lg transition-colors"
           >
             <Icon name="description" className="text-[13px]" />

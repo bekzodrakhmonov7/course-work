@@ -8,8 +8,9 @@ import { Icon } from "@/components/ui/icon";
 import { Spinner } from "@/components/ui/spinner";
 import { useResolveAttachments } from "@/components/use-resolve-attachments";
 import { useAttachmentClicks } from "@/components/use-attachment-clicks";
-import { PageComments } from "@/components/page-comments";
+import { sanitizeHtml } from "@/lib/sanitize";
 import {
+  deletePage,
   fetchHub,
   fetchMyHubRole,
   fetchPage,
@@ -38,6 +39,8 @@ export default function PageReaderPage() {
   const [viewingVersion, setViewingVersion] = useState<PageVersionPublic | null>(null);
   const [contentRevision, setContentRevision] = useState(0);
   const dropdownRef = useRef<HTMLDivElement>(null);
+  const [deleteConfirm, setDeleteConfirm] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   const displayedTitle = viewingVersion ? viewingVersion.title : page?.title ?? "";
   const displayedContent = viewingVersion ? viewingVersion.content : page?.content ?? "";
@@ -155,14 +158,52 @@ export default function PageReaderPage() {
           { label: page.title },
         ]}
         actions={
-          <div className="flex items-center gap-1">
-            <button
-              onClick={() => router.push(`/hubs/${hub.id}/pages/${page.id}/edit`)}
-              className="p-2 text-[#737686] hover:bg-[#EAEDFF] rounded-full transition-all scale-95 active:opacity-80"
-            >
-              <Icon name="edit" />
-            </button>
-          </div>
+          !viewingVersion && (user?.role !== "user" || myRole?.role === "admin" || myRole?.role === "editor") ? (
+            <div className="flex items-center gap-1">
+              <button
+                onClick={() => router.push(`/hubs/${hub.id}/pages/${page.id}/edit`)}
+                className="p-2 text-[#737686] hover:bg-[#EAEDFF] rounded-full transition-all scale-95 active:opacity-80"
+                title="Edit page"
+              >
+                <Icon name="edit" />
+              </button>
+              {deleteConfirm ? (
+                <div className="flex items-center gap-1">
+                  <button
+                    onClick={async () => {
+                      if (!token) return;
+                      setDeleting(true);
+                      try {
+                        await deletePage(params.hubId, params.pageId, token);
+                        router.push(`/hubs/${params.hubId}`);
+                      } catch {
+                        setDeleting(false);
+                        setDeleteConfirm(false);
+                      }
+                    }}
+                    disabled={deleting}
+                    className="px-2 py-1 text-xs font-medium text-white bg-[#BA1A1A] rounded-md hover:bg-[#9D1818] transition-colors"
+                  >
+                    {deleting ? "Deleting..." : "Confirm"}
+                  </button>
+                  <button
+                    onClick={() => setDeleteConfirm(false)}
+                    className="px-2 py-1 text-xs font-medium text-[#737686] hover:bg-[#EAEDFF] rounded-md transition-colors"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              ) : (
+                <button
+                  onClick={() => setDeleteConfirm(true)}
+                  className="p-2 text-[#737686] hover:bg-[#FFDAD6] hover:text-[#BA1A1A] rounded-full transition-all scale-95 active:opacity-80"
+                  title="Delete page"
+                >
+                  <Icon name="delete" />
+                </button>
+              )}
+            </div>
+          ) : undefined
         }
       />
 
@@ -288,25 +329,11 @@ export default function PageReaderPage() {
 
             <div ref={contentRef} className="prose-content">
               {displayedContent ? (
-                <div dangerouslySetInnerHTML={{ __html: displayedContent }} />
+                <div dangerouslySetInnerHTML={{ __html: sanitizeHtml(displayedContent) }} />
               ) : (
                 <p className="text-[#737686] italic">No content yet.</p>
               )}
             </div>
-
-            {token && (
-              <PageComments
-                hubId={params.hubId}
-                pageId={params.pageId}
-                token={token}
-                currentUserId={user?.id ?? null}
-                canModerate={
-                  user?.is_superuser === true ||
-                  myRole?.role === "admin" ||
-                  myRole?.role === "editor"
-                }
-              />
-            )}
 
             <footer className="mt-8 pt-4 border-t border-[#C3C6D7] flex justify-between items-center text-sm text-[#737686]">
               <span>&copy; 2024 Course Work</span>

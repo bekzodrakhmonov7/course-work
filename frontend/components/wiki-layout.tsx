@@ -349,7 +349,7 @@ export function WikiSidebar({
           </div>
 
           {/* Admin Section */}
-          {user?.is_superuser && (
+          {user?.role !== "user" && (
             <div className="mt-4">
               {!collapsed && (
                 <div className="flex items-center gap-2 px-3 py-1 text-xs font-semibold text-[#737686] uppercase tracking-wider">
@@ -368,42 +368,9 @@ export function WikiSidebar({
                   <Icon name="people" className="text-[18px]" />
                   {!collapsed && <span className="text-[13px] font-medium">Users</span>}
                 </Link>
-                <Link
-                  href="/admin/groups"
-                  title="Groups"
-                  className={cn(
-                    "flex items-center gap-3 text-[#737686] hover:bg-[#EAEDFF] transition-all px-3 py-1.5 rounded-lg",
-                    collapsed && "justify-center px-2"
-                  )}
-                >
-                  <Icon name="groups" className="text-[18px]" />
-                  {!collapsed && <span className="text-[13px] font-medium">Groups</span>}
-                </Link>
               </div>
             </div>
           )}
-
-          {/* Settings Section */}
-          <div className="mt-4">
-            {!collapsed && (
-              <div className="flex items-center gap-2 px-3 py-1 text-xs font-semibold text-[#737686] uppercase tracking-wider">
-                Settings
-              </div>
-            )}
-            <div className={cn("space-y-1", !collapsed && "pl-3")}>
-              <Link
-                href="/settings/ai"
-                title="AI Settings"
-                className={cn(
-                  "flex items-center gap-3 text-[#737686] hover:bg-[#EAEDFF] transition-all px-3 py-1.5 rounded-lg",
-                  collapsed && "justify-center px-2"
-                )}
-              >
-                <Icon name="settings" className="text-[18px]" />
-                {!collapsed && <span className="text-[13px] font-medium">AI Settings</span>}
-              </Link>
-            </div>
-          </div>
 
           {/* Expand button (only when collapsed) */}
           {collapsed && (

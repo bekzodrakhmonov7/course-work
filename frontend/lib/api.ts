@@ -5,12 +5,14 @@ export interface TokenResponse {
   token_type: string;
 }
 
+export type GlobalRole = "user" | "admin" | "superadmin";
+
 export interface UserPublic {
   id: string;
   email: string;
   full_name: string | null;
   is_active: boolean;
-  is_superuser: boolean;
+  role: GlobalRole;
   created_at: string;
 }
 
@@ -174,7 +176,6 @@ export interface AttachmentPublic {
   filename: string;
   content_type: string;
   file_size: number;
-  storage_path: string;
   created_by_id: string | null;
   created_at: string;
   updated_at: string;
@@ -212,62 +213,9 @@ export interface PageVersionPublic {
 
 export interface MyHubRole {
   role: "viewer" | "editor" | "admin" | null;
-  is_superuser: boolean;
+  global_role: GlobalRole;
 }
 
-export interface ProviderModelInfo {
-  name: string;
-  dim?: number | null;
-}
-
-export interface ProviderPublic {
-  id: string;
-  label: string;
-  requires_key: boolean;
-  supports_base_url: boolean;
-  key_env_hint: string;
-  default_base_url: string | null;
-  default_temperature: number | null;
-  llm_models: string[];
-  embedding_models: ProviderModelInfo[];
-  has_llm: boolean;
-  has_embedding: boolean;
-}
-
-export interface UserAISettingsPublic {
-  llm_provider: string | null;
-  llm_model: string | null;
-  has_llm_api_key: boolean;
-}
-
-export interface SystemAISettingsPublic {
-  embedding_provider: string | null;
-  embedding_model: string | null;
-  has_embedding_api_key: boolean;
-}
-
-export interface AISettingsResponse {
-  providers: ProviderPublic[];
-  settings: UserAISettingsPublic;
-  is_superuser: boolean;
-}
-
-export interface AdminAISettingsResponse {
-  providers: ProviderPublic[];
-  settings: SystemAISettingsPublic;
-}
-
-export interface UserAISettingsUpdatePayload {
-  llm_provider?: string | null;
-  llm_model?: string | null;
-  llm_api_key?: string | null;
-}
-
-export interface SystemAISettingsUpdatePayload {
-  embedding_provider?: string | null;
-  embedding_model?: string | null;
-  embedding_api_key?: string | null;
-}
 
 export interface HubMembershipPublic {
   hub_id: string;
@@ -275,6 +223,30 @@ export interface HubMembershipPublic {
   role: "viewer" | "editor" | "admin";
   created_at: string;
   updated_at: string;
+}
+
+export interface HubMembershipAssignPayload {
+  user_id: string;
+  role: "viewer" | "editor" | "admin";
+}
+
+export async function listHubMembers(
+  hubId: string,
+  token: string
+): Promise<HubMembershipPublic[]> {
+  return fetchWithAuth<HubMembershipPublic[]>(`/hubs/${hubId}/members`, token);
+}
+
+export async function assignHubMember(
+  hubId: string,
+  payload: HubMembershipAssignPayload,
+  token: string
+): Promise<HubMembershipPublic> {
+  return fetchWithAuth<HubMembershipPublic>(
+    `/hubs/${hubId}/members`,
+    token,
+    { method: "POST", body: JSON.stringify(payload) }
+  );
 }
 
 export interface HubCreatePayload {
@@ -379,6 +351,16 @@ export async function restorePageVersion(
   );
 }
 
+export async function deletePage(
+  hubId: string,
+  pageId: string,
+  token: string
+): Promise<void> {
+  await fetchWithAuth<void>(`/hubs/${hubId}/pages/${pageId}`, token, {
+    method: "DELETE",
+  });
+}
+
 export async function uploadAttachment(
   hubId: string,
   pageId: string,
@@ -435,97 +417,20 @@ export async function downloadAttachment(
   return res.blob();
 }
 
-export interface CommentPublic {
-  id: string;
-  page_id: string;
-  parent_comment_id: string | null;
-  body: string;
-  created_by_id: string | null;
-  created_by: UserBrief | null;
-  created_at: string;
-  updated_at: string;
-}
-
-export interface CommentCreatePayload {
-  body: string;
-  parent_comment_id?: string | null;
-}
-
-export interface CommentUpdatePayload {
-  body: string;
-}
-
-export async function listComments(
-  hubId: string,
-  pageId: string,
-  token: string
-): Promise<CommentPublic[]> {
-  return fetchWithAuth<CommentPublic[]>(
-    `/hubs/${hubId}/pages/${pageId}/comments`,
-    token
-  );
-}
-
-export async function createComment(
-  hubId: string,
-  pageId: string,
-  payload: CommentCreatePayload,
-  token: string
-): Promise<CommentPublic> {
-  return fetchWithAuth<CommentPublic>(
-    `/hubs/${hubId}/pages/${pageId}/comments`,
-    token,
-    {
-      method: "POST",
-      body: JSON.stringify(payload),
-    }
-  );
-}
-
-export async function updateComment(
-  hubId: string,
-  pageId: string,
-  commentId: string,
-  payload: CommentUpdatePayload,
-  token: string
-): Promise<CommentPublic> {
-  return fetchWithAuth<CommentPublic>(
-    `/hubs/${hubId}/pages/${pageId}/comments/${commentId}`,
-    token,
-    {
-      method: "PATCH",
-      body: JSON.stringify(payload),
-    }
-  );
-}
-
-export async function deleteComment(
-  hubId: string,
-  pageId: string,
-  commentId: string,
-  token: string
-): Promise<void> {
-  await fetchWithAuth<void>(
-    `/hubs/${hubId}/pages/${pageId}/comments/${commentId}`,
-    token,
-    { method: "DELETE" }
-  );
-}
-
 // --- Admin: Users ---
 
 export interface UserAdminCreatePayload {
   email: string;
   password: string;
   full_name?: string | null;
-  is_superuser?: boolean;
+  role?: GlobalRole;
   is_active?: boolean;
 }
 
 export interface UserAdminUpdatePayload {
   full_name?: string | null;
   is_active?: boolean;
-  is_superuser?: boolean;
+  role?: GlobalRole;
 }
 
 export async function listUsers(token: string): Promise<UserPublic[]> {
@@ -551,181 +456,6 @@ export async function updateUser(
     method: "PATCH",
     body: JSON.stringify(payload),
   });
-}
-
-// --- Admin: Groups ---
-
-export interface GroupPublic {
-  id: string;
-  name: string;
-  description: string | null;
-  created_at: string;
-  updated_at: string;
-}
-
-export interface GroupCreatePayload {
-  name: string;
-  description?: string | null;
-}
-
-export interface GroupUpdatePayload {
-  name?: string;
-  description?: string | null;
-}
-
-export interface GroupMemberPublic {
-  group_id: string;
-  user_id: string;
-  created_at: string;
-  updated_at: string;
-}
-
-export interface GroupMemberAddPayload {
-  user_id: string;
-}
-
-export async function listGroups(token: string): Promise<GroupPublic[]> {
-  return fetchWithAuth<GroupPublic[]>("/groups", token);
-}
-
-export async function fetchGroup(
-  groupId: string,
-  token: string
-): Promise<GroupPublic> {
-  return fetchWithAuth<GroupPublic>(`/groups/${groupId}`, token);
-}
-
-export async function createGroup(
-  payload: GroupCreatePayload,
-  token: string
-): Promise<GroupPublic> {
-  return fetchWithAuth<GroupPublic>("/groups", token, {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
-}
-
-export async function updateGroup(
-  groupId: string,
-  payload: GroupUpdatePayload,
-  token: string
-): Promise<GroupPublic> {
-  return fetchWithAuth<GroupPublic>(`/groups/${groupId}`, token, {
-    method: "PATCH",
-    body: JSON.stringify(payload),
-  });
-}
-
-export async function deleteGroup(
-  groupId: string,
-  token: string
-): Promise<void> {
-  await fetchWithAuth<void>(`/groups/${groupId}`, token, {
-    method: "DELETE",
-  });
-}
-
-export async function listGroupMembers(
-  groupId: string,
-  token: string
-): Promise<GroupMemberPublic[]> {
-  return fetchWithAuth<GroupMemberPublic[]>(`/groups/${groupId}/members`, token);
-}
-
-export async function addGroupMember(
-  groupId: string,
-  payload: GroupMemberAddPayload,
-  token: string
-): Promise<GroupMemberPublic> {
-  return fetchWithAuth<GroupMemberPublic>(`/groups/${groupId}/members`, token, {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
-}
-
-export async function removeGroupMember(
-  groupId: string,
-  userId: string,
-  token: string
-): Promise<void> {
-  await fetchWithAuth<void>(`/groups/${groupId}/members/${userId}`, token, {
-    method: "DELETE",
-  });
-}
-
-// --- Hub Administration ---
-
-export interface HubMembershipAssignPayload {
-  user_id: string;
-  role: "viewer" | "editor" | "admin";
-}
-
-export interface HubGroupPermissionPublic {
-  hub_id: string;
-  group_id: string;
-  role: "viewer" | "editor" | "admin";
-  created_at: string;
-  updated_at: string;
-}
-
-export interface HubGroupPermissionAssignPayload {
-  group_id: string;
-  role: "viewer" | "editor" | "admin";
-}
-
-export async function listHubMembers(
-  hubId: string,
-  token: string
-): Promise<HubMembershipPublic[]> {
-  return fetchWithAuth<HubMembershipPublic[]>(`/hubs/${hubId}/members`, token);
-}
-
-export async function assignHubMember(
-  hubId: string,
-  payload: HubMembershipAssignPayload,
-  token: string
-): Promise<HubMembershipPublic> {
-  return fetchWithAuth<HubMembershipPublic>(`/hubs/${hubId}/members`, token, {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
-}
-
-export async function listHubGroupPermissions(
-  hubId: string,
-  token: string
-): Promise<HubGroupPermissionPublic[]> {
-  return fetchWithAuth<HubGroupPermissionPublic[]>(
-    `/hubs/${hubId}/group-permissions`,
-    token
-  );
-}
-
-export async function assignHubGroupPermission(
-  hubId: string,
-  payload: HubGroupPermissionAssignPayload,
-  token: string
-): Promise<HubGroupPermissionPublic> {
-  return fetchWithAuth<HubGroupPermissionPublic>(
-    `/hubs/${hubId}/group-permissions`,
-    token,
-    {
-      method: "POST",
-      body: JSON.stringify(payload),
-    }
-  );
-}
-
-export async function revokeHubGroupPermission(
-  hubId: string,
-  groupId: string,
-  token: string
-): Promise<void> {
-  await fetchWithAuth<void>(
-    `/hubs/${hubId}/group-permissions/${groupId}`,
-    token,
-    { method: "DELETE" }
-  );
 }
 
 // --- Chat ---
@@ -879,32 +609,3 @@ export async function sendChatMessage(
   }
 }
 
-// --- AI Settings ---
-
-export async function fetchMyAISettings(token: string): Promise<AISettingsResponse> {
-  return fetchWithAuth<AISettingsResponse>("/me/ai-settings", token);
-}
-
-export async function updateMyAISettings(
-  payload: UserAISettingsUpdatePayload,
-  token: string
-): Promise<UserAISettingsPublic> {
-  return fetchWithAuth<UserAISettingsPublic>("/me/ai-settings", token, {
-    method: "PUT",
-    body: JSON.stringify(payload),
-  });
-}
-
-export async function fetchAdminAISettings(token: string): Promise<AdminAISettingsResponse> {
-  return fetchWithAuth<AdminAISettingsResponse>("/admin/ai-settings", token);
-}
-
-export async function updateAdminAISettings(
-  payload: SystemAISettingsUpdatePayload,
-  token: string
-): Promise<SystemAISettingsPublic> {
-  return fetchWithAuth<SystemAISettingsPublic>("/admin/ai-settings", token, {
-    method: "PUT",
-    body: JSON.stringify(payload),
-  });
-}

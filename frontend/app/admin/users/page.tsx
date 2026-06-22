@@ -18,7 +18,14 @@ import {
   type UserPublic,
   type UserAdminCreatePayload,
   type UserAdminUpdatePayload,
+  type GlobalRole,
 } from "@/lib/api";
+
+const ROLE_LABELS: Record<GlobalRole, string> = {
+  user: "User",
+  admin: "Admin",
+  superadmin: "Superadmin",
+};
 
 export default function AdminUsersPage() {
   const router = useRouter();
@@ -47,7 +54,7 @@ export default function AdminUsersPage() {
   }
 
   if (!user) return null;
-  if (!user.is_superuser) {
+  if (user.role === "user") {
     router.push("/dashboard");
     return null;
   }
@@ -108,11 +115,7 @@ export default function AdminUsersPage() {
                     </Td>
                     <Td className="text-[#434655]">{u.email}</Td>
                     <Td>
-                      {u.is_superuser ? (
-                        <Badge variant="superuser">Superuser</Badge>
-                      ) : (
-                        <Badge variant="muted">User</Badge>
-                      )}
+                      <Badge variant={u.role}>{ROLE_LABELS[u.role]}</Badge>
                     </Td>
                     <Td>
                       {u.is_active ? (
@@ -149,6 +152,7 @@ export default function AdminUsersPage() {
           setCreateOpen(false);
         }}
         token={token}
+        currentUserRole={user.role}
       />
 
       <EditUserModal
@@ -161,6 +165,7 @@ export default function AdminUsersPage() {
           setEditingUser(null);
         }}
         currentUserId={user.id}
+        currentUserRole={user.role}
         token={token}
       />
     </WikiLayout>
@@ -171,12 +176,13 @@ function Badge({
   variant,
   children,
 }: {
-  variant: "superuser" | "muted" | "active" | "inactive";
+  variant: GlobalRole | "active" | "inactive";
   children: React.ReactNode;
 }) {
-  const styles = {
-    superuser: "bg-[#3E3FCC] text-white",
-    muted: "bg-[#EFF4FF] text-[#434655]",
+  const styles: Record<string, string> = {
+    superadmin: "bg-[#3E3FCC] text-white",
+    admin: "bg-[#5B6CFF] text-white",
+    user: "bg-[#EFF4FF] text-[#434655]",
     active: "bg-[#DBE1FF] text-[#2563EB]",
     inactive: "bg-[#FFDAD6] text-[#BA1A1A]",
   };
@@ -204,22 +210,67 @@ function EmptyState({ onCreate }: { onCreate: () => void }) {
   );
 }
 
+function RoleSelect({
+  value,
+  onChange,
+  disabled,
+  currentUserRole,
+  targetIsSuperadmin,
+}: {
+  value: GlobalRole;
+  onChange: (role: GlobalRole) => void;
+  disabled?: boolean;
+  currentUserRole: GlobalRole;
+  targetIsSuperadmin?: boolean;
+}) {
+  const isSuperadmin = currentUserRole === "superadmin";
+  return (
+    <div>
+      <label className="mb-1.5 block text-[13px] font-medium text-[#0B1C30]">
+        Role
+      </label>
+      <select
+        value={value}
+        onChange={(e) => onChange(e.target.value as GlobalRole)}
+        disabled={disabled}
+        className="w-full rounded-lg border border-[#C3C6D7] bg-white px-3 py-2 text-sm text-[#0B1C30] outline-none transition-colors focus:border-[#2563EB] disabled:cursor-not-allowed disabled:bg-[#F8FAFC] disabled:text-[#737686]"
+      >
+        <option value="user">User</option>
+        <option value="admin" disabled={!isSuperadmin}>
+          Admin{!isSuperadmin ? " (superadmin only)" : ""}
+        </option>
+        <option value="superadmin" disabled={!isSuperadmin || targetIsSuperadmin}>
+          Superadmin{!isSuperadmin ? " (superadmin only)" : targetIsSuperadmin ? " (protected)" : ""}
+        </option>
+      </select>
+      {!isSuperadmin && (
+        <p className="mt-1 flex items-start gap-1.5 text-[13px] text-[#737686]">
+          <Icon name="info" className="mt-0.5 text-[16px]" />
+          Only superadmin can assign elevated roles.
+        </p>
+      )}
+    </div>
+  );
+}
+
 function CreateUserModal({
   isOpen,
   onClose,
   onCreated,
   token,
+  currentUserRole,
 }: {
   isOpen: boolean;
   onClose: () => void;
   onCreated: (user: UserPublic) => void;
   token: string | null;
+  currentUserRole: GlobalRole;
 }) {
   const [payload, setPayload] = useState<UserAdminCreatePayload>({
     email: "",
     password: "",
     full_name: "",
-    is_superuser: false,
+    role: "user",
     is_active: true,
   });
   const [submitting, setSubmitting] = useState(false);
@@ -245,7 +296,7 @@ function CreateUserModal({
         email: "",
         password: "",
         full_name: "",
-        is_superuser: false,
+        role: "user",
         is_active: true,
       });
     } catch (err) {
@@ -296,12 +347,10 @@ function CreateUserModal({
             setPayload((p) => ({ ...p, full_name: e.target.value }))
           }
         />
-        <Checkbox
-          label="Superuser — full global admin access"
-          checked={payload.is_superuser ?? false}
-          onChange={(e) =>
-            setPayload((p) => ({ ...p, is_superuser: e.target.checked }))
-          }
+        <RoleSelect
+          value={payload.role || "user"}
+          onChange={(role) => setPayload((p) => ({ ...p, role }))}
+          currentUserRole={currentUserRole}
         />
         <Checkbox
           label="Active"
@@ -341,12 +390,14 @@ function EditUserModal({
   onClose,
   onUpdated,
   currentUserId,
+  currentUserRole,
   token,
 }: {
   user: UserPublic | null;
   onClose: () => void;
   onUpdated: (user: UserPublic) => void;
   currentUserId: string;
+  currentUserRole: GlobalRole;
   token: string | null;
 }) {
   const [payload, setPayload] = useState<UserAdminUpdatePayload>({});
@@ -358,7 +409,7 @@ function EditUserModal({
       setPayload({
         full_name: user.full_name,
         is_active: user.is_active,
-        is_superuser: user.is_superuser,
+        role: user.role,
       });
       setError("");
     }
@@ -389,6 +440,8 @@ function EditUserModal({
   }
 
   const isSelf = user?.id === currentUserId;
+  const targetIsSuperadmin = user?.role === "superadmin";
+  const roleDisabled = currentUserRole !== "superadmin" || targetIsSuperadmin;
 
   return (
     <Modal isOpen={!!user} onClose={handleClose} title="Edit User">
@@ -415,20 +468,22 @@ function EditUserModal({
             onChange={(e) =>
               setPayload((p) => ({ ...p, is_active: e.target.checked }))
             }
-            disabled={isSelf}
+            disabled={isSelf || targetIsSuperadmin}
           />
-          {isSelf && (
+          {(isSelf || targetIsSuperadmin) && (
             <p className="flex items-start gap-1.5 text-[13px] text-[#737686]">
               <Icon name="info" className="mt-0.5 text-[16px]" />
-              Administrators cannot disable their own account.
+              {isSelf
+                ? "Administrators cannot disable their own account."
+                : "Superadmin accounts cannot be disabled."}
             </p>
           )}
-          <Checkbox
-            label="Superuser — full global admin access"
-            checked={payload.is_superuser ?? user.is_superuser}
-            onChange={(e) =>
-              setPayload((p) => ({ ...p, is_superuser: e.target.checked }))
-            }
+          <RoleSelect
+            value={payload.role || user.role}
+            onChange={(role) => setPayload((p) => ({ ...p, role }))}
+            disabled={roleDisabled}
+            currentUserRole={currentUserRole}
+            targetIsSuperadmin={targetIsSuperadmin}
           />
           <div className="flex items-center gap-3 pt-2">
             <Button
