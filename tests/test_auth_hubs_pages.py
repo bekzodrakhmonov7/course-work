@@ -1,12 +1,19 @@
 import pytest
 from unittest.mock import patch
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy import event
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
 
+from course_work.config import get_settings
 from course_work.database import Base
 from course_work.deps import get_db
 from course_work.main import create_app
+
+# Set a valid JWT secret before any test runs (config requires min 32 chars)
+import os
+os.environ.setdefault("WIKI_JWT_SECRET_KEY", "a" * 64)
+get_settings.cache_clear()
 
 
 class FakeStorageService:
@@ -43,6 +50,13 @@ async def client():
         connect_args={"check_same_thread": False},
         poolclass=StaticPool,
     )
+
+    @event.listens_for(engine.sync_engine, "connect")
+    def _enable_fk(dbapi_conn, _):
+        cursor = dbapi_conn.cursor()
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.close()
+
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
 
@@ -57,6 +71,9 @@ async def client():
          patch("course_work.services.rag.indexer.get_storage_service", return_value=fake_storage):
         app = create_app()
         app.dependency_overrides[get_db] = override_get_db
+        # Reset the rate limiter between tests so limits don't accumulate
+        if hasattr(app.state, "limiter") and hasattr(app.state.limiter, "reset"):
+            app.state.limiter.reset()
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as test_client:
             yield test_client
 
@@ -94,7 +111,7 @@ async def create_user(client: AsyncClient, token: str, email: str) -> dict:
 
 async def test_first_registered_user_is_admin_and_public_registration_closes(client: AsyncClient):
     admin = await register(client, "admin@example.com")
-    assert admin["is_superuser"] is True
+    assert admin["role"] == "superadmin"
 
     # Login and check default hub exists
     token = await login(client, "admin@example.com")
@@ -199,85 +216,6 @@ async def test_hub_membership_controls_page_access_and_versions(client: AsyncCli
 
 
 
-async def test_supabase_jwt_auto_provisioning_and_role_sync(client: AsyncClient):
-    import jwt
-    import uuid
-    from datetime import datetime, UTC, timedelta
-    from course_work.config import get_settings
-    
-    # Register an initial user so the database is not empty and bootstrap rule does not trigger
-    await register(client, "initial-admin@example.com")
-    
-    settings = get_settings()
-    user_id = uuid.uuid4()
-    expires_at = datetime.now(UTC) + timedelta(minutes=settings.access_token_expire_minutes)
-    
-    # 1. Test auto-provisioning as a regular user
-    payload = {
-        "sub": str(user_id),
-        "email": "supabase-user@example.com",
-        "aud": "authenticated",
-        "exp": expires_at,
-        "app_metadata": {
-            "provider": "email",
-            "providers": ["email"]
-        },
-        "user_metadata": {
-            "full_name": "Supabase User"
-        }
-    }
-    token = jwt.encode(payload, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)
-    
-    response = await client.get("/auth/me", headers={"Authorization": f"Bearer {token}"})
-    assert response.status_code == 200, response.text
-    data = response.json()
-    assert data["email"] == "supabase-user@example.com"
-    assert data["is_superuser"] is False
-    assert data["full_name"] == "Supabase User"
-
-    # 2. Test role sync - upgrade to admin
-    payload_admin = {
-        "sub": str(user_id),
-        "email": "supabase-user@example.com",
-        "aud": "authenticated",
-        "exp": expires_at,
-        "app_metadata": {
-            "provider": "email",
-            "providers": ["email"],
-            "role": "admin"
-        },
-        "user_metadata": {
-            "full_name": "Supabase User"
-        }
-    }
-    token_admin = jwt.encode(payload_admin, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)
-    
-    response = await client.get("/auth/me", headers={"Authorization": f"Bearer {token_admin}"})
-    assert response.status_code == 200, response.text
-    assert response.json()["is_superuser"] is True
-
-    # 3. Test role sync - downgrade back to user
-    payload_user = {
-        "sub": str(user_id),
-        "email": "supabase-user@example.com",
-        "aud": "authenticated",
-        "exp": expires_at,
-        "app_metadata": {
-            "provider": "email",
-            "providers": ["email"],
-            "role": "authenticated"
-        },
-        "user_metadata": {
-            "full_name": "Supabase User"
-        }
-    }
-    token_user = jwt.encode(payload_user, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)
-    
-    response = await client.get("/auth/me", headers={"Authorization": f"Bearer {token_user}"})
-    assert response.status_code == 200, response.text
-    assert response.json()["is_superuser"] is False
-
-
 async def test_document_pages_hierarchy(client: AsyncClient):
     # 1. Register & login
     await register(client, "admin@example.com")
@@ -352,133 +290,6 @@ async def test_document_pages_hierarchy(client: AsyncClient):
     
 
 
-async def test_group_access_control(client: AsyncClient):
-    # 1. Register superuser and regular users
-    await register(client, "admin@example.com")
-    admin_token = await login(client, "admin@example.com")
-    
-    user1 = await create_user(client, admin_token, "user1@example.com")
-    user2 = await create_user(client, admin_token, "user2@example.com")
-    
-    user1_token = await login(client, "user1@example.com")
-    user2_token = await login(client, "user2@example.com")
-    
-    # 2. Manage groups (superuser only)
-    group_response = await client.post(
-        "/groups",
-        headers=auth_header(admin_token),
-        json={"name": "Engineering", "description": "Eng team"},
-    )
-    assert group_response.status_code == 201, group_response.text
-    group_id = group_response.json()["id"]
-    
-    # Check group create by non-superuser is forbidden
-    non_su_group = await client.post(
-        "/groups",
-        headers=auth_header(user1_token),
-        json={"name": "Marketing"},
-    )
-    assert non_su_group.status_code == 403
-    
-    # List groups
-    list_groups_resp = await client.get("/groups", headers=auth_header(admin_token))
-    assert list_groups_resp.status_code == 200
-    assert len(list_groups_resp.json()) == 1
-    assert list_groups_resp.json()[0]["name"] == "Engineering"
-    
-    # 3. Add members to group
-    add_member_resp = await client.post(
-        f"/groups/{group_id}/members",
-        headers=auth_header(admin_token),
-        json={"user_id": user1["id"]},
-    )
-    assert add_member_resp.status_code == 201
-    
-    # List group members
-    members_resp = await client.get(f"/groups/{group_id}/members", headers=auth_header(admin_token))
-    assert members_resp.status_code == 200
-    assert len(members_resp.json()) == 1
-    assert members_resp.json()[0]["user_id"] == user1["id"]
-    
-    # 4. Create hub
-    hub_resp = await client.post(
-        "/hubs",
-        headers=auth_header(admin_token),
-        json={"name": "Engineering Wiki"},
-    )
-    assert hub_resp.status_code == 201
-    hub_id = hub_resp.json()["id"]
-    
-    # 5. Grant group access to hub (editor role)
-    grant_resp = await client.post(
-        f"/hubs/{hub_id}/group-permissions",
-        headers=auth_header(admin_token),
-        json={"group_id": group_id, "role": "editor"},
-    )
-    assert grant_resp.status_code == 200
-    assert grant_resp.json()["role"] == "editor"
-    
-    # List group permissions on hub
-    list_perms = await client.get(f"/hubs/{hub_id}/group-permissions", headers=auth_header(admin_token))
-    assert list_perms.status_code == 200
-    assert len(list_perms.json()) == 1
-    assert list_perms.json()[0]["group_id"] == group_id
-    
-    # 6. Verify user1 has access via group membership
-    # list hubs: user1 should see "Engineering Wiki"
-    user1_hubs = await client.get("/hubs", headers=auth_header(user1_token))
-    assert user1_hubs.status_code == 200
-    assert any(h["id"] == hub_id for h in user1_hubs.json())
-    
-    # user2 is not in the group, so should NOT see it
-    user2_hubs = await client.get("/hubs", headers=auth_header(user2_token))
-    assert user2_hubs.status_code == 200
-    assert not any(h["id"] == hub_id for h in user2_hubs.json())
-    
-    # 7. Verify pages access: user1 should be able to create page (role: editor)
-    create_page_resp = await client.post(
-        f"/hubs/{hub_id}/pages",
-        headers=auth_header(user1_token),
-        json={"title": "Guidelines", "content": "Follow rules"},
-    )
-    assert create_page_resp.status_code == 201, create_page_resp.text
-    page_id = create_page_resp.json()["id"]
-    
-    # user2 cannot view page
-    user2_page = await client.get(f"/hubs/{hub_id}/pages/{page_id}", headers=auth_header(user2_token))
-    assert user2_page.status_code == 403
-    
-    # 8. Test role precedence: direct viewer membership vs group editor permission
-    # Assign direct viewer membership to user1
-    await client.post(
-        f"/hubs/{hub_id}/members",
-        headers=auth_header(admin_token),
-        json={"user_id": user1["id"], "role": "viewer"},
-    )
-    
-    # user1 should still be able to edit page (due to highest privilege via group: editor)
-    update_page_resp = await client.patch(
-        f"/hubs/{hub_id}/pages/{page_id}",
-        headers=auth_header(user1_token),
-        json={"content": "Follow rules, version 2"},
-    )
-    assert update_page_resp.status_code == 200, update_page_resp.text
-    
-    # 9. Remove group permission and verify user1 downgraded to viewer
-    del_perm_resp = await client.delete(
-        f"/hubs/{hub_id}/group-permissions/{group_id}",
-        headers=auth_header(admin_token),
-    )
-    assert del_perm_resp.status_code == 204
-    
-    # Now user1 only has direct viewer role -> update page should be 403 Forbidden
-    update_page_viewer_resp = await client.patch(
-        f"/hubs/{hub_id}/pages/{page_id}",
-        headers=auth_header(user1_token),
-        json={"content": "Follow rules, version 3"},
-    )
-    assert update_page_viewer_resp.status_code == 403
-
 
 async def test_attachments_feature(client: AsyncClient):
     # 1. Setup users and hub
@@ -521,7 +332,7 @@ async def test_attachments_feature(client: AsyncClient):
     page_id = page_resp.json()["id"]
     
     # 2. Upload file: editor succeeds
-    files = {"file": ("notes.pdf", b"Some pdf file content", "application/pdf")}
+    files = {"file": ("notes.pdf", b"%PDF-1.4\n%test pdf content here", "application/pdf")}
     upload_resp = await client.post(
         f"/hubs/{hub_id}/pages/{page_id}/attachments",
         headers=auth_header(editor_token),
@@ -531,7 +342,7 @@ async def test_attachments_feature(client: AsyncClient):
     attachment = upload_resp.json()
     assert attachment["filename"] == "notes.pdf"
     assert attachment["content_type"] == "application/pdf"
-    assert attachment["file_size"] == len(b"Some pdf file content")
+    assert attachment["file_size"] == len(b"%PDF-1.4\n%test pdf content here")
     attachment_id = attachment["id"]
     
     # 3. Upload file: viewer fails (403 Forbidden)
@@ -566,10 +377,12 @@ async def test_attachments_feature(client: AsyncClient):
         headers=auth_header(viewer_token),
     )
     assert download_resp.status_code == 200
-    assert download_resp.content == b"Some pdf file content"
+    assert download_resp.content == b"%PDF-1.4\n%test pdf content here"
     assert download_resp.headers["content-type"] == "application/pdf"
     cd = download_resp.headers["content-disposition"]
-    assert 'attachment; filename="notes.pdf"' in cd
+    # RFC 6266: filename* (percent-encoded) + ASCII fallback filename
+    assert "filename*=UTF-8''notes.pdf" in cd
+    assert "fallback_notes.pdf" in cd
 
     # 7. Delete attachment: viewer fails
     del_viewer = await client.delete(
@@ -651,7 +464,7 @@ async def test_attachment_public_includes_is_image(client: AsyncClient):
     assert img_resp.status_code == 201, img_resp.text
     assert img_resp.json()["is_image"] is True
 
-    doc_files = {"file": ("doc.pdf", b"%PDF-1.4\n%test", "application/pdf")}
+    doc_files = {"file": ("doc.pdf", b"%PDF-1.4\n%test document", "application/pdf")}
     doc_resp = await client.post(
         f"/hubs/{hub_id}/pages/{page_id}/attachments",
         headers=auth_header(token),
@@ -663,7 +476,7 @@ async def test_attachment_public_includes_is_image(client: AsyncClient):
 
 async def test_page_public_includes_attachments(client: AsyncClient):
     hub_id, page_id, token = await _setup_hub_with_page(client)
-    files = {"file": ("notes.pdf", b"some pdf bytes", "application/pdf")}
+    files = {"file": ("notes.pdf", b"%PDF-1.4\n%more pdf content", "application/pdf")}
     upload = await client.post(
         f"/hubs/{hub_id}/pages/{page_id}/attachments",
         headers=auth_header(token),
@@ -681,6 +494,24 @@ async def test_page_public_includes_attachments(client: AsyncClient):
     assert len(page["attachments"]) == 1
     assert page["attachments"][0]["id"] == attachment_id
     assert page["attachments"][0]["is_image"] is False
+    # VULN-007: storage_path should NOT be exposed in the API response
+    assert "storage_path" not in page["attachments"][0]
+
+
+async def test_attachment_filename_percent_sign_sanitized(client: AsyncClient):
+    """VULN-001: Filenames with %2F should be sanitized to prevent path manipulation."""
+    hub_id, page_id, token = await _setup_hub_with_page(client)
+    files = {"file": ("evil%2Ftraversal.txt", b"plain text content", "text/plain")}
+    resp = await client.post(
+        f"/hubs/{hub_id}/pages/{page_id}/attachments",
+        headers=auth_header(token),
+        files=files,
+    )
+    assert resp.status_code == 201, resp.text
+    data = resp.json()
+    # The % should be replaced with _ to prevent URL-decoding path traversal
+    assert "%" not in data["filename"]
+    assert "evil_2Ftraversal.txt" == data["filename"]
 
 
 async def _setup_hub_with_editor(client: AsyncClient) -> dict:
@@ -1189,6 +1020,165 @@ async def test_restore_nonexistent_version_404(client: AsyncClient):
     assert resp.status_code == 404
 
 
+# ── Page deletion tests ────────────────────────────────────────────────────
+
+
+async def test_editor_can_delete_page(client: AsyncClient):
+    ctx = await _setup_hub_with_editor(client)
+    page_resp = await client.post(
+        f"/hubs/{ctx['hub_id']}/pages",
+        headers=auth_header(ctx["editor_token"]),
+        json={"title": "To Delete", "content": "goodbye"},
+    )
+    page_id = page_resp.json()["id"]
+
+    resp = await client.delete(
+        f"/hubs/{ctx['hub_id']}/pages/{page_id}",
+        headers=auth_header(ctx["editor_token"]),
+    )
+    assert resp.status_code == 204
+
+    # Page is gone
+    resp = await client.get(
+        f"/hubs/{ctx['hub_id']}/pages/{page_id}",
+        headers=auth_header(ctx["editor_token"]),
+    )
+    assert resp.status_code == 404
+
+
+async def test_viewer_cannot_delete_page(client: AsyncClient):
+    ctx = await _setup_hub_with_members(client)
+    page_resp = await client.post(
+        f"/hubs/{ctx['hub_id']}/pages",
+        headers=auth_header(ctx["editor_token"]),
+        json={"title": "X", "content": "y"},
+    )
+    page_id = page_resp.json()["id"]
+
+    resp = await client.delete(
+        f"/hubs/{ctx['hub_id']}/pages/{page_id}",
+        headers=auth_header(ctx["viewer_token"]),
+    )
+    assert resp.status_code == 403
+
+
+async def test_non_member_cannot_delete_page(client: AsyncClient):
+    ctx = await _setup_hub_with_members(client)
+    page_resp = await client.post(
+        f"/hubs/{ctx['hub_id']}/pages",
+        headers=auth_header(ctx["editor_token"]),
+        json={"title": "X", "content": "y"},
+    )
+    page_id = page_resp.json()["id"]
+
+    resp = await client.delete(
+        f"/hubs/{ctx['hub_id']}/pages/{page_id}",
+        headers=auth_header(ctx["outsider_token"]),
+    )
+    assert resp.status_code == 403
+
+
+async def test_delete_page_404(client: AsyncClient):
+    ctx = await _setup_hub_with_editor(client)
+    import uuid as _uuid
+
+    resp = await client.delete(
+        f"/hubs/{ctx['hub_id']}/pages/{_uuid.uuid4()}",
+        headers=auth_header(ctx["editor_token"]),
+    )
+    assert resp.status_code == 404
+
+
+async def test_delete_page_cascades_versions(client: AsyncClient):
+    ctx = await _setup_hub_with_editor(client)
+    page_resp = await client.post(
+        f"/hubs/{ctx['hub_id']}/pages",
+        headers=auth_header(ctx["editor_token"]),
+        json={"title": "Parent", "content": "v1"},
+    )
+    page_id = page_resp.json()["id"]
+
+    # Update the page to create a second version
+    await client.patch(
+        f"/hubs/{ctx['hub_id']}/pages/{page_id}",
+        headers=auth_header(ctx["editor_token"]),
+        json={"title": "Parent", "content": "v2"},
+    )
+
+    # Verify versions exist
+    versions = await client.get(
+        f"/hubs/{ctx['hub_id']}/pages/{page_id}/versions",
+        headers=auth_header(ctx["editor_token"]),
+    )
+    assert len(versions.json()) == 2
+
+    # Delete the page
+    resp = await client.delete(
+        f"/hubs/{ctx['hub_id']}/pages/{page_id}",
+        headers=auth_header(ctx["editor_token"]),
+    )
+    assert resp.status_code == 204
+
+    # Verify page is gone (404)
+    resp = await client.get(
+        f"/hubs/{ctx['hub_id']}/pages/{page_id}",
+        headers=auth_header(ctx["editor_token"]),
+    )
+    assert resp.status_code == 404
+
+    # Verify versions are gone (404 on the versions endpoint since page is gone)
+    resp = await client.get(
+        f"/hubs/{ctx['hub_id']}/pages/{page_id}/versions",
+        headers=auth_header(ctx["editor_token"]),
+    )
+    assert resp.status_code == 404
+
+
+async def test_delete_page_with_child_pages(client: AsyncClient):
+    ctx = await _setup_hub_with_editor(client)
+    parent_resp = await client.post(
+        f"/hubs/{ctx['hub_id']}/pages",
+        headers=auth_header(ctx["editor_token"]),
+        json={"title": "Parent", "content": "parent"},
+    )
+    parent_id = parent_resp.json()["id"]
+
+    child_resp = await client.post(
+        f"/hubs/{ctx['hub_id']}/pages",
+        headers=auth_header(ctx["editor_token"]),
+        json={"title": "Child", "content": "child", "parent_id": parent_id},
+    )
+    child_id = child_resp.json()["id"]
+
+    # Verify both pages exist
+    pages = await client.get(
+        f"/hubs/{ctx['hub_id']}/pages",
+        headers=auth_header(ctx["editor_token"]),
+    )
+    assert len(pages.json()) == 2
+
+    # Delete parent
+    resp = await client.delete(
+        f"/hubs/{ctx['hub_id']}/pages/{parent_id}",
+        headers=auth_header(ctx["editor_token"]),
+    )
+    assert resp.status_code == 204
+
+    # Parent is gone
+    resp = await client.get(
+        f"/hubs/{ctx['hub_id']}/pages/{parent_id}",
+        headers=auth_header(ctx["editor_token"]),
+    )
+    assert resp.status_code == 404
+
+    # Child is also gone (CASCADE on parent_id FK)
+    resp = await client.get(
+        f"/hubs/{ctx['hub_id']}/pages/{child_id}",
+        headers=auth_header(ctx["editor_token"]),
+    )
+    assert resp.status_code == 404
+
+
 # ── My role tests ──────────────────────────────────────────────────────────
 
 async def test_my_role_admin(client: AsyncClient):
@@ -1207,7 +1197,7 @@ async def test_my_role_admin(client: AsyncClient):
     )
     assert resp.status_code == 200, resp.text
     assert resp.json()["role"] == "admin"
-    assert resp.json()["is_superuser"] is False
+    assert resp.json()["global_role"] == "user"
 
 
 async def test_my_role_editor(client: AsyncClient):
@@ -1218,7 +1208,7 @@ async def test_my_role_editor(client: AsyncClient):
     )
     assert resp.status_code == 200, resp.text
     assert resp.json()["role"] == "editor"
-    assert resp.json()["is_superuser"] is False
+    assert resp.json()["global_role"] == "user"
 
 
 async def test_my_role_viewer(client: AsyncClient):
@@ -1229,7 +1219,7 @@ async def test_my_role_viewer(client: AsyncClient):
     )
     assert resp.status_code == 200, resp.text
     assert resp.json()["role"] == "viewer"
-    assert resp.json()["is_superuser"] is False
+    assert resp.json()["global_role"] == "user"
 
 
 async def test_my_role_superuser(client: AsyncClient):
@@ -1240,7 +1230,7 @@ async def test_my_role_superuser(client: AsyncClient):
     )
     assert resp.status_code == 200
     assert resp.json()["role"] is None
-    assert resp.json()["is_superuser"] is True
+    assert resp.json()["global_role"] == "superadmin"
 
 
 async def test_my_role_non_member(client: AsyncClient):
@@ -1250,5 +1240,153 @@ async def test_my_role_non_member(client: AsyncClient):
         headers=auth_header(ctx["outsider_token"]),
     )
     assert resp.status_code == 403
+
+
+async def test_superadmin_cannot_be_demoted(client: AsyncClient):
+    # First registered user is superadmin
+    await register(client, "superadmin@example.com")
+    superadmin_token = await login(client, "superadmin@example.com")
+    superadmin_id = (await client.get("/auth/me", headers=auth_header(superadmin_token))).json()["id"]
+
+    # Attempt to demote self -> forbidden
+    resp = await client.patch(
+        f"/users/{superadmin_id}",
+        headers=auth_header(superadmin_token),
+        json={"role": "admin"},
+    )
+    assert resp.status_code == 403
+
+
+async def test_superadmin_cannot_be_disabled(client: AsyncClient):
+    await register(client, "superadmin@example.com")
+    superadmin_token = await login(client, "superadmin@example.com")
+    superadmin_id = (await client.get("/auth/me", headers=auth_header(superadmin_token))).json()["id"]
+
+    # Promote a second user to admin; admin tries to disable superadmin -> forbidden
+    admin_user = await create_user(client, superadmin_token, "admin2@example.com")
+    await client.patch(
+        f"/users/{admin_user['id']}",
+        headers=auth_header(superadmin_token),
+        json={"role": "admin"},
+    )
+    admin_token = await login(client, "admin2@example.com")
+
+    resp = await client.patch(
+        f"/users/{superadmin_id}",
+        headers=auth_header(admin_token),
+        json={"is_active": False},
+    )
+    assert resp.status_code == 403
+
+
+async def test_admin_cannot_change_roles(client: AsyncClient):
+    # superadmin creates an admin and a regular user
+    await register(client, "superadmin@example.com")
+    superadmin_token = await login(client, "superadmin@example.com")
+
+    admin_user = await create_user(client, superadmin_token, "admin2@example.com")
+    # promote to admin
+    await client.patch(
+        f"/users/{admin_user['id']}",
+        headers=auth_header(superadmin_token),
+        json={"role": "admin"},
+    )
+    admin_token = await login(client, "admin2@example.com")
+
+    regular_user = await create_user(client, superadmin_token, "regular@example.com")
+
+    # admin tries to promote regular user -> forbidden
+    resp = await client.patch(
+        f"/users/{regular_user['id']}",
+        headers=auth_header(admin_token),
+        json={"role": "admin"},
+    )
+    assert resp.status_code == 403
+
+
+async def test_superadmin_can_promote_to_admin(client: AsyncClient):
+    await register(client, "superadmin@example.com")
+    superadmin_token = await login(client, "superadmin@example.com")
+    user = await create_user(client, superadmin_token, "regular@example.com")
+
+    resp = await client.patch(
+        f"/users/{user['id']}",
+        headers=auth_header(superadmin_token),
+        json={"role": "admin"},
+    )
+    assert resp.status_code == 200
+    assert resp.json()["role"] == "admin"
+
+
+async def test_admin_can_create_user_but_not_with_elevated_role(client: AsyncClient):
+    await register(client, "superadmin@example.com")
+    superadmin_token = await login(client, "superadmin@example.com")
+    admin_user = await create_user(client, superadmin_token, "admin2@example.com")
+    await client.patch(
+        f"/users/{admin_user['id']}",
+        headers=auth_header(superadmin_token),
+        json={"role": "admin"},
+    )
+    admin_token = await login(client, "admin2@example.com")
+
+    # admin can create a regular user
+    resp = await client.post(
+        "/users",
+        headers=auth_header(admin_token),
+        json={"email": "newuser@example.com", "password": "long-secure-password", "full_name": "New"},
+    )
+    assert resp.status_code == 201
+    assert resp.json()["role"] == "user"
+
+    # admin cannot create a user with admin role
+    resp = await client.post(
+        "/users",
+        headers=auth_header(admin_token),
+        json={"email": "newadmin@example.com", "password": "long-secure-password", "role": "admin"},
+    )
+    assert resp.status_code == 403
+
+
+async def test_regular_user_cannot_access_admin_endpoints(client: AsyncClient):
+    await register(client, "superadmin@example.com")
+    superadmin_token = await login(client, "superadmin@example.com")
+    user = await create_user(client, superadmin_token, "regular@example.com")
+    user_token = await login(client, "regular@example.com")
+
+    # regular user cannot list users
+    resp = await client.get("/users", headers=auth_header(user_token))
+    assert resp.status_code == 403
+
+    # regular user cannot create hub
+    resp = await client.post("/hubs", headers=auth_header(user_token), json={"name": "X"})
+    assert resp.status_code == 403
+
+    # regular user cannot trigger reindex
+    resp = await client.post("/admin/reindex", headers=auth_header(user_token))
+    assert resp.status_code == 403
+
+
+async def test_admin_can_access_admin_endpoints(client: AsyncClient):
+    await register(client, "superadmin@example.com")
+    superadmin_token = await login(client, "superadmin@example.com")
+    admin_user = await create_user(client, superadmin_token, "admin2@example.com")
+    await client.patch(
+        f"/users/{admin_user['id']}",
+        headers=auth_header(superadmin_token),
+        json={"role": "admin"},
+    )
+    admin_token = await login(client, "admin2@example.com")
+
+    # admin can list users
+    resp = await client.get("/users", headers=auth_header(admin_token))
+    assert resp.status_code == 200
+
+    # admin can create hub
+    resp = await client.post("/hubs", headers=auth_header(admin_token), json={"name": "New Hub"})
+    assert resp.status_code == 201
+
+    # admin can trigger reindex
+    resp = await client.post("/admin/reindex", headers=auth_header(admin_token))
+    assert resp.status_code == 200
 
 

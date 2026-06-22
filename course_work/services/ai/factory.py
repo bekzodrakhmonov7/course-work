@@ -9,7 +9,6 @@ from langchain_core.language_models.chat_models import BaseChatModel
 
 from course_work.config import get_settings
 
-from .crypto import decrypt
 from .providers import get_provider
 
 _CACHE: dict[str, tuple[Any, float]] = {}
@@ -112,101 +111,48 @@ def build_embedding(
     return instance
 
 
-async def get_user_llm(session: Any, user_id: Any) -> BaseChatModel | None:
-    from sqlalchemy import select
-    from course_work.models import UserAISettings
-
-    user_settings = await session.get(UserAISettings, user_id)
-    if user_settings and user_settings.llm_provider:
-        key = None
-        if user_settings.llm_api_key_enc:
-            key = decrypt(user_settings.llm_api_key_enc)
-        provider = get_provider(user_settings.llm_provider)
-        return build_llm(
-            user_settings.llm_provider,
-            user_settings.llm_model or "",
-            api_key=key,
-            base_url=provider.default_base_url,
-            temperature=provider.default_temperature,
-        )
-
+def get_llm() -> BaseChatModel | None:
+    """Build the LLM from WIKI_AI_LLM_* env vars. Returns None if not configured."""
     settings = get_settings()
-    if settings.ai_llm_provider:
-        return build_llm(
-            settings.ai_llm_provider,
-            settings.ai_llm_model or "",
-            api_key=settings.ai_llm_api_key,
-            base_url=settings.ai_llm_base_url,
-            temperature=None,
-        )
-    return None
+    if not settings.ai_llm_provider:
+        return None
+    provider = get_provider(settings.ai_llm_provider)
+    return build_llm(
+        settings.ai_llm_provider,
+        settings.ai_llm_model or "",
+        api_key=settings.ai_llm_api_key,
+        base_url=settings.ai_llm_base_url or provider.default_base_url,
+        temperature=provider.default_temperature,
+    )
 
 
-async def get_system_embedding(session: Any) -> Embeddings | None:
-    from sqlalchemy import select
-    from course_work.models import SystemAISettings
-
-    row = await session.scalar(select(SystemAISettings).where(SystemAISettings.id == 1))
-    if row and row.embedding_provider:
-        key = None
-        if row.embedding_api_key_enc:
-            key = decrypt(row.embedding_api_key_enc)
-        provider = get_provider(row.embedding_provider)
-        return build_embedding(
-            row.embedding_provider,
-            row.embedding_model or "",
-            api_key=key,
-            base_url=provider.default_base_url,
-        )
-
+def get_embedding() -> Embeddings | None:
+    """Build the embedding model from WIKI_AI_EMBEDDING_* env vars. Returns None if not configured."""
     settings = get_settings()
-    if settings.ai_embedding_provider:
-        return build_embedding(
-            settings.ai_embedding_provider,
-            settings.ai_embedding_model or "",
-            api_key=settings.ai_embedding_api_key,
-            base_url=settings.ai_embedding_base_url,
-        )
-    return None
+    if not settings.ai_embedding_provider:
+        return None
+    provider = get_provider(settings.ai_embedding_provider)
+    return build_embedding(
+        settings.ai_embedding_provider,
+        settings.ai_embedding_model or "",
+        api_key=settings.ai_embedding_api_key,
+        base_url=settings.ai_embedding_base_url or provider.default_base_url,
+    )
 
 
-async def get_current_embedding_dimension(session: Any) -> int | None:
-    """Return the dimension of the currently configured embedding model.
-
-    Looks up the model's known dimension from the provider registry.
-    Falls back to measuring a test embedding if the model is unknown.
-    """
-    from sqlalchemy import select
-    from course_work.models import SystemAISettings
-
-    row = await session.scalar(select(SystemAISettings).where(SystemAISettings.id == 1))
-    if row and row.embedding_provider and row.embedding_model:
-        try:
-            provider = get_provider(row.embedding_provider)
-            model_info = next(
-                (m for m in provider.embedding_models if m["name"] == row.embedding_model),
-                None,
-            )
-            if model_info and model_info.get("dim"):
-                return model_info["dim"]
-        except ValueError:
-            pass
-        # Fallback: measure a test embedding
-        emb = await get_system_embedding(session)
-        if emb is not None:
-            vec = await emb.aembed_query("test")
-            return len(vec)
-
+def get_embedding_dimension() -> int | None:
+    """Return the dimension of the configured embedding model from the provider registry."""
     settings = get_settings()
-    if settings.ai_embedding_provider and settings.ai_embedding_model:
-        try:
-            provider = get_provider(settings.ai_embedding_provider)
-            model_info = next(
-                (m for m in provider.embedding_models if m["name"] == settings.ai_embedding_model),
-                None,
-            )
-            if model_info and model_info.get("dim"):
-                return model_info["dim"]
-        except ValueError:
-            pass
+    if not settings.ai_embedding_provider or not settings.ai_embedding_model:
+        return None
+    try:
+        provider = get_provider(settings.ai_embedding_provider)
+        model_info = next(
+            (m for m in provider.embedding_models if m["name"] == settings.ai_embedding_model),
+            None,
+        )
+        if model_info and model_info.get("dim"):
+            return model_info["dim"]
+    except ValueError:
+        pass
     return None

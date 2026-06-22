@@ -5,6 +5,9 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
 from unittest.mock import AsyncMock, patch
 
+import os
+os.environ.setdefault("WIKI_JWT_SECRET_KEY", "a" * 64)
+
 from course_work.database import Base
 from course_work.deps import get_db
 from course_work.main import create_app
@@ -29,6 +32,8 @@ async def client():
 
     app = create_app()
     app.dependency_overrides[get_db] = override_get_db
+    if hasattr(app.state, "limiter") and hasattr(app.state.limiter, "reset"):
+        app.state.limiter.reset()
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as test_client:
         yield test_client
 
@@ -165,12 +170,12 @@ async def test_send_message_streams_response(client: AsyncClient):
         }
     })()
 
-    with patch("course_work.routers.chat.HubScopedRetriever") as MockRetriever:
+    with patch("course_work.services.rag.ai_retrieval.HubScopedRetriever") as MockRetriever:
         mock_retriever = AsyncMock()
         mock_retriever._aget_relevant_documents = AsyncMock(return_value=[mock_doc])
         MockRetriever.return_value = mock_retriever
 
-        with patch("course_work.routers.chat.get_user_llm", new_callable=AsyncMock) as mock_get_llm:
+        with patch("course_work.services.rag.ai_retrieval.get_llm") as mock_get_llm:
             mock_llm = AsyncMock()
             async def mock_astream(msgs):
                 for word in ["Hello", " ", "world"]:
@@ -202,12 +207,12 @@ async def test_send_message_auto_titles_session(client: AsyncClient):
     session_id = create_resp.json()["id"]
     assert create_resp.json()["title"] is None
 
-    with patch("course_work.routers.chat.HubScopedRetriever") as MockRetriever:
+    with patch("course_work.services.rag.ai_retrieval.HubScopedRetriever") as MockRetriever:
         mock_retriever = AsyncMock()
         mock_retriever._aget_relevant_documents = AsyncMock(return_value=[])
         MockRetriever.return_value = mock_retriever
 
-        with patch("course_work.routers.chat.get_user_llm", new_callable=AsyncMock) as mock_get_llm:
+        with patch("course_work.services.rag.ai_retrieval.get_llm") as mock_get_llm:
             mock_llm = AsyncMock()
             async def mock_astream(msgs):
                 yield type("Chunk", (), {"content": "Hi"})()
@@ -231,12 +236,26 @@ async def test_send_message_no_llm_configured(client: AsyncClient):
     create_resp = await client.post("/chat/sessions", headers=auth_header(token), json={})
     session_id = create_resp.json()["id"]
 
-    with patch("course_work.routers.chat.HubScopedRetriever") as MockRetriever:
+    # Return a non-empty doc so the state machine reaches GENERATE_ANSWER,
+    # where get_llm() returns None → RuntimeError → error event.
+    mock_doc = type("Doc", (), {
+        "page_content": "Some context",
+        "metadata": {
+            "chunk_id": "12345678-1234-1234-1234-123456789abc",
+            "page_id": "22345678-1234-1234-1234-123456789abc",
+            "hub_id": "32345678-1234-1234-1234-123456789abc",
+            "chunk_index": 0,
+            "source_type": "page",
+            "attachment_id": None,
+        }
+    })()
+
+    with patch("course_work.services.rag.ai_retrieval.HubScopedRetriever") as MockRetriever:
         mock_retriever = AsyncMock()
-        mock_retriever._aget_relevant_documents = AsyncMock(return_value=[])
+        mock_retriever._aget_relevant_documents = AsyncMock(return_value=[mock_doc])
         MockRetriever.return_value = mock_retriever
 
-        with patch("course_work.routers.chat.get_user_llm", new_callable=AsyncMock) as mock_get_llm:
+        with patch("course_work.services.rag.ai_retrieval.get_llm") as mock_get_llm:
             mock_get_llm.return_value = None
 
             resp = await client.post(
@@ -246,3 +265,89 @@ async def test_send_message_no_llm_configured(client: AsyncClient):
             )
             assert resp.status_code == 200
             assert '"type"' in resp.text and 'error' in resp.text
+
+
+async def test_send_message_no_results_returns_canned_message(client: AsyncClient):
+    """State Machine: NO_RESULTS state — when no chunks found, return canned message without LLM."""
+    await register(client, "chat10@test.com")
+    token = await login(client, "chat10@test.com")
+
+    create_resp = await client.post("/chat/sessions", headers=auth_header(token), json={})
+    session_id = create_resp.json()["id"]
+
+    # Retriever returns empty docs (no relevant context chunks found)
+    with patch("course_work.services.rag.ai_retrieval.HubScopedRetriever") as MockRetriever:
+        mock_retriever = AsyncMock()
+        mock_retriever._aget_relevant_documents = AsyncMock(return_value=[])
+        MockRetriever.return_value = mock_retriever
+
+        # LLM should NOT be called — if it is, the test fails
+        with patch("course_work.services.rag.ai_retrieval.get_llm") as mock_get_llm:
+            mock_get_llm.side_effect = AssertionError("LLM must not be called in NO_RESULTS state")
+
+            resp = await client.post(
+                f"/chat/sessions/{session_id}/messages",
+                headers={**auth_header(token), "Accept": "text/event-stream"},
+                json={"content": "What is the meaning of life?"},
+            )
+            assert resp.status_code == 200
+            body = resp.text
+
+            # SSE events: sources (empty) + token (canned message) + done
+            assert 'sources' in body
+            assert 'token' in body
+            assert 'done' in body
+            assert "couldn't find any relevant information" in body
+
+    # Verify the canned message is persisted in chat history
+    get_resp = await client.get(f"/chat/sessions/{session_id}", headers=auth_header(token))
+    messages = get_resp.json()["messages"]
+    assistant_msgs = [m for m in messages if m["role"] == "assistant"]
+    assert len(assistant_msgs) == 1
+    assert "couldn't find any relevant information" in assistant_msgs[0]["content"]
+    assert assistant_msgs[0]["sources"] == []
+
+
+async def test_create_chat_session_with_nonexistent_hub_returns_404(client: AsyncClient):
+    """VULN-002: Creating a chat session with a non-existent hub_id should 404, not 500."""
+    await register(client, "chat-vuln002a@test.com")
+    token = await login(client, "chat-vuln002a@test.com")
+    fake_hub_id = "00000000-0000-0000-0000-000000000000"
+    resp = await client.post(
+        "/chat/sessions",
+        headers=auth_header(token),
+        json={"title": "Test", "hub_id": fake_hub_id},
+    )
+    assert resp.status_code == 404
+
+
+async def test_create_chat_session_with_inaccessible_hub_returns_403(client: AsyncClient):
+    """VULN-002: Creating a chat session with a hub the user can't access should 403."""
+    # User A creates a hub (first registered user is superadmin, can create hubs)
+    await register(client, "chat-vuln002b-owner@test.com")
+    owner_token = await login(client, "chat-vuln002b-owner@test.com")
+    hub_resp = await client.post(
+        "/hubs",
+        headers=auth_header(owner_token),
+        json={"name": "Private Hub"},
+    )
+    assert hub_resp.status_code == 201
+    hub_id = hub_resp.json()["id"]
+
+    # User B (regular user, no membership) tries to create a chat session scoped to that hub
+    # Need to allow public registration or have admin create the user
+    # First user is superadmin, so they can create users
+    create_user_resp = await client.post(
+        "/users",
+        headers=auth_header(owner_token),
+        json={"email": "chat-vuln002b-other@test.com", "password": "long-secure-password", "full_name": "Other"},
+    )
+    assert create_user_resp.status_code == 201
+    other_token = await login(client, "chat-vuln002b-other@test.com")
+
+    resp = await client.post(
+        "/chat/sessions",
+        headers=auth_header(other_token),
+        json={"title": "Sneaky", "hub_id": hub_id},
+    )
+    assert resp.status_code == 403

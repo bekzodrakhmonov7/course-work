@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from course_work.deps import get_accessible_hub_ids
 from course_work.models import MAX_EMBEDDING_DIM, User
-from course_work.services.ai.factory import get_current_embedding_dimension, get_system_embedding
+from course_work.services.ai.factory import get_embedding, get_embedding_dimension
 
 
 from pydantic import ConfigDict
@@ -64,12 +64,12 @@ class HubScopedRetriever(BaseRetriever):
     async def _aget_relevant_documents(
         self, query: str, *, run_manager: Any = None
     ) -> list[Document]:
-        embedding_model = await get_system_embedding(self.session)
+        embedding_model = get_embedding()
         if embedding_model is None:
             return []
 
         query_vec_raw = await embedding_model.aembed_query(query)
-        dim = await get_current_embedding_dimension(self.session)
+        dim = get_embedding_dimension()
         if dim is None:
             dim = len(query_vec_raw)
         query_vec = _pad_vector(query_vec_raw)

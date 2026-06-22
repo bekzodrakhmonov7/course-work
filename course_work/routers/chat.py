@@ -1,118 +1,31 @@
-"""Chat router: sessions + SSE streaming with RAG."""
+"""Chat router — Chatbot Interaction process."""
 
 import json
+import logging
 import uuid
 from typing import AsyncGenerator
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
-from langchain_core.prompts import ChatPromptTemplate
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from course_work.deps import get_current_user, get_db
-from course_work.models import Attachment, ChatMessage, ChatMessageRole, ChatSession, Page, User
+from course_work.deps import get_current_user, get_db, get_hub_or_404, require_hub_access
+from course_work.models import ChatMessage, ChatMessageRole, ChatSession, User
 from course_work.schemas import (
     ChatMessageCreate,
     ChatMessagePublic,
     ChatSessionCreate,
     ChatSessionDetailPublic,
     ChatSessionPublic,
-    ChatSource,
     ChatStreamEvent,
 )
-from course_work.services.ai.factory import get_user_llm
-from course_work.services.rag.retriever import HubScopedRetriever
+from course_work.services.rag.ai_retrieval import NO_RESULTS_MESSAGE, retrieve_context, stream_answer
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/chat", tags=["chat"])
-
-SYSTEM_PROMPT_TEMPLATE = """You are a helpful AI assistant for a knowledge management system. Use the following retrieved context from the user's knowledge base to answer their question. If the context doesn't contain enough information, say so honestly.
-
-Retrieved context:
-{context}
-
-Answer the user's question based on the context above."""
-
-
-def _messages_to_lc(history: list[ChatMessage]) -> list:
-    """Convert DB ChatMessages to LangChain message objects."""
-    lc_messages = []
-    for msg in history:
-        if msg.role == ChatMessageRole.user:
-            lc_messages.append(HumanMessage(content=msg.content))
-        elif msg.role == ChatMessageRole.assistant:
-            lc_messages.append(AIMessage(content=msg.content))
-    return lc_messages
-
-
-def _format_docs(docs: list) -> str:
-    """Join retrieved documents into a context string."""
-    return "\n\n---\n\n".join(
-        f"[Source {i+1}]: {doc.page_content}" for i, doc in enumerate(docs)
-    )
-
-
-async def _docs_to_sources(session: AsyncSession, docs: list) -> list[ChatSource]:
-    """Convert retrieved Documents to ChatSource schemas with titles."""
-    from uuid import UUID
-
-    # Collect unique page_ids and attachment_ids for batch lookup
-    page_ids: set[UUID] = set()
-    attachment_ids: set[UUID] = set()
-    for doc in docs:
-        meta = doc.metadata
-        pid = meta.get("page_id")
-        if pid:
-            page_ids.add(UUID(str(pid)))
-        aid = meta.get("attachment_id")
-        if aid:
-            attachment_ids.add(UUID(str(aid)))
-
-    # Batch query page titles
-    page_titles: dict[str, str] = {}
-    if page_ids:
-        result = await session.execute(
-            select(Page.id, Page.title).where(Page.id.in_(list(page_ids)))
-        )
-        for row in result.mappings():
-            page_titles[str(row["id"])] = row["title"] or "Untitled page"
-
-    # Batch query attachment filenames
-    attachment_names: dict[str, str] = {}
-    if attachment_ids:
-        result = await session.execute(
-            select(Attachment.id, Attachment.filename).where(Attachment.id.in_(list(attachment_ids)))
-        )
-        for row in result.mappings():
-            attachment_names[str(row["id"])] = row["filename"] or "Unnamed file"
-
-    sources = []
-    for doc in docs:
-        meta = doc.metadata
-        source_type = meta.get("source_type", "page")
-        attachment_id = meta.get("attachment_id")
-        page_id = meta.get("page_id")
-
-        if source_type == "attachment" and attachment_id:
-            title = attachment_names.get(str(attachment_id), "Unknown attachment")
-        else:
-            title = page_titles.get(str(page_id), "Unknown page")
-
-        sources.append(
-            ChatSource(
-                chunk_id=meta.get("chunk_id"),
-                page_id=page_id,
-                hub_id=meta.get("hub_id"),
-                chunk_index=meta.get("chunk_index", 0),
-                source_type=source_type,
-                attachment_id=attachment_id,
-                content=doc.page_content[:2000],
-                title=title,
-            )
-        )
-    return sources
 
 
 async def _stream_chat_response(
@@ -121,61 +34,94 @@ async def _stream_chat_response(
     user_message: ChatMessage,
     user: User,
 ) -> AsyncGenerator[str, None]:
-    """Run RAG + LLM and yield SSE events."""
+    """BPMN State Machine (SM1) — Chatbot Question Flow.
+
+    State Machine:
+        [START] ──submit_question──► INITIATED ──question_received──►
+            RECEIVING ──history_loaded──► RETRIEVING ──chunks_ranked──►
+            ◇ DECISION ◇ "chunks found?"
+                ├── NO  ──► NOT_FOUND (terminal)    ──saved──► COMPLETED ──► END
+                └── YES ──► GENERATING ──llm_stream_complete──►
+                                GENERATED (terminal) ──saved──► COMPLETED ──► END
+    """
     try:
-        # Retrieve last messages for context window
+        # ── STATE: INITIATED ────────────────────────────────────────
+        # entry: log_start          → log "user question received"
+        # exit:  send_pending       → no-op (sources will be sent later)
+        # The user has submitted a technical question. It was already
+        # saved as a user ChatMessage by the endpoint before this
+        # generator was called.
+        # transition: question_received → next state
+
+        # ── STATE: RECEIVING ────────────────────────────────────────
+        # entry: load_history       → load conversation history for LLM
+        # exit:  validate_message    → implicit (already validated by API)
         result = await session.scalars(
             select(ChatMessage)
             .where(ChatMessage.session_id == chat_session.id)
             .order_by(ChatMessage.created_at.asc())
         )
         history = list(result)
+        # transition: history_loaded → next state
 
-        # Build retriever and retrieve relevant chunks
-        # If the session has a hub_id, scope retrieval to that hub only.
-        retriever = HubScopedRetriever(
+        # ── STATE: RETRIEVING ───────────────────────────────────────
+        # entry: query_vector_db    → delegate to AI Retrieval Logic
+        # exit:  rank_results        → cosine distance ordering
+        docs, sources = await retrieve_context(
             session=session,
             user=user,
-            top_k=5,
+            query=user_message.content,
             hub_scope=chat_session.hub_id,
         )
-        docs = await retriever._aget_relevant_documents(user_message.content)
-        sources = await _docs_to_sources(session, docs)
 
-        # Yield sources event so UI can show citations immediately
+        # Emit sources event so UI can show citations immediately
         yield f"data: {json.dumps({'type': 'sources', 'sources': [s.model_dump(mode='json') for s in sources]})}\n\n"
+        # transition: chunks_ranked → next state
 
-        # Build LLM
-        llm = await get_user_llm(session, user.id)
-        if llm is None:
-            yield f"data: {json.dumps({'type': 'error', 'content': 'No LLM configured. Please set up AI settings.'})}\n\n"
+        # ── DECISION: "Are relevant context chunks found?" ──────────
+        if not docs:
+            # ── STATE: NOT_FOUND (terminal) ───────────────────────
+            # entry: prepare_canned_message  → set NO_RESULTS_MESSAGE
+            # exit:  persist_message         → save to Chat History DB
+            # No relevant chunks were found. Return a canned message
+            # without calling the LLM. The user can submit a new
+            # question (loops back to START).
+            full_response = NO_RESULTS_MESSAGE
+            event = ChatStreamEvent(type="token", content=full_response)
+            yield f"data: {event.model_dump_json()}\n\n"
+
+            assistant_msg = ChatMessage(
+                session_id=chat_session.id,
+                role=ChatMessageRole.assistant,
+                content=full_response,
+                sources=[],
+            )
+            session.add(assistant_msg)
+            await session.commit()
+            await session.refresh(assistant_msg)
+
+            event = ChatStreamEvent(type="done", message_id=assistant_msg.id)
+            yield f"data: {event.model_dump_json()}\n\n"
+            # transition: saved → COMPLETED (handled after GENERATED branch)
             return
 
-        # Format context
-        context = _format_docs(docs)
-
-        # Build prompt messages
-        system_msg = SystemMessage(content=SYSTEM_PROMPT_TEMPLATE.format(context=context))
-        lc_history = _messages_to_lc(history)
-        messages = [system_msg] + lc_history
-
-        # Stream LLM response
+        # ── STATE: GENERATING ───────────────────────────────────────
+        # entry: stream_llm  → call LLM, yield tokens to client
+        # exit:  persist_answer → save to Chat History DB
         full_response = ""
-        async for chunk in llm.astream(messages):
-            content = chunk.content if hasattr(chunk, "content") else str(chunk)
-            # Some providers (e.g. Google Gemini) return content as a list of
-            # content blocks: [{"type": "text", "text": "...", ...}]. Extract text.
-            if isinstance(content, list):
-                content = "".join(
-                    block.get("text", "") if isinstance(block, dict) else str(block)
-                    for block in content
-                )
-            if content:
-                full_response += content
-                event = ChatStreamEvent(type="token", content=content)
+        try:
+            async for token in stream_answer(docs, history):
+                full_response += token
+                event = ChatStreamEvent(type="token", content=token)
                 yield f"data: {event.model_dump_json()}\n\n"
+        except RuntimeError as exc:
+            logger.warning("LLM provider error: %s", exc)
+            yield f"data: {json.dumps({'type': 'error', 'content': 'The AI provider returned an error. Please try again.'})}\n\n"
+            return
+        # transition: llm_stream_complete → next state
 
-        # Save assistant message
+        # ── STATE: GENERATED (terminal) ────────────────────────────
+        # entry: persist_answer → save assistant message + sources
         assistant_msg = ChatMessage(
             session_id=chat_session.id,
             role=ChatMessageRole.assistant,
@@ -188,9 +134,11 @@ async def _stream_chat_response(
 
         event = ChatStreamEvent(type="done", message_id=assistant_msg.id)
         yield f"data: {event.model_dump_json()}\n\n"
+        # transition: saved → COMPLETED (common path for both branches)
 
-    except Exception as exc:
-        yield f"data: {json.dumps({'type': 'error', 'content': str(exc)})}\n\n"
+    except Exception:
+        logger.exception("Chat streaming error")
+        yield f"data: {json.dumps({'type': 'error', 'content': 'An internal error occurred. Please try again.'})}\n\n"
 
 
 @router.get("/sessions", response_model=list[ChatSessionPublic])
@@ -215,6 +163,9 @@ async def create_chat_session(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
+    if payload.hub_id is not None:
+        await get_hub_or_404(db, payload.hub_id)
+        await require_hub_access(db, payload.hub_id, user)
     session = ChatSession(
         user_id=user.id,
         title=payload.title,
@@ -276,7 +227,7 @@ async def create_chat_message(
     if not chat_session:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
 
-    # Save user message
+    # Save user message to Chat History DB
     user_msg = ChatMessage(
         session_id=chat_session.id,
         role=ChatMessageRole.user,

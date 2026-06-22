@@ -1,10 +1,22 @@
 """Supabase-only storage service for file attachments."""
 
 import uuid
+from urllib.parse import quote
 
 import httpx
 
 from course_work.config import get_settings
+
+
+def _encode_object_path(path: str) -> str:
+    """Percent-encode each segment of a storage path for safe URL interpolation.
+
+    Supabase Storage decodes %2F to / in URL paths, so a filename containing
+    %2F would create unexpected subdirectories. Encoding each segment with
+    safe="" ensures characters like %, /, #, ? are sent as their encoded
+    equivalents, preventing path manipulation via crafted filenames.
+    """
+    return "/".join(quote(segment, safe="") for segment in path.split("/"))
 
 
 class StorageService:
@@ -50,7 +62,8 @@ class StorageService:
     async def upload_file(self, path: str, content: bytes, content_type: str) -> str:
         """Uploads a file to Supabase Storage and returns the storage path."""
         await self.initialize_bucket()
-        url = f"{self.supabase_url}/storage/v1/object/{self.bucket}/{path}"
+        encoded_path = _encode_object_path(path)
+        url = f"{self.supabase_url}/storage/v1/object/{self.bucket}/{encoded_path}"
         headers = {
             "Authorization": f"Bearer {self.supabase_key}",
             "apikey": self.supabase_key,
@@ -71,7 +84,8 @@ class StorageService:
 
     async def download_file(self, path: str) -> bytes:
         """Downloads a file from Supabase Storage and returns the raw bytes."""
-        url = f"{self.supabase_url}/storage/v1/object/{self.bucket}/{path}"
+        encoded_path = _encode_object_path(path)
+        url = f"{self.supabase_url}/storage/v1/object/{self.bucket}/{encoded_path}"
         headers = {
             "Authorization": f"Bearer {self.supabase_key}",
             "apikey": self.supabase_key,
@@ -86,7 +100,8 @@ class StorageService:
 
     async def delete_file(self, path: str) -> None:
         """Deletes a file from Supabase Storage."""
-        url = f"{self.supabase_url}/storage/v1/object/{self.bucket}/{path}"
+        encoded_path = _encode_object_path(path)
+        url = f"{self.supabase_url}/storage/v1/object/{self.bucket}/{encoded_path}"
         headers = {
             "Authorization": f"Bearer {self.supabase_key}",
             "apikey": self.supabase_key,
@@ -96,7 +111,8 @@ class StorageService:
 
     async def generate_signed_url(self, path: str, attachment_id: uuid.UUID, expires_in: int = 900) -> str:
         """Generates a signed URL for temporary access to download a file."""
-        url = f"{self.supabase_url}/storage/v1/object/sign/{self.bucket}/{path}"
+        encoded_path = _encode_object_path(path)
+        url = f"{self.supabase_url}/storage/v1/object/sign/{self.bucket}/{encoded_path}"
         headers = {
             "Authorization": f"Bearer {self.supabase_key}",
             "apikey": self.supabase_key,

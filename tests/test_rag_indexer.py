@@ -6,6 +6,9 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from sqlalchemy.pool import StaticPool
 from unittest.mock import AsyncMock, patch
 
+import os
+os.environ.setdefault("WIKI_JWT_SECRET_KEY", "a" * 64)
+
 from course_work.database import Base
 from course_work.deps import get_db
 from course_work.main import create_app
@@ -30,6 +33,8 @@ async def client_and_session():
 
     app = create_app()
     app.dependency_overrides[get_db] = override_get_db
+    if hasattr(app.state, "limiter") and hasattr(app.state.limiter, "reset"):
+        app.state.limiter.reset()
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as test_client:
         yield test_client, testing_session
 
@@ -149,7 +154,7 @@ async def test_index_page_content_creates_chunks(client_and_session):
     mock_chunks = ["Chunk one", "Chunk two", "Chunk three"]
 
     with patch("course_work.services.rag.indexer.extract_and_chunk_html", return_value=mock_chunks):
-        with patch("course_work.services.rag.indexer.get_system_embedding", new_callable=AsyncMock) as mock_emb:
+        with patch("course_work.services.rag.indexer.get_embedding") as mock_emb:
             from langchain_core.embeddings import DeterministicFakeEmbedding
             mock_emb.return_value = DeterministicFakeEmbedding(size=1536)
 
@@ -191,7 +196,7 @@ async def test_reindex_page_replaces_old_chunks(client_and_session):
     page_id = page_resp.json()["id"]
 
     with patch("course_work.services.rag.indexer.extract_and_chunk_html", return_value=["A", "B"]):
-        with patch("course_work.services.rag.indexer.get_system_embedding", new_callable=AsyncMock) as mock_emb:
+        with patch("course_work.services.rag.indexer.get_embedding") as mock_emb:
             from langchain_core.embeddings import DeterministicFakeEmbedding
             mock_emb.return_value = DeterministicFakeEmbedding(size=1536)
 
@@ -207,7 +212,7 @@ async def test_reindex_page_replaces_old_chunks(client_and_session):
         assert len(chunks) == 2
 
     with patch("course_work.services.rag.indexer.extract_and_chunk_html", return_value=["Only"]):
-        with patch("course_work.services.rag.indexer.get_system_embedding", new_callable=AsyncMock) as mock_emb:
+        with patch("course_work.services.rag.indexer.get_embedding") as mock_emb:
             mock_emb.return_value = DeterministicFakeEmbedding(size=1536)
 
             from course_work.services.rag.indexer import index_page_content
@@ -239,7 +244,7 @@ async def test_delete_page_chunks_removes_all(client_and_session):
     page_id = page_resp.json()["id"]
 
     with patch("course_work.services.rag.indexer.extract_and_chunk_html", return_value=["X", "Y"]):
-        with patch("course_work.services.rag.indexer.get_system_embedding", new_callable=AsyncMock) as mock_emb:
+        with patch("course_work.services.rag.indexer.get_embedding") as mock_emb:
             from langchain_core.embeddings import DeterministicFakeEmbedding
             mock_emb.return_value = DeterministicFakeEmbedding(size=1536)
 
@@ -278,7 +283,7 @@ async def test_no_embedding_model_configured_graceful(client_and_session):
     page_id = page_resp.json()["id"]
 
     with patch("course_work.services.rag.indexer.extract_and_chunk_html", return_value=["A", "B"]):
-        with patch("course_work.services.rag.indexer.get_system_embedding", new_callable=AsyncMock) as mock_emb:
+        with patch("course_work.services.rag.indexer.get_embedding") as mock_emb:
             mock_emb.return_value = None
 
             from course_work.services.rag.indexer import index_page_content

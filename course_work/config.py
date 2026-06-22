@@ -12,19 +12,21 @@ class Settings(BaseSettings):
     database_url: str = Field(
         default="postgresql+asyncpg://postgres:postgres@localhost:5432/course_work"
     )
-    jwt_secret_key: str = "change-me-before-deploying-use-env-secret"
+    # No default — app refuses to start without a real secret.
+    jwt_secret_key: str = Field(min_length=32)
     jwt_algorithm: str = "HS256"
     access_token_expire_minutes: int = 60
     allow_public_registration: bool = False
     database_ca_cert_path: str | None = None
+    # Comma-separated list of allowed CORS origins. Defaults to local dev origins.
+    cors_origins: str = "http://localhost:3000,http://localhost:8000"
 
     # Supabase Storage Configuration (required)
     supabase_url: str | None = None
     supabase_key: str | None = None
     supabase_bucket: str = "attachments"
 
-    # AI Configuration
-    ai_settings_enc_key: str | None = None
+    # AI Configuration (env-only — no DB settings tables)
     ai_llm_provider: str | None = None
     ai_llm_model: str | None = None
     ai_llm_api_key: str | None = None
@@ -44,8 +46,20 @@ class Settings(BaseSettings):
         return self.database_url
 
     def validate_runtime_security(self) -> None:
-        if self.environment.lower() == "production" and self.jwt_secret_key == "change-me-before-deploying-use-env-secret":
-            raise RuntimeError("Set WIKI_JWT_SECRET_KEY before running in production.")
+        if len(self.jwt_secret_key) < 32:
+            raise RuntimeError(
+                "WIKI_JWT_SECRET_KEY must be at least 32 characters. "
+                "Generate one with: python -c \"import secrets; print(secrets.token_urlsafe(48))\""
+            )
+        weak_secrets = {
+            "change-me-before-deploying-use-env-secret",
+            "secret", "password", "changeme", "default",
+        }
+        if self.jwt_secret_key.lower() in weak_secrets:
+            raise RuntimeError(
+                "WIKI_JWT_SECRET_KEY is set to a known weak value. "
+                "Generate a strong random secret."
+            )
 
 
 @lru_cache

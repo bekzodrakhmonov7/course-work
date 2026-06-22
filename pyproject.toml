@@ -30,6 +30,8 @@ dependencies = [
     "cryptography>=49.0.0",
     "pgvector>=0.4.2",
     "docling>=2.104.0",
+    "nh3>=0.2.21",
+    "slowapi>=0.1.9",
 ]
 
 [dependency-groups]

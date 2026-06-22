@@ -1,12 +1,12 @@
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import or_, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from course_work.deps import get_current_user, get_db, get_hub_or_404, require_hub_access, require_hub_role, require_superuser
-from course_work.models import Group, GroupMember, Hub, HubGroupPermission, HubMembership, HubRole, User
-from course_work.schemas import HubCreate, HubGroupPermissionAssign, HubGroupPermissionPublic, HubMembershipAssign, HubMembershipPublic, HubPublic, MyHubRoleResponse
+from course_work.deps import get_current_user, get_db, get_hub_or_404, require_hub_access, require_hub_role, require_admin
+from course_work.models import GlobalRole, Hub, HubMembership, HubRole, User
+from course_work.schemas import HubCreate, HubMembershipAssign, HubMembershipPublic, HubPublic, MyHubRoleResponse
 
 router = APIRouter(prefix="/hubs", tags=["hubs"])
 
@@ -15,7 +15,7 @@ router = APIRouter(prefix="/hubs", tags=["hubs"])
 async def create_hub(
     payload: HubCreate,
     session: AsyncSession = Depends(get_db),
-    current_user: User = Depends(require_superuser),
+    current_user: User = Depends(require_admin),
 ) -> Hub:
     hub = Hub(name=payload.name, description=payload.description)
     session.add(hub)
@@ -31,22 +31,13 @@ async def list_hubs(
     session: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> list[Hub]:
-    if current_user.is_superuser:
+    if current_user.role != GlobalRole.user:
         result = await session.scalars(select(Hub).order_by(Hub.created_at.desc()))
     else:
-        # Query hubs where the user has a direct membership OR belongs to a group with permission
         query = (
             select(Hub)
-            .outerjoin(HubMembership, HubMembership.hub_id == Hub.id)
-            .outerjoin(HubGroupPermission, HubGroupPermission.hub_id == Hub.id)
-            .outerjoin(GroupMember, GroupMember.group_id == HubGroupPermission.group_id)
-            .where(
-                or_(
-                    HubMembership.user_id == current_user.id,
-                    GroupMember.user_id == current_user.id
-                )
-            )
-            .distinct()
+            .join(HubMembership, HubMembership.hub_id == Hub.id)
+            .where(HubMembership.user_id == current_user.id)
             .order_by(Hub.created_at.desc())
         )
         result = await session.scalars(query)
@@ -59,7 +50,7 @@ async def read_hub(
     session: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> Hub:
-    hub =     await get_hub_or_404(session, hub_id)
+    hub = await get_hub_or_404(session, hub_id)
     await require_hub_role(
         session,
         hub_id,
@@ -76,10 +67,10 @@ async def my_hub_role(
     current_user: User = Depends(get_current_user),
 ) -> dict:
     await get_hub_or_404(session, hub_id)
-    if current_user.is_superuser:
-        return {"role": None, "is_superuser": True}
+    if current_user.role != GlobalRole.user:
+        return {"role": None, "global_role": current_user.role}
     membership = await require_hub_access(session, hub_id, current_user)
-    return {"role": membership.role, "is_superuser": False}
+    return {"role": membership.role, "global_role": current_user.role}
 
 
 @router.post("/{hub_id}/members", response_model=HubMembershipPublic)
@@ -120,62 +111,3 @@ async def list_hub_members(
         .order_by(HubMembership.created_at.desc())
     )
     return list(result)
-
-
-@router.get("/{hub_id}/group-permissions", response_model=list[HubGroupPermissionPublic])
-async def list_hub_group_permissions(
-    hub_id: UUID,
-    session: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
-) -> list[HubGroupPermission]:
-    await get_hub_or_404(session, hub_id)
-    await require_hub_role(session, hub_id, current_user, {HubRole.admin})
-    result = await session.scalars(
-        select(HubGroupPermission)
-        .where(HubGroupPermission.hub_id == hub_id)
-        .order_by(HubGroupPermission.created_at.desc())
-    )
-    return list(result)
-
-
-@router.post("/{hub_id}/group-permissions", response_model=HubGroupPermissionPublic)
-async def assign_hub_group_permission(
-    hub_id: UUID,
-    payload: HubGroupPermissionAssign,
-    session: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
-) -> HubGroupPermission:
-    await get_hub_or_404(session, hub_id)
-    await require_hub_role(session, hub_id, current_user, {HubRole.admin})
-    
-    group = await session.get(Group, payload.group_id)
-    if group is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Group not found")
-
-    permission = await session.get(HubGroupPermission, {"hub_id": hub_id, "group_id": payload.group_id})
-    if permission is None:
-        permission = HubGroupPermission(hub_id=hub_id, group_id=payload.group_id)
-        session.add(permission)
-
-    permission.role = payload.role
-    await session.commit()
-    await session.refresh(permission)
-    return permission
-
-
-@router.delete("/{hub_id}/group-permissions/{group_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def remove_hub_group_permission(
-    hub_id: UUID,
-    group_id: UUID,
-    session: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
-) -> None:
-    await get_hub_or_404(session, hub_id)
-    await require_hub_role(session, hub_id, current_user, {HubRole.admin})
-    
-    permission = await session.get(HubGroupPermission, {"hub_id": hub_id, "group_id": group_id})
-    if permission is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Group permission not found")
-
-    await session.delete(permission)
-    await session.commit()

@@ -3,7 +3,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, computed_field
 
-from course_work.models import HubRole
+from course_work.models import GlobalRole, HubRole
 
 
 class Token(BaseModel):
@@ -18,14 +18,14 @@ class UserCreate(BaseModel):
 
 
 class UserAdminCreate(UserCreate):
-    is_superuser: bool = False
+    role: GlobalRole = GlobalRole.user
     is_active: bool = True
 
 
 class UserAdminUpdate(BaseModel):
     full_name: str | None = Field(default=None, max_length=200)
     is_active: bool | None = None
-    is_superuser: bool | None = None
+    role: GlobalRole | None = None
 
 
 class UserPublic(BaseModel):
@@ -35,7 +35,7 @@ class UserPublic(BaseModel):
     email: EmailStr
     full_name: str | None
     is_active: bool
-    is_superuser: bool
+    role: GlobalRole
     created_at: datetime
 
 
@@ -121,54 +121,6 @@ class PageVersionPublic(BaseModel):
     created_at: datetime
 
 
-class GroupCreate(BaseModel):
-    name: str = Field(min_length=1, max_length=100)
-    description: str | None = None
-
-
-class GroupUpdate(BaseModel):
-    name: str | None = Field(default=None, min_length=1, max_length=100)
-    description: str | None = None
-
-
-class GroupPublic(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    id: UUID
-    name: str
-    description: str | None
-    created_at: datetime
-    updated_at: datetime
-
-
-class GroupMemberAdd(BaseModel):
-    user_id: UUID
-
-
-class GroupMemberPublic(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    group_id: UUID
-    user_id: UUID
-    created_at: datetime
-    updated_at: datetime
-
-
-class HubGroupPermissionAssign(BaseModel):
-    group_id: UUID
-    role: HubRole
-
-
-class HubGroupPermissionPublic(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    hub_id: UUID
-    group_id: UUID
-    role: HubRole
-    created_at: datetime
-    updated_at: datetime
-
-
 class AttachmentPublic(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -177,7 +129,6 @@ class AttachmentPublic(BaseModel):
     filename: str
     content_type: str
     file_size: int
-    storage_path: str
     created_by_id: UUID | None
     created_at: datetime
     updated_at: datetime
@@ -195,87 +146,7 @@ class SignedUrlResponse(BaseModel):
 
 class MyHubRoleResponse(BaseModel):
     role: HubRole | None
-    is_superuser: bool
-
-
-class CommentCreate(BaseModel):
-    body: str = Field(min_length=1, max_length=10000)
-    parent_comment_id: UUID | None = None
-
-
-class CommentUpdate(BaseModel):
-    body: str = Field(min_length=1, max_length=10000)
-
-
-class CommentPublic(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    id: UUID
-    page_id: UUID
-    parent_comment_id: UUID | None
-    body: str
-    created_by_id: UUID | None
-    created_by: UserBrief | None = None
-    created_at: datetime
-    updated_at: datetime
-
-
-class ProviderModelInfo(BaseModel):
-    name: str
-    dim: int | None = None
-
-
-class ProviderPublic(BaseModel):
-    id: str
-    label: str
-    requires_key: bool
-    supports_base_url: bool
-    key_env_hint: str
-    default_base_url: str | None = None
-    default_temperature: float | None = None
-    llm_models: list[str]
-    embedding_models: list[ProviderModelInfo]
-    has_llm: bool
-    has_embedding: bool
-
-
-class UserAISettingsUpdate(BaseModel):
-    llm_provider: str | None = None
-    llm_model: str | None = None
-    llm_api_key: str | None = None
-
-
-class UserAISettingsPublic(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    llm_provider: str | None = None
-    llm_model: str | None = None
-    has_llm_api_key: bool
-
-
-class SystemAISettingsUpdate(BaseModel):
-    embedding_provider: str | None = None
-    embedding_model: str | None = None
-    embedding_api_key: str | None = None
-
-
-class SystemAISettingsPublic(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    embedding_provider: str | None = None
-    embedding_model: str | None = None
-    has_embedding_api_key: bool
-
-
-class AISettingsResponse(BaseModel):
-    providers: list[ProviderPublic]
-    settings: UserAISettingsPublic
-    is_superuser: bool
-
-
-class AdminAISettingsResponse(BaseModel):
-    providers: list[ProviderPublic]
-    settings: SystemAISettingsPublic
+    global_role: GlobalRole
 
 
 class ChatSessionCreate(BaseModel):

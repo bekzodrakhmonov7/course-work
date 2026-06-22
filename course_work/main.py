@@ -1,21 +1,28 @@
 import uvicorn
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from slowapi.errors import RateLimitExceeded
+from slowapi.middleware import SlowAPIMiddleware
 
 from course_work.config import get_settings
-from course_work.routers import ai_settings, attachments, auth, chat, comments, groups, pages, hubs, users
+from course_work.rate_limit import limiter
+from course_work.routers import admin, attachments, auth, chat, pages, hubs, users
 
 
 def create_app() -> FastAPI:
     settings = get_settings()
     settings.validate_runtime_security()
 
-    app = FastAPI(title=settings.app_name)
+    is_dev = settings.environment == "development"
+    app = FastAPI(
+        title=settings.app_name,
+        docs_url="/docs" if is_dev else None,
+        redoc_url="/redoc" if is_dev else None,
+        openapi_url="/openapi.json" if is_dev else None,
+    )
+    app.state.limiter = limiter
 
-    origins = [
-        "http://localhost:3000",
-        "http://localhost:8000",
-    ]
+    origins = [o.strip() for o in settings.cors_origins.split(",") if o.strip()]
     app.add_middleware(
         CORSMiddleware,
         allow_origins=origins,
@@ -23,14 +30,32 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+    app.add_middleware(SlowAPIMiddleware)
+
+    @app.middleware("http")
+    async def add_security_headers(request: Request, call_next):
+        response = await call_next(request)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+            "img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'"
+        )
+        return response
+
+    @app.exception_handler(RateLimitExceeded)
+    async def rate_limit_handler(request: Request, exc: RateLimitExceeded):
+        from fastapi.responses import JSONResponse
+        return JSONResponse(
+            status_code=429,
+            content={"detail": "Too many requests. Please slow down."},
+        )
 
     app.include_router(auth.router)
     app.include_router(users.router)
     app.include_router(hubs.router)
     app.include_router(pages.router)
-    app.include_router(comments.router)
-    app.include_router(groups.router)
-    app.include_router(ai_settings.router)
+    app.include_router(admin.router)
     app.include_router(attachments.router)
     app.include_router(chat.router)
 

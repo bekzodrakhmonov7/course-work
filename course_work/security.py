@@ -27,21 +27,9 @@ def create_access_token(user_id: UUID) -> str:
 
 def decode_access_token(token: str) -> dict:
     settings = get_settings()
-    try:
-        # Decode without verification first to check if aud claim exists
-        unverified = jwt.decode(token, options={"verify_signature": False})
-        aud = unverified.get("aud")
-    except Exception:
-        aud = None
-
-    decode_kwargs = {
-        "jwt": token,
-        "key": settings.jwt_secret_key,
-        "algorithms": [settings.jwt_algorithm],
-    }
-    if aud:
-        decode_kwargs["audience"] = aud
-    else:
-        decode_kwargs["options"] = {"verify_aud": False}
-
-    return jwt.decode(**decode_kwargs)
+    return jwt.decode(
+        token,
+        settings.jwt_secret_key,
+        algorithms=[settings.jwt_algorithm],
+        options={"verify_aud": False},
+    )
