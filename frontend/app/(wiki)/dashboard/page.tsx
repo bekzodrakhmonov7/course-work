@@ -7,7 +7,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { Icon } from "@/components/ui/icon";
 import { ErrorBanner } from "@/components/ui/error-banner";
 import { CreateHubModal } from "@/components/create-hub-modal";
-import { WikiLayout, WikiTopbar } from "@/components/wiki-layout";
+import { WikiTopbar } from "@/components/shell";
 import { ApiError, describeError, type HubPublic } from "@/lib/api";
 
 export default function DashboardPage() {
@@ -38,7 +38,7 @@ export default function DashboardPage() {
   }
 
   return (
-    <WikiLayout>
+    <>
       <WikiTopbar
         breadcrumbs={[{ label: "Home" }]}
         actions={
@@ -101,7 +101,7 @@ export default function DashboardPage() {
           )}
         </div>
       </main>
-    </WikiLayout>
+    </>
   );
 }
 

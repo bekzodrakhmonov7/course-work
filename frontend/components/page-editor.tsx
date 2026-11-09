@@ -11,7 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
 import { ErrorBanner } from "@/components/ui/error-banner";
 import { AttachFileModal } from "@/components/attach-file-modal";
-import { WikiTopbar } from "@/components/wiki-layout";
+import { WikiTopbar } from "@/components/shell";
 import {
   useResolveAttachments,
   ATTACHMENT_PREFIX,

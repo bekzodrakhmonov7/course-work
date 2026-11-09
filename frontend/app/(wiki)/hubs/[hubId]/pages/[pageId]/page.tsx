@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { useApi, useAuth } from "@/components/auth-provider";
-import { WikiLayout, WikiTopbar, WikiSkeleton } from "@/components/wiki-layout";
+import { WikiTopbar, WikiSkeleton } from "@/components/shell";
 import { Icon } from "@/components/ui/icon";
 import { Spinner } from "@/components/ui/spinner";
 import { ErrorBanner } from "@/components/ui/error-banner";
@@ -137,15 +137,15 @@ export default function PageReaderPage() {
 
   if (loading) {
     return (
-      <WikiLayout hubId={params.hubId} currentPageId={params.pageId}>
+      <>
         <WikiSkeleton />
-      </WikiLayout>
+      </>
     );
   }
 
   if (loadError) {
     return (
-      <WikiLayout hubId={params.hubId} currentPageId={params.pageId}>
+      <>
         <main className="flex-1 p-6">
           <ErrorBanner message={loadError.message} />
           {loadError.kind === "not_found" && (
@@ -154,7 +154,7 @@ export default function PageReaderPage() {
             </Link>
           )}
         </main>
-      </WikiLayout>
+      </>
     );
   }
 
@@ -163,7 +163,7 @@ export default function PageReaderPage() {
   const tocItems = displayedContent ? extractHeadings(displayedContent) : [];
 
   return (
-    <WikiLayout hubId={params.hubId} currentPageId={params.pageId}>
+    <>
       <WikiTopbar
         breadcrumbs={[
           { label: "Home", href: "/dashboard" },
@@ -375,7 +375,7 @@ export default function PageReaderPage() {
           </aside>
         )}
       </main>
-    </WikiLayout>
+    </>
   );
 }
 

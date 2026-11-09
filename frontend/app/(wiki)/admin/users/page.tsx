@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useApi, useAuth } from "@/components/auth-provider";
-import { WikiLayout, WikiTopbar } from "@/components/wiki-layout";
+import { WikiTopbar } from "@/components/shell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -66,7 +66,7 @@ export default function AdminUsersPage() {
   }
 
   return (
-    <WikiLayout>
+    <>
       <WikiTopbar
         breadcrumbs={[
           { label: "Home", href: "/dashboard" },
@@ -174,7 +174,7 @@ export default function AdminUsersPage() {
         currentUserId={user.id}
         currentUserRole={user.role}
       />
-    </WikiLayout>
+    </>
   );
 }
 

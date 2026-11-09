@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useRouter, useParams } from "next/navigation";
 import { useApi, useAuth } from "@/components/auth-provider";
-import { WikiLayout, WikiTopbar } from "@/components/wiki-layout";
+import { WikiTopbar } from "@/components/shell";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
 import { Select } from "@/components/ui/select";
@@ -108,7 +108,7 @@ export default function HubSettingsPage() {
   }
 
   return (
-    <WikiLayout hubId={hubId}>
+    <>
       <WikiTopbar
         breadcrumbs={[
           { label: "Home", href: "/dashboard" },
@@ -207,7 +207,7 @@ export default function HubSettingsPage() {
         onAssign={handleAssign}
         users={users}
       />
-    </WikiLayout>
+    </>
   );
 }
 

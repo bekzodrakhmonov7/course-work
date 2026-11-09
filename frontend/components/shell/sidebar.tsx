@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { useParams, usePathname, useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
 import { useApi, useAuth } from "@/components/auth-provider";
@@ -10,29 +10,14 @@ import { Icon } from "@/components/ui/icon";
 import { cn } from "@/lib/utils";
 import type { ChatSessionPublic, HubPublic, PagePublic } from "@/lib/api";
 
-interface WikiLayoutProps {
-  children: React.ReactNode;
-  hubId?: string;
-  currentPageId?: string;
-}
-
-export function WikiSkeleton() {
-  return (
-    <div className="flex min-h-dvh items-center justify-center bg-[#F8F9FF]">
-      <Spinner className="h-8 w-8" />
-    </div>
-  );
-}
-
-export function WikiSidebar({
-  hubId,
-  currentPageId,
-  onNewPage,
-}: {
-  hubId?: string;
-  currentPageId?: string;
-  onNewPage?: () => void;
-}) {
+/**
+ * Persistent navigation column. Derives the active hub and page from the URL
+ * so it needs no props from the page it sits beside.
+ */
+export function WikiSidebar() {
+  const params = useParams<{ hubId?: string; pageId?: string }>();
+  const hubId = params.hubId;
+  const currentPageId = params.pageId;
   const { user, signOut } = useAuth();
   const api = useApi();
   const router = useRouter();
@@ -153,7 +138,7 @@ export function WikiSidebar({
 
         {/* New Page button */}
         <button
-          onClick={onNewPage}
+          onClick={() => hubId && router.push(`/hubs/${hubId}/pages/new`)}
           title="New Page"
           className={cn(
             "w-full mb-5 bg-[#2563EB] text-white py-1.5 rounded-lg text-[13px] font-semibold flex items-center hover:opacity-90 transition-all",
@@ -367,71 +352,5 @@ export function WikiSidebar({
         </div>
       </div>
     </aside>
-  );
-}
-
-export function WikiTopbar({
-  breadcrumbs,
-  actions,
-}: {
-  breadcrumbs: { label: string; href?: string }[];
-  actions?: React.ReactNode;
-}) {
-  return (
-    <header className="flex h-12 shrink-0 items-center justify-between border-b border-[#C3C6D7] bg-white px-4">
-      <nav className="flex items-center gap-2 text-[13px] text-[#737686]">
-        {breadcrumbs.map((crumb, i) => (
-          <span key={i} className="flex items-center gap-2">
-            {i > 0 && <Icon name="chevron_right" className="text-sm text-[#737686]" />}
-            {crumb.href ? (
-              <Link
-                href={crumb.href}
-                className="hover:text-[#2563EB] transition-colors"
-              >
-                {crumb.label}
-              </Link>
-            ) : (
-              <span className="text-[#0B1C30] font-medium truncate max-w-[200px]">
-                {crumb.label}
-              </span>
-            )}
-          </span>
-        ))}
-      </nav>
-      <div className="flex items-center gap-2">
-        {actions && <div className="flex items-center gap-1">{actions}</div>}
-      </div>
-    </header>
-  );
-}
-
-export function WikiLayout({ children, hubId, currentPageId }: WikiLayoutProps) {
-  const { user, isLoading } = useAuth();
-  const router = useRouter();
-
-  useEffect(() => {
-    if (!isLoading && !user) {
-      router.push("/login");
-    }
-  }, [user, isLoading, router]);
-
-  if (isLoading) return <WikiSkeleton />;
-  if (!user) return null;
-
-  return (
-    <div className="flex h-dvh overflow-hidden bg-[#F8F9FF]">
-      <WikiSidebar
-        hubId={hubId}
-        currentPageId={currentPageId}
-        onNewPage={() => {
-          if (hubId) {
-            router.push(`/hubs/${hubId}/pages/new`);
-          }
-        }}
-      />
-      <div className="flex flex-1 flex-col overflow-hidden">
-        {children}
-      </div>
-    </div>
   );
 }

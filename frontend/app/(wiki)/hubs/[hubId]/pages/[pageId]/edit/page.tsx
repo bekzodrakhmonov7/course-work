@@ -5,51 +5,60 @@ import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { useApi } from "@/components/auth-provider";
 import { PageEditor } from "@/components/page-editor";
-import { WikiLayout, WikiSkeleton } from "@/components/wiki-layout";
+import { WikiSkeleton } from "@/components/shell";
 import { Icon } from "@/components/ui/icon";
 import { ErrorBanner } from "@/components/ui/error-banner";
-import { ApiError, describeError, type HubPublic } from "@/lib/api";
+import {
+  ApiError,
+  describeError,
+  type HubPublic,
+  type PagePublic,
+} from "@/lib/api";
 
-export default function NewPagePage() {
-  const params = useParams<{ hubId: string }>();
+export default function PageEditorPage() {
+  const params = useParams<{ hubId: string; pageId: string }>();
   const router = useRouter();
   const api = useApi();
   const [hub, setHub] = useState<HubPublic | null>(null);
+  const [page, setPage] = useState<PagePublic | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<ApiError | null>(null);
-  const [creating, setCreating] = useState(false);
+  const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    if (!api || !params.hubId) return;
+    if (!api || !params.hubId || !params.pageId) return;
+    setLoading(true);
     setLoadError(null);
-    api.hubs
-      .get(params.hubId)
-      .then(setHub)
+    Promise.all([api.hubs.get(params.hubId), api.pages.get(params.hubId, params.pageId)])
+      .then(([h, p]) => {
+        setHub(h);
+        setPage(p);
+      })
       .catch((err) =>
         setLoadError(
-          err instanceof ApiError ? err : new ApiError(describeError(err, "Failed to load hub"), 0, "unknown")
+          err instanceof ApiError ? err : new ApiError(describeError(err, "Failed to load page"), 0, "unknown")
         )
       )
       .finally(() => setLoading(false));
-  }, [api, params.hubId]);
+  }, [api, params.hubId, params.pageId]);
 
-  async function handleCreate(title: string, content: string) {
-    if (!api || !params.hubId || !title.trim()) return;
-    setCreating(true);
+  async function handleSave(title: string, content: string) {
+    if (!api || !params.hubId || !params.pageId) return;
+    setSaving(true);
     try {
-      const page = await api.pages.create(params.hubId, { title: title.trim(), content });
-      router.push(`/hubs/${params.hubId}/pages/${page.id}`);
+      await api.pages.update(params.hubId, params.pageId, { title, content });
+      router.push(`/hubs/${params.hubId}/pages/${params.pageId}`);
     } catch (err) {
-      console.error("Failed to create page:", err);
+      console.error("Failed to save page:", err);
       throw err;
     } finally {
-      setCreating(false);
+      setSaving(false);
     }
   }
 
   function handleCancel() {
-    if (hub) {
-      router.push(`/hubs/${hub.id}`);
+    if (hub && page) {
+      router.push(`/hubs/${hub.id}/pages/${page.id}`);
     } else {
       router.push("/dashboard");
     }
@@ -57,15 +66,15 @@ export default function NewPagePage() {
 
   if (loading) {
     return (
-      <WikiLayout hubId={params.hubId}>
+      <>
         <WikiSkeleton />
-      </WikiLayout>
+      </>
     );
   }
 
   if (loadError) {
     return (
-      <WikiLayout hubId={params.hubId}>
+      <>
         <main className="flex-1 p-6">
           <ErrorBanner message={loadError.message} />
           {loadError.kind === "not_found" && (
@@ -74,31 +83,35 @@ export default function NewPagePage() {
             </Link>
           )}
         </main>
-      </WikiLayout>
+      </>
     );
   }
 
-  if (!hub) return null;
+  if (!hub || !page) return null;
 
   return (
-    <WikiLayout hubId={params.hubId}>
+    <>
       <PageEditor
+        initialTitle={page.title}
+        initialContent={page.content || "<p></p>"}
+        initialAttachments={page.attachments ?? []}
         hubName={hub.name}
         hubId={hub.id}
-        onSave={handleCreate}
+        pageId={page.id}
+        onSave={handleSave}
         onCancel={handleCancel}
-        saveLabel="Create"
-        loading={creating}
+        saveLabel="Save"
+        loading={saving}
         backButton={
           <button
             onClick={handleCancel}
             className="rounded-lg p-1.5 text-[#737686] hover:bg-[#F1F4FF] transition-colors"
-            title="Back to hub"
+            title="Back to page"
           >
             <Icon name="arrow_back" />
           </button>
         }
       />
-    </WikiLayout>
+    </>
   );
 }

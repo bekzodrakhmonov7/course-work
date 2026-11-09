@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { useApi } from "@/components/auth-provider";
-import { WikiLayout, WikiTopbar, WikiSkeleton } from "@/components/wiki-layout";
+import { WikiTopbar, WikiSkeleton } from "@/components/shell";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { ErrorBanner } from "@/components/ui/error-banner";
@@ -44,15 +44,15 @@ export default function HubDashboardPage() {
 
   if (loading) {
     return (
-      <WikiLayout hubId={params.hubId}>
+      <>
         <WikiSkeleton />
-      </WikiLayout>
+      </>
     );
   }
 
   if (loadError) {
     return (
-      <WikiLayout hubId={params.hubId}>
+      <>
         <main className="flex-1 p-6">
           <ErrorBanner message={loadError.message} />
           {loadError.kind === "not_found" && (
@@ -61,14 +61,14 @@ export default function HubDashboardPage() {
             </Link>
           )}
         </main>
-      </WikiLayout>
+      </>
     );
   }
 
   if (!hub) return null;
 
   return (
-    <WikiLayout hubId={params.hubId}>
+    <>
       <WikiTopbar
         breadcrumbs={[
           { label: "Home", href: "/dashboard" },
@@ -178,6 +178,6 @@ export default function HubDashboardPage() {
           </div>
         </div>
       </main>
-    </WikiLayout>
+    </>
   );
 }

@@ -2,7 +2,7 @@
 
 import { Suspense } from "react";
 import { useParams, useSearchParams } from "next/navigation";
-import { WikiLayout, WikiTopbar } from "@/components/wiki-layout";
+import { WikiTopbar } from "@/components/shell";
 import { ChatPanel } from "@/components/chat-panel";
 
 function HubChatPageContent() {
@@ -12,7 +12,7 @@ function HubChatPageContent() {
   const sessionId = searchParams.get("session");
 
   return (
-    <WikiLayout hubId={hubId}>
+    <>
       <div className="flex flex-col h-full">
         <WikiTopbar
           breadcrumbs={[
@@ -29,7 +29,7 @@ function HubChatPageContent() {
           />
         </div>
       </div>
-    </WikiLayout>
+    </>
   );
 }
 

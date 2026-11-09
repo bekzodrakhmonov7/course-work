@@ -231,7 +231,7 @@ export function ChatPanel({ hubId, headerTitle, initialSessionId, hideHeader }: 
 
   return (
     <div className="flex flex-col h-full bg-[#F8FAFC]">
-      {/* Header (hidden when used inside WikiLayout which has its own WikiTopbar) */}
+      {/* Header (hidden when the page already renders a WikiTopbar) */}
       {!hideHeader && (
         <header className="h-12 bg-white border-b border-[#C3C6D7] flex items-center px-6 shrink-0">
           <h1 className="text-base font-semibold text-[#0F172A]">
