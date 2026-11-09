@@ -1,0 +1,51 @@
+"use client";
+
+import type { ReactNode } from "react";
+import Link from "next/link";
+import { useHub, WikiTopbar } from "@/components/shell";
+import { Spinner } from "@/components/ui/spinner";
+import { Button } from "@/components/ui/button";
+import { ErrorBanner } from "@/components/ui/error-banner";
+
+/**
+ * Hub gate: renders children only once the active hub is loaded, so every
+ * page below may call useActiveHub() without null checks. Loading and error
+ * states stay inside the content column; the sidebar remains visible.
+ */
+export default function HubLayout({ children }: { children: ReactNode }) {
+  const hub = useHub();
+
+  if (hub.status === "ready") return <>{children}</>;
+
+  if (hub.status === "error") {
+    const retryable = hub.error.kind !== "not_found" && hub.error.kind !== "forbidden";
+    return (
+      <>
+        <WikiTopbar breadcrumbs={[{ label: "Home", href: "/dashboard" }]} />
+        <main className="flex-1 p-6">
+          <ErrorBanner
+            message={hub.error.message}
+            action={
+              retryable ? (
+                <Button size="sm" variant="secondary" onClick={hub.retry}>
+                  Retry
+                </Button>
+              ) : undefined
+            }
+          />
+          {!retryable && (
+            <Link href="/dashboard" className="mt-4 inline-block text-sm font-medium text-[#2563EB] hover:underline">
+              Back to dashboard
+            </Link>
+          )}
+        </main>
+      </>
+    );
+  }
+
+  return (
+    <div className="flex flex-1 items-center justify-center">
+      <Spinner className="h-8 w-8" />
+    </div>
+  );
+}

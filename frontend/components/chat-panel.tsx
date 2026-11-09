@@ -2,8 +2,10 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
 import { describeError, type ChatMessagePublic, type ChatSource } from "@/lib/api";
 import { useApi, useAuth } from "@/components/auth-provider";
+import { useChatSessions } from "@/components/shell";
 import { Icon } from "@/components/ui/icon";
 import { MarkdownRenderer } from "@/components/markdown-renderer";
 import { triggerBlobDownload } from "@/lib/utils";
@@ -101,6 +103,9 @@ function SourceLinks({ sources }: { sources: ChatSource[] | null }) {
 export function ChatPanel({ hubId, headerTitle, initialSessionId, hideHeader }: ChatPanelProps) {
   const { user } = useAuth();
   const api = useApi();
+  const router = useRouter();
+  const pathname = usePathname();
+  const chatSessions = useChatSessions();
   const [activeSessionId, setActiveSessionId] = useState<string | null>(initialSessionId ?? null);
   const [messages, setMessages] = useState<ChatMessagePublic[]>([]);
   const [input, setInput] = useState("");
@@ -109,15 +114,19 @@ export function ChatPanel({ hubId, headerTitle, initialSessionId, hideHeader }: 
   const [streamingId, setStreamingId] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
-  // Load existing session messages on mount if initialSessionId is provided
+  // Follow the session named in the URL: load its messages when it changes,
+  // start a blank conversation when it is cleared. A session this panel just
+  // created is already active, so its URL update is a no-op here.
   useEffect(() => {
+    if ((initialSessionId ?? null) === activeSessionId) return;
+    setActiveSessionId(initialSessionId ?? null);
+    setMessages([]);
     if (!api || !initialSessionId) return;
     api.chat
       .getSession(initialSessionId)
-      .then((data) => {
-        setMessages(data.messages);
-      })
+      .then((data) => setMessages(data.messages))
       .catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api, initialSessionId]);
 
   useEffect(() => {
@@ -153,6 +162,8 @@ export function ChatPanel({ hubId, headerTitle, initialSessionId, hideHeader }: 
         });
         sessionId = session.id;
         setActiveSessionId(sessionId);
+        chatSessions.add(session);
+        router.replace(`${pathname}?session=${session.id}`);
       }
 
       let assistantContent = "";

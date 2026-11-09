@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useRouter, useParams } from "next/navigation";
 import { useApi, useAuth } from "@/components/auth-provider";
-import { WikiTopbar } from "@/components/shell";
+import { useActiveHub, WikiTopbar } from "@/components/shell";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
 import { Select } from "@/components/ui/select";
@@ -11,19 +11,13 @@ import { Spinner } from "@/components/ui/spinner";
 import { Icon } from "@/components/ui/icon";
 import { ErrorBanner } from "@/components/ui/error-banner";
 import { Table, Thead, Tbody, Tr, Th, Td } from "@/components/ui/table";
-import {
-  ApiError,
-  describeError,
-  type HubPublic,
-  type HubMembershipPublic,
-  type UserPublic,
-} from "@/lib/api";
+import { ApiError, describeError, type HubMembershipPublic, type UserPublic } from "@/lib/api";
 import { formatDate } from "@/lib/utils";
 
 const ROLE_OPTIONS = [
   { value: "viewer", label: "Viewer" },
   { value: "editor", label: "Editor" },
-  { value: "admin", label: "Admin" },
+  { value: "admin", label: "Hub admin" },
 ];
 
 export default function HubSettingsPage() {
@@ -32,13 +26,14 @@ export default function HubSettingsPage() {
   const hubId = params.hubId as string;
   const { user } = useAuth();
   const api = useApi();
+  const { hub, myRole } = useActiveHub();
+  // Global admins manage every hub; otherwise only hub admins may be here.
+  const isAdmin = myRole.global_role !== "user" || myRole.role === "admin";
 
-  const [hub, setHub] = useState<HubPublic | null>(null);
   const [members, setMembers] = useState<HubMembershipPublic[]>([]);
   const [users, setUsers] = useState<UserPublic[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<ApiError | null>(null);
-  const [isAdmin, setIsAdmin] = useState(false);
   const [assignOpen, setAssignOpen] = useState(false);
 
   useEffect(() => {
@@ -51,19 +46,9 @@ export default function HubSettingsPage() {
     setLoading(true);
     setLoadError(null);
     try {
-      const [hubData, membersData, usersData] = await Promise.all([
-        api.hubs.get(hubId),
-        api.hubs.listMembers(hubId),
-        api.users.list(),
-      ]);
-      setHub(hubData);
+      const [membersData, usersData] = await Promise.all([api.hubs.listMembers(hubId), api.users.list()]);
       setMembers(membersData);
       setUsers(usersData);
-
-      const currentMembership = membersData.find((m) => m.user_id === user?.id);
-      setIsAdmin(
-        user?.role !== "user" || currentMembership?.role === "admin"
-      );
     } catch (err) {
       setLoadError(
         err instanceof ApiError ? err : new ApiError(describeError(err, "Failed to load hub settings"), 0, "unknown")
@@ -72,11 +57,6 @@ export default function HubSettingsPage() {
       setLoading(false);
     }
   }
-
-  useEffect(() => {
-    const currentMembership = members.find((m) => m.user_id === user?.id);
-    setIsAdmin(user?.role !== "user" || currentMembership?.role === "admin");
-  }, [members, user]);
 
   const userMap = useMemo(() => {
     const map = new Map<string, UserPublic>();
@@ -102,7 +82,7 @@ export default function HubSettingsPage() {
   }
 
   if (!user) return null;
-  if (!loading && !loadError && !isAdmin) {
+  if (!isAdmin) {
     router.push(`/hubs/${hubId}`);
     return null;
   }
@@ -112,7 +92,7 @@ export default function HubSettingsPage() {
       <WikiTopbar
         breadcrumbs={[
           { label: "Home", href: "/dashboard" },
-          { label: hub?.name || "...", href: `/hubs/${hubId}` },
+          { label: hub.name, href: `/hubs/${hubId}` },
           { label: "Settings" },
         ]}
         actions={
@@ -131,7 +111,7 @@ export default function HubSettingsPage() {
         <div className="mx-auto max-w-5xl space-y-6">
           {loadError ? (
             <ErrorBanner message={loadError.message} />
-          ) : loading || !hub ? (
+          ) : loading ? (
             <div className="flex justify-center py-12">
               <Spinner className="h-8 w-8" />
             </div>
@@ -280,11 +260,12 @@ function RoleBadge({ role }: { role: "viewer" | "editor" | "admin" }) {
     editor: "bg-[#3E3FCC] text-white",
     viewer: "bg-[#EFF4FF] text-[#434655]",
   };
+  const labels = { admin: "Hub admin", editor: "Editor", viewer: "Viewer" };
   return (
     <span
       className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[12px] font-semibold ${styles[role]}`}
     >
-      {role.charAt(0).toUpperCase() + role.slice(1)}
+      {labels[role]}
     </span>
   );
 }

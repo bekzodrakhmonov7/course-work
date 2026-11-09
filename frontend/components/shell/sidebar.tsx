@@ -4,11 +4,13 @@ import { useEffect, useState } from "react";
 import { useParams, usePathname, useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
-import { useApi, useAuth } from "@/components/auth-provider";
+import { useAuth } from "@/components/auth-provider";
 import { Spinner } from "@/components/ui/spinner";
 import { Icon } from "@/components/ui/icon";
 import { cn } from "@/lib/utils";
-import type { ChatSessionPublic, HubPublic, PagePublic } from "@/lib/api";
+import { useHubs } from "./hub-list-provider";
+import { useHub } from "./hub-provider";
+import { useChatSessions } from "./chat-sessions-provider";
 
 /**
  * Persistent navigation column. Derives the active hub and page from the URL
@@ -19,17 +21,18 @@ export function WikiSidebar() {
   const hubId = params.hubId;
   const currentPageId = params.pageId;
   const { user, signOut } = useAuth();
-  const api = useApi();
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const activeSessionId = searchParams.get("session");
   const showChatSessions = hubId ? pathname?.includes("/chat") : pathname?.startsWith("/chat");
-  const [hubs, setHubs] = useState<HubPublic[]>([]);
-  const [pages, setPages] = useState<PagePublic[]>([]);
-  const [chatSessions, setChatSessions] = useState<ChatSessionPublic[]>([]);
-  const [expandedHubs, setExpandedHubs] = useState<Set<string>>(new Set());
-  const [loading, setLoading] = useState(true);
+  const { hubs, status: hubsStatus } = useHubs();
+  const activeHub = useHub();
+  const pages = activeHub.status === "ready" && activeHub.hubId === hubId ? activeHub.pages : [];
+  const { sessions: chatSessions, remove: removeChatSession } = useChatSessions();
+  const loading = hubsStatus === "loading" && hubs.length === 0;
+  // Hubs start expanded; this holds the ones the user folded.
+  const [collapsedHubs, setCollapsedHubs] = useState<Set<string>>(new Set());
   const [collapsed, setCollapsed] = useState(false);
 
   useEffect(() => {
@@ -45,56 +48,22 @@ export function WikiSidebar() {
     });
   }
 
-  useEffect(() => {
-    if (!api) return;
-    setLoading(true);
-    api.hubs
-      .list()
-      .then((h) => {
-        setHubs(h);
-        if (h.length > 0) {
-          setExpandedHubs(new Set(h.map((x) => x.id)));
-        }
-      })
-      .catch(() => {})
-      .finally(() => setLoading(false));
-  }, [api]);
-
-  useEffect(() => {
-    if (!api || !hubId) return;
-    api.pages.list(hubId).then(setPages).catch(() => {});
-  }, [api, hubId]);
-
-  // Fetch chat sessions (hub-scoped or global depending on context).
-  useEffect(() => {
-    if (!api) return;
-    if (hubId) {
-      api.chat.listSessions(hubId).then(setChatSessions).catch(() => setChatSessions([]));
-    } else if (pathname?.startsWith("/chat")) {
-      api.chat.listSessions().then(setChatSessions).catch(() => setChatSessions([]));
-    } else {
-      setChatSessions([]);
-    }
-  }, [api, hubId, pathname]);
-
   function toggleHub(id: string) {
-    setExpandedHubs((prev) => {
+    setCollapsedHubs((prev) => {
       const next = new Set(prev);
       next.has(id) ? next.delete(id) : next.add(id);
       return next;
     });
   }
 
-  async function handleDeleteChatSession(
-    sessionId: string,
-    e: React.MouseEvent
-  ) {
+  async function handleDeleteChatSession(sessionId: string, e: React.MouseEvent) {
     e.preventDefault();
     e.stopPropagation();
-    if (!api) return;
     try {
-      await api.chat.deleteSession(sessionId);
-      setChatSessions((prev) => prev.filter((s) => s.id !== sessionId));
+      await removeChatSession(sessionId);
+      if (sessionId === activeSessionId) {
+        router.replace(hubId ? `/hubs/${hubId}/chat` : "/chat");
+      }
     } catch (err) {
       console.error("Failed to delete chat session:", err);
     }
@@ -232,7 +201,7 @@ export function WikiSidebar() {
                 </div>
               ) : (
                 hubs.map((hub) => {
-                  const isExpanded = expandedHubs.has(hub.id);
+                  const isExpanded = !collapsedHubs.has(hub.id);
                   const isActive = hub.id === hubId;
                   return (
                     <div key={hub.id}>

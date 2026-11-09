@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { useApi, useAuth } from "@/components/auth-provider";
-import { WikiTopbar, WikiSkeleton } from "@/components/shell";
+import { useActiveHub, WikiTopbar, WikiSkeleton } from "@/components/shell";
 import { Icon } from "@/components/ui/icon";
 import { Spinner } from "@/components/ui/spinner";
 import { ErrorBanner } from "@/components/ui/error-banner";
@@ -12,23 +12,15 @@ import { useResolveAttachments } from "@/components/use-resolve-attachments";
 import { useAttachmentClicks } from "@/components/use-attachment-clicks";
 import { sanitizeHtml } from "@/lib/sanitize";
 import { displayName, timeAgo } from "@/lib/utils";
-import {
-  ApiError,
-  describeError,
-  type HubPublic,
-  type MyHubRole,
-  type PagePublic,
-  type PageVersionPublic,
-} from "@/lib/api";
+import { ApiError, describeError, type PagePublic, type PageVersionPublic } from "@/lib/api";
 
 export default function PageReaderPage() {
   const params = useParams<{ hubId: string; pageId: string }>();
   const router = useRouter();
   const { user } = useAuth();
   const api = useApi();
-  const [hub, setHub] = useState<HubPublic | null>(null);
+  const { hub, myRole, refreshPages } = useActiveHub();
   const [page, setPage] = useState<PagePublic | null>(null);
-  const [myRole, setMyRole] = useState<MyHubRole | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<ApiError | null>(null);
   const contentRef = useRef<HTMLDivElement>(null);
@@ -50,16 +42,9 @@ export default function PageReaderPage() {
     if (!api || !params.hubId || !params.pageId) return;
     setLoading(true);
     setLoadError(null);
-    Promise.all([
-      api.hubs.get(params.hubId),
-      api.pages.get(params.hubId, params.pageId),
-      api.hubs.myRole(params.hubId),
-    ])
-      .then(([h, p, r]) => {
-        setHub(h);
-        setPage(p);
-        setMyRole(r);
-      })
+    api.pages
+      .get(params.hubId, params.pageId)
+      .then(setPage)
       .catch((err) =>
         setLoadError(
           err instanceof ApiError ? err : new ApiError(describeError(err, "Failed to load page"), 0, "unknown")
@@ -106,6 +91,7 @@ export default function PageReaderPage() {
       setPage(restored);
       setVersions([]); // force refetch on next dropdown open
       setViewingVersion(null);
+      void refreshPages(); // the restored title may differ
     } catch (err) {
       console.error("Restore failed:", err);
     }
@@ -135,30 +121,22 @@ export default function PageReaderPage() {
     setContentRevision((r) => r + 1);
   }, [viewingVersion?.id]);
 
-  if (loading) {
-    return (
-      <>
-        <WikiSkeleton />
-      </>
-    );
-  }
+  if (loading) return <WikiSkeleton />;
 
   if (loadError) {
     return (
-      <>
-        <main className="flex-1 p-6">
-          <ErrorBanner message={loadError.message} />
-          {loadError.kind === "not_found" && (
-            <Link href="/dashboard" className="mt-4 inline-block text-sm font-medium text-[#2563EB] hover:underline">
-              Back to dashboard
-            </Link>
-          )}
-        </main>
-      </>
+      <main className="flex-1 p-6">
+        <ErrorBanner message={loadError.message} />
+        {loadError.kind === "not_found" && (
+          <Link href={`/hubs/${hub.id}`} className="mt-4 inline-block text-sm font-medium text-[#2563EB] hover:underline">
+            Back to hub
+          </Link>
+        )}
+      </main>
     );
   }
 
-  if (!hub || !page) return null;
+  if (!page) return null;
 
   const tocItems = displayedContent ? extractHeadings(displayedContent) : [];
 
@@ -172,7 +150,7 @@ export default function PageReaderPage() {
           { label: page.title },
         ]}
         actions={
-          !viewingVersion && (user?.role !== "user" || myRole?.role === "admin" || myRole?.role === "editor") ? (
+          !viewingVersion && (user?.role !== "user" || myRole.role === "admin" || myRole.role === "editor") ? (
             <div className="flex items-center gap-1">
               <button
                 onClick={() => router.push(`/hubs/${hub.id}/pages/${page.id}/edit`)}
@@ -189,6 +167,7 @@ export default function PageReaderPage() {
                       setDeleting(true);
                       try {
                         await api.pages.remove(params.hubId, params.pageId);
+                        await refreshPages();
                         router.push(`/hubs/${params.hubId}`);
                       } catch {
                         setDeleting(false);

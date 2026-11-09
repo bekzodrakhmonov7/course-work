@@ -1,41 +1,20 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import Link from "next/link";
-import { useApi, useAuth } from "@/components/auth-provider";
+import { useAuth } from "@/components/auth-provider";
 import { Spinner } from "@/components/ui/spinner";
 import { Icon } from "@/components/ui/icon";
 import { ErrorBanner } from "@/components/ui/error-banner";
 import { CreateHubModal } from "@/components/create-hub-modal";
-import { WikiTopbar } from "@/components/shell";
-import { ApiError, describeError, type HubPublic } from "@/lib/api";
+import { useHubs, WikiTopbar } from "@/components/shell";
+import type { HubPublic } from "@/lib/api";
 
 export default function DashboardPage() {
   const { user } = useAuth();
-  const api = useApi();
-  const [hubs, setHubs] = useState<ReadonlyArray<HubPublic>>([]);
-  const [loadingHubs, setLoadingHubs] = useState(true);
-  const [loadError, setLoadError] = useState<ApiError | null>(null);
+  const { hubs, status, error: loadError, add: handleHubCreated } = useHubs();
+  const loadingHubs = status === "loading" && hubs.length === 0;
   const [showCreateModal, setShowCreateModal] = useState(false);
-
-  useEffect(() => {
-    if (!api) return;
-    setLoadingHubs(true);
-    setLoadError(null);
-    api.hubs
-      .list()
-      .then(setHubs)
-      .catch((err) =>
-        setLoadError(
-          err instanceof ApiError ? err : new ApiError(describeError(err, "Failed to load hubs"), 0, "unknown")
-        )
-      )
-      .finally(() => setLoadingHubs(false));
-  }, [api]);
-
-  function handleHubCreated(hub: HubPublic) {
-    setHubs((prev) => [hub, ...prev]);
-  }
 
   return (
     <>

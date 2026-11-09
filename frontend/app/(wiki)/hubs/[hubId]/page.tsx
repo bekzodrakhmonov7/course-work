@@ -1,71 +1,15 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { useParams, useRouter } from "next/navigation";
+import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { useApi } from "@/components/auth-provider";
-import { WikiTopbar, WikiSkeleton } from "@/components/shell";
+import { useActiveHub, WikiTopbar } from "@/components/shell";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
-import { ErrorBanner } from "@/components/ui/error-banner";
 import { timeAgo } from "@/lib/utils";
-import {
-  ApiError,
-  describeError,
-  type HubPublic,
-  type PagePublic,
-} from "@/lib/api";
 
 export default function HubDashboardPage() {
-  const params = useParams<{ hubId: string }>();
   const router = useRouter();
-  const api = useApi();
-  const [hub, setHub] = useState<HubPublic | null>(null);
-  const [pages, setPages] = useState<PagePublic[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState<ApiError | null>(null);
-
-  useEffect(() => {
-    if (!api || !params.hubId) return;
-    setLoading(true);
-    setLoadError(null);
-    Promise.all([api.hubs.get(params.hubId), api.pages.list(params.hubId)])
-      .then(([h, p]) => {
-        setHub(h);
-        setPages(p);
-      })
-      .catch((err) =>
-        setLoadError(
-          err instanceof ApiError ? err : new ApiError(describeError(err, "Failed to load hub"), 0, "unknown")
-        )
-      )
-      .finally(() => setLoading(false));
-  }, [api, params.hubId]);
-
-  if (loading) {
-    return (
-      <>
-        <WikiSkeleton />
-      </>
-    );
-  }
-
-  if (loadError) {
-    return (
-      <>
-        <main className="flex-1 p-6">
-          <ErrorBanner message={loadError.message} />
-          {loadError.kind === "not_found" && (
-            <Link href="/dashboard" className="mt-4 inline-block text-sm font-medium text-[#2563EB] hover:underline">
-              Back to dashboard
-            </Link>
-          )}
-        </main>
-      </>
-    );
-  }
-
-  if (!hub) return null;
+  const { hub, pages } = useActiveHub();
 
   return (
     <>
