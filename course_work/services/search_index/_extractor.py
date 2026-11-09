@@ -1,4 +1,9 @@
-"""Docling-based text extraction + HybridChunker for all supported formats."""
+"""Docling-based text extraction + HybridChunker for all supported formats.
+
+Turns a page's HTML or an attachment's bytes into passage texts. An empty list
+means "there is no text here" (an empty page, an image); a file Docling cannot
+read raises ExtractionError, so the two are never confused.
+"""
 
 from __future__ import annotations
 
@@ -10,6 +15,11 @@ from typing import Any
 from course_work.config import get_settings
 
 logger = logging.getLogger(__name__)
+
+
+class ExtractionError(Exception):
+    """Text could not be extracted from content that should have had some."""
+
 
 # Lazy imports (expensive to create; cached below)
 _converter: Any = None
@@ -82,8 +92,12 @@ def _apply_overlap(chunks: list[str]) -> list[str]:
 
 def _write_temp(content: bytes | str, suffix: str) -> Path:
     """Write content to a temp file and return the path."""
-    mode = "w" if isinstance(content, str) else "wb"
-    with tempfile.NamedTemporaryFile(suffix=suffix, delete=False, mode=mode) as f:
+    # Text is written as UTF-8 (the page skeleton declares it); the platform
+    # default would garble non-ASCII text on Windows.
+    text_mode = isinstance(content, str)
+    with tempfile.NamedTemporaryFile(
+        suffix=suffix, delete=False, mode="w" if text_mode else "wb", encoding="utf-8" if text_mode else None
+    ) as f:
         f.write(content)
         return Path(f.name)
 
@@ -95,20 +109,13 @@ def _cleanup(path: Path) -> None:
         pass
 
 
-def extract_and_chunk_html(html: str, title: str = "") -> list[str]:
-    """Extract text chunks from Tiptap HTML content via Docling."""
-    # Wrap in a minimal HTML skeleton so Docling treats it as a valid document
-    full_html = f"<!DOCTYPE html><html><head><meta charset='utf-8'><title>{title}</title></head><body>{html}</body></html>"
-    path = _write_temp(full_html, ".html")
+def _convert_and_chunk(content: bytes | str, suffix: str, what: str) -> list[str]:
+    """Run Docling over `content` as a temp file; any Docling failure becomes ExtractionError."""
+    path = _write_temp(content, suffix)
     try:
-        doc = _docling_convert(path)
-        chunks = _chunk_document(doc)
-        if title and chunks:
-            chunks[0] = f"# {title}\n\n{chunks[0]}"
-        return chunks
-    except Exception:
-        logger.exception("Docling extraction failed for page HTML")
-        return []
+        return _chunk_document(_docling_convert(path))
+    except Exception as exc:
+        raise ExtractionError(f"Docling could not read {what}: {type(exc).__name__}") from exc
     finally:
         _cleanup(path)
 
@@ -157,38 +164,32 @@ _UNSUPPORTED_TYPES = {
 }
 
 
-def extract_and_chunk_bytes(content: bytes, content_type: str, filename: str = "") -> list[str]:
-    """Extract text chunks from attachment bytes via Docling (or plain text fallback)."""
-    content_type = content_type.lower().split(";")[0].strip()
+class DoclingExtractor:
+    """The production extractor: Docling conversion followed by HybridChunker."""
 
-    if content_type in _IMAGE_TYPES or content_type in _UNSUPPORTED_TYPES:
+    def html(self, html: str, title: str = "") -> list[str]:
+        """Passage texts for a page's Tiptap HTML; the title leads the first passage."""
+        # Wrap in a minimal HTML skeleton so Docling treats it as a valid document
+        full_html = f"<!DOCTYPE html><html><head><meta charset='utf-8'><title>{title}</title></head><body>{html}</body></html>"
+        chunks = _convert_and_chunk(full_html, ".html", "page HTML")
+        if title and chunks:
+            chunks[0] = f"# {title}\n\n{chunks[0]}"
+        return chunks
+
+    def file(self, content: bytes, content_type: str, filename: str = "") -> list[str]:
+        """Passage texts for an attachment's bytes; kinds with no extractable text give []."""
+        content_type = content_type.lower().split(";")[0].strip()
+        what = filename or "attachment"
+
+        if content_type in _IMAGE_TYPES or content_type in _UNSUPPORTED_TYPES:
+            return []
+
+        if content_type in _DOCLING_TYPES:
+            return _convert_and_chunk(content, _CONTENT_TYPE_SUFFIX.get(content_type, ".txt"), what)
+
+        # JSON / YAML — treat as plain text via Docling
+        if content_type in {"application/json", "application/x-yaml"}:
+            return _convert_and_chunk(content.decode("utf-8", errors="replace"), ".txt", what)
+
+        logger.warning("Unsupported content type for indexing: %s (%s)", content_type, filename)
         return []
-
-    suffix = _CONTENT_TYPE_SUFFIX.get(content_type, ".txt")
-
-    if content_type in _DOCLING_TYPES:
-        path = _write_temp(content, suffix)
-        try:
-            doc = _docling_convert(path)
-            return _chunk_document(doc)
-        except Exception:
-            logger.exception("Docling extraction failed for %s", filename or "attachment")
-            return []
-        finally:
-            _cleanup(path)
-
-    # JSON / YAML — treat as plain text via Docling
-    if content_type in {"application/json", "application/x-yaml"}:
-        text = content.decode("utf-8", errors="replace")
-        path = _write_temp(text, ".txt")
-        try:
-            doc = _docling_convert(path)
-            return _chunk_document(doc)
-        except Exception:
-            logger.exception("Docling extraction failed for %s", filename or "attachment")
-            return []
-        finally:
-            _cleanup(path)
-
-    logger.warning("Unsupported content type for RAG indexing: %s (%s)", content_type, filename)
-    return []

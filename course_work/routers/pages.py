@@ -6,10 +6,18 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from course_work.deps import HUB_READ_ROLES, HUB_WRITE_ROLES, get_current_user, get_db, get_hub_or_404, require_hub_role
+from course_work.deps import (
+    HUB_READ_ROLES,
+    HUB_WRITE_ROLES,
+    get_current_user,
+    get_db,
+    get_hub_or_404,
+    get_search_index,
+    require_hub_role,
+)
 from course_work.models import Attachment, Page, PageVersion, User
 from course_work.schemas import PageCreate, PagePublic, PageUpdate, PageVersionPublic
-from course_work.services.rag.indexer import bg_delete_page_chunks, bg_reindex_page
+from course_work.services.search_index import SearchIndex
 from course_work.services.storage import get_storage_service
 
 router = APIRouter(prefix="/hubs/{hub_id}/pages", tags=["pages"])
@@ -117,9 +125,10 @@ async def create_page(
     payload: PageCreate,
     background_tasks: BackgroundTasks,
     session: AsyncSession = Depends(get_db),
+    search_index: SearchIndex = Depends(get_search_index),
     current_user: User = Depends(get_current_user),
 ) -> Page:
-    # Flow: validate parent → store page + v1 → background reindex
+    # Flow: validate parent → store page + v1 → sync the search index in the background
     await get_hub_or_404(session, hub_id)
     await require_hub_role(session, hub_id, current_user, HUB_WRITE_ROLES)
 
@@ -153,7 +162,7 @@ async def create_page(
     )
     await session.commit()
 
-    background_tasks.add_task(bg_reindex_page, page.id)
+    background_tasks.add_task(search_index.sync_page, page.id)
     return await _get_hub_page(session, hub_id, page.id)
 
 
@@ -203,9 +212,10 @@ async def update_page(
     payload: PageUpdate,
     background_tasks: BackgroundTasks,
     session: AsyncSession = Depends(get_db),
+    search_index: SearchIndex = Depends(get_search_index),
     current_user: User = Depends(get_current_user),
 ) -> Page:
-    # Flow: diff fields → if changed: append version + reindex; else no-op
+    # Flow: diff fields → if changed: append version + sync the search index; else no-op
     await get_hub_or_404(session, hub_id)
     await require_hub_role(session, hub_id, current_user, HUB_WRITE_ROLES)
     page = await _get_hub_page(session, hub_id, page_id)
@@ -240,7 +250,7 @@ async def update_page(
     await _append_page_version(session, page, current_user)
     await session.commit()
 
-    background_tasks.add_task(bg_reindex_page, page.id)
+    background_tasks.add_task(search_index.sync_page, page.id)
     return await _get_hub_page(session, hub_id, page.id)
 
 
@@ -275,6 +285,7 @@ async def restore_page_version(
     version_id: UUID,
     background_tasks: BackgroundTasks,
     session: AsyncSession = Depends(get_db),
+    search_index: SearchIndex = Depends(get_search_index),
     current_user: User = Depends(get_current_user),
 ) -> Page:
     await get_hub_or_404(session, hub_id)
@@ -298,7 +309,7 @@ async def restore_page_version(
     await _append_page_version(session, page, current_user)
     await session.commit()
 
-    background_tasks.add_task(bg_reindex_page, page.id)
+    background_tasks.add_task(search_index.sync_page, page.id)
     return await _get_hub_page(session, hub_id, page.id)
 
 
@@ -308,6 +319,7 @@ async def delete_page(
     page_id: UUID,
     background_tasks: BackgroundTasks,
     session: AsyncSession = Depends(get_db),
+    search_index: SearchIndex = Depends(get_search_index),
     current_user: User = Depends(get_current_user),
 ) -> None:
     await get_hub_or_404(session, hub_id)
@@ -328,4 +340,4 @@ async def delete_page(
 
     await session.delete(page)
     await session.commit()
-    background_tasks.add_task(bg_delete_page_chunks, page_id)
+    background_tasks.add_task(search_index.sync_page, page_id)

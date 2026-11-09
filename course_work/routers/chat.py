@@ -11,7 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from course_work.deps import get_current_user, get_db, get_hub_or_404, require_hub_access
+from course_work.deps import get_current_user, get_db, get_hub_or_404, get_search_index, require_hub_access
 from course_work.models import ChatMessage, ChatMessageRole, ChatSession, User
 from course_work.schemas import (
     ChatMessageCreate,
@@ -22,6 +22,7 @@ from course_work.schemas import (
     ChatStreamEvent,
 )
 from course_work.services.rag.ai_retrieval import NO_RESULTS_MESSAGE, retrieve_context, stream_answer
+from course_work.services.search_index import SearchIndex
 
 logger = logging.getLogger(__name__)
 
@@ -29,6 +30,7 @@ router = APIRouter(prefix="/chat", tags=["chat"])
 
 
 async def _stream_chat_response(
+    search_index: SearchIndex,
     session: AsyncSession,
     chat_session: ChatSession,
     user_message: ChatMessage,
@@ -43,7 +45,8 @@ async def _stream_chat_response(
         )
         history = list(result)
 
-        docs, sources = await retrieve_context(
+        passages, sources = await retrieve_context(
+            search_index=search_index,
             session=session,
             user=user,
             query=user_message.content,
@@ -52,7 +55,7 @@ async def _stream_chat_response(
 
         yield f"data: {json.dumps({'type': 'sources', 'sources': [s.model_dump(mode='json') for s in sources]})}\n\n"
 
-        if not docs:
+        if not passages:
             full_response = NO_RESULTS_MESSAGE
             event = ChatStreamEvent(type="token", content=full_response)
             yield f"data: {event.model_dump_json()}\n\n"
@@ -73,7 +76,7 @@ async def _stream_chat_response(
 
         full_response = ""
         try:
-            async for token in stream_answer(docs, history):
+            async for token in stream_answer(passages, history):
                 full_response += token
                 event = ChatStreamEvent(type="token", content=token)
                 yield f"data: {event.model_dump_json()}\n\n"
@@ -177,6 +180,7 @@ async def create_chat_message(
     request: Request,
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
+    search_index: SearchIndex = Depends(get_search_index),
 ):
     # Verify session ownership
     result = await db.scalars(
@@ -203,6 +207,6 @@ async def create_chat_message(
 
     # Return SSE stream
     return StreamingResponse(
-        _stream_chat_response(db, chat_session, user_msg, user),
+        _stream_chat_response(search_index, db, chat_session, user_msg, user),
         media_type="text/event-stream",
     )

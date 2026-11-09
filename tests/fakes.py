@@ -1,0 +1,81 @@
+"""Test adapters for the seams behind the search index and attachment storage."""
+
+from langchain_core.embeddings import DeterministicFakeEmbedding
+
+from course_work.services.search_index import ExtractionError, SearchIndex
+
+
+class FakeStorageService:
+    """In-memory stand-in for Supabase Storage."""
+
+    def __init__(self):
+        self._files: dict[str, bytes] = {}
+        self.downloads = 0
+        self.fail_downloads = False
+
+    async def upload_file(self, path: str, content: bytes, content_type: str) -> str:
+        self._files[path] = content
+        return path
+
+    async def download_file(self, path: str) -> bytes:
+        self.downloads += 1
+        if self.fail_downloads or path not in self._files:
+            raise RuntimeError("File not found")
+        return self._files[path]
+
+    async def delete_file(self, path: str) -> None:
+        self._files.pop(path, None)
+
+    async def generate_signed_url(self, path, attachment_id, expires_in=900):
+        return f"http://fake-supabase.test/download/{attachment_id}"
+
+
+class FakeExtractor:
+    """Splits text on "|" instead of running Docling: "a|b" becomes two passages.
+
+    Set `fail` to make every extraction raise, as Docling does on a broken file.
+    """
+
+    def __init__(self):
+        self.fail = False
+
+    def html(self, html: str, title: str = "") -> list[str]:
+        return self._split(html)
+
+    def file(self, content: bytes, content_type: str, filename: str = "") -> list[str]:
+        if content_type.startswith("image/"):
+            return []
+        return self._split(content.decode("utf-8", errors="replace"))
+
+    def _split(self, text: str) -> list[str]:
+        if self.fail:
+            raise ExtractionError("extraction failed")
+        return [part.strip() for part in text.split("|") if part.strip()]
+
+
+class FailingEmbedding(DeterministicFakeEmbedding):
+    """An embedding provider that answers every request with a rate-limit error."""
+
+    async def aembed_documents(self, texts: list[str]) -> list[list[float]]:
+        raise RuntimeError("429 rate limit exceeded")
+
+
+def fake_embedding(size: int = 16) -> DeterministicFakeEmbedding:
+    """Equal text gets equal vectors, so a passage is the nearest match for its own text."""
+    return DeterministicFakeEmbedding(size=size)
+
+
+def make_search_index(session_factory, *, extractor=None, embedding="default", storage=None) -> SearchIndex:
+    """A real SearchIndex over the test database with fakes at its three seams.
+
+    Pass `embedding=None` for "no embedding model configured".
+    """
+    if embedding == "default":
+        embedding = fake_embedding()
+    storage = storage or FakeStorageService()
+    return SearchIndex(
+        session_factory=session_factory,
+        extractor=extractor or FakeExtractor(),
+        embeddings=lambda: embedding,
+        storage=lambda: storage,
+    )

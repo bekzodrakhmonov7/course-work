@@ -38,6 +38,16 @@ _Avoid_: signed URL, download URL, public URL
 An attachment reference whose attachment no longer belongs to the page being shown, for example because it was deleted or the reference was pasted from another page.
 _Avoid_: broken attachment, missing file, failed attachment
 
+### Search
+
+**Passage**:
+A stretch of text taken from a page or an attachment, short enough to be found and quoted on its own.
+_Avoid_: chunk, fragment, snippet
+
+**Search index**:
+The searchable record of every hub's content, kept as passages. It follows the content: saving a page or adding an attachment updates it, and deleting either removes their passages.
+_Avoid_: vector store, RAG index, embeddings
+
 ### Chat
 
 **Answer**:
@@ -53,7 +63,7 @@ One turn in a chat session, written either by the user or by the assistant.
 _Avoid_: turn, prompt, entry
 
 **Source**:
-A page or attachment passage the assistant drew on for an answer.
+A passage the assistant drew on for an answer.
 _Avoid_: citation, reference, chunk
 
 ### People and access

@@ -1,3 +1,5 @@
+import json
+
 import pytest
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select
@@ -9,9 +11,10 @@ import os
 os.environ.setdefault("WIKI_JWT_SECRET_KEY", "a" * 64)
 
 from course_work.database import Base
-from course_work.deps import get_db
+from course_work.deps import get_db, get_search_index
 from course_work.main import create_app
 from course_work.models import ChatMessage, ChatMessageRole, ChatSession
+from tests.fakes import make_search_index
 
 
 @pytest.fixture
@@ -30,8 +33,13 @@ async def client():
         async with testing_session() as session:
             yield session
 
+    # A real search index over the test database (fake Docling and embeddings):
+    # a page created over HTTP is searchable by the time the request returns.
+    search_index = make_search_index(testing_session)
+
     app = create_app()
     app.dependency_overrides[get_db] = override_get_db
+    app.dependency_overrides[get_search_index] = lambda: search_index
     if hasattr(app.state, "limiter") and hasattr(app.state.limiter, "reset"):
         app.state.limiter.reset()
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as test_client:
@@ -150,53 +158,53 @@ async def test_chat_session_unauthorized(client: AsyncClient):
 # ---------- Chat message + SSE streaming tests ----------
 
 
+async def add_indexed_page(client: AsyncClient, token: str, title: str, text: str) -> tuple[str, str]:
+    """Create a hub with one page; the page is in the search index when this returns."""
+    hub_resp = await client.post("/hubs", headers=auth_header(token), json={"name": f"{title} hub"})
+    assert hub_resp.status_code == 201, hub_resp.text
+    hub_id = hub_resp.json()["id"]
+    page_resp = await client.post(
+        f"/hubs/{hub_id}/pages", headers=auth_header(token), json={"title": title, "content": text}
+    )
+    assert page_resp.status_code == 201, page_resp.text
+    return hub_id, page_resp.json()["id"]
+
+
+def sse_events(body: str) -> list[dict]:
+    return [json.loads(line[len("data: "):]) for line in body.splitlines() if line.startswith("data: ")]
+
+
 async def test_send_message_streams_response(client: AsyncClient):
     await register(client, "chat7@test.com")
     token = await login(client, "chat7@test.com")
+    hub_id, page_id = await add_indexed_page(client, token, "Handbook", "Test context")
 
     create_resp = await client.post("/chat/sessions", headers=auth_header(token), json={})
     session_id = create_resp.json()["id"]
 
-    # Mock retriever and LLM
-    mock_doc = type("Doc", (), {
-        "page_content": "Test context",
-        "metadata": {
-            "chunk_id": "12345678-1234-1234-1234-123456789abc",
-            "page_id": "22345678-1234-1234-1234-123456789abc",
-            "hub_id": "32345678-1234-1234-1234-123456789abc",
-            "chunk_index": 0,
-            "source_type": "page",
-            "attachment_id": None,
-        }
-    })()
+    with patch("course_work.services.rag.ai_retrieval.get_llm") as mock_get_llm:
+        mock_llm = AsyncMock()
+        async def mock_astream(msgs):
+            for word in ["Hello", " ", "world"]:
+                yield type("Chunk", (), {"content": word})()
+        mock_llm.astream = mock_astream
+        mock_get_llm.return_value = mock_llm
 
-    with patch("course_work.services.rag.ai_retrieval.HubScopedRetriever") as MockRetriever:
-        mock_retriever = AsyncMock()
-        mock_retriever._aget_relevant_documents = AsyncMock(return_value=[mock_doc])
-        MockRetriever.return_value = mock_retriever
+        resp = await client.post(
+            f"/chat/sessions/{session_id}/messages",
+            headers={**auth_header(token), "Accept": "text/event-stream"},
+            json={"content": "What is this?"},
+        )
+        assert resp.status_code == 200
+        assert resp.headers["content-type"] == "text/event-stream; charset=utf-8"
 
-        with patch("course_work.services.rag.ai_retrieval.get_llm") as mock_get_llm:
-            mock_llm = AsyncMock()
-            async def mock_astream(msgs):
-                for word in ["Hello", " ", "world"]:
-                    yield type("Chunk", (), {"content": word})()
-            mock_llm.astream = mock_astream
-            mock_get_llm.return_value = mock_llm
-
-            resp = await client.post(
-                f"/chat/sessions/{session_id}/messages",
-                headers={**auth_header(token), "Accept": "text/event-stream"},
-                json={"content": "What is this?"},
-            )
-            assert resp.status_code == 200
-            assert resp.headers["content-type"] == "text/event-stream; charset=utf-8"
-
-            # Parse SSE events
-            body = resp.text
-            assert '"type"' in body
-            assert 'sources' in body
-            assert '"type"' in body and 'token' in body
-            assert '"type"' in body and 'done' in body
+    events = sse_events(resp.text)
+    assert [e["type"] for e in events] == ["sources", "token", "token", "token", "done"]
+    assert "".join(e["content"] for e in events if e["type"] == "token") == "Hello world"
+    # The source is the page's passage, found in the real index and titled from the page.
+    (source,) = events[0]["sources"]
+    assert (source["content"], source["title"]) == ("Test context", "Handbook")
+    assert (source["page_id"], source["hub_id"], source["source_type"]) == (page_id, hub_id, "page")
 
 
 async def test_send_message_auto_titles_session(client: AsyncClient):
@@ -207,23 +215,11 @@ async def test_send_message_auto_titles_session(client: AsyncClient):
     session_id = create_resp.json()["id"]
     assert create_resp.json()["title"] is None
 
-    with patch("course_work.services.rag.ai_retrieval.HubScopedRetriever") as MockRetriever:
-        mock_retriever = AsyncMock()
-        mock_retriever._aget_relevant_documents = AsyncMock(return_value=[])
-        MockRetriever.return_value = mock_retriever
-
-        with patch("course_work.services.rag.ai_retrieval.get_llm") as mock_get_llm:
-            mock_llm = AsyncMock()
-            async def mock_astream(msgs):
-                yield type("Chunk", (), {"content": "Hi"})()
-            mock_llm.astream = mock_astream
-            mock_get_llm.return_value = mock_llm
-
-            await client.post(
-                f"/chat/sessions/{session_id}/messages",
-                headers={**auth_header(token), "Accept": "text/event-stream"},
-                json={"content": "This is my first message"},
-            )
+    await client.post(
+        f"/chat/sessions/{session_id}/messages",
+        headers={**auth_header(token), "Accept": "text/event-stream"},
+        json={"content": "This is my first message"},
+    )
 
     get_resp = await client.get(f"/chat/sessions/{session_id}", headers=auth_header(token))
     assert get_resp.json()["title"] == "This is my first message"
@@ -232,72 +228,111 @@ async def test_send_message_auto_titles_session(client: AsyncClient):
 async def test_send_message_no_llm_configured(client: AsyncClient):
     await register(client, "chat9@test.com")
     token = await login(client, "chat9@test.com")
+    # A passage must be found so the flow reaches answer generation, where
+    # get_llm() returns None → RuntimeError → error event.
+    await add_indexed_page(client, token, "Notes", "Some context")
 
     create_resp = await client.post("/chat/sessions", headers=auth_header(token), json={})
     session_id = create_resp.json()["id"]
 
-    # Return a non-empty doc so the state machine reaches GENERATE_ANSWER,
-    # where get_llm() returns None → RuntimeError → error event.
-    mock_doc = type("Doc", (), {
-        "page_content": "Some context",
-        "metadata": {
-            "chunk_id": "12345678-1234-1234-1234-123456789abc",
-            "page_id": "22345678-1234-1234-1234-123456789abc",
-            "hub_id": "32345678-1234-1234-1234-123456789abc",
-            "chunk_index": 0,
-            "source_type": "page",
-            "attachment_id": None,
-        }
-    })()
+    with patch("course_work.services.rag.ai_retrieval.get_llm") as mock_get_llm:
+        mock_get_llm.return_value = None
 
-    with patch("course_work.services.rag.ai_retrieval.HubScopedRetriever") as MockRetriever:
-        mock_retriever = AsyncMock()
-        mock_retriever._aget_relevant_documents = AsyncMock(return_value=[mock_doc])
-        MockRetriever.return_value = mock_retriever
+        resp = await client.post(
+            f"/chat/sessions/{session_id}/messages",
+            headers={**auth_header(token), "Accept": "text/event-stream"},
+            json={"content": "Hello?"},
+        )
+        assert resp.status_code == 200
+        assert [e["type"] for e in sse_events(resp.text)] == ["sources", "error"]
 
-        with patch("course_work.services.rag.ai_retrieval.get_llm") as mock_get_llm:
-            mock_get_llm.return_value = None
 
+async def test_send_message_only_searches_the_session_hub(client: AsyncClient):
+    """A hub-scoped chat session draws sources from that hub alone."""
+    await register(client, "chat-scope@test.com")
+    token = await login(client, "chat-scope@test.com")
+    hub_id, _ = await add_indexed_page(client, token, "Inside", "inside text")
+    await add_indexed_page(client, token, "Outside", "outside text")
+
+    create_resp = await client.post("/chat/sessions", headers=auth_header(token), json={"hub_id": hub_id})
+    session_id = create_resp.json()["id"]
+
+    with patch("course_work.services.rag.ai_retrieval.get_llm") as mock_get_llm:
+        mock_get_llm.return_value = None
+        resp = await client.post(
+            f"/chat/sessions/{session_id}/messages",
+            headers={**auth_header(token), "Accept": "text/event-stream"},
+            json={"content": "outside text"},
+        )
+
+    sources = sse_events(resp.text)[0]["sources"]
+    assert [s["content"] for s in sources] == ["inside text"]
+
+
+async def test_send_message_never_draws_on_hubs_the_user_cannot_read(client: AsyncClient):
+    await register(client, "chat-owner@test.com")  # first user: global superadmin
+    owner_token = await login(client, "chat-owner@test.com")
+    hub_id, _ = await add_indexed_page(client, owner_token, "Private", "secret text")
+    other = await create_user(client, owner_token, "chat-other@test.com")
+    other_token = await login(client, "chat-other@test.com")
+
+    async def sources_for(session_id: str) -> list[str]:
+        with patch("course_work.services.rag.ai_retrieval.get_llm", return_value=None):
             resp = await client.post(
                 f"/chat/sessions/{session_id}/messages",
-                headers={**auth_header(token), "Accept": "text/event-stream"},
-                json={"content": "Hello?"},
+                headers={**auth_header(other_token), "Accept": "text/event-stream"},
+                json={"content": "secret text"},
             )
-            assert resp.status_code == 200
-            assert '"type"' in resp.text and 'error' in resp.text
+        return [s["content"] for s in sse_events(resp.text)[0]["sources"]]
+
+    async def set_global_role(role: str) -> None:
+        resp = await client.patch(f"/users/{other['id']}", headers=auth_header(owner_token), json={"role": role})
+        assert resp.status_code == 200, resp.text
+
+    # Not a member of any hub: a session across all hubs finds nothing.
+    unscoped = (await client.post("/chat/sessions", headers=auth_header(other_token), json={})).json()["id"]
+    assert await sources_for(unscoped) == []
+
+    # As a global admin the hub is readable, with or without a hub-scoped session.
+    await set_global_role("admin")
+    scoped_resp = await client.post("/chat/sessions", headers=auth_header(other_token), json={"hub_id": hub_id})
+    assert scoped_resp.status_code == 201, scoped_resp.text
+    scoped = scoped_resp.json()["id"]
+    assert await sources_for(scoped) == ["secret text"]
+    assert await sources_for(unscoped) == ["secret text"]
+
+    # Access is checked at every question: once it is lost, the old session finds nothing.
+    await set_global_role("user")
+    assert await sources_for(scoped) == []
+    assert await sources_for(unscoped) == []
 
 
 async def test_send_message_no_results_returns_canned_message(client: AsyncClient):
-    """State Machine: NO_RESULTS state — when no chunks found, return canned message without LLM."""
+    """State Machine: NO_RESULTS state — when no passages are found, return canned message without LLM."""
     await register(client, "chat10@test.com")
     token = await login(client, "chat10@test.com")
 
     create_resp = await client.post("/chat/sessions", headers=auth_header(token), json={})
     session_id = create_resp.json()["id"]
 
-    # Retriever returns empty docs (no relevant context chunks found)
-    with patch("course_work.services.rag.ai_retrieval.HubScopedRetriever") as MockRetriever:
-        mock_retriever = AsyncMock()
-        mock_retriever._aget_relevant_documents = AsyncMock(return_value=[])
-        MockRetriever.return_value = mock_retriever
+    # Nothing has been indexed, so the search finds no passages.
+    # LLM should NOT be called — if it is, the test fails
+    with patch("course_work.services.rag.ai_retrieval.get_llm") as mock_get_llm:
+        mock_get_llm.side_effect = AssertionError("LLM must not be called in NO_RESULTS state")
 
-        # LLM should NOT be called — if it is, the test fails
-        with patch("course_work.services.rag.ai_retrieval.get_llm") as mock_get_llm:
-            mock_get_llm.side_effect = AssertionError("LLM must not be called in NO_RESULTS state")
+        resp = await client.post(
+            f"/chat/sessions/{session_id}/messages",
+            headers={**auth_header(token), "Accept": "text/event-stream"},
+            json={"content": "What is the meaning of life?"},
+        )
+        assert resp.status_code == 200
+        body = resp.text
 
-            resp = await client.post(
-                f"/chat/sessions/{session_id}/messages",
-                headers={**auth_header(token), "Accept": "text/event-stream"},
-                json={"content": "What is the meaning of life?"},
-            )
-            assert resp.status_code == 200
-            body = resp.text
-
-            # SSE events: sources (empty) + token (canned message) + done
-            assert 'sources' in body
-            assert 'token' in body
-            assert 'done' in body
-            assert "couldn't find any relevant information" in body
+        # SSE events: sources (empty) + token (canned message) + done
+        assert 'sources' in body
+        assert 'token' in body
+        assert 'done' in body
+        assert "couldn't find any relevant information" in body
 
     # Verify the canned message is persisted in chat history
     get_resp = await client.get(f"/chat/sessions/{session_id}", headers=auth_header(token))

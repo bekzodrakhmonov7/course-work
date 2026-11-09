@@ -7,35 +7,14 @@ from sqlalchemy.pool import StaticPool
 
 from course_work.config import get_settings
 from course_work.database import Base
-from course_work.deps import get_db
+from course_work.deps import get_db, get_search_index
 from course_work.main import create_app
+from tests.fakes import FakeStorageService, make_search_index
 
 # Set a valid JWT secret before any test runs (config requires min 32 chars)
 import os
 os.environ.setdefault("WIKI_JWT_SECRET_KEY", "a" * 64)
 get_settings.cache_clear()
-
-
-class FakeStorageService:
-    """In-memory fake of StorageService for unit tests."""
-
-    def __init__(self):
-        self._files: dict[str, bytes] = {}
-
-    async def upload_file(self, path: str, content: bytes, content_type: str) -> str:
-        self._files[path] = content
-        return path
-
-    async def download_file(self, path: str) -> bytes:
-        if path not in self._files:
-            raise RuntimeError("File not found")
-        return self._files[path]
-
-    async def delete_file(self, path: str) -> None:
-        self._files.pop(path, None)
-
-    async def generate_signed_url(self, path, attachment_id, expires_in=900):
-        return f"http://fake-supabase.test/download/{attachment_id}"
 
 
 @pytest.fixture
@@ -67,10 +46,13 @@ async def client():
             yield session
 
     fake_storage = FakeStorageService()
-    with patch("course_work.routers.attachments.get_storage_service", return_value=fake_storage), \
-         patch("course_work.services.rag.indexer.get_storage_service", return_value=fake_storage):
+    # A real search index over the test database, with fakes for Docling, the
+    # embedding provider and storage, so background syncs stay inside the test.
+    search_index = make_search_index(testing_session, storage=fake_storage)
+    with patch("course_work.routers.attachments.get_storage_service", return_value=fake_storage):
         app = create_app()
         app.dependency_overrides[get_db] = override_get_db
+        app.dependency_overrides[get_search_index] = lambda: search_index
         # Reset the rate limiter between tests so limits don't accumulate
         if hasattr(app.state, "limiter") and hasattr(app.state.limiter, "reset"):
             app.state.limiter.reset()

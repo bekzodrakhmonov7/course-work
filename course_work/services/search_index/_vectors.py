@@ -1,4 +1,4 @@
-"""Shared vector utilities for RAG embedding."""
+"""Vector maths shared by indexing and search: padding to the stored width, cosine distance."""
 
 import json
 import math

@@ -5,8 +5,12 @@ from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
 
 from course_work.config import get_settings
+from course_work.database import AsyncSessionLocal
 from course_work.rate_limit import limiter
 from course_work.routers import admin, attachments, auth, chat, pages, hubs, users
+from course_work.services.ai.factory import get_embedding
+from course_work.services.search_index import DoclingExtractor, SearchIndex
+from course_work.services.storage import get_storage_service
 
 
 def create_app() -> FastAPI:
@@ -21,6 +25,14 @@ def create_app() -> FastAPI:
         openapi_url="/openapi.json" if is_dev else None,
     )
     app.state.limiter = limiter
+    # The embedding model and the storage client are looked up on each use, so
+    # the app starts (and pages save) where neither is configured.
+    app.state.search_index = SearchIndex(
+        session_factory=AsyncSessionLocal,
+        extractor=DoclingExtractor(),
+        embeddings=get_embedding,
+        storage=get_storage_service,
+    )
 
     origins = [o.strip() for o in settings.cors_origins.split(",") if o.strip()]
     app.add_middleware(

@@ -2,7 +2,7 @@ from collections.abc import AsyncIterator
 from uuid import UUID
 
 import jwt
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from course_work.database import get_session
 from course_work.models import GlobalRole, Hub, HubMembership, HubRole, User
 from course_work.security import decode_access_token
+from course_work.services.search_index import SearchIndex
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/token")
 
@@ -20,6 +21,11 @@ HUB_WRITE_ROLES = {HubRole.admin, HubRole.editor}
 async def get_db() -> AsyncIterator[AsyncSession]:
     async for session in get_session():
         yield session
+
+
+def get_search_index(request: Request) -> SearchIndex:
+    """The application's search index (built in `create_app`); tests override this."""
+    return request.app.state.search_index
 
 
 async def get_current_user(
@@ -102,7 +108,7 @@ async def require_hub_role(
 
 
 async def get_accessible_hub_ids(session: AsyncSession, user: User) -> list[UUID]:
-    """Return all hub IDs the user can access (for RAG retriever RBAC)."""
+    """Return all hub IDs the user can read (the hubs a search on their behalf may look in)."""
     if user.role != GlobalRole.user:
         result = await session.scalars(select(Hub.id))
         return list(result)

@@ -11,11 +11,19 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from course_work.deps import HUB_READ_ROLES, HUB_WRITE_ROLES, get_current_user, get_db, get_hub_or_404, require_hub_role
+from course_work.deps import (
+    HUB_READ_ROLES,
+    HUB_WRITE_ROLES,
+    get_current_user,
+    get_db,
+    get_hub_or_404,
+    get_search_index,
+    require_hub_role,
+)
 from course_work.models import Attachment, Page, User
 from course_work.rate_limit import limiter
 from course_work.schemas import AttachmentPublic, SignedUrlResponse
-from course_work.services.rag.indexer import bg_delete_attachment_chunks, bg_index_attachment
+from course_work.services.search_index import SearchIndex
 from course_work.services.storage import get_storage_service
 
 logger = logging.getLogger(__name__)
@@ -147,9 +155,10 @@ async def upload_attachment(
     background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
     session: AsyncSession = Depends(get_db),
+    search_index: SearchIndex = Depends(get_search_index),
     current_user: User = Depends(get_current_user),
 ) -> Attachment:
-    # Flow: validate → read+sniff → store in Supabase + DB → background index
+    # Flow: validate → read+sniff → store in Supabase + DB → sync the search index in the background
     await get_hub_or_404(session, hub_id)
     await require_hub_role(
         session, hub_id, current_user, HUB_WRITE_ROLES
@@ -196,7 +205,7 @@ async def upload_attachment(
     await session.commit()
     await session.refresh(attachment)
 
-    background_tasks.add_task(bg_index_attachment, page_id, attachment.id)
+    background_tasks.add_task(search_index.sync_attachment, attachment.id)
     return attachment
 
 
@@ -311,6 +320,7 @@ async def delete_attachment(
     attachment_id: UUID,
     background_tasks: BackgroundTasks,
     session: AsyncSession = Depends(get_db),
+    search_index: SearchIndex = Depends(get_search_index),
     current_user: User = Depends(get_current_user),
 ) -> None:
     await get_hub_or_404(session, hub_id)
@@ -326,4 +336,4 @@ async def delete_attachment(
 
     await session.delete(attachment)
     await session.commit()
-    background_tasks.add_task(bg_delete_attachment_chunks, attachment_id)
+    background_tasks.add_task(search_index.sync_attachment, attachment_id)

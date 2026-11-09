@@ -1,18 +1,13 @@
 """Admin router — admin-only operations."""
 
-import logging
-
 from fastapi import APIRouter, Depends, Request
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from course_work.deps import get_db, require_admin
-from course_work.models import Page, User
+from course_work.deps import get_search_index, require_admin
+from course_work.models import User
 from course_work.rate_limit import limiter
 from course_work.schemas import ReindexResponse, ReindexResult
-from course_work.services.rag.indexer import reindex_page
+from course_work.services.search_index import SearchIndex
 
-logger = logging.getLogger(__name__)
 router = APIRouter(tags=["admin"])
 
 
@@ -21,43 +16,19 @@ router = APIRouter(tags=["admin"])
 async def admin_reindex(
     request: Request,
     _: User = Depends(require_admin),
-    session: AsyncSession = Depends(get_db),
+    search_index: SearchIndex = Depends(get_search_index),
 ) -> ReindexResponse:
     """Reindex all page content + attachments with the current embedding model."""
-    pages = await session.scalars(select(Page))
-    page_list = list(pages)
-
-    results: list[ReindexResult] = []
-    reindexed = 0
-    failed = 0
-
-    for page in page_list:
-        page_session_factory = async_sessionmaker(session.bind, expire_on_commit=False)
-        async with page_session_factory() as page_session:
-            try:
-                chunks = await reindex_page(page_session, page.id)
-                results.append(
-                    ReindexResult(
-                        page_id=page.id,
-                        status="ok",
-                        chunks=chunks,
-                    )
-                )
-                reindexed += 1
-            except Exception:
-                logger.exception("Reindex failed for page %s", page.id)
-                results.append(
-                    ReindexResult(
-                        page_id=page.id,
-                        status="error",
-                        error="internal error",
-                    )
-                )
-                failed += 1
-
+    pages = await search_index.rebuild()
+    failed = sum(1 for page in pages if not page.ok)
     return ReindexResponse(
-        total_pages=len(page_list),
-        reindexed=reindexed,
+        total_pages=len(pages),
+        reindexed=len(pages) - failed,
         failed=failed,
-        results=results,
+        results=[
+            ReindexResult(page_id=page.page_id, status="ok", chunks=page.passages)
+            if page.ok
+            else ReindexResult(page_id=page.page_id, status="error", error=page.error)
+            for page in pages
+        ],
     )

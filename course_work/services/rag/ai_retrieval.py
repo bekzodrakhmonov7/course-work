@@ -1,7 +1,7 @@
-"""AI Retrieval Logic — retrieve context chunks and stream LLM answers.
+"""AI Retrieval Logic — find the passages for a question and stream LLM answers.
 
-Separated from the chat router: this module knows nothing about SSE,
-chat sessions, or message persistence.
+Separated from the chat router: this module knows nothing about SSE or
+message persistence.
 """
 
 from typing import AsyncGenerator
@@ -11,10 +11,11 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from course_work.deps import get_accessible_hub_ids
 from course_work.models import Attachment, ChatMessage, ChatMessageRole, Page, User
 from course_work.schemas import ChatSource
 from course_work.services.ai.factory import get_llm
-from course_work.services.rag.retriever import HubScopedRetriever
+from course_work.services.search_index import Passage, SearchIndex
 
 SYSTEM_PROMPT_TEMPLATE = """You are a helpful AI assistant for a knowledge management system. Use the following retrieved context from the user's knowledge base to answer their question. If the context doesn't contain enough information, say so honestly.
 
@@ -44,94 +45,81 @@ def _messages_to_lc(history: list[ChatMessage]) -> list:
     return lc_messages
 
 
-def _format_docs(docs: list) -> str:
-    """Join retrieved documents into a context string."""
+def _format_passages(passages: list[Passage]) -> str:
+    """Join the found passages into a context string."""
     return "\n\n---\n\n".join(
-        f"[Source {i+1}]: {doc.page_content}" for i, doc in enumerate(docs)
+        f"[Source {i+1}]: {passage.text}" for i, passage in enumerate(passages)
     )
 
 
-async def _docs_to_sources(session: AsyncSession, docs: list) -> list[ChatSource]:
-    """Convert retrieved Documents to ChatSource schemas with titles."""
-    page_ids: set[UUID] = set()
-    attachment_ids: set[UUID] = set()
-    for doc in docs:
-        meta = doc.metadata
-        pid = meta.get("page_id")
-        if pid:
-            page_ids.add(UUID(str(pid)))
-        aid = meta.get("attachment_id")
-        if aid:
-            attachment_ids.add(UUID(str(aid)))
+async def _passages_to_sources(session: AsyncSession, passages: list[Passage]) -> list[ChatSource]:
+    """Turn found passages into ChatSource schemas with page titles and file names."""
+    page_ids = {passage.page_id for passage in passages}
+    attachment_ids = {passage.attachment_id for passage in passages if passage.attachment_id}
 
-    page_titles: dict[str, str] = {}
+    page_titles: dict[UUID, str] = {}
     if page_ids:
-        result = await session.execute(
-            select(Page.id, Page.title).where(Page.id.in_(list(page_ids)))
-        )
-        for row in result.mappings():
-            page_titles[str(row["id"])] = row["title"] or "Untitled page"
+        result = await session.execute(select(Page.id, Page.title).where(Page.id.in_(page_ids)))
+        page_titles = {row.id: row.title or "Untitled page" for row in result}
 
-    attachment_names: dict[str, str] = {}
+    attachment_names: dict[UUID, str] = {}
     if attachment_ids:
         result = await session.execute(
-            select(Attachment.id, Attachment.filename).where(Attachment.id.in_(list(attachment_ids)))
+            select(Attachment.id, Attachment.filename).where(Attachment.id.in_(attachment_ids))
         )
-        for row in result.mappings():
-            attachment_names[str(row["id"])] = row["filename"] or "Unnamed file"
+        attachment_names = {row.id: row.filename or "Unnamed file" for row in result}
 
     sources = []
-    for doc in docs:
-        meta = doc.metadata
-        source_type = meta.get("source_type", "page")
-        attachment_id = meta.get("attachment_id")
-        page_id = meta.get("page_id")
-
-        if source_type == "attachment" and attachment_id:
-            title = attachment_names.get(str(attachment_id), "Unknown attachment")
+    for passage in passages:
+        if passage.source_type == "attachment" and passage.attachment_id:
+            title = attachment_names.get(passage.attachment_id, "Unknown attachment")
         else:
-            title = page_titles.get(str(page_id), "Unknown page")
-
+            title = page_titles.get(passage.page_id, "Unknown page")
         sources.append(
             ChatSource(
-                chunk_id=meta.get("chunk_id"),
-                page_id=page_id,
-                hub_id=meta.get("hub_id"),
-                chunk_index=meta.get("chunk_index", 0),
-                source_type=source_type,
-                attachment_id=attachment_id,
-                content=doc.page_content[:2000],
+                chunk_id=passage.id,
+                page_id=passage.page_id,
+                hub_id=passage.hub_id,
+                chunk_index=passage.position,
+                source_type=passage.source_type,
+                attachment_id=passage.attachment_id,
+                content=passage.text[:2000],
                 title=title,
             )
         )
     return sources
 
 
+async def _readable_hub_ids(session: AsyncSession, user: User, hub_scope: UUID | None) -> list[UUID]:
+    """The hubs a search for `user` may look in: every hub they can read, or `hub_scope` alone if it is one of them."""
+    readable = await get_accessible_hub_ids(session, user)
+    if hub_scope is None:
+        return readable
+    return [hub_scope] if hub_scope in readable else []
+
+
 async def retrieve_context(
+    search_index: SearchIndex,
     session: AsyncSession,
     user: User,
     query: str,
     hub_scope: UUID | None = None,
     top_k: int = 5,
-) -> tuple[list, list[ChatSource]]:
-    """AI Retrieval Logic: retrieve relevant context chunks from the Vector DB.
+) -> tuple[list[Passage], list[ChatSource]]:
+    """AI Retrieval Logic: find the passages relevant to `query` that `user` may read.
 
-    Returns (docs, sources) where docs are LangChain Document objects and
-    sources are ChatSource schemas enriched with page/attachment titles.
+    Access is decided here; the search index looks wherever it is told to (see
+    docs/adr/0002). Returns (passages, sources), where sources are the same
+    passages as ChatSource schemas with page titles and file names added.
     """
-    retriever = HubScopedRetriever(
-        session=session,
-        user=user,
-        top_k=top_k,
-        hub_scope=hub_scope,
-    )
-    docs = await retriever._aget_relevant_documents(query)
-    sources = await _docs_to_sources(session, docs)
-    return docs, sources
+    hub_ids = await _readable_hub_ids(session, user, hub_scope)
+    passages = await search_index.search(query, hub_ids, limit=top_k)
+    sources = await _passages_to_sources(session, passages)
+    return passages, sources
 
 
 async def stream_answer(
-    docs: list,
+    passages: list[Passage],
     history: list[ChatMessage],
 ) -> AsyncGenerator[str, None]:
     """AI Retrieval Logic: send prompt+context to LLM, yield answer tokens.
@@ -143,7 +131,7 @@ async def stream_answer(
     if llm is None:
         raise RuntimeError("No LLM configured. Set WIKI_AI_LLM_* env vars.")
 
-    context = _format_docs(docs)
+    context = _format_passages(passages)
     system_msg = SystemMessage(content=SYSTEM_PROMPT_TEMPLATE.format(context=context))
     lc_history = _messages_to_lc(history)
     messages = [system_msg] + lc_history
