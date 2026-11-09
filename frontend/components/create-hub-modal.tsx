@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { FormModal } from "@/components/ui/form-modal";
 import { Input } from "@/components/ui/input";
-import { useApi } from "@/components/auth-provider";
+import { useApiClient } from "@/components/shell";
 import type { HubPublic } from "@/lib/api";
 
 interface CreateHubModalProps {
@@ -13,12 +13,11 @@ interface CreateHubModalProps {
 
 /** Mount only while open; the fields reset by unmounting. */
 export function CreateHubModal({ onClose, onCreated }: CreateHubModalProps) {
-  const api = useApi();
+  const api = useApiClient();
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
 
   async function submit() {
-    if (!api) throw new Error("Not signed in");
     const hub = await api.hubs.create({
       name: name.trim(),
       description: description.trim() || null,
@@ -35,7 +34,7 @@ export function CreateHubModal({ onClose, onCreated }: CreateHubModalProps) {
       submitLabel="Create Hub"
       pendingLabel="Creating..."
       submitIcon="add"
-      disabled={!api || !name.trim()}
+      disabled={!name.trim()}
       errorFallback="Failed to create hub"
     >
       <Input

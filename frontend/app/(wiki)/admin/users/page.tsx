@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { useApi, useAuth } from "@/components/auth-provider";
-import { WikiTopbar } from "@/components/shell";
+import { useAuth } from "@/components/auth-provider";
+import { useApiClient, WikiTopbar } from "@/components/shell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -12,9 +12,8 @@ import { Spinner } from "@/components/ui/spinner";
 import { Icon } from "@/components/ui/icon";
 import { ErrorBanner } from "@/components/ui/error-banner";
 import { Table, Thead, Tbody, Tr, Th, Td } from "@/components/ui/table";
+import { useResource } from "@/components/ui/use-resource";
 import {
-  ApiError,
-  describeError,
   type UserPublic,
   type UserAdminCreatePayload,
   type UserAdminUpdatePayload,
@@ -32,33 +31,9 @@ const ROLE_LABELS: Record<GlobalRole, string> = {
 export default function AdminUsersPage() {
   const router = useRouter();
   const { user } = useAuth();
-  const api = useApi();
-  const [users, setUsers] = useState<UserPublic[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState<ApiError | null>(null);
+  const usersRes = useResource((api) => api.users.list(), [], { fallback: "Failed to load users" });
   const [createOpen, setCreateOpen] = useState(false);
   const [editingUser, setEditingUser] = useState<UserPublic | null>(null);
-
-  useEffect(() => {
-    if (!api) return;
-    loadUsers();
-  }, [api]);
-
-  async function loadUsers() {
-    if (!api) return;
-    setLoading(true);
-    setLoadError(null);
-    try {
-      const data = await api.users.list();
-      setUsers(data);
-    } catch (err) {
-      setLoadError(
-        err instanceof ApiError ? err : new ApiError(describeError(err, "Failed to load users"), 0, "unknown")
-      );
-    } finally {
-      setLoading(false);
-    }
-  }
 
   if (!user) return null;
   if (!canManageUsers(user)) {
@@ -94,13 +69,13 @@ export default function AdminUsersPage() {
             </p>
           </div>
 
-          {loading ? (
+          {usersRes.status === "loading" ? (
             <div className="flex justify-center py-12">
               <Spinner className="h-8 w-8" />
             </div>
-          ) : loadError ? (
-            <ErrorBanner message={loadError.message} />
-          ) : users.length === 0 ? (
+          ) : usersRes.status === "error" ? (
+            <ErrorBanner message={usersRes.error.message} />
+          ) : usersRes.data.length === 0 ? (
             <EmptyState onCreate={() => setCreateOpen(true)} />
           ) : (
             <Table>
@@ -115,7 +90,7 @@ export default function AdminUsersPage() {
                 </Tr>
               </Thead>
               <Tbody>
-                {users.map((u) => (
+                {usersRes.data.map((u) => (
                   <Tr key={u.id}>
                     <Td>
                       <span className="text-sm font-medium text-[#0B1C30]">
@@ -156,7 +131,7 @@ export default function AdminUsersPage() {
       {createOpen && (
         <CreateUserModal
           onClose={() => setCreateOpen(false)}
-          onCreated={(newUser) => setUsers((prev) => [newUser, ...prev])}
+          onCreated={(newUser) => usersRes.setData((prev) => [newUser, ...prev])}
           currentUser={user}
         />
       )}
@@ -166,7 +141,7 @@ export default function AdminUsersPage() {
           user={editingUser}
           onClose={() => setEditingUser(null)}
           onUpdated={(updated) =>
-            setUsers((prev) => prev.map((u) => (u.id === updated.id ? updated : u)))
+            usersRes.setData((prev) => prev.map((u) => (u.id === updated.id ? updated : u)))
           }
           currentUser={user}
         />
@@ -265,7 +240,7 @@ function CreateUserModal({
   onCreated: (user: UserPublic) => void;
   currentUser: UserPublic;
 }) {
-  const api = useApi();
+  const api = useApiClient();
   const [payload, setPayload] = useState<UserAdminCreatePayload>({
     email: "",
     password: "",
@@ -275,7 +250,6 @@ function CreateUserModal({
   });
 
   async function submit() {
-    if (!api) throw new Error("Not signed in");
     if (payload.password.length < 12) {
       throw new Error("Password must be at least 12 characters");
     }
@@ -295,7 +269,7 @@ function CreateUserModal({
       onSubmit={submit}
       submitLabel="Create User"
       pendingLabel="Creating..."
-      disabled={!api || !payload.email.trim() || !payload.password}
+      disabled={!payload.email.trim() || !payload.password}
       errorFallback="Failed to create user"
     >
       <Input
@@ -351,7 +325,7 @@ function EditUserModal({
   onUpdated: (user: UserPublic) => void;
   currentUser: UserPublic;
 }) {
-  const api = useApi();
+  const api = useApiClient();
   const [payload, setPayload] = useState<UserAdminUpdatePayload>(() => ({
     full_name: user.full_name,
     is_active: user.is_active,
@@ -359,7 +333,6 @@ function EditUserModal({
   }));
 
   async function submit() {
-    if (!api) throw new Error("Not signed in");
     const updated = await api.users.update(user.id, {
       ...payload,
       full_name: payload.full_name?.trim() || null,
@@ -379,7 +352,6 @@ function EditUserModal({
       onSubmit={submit}
       submitLabel="Save Changes"
       pendingLabel="Saving..."
-      disabled={!api}
       errorFallback="Failed to update user"
     >
       <p className="text-[13px] text-[#737686]">{user.email}</p>

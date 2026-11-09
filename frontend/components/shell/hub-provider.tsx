@@ -2,7 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useApi } from "@/components/auth-provider";
-import { ApiError, describeError, type HubPublic, type MyHubRole, type PagePublic } from "@/lib/api";
+import { toApiError, type ApiError, type HubPublic, type MyHubRole, type PagePublic } from "@/lib/api";
 
 /** The hub the URL points at, in one of four states. Pages below the hub gate only ever see "ready". */
 export type HubState =
@@ -29,10 +29,6 @@ type Loaded =
   | { status: "error"; hubId: string; error: ApiError };
 
 const HubContext = createContext<HubState | null>(null);
-
-export function toApiError(err: unknown, fallback: string): ApiError {
-  return err instanceof ApiError ? err : new ApiError(describeError(err, fallback), 0, "unknown");
-}
 
 /**
  * Owns the active hub: the hub itself, its page list and the signed-in
