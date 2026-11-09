@@ -1,3 +1,4 @@
+import "@/test/dialog-polyfills";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { FormModal } from "./form-modal";
@@ -105,7 +106,8 @@ describe("FormModal", () => {
     renderModal({ onSubmit: vi.fn(), onClose });
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(onClose).toHaveBeenCalledTimes(1);
-    fireEvent.keyDown(document, { key: "Escape" });
+    // Escape inside a modal dialog reaches the page as the browser's `cancel` event.
+    fireEvent(screen.getByRole("dialog"), new Event("cancel", { cancelable: true }));
     expect(onClose).toHaveBeenCalledTimes(2);
   });
 });
