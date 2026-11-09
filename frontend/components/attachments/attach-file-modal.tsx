@@ -8,66 +8,7 @@ import { Icon } from "@/components/ui/icon";
 import { ErrorBanner } from "@/components/ui/error-banner";
 import { useApi } from "@/components/auth-provider";
 import { describeError, type AttachmentPublic } from "@/lib/api";
-
-// Mirrors the backend allow-list in course_work/routers/attachments.py.
-// SVG and HTML are intentionally excluded (XSS vectors — backend rejects them).
-const ALLOWED_IMAGE_TYPES = [
-  "image/png",
-  "image/jpeg",
-  "image/gif",
-  "image/webp",
-];
-const ALLOWED_DOC_TYPES = [
-  "text/plain",
-  "text/markdown",
-  "text/csv",
-  "application/json",
-  "application/x-yaml",
-  "application/pdf",
-  "application/msword",
-  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-  "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-  "application/rtf",
-];
-const ALLOWED_TYPES = new Set([...ALLOWED_IMAGE_TYPES, ...ALLOWED_DOC_TYPES]);
-const MAX_IMAGE_SIZE = 10 * 1024 * 1024;
-const MAX_DOC_SIZE = 50 * 1024 * 1024;
-
-const EXT_TO_TYPE: Record<string, string> = {
-  png: "image/png",
-  jpg: "image/jpeg",
-  jpeg: "image/jpeg",
-  gif: "image/gif",
-  webp: "image/webp",
-  txt: "text/plain",
-  md: "text/markdown",
-  csv: "text/csv",
-  json: "application/json",
-  yaml: "application/x-yaml",
-  yml: "application/x-yaml",
-  pdf: "application/pdf",
-  doc: "application/msword",
-  docx:
-    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-  pptx:
-    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-  xlsx:
-    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-  rtf: "application/rtf",
-};
-
-function inferContentType(file: File): string {
-  if (file.type) return file.type.toLowerCase();
-  const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
-  return EXT_TO_TYPE[ext] ?? "";
-}
-
-function formatSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
+import { checkFile, formatSize } from "./allow-list";
 
 interface AttachFileModalProps {
   isOpen: boolean;
@@ -75,6 +16,11 @@ interface AttachFileModalProps {
   hubId: string;
   pageId: string;
   onUploaded: (attachment: AttachmentPublic) => void;
+}
+
+interface ChosenFile {
+  file: File;
+  isImage: boolean;
 }
 
 export function AttachFileModal({
@@ -85,13 +31,13 @@ export function AttachFileModal({
   onUploaded,
 }: AttachFileModalProps) {
   const api = useApi();
-  const [file, setFile] = useState<File | null>(null);
+  const [chosen, setChosen] = useState<ChosenFile | null>(null);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
 
   function reset() {
-    setFile(null);
+    setChosen(null);
     setError("");
     if (inputRef.current) inputRef.current.value = "";
   }
@@ -104,37 +50,26 @@ export function AttachFileModal({
 
   function handleFileChosen(e: React.ChangeEvent<HTMLInputElement>) {
     setError("");
-    const chosen = e.target.files?.[0] ?? null;
-    if (!chosen) {
-      setFile(null);
+    const file = e.target.files?.[0] ?? null;
+    if (!file) {
+      setChosen(null);
       return;
     }
-    const contentType = inferContentType(chosen);
-    if (!contentType || !ALLOWED_TYPES.has(contentType)) {
-      setFile(null);
-      setError(
-        "Unsupported file type. Allowed: images (png, jpeg, gif, webp) and common documents (pdf, docx, xlsx, pptx, txt, md, csv, json, yaml, rtf)."
-      );
+    const check = checkFile(file);
+    if (!check.ok) {
+      setChosen(null);
+      setError(check.reason);
       return;
     }
-    const isImage = contentType.startsWith("image/");
-    const max = isImage ? MAX_IMAGE_SIZE : MAX_DOC_SIZE;
-    if (chosen.size > max) {
-      setFile(null);
-      setError(
-        `File too large (${formatSize(chosen.size)}). Maximum for this type is ${formatSize(max)}.`
-      );
-      return;
-    }
-    setFile(chosen);
+    setChosen({ file, isImage: check.isImage });
   }
 
   async function handleUpload() {
-    if (!api || !file || uploading) return;
+    if (!api || !chosen || uploading) return;
     setUploading(true);
     setError("");
     try {
-      const attachment = await api.attachments.upload(hubId, pageId, file);
+      const attachment = await api.attachments.upload(hubId, pageId, chosen.file);
       onUploaded(attachment);
       reset();
       onClose();
@@ -144,8 +79,6 @@ export function AttachFileModal({
       setUploading(false);
     }
   }
-
-  const isImage = file ? inferContentType(file).startsWith("image/") : false;
 
   return (
     <Modal isOpen={isOpen} onClose={handleClose} title="Attach File">
@@ -159,17 +92,17 @@ export function AttachFileModal({
           onChange={handleFileChosen}
         />
 
-        {file ? (
+        {chosen ? (
           <div className="flex items-center gap-3 rounded-lg border border-[#C3C6D7] bg-[#F8F9FF] p-2.5">
             <Icon
-              name={isImage ? "image" : "description"}
+              name={chosen.isImage ? "image" : "description"}
               className="text-[20px] text-[#2563EB] shrink-0"
             />
             <div className="flex-1 min-w-0">
               <p className="text-sm font-medium text-[#0B1C30] truncate">
-                {file.name}
+                {chosen.file.name}
               </p>
-              <p className="text-xs text-[#737686]">{formatSize(file.size)}</p>
+              <p className="text-xs text-[#737686]">{formatSize(chosen.file.size)}</p>
             </div>
             {!uploading && (
               <button
@@ -197,7 +130,7 @@ export function AttachFileModal({
         <div className="flex items-center gap-3 pt-2">
           <Button
             onClick={handleUpload}
-            disabled={!file || uploading}
+            disabled={!chosen || uploading}
             className="flex-1"
           >
             {uploading ? (

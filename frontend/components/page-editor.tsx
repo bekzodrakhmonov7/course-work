@@ -10,13 +10,13 @@ import { Spinner } from "@/components/ui/spinner";
 import { Input } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
 import { ErrorBanner } from "@/components/ui/error-banner";
-import { AttachFileModal } from "@/components/attach-file-modal";
 import { WikiTopbar } from "@/components/shell";
 import {
-  useResolveAttachments,
-  ATTACHMENT_PREFIX,
-} from "@/components/use-resolve-attachments";
-import { useAttachmentClicks } from "@/components/use-attachment-clicks";
+  AttachFileModal,
+  ATTACHMENT_PROTOCOL,
+  insertAttachment,
+  useAttachments,
+} from "@/components/attachments";
 import { useApi } from "@/components/auth-provider";
 import { describeError, type AttachmentPublic } from "@/lib/api";
 
@@ -65,7 +65,7 @@ export function PageEditor({
   const editor = useEditor({
     extensions: [
       StarterKit.configure({
-        link: { protocols: ["attachment"] },
+        link: { protocols: [ATTACHMENT_PROTOCOL] },
       }),
       Image.configure({ inline: false, allowBase64: false }),
       Placeholder.configure({
@@ -76,22 +76,8 @@ export function PageEditor({
     autofocus: "end",
   });
 
-  // Resolve attachment:<uuid> placeholders to fresh signed URLs.
-  useResolveAttachments({
-    containerRef: editorContainerRef,
-    hubId,
-    pageId,
-    attachments,
-    revision: editorTick,
-  });
-
-  // Proxy attachment downloads through the backend.
-  useAttachmentClicks({
-    containerRef: editorContainerRef,
-    hubId,
-    pageId,
-    ready: !!editor,
-  });
+  // Attachment references in the editor DOM: signed links, downloads, unavailable marks.
+  useAttachments(editorContainerRef, { hubId, pageId, attachments });
 
   // Re-render on every editor transaction (toolbar active-states).
   useEffect(() => {
@@ -159,34 +145,7 @@ export function PageEditor({
 
   const handleUploaded = (attachment: AttachmentPublic) => {
     if (!editor) return;
-    const virtualSrc = `${ATTACHMENT_PREFIX}${attachment.id}`;
-    if (attachment.is_image) {
-      editor
-        .chain()
-        .focus()
-        .setImage({
-          src: virtualSrc,
-          alt: attachment.filename,
-          title: attachment.filename,
-        })
-        .run();
-    } else {
-      editor
-        .chain()
-        .focus()
-        .insertContent({
-          type: "text",
-          text: attachment.filename,
-          marks: [
-            {
-              type: "link",
-              attrs: { href: virtualSrc, class: "file-attachment" },
-            },
-          ],
-        })
-        .insertContent(" ")
-        .run();
-    }
+    insertAttachment(editor, attachment);
     setAttachments((prev) =>
       prev.some((a) => a.id === attachment.id) ? prev : [...prev, attachment]
     );

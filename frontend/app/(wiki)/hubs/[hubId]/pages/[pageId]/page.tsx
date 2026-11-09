@@ -8,11 +8,18 @@ import { useActiveHub, useHubPermissions, WikiTopbar, WikiSkeleton } from "@/com
 import { Icon } from "@/components/ui/icon";
 import { Spinner } from "@/components/ui/spinner";
 import { ErrorBanner } from "@/components/ui/error-banner";
-import { useResolveAttachments } from "@/components/use-resolve-attachments";
-import { useAttachmentClicks } from "@/components/use-attachment-clicks";
+import { useAttachments } from "@/components/attachments";
 import { sanitizeHtml } from "@/lib/sanitize";
 import { displayName, timeAgo } from "@/lib/utils";
-import { ApiError, describeError, type PagePublic, type PageVersionPublic } from "@/lib/api";
+import {
+  ApiError,
+  describeError,
+  type AttachmentPublic,
+  type PagePublic,
+  type PageVersionPublic,
+} from "@/lib/api";
+
+const EMPTY_ATTACHMENTS: AttachmentPublic[] = [];
 
 export default function PageReaderPage() {
   const params = useParams<{ hubId: string; pageId: string }>();
@@ -30,7 +37,6 @@ export default function PageReaderPage() {
   const [versionsOpen, setVersionsOpen] = useState(false);
   const [versionsLoading, setVersionsLoading] = useState(false);
   const [viewingVersion, setViewingVersion] = useState<PageVersionPublic | null>(null);
-  const [contentRevision, setContentRevision] = useState(0);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const [deleteConfirm, setDeleteConfirm] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -97,29 +103,14 @@ export default function PageReaderPage() {
     }
   }
 
-  // Resolve attachment:<uuid> placeholders in the rendered HTML.
-  // revisionKey changes whenever the displayed content source changes so the hook re-runs.
-  useResolveAttachments({
-    containerRef: contentRef,
+  // Attachment references in the rendered content: signed links, downloads,
+  // unavailable marks. The hook watches the container, so switching versions
+  // needs no signal from here.
+  useAttachments(contentRef, {
     hubId: params.hubId,
     pageId: params.pageId,
-    attachments: page?.attachments ?? [],
-    revision: contentRevision,
+    attachments: page?.attachments ?? EMPTY_ATTACHMENTS,
   });
-
-  // Proxy attachment downloads through the backend to avoid CORS.
-  useAttachmentClicks({
-    containerRef: contentRef,
-    hubId: params.hubId,
-    pageId: params.pageId,
-    ready: !loading && !!page,
-  });
-
-  // Bump the revision whenever we switch which version is displayed so the
-  // attachment resolver rescans the DOM for any attachment:<uuid> placeholders.
-  useEffect(() => {
-    setContentRevision((r) => r + 1);
-  }, [viewingVersion?.id]);
 
   if (loading) return <WikiSkeleton />;
 

@@ -1,0 +1,26 @@
+/**
+ * Attachment module: everything the frontend knows about attachments in
+ * page content lives behind this index.
+ *
+ * - `useAttachments` brings references inside a container to life
+ *   (signed links for images, downloads for file links, unavailable marks).
+ * - `insertAttachment` puts an uploaded attachment into a Tiptap editor.
+ * - `AttachFileModal` picks, checks and uploads a file.
+ * - `useAttachmentDownload` is the download path for places outside page
+ *   content, such as chat sources.
+ * - The reference scheme constants let sanitize and Tiptap whitelist the
+ *   `attachment:` protocol without repeating the string.
+ */
+export {
+  ATTACHMENT_PROTOCOL,
+  ATTACHMENT_REF_PREFIX,
+  FILE_ATTACHMENT_CLASS,
+  parseAttachmentRef,
+  toAttachmentRef,
+} from "./ref";
+export { useAttachments } from "./use-attachments";
+export type { UseAttachmentsOptions } from "./use-attachments";
+export { insertAttachment } from "./insert-attachment";
+export { AttachFileModal } from "./attach-file-modal";
+export { useAttachmentDownload } from "./download";
+export type { DownloadAttachment } from "./download";

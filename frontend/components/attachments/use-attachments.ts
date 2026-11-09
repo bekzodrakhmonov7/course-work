@@ -1,0 +1,182 @@
+"use client";
+
+import { useLayoutEffect, useMemo } from "react";
+import { useApi } from "@/components/auth-provider";
+import type { AttachmentPublic } from "@/lib/api";
+import { downloadAttachment } from "./download";
+import { ATTACHMENT_REF_PREFIX, parseAttachmentRef } from "./ref";
+import { createAttachmentResolver, type FoundRef, type ResolvePlan } from "./resolution";
+
+export interface UseAttachmentsOptions {
+  hubId?: string | null;
+  pageId?: string | null;
+  /** The attachments the shown page owns. References to any other id are unavailable. */
+  attachments: readonly AttachmentPublic[];
+}
+
+/** Coalesces bursts of mutations (every keystroke in the editor) into one scan. */
+const SCAN_DELAY_MS = 50;
+
+/**
+ * Brings attachment references inside `containerRef` to life: image
+ * references get a signed link as `src`, file links download through the
+ * backend when clicked, and references the page does not own are marked
+ * `data-unavailable`. Watches the container itself, so callers never
+ * schedule a rescan.
+ *
+ * Inside a Tiptap editor only attributes are ever written: ProseMirror does
+ * not read attribute changes back into the document, but it does read text
+ * and node replacements.
+ */
+export function useAttachments(
+  containerRef: React.RefObject<HTMLElement | null>,
+  { hubId, pageId, attachments }: UseAttachmentsOptions
+): void {
+  const api = useApi();
+
+  const resolver = useMemo(() => {
+    if (!api || !hubId || !pageId) return null;
+    return createAttachmentResolver((id) => api.attachments.signedUrl(hubId, pageId, id));
+  }, [api, hubId, pageId]);
+
+  const attachmentsKey = attachments.map((a) => a.id).join("\n");
+
+  useLayoutEffect(() => {
+    const container = containerRef.current;
+    if (!container || !api || !hubId || !pageId || !resolver) return;
+
+    const byId = new Map(attachments.map((a) => [a.id, a]));
+    const knownIds = new Set(byId.keys());
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    function scan() {
+      if (cancelled) return;
+      const found = findRefs(container!);
+      if (found.length === 0) return;
+      const plan = resolver!.plan(
+        found.map(({ id, kind }) => ({ id, kind })),
+        knownIds
+      );
+      applyPlan(found, plan, byId);
+      if (plan.fetch.length > 0) {
+        void resolver!.fetch(plan.fetch).then(() => {
+          if (!cancelled) scan();
+        });
+      }
+    }
+
+    function schedule() {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = null;
+        scan();
+      }, SCAN_DELAY_MS);
+    }
+
+    const observer = new MutationObserver(schedule);
+    observer.observe(container, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["src", "href"],
+    });
+
+    const onClick = (event: MouseEvent) => {
+      const anchor = (event.target as HTMLElement | null)?.closest?.("a") ?? null;
+      if (!anchor) return;
+      const id = parseAttachmentRef(anchor.getAttribute("href"));
+      if (!id) return;
+      // Stop the browser (protocol handler) and Tiptap (window.open) alike.
+      event.preventDefault();
+      event.stopPropagation();
+      if (anchor.hasAttribute("data-unavailable")) return;
+      const filename = byId.get(id)?.filename || anchor.textContent?.trim() || "download";
+      downloadAttachment(api, hubId, pageId, id, filename).catch((err) => {
+        console.error("Failed to download attachment:", id, err);
+      });
+    };
+    container.addEventListener("click", onClick, true);
+
+    scan();
+
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+      observer.disconnect();
+      container.removeEventListener("click", onClick, true);
+    };
+    // attachmentsKey stands in for `attachments` so a new array with the same ids is a no-op.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [containerRef, api, hubId, pageId, resolver, attachmentsKey]);
+}
+
+interface FoundElement extends FoundRef {
+  el: HTMLElement;
+}
+
+function findRefs(container: HTMLElement): FoundElement[] {
+  const els = container.querySelectorAll<HTMLElement>(
+    `img[src^="${ATTACHMENT_REF_PREFIX}"], a[href^="${ATTACHMENT_REF_PREFIX}"]`
+  );
+  const found: FoundElement[] = [];
+  for (const el of Array.from(els)) {
+    const kind = el.tagName.toLowerCase() === "img" ? "image" : "link";
+    const id = parseAttachmentRef(el.getAttribute(kind === "image" ? "src" : "href"));
+    if (id) found.push({ el, id, kind });
+  }
+  return found;
+}
+
+function applyPlan(
+  found: FoundElement[],
+  plan: ResolvePlan,
+  byId: Map<string, AttachmentPublic>
+) {
+  const urlById = new Map(plan.setSrc.map((s) => [s.id, s.url]));
+  const unavailable = new Set(plan.unavailable.map((u) => u.id));
+
+  for (const { el, id, kind } of found) {
+    if (unavailable.has(id)) {
+      markUnavailable(el, kind);
+      continue;
+    }
+    // Known again (for example, uploaded after the reference was inserted).
+    if (el.hasAttribute("data-unavailable")) clearUnavailable(el, kind, byId.get(id));
+
+    if (kind === "image") {
+      const url = urlById.get(id);
+      if (url) applySignedLink(el, url, byId.get(id));
+    }
+  }
+}
+
+function applySignedLink(img: HTMLElement, url: string, meta: AttachmentPublic | undefined) {
+  img.setAttribute("src", url);
+  img.setAttribute("loading", "lazy");
+  if (meta) {
+    if (!img.getAttribute("alt")) img.setAttribute("alt", meta.filename);
+    if (!img.getAttribute("title")) img.setAttribute("title", meta.filename);
+  }
+}
+
+const UNAVAILABLE_TEXT = "Attachment unavailable";
+
+function markUnavailable(el: HTMLElement, kind: FoundRef["kind"]) {
+  if (el.getAttribute("data-unavailable") === "true") return;
+  el.setAttribute("data-unavailable", "true");
+  if (kind === "image") {
+    // Keep `src` as the reference so the element stays discoverable and can recover.
+    el.setAttribute("alt", UNAVAILABLE_TEXT);
+  }
+  el.setAttribute("title", UNAVAILABLE_TEXT);
+}
+
+function clearUnavailable(el: HTMLElement, kind: FoundRef["kind"], meta: AttachmentPublic | undefined) {
+  el.removeAttribute("data-unavailable");
+  if (el.getAttribute("title") === UNAVAILABLE_TEXT) el.removeAttribute("title");
+  if (kind === "image" && el.getAttribute("alt") === UNAVAILABLE_TEXT) {
+    if (meta) el.setAttribute("alt", meta.filename);
+    else el.removeAttribute("alt");
+  }
+}

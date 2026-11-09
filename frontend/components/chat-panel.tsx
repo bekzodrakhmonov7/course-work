@@ -9,7 +9,8 @@ import { useApi, useAuth } from "@/components/auth-provider";
 import { useChatSessions } from "@/components/shell";
 import { Icon } from "@/components/ui/icon";
 import { MarkdownRenderer } from "@/components/markdown-renderer";
-import { triggerBlobDownload } from "@/lib/utils";
+import { useAttachmentDownload } from "@/components/attachments";
+import { cn } from "@/lib/utils";
 
 interface ChatPanelProps {
   hubId?: string;
@@ -60,8 +61,35 @@ function TypingDots() {
   );
 }
 
+function AttachmentSourceChip({ source }: { source: ChatSource & { attachment_id: string } }) {
+  const download = useAttachmentDownload();
+  const [error, setError] = useState("");
+
+  const handleClick = () => {
+    setError("");
+    download(source.hub_id, source.page_id, source.attachment_id, source.title).catch((err) => {
+      setError(describeError(err, "Failed to download attachment"));
+    });
+  };
+
+  return (
+    <button
+      onClick={handleClick}
+      title={error || `Download ${source.title}`}
+      className={cn(
+        "inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1.5 rounded-lg transition-colors cursor-pointer",
+        error
+          ? "bg-[#FEF2F2] hover:bg-[#FEE2E2] text-[#B91C1C]"
+          : "bg-[#F1F4FF] hover:bg-[#E2E8F0] text-[#2563EB]"
+      )}
+    >
+      <Icon name={error ? "error" : "attach_file"} className="text-[13px]" />
+      {source.title}
+    </button>
+  );
+}
+
 function SourceLinks({ sources }: { sources: ChatSource[] | null }) {
-  const api = useApi();
   if (!sources || sources.length === 0) return null;
   const unique = dedupeSources(sources);
 
@@ -70,20 +98,10 @@ function SourceLinks({ sources }: { sources: ChatSource[] | null }) {
       {unique.map((source) => {
         if (source.source_type === "attachment" && source.attachment_id) {
           return (
-            <button
+            <AttachmentSourceChip
               key={`attachment-${source.attachment_id}`}
-              onClick={() => {
-                if (!api) return;
-                api.attachments
-                  .download(source.hub_id, source.page_id, source.attachment_id!)
-                  .then((blob) => triggerBlobDownload(blob, source.title))
-                  .catch((err) => console.error("Failed to download attachment:", err));
-              }}
-              className="inline-flex items-center gap-1.5 bg-[#F1F4FF] hover:bg-[#E2E8F0] text-[#2563EB] text-xs font-medium px-2.5 py-1.5 rounded-lg transition-colors cursor-pointer"
-            >
-              <Icon name="attach_file" className="text-[13px]" />
-              {source.title}
-            </button>
+              source={{ ...source, attachment_id: source.attachment_id }}
+            />
           );
         }
         return (

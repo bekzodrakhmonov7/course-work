@@ -26,17 +26,6 @@ export function formatDate(iso: string): string {
   });
 }
 
-export function triggerBlobDownload(blob: Blob, filename: string): void {
-  const blobUrl = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = blobUrl;
-  link.download = filename;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(blobUrl);
-}
-
 export function displayName(user: { full_name: string | null; email: string } | null | undefined): string {
   return user?.full_name || user?.email || "Unknown";
 }
