@@ -6,6 +6,7 @@ import { useActiveHub, WikiTopbar } from "@/components/shell";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { timeAgo } from "@/lib/utils";
+import { plainTextPreview } from "@/components/page-content";
 
 export default function HubDashboardPage() {
   const router = useRouter();
@@ -105,9 +106,7 @@ export default function HubDashboardPage() {
                           {page.title}
                         </h3>
                         <p className="text-xs text-[#505F76] line-clamp-2">
-                          {page.content
-                            ? page.content.replace(/<[^>]*>/g, "").slice(0, 120) + (page.content.length > 120 ? "..." : "")
-                            : "No content yet"}
+                          {plainTextPreview(page.content, 120) || "No content yet"}
                         </p>
                         <div className="pt-1 flex items-center text-xs text-[#737686]">
                           <Icon name="history" className="text-[14px] mr-1" />

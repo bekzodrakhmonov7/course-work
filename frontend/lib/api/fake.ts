@@ -75,6 +75,21 @@ export function fakePage(overrides: Partial<PagePublic> = {}): PagePublic {
   };
 }
 
+export function fakeVersion(overrides: Partial<PageVersionPublic> = {}): PageVersionPublic {
+  return {
+    id: nextId("ver"),
+    page_id: "page-1",
+    version_number: 1,
+    title: "Page",
+    content: "<p></p>",
+    created_by_id: null,
+    created_by: null,
+    is_latest: true,
+    created_at: now(),
+    ...overrides,
+  };
+}
+
 export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
   const state: FakeApiState = {
     currentUser: null,
@@ -191,11 +206,30 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
       },
       versions: async (hubId, pageId) => (requireUser(), page(hubId, pageId), state.versions.filter((v) => v.page_id === pageId)),
       restoreVersion: async (hubId, pageId, versionId) => {
-        requireUser();
+        const user = requireUser();
         const target = page(hubId, pageId);
         const version = state.versions.find((v) => v.id === versionId) ?? raise(notFound("Version"));
-        target.title = version.title;
-        target.content = version.content;
+        // Restoring creates a new version rather than rewriting history.
+        const pageVersions = state.versions.filter((v) => v.page_id === pageId);
+        const nextNumber = Math.max(0, ...pageVersions.map((v) => v.version_number)) + 1;
+        pageVersions.forEach((v) => (v.is_latest = false));
+        state.versions.push(
+          fakeVersion({
+            page_id: pageId,
+            version_number: nextNumber,
+            title: version.title,
+            content: version.content,
+            created_by_id: user.id,
+            created_by: { id: user.id, email: user.email, full_name: user.full_name },
+            is_latest: true,
+          })
+        );
+        Object.assign(target, {
+          title: version.title,
+          content: version.content,
+          latest_version_number: nextNumber,
+          updated_at: now(),
+        });
         return target;
       },
     },

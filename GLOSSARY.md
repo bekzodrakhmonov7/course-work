@@ -18,6 +18,10 @@ _Avoid_: article, document, note
 An immutable snapshot of a page's title and content, numbered per page. Restoring a version creates a new version rather than rewriting history.
 _Avoid_: revision, history entry
 
+**Table of contents**:
+The list of a page's headings shown beside its content, each linking to that heading in the page as currently shown.
+_Avoid_: outline, TOC sidebar, "on this page" (that is the UI label)
+
 **Attachment**:
 A file uploaded to a page and referenced from its content. Readers reach it through a short-lived signed link, never a permanent URL.
 _Avoid_: upload, file, asset
