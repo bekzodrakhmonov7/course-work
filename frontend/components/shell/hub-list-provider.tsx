@@ -2,8 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useApi } from "@/components/auth-provider";
-import type { ApiError, HubPublic } from "@/lib/api";
-import { toApiError } from "./hub-provider";
+import { toApiError, type ApiError, type HubPublic } from "@/lib/api";
 
 export interface HubListState {
   hubs: HubPublic[];

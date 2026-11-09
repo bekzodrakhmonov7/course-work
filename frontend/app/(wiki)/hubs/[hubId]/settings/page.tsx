@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useRouter, useParams } from "next/navigation";
-import { useApi, useAuth } from "@/components/auth-provider";
-import { useActiveHub, useHubPermissions, WikiTopbar } from "@/components/shell";
+import { useAuth } from "@/components/auth-provider";
+import { useActiveHub, useApiClient, useHubPermissions, WikiTopbar } from "@/components/shell";
 import { Button } from "@/components/ui/button";
 import { FormModal } from "@/components/ui/form-modal";
 import { Select } from "@/components/ui/select";
@@ -11,10 +11,11 @@ import { Spinner } from "@/components/ui/spinner";
 import { Icon } from "@/components/ui/icon";
 import { ErrorBanner } from "@/components/ui/error-banner";
 import { Table, Thead, Tbody, Tr, Th, Td } from "@/components/ui/table";
-import { ApiError, describeError, type HubMembershipPublic, type UserPublic } from "@/lib/api";
+import { useResource } from "@/components/ui/use-resource";
+import type { HubRole, UserPublic } from "@/lib/api";
 import { formatDate } from "@/lib/utils";
 
-const ROLE_OPTIONS = [
+const ROLE_OPTIONS: { value: HubRole; label: string }[] = [
   { value: "viewer", label: "Viewer" },
   { value: "editor", label: "Editor" },
   { value: "admin", label: "Hub admin" },
@@ -25,55 +26,34 @@ export default function HubSettingsPage() {
   const params = useParams();
   const hubId = params.hubId as string;
   const { user } = useAuth();
-  const api = useApi();
+  const api = useApiClient();
   const { hub } = useActiveHub();
   const { canManageHub } = useHubPermissions();
 
-  const [members, setMembers] = useState<HubMembershipPublic[]>([]);
-  const [users, setUsers] = useState<UserPublic[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState<ApiError | null>(null);
+  const settings = useResource(
+    async (client) => {
+      const [members, users] = await Promise.all([client.hubs.listMembers(hubId), client.users.list()]);
+      return { members, users };
+    },
+    [hubId],
+    { fallback: "Failed to load hub settings" }
+  );
+  const users = settings.data?.users;
   const [assignOpen, setAssignOpen] = useState(false);
-
-  useEffect(() => {
-    if (!api || !hubId) return;
-    loadAll();
-  }, [api, hubId]);
-
-  async function loadAll() {
-    if (!api || !hubId) return;
-    setLoading(true);
-    setLoadError(null);
-    try {
-      const [membersData, usersData] = await Promise.all([api.hubs.listMembers(hubId), api.users.list()]);
-      setMembers(membersData);
-      setUsers(usersData);
-    } catch (err) {
-      setLoadError(
-        err instanceof ApiError ? err : new ApiError(describeError(err, "Failed to load hub settings"), 0, "unknown")
-      );
-    } finally {
-      setLoading(false);
-    }
-  }
 
   const userMap = useMemo(() => {
     const map = new Map<string, UserPublic>();
-    users.forEach((u) => map.set(u.id, u));
+    users?.forEach((u) => map.set(u.id, u));
     return map;
   }, [users]);
 
   /** Rejections surface in the modal's banner; it closes itself on success. */
-  async function handleAssign(userId: string, role: string) {
-    if (!api || !hubId) throw new Error("Not signed in");
-    const assigned = await api.hubs.assignMember(hubId, {
-      user_id: userId,
-      role: role as "viewer" | "editor" | "admin",
-    });
-    setMembers((prev) => {
-      const filtered = prev.filter((m) => m.user_id !== assigned.user_id);
-      return [...filtered, assigned];
-    });
+  async function handleAssign(userId: string, role: HubRole) {
+    const assigned = await api.hubs.assignMember(hubId, { user_id: userId, role });
+    settings.setData((current) => ({
+      ...current,
+      members: [...current.members.filter((m) => m.user_id !== assigned.user_id), assigned],
+    }));
   }
 
   if (!user) return null;
@@ -104,9 +84,9 @@ export default function HubSettingsPage() {
       />
       <main className="flex-1 overflow-y-auto px-6 py-6">
         <div className="mx-auto max-w-5xl space-y-6">
-          {loadError ? (
-            <ErrorBanner message={loadError.message} />
-          ) : loading ? (
+          {settings.status === "error" ? (
+            <ErrorBanner message={settings.error.message} />
+          ) : settings.status === "loading" ? (
             <div className="flex justify-center py-12">
               <Spinner className="h-8 w-8" />
             </div>
@@ -134,7 +114,7 @@ export default function HubSettingsPage() {
                     Assign role
                   </Button>
                 </div>
-                {members.length === 0 ? (
+                {settings.data.members.length === 0 ? (
                   <p className="text-[13px] text-[#737686]">
                     No members yet. Assign a role to add someone.
                   </p>
@@ -148,7 +128,7 @@ export default function HubSettingsPage() {
                       </Tr>
                     </Thead>
                     <Tbody>
-                      {members.map((member) => {
+                      {settings.data.members.map((member) => {
                         const u = userMap.get(member.user_id);
                         return (
                           <Tr key={member.user_id}>
@@ -177,7 +157,7 @@ export default function HubSettingsPage() {
       </main>
 
       {assignOpen && (
-        <AssignRoleModal onClose={() => setAssignOpen(false)} onAssign={handleAssign} users={users} />
+        <AssignRoleModal onClose={() => setAssignOpen(false)} onAssign={handleAssign} users={users ?? []} />
       )}
     </>
   );
@@ -189,11 +169,11 @@ function AssignRoleModal({
   users,
 }: {
   onClose: () => void;
-  onAssign: (userId: string, role: string) => Promise<void>;
+  onAssign: (userId: string, role: HubRole) => Promise<void>;
   users: UserPublic[];
 }) {
   const [userId, setUserId] = useState("");
-  const [role, setRole] = useState("viewer");
+  const [role, setRole] = useState<HubRole>("viewer");
 
   const options = users.map((u) => ({
     value: u.id,
@@ -222,7 +202,7 @@ function AssignRoleModal({
         label="Role"
         options={ROLE_OPTIONS}
         value={role}
-        onChange={(e) => setRole(e.target.value)}
+        onChange={(e) => setRole(e.target.value as HubRole)}
       />
       <p className="flex items-start gap-1.5 text-[13px] text-[#737686]">
         <Icon name="info" className="mt-0.5 text-[16px]" />
@@ -232,7 +212,7 @@ function AssignRoleModal({
   );
 }
 
-function RoleBadge({ role }: { role: "viewer" | "editor" | "admin" }) {
+function RoleBadge({ role }: { role: HubRole }) {
   const styles = {
     admin: "bg-[#2563EB] text-white",
     editor: "bg-[#3E3FCC] text-white",

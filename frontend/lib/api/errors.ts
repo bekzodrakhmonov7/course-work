@@ -71,3 +71,12 @@ export function describeError(err: unknown, fallback: string): string {
 export function isApiError(err: unknown, kind?: ApiErrorKind): err is ApiError {
   return err instanceof ApiError && (kind === undefined || err.kind === kind);
 }
+
+/**
+ * Any thrown value as an `ApiError`: a real one passes through, anything else
+ * becomes `kind: "unknown"` with `describeError`'s text. Load-state machines
+ * (`useResource`, the shell providers) store this so callers branch on `kind`.
+ */
+export function toApiError(err: unknown, fallback: string): ApiError {
+  return err instanceof ApiError ? err : new ApiError(describeError(err, fallback), 0, "unknown");
+}

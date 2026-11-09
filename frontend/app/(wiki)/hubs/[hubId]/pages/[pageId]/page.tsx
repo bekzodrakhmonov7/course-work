@@ -1,64 +1,48 @@
 "use client";
 
-import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
-import { useApi } from "@/components/auth-provider";
-import { useActiveHub, useHubPermissions, WikiTopbar, WikiSkeleton } from "@/components/shell";
+import { useActiveHub, useApiClient, useHubPermissions, WikiTopbar, WikiSkeleton } from "@/components/shell";
 import { Icon } from "@/components/ui/icon";
 import { ErrorBanner } from "@/components/ui/error-banner";
+import { useResource } from "@/components/ui/use-resource";
 import { PageContent, VersionHistory, ViewingVersionBanner, useVersionHistory } from "@/components/page-content";
 import { displayName, timeAgo } from "@/lib/utils";
-import { ApiError, describeError, type PagePublic } from "@/lib/api";
 import { DeletePageButton } from "./delete-page-button";
 
 export default function PageReaderPage() {
   const { hubId, pageId } = useParams<{ hubId: string; pageId: string }>();
   const router = useRouter();
-  const api = useApi();
+  const api = useApiClient();
   const { hub, refreshPages } = useActiveHub();
   const { canEditPages } = useHubPermissions();
-  const [page, setPage] = useState<PagePublic | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState<ApiError | null>(null);
+  const pageRes = useResource((client) => client.pages.get(hubId, pageId), [hubId, pageId], {
+    fallback: "Failed to load page",
+  });
 
   const history = useVersionHistory({
     hubId,
     pageId,
     onRestored: (restored) => {
-      setPage(restored);
+      pageRes.setData(() => restored);
       void refreshPages(); // the restored title may differ
     },
   });
   const { viewing } = history;
 
-  useEffect(() => {
-    if (!api || !hubId || !pageId) return;
-    setLoading(true);
-    setLoadError(null);
-    api.pages
-      .get(hubId, pageId)
-      .then(setPage)
-      .catch((err) =>
-        setLoadError(err instanceof ApiError ? err : new ApiError(describeError(err, "Failed to load page"), 0, "unknown"))
-      )
-      .finally(() => setLoading(false));
-  }, [api, hubId, pageId]);
-
   async function deletePage() {
-    if (!api) return;
     await api.pages.remove(hubId, pageId);
     await refreshPages();
     router.push(`/hubs/${hubId}`);
   }
 
-  if (loading) return <WikiSkeleton />;
+  if (pageRes.status === "loading") return <WikiSkeleton />;
 
-  if (loadError) {
+  if (pageRes.status === "error") {
     return (
       <main className="flex-1 p-6">
-        <ErrorBanner message={loadError.message} />
-        {loadError.kind === "not_found" && (
+        <ErrorBanner message={pageRes.error.message} />
+        {pageRes.error.kind === "not_found" && (
           <Link href={`/hubs/${hub.id}`} className="mt-4 inline-block text-sm font-medium text-[#2563EB] hover:underline">
             Back to hub
           </Link>
@@ -67,8 +51,7 @@ export default function PageReaderPage() {
     );
   }
 
-  if (!page) return null;
-
+  const page = pageRes.data;
   const shown = viewing ?? page;
 
   return (

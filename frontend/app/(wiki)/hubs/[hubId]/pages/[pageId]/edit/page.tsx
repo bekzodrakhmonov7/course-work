@@ -1,61 +1,44 @@
 "use client";
 
-import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
-import { useApi } from "@/components/auth-provider";
-import { useActiveHub, WikiSkeleton } from "@/components/shell";
+import { useActiveHub, useApiClient, WikiSkeleton } from "@/components/shell";
 import { PageEditor } from "@/components/page-editor";
 import { ErrorBanner } from "@/components/ui/error-banner";
-import { ApiError, describeError, type PagePublic } from "@/lib/api";
+import { useResource } from "@/components/ui/use-resource";
 
 export default function PageEditorPage() {
   const params = useParams<{ pageId: string }>();
   const router = useRouter();
-  const api = useApi();
+  const api = useApiClient();
   const { hub, refreshPages } = useActiveHub();
-  const [page, setPage] = useState<PagePublic | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState<ApiError | null>(null);
-
-  useEffect(() => {
-    if (!api || !params.pageId) return;
-    setLoading(true);
-    setLoadError(null);
-    api.pages
-      .get(hub.id, params.pageId)
-      .then(setPage)
-      .catch((err) =>
-        setLoadError(
-          err instanceof ApiError ? err : new ApiError(describeError(err, "Failed to load page"), 0, "unknown")
-        )
-      )
-      .finally(() => setLoading(false));
-  }, [api, hub.id, params.pageId]);
+  const pageRes = useResource((client) => client.pages.get(hub.id, params.pageId), [hub.id, params.pageId], {
+    fallback: "Failed to load page",
+    enabled: Boolean(params.pageId),
+  });
 
   /** Rejections surface in the editor's banner. */
   async function handleSave(title: string, content: string) {
-    if (!api || !params.pageId) throw new Error("Not signed in");
     await api.pages.update(hub.id, params.pageId, { title, content });
     await refreshPages();
     router.push(`/hubs/${hub.id}/pages/${params.pageId}`);
   }
 
   function handleCancel() {
-    if (page) {
-      router.push(`/hubs/${hub.id}/pages/${page.id}`);
+    if (pageRes.data) {
+      router.push(`/hubs/${hub.id}/pages/${pageRes.data.id}`);
     } else {
       router.push(`/hubs/${hub.id}`);
     }
   }
 
-  if (loading) return <WikiSkeleton />;
+  if (pageRes.status === "loading") return <WikiSkeleton />;
 
-  if (loadError) {
+  if (pageRes.status === "error") {
     return (
       <main className="flex-1 p-6">
-        <ErrorBanner message={loadError.message} />
-        {loadError.kind === "not_found" && (
+        <ErrorBanner message={pageRes.error.message} />
+        {pageRes.error.kind === "not_found" && (
           <Link href={`/hubs/${hub.id}`} className="mt-4 inline-block text-sm font-medium text-[#2563EB] hover:underline">
             Back to hub
           </Link>
@@ -64,7 +47,7 @@ export default function PageEditorPage() {
     );
   }
 
-  if (!page) return null;
+  const page = pageRes.data;
 
   return (
     <PageEditor
