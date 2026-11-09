@@ -1,6 +1,6 @@
 "use client";
 
-import { useLayoutEffect, useMemo } from "react";
+import { useCallback, useLayoutEffect, useMemo, useState } from "react";
 import { useApi } from "@/components/auth-provider";
 import type { AttachmentPublic } from "@/lib/api";
 import { downloadAttachment } from "./download";
@@ -18,21 +18,28 @@ export interface UseAttachmentsOptions {
 const SCAN_DELAY_MS = 50;
 
 /**
- * Brings attachment references inside `containerRef` to life: image
+ * Brings attachment references inside a container to life: image
  * references get a signed link as `src`, file links download through the
  * backend when clicked, and references the page does not own are marked
  * `data-unavailable`. Watches the container itself, so callers never
  * schedule a rescan.
  *
+ * Returns a callback ref to put on the container. A callback ref, not a
+ * RefObject, because the container often mounts after the first render
+ * (the reader shows a skeleton while loading) and the hook must notice.
+ *
  * Inside a Tiptap editor only attributes are ever written: ProseMirror does
  * not read attribute changes back into the document, but it does read text
  * and node replacements.
  */
-export function useAttachments(
-  containerRef: React.RefObject<HTMLElement | null>,
-  { hubId, pageId, attachments }: UseAttachmentsOptions
-): void {
+export function useAttachments({
+  hubId,
+  pageId,
+  attachments,
+}: UseAttachmentsOptions): (element: HTMLElement | null) => void {
   const api = useApi();
+  const [container, setContainer] = useState<HTMLElement | null>(null);
+  const containerRef = useCallback((element: HTMLElement | null) => setContainer(element), []);
 
   const resolver = useMemo(() => {
     if (!api || !hubId || !pageId) return null;
@@ -42,8 +49,8 @@ export function useAttachments(
   const attachmentsKey = attachments.map((a) => a.id).join("\n");
 
   useLayoutEffect(() => {
-    const container = containerRef.current;
     if (!container || !api || !hubId || !pageId || !resolver) return;
+    const root: HTMLElement = container;
 
     const byId = new Map(attachments.map((a) => [a.id, a]));
     const knownIds = new Set(byId.keys());
@@ -52,7 +59,7 @@ export function useAttachments(
 
     function scan() {
       if (cancelled) return;
-      const found = findRefs(container!);
+      const found = findRefs(root);
       if (found.length === 0) return;
       const plan = resolver!.plan(
         found.map(({ id, kind }) => ({ id, kind })),
@@ -75,7 +82,7 @@ export function useAttachments(
     }
 
     const observer = new MutationObserver(schedule);
-    observer.observe(container, {
+    observer.observe(root, {
       childList: true,
       subtree: true,
       attributes: true,
@@ -96,7 +103,7 @@ export function useAttachments(
         console.error("Failed to download attachment:", id, err);
       });
     };
-    container.addEventListener("click", onClick, true);
+    root.addEventListener("click", onClick, true);
 
     scan();
 
@@ -104,11 +111,13 @@ export function useAttachments(
       cancelled = true;
       if (timer) clearTimeout(timer);
       observer.disconnect();
-      container.removeEventListener("click", onClick, true);
+      root.removeEventListener("click", onClick, true);
     };
     // attachmentsKey stands in for `attachments` so a new array with the same ids is a no-op.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [containerRef, api, hubId, pageId, resolver, attachmentsKey]);
+  }, [container, api, hubId, pageId, resolver, attachmentsKey]);
+
+  return containerRef;
 }
 
 interface FoundElement extends FoundRef {

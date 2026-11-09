@@ -58,7 +58,6 @@ export function PageEditor({
   const [attachments, setAttachments] =
     useState<AttachmentPublic[]>(initialAttachments);
   const [editorTick, setEditorTick] = useState(0);
-  const editorContainerRef = useRef<HTMLDivElement>(null);
 
   const canAttach = Boolean(hubId && pageId && api);
 
@@ -77,7 +76,7 @@ export function PageEditor({
   });
 
   // Attachment references in the editor DOM: signed links, downloads, unavailable marks.
-  useAttachments(editorContainerRef, { hubId, pageId, attachments });
+  const editorContainerRef = useAttachments({ hubId, pageId, attachments });
 
   // Re-render on every editor transaction (toolbar active-states).
   useEffect(() => {

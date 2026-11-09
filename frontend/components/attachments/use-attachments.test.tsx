@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, waitFor } from "@testing-library/react";
-import { useRef } from "react";
+import { useEffect, useState } from "react";
 import type { AttachmentPublic } from "@/lib/api";
 import { fakeHub, fakePage, type FakeApi } from "@/lib/api/fake";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
@@ -27,9 +27,24 @@ function attachment(overrides: Partial<AttachmentPublic>): AttachmentPublic {
 const IMAGE = attachment({ id: "img-1", filename: "pic.png", content_type: "image/png", is_image: true });
 const DOC = attachment({ id: "doc-1", filename: "report.pdf", content_type: "application/pdf" });
 
-function Content({ html, attachments }: { html: string; attachments: AttachmentPublic[] }) {
-  const ref = useRef<HTMLDivElement>(null);
-  useAttachments(ref, { hubId: HUB, pageId: PAGE, attachments });
+function Content({
+  html,
+  attachments,
+  mountAfterMs,
+}: {
+  html: string;
+  attachments: AttachmentPublic[];
+  /** Renders a stand-in first and the container later, like the reader's skeleton. */
+  mountAfterMs?: number;
+}) {
+  const ref = useAttachments({ hubId: HUB, pageId: PAGE, attachments });
+  const [mounted, setMounted] = useState(mountAfterMs === undefined);
+  useEffect(() => {
+    if (mountAfterMs === undefined) return;
+    const t = setTimeout(() => setMounted(true), mountAfterMs);
+    return () => clearTimeout(t);
+  }, [mountAfterMs]);
+  if (!mounted) return <div data-testid="skeleton" />;
   return <div ref={ref} data-testid="content" dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
@@ -67,6 +82,19 @@ describe("useAttachments", () => {
     const img = content(container).querySelector("img")!;
     expect(img.getAttribute("alt")).toBe("pic.png");
     expect(img.hasAttribute("data-unavailable")).toBe(false);
+  });
+
+  it("attaches to a container that mounts after the first render, with no change in inputs", async () => {
+    const api = setup();
+    const { container } = renderWithApi(
+      <Content html='<img src="attachment:img-1">' attachments={[IMAGE, DOC]} mountAfterMs={150} />,
+      api
+    );
+    // Let the signed-in api arrive while only the skeleton is on screen.
+    await waitFor(() => expect(container.querySelector('[data-testid="skeleton"]')).not.toBeNull());
+    await waitFor(() => {
+      expect(content(container)?.querySelector("img")?.getAttribute("src")).toBe("blob:fake/img-1");
+    });
   });
 
   it("resolves an image that appears in the container later, without any revision bump", async () => {

@@ -30,7 +30,6 @@ export default function PageReaderPage() {
   const [page, setPage] = useState<PagePublic | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<ApiError | null>(null);
-  const contentRef = useRef<HTMLDivElement>(null);
 
   // Version dropdown / browsing state
   const [versions, setVersions] = useState<PageVersionPublic[]>([]);
@@ -106,7 +105,7 @@ export default function PageReaderPage() {
   // Attachment references in the rendered content: signed links, downloads,
   // unavailable marks. The hook watches the container, so switching versions
   // needs no signal from here.
-  useAttachments(contentRef, {
+  const contentRef = useAttachments({
     hubId: params.hubId,
     pageId: params.pageId,
     attachments: page?.attachments ?? EMPTY_ATTACHMENTS,
