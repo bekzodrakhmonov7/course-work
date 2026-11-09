@@ -8,13 +8,13 @@ from uuid import UUID
 from langchain_core.documents import Document
 from langchain_core.retrievers import BaseRetriever
 from pgvector import Vector
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from course_work.deps import get_accessible_hub_ids
-from course_work.models import User
-from course_work.services.ai.factory import get_embedding, get_embedding_dimension
-from course_work.services.rag.vectors import pad_vector
+from course_work.models import MAX_EMBEDDING_DIM, PageChunk, User
+from course_work.services.ai.factory import get_embedding
+from course_work.services.rag.vectors import cosine_distance, pad_vector
 
 from pydantic import ConfigDict
 
@@ -37,9 +37,10 @@ class HubScopedRetriever(BaseRetriever):
             return []
 
         query_vec_raw = await embedding_model.aembed_query(query)
-        dim = get_embedding_dimension()
-        if dim is None:
-            dim = len(query_vec_raw)
+        # The indexer stores each chunk's real vector length in `dimension`, so
+        # match on the query vector's real length. The provider registry is not
+        # a reliable source for it (a model may return more than it lists).
+        dim = len(query_vec_raw)
         query_vec = pad_vector(query_vec_raw)
 
         # If a hub scope is set, verify the user has access and restrict to that hub.
@@ -55,6 +56,31 @@ class HubScopedRetriever(BaseRetriever):
             if not hub_ids:
                 return []
 
+        if self.session.get_bind().dialect.name == "postgresql":
+            rows = await self._search_pgvector(hub_ids, query_vec, dim)
+        else:
+            rows = await self._search_in_python(hub_ids, query_vec, dim)
+
+        return [
+            Document(
+                page_content=row["content"],
+                metadata={
+                    "chunk_id": str(row["id"]),
+                    "page_id": str(row["page_id"]),
+                    "hub_id": str(row["hub_id"]),
+                    "chunk_index": row["chunk_index"],
+                    "source_type": _source_type_value(row["source_type"]),
+                    "attachment_id": str(row["attachment_id"]) if row["attachment_id"] else None,
+                    "score": float(row["score"]),
+                },
+            )
+            for row in rows
+        ]
+
+    async def _search_pgvector(
+        self, hub_ids: list[UUID], query_vec: list[float], dim: int
+    ) -> list[dict[str, Any]]:
+        """Nearest chunks by cosine distance, ranked inside Postgres."""
         hub_id_placeholders = ", ".join(f":hub_{i}" for i in range(len(hub_ids)))
         params: dict[str, Any] = {f"hub_{i}": str(hid) for i, hid in enumerate(hub_ids)}
         # Use pgvector's canonical text serializer so numpy scalars, arrays,
@@ -81,25 +107,43 @@ class HubScopedRetriever(BaseRetriever):
         """)
 
         result = await self.session.execute(sql, params)
-        rows = result.mappings().all()
+        return [dict(row) for row in result.mappings().all()]
 
-        docs: list[Document] = []
-        for row in rows:
-            docs.append(
-                Document(
-                    page_content=row["content"],
-                    metadata={
-                        "chunk_id": str(row["id"]),
-                        "page_id": str(row["page_id"]),
-                        "hub_id": str(row["hub_id"]),
-                        "chunk_index": row["chunk_index"],
-                        "source_type": row["source_type"],
-                        "attachment_id": str(row["attachment_id"]) if row["attachment_id"] else None,
-                        "score": float(row["score"]),
-                    },
-                )
-            )
-        return docs
+    async def _search_in_python(
+        self, hub_ids: list[UUID], query_vec: list[float], dim: int
+    ) -> list[dict[str, Any]]:
+        """The same ranking without pgvector, for SQLite (local development, tests).
+
+        Loads every candidate chunk and scores it here, so it only suits small
+        knowledge bases; production runs on Postgres and never takes this path.
+        """
+        result = await self.session.scalars(
+            select(PageChunk).where(PageChunk.hub_id.in_(hub_ids), PageChunk.dimension == dim)
+        )
+        scored = [
+            (cosine_distance(query_vec, chunk.embedding), chunk)
+            for chunk in result
+            if chunk.embedding
+        ]
+        scored.sort(key=lambda pair: pair[0])
+        return [
+            {
+                "id": chunk.id,
+                "page_id": chunk.page_id,
+                "hub_id": chunk.hub_id,
+                "chunk_index": chunk.chunk_index,
+                "content": chunk.content,
+                "source_type": chunk.source_type,
+                "attachment_id": chunk.attachment_id,
+                "score": score,
+            }
+            for score, chunk in scored[: self.top_k]
+        ]
 
     def _get_relevant_documents(self, query: str, *, run_manager: Any = None) -> list[Document]:
         raise NotImplementedError("Use _aget_relevant_documents (async)")
+
+
+def _source_type_value(source_type: Any) -> str:
+    """Raw SQL yields the enum's text; the ORM yields the enum member."""
+    return getattr(source_type, "value", source_type)

@@ -1,13 +1,15 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useActiveHub, useApiClient } from "@/components/shell";
+import { useActiveHub, useApiClient, useHubPermissions, useRequireAccess } from "@/components/shell";
 import { PageEditor } from "@/components/page-editor";
 
 export default function NewPagePage() {
   const router = useRouter();
   const api = useApiClient();
   const { hub, refreshPages } = useActiveHub();
+  const { canEditPages } = useHubPermissions();
+  const allowed = useRequireAccess(canEditPages, `/hubs/${hub.id}`);
 
   /** Rejections surface in the editor's banner. */
   async function handleCreate(title: string, content: string) {
@@ -15,6 +17,8 @@ export default function NewPagePage() {
     await refreshPages();
     router.push(`/hubs/${hub.id}/pages/${page.id}`);
   }
+
+  if (!allowed) return null;
 
   return (
     <PageEditor

@@ -178,6 +178,8 @@ export function WikiSidebar() {
                       </span>
                       <button
                         onClick={(e) => handleDeleteChatSession(session.id, e)}
+                        title="Delete chat"
+                        aria-label={`Delete chat: ${session.title || "New chat"}`}
                         className="opacity-0 group-hover:opacity-100 p-0.5 hover:bg-[#E2E8F0] rounded transition-opacity shrink-0"
                       >
                         <Icon name="delete" className="text-[14px] text-[#94A3B8]" />

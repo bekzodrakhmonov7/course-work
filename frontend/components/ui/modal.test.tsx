@@ -30,6 +30,22 @@ describe("Modal", () => {
     expect(screen.getByLabelText("Name")).toBeTruthy();
   });
 
+  it("puts focus in the first control of the body, not on the close button", () => {
+    renderModal();
+    expect(document.activeElement).toBe(screen.getByLabelText("Name"));
+  });
+
+  it("skips hidden and disabled controls when choosing where focus goes", () => {
+    render(
+      <Modal isOpen onClose={vi.fn()} title="Attach">
+        <input type="file" aria-label="File" />
+        <input aria-label="Locked" disabled />
+        <button type="button">Choose a file</button>
+      </Modal>
+    );
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Choose a file" }));
+  });
+
   it("renders nothing while closed", () => {
     renderModal({ isOpen: false });
     expect(screen.queryByRole("dialog")).toBeNull();

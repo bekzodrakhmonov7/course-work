@@ -18,13 +18,15 @@ export default function HubLayout({ children }: { children: ReactNode }) {
   if (hub.status === "ready") return <>{children}</>;
 
   if (hub.status === "error") {
-    const retryable = hub.error.kind !== "not_found" && hub.error.kind !== "forbidden";
+    // An id that is not even well-formed (422) names no hub: same as not found.
+    const malformed = hub.error.kind === "validation";
+    const retryable = hub.error.kind !== "not_found" && hub.error.kind !== "forbidden" && !malformed;
     return (
       <>
         <WikiTopbar breadcrumbs={[{ label: "Home", href: "/dashboard" }]} />
         <main className="flex-1 p-6">
           <ErrorBanner
-            message={hub.error.message}
+            message={malformed ? "Hub not found" : hub.error.message}
             action={
               retryable ? (
                 <Button size="sm" variant="secondary" onClick={hub.retry}>

@@ -37,8 +37,9 @@ def _get_chunker() -> Any:
         from docling_core.transforms.chunker.tokenizer.huggingface import HuggingFaceTokenizer
 
         settings = get_settings()
-        tokenizer = HuggingFaceTokenizer(
-            tokenizer=settings.ai_chunk_tokenizer,
+        # `ai_chunk_tokenizer` is a model name; the class itself wants a loaded tokenizer.
+        tokenizer = HuggingFaceTokenizer.from_pretrained(
+            model_name=settings.ai_chunk_tokenizer,
             max_tokens=settings.ai_chunk_size,
         )
         _chunker = HybridChunker(tokenizer=tokenizer)

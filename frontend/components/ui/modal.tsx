@@ -23,6 +23,10 @@ const PANEL_WIDTH: Record<NonNullable<ModalProps["size"]>, string> = {
   lg: "max-w-[720px]",
 };
 
+/** The first thing a keyboard user should land on inside the body. */
+const FIRST_CONTROL =
+  "input:not([type=hidden]):not([type=file]):not(:disabled), select:not(:disabled), textarea:not(:disabled), button:not(:disabled)";
+
 /**
  * A modal on the native `<dialog>` element: `showModal()` gives it the top
  * layer, the focus trap, Escape and `::backdrop`; the browser returns focus
@@ -31,6 +35,7 @@ const PANEL_WIDTH: Record<NonNullable<ModalProps["size"]>, string> = {
  */
 export function Modal({ isOpen, onClose, title, size = "sm", children }: ModalProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
   // Read the latest props from native event handlers without re-binding them.
   const isOpenRef = useRef(isOpen);
@@ -45,6 +50,10 @@ export function Modal({ isOpen, onClose, title, size = "sm", children }: ModalPr
     if (!isOpen || !dialog) return;
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     if (!dialog.open) dialog.showModal();
+    // showModal() focuses the first focusable element, which is the close
+    // button in the header. A form wants its first control instead; React's
+    // `autoFocus` cannot say so, because it runs before the dialog is shown.
+    bodyRef.current?.querySelector<HTMLElement>(FIRST_CONTROL)?.focus();
     return () => {
       if (dialog.open) dialog.close();
       if (opener?.isConnected) opener.focus();
@@ -102,7 +111,9 @@ export function Modal({ isOpen, onClose, title, size = "sm", children }: ModalPr
           <Icon name="close" />
         </button>
       </div>
-      <div className="px-5 py-4">{children}</div>
+      <div ref={bodyRef} className="px-5 py-4">
+        {children}
+      </div>
     </dialog>
   );
 }

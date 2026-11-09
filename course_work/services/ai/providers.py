@@ -46,7 +46,7 @@ _PROVIDERS: dict[str, ProviderInfo] = {
         default_temperature=1.0,
         embedding_models=[
             {"name": "gemini-embedding-2", "dim": 3072},
-            {"name": "gemini-embedding-001", "dim": 768},
+            {"name": "gemini-embedding-001", "dim": 3072},
         ],
     ),
     "ollama": ProviderInfo(

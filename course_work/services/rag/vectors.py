@@ -1,6 +1,7 @@
 """Shared vector utilities for RAG embedding."""
 
 import json
+import math
 
 from course_work.models import MAX_EMBEDDING_DIM
 
@@ -29,3 +30,16 @@ def pad_vector(vec: list[float]) -> list[float]:
     if len(vec) >= MAX_EMBEDDING_DIM:
         return vec[:MAX_EMBEDDING_DIM]
     return vec + [0.0] * (MAX_EMBEDDING_DIM - len(vec))
+
+
+def cosine_distance(a: list[float], b: list[float]) -> float:
+    """Cosine distance (1 - cosine similarity), matching pgvector's `<=>`.
+
+    A zero vector has no direction, so its distance to anything is 1.
+    """
+    dot = sum(x * y for x, y in zip(a, b))
+    norm_a = math.sqrt(sum(x * x for x in a))
+    norm_b = math.sqrt(sum(y * y for y in b))
+    if norm_a == 0.0 or norm_b == 0.0:
+        return 1.0
+    return 1.0 - dot / (norm_a * norm_b)

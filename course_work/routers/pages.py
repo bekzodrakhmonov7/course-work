@@ -315,12 +315,16 @@ async def delete_page(
     page = await _get_hub_page(session, hub_id, page_id)
 
     # Delete attachment files from Supabase Storage before the DB rows vanish.
-    storage_service = get_storage_service()
-    for attachment in list(page.attachments):
-        try:
-            await storage_service.delete_file(attachment.storage_path)
-        except Exception:
-            pass
+    # A page without attachments never touches storage, so it can be deleted
+    # where storage is not configured.
+    attachments = list(page.attachments)
+    if attachments:
+        storage_service = get_storage_service()
+        for attachment in attachments:
+            try:
+                await storage_service.delete_file(attachment.storage_path)
+            except Exception:
+                pass
 
     await session.delete(page)
     await session.commit()

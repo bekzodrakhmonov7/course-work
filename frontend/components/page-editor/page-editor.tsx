@@ -14,6 +14,7 @@ import { AttachFileModal, insertAttachment, useAttachments } from "@/components/
 import { editorExtensions } from "@/components/page-content";
 import { useApi } from "@/components/auth-provider";
 import type { AttachmentPublic, PagePublic } from "@/lib/api";
+import { stripTrailingEmptyParagraphs } from "./content-html";
 import { EditorToolbar } from "./editor-toolbar";
 
 export type PageEditorMode = "create" | "edit";
@@ -82,7 +83,7 @@ export function PageEditor({
   const save = useAsyncAction(
     async () => {
       if (!editor) return;
-      await onSave(title.trim(), editor.getHTML());
+      await onSave(title.trim(), stripTrailingEmptyParagraphs(editor.getHTML()));
     },
     { fallback: "Failed to save" }
   );

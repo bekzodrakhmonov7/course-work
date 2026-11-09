@@ -4,9 +4,20 @@ export function cn(...inputs: (string | undefined | null | false)[]): string {
   return inputs.filter(Boolean).join(" ");
 }
 
+const HAS_ZONE = /(?:Z|[+-]\d{2}:?\d{2})$/i;
+
+/**
+ * Parse a timestamp from the API. The backend's clocks are UTC; some
+ * databases (SQLite) return the value without an offset, and `new Date`
+ * would read that as the browser's local time. No offset means UTC here.
+ */
+export function parseApiDate(value: string): Date {
+  return new Date(HAS_ZONE.test(value) ? value : `${value}Z`);
+}
+
 export function timeAgo(dateStr: string): string {
   const now = Date.now();
-  const date = new Date(dateStr).getTime();
+  const date = parseApiDate(dateStr).getTime();
   const diff = now - date;
   const mins = Math.floor(diff / 60000);
   if (mins < 1) return "just now";
@@ -15,11 +26,11 @@ export function timeAgo(dateStr: string): string {
   if (hours < 24) return `${hours}h ago`;
   const days = Math.floor(hours / 24);
   if (days < 30) return `${days}d ago`;
-  return new Date(dateStr).toLocaleDateString();
+  return parseApiDate(dateStr).toLocaleDateString();
 }
 
 export function formatDate(iso: string): string {
-  return new Date(iso).toLocaleDateString(undefined, {
+  return parseApiDate(iso).toLocaleDateString(undefined, {
     year: "numeric",
     month: "short",
     day: "numeric",

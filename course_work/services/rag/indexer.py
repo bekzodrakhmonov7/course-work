@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from uuid import UUID
 
@@ -70,7 +71,9 @@ async def _delete_attachment_chunks(session: AsyncSession, attachment_id: UUID) 
 
 async def index_page_content(session: AsyncSession, page: Page) -> int:
     """Extract, chunk, embed, and store page content. Returns chunk count."""
-    chunks = extract_and_chunk_html(page.content, title=page.title)
+    # Docling is synchronous and slow to warm up; run it off the event loop so
+    # other requests are served while a page is being chunked.
+    chunks = await asyncio.to_thread(extract_and_chunk_html, page.content, title=page.title)
     if not chunks:
         await _delete_page_content_chunks(session, page.id)
         await session.commit()
@@ -106,7 +109,7 @@ async def index_attachment(session: AsyncSession, page: Page, attachment: Attach
         logger.warning("Failed to download attachment %s: %s", attachment.id, exc)
         return 0
 
-    chunks = extract_and_chunk_bytes(content, attachment.content_type, attachment.filename)
+    chunks = await asyncio.to_thread(extract_and_chunk_bytes, content, attachment.content_type, attachment.filename)
     if not chunks:
         await _delete_attachment_chunks(session, attachment.id)
         await session.commit()

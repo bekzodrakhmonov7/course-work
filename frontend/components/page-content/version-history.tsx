@@ -44,7 +44,7 @@ export function VersionHistory({ latestNumber, versions, loading, open, onOpenCh
       </button>
 
       {open && (
-        <div className="absolute left-0 top-full z-20 mt-1 w-64 rounded-xl border border-[#C3C6D7] bg-white shadow-2xl overflow-hidden">
+        <div className="absolute right-0 top-full z-20 mt-1 w-64 rounded-xl border border-[#C3C6D7] bg-white shadow-2xl overflow-hidden">
           <div className="px-3 py-1.5 border-b border-[#C3C6D7] bg-[#F8F9FE]">
             <span className="text-xs font-semibold uppercase tracking-wider text-[#737686]">Version history</span>
           </div>

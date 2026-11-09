@@ -293,3 +293,126 @@ async def test_no_embedding_model_configured_graceful(client_and_session):
                 page = await session.get(Page, uuid.UUID(page_id))
                 with pytest.raises(RuntimeError, match="No embedding model configured"):
                     await index_page_content(session, page)
+
+
+# ---------- Retriever tests (real HubScopedRetriever, fake embeddings) ----------
+
+
+def test_cosine_distance_matches_pgvector_semantics():
+    from course_work.services.rag.vectors import cosine_distance
+
+    assert cosine_distance([1.0, 0.0], [1.0, 0.0]) == pytest.approx(0.0)
+    assert cosine_distance([1.0, 0.0], [0.0, 1.0]) == pytest.approx(1.0)
+    assert cosine_distance([1.0, 0.0], [-1.0, 0.0]) == pytest.approx(2.0)
+    # Zero padding does not change the angle; a zero vector has no direction.
+    assert cosine_distance([1.0, 2.0], [1.0, 2.0, 0.0, 0.0]) == pytest.approx(0.0)
+    assert cosine_distance([0.0, 0.0], [1.0, 0.0]) == 1.0
+
+
+async def _hub_with_indexed_page(client, testing_session, token, hub_name, chunk_texts, embedding):
+    """Create a hub with one page and index `chunk_texts` for it with `embedding`."""
+    from course_work.models import Page
+    from course_work.services.rag.indexer import index_page_content
+
+    hub_resp = await client.post("/hubs", headers=auth_header(token), json={"name": hub_name, "description": "test"})
+    assert hub_resp.status_code == 201, hub_resp.text
+    hub_id = hub_resp.json()["id"]
+    page_resp = await client.post(
+        f"/hubs/{hub_id}/pages",
+        headers=auth_header(token),
+        json={"title": f"{hub_name} page", "content": "<p>stored</p>"},
+    )
+    assert page_resp.status_code == 201, page_resp.text
+    page_id = page_resp.json()["id"]
+
+    with patch("course_work.services.rag.indexer.extract_and_chunk_html", return_value=chunk_texts):
+        with patch("course_work.services.rag.indexer.get_embedding", return_value=embedding):
+            async with testing_session() as session:
+                page = await session.get(Page, uuid.UUID(page_id))
+                assert await index_page_content(session, page) == len(chunk_texts)
+    return hub_id, page_id
+
+
+async def test_retriever_ranks_the_matching_chunk_first(client_and_session):
+    """The whole retrieval path runs on SQLite: embed the query, rank chunks, build documents."""
+    from langchain_core.embeddings import DeterministicFakeEmbedding
+    from course_work.models import User
+    from course_work.services.rag.retriever import HubScopedRetriever
+
+    client, testing_session = client_and_session
+    await register(client, "ret1@test.com")
+    token = await login(client, "ret1@test.com")
+    embedding = DeterministicFakeEmbedding(size=64)
+    texts = ["The capital of Testland is Quillport.", "Bananas are yellow.", "Tiptap is an editor."]
+    hub_id, page_id = await _hub_with_indexed_page(client, testing_session, token, "Ret Hub", texts, embedding)
+
+    with patch("course_work.services.rag.retriever.get_embedding", return_value=embedding):
+        async with testing_session() as session:
+            user = await session.scalar(select(User).where(User.email == "ret1@test.com"))
+            retriever = HubScopedRetriever(session=session, user=user, top_k=2, hub_scope=uuid.UUID(hub_id))
+            # The fake embedding maps equal text to equal vectors, so the exact chunk is nearest.
+            docs = await retriever._aget_relevant_documents("Bananas are yellow.")
+
+    assert len(docs) == 2
+    assert docs[0].page_content == "Bananas are yellow."
+    assert docs[0].metadata["score"] == pytest.approx(0.0, abs=1e-9)
+    assert docs[0].metadata["score"] <= docs[1].metadata["score"]
+    assert docs[0].metadata["page_id"] == page_id
+    assert docs[0].metadata["hub_id"] == hub_id
+    assert docs[0].metadata["source_type"] == "page"
+    assert docs[0].metadata["attachment_id"] is None
+
+
+async def test_retriever_matches_on_the_real_vector_length(client_and_session):
+    """Chunks stored with another model's vector length are not candidates."""
+    from langchain_core.embeddings import DeterministicFakeEmbedding
+    from course_work.models import User
+    from course_work.services.rag.retriever import HubScopedRetriever
+
+    client, testing_session = client_and_session
+    await register(client, "ret2@test.com")
+    token = await login(client, "ret2@test.com")
+    hub_id, _ = await _hub_with_indexed_page(
+        client, testing_session, token, "Dim Hub", ["Old model chunk."], DeterministicFakeEmbedding(size=32)
+    )
+
+    async with testing_session() as session:
+        user = await session.scalar(select(User).where(User.email == "ret2@test.com"))
+        retriever = HubScopedRetriever(session=session, user=user, hub_scope=uuid.UUID(hub_id))
+        with patch("course_work.services.rag.retriever.get_embedding", return_value=DeterministicFakeEmbedding(size=64)):
+            assert await retriever._aget_relevant_documents("Old model chunk.") == []
+        with patch("course_work.services.rag.retriever.get_embedding", return_value=DeterministicFakeEmbedding(size=32)):
+            docs = await retriever._aget_relevant_documents("Old model chunk.")
+            assert [d.page_content for d in docs] == ["Old model chunk."]
+
+
+async def test_retriever_only_searches_hubs_the_user_can_access(client_and_session):
+    from langchain_core.embeddings import DeterministicFakeEmbedding
+    from course_work.models import User
+    from course_work.services.rag.retriever import HubScopedRetriever
+
+    client, testing_session = client_and_session
+    await register(client, "owner@test.com")  # first user: global superadmin
+    owner_token = await login(client, "owner@test.com")
+    embedding = DeterministicFakeEmbedding(size=64)
+    hub_id, _ = await _hub_with_indexed_page(client, testing_session, owner_token, "Private Hub", ["Secret."], embedding)
+
+    # A plain user who is not a member of the hub.
+    created = await client.post(
+        "/users",
+        headers=auth_header(owner_token),
+        json={"email": "outsider@test.com", "password": "long-secure-password", "full_name": "Outsider"},
+    )
+    assert created.status_code == 201, created.text
+
+    with patch("course_work.services.rag.retriever.get_embedding", return_value=embedding):
+        async with testing_session() as session:
+            outsider = await session.scalar(select(User).where(User.email == "outsider@test.com"))
+            scoped = HubScopedRetriever(session=session, user=outsider, hub_scope=uuid.UUID(hub_id))
+            assert await scoped._aget_relevant_documents("Secret.") == []
+            unscoped = HubScopedRetriever(session=session, user=outsider)
+            assert await unscoped._aget_relevant_documents("Secret.") == []
+
+            owner = await session.scalar(select(User).where(User.email == "owner@test.com"))
+            visible = HubScopedRetriever(session=session, user=owner)
+            assert [d.page_content for d in await visible._aget_relevant_documents("Secret.")] == ["Secret."]
