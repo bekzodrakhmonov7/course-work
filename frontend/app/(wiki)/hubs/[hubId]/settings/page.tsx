@@ -35,7 +35,8 @@ export default function HubSettingsPage() {
       return { members, users };
     },
     [hubId],
-    { fallback: "Failed to load hub settings" }
+    // Load nothing while the redirect is pending; a denied caller would only get 403s.
+    { fallback: "Failed to load hub settings", enabled: allowed }
   );
   const users = settings.data?.users;
   const [assignOpen, setAssignOpen] = useState(false);

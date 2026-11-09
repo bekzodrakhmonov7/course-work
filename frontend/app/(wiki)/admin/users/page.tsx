@@ -53,7 +53,8 @@ function roleOptions(actor: UserPublic, target?: UserPublic): SelectOption[] {
 export default function AdminUsersPage() {
   const { user } = useAuth();
   const allowed = useRequireAccess(canManageUsers(user), "/dashboard");
-  const usersRes = useResource((api) => api.users.list(), [], { fallback: "Failed to load users" });
+  // Load nothing while the redirect is pending; a denied caller would only get 403s.
+  const usersRes = useResource((api) => api.users.list(), [], { fallback: "Failed to load users", enabled: allowed });
   const [createOpen, setCreateOpen] = useState(false);
   const [editingUser, setEditingUser] = useState<UserPublic | null>(null);
 
