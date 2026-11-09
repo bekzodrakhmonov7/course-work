@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { useEditor, EditorContent } from "@tiptap/react";
 import { Icon } from "@/components/ui/icon";
 import { Spinner } from "@/components/ui/spinner";
@@ -14,6 +14,7 @@ import { AttachFileModal, insertAttachment, useAttachments } from "@/components/
 import { editorExtensions } from "@/components/page-content";
 import { useApi } from "@/components/auth-provider";
 import type { AttachmentPublic, PagePublic } from "@/lib/api";
+import { EditorToolbar } from "./editor-toolbar";
 
 export type PageEditorMode = "create" | "edit";
 
@@ -58,7 +59,6 @@ export function PageEditor({
   const [attachments, setAttachments] = useState<AttachmentPublic[]>(
     initialPage?.attachments ?? []
   );
-  const [editorTick, setEditorTick] = useState(0);
 
   const canAttach = Boolean(hubId && pageId && api);
 
@@ -70,16 +70,6 @@ export function PageEditor({
 
   // Attachment references in the editor DOM: signed links, downloads, unavailable marks.
   const editorContainerRef = useAttachments({ hubId, pageId, attachments });
-
-  // Re-render on every editor transaction (toolbar active-states).
-  useEffect(() => {
-    if (!editor) return;
-    const handler = () => setEditorTick((t) => t + 1);
-    editor.on("transaction", handler);
-    return () => {
-      editor.off("transaction", handler);
-    };
-  }, [editor]);
 
   // Set editor content when entering edit mode.
   useEffect(() => {
@@ -137,25 +127,6 @@ export function PageEditor({
     );
   };
 
-  const TOOLBAR_ITEMS = [
-    { command: () => editor.chain().focus().toggleBold().run(), isActive: (e: typeof editor) => e.isActive("bold"), title: "Bold", icon: "format_bold", disabled: false },
-    { command: () => editor.chain().focus().toggleItalic().run(), isActive: (e: typeof editor) => e.isActive("italic"), title: "Italic", icon: "format_italic", disabled: false },
-    { command: () => editor.chain().focus().toggleHeading({ level: 1 }).run(), isActive: (e: typeof editor) => e.isActive("heading", { level: 1 }), title: "Heading 1", icon: "format_h1", disabled: false },
-    { command: () => editor.chain().focus().toggleHeading({ level: 2 }).run(), isActive: (e: typeof editor) => e.isActive("heading", { level: 2 }), title: "Heading 2", icon: "format_h2", disabled: false },
-    { command: () => editor.chain().focus().toggleHeading({ level: 3 }).run(), isActive: (e: typeof editor) => e.isActive("heading", { level: 3 }), title: "Heading 3", icon: "format_h3", disabled: false },
-    { command: () => editor.chain().focus().toggleBulletList().run(), isActive: (e: typeof editor) => e.isActive("bulletList"), title: "Bullet List", icon: "format_list_bulleted", disabled: false },
-    { command: () => editor.chain().focus().toggleOrderedList().run(), isActive: (e: typeof editor) => e.isActive("orderedList"), title: "Ordered List", icon: "format_list_numbered", disabled: false },
-    { command: () => editor.chain().focus().toggleBlockquote().run(), isActive: (e: typeof editor) => e.isActive("blockquote"), title: "Blockquote", icon: "format_quote", disabled: false },
-    { command: () => editor.chain().focus().toggleCodeBlock().run(), isActive: (e: typeof editor) => e.isActive("codeBlock"), title: "Code Block", icon: "code_blocks", disabled: false },
-    { command: openLinkModal, isActive: (e: typeof editor) => e.isActive("link"), title: "Link", icon: "link", disabled: false },
-    { command: openAttachModal, isActive: () => false, title: canAttach ? "Attach file" : "Save the page first to attach files", icon: "attach_file", disabled: !canAttach },
-  ];
-
-  const wordCount = editor
-    ? editor.getText().trim().split(/\s+/).filter(Boolean).length
-    : 0;
-  const charCount = editor ? editor.getText().length : 0;
-
   if (!editor) {
     return (
       <div className="flex flex-1 min-h-0 items-center justify-center bg-white">
@@ -212,23 +183,12 @@ export function PageEditor({
         }
       />
 
-      {/* Toolbar */}
-      <div className="flex items-center gap-1 border-b border-[#C3C6D7] bg-white/80 backdrop-blur-md px-4 py-1.5 sticky top-0 z-20">
-        <div className="max-w-5xl mx-auto w-full flex items-center gap-1">
-          {TOOLBAR_ITEMS.map((item, i) => (
-            <ToolbarButton
-              key={item.icon}
-              editor={editor}
-              command={item.command}
-              isActive={item.isActive(editor)}
-              title={item.title}
-              icon={item.icon}
-              disabled={item.disabled}
-            />
-          ))}
-          <div className="flex-1" />
-        </div>
-      </div>
+      <EditorToolbar
+        editor={editor}
+        onLink={openLinkModal}
+        onAttach={openAttachModal}
+        canAttach={canAttach}
+      />
 
       {/* Editor Area */}
       <div className="flex flex-1 overflow-hidden">
@@ -321,37 +281,5 @@ function LinkModal({
         autoFocus
       />
     </FormModal>
-  );
-}
-
-function ToolbarButton({
-  editor,
-  command,
-  isActive,
-  title,
-  icon,
-  disabled = false,
-}: {
-  editor: ReturnType<typeof useEditor>;
-  command: () => void;
-  isActive: boolean;
-  title: string;
-  icon: string;
-  disabled?: boolean;
-}) {
-  if (!editor) return null;
-  return (
-    <button
-      onClick={command}
-      title={title}
-      disabled={disabled}
-      className={`rounded-lg p-1.5 transition-colors ${
-        isActive
-          ? "bg-[#2563EB] text-white shadow-sm"
-          : "text-[#737686] hover:bg-[#F1F4FF] hover:text-[#0B1C30]"
-      } ${disabled ? "cursor-not-allowed opacity-40 hover:bg-transparent hover:text-[#737686]" : ""}`}
-    >
-      <Icon name={icon} />
-    </button>
   );
 }
