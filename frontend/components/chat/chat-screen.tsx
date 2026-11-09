@@ -18,9 +18,9 @@ export function ChatScreen() {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const sessionId = searchParams.get("session");
-  const scoped = hub.status === "ready" ? hub : null;
+  const activeHub = hub.status === "ready" ? hub : null;
 
-  const chat = useChatSession(sessionId, scoped?.hubId ?? null, {
+  const chat = useChatSession(sessionId, activeHub?.hubId ?? null, {
     onSessionCreated: (session) => router.replace(`${pathname}?session=${session.id}`),
   });
 
@@ -29,7 +29,7 @@ export function ChatScreen() {
       <WikiTopbar
         breadcrumbs={[
           { label: "Home", href: "/dashboard" },
-          ...(scoped ? [{ label: scoped.hub.name, href: `/hubs/${scoped.hubId}` }] : []),
+          ...(activeHub ? [{ label: activeHub.hub.name, href: `/hubs/${activeHub.hubId}` }] : []),
           { label: "Chat" },
         ]}
       />

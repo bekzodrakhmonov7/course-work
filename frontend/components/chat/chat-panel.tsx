@@ -6,7 +6,7 @@ import { useAuth } from "@/components/auth-provider";
 import { Icon } from "@/components/ui/icon";
 import { Spinner } from "@/components/ui/spinner";
 import { MarkdownRenderer } from "@/components/markdown-renderer";
-import type { ChatStatus } from "./chat-session";
+import { isBusy, type ChatStatus } from "./chat-session";
 import { isAnswer, isUserMessage } from "./chat-messages";
 import { SourceLinks } from "./source-links";
 
@@ -69,14 +69,14 @@ function AnswerBody({ message, streaming }: { message: ChatMessagePublic; stream
 }
 
 /**
- * The conversation of one chat session: message list, sources, error banner
+ * The messages of one chat session, the sources each answer cited, the error banner
  * and the input. Presentational: the state comes from `useChatSession`.
  */
 export function ChatPanel({ messages, status, streamingId, error, onSend }: ChatPanelProps) {
   const { user } = useAuth();
   const [input, setInput] = useState("");
   const messagesEndRef = useRef<HTMLDivElement>(null);
-  const busy = status === "loading" || status === "streaming";
+  const busy = isBusy(status);
   const initial = user?.full_name?.[0]?.toUpperCase() || user?.email?.[0]?.toUpperCase() || "U";
 
   useEffect(() => {

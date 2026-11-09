@@ -52,16 +52,18 @@ function Probe({
   );
 }
 
+const wrapped = (props: Parameters<typeof Probe>[0]) => (
+  <ChatSessionsProvider hubId={HUB}>
+    <Probe {...props} />
+  </ChatSessionsProvider>
+);
+
 function renderProbe(api: ReturnType<typeof signedInFakeApi>["api"], props: Parameters<typeof Probe>[0]) {
-  return renderWithApi(
-    <ChatSessionsProvider hubId={HUB}>
-      <Probe {...props} />
-    </ChatSessionsProvider>,
-    api
-  );
+  const result = renderWithApi(wrapped(props), api);
+  return { ...result, switchTo: (sessionId: string) => result.rerenderWithApi(wrapped({ sessionId })) };
 }
 
-/** The fake client reaches `useApi()` only after the auth provider restores the session. */
+/** The fake client reaches `useApi()` only after the auth provider restores the signed-in state. */
 async function apiReady() {
   await waitFor(() => expect(screen.getByTestId("sidebar-status").textContent).toBe("ready"));
 }
@@ -102,17 +104,13 @@ describe("useChatSession", () => {
         message({ id: "m3", session_id: "s2", content: "Other question" }),
       ],
     });
-    const { rerenderWithApi } = renderProbe(api, { sessionId: "s1" });
+    const { switchTo } = renderProbe(api, { sessionId: "s1" });
     await waitFor(() =>
       expect(screen.getByTestId("messages").textContent).toBe("user: First question | assistant: First answer")
     );
     expect(screen.getByTestId("session").textContent).toBe("s1");
 
-    rerenderWithApi(
-      <ChatSessionsProvider hubId={HUB}>
-        <Probe sessionId="s2" />
-      </ChatSessionsProvider>
-    );
+    switchTo("s2");
     await waitFor(() => expect(screen.getByTestId("messages").textContent).toBe("user: Other question"));
     expect(screen.getByTestId("session").textContent).toBe("s2");
     expect(screen.getByTestId("status").textContent).toBe("idle");
@@ -156,18 +154,14 @@ describe("useChatSession", () => {
         yield { type: "done" };
       },
     });
-    const { rerenderWithApi } = renderProbe(api, { sessionId: "s1" });
+    const { switchTo } = renderProbe(api, { sessionId: "s1" });
     await apiReady();
     fireEvent.click(screen.getByText("send"));
     await waitFor(() =>
       expect(screen.getByTestId("messages").textContent).toBe("user: What is a hub? | assistant: Partial")
     );
 
-    rerenderWithApi(
-      <ChatSessionsProvider hubId={HUB}>
-        <Probe sessionId="s2" />
-      </ChatSessionsProvider>
-    );
+    switchTo("s2");
     await waitFor(() => expect(screen.getByTestId("messages").textContent).toBe("user: Other question"));
     expect(signal?.aborted).toBe(true);
 

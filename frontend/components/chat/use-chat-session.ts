@@ -4,7 +4,7 @@ import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { describeError, type ChatMessagePublic, type ChatSessionPublic } from "@/lib/api";
 import { useApi } from "@/components/auth-provider";
 import { useChatSessions } from "@/components/shell";
-import { applyChatEvent, initialChatState, type ChatStatus } from "./chat-session";
+import { applyChatEvent, initialChatState, isBusy, type ChatStatus } from "./chat-session";
 
 export interface UseChatSessionOptions {
   /**
@@ -29,7 +29,7 @@ export interface ChatSessionHandle {
 let localSeq = 0;
 
 /**
- * Owns the conversation of one chat session: loads its messages when
+ * Owns the messages of one chat session: loads them when
  * `sessionId` changes, creates the session on the first send when there is
  * none, and drives the stream through `applyChatEvent`. Switching sessions
  * or unmounting aborts a stream still in flight, silently.
@@ -83,19 +83,24 @@ export function useChatSession(
 
   const send = useCallback(
     async (content: string) => {
-      if (!api || !content.trim()) return;
-      if (statusRef.current === "streaming" || statusRef.current === "loading") return;
+      content = content.trim();
+      if (!api || !content || isBusy(statusRef.current)) return;
+      // The reducer refuses this submit under the same condition; mirror it here
+      // at once so a second send in the same tick is refused before the render.
+      statusRef.current = "streaming";
       const controller = new AbortController();
       abortRef.current = controller;
       dispatch({ type: "submit", content, id: `local-${++localSeq}`, at: new Date().toISOString() });
       try {
         let target = activeRef.current;
         if (!target) {
-          const session = await api.chat.createSession({ title: content.trim().slice(0, 100), hub_id: hubId });
+          const session = await api.chat.createSession({ title: content.slice(0, 100), hub_id: hubId });
+          // The session exists on the server either way, so the sidebar learns of
+          // it even if the user has already moved on; only the URL follows a live send.
+          chatSessions.add(session);
           if (controller.signal.aborted) return;
           activeRef.current = session.id;
           setActiveId(session.id);
-          chatSessions.add(session);
           onCreatedRef.current?.(session);
           target = session.id;
         }

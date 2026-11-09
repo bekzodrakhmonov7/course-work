@@ -35,6 +35,11 @@ export const initialChatState: ChatSessionState = {
   error: null,
 };
 
+/** Whether a send would be refused right now: a load or an answer is in progress. */
+export function isBusy(status: ChatStatus): boolean {
+  return status === "loading" || status === "streaming";
+}
+
 /** The temporary id of the answer to the user message `userMessageId`, until `done` names the real one. */
 export function answerIdFor(userMessageId: string): string {
   return `${userMessageId}-answer`;
@@ -44,7 +49,7 @@ export function applyChatEvent(state: ChatSessionState, event: ChatEvent): ChatS
   switch (event.type) {
     case "submit": {
       const content = event.content.trim();
-      if (!content || state.status === "streaming" || state.status === "loading") return state;
+      if (!content || isBusy(state.status)) return state;
       const base = { session_id: "", sources: null, created_at: event.at, updated_at: event.at };
       const user: ChatMessagePublic = { ...base, id: event.id, role: "user", content };
       const answer: ChatMessagePublic = { ...base, id: answerIdFor(event.id), role: "assistant", content: "" };
