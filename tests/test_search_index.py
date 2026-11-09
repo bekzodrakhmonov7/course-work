@@ -9,7 +9,6 @@ schema and drops it afterwards.
 
 import os
 import uuid
-from unittest.mock import patch
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -20,7 +19,7 @@ from sqlalchemy.pool import StaticPool
 os.environ.setdefault("WIKI_JWT_SECRET_KEY", "a" * 64)
 
 from course_work.database import Base
-from course_work.deps import get_db, get_search_index
+from course_work.deps import get_db, get_search_index, get_storage
 from course_work.main import create_app
 from course_work.models import Attachment, Hub, Page
 from tests.fakes import (
@@ -473,67 +472,67 @@ async def test_saving_and_deleting_content_over_http_keeps_the_index_in_step():
     app = create_app()
     app.dependency_overrides[get_db] = override_get_db
     app.dependency_overrides[get_search_index] = lambda: index
+    app.dependency_overrides[get_storage] = lambda: (lambda: storage)
     app.state.limiter.reset()
 
-    with patch("course_work.routers.attachments.get_storage_service", return_value=storage):
-        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-            registered = await client.post(
-                "/auth/register",
-                json={"email": "wiring@test.com", "password": "long-secure-password", "full_name": "Wiring"},
-            )
-            assert registered.status_code == 201, registered.text
-            login = await client.post(
-                "/auth/token", data={"username": "wiring@test.com", "password": "long-secure-password"}
-            )
-            headers = auth_header(login.json()["access_token"])
-            hub_id = (await client.post("/hubs", headers=headers, json={"name": "Wired"})).json()["id"]
-            hub = uuid.UUID(hub_id)
-            pages_url = f"/hubs/{hub_id}/pages"
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        registered = await client.post(
+            "/auth/register",
+            json={"email": "wiring@test.com", "password": "long-secure-password", "full_name": "Wiring"},
+        )
+        assert registered.status_code == 201, registered.text
+        login = await client.post(
+            "/auth/token", data={"username": "wiring@test.com", "password": "long-secure-password"}
+        )
+        headers = auth_header(login.json()["access_token"])
+        hub_id = (await client.post("/hubs", headers=headers, json={"name": "Wired"})).json()["id"]
+        hub = uuid.UUID(hub_id)
+        pages_url = f"/hubs/{hub_id}/pages"
 
-            # create
-            created = await client.post(pages_url, headers=headers, json={"title": "T", "content": "red|green"})
-            assert created.status_code == 201, created.text
-            page_id = created.json()["id"]
-            assert await indexed_texts(index, hub) == ["green", "red"]
+        # create
+        created = await client.post(pages_url, headers=headers, json={"title": "T", "content": "red|green"})
+        assert created.status_code == 201, created.text
+        page_id = created.json()["id"]
+        assert await indexed_texts(index, hub) == ["green", "red"]
 
-            # save
-            saved = await client.patch(f"{pages_url}/{page_id}", headers=headers, json={"content": "blue"})
-            assert saved.status_code == 200, saved.text
-            assert await indexed_texts(index, hub) == ["blue"]
+        # save
+        saved = await client.patch(f"{pages_url}/{page_id}", headers=headers, json={"content": "blue"})
+        assert saved.status_code == 200, saved.text
+        assert await indexed_texts(index, hub) == ["blue"]
 
-            # restore the first version
-            versions = (await client.get(f"{pages_url}/{page_id}/versions", headers=headers)).json()
-            first = next(v for v in versions if v["version_number"] == 1)
-            restored = await client.post(f"{pages_url}/{page_id}/versions/{first['id']}/restore", headers=headers)
-            assert restored.status_code == 200, restored.text
-            assert await indexed_texts(index, hub) == ["green", "red"]
+        # restore the first version
+        versions = (await client.get(f"{pages_url}/{page_id}/versions", headers=headers)).json()
+        first = next(v for v in versions if v["version_number"] == 1)
+        restored = await client.post(f"{pages_url}/{page_id}/versions/{first['id']}/restore", headers=headers)
+        assert restored.status_code == 200, restored.text
+        assert await indexed_texts(index, hub) == ["green", "red"]
 
-            # upload and delete an attachment
-            uploaded = await client.post(
-                f"{pages_url}/{page_id}/attachments",
-                headers=headers,
-                files={"file": ("notes.txt", b"kiwi|plum", "text/plain")},
-            )
-            assert uploaded.status_code == 201, uploaded.text
-            attachment_id = uploaded.json()["id"]
-            assert await indexed_texts(index, hub) == ["green", "kiwi", "plum", "red"]
+        # upload and delete an attachment
+        uploaded = await client.post(
+            f"{pages_url}/{page_id}/attachments",
+            headers=headers,
+            files={"file": ("notes.txt", b"kiwi|plum", "text/plain")},
+        )
+        assert uploaded.status_code == 201, uploaded.text
+        attachment_id = uploaded.json()["id"]
+        assert await indexed_texts(index, hub) == ["green", "kiwi", "plum", "red"]
 
-            removed = await client.delete(f"{pages_url}/{page_id}/attachments/{attachment_id}", headers=headers)
-            assert removed.status_code == 204, removed.text
-            assert await indexed_texts(index, hub) == ["green", "red"]
+        removed = await client.delete(f"{pages_url}/{page_id}/attachments/{attachment_id}", headers=headers)
+        assert removed.status_code == 204, removed.text
+        assert await indexed_texts(index, hub) == ["green", "red"]
 
-            # admin reindex reports every page, including the starter page made at registration
-            reindex = await client.post("/admin/reindex", headers=headers)
-            assert reindex.status_code == 200, reindex.text
-            body = reindex.json()
-            assert body["total_pages"] == 2
-            assert (body["reindexed"], body["failed"]) == (2, 0)
-            assert {r["status"] for r in body["results"]} == {"ok"}
+        # admin reindex reports every page, including the starter page made at registration
+        reindex = await client.post("/admin/reindex", headers=headers)
+        assert reindex.status_code == 200, reindex.text
+        body = reindex.json()
+        assert body["total_pages"] == 2
+        assert (body["reindexed"], body["failed"]) == (2, 0)
+        assert {r["status"] for r in body["results"]} == {"ok"}
 
-            # delete the page
-            deleted = await client.delete(f"{pages_url}/{page_id}", headers=headers)
-            assert deleted.status_code == 204, deleted.text
-            assert await indexed_texts(index, hub) == []
+        # delete the page
+        deleted = await client.delete(f"{pages_url}/{page_id}", headers=headers)
+        assert deleted.status_code == 204, deleted.text
+        assert await indexed_texts(index, hub) == []
 
     await engine.dispose()
 

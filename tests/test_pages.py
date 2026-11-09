@@ -2,27 +2,16 @@
 
 Each test gets one `Pages` over one database session, as a request does, with
 a real search index (fake extractor, embeddings and storage) and a `Deferred`
-in place of FastAPI's background tasks. Nothing here goes through HTTP.
-
-Every test runs on in-memory SQLite. Set WIKI_TEST_DATABASE_URL to a Postgres
-database with the pgvector extension available to run them there as well (see
-tests/test_search_index.py); each run works in a throwaway schema.
+in place of FastAPI's background tasks. Nothing here goes through HTTP; the
+fixtures are in tests/conftest.py.
 """
 
-import os
 import uuid
-from dataclasses import dataclass
 
 import pytest
-from sqlalchemy import event, text
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
-from sqlalchemy.pool import StaticPool
-
-os.environ.setdefault("WIKI_JWT_SECRET_KEY", "a" * 64)
 
 from course_work.bootstrap import bootstrap_starter_hub
-from course_work.database import Base
-from course_work.models import Attachment, Hub, User
+from course_work.services.attachments import Attachments
 from course_work.services.pages import (
     AlreadyLatest,
     InvalidMove,
@@ -31,133 +20,20 @@ from course_work.services.pages import (
     ParentNotFound,
     VersionNotFound,
 )
-from course_work.services.search_index import SearchIndex
-from tests.fakes import Deferred, FakeStorageService, make_search_index
-
-
-@dataclass
-class Wiki:
-    """One hub, one user, and the `Pages` a request by that user would get."""
-
-    pages: Pages
-    author: User
-    hub_id: uuid.UUID
-    storage: FakeStorageService
-    deferred: Deferred
-    search_index: SearchIndex
-    sessions: async_sessionmaker
-    session: AsyncSession
-
-    async def found(self, question: str) -> list[str]:
-        """Run the deferred work, then return the passage texts a search finds in the hub."""
-        await self.deferred.run()
-        passages = await self.search_index.search(question, [self.hub_id])
-        return [passage.text for passage in passages]
-
-
-@pytest.fixture(params=["sqlite", "postgres"])
-async def sessions(request):
-    if request.param == "sqlite":
-        engine = create_async_engine(
-            "sqlite+aiosqlite://",
-            connect_args={"check_same_thread": False},
-            poolclass=StaticPool,
-        )
-
-        # Deleting a page relies on ON DELETE CASCADE, which SQLite applies only when asked.
-        @event.listens_for(engine.sync_engine, "connect")
-        def _enable_foreign_keys(dbapi_connection, _):
-            cursor = dbapi_connection.cursor()
-            cursor.execute("PRAGMA foreign_keys=ON")
-            cursor.close()
-
-        async with engine.begin() as connection:
-            await connection.run_sync(Base.metadata.create_all)
-        yield async_sessionmaker(engine, expire_on_commit=False)
-        await engine.dispose()
-        return
-
-    url = os.environ.get("WIKI_TEST_DATABASE_URL")
-    if not url:
-        pytest.skip("set WIKI_TEST_DATABASE_URL to run against Postgres with pgvector")
-    if url.startswith("postgresql://"):
-        url = url.replace("postgresql://", "postgresql+asyncpg://", 1)
-
-    schema = f"pages_test_{uuid.uuid4().hex[:12]}"
-    admin = create_async_engine(url)
-    async with admin.begin() as connection:
-        await connection.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
-        await connection.execute(text(f'CREATE SCHEMA "{schema}"'))
-    engine = create_async_engine(
-        url, connect_args={"server_settings": {"search_path": f"{schema},public,extensions"}}
-    )
-    try:
-        async with engine.begin() as connection:
-            await connection.run_sync(Base.metadata.create_all)
-        yield async_sessionmaker(engine, expire_on_commit=False)
-    finally:
-        await engine.dispose()
-        async with admin.begin() as connection:
-            await connection.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
-        await admin.dispose()
-
-
-@pytest.fixture
-async def wiki(sessions):
-    storage = FakeStorageService()
-    deferred = Deferred()
-    search_index = make_search_index(sessions, storage=storage)
-    async with sessions() as session:
-        author = User(email="author@example.com", password_hash="x", full_name="Author")
-        hub = Hub(name="Hub")
-        session.add_all([author, hub])
-        await session.commit()
-        yield Wiki(
-            pages=Pages(session, search_index=search_index, storage=lambda: storage, defer=deferred),
-            author=author,
-            hub_id=hub.id,
-            storage=storage,
-            deferred=deferred,
-            search_index=search_index,
-            sessions=sessions,
-            session=session,
-        )
+from tests.wiki import Wiki, add_hub, add_user, warnings_naming
 
 
 async def attach(wiki: Wiki, page_id: uuid.UUID, data: bytes = b"bytes", filename: str = "notes.txt") -> str:
-    """Give the page an attachment the way an upload leaves it: bytes in storage, a row in the database."""
-    attachment_id = uuid.uuid4()
-    path = f"{wiki.hub_id}/{page_id}/{attachment_id}/{filename}"
-    await wiki.storage.upload_file(path, data, "text/plain")
-    async with wiki.sessions() as session:
-        session.add(
-            Attachment(
-                id=attachment_id,
-                page_id=page_id,
-                filename=filename,
-                content_type="text/plain",
-                file_size=len(data),
-                storage_path=path,
-            )
-        )
-        await session.commit()
-    return path
+    """Add an attachment to the page; returns where its bytes are in storage."""
+    added = await wiki.attachments.add(wiki.hub_id, page_id, wiki.author, filename, "text/plain", data)
+    return added.storage_path
 
 
-async def add_hub(wiki: Wiki, name: str = "Other hub") -> uuid.UUID:
-    async with wiki.sessions() as session:
-        hub = Hub(name=name)
-        session.add(hub)
-        await session.commit()
-        return hub.id
-
-
-async def add_user(wiki: Wiki, email: str) -> User:
-    async with wiki.sessions() as session:
-        user = User(email=email, password_hash="x", full_name=email.split("@")[0])
-        session.add(user)
-        await session.commit()
-        return user
+def attachments_over(wiki: Wiki, storage) -> Attachments:
+    """The wiki's attachments, reaching storage through another lookup."""
+    return Attachments(
+        wiki.session, search_index=wiki.search_index, storage=storage, defer=wiki.deferred
+    )
 
 
 # ---------- create ----------
@@ -487,14 +363,6 @@ async def test_deleting_a_page_deletes_its_child_pages_and_their_attachment_byte
     assert wiki.storage.has(of_sibling)
 
 
-def warnings_naming(caplog, path: str) -> list[str]:
-    return [
-        record.getMessage()
-        for record in caplog.records
-        if record.levelname == "WARNING" and path in record.getMessage()
-    ]
-
-
 async def test_a_page_is_deleted_even_when_storage_cannot_erase_its_bytes(wiki: Wiki, caplog):
     page = await wiki.pages.create(wiki.hub_id, wiki.author, "With attachments")
     path = await attach(wiki, page.id)
@@ -514,7 +382,10 @@ async def test_a_page_is_deleted_even_where_no_storage_is_configured(wiki: Wiki,
         raise ValueError("WIKI_SUPABASE_URL and WIKI_SUPABASE_KEY must be set")
 
     pages = Pages(
-        wiki.session, search_index=wiki.search_index, storage=no_storage, defer=wiki.deferred
+        wiki.session,
+        search_index=wiki.search_index,
+        attachments=attachments_over(wiki, no_storage),
+        defer=wiki.deferred,
     )
     page = await pages.create(wiki.hub_id, wiki.author, "With attachments")
     path = await attach(wiki, page.id)
@@ -536,7 +407,7 @@ async def test_attachment_bytes_are_erased_even_when_the_search_index_breaks(wik
     path = await attach(wiki, page.id)
     await wiki.deferred.run()
     pages = Pages(
-        wiki.session, search_index=BrokenSearchIndex(), storage=lambda: wiki.storage, defer=wiki.deferred
+        wiki.session, search_index=BrokenSearchIndex(), attachments=wiki.attachments, defer=wiki.deferred
     )
 
     await pages.delete(wiki.hub_id, page.id)

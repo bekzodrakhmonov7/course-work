@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from course_work.database import get_session
 from course_work.models import GlobalRole, Hub, HubMembership, HubRole, User
 from course_work.security import decode_access_token
+from course_work.services.attachments import Attachments
 from course_work.services.pages import Pages
 from course_work.services.search_index import SearchIndex
 from course_work.services.storage import get_storage_service
@@ -34,20 +35,34 @@ def get_search_index(request: Request) -> SearchIndex:
 def get_storage() -> Callable[[], Any]:
     """How to reach attachment storage; tests override this.
 
-    A lookup rather than the storage itself, so a request that erases no bytes
+    A lookup rather than the storage itself, so a request that touches no bytes
     works where storage is not configured.
     """
     return get_storage_service
+
+
+def get_attachments(
+    background_tasks: BackgroundTasks,
+    session: AsyncSession = Depends(get_db),
+    search_index: SearchIndex = Depends(get_search_index),
+    storage: Callable[[], Any] = Depends(get_storage),
+) -> Attachments:
+    """The attachments, for this request: its session, and its background tasks for follow-up work."""
+    return Attachments(
+        session, search_index=search_index, storage=storage, defer=background_tasks.add_task
+    )
 
 
 def get_pages(
     background_tasks: BackgroundTasks,
     session: AsyncSession = Depends(get_db),
     search_index: SearchIndex = Depends(get_search_index),
-    storage: Callable[[], Any] = Depends(get_storage),
+    attachments: Attachments = Depends(get_attachments),
 ) -> Pages:
     """The pages, for this request: its session, and its background tasks for follow-up work."""
-    return Pages(session, search_index=search_index, storage=storage, defer=background_tasks.add_task)
+    return Pages(
+        session, search_index=search_index, attachments=attachments, defer=background_tasks.add_task
+    )
 
 
 async def get_current_user(

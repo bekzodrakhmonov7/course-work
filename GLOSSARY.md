@@ -42,6 +42,10 @@ _Avoid_: signed URL, download URL, public URL
 An attachment reference whose attachment no longer belongs to the page being shown, for example because it was deleted or the reference was pasted from another page.
 _Avoid_: broken attachment, missing file, failed attachment
 
+**Attachment type**:
+The kind of content an attachment holds, such as a PDF or a PNG image. The wiki accepts a fixed list of attachment types, each with its own size limit.
+_Avoid_: file type, MIME type, format
+
 ### Search
 
 **Passage**:
@@ -49,7 +53,7 @@ A stretch of text taken from a page or an attachment, short enough to be found a
 _Avoid_: chunk, fragment, snippet
 
 **Search index**:
-The searchable record of every hub's content, kept as passages. It follows the content: saving a page or adding an attachment updates it, and deleting either removes their passages.
+The searchable record of every hub's content, kept as passages. It follows the content: saving a page or adding an attachment updates it, and deleting either removes their passages. An attachment with no readable text, such as an image or a legacy Word document, contributes no passages.
 _Avoid_: vector store, RAG index, embeddings
 
 ### Chat

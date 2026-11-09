@@ -1,6 +1,6 @@
 /**
- * Which files may become attachments. Mirrors the backend allow-list in
- * course_work/routers/attachments.py; the backend stays authoritative.
+ * Which files may become attachments. Mirrors the backend's attachment types in
+ * course_work/services/attachments/_types.py; the backend stays authoritative.
  * SVG and HTML are intentionally excluded (script carriers).
  */
 

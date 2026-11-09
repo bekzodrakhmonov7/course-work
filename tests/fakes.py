@@ -19,6 +19,11 @@ class FakeStorageService:
     def has(self, path: str) -> bool:
         return path in self._files
 
+    @property
+    def paths(self) -> list[str]:
+        """Every path that has bytes under it now."""
+        return list(self._files)
+
     async def upload_file(self, path: str, content: bytes, content_type: str) -> str:
         if self.fail_uploads:
             raise RuntimeError("Storage is unavailable")

@@ -4,6 +4,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, computed_field
 
 from course_work.models import GlobalRole, HubRole
+from course_work.services.attachments import attachment_type
 
 
 class Token(BaseModel):
@@ -136,7 +137,8 @@ class AttachmentPublic(BaseModel):
     @computed_field  # type: ignore[misc]
     @property
     def is_image(self) -> bool:
-        return self.content_type.lower().startswith("image/")
+        kind = attachment_type(self.content_type)
+        return kind is not None and kind.is_image
 
 
 class SignedUrlResponse(BaseModel):

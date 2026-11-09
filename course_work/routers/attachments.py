@@ -1,145 +1,41 @@
-import logging
-import re
-import uuid
-from pathlib import Path
 from urllib.parse import quote
 from uuid import UUID
 
-import filetype
-from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Request, UploadFile, status
+from fastapi import APIRouter, Depends, File, Request, UploadFile, status
 from fastapi.responses import StreamingResponse
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from course_work.deps import (
     HUB_READ_ROLES,
     HUB_WRITE_ROLES,
+    get_attachments,
     get_current_user,
     get_db,
     get_hub_or_404,
-    get_search_index,
     require_hub_role,
 )
-from course_work.models import Attachment, Page, User
+from course_work.models import Attachment, HubRole, User
 from course_work.rate_limit import limiter
 from course_work.schemas import AttachmentPublic, SignedUrlResponse
-from course_work.services.search_index import SearchIndex
-from course_work.services.storage import get_storage_service
+from course_work.services.attachments import Attachments
 
-logger = logging.getLogger(__name__)
+# The routes check who may act (the hub exists, the user's hub role) and speak
+# HTTP; every rule about attachments is in `Attachments`, whose refusals
+# `create_app` turns into responses.
 router = APIRouter(tags=["attachments"])
 
-ALLOWED_IMAGE_TYPES = {
-    "image/png",
-    "image/jpeg",
-    "image/gif",
-    "image/webp",
-}
-ALLOWED_DOC_TYPES = {
-    "text/plain",
-    "text/markdown",
-    "text/csv",
-    "application/json",
-    "application/x-yaml",
-    "application/pdf",
-    "application/msword",
-    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-    "application/rtf",
-}
-ALLOWED_CONTENT_TYPES = ALLOWED_IMAGE_TYPES | ALLOWED_DOC_TYPES
-MAX_IMAGE_SIZE = 10 * 1024 * 1024
-MAX_DOC_SIZE = 50 * 1024 * 1024
 
-TEXT_CONTENT_TYPES = {
-    "text/plain", "text/markdown", "text/csv",
-    "application/json", "application/x-yaml",
-}
-
-CONTENT_TYPE_EXTENSIONS = {
-    "image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp",
-    "text/plain": ".txt", "text/markdown": ".md", "text/csv": ".csv",
-    "application/json": ".json", "application/x-yaml": ".yaml",
-    "application/pdf": ".pdf", "application/msword": ".doc",
-    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx",
-    "application/vnd.openxmlformats-officedocument.presentationml.presentation": ".pptx",
-    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": ".xlsx",
-    "application/rtf": ".rtf",
-}
-
-
-def _is_image_content_type(content_type: str) -> bool:
-    return content_type.lower().startswith("image/")
-
-
-def sanitize_filename(raw_filename: str | None) -> str:
-    """Strip path traversal, control characters, null bytes, and percent signs from filename.
-
-    Returns a safe filename suitable for the Content-Disposition header and
-    Supabase storage path. Falls back to "unnamed_file" if the result is empty.
-    The percent sign is replaced with "_" because it is the URL-encoding escape
-    character — a filename containing %2F would be decoded to / by Supabase,
-    creating unexpected subdirectories (path manipulation).
-    """
-    if not raw_filename:
-        return "unnamed_file"
-    name = Path(raw_filename).name
-    name = re.sub(r"[\x00-\x1f\x7f]", "", name)
-    name = name.replace("%", "_")
-    if not name or name in (".", ".."):
-        return "unnamed_file"
-    return name[:255]
+async def _require_role(
+    session: AsyncSession, hub_id: UUID, user: User, roles: set[HubRole]
+) -> None:
+    await get_hub_or_404(session, hub_id)
+    await require_hub_role(session, hub_id, user, roles)
 
 
 def encode_content_disposition(filename: str) -> str:
     """RFC 6266 compliant Content-Disposition with percent-encoded filename*."""
     safe_fallback = filename.replace('"', "_")
     return f"attachment; filename=\"fallback_{safe_fallback}\"; filename*=UTF-8''{quote(filename)}"
-
-
-async def _get_page_or_404(session: AsyncSession, hub_id: UUID, page_id: UUID) -> Page:
-    page = await session.scalar(
-        select(Page).where(Page.id == page_id, Page.hub_id == hub_id)
-    )
-    if page is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Page not found"
-        )
-    return page
-
-
-async def _get_attachment_or_404(
-    session: AsyncSession, page_id: UUID, attachment_id: UUID
-) -> Attachment:
-    attachment = await session.scalar(
-        select(Attachment).where(
-            Attachment.id == attachment_id, Attachment.page_id == page_id
-        )
-    )
-    if attachment is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Attachment not found"
-        )
-    return attachment
-
-
-def _validate_content_type(content_bytes: bytes, declared_type: str) -> None:
-    """Use magic-byte sniffing to verify the file content matches the declared type.
-
-    Text-based types (txt, md, csv, json, yaml) cannot be verified by magic
-    bytes and are skipped. Binary types (images, PDF, DOCX, etc.) are checked
-    against the first 4096 bytes of content.
-    """
-    if declared_type in TEXT_CONTENT_TYPES:
-        return
-    kind = filetype.guess(content_bytes[:4096])
-    if kind is None or kind.mime != declared_type:
-        raise HTTPException(
-            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
-            detail=f"File content does not match declared type '{declared_type}'. "
-                   f"The file may be corrupted, mislabeled, or the Content-Type header was spoofed.",
-        )
 
 
 @router.post(
@@ -152,61 +48,15 @@ async def upload_attachment(
     request: Request,
     hub_id: UUID,
     page_id: UUID,
-    background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
     session: AsyncSession = Depends(get_db),
-    search_index: SearchIndex = Depends(get_search_index),
+    attachments: Attachments = Depends(get_attachments),
     current_user: User = Depends(get_current_user),
 ) -> Attachment:
-    # Flow: validate → read+sniff → store in Supabase + DB → sync the search index in the background
-    await get_hub_or_404(session, hub_id)
-    await require_hub_role(
-        session, hub_id, current_user, HUB_WRITE_ROLES
+    await _require_role(session, hub_id, current_user, HUB_WRITE_ROLES)
+    return await attachments.add(
+        hub_id, page_id, current_user, file.filename, file.content_type, await file.read()
     )
-    await _get_page_or_404(session, hub_id, page_id)
-
-    content = await file.read()
-    file_size = len(content)
-    filename = sanitize_filename(file.filename)
-    raw_content_type = (file.content_type or "").split(";")[0].strip().lower()
-    content_type = raw_content_type or "application/octet-stream"
-
-    if content_type not in ALLOWED_CONTENT_TYPES:
-        raise HTTPException(
-            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
-            detail=f"Unsupported file type: {content_type}. Allowed types: images (png, jpeg, gif, webp) and common document formats (pdf, docx, xlsx, pptx, txt, md, csv, json, yaml, rtf).",
-        )
-    max_size = MAX_IMAGE_SIZE if _is_image_content_type(content_type) else MAX_DOC_SIZE
-    if file_size > max_size:
-        limit_mb = max_size // (1024 * 1024)
-        raise HTTPException(
-            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
-            detail=f"File too large ({file_size} bytes). Maximum size for this file type is {limit_mb} MB.",
-        )
-
-    _validate_content_type(content, content_type)
-
-    attachment_id = uuid.uuid4()
-    storage_path = f"{hub_id}/{page_id}/{attachment_id}/{filename}"
-
-    storage_service = get_storage_service()
-    await storage_service.upload_file(storage_path, content, content_type)
-
-    attachment = Attachment(
-        id=attachment_id,
-        page_id=page_id,
-        filename=filename,
-        content_type=content_type,
-        file_size=file_size,
-        storage_path=storage_path,
-        created_by_id=current_user.id,
-    )
-    session.add(attachment)
-    await session.commit()
-    await session.refresh(attachment)
-
-    background_tasks.add_task(search_index.sync_attachment, attachment.id)
-    return attachment
 
 
 @router.get(
@@ -217,23 +67,11 @@ async def list_attachments(
     hub_id: UUID,
     page_id: UUID,
     session: AsyncSession = Depends(get_db),
+    attachments: Attachments = Depends(get_attachments),
     current_user: User = Depends(get_current_user),
 ) -> list[Attachment]:
-    await get_hub_or_404(session, hub_id)
-    await require_hub_role(
-        session,
-        hub_id,
-        current_user,
-        HUB_READ_ROLES,
-    )
-    await _get_page_or_404(session, hub_id, page_id)
-
-    result = await session.scalars(
-        select(Attachment)
-        .where(Attachment.page_id == page_id)
-        .order_by(Attachment.created_at.desc())
-    )
-    return list(result)
+    await _require_role(session, hub_id, current_user, HUB_READ_ROLES)
+    return await attachments.of_page(hub_id, page_id)
 
 
 @router.get(
@@ -246,28 +84,11 @@ async def get_attachment_signed_url(
     attachment_id: UUID,
     expires_in: int = 900,
     session: AsyncSession = Depends(get_db),
+    attachments: Attachments = Depends(get_attachments),
     current_user: User = Depends(get_current_user),
 ) -> dict:
-    if expires_in < 60 or expires_in > 3600:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="expires_in must be between 60 and 3600 seconds",
-        )
-    await get_hub_or_404(session, hub_id)
-    await require_hub_role(
-        session,
-        hub_id,
-        current_user,
-        HUB_READ_ROLES,
-    )
-    await _get_page_or_404(session, hub_id, page_id)
-
-    attachment = await _get_attachment_or_404(session, page_id, attachment_id)
-
-    storage_service = get_storage_service()
-    url = await storage_service.generate_signed_url(
-        attachment.storage_path, expires_in=expires_in
-    )
+    await _require_role(session, hub_id, current_user, HUB_READ_ROLES)
+    url = await attachments.signed_link(hub_id, page_id, attachment_id, expires_in)
     return {"url": url, "expires_in": expires_in}
 
 
@@ -279,34 +100,15 @@ async def download_attachment_proxy(
     page_id: UUID,
     attachment_id: UUID,
     session: AsyncSession = Depends(get_db),
+    attachments: Attachments = Depends(get_attachments),
     current_user: User = Depends(get_current_user),
 ):
-    await get_hub_or_404(session, hub_id)
-    await require_hub_role(
-        session,
-        hub_id,
-        current_user,
-        HUB_READ_ROLES,
-    )
-    await _get_page_or_404(session, hub_id, page_id)
-
-    attachment = await _get_attachment_or_404(session, page_id, attachment_id)
-
-    storage_service = get_storage_service()
-    try:
-        file_bytes = await storage_service.download_file(attachment.storage_path)
-    except RuntimeError:
-        logger.exception("Storage download failed for attachment %s", attachment_id)
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="Failed to retrieve file from storage",
-        )
-
-    safe_filename = sanitize_filename(attachment.filename)
+    await _require_role(session, hub_id, current_user, HUB_READ_ROLES)
+    download = await attachments.read(hub_id, page_id, attachment_id)
     return StreamingResponse(
-        iter([file_bytes]),
-        media_type=attachment.content_type or "application/octet-stream",
-        headers={"Content-Disposition": encode_content_disposition(safe_filename)},
+        iter([download.data]),
+        media_type=download.content_type,
+        headers={"Content-Disposition": encode_content_disposition(download.filename)},
     )
 
 
@@ -318,22 +120,9 @@ async def delete_attachment(
     hub_id: UUID,
     page_id: UUID,
     attachment_id: UUID,
-    background_tasks: BackgroundTasks,
     session: AsyncSession = Depends(get_db),
-    search_index: SearchIndex = Depends(get_search_index),
+    attachments: Attachments = Depends(get_attachments),
     current_user: User = Depends(get_current_user),
 ) -> None:
-    await get_hub_or_404(session, hub_id)
-    await require_hub_role(
-        session, hub_id, current_user, HUB_WRITE_ROLES
-    )
-    await _get_page_or_404(session, hub_id, page_id)
-
-    attachment = await _get_attachment_or_404(session, page_id, attachment_id)
-
-    storage_service = get_storage_service()
-    await storage_service.delete_file(attachment.storage_path)
-
-    await session.delete(attachment)
-    await session.commit()
-    background_tasks.add_task(search_index.sync_attachment, attachment_id)
+    await _require_role(session, hub_id, current_user, HUB_WRITE_ROLES)
+    await attachments.delete(hub_id, page_id, attachment_id)

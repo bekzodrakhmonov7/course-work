@@ -9,10 +9,19 @@ from course_work.config import get_settings
 from course_work.database import AsyncSessionLocal
 from course_work.rate_limit import limiter
 from course_work.routers import admin, attachments, auth, chat, pages, hubs, users
+from course_work.services import attachments as attachment_rules
 from course_work.services.ai.factory import get_embedding
 from course_work.services.pages import NotFound, PageError
 from course_work.services.search_index import DoclingExtractor, SearchIndex
 from course_work.services.storage import get_storage_service
+
+# The HTTP status that tells the client about each refused attachment operation.
+_ATTACHMENT_REFUSALS = (
+    (attachment_rules.NotFound, 404),
+    (attachment_rules.TooLarge, 413),
+    (attachment_rules.UnsupportedType, 415),
+    (attachment_rules.StorageFailed, 502),
+)
 
 
 def create_app() -> FastAPI:
@@ -71,6 +80,14 @@ def create_app() -> FastAPI:
             status_code=404 if isinstance(exc, NotFound) else 400,
             content={"detail": str(exc)},
         )
+
+    @app.exception_handler(attachment_rules.AttachmentError)
+    async def attachment_error_handler(request: Request, exc: attachment_rules.AttachmentError):
+        # A refused attachment operation; one that names no status below broke a rule (400).
+        status_code = next(
+            (code for refusal, code in _ATTACHMENT_REFUSALS if isinstance(exc, refusal)), 400
+        )
+        return JSONResponse(status_code=status_code, content={"detail": str(exc)})
 
     app.include_router(auth.router)
     app.include_router(users.router)

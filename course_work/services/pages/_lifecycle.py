@@ -2,21 +2,18 @@
 
 from __future__ import annotations
 
-import logging
 from collections.abc import Callable
-from typing import Any
 from uuid import UUID
 
 from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from course_work.models import Attachment, Page, PageVersion, User
+from course_work.models import Page, PageVersion, User
+from course_work.services.attachments import Attachments
 from course_work.services.search_index import SearchIndex
 
 from ._content import sanitize_html
-
-logger = logging.getLogger(__name__)
 
 
 class PageError(Exception):
@@ -79,8 +76,8 @@ class Pages:
     Dependencies, handed in once:
       session       the request's database session
       search_index  told about every page whose text changed or went away
-      storage       returns the attachment storage (`.delete_file(path)`);
-                    looked up only when there are bytes to erase
+      attachments   erases the bytes of the attachments on deleted pages;
+                    must work over the same session
       defer         `defer(func, *args)` runs `await func(*args)` after the
                     response is sent (FastAPI's `background_tasks.add_task`)
     """
@@ -90,12 +87,12 @@ class Pages:
         session: AsyncSession,
         *,
         search_index: SearchIndex,
-        storage: Callable[[], Any],
+        attachments: Attachments,
         defer: Callable[..., None],
     ):
         self._session = session
         self._search_index = search_index
-        self._storage = storage
+        self._attachments = attachments
         self._defer = defer
 
     # ----- reading -----
@@ -240,11 +237,7 @@ class Pages:
         """
         await self._require(hub_id, page_id)
         doomed = await self._with_child_pages(page_id)
-        paths = list(
-            await self._session.scalars(
-                select(Attachment.storage_path).where(Attachment.page_id.in_(doomed))
-            )
-        )
+        doomed_bytes = await self._attachments.bytes_under(doomed)
 
         # The foreign keys' ON DELETE CASCADE takes the child pages, versions,
         # attachments and passages along.
@@ -252,9 +245,8 @@ class Pages:
         await self._session.commit()
 
         # Erasing goes first: deferred work stops at the first error, and
-        # `_erase_bytes` never raises, while a sync can.
-        if paths:
-            self._defer(_erase_bytes, self._storage, paths)
+        # erasing never raises, while a sync can.
+        self._attachments.erase_later(doomed_bytes)
         for gone in doomed:
             self._defer(self._search_index.sync_page, gone)
 
@@ -326,25 +318,3 @@ class Pages:
         self._defer(self._search_index.sync_page, page_id)
         return await self.get(hub_id, page_id)
 
-
-async def _erase_bytes(storage: Callable[[], Any], paths: list[str]) -> None:
-    """Erase the bytes of attachments whose rows are already gone. Never raises: what is left is logged."""
-    try:
-        service = storage()
-    except Exception as error:
-        logger.warning(
-            "Pages: storage unavailable (%s); the bytes of %d attachments are left behind: %s",
-            error, len(paths), paths,
-        )
-        return
-    left = []
-    for path in paths:
-        try:
-            await service.delete_file(path)
-        except Exception:
-            left.append(path)
-    if left:
-        logger.warning(
-            "Pages: the bytes of %d attachments could not be erased and are left behind: %s",
-            len(left), left,
-        )

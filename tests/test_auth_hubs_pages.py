@@ -1,5 +1,4 @@
 import pytest
-from unittest.mock import patch
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import event
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -48,16 +47,15 @@ async def client(fake_storage):
     # A real search index over the test database, with fakes for Docling, the
     # embedding provider and storage, so background syncs stay inside the test.
     search_index = make_search_index(testing_session, storage=fake_storage)
-    with patch("course_work.routers.attachments.get_storage_service", return_value=fake_storage):
-        app = create_app()
-        app.dependency_overrides[get_db] = override_get_db
-        app.dependency_overrides[get_search_index] = lambda: search_index
-        app.dependency_overrides[get_storage] = lambda: (lambda: fake_storage)
-        # Reset the rate limiter between tests so limits don't accumulate
-        if hasattr(app.state, "limiter") and hasattr(app.state.limiter, "reset"):
-            app.state.limiter.reset()
-        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as test_client:
-            yield test_client
+    app = create_app()
+    app.dependency_overrides[get_db] = override_get_db
+    app.dependency_overrides[get_search_index] = lambda: search_index
+    app.dependency_overrides[get_storage] = lambda: (lambda: fake_storage)
+    # Reset the rate limiter between tests so limits don't accumulate
+    if hasattr(app.state, "limiter") and hasattr(app.state.limiter, "reset"):
+        app.state.limiter.reset()
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as test_client:
+        yield test_client
 
     await engine.dispose()
 
@@ -447,30 +445,58 @@ async def _setup_hub_with_page(client: AsyncClient) -> tuple[str, str, str]:
     return hub_id, page_id, token
 
 
-async def test_attachment_upload_rejects_disallowed_content_type(client: AsyncClient):
-    hub_id, page_id, token = await _setup_hub_with_page(client)
-    files = {"file": ("evil.exe", b"\x4d\x5a" + b"\x00" * 100, "application/x-msdownload")}
-    resp = await client.post(
-        f"/hubs/{hub_id}/pages/{page_id}/attachments",
-        headers=auth_header(token),
-        files=files,
-    )
-    assert resp.status_code == 415, resp.text
-    assert "Unsupported" in resp.json()["detail"]
+async def test_refused_attachment_operations_answer_with_a_status_and_a_reason(
+    client: AsyncClient, fake_storage: FakeStorageService
+):
+    """Each refusal of `Attachments` reaches the client as its own status with a `detail`.
 
-
-async def test_attachment_upload_rejects_oversized_image(client: AsyncClient):
+    The rules themselves are tested in tests/test_attachments.py.
+    """
     hub_id, page_id, token = await _setup_hub_with_page(client)
-    # 11 MB image payload, exceeds the 10 MB image limit.
-    oversized = b"\x89PNG\r\n\x1a\n" + b"\x00" * (11 * 1024 * 1024)
-    files = {"file": ("big.png", oversized, "image/png")}
-    resp = await client.post(
-        f"/hubs/{hub_id}/pages/{page_id}/attachments",
-        headers=auth_header(token),
-        files=files,
+    headers = auth_header(token)
+    attachments_url = f"/hubs/{hub_id}/pages/{page_id}/attachments"
+    png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
+
+    async def upload(filename: str, data: bytes, content_type: str, to: str = attachments_url):
+        return await client.post(to, headers=headers, files={"file": (filename, data, content_type)})
+
+    async def refused(response, status_code: int, reason: str) -> None:
+        assert response.status_code == status_code, response.text
+        assert reason in response.json()["detail"]
+
+    uploaded = await upload("pic.png", png, "image/png")
+    assert uploaded.status_code == 201, uploaded.text
+    attachment_url = f"{attachments_url}/{uploaded.json()['id']}"
+    nowhere = "00000000-0000-0000-0000-000000000000"
+
+    # 415: not an accepted attachment type, or not the type it claims to be
+    await refused(await upload("evil.exe", b"MZ" + b"\x00" * 100, "application/x-msdownload"), 415, "Unsupported file type")
+    await refused(await upload("pic.png", b"%PDF-1.4\n", "image/png"), 415, "does not match declared type")
+    # 413: over the size limit of its attachment type (10 MB for an image)
+    await refused(await upload("big.png", png + b"\x00" * (10 * 1024 * 1024), "image/png"), 413, "File too large")
+    # 400: a signed link outside one minute to one hour
+    await refused(
+        await client.get(f"{attachment_url}/signed-url?expires_in=59", headers=headers),
+        400,
+        "expires_in must be between 60 and 3600 seconds",
     )
-    assert resp.status_code == 413, resp.text
-    assert "too large" in resp.json()["detail"].lower()
+    # 404: no such attachment on the page, or no such page in the hub
+    await refused(await client.get(f"{attachments_url}/{nowhere}/download", headers=headers), 404, "Attachment not found")
+    await refused(await client.delete(f"{attachments_url}/{nowhere}", headers=headers), 404, "Attachment not found")
+    await refused(
+        await upload("pic.png", png, "image/png", to=f"/hubs/{hub_id}/pages/{nowhere}/attachments"),
+        404,
+        "Page not found",
+    )
+    # 502: storage did not do its part
+    fake_storage.fail_uploads = fake_storage.fail_downloads = fake_storage.fail_signing = True
+    await refused(await upload("pic.png", png, "image/png"), 502, "Failed to store file in storage")
+    await refused(await client.get(f"{attachment_url}/download", headers=headers), 502, "Failed to retrieve file from storage")
+    await refused(await client.get(f"{attachment_url}/signed-url", headers=headers), 502, "Failed to get a signed link from storage")
+
+    # Nothing but the first upload was added.
+    listed = await client.get(attachments_url, headers=headers)
+    assert [a["id"] for a in listed.json()] == [uploaded.json()["id"]]
 
 
 async def test_attachment_public_includes_is_image(client: AsyncClient):
@@ -517,22 +543,6 @@ async def test_page_public_includes_attachments(client: AsyncClient):
     assert page["attachments"][0]["is_image"] is False
     # VULN-007: storage_path should NOT be exposed in the API response
     assert "storage_path" not in page["attachments"][0]
-
-
-async def test_attachment_filename_percent_sign_sanitized(client: AsyncClient):
-    """VULN-001: Filenames with %2F should be sanitized to prevent path manipulation."""
-    hub_id, page_id, token = await _setup_hub_with_page(client)
-    files = {"file": ("evil%2Ftraversal.txt", b"plain text content", "text/plain")}
-    resp = await client.post(
-        f"/hubs/{hub_id}/pages/{page_id}/attachments",
-        headers=auth_header(token),
-        files=files,
-    )
-    assert resp.status_code == 201, resp.text
-    data = resp.json()
-    # The % should be replaced with _ to prevent URL-decoding path traversal
-    assert "%" not in data["filename"]
-    assert "evil_2Ftraversal.txt" == data["filename"]
 
 
 async def _setup_hub_with_editor(client: AsyncClient) -> dict:
