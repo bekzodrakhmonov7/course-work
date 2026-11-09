@@ -71,11 +71,10 @@ describe("renderPageHtml", () => {
 
   it("keeps attachment references", () => {
     const { html } = renderPageHtml(
-      '<p><img src="attachment:att-1" alt="shot"></p><p><a href="attachment:att-2" class="file-attachment">report.pdf</a></p>'
+      '<p><img src="attachment:att-1" alt="shot"></p><p><a href="attachment:att-2">report.pdf</a></p>'
     );
     expect(html).toContain('src="attachment:att-1"');
     expect(html).toContain('href="attachment:att-2"');
-    expect(html).toContain('class="file-attachment"');
   });
 
   it("ignores heading levels the content model does not allow", () => {

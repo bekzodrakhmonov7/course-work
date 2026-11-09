@@ -1,4 +1,5 @@
-import { HEADING_TAGS, sanitizeToFragment } from "./sanitize";
+import { HEADING_TAGS } from "./content-schema";
+import { sanitizeToFragment } from "./sanitize";
 
 /** One heading of a page as the table of contents lists it. */
 export interface TocEntry {

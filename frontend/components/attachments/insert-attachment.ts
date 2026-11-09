@@ -1,11 +1,13 @@
 import type { Editor } from "@tiptap/core";
 import type { AttachmentPublic } from "@/lib/api";
-import { FILE_ATTACHMENT_CLASS, toAttachmentRef } from "./ref";
+import { toAttachmentRef } from "./ref";
 
 /**
  * Puts an attachment into page content at the cursor: an image node for
- * images, a `.file-attachment` link for everything else. Both carry the
- * attachment reference, never a signed link.
+ * images, a link for everything else. Both carry the attachment reference
+ * (`attachment:<id>`), never a signed link, and nothing else: the backend
+ * keeps only `href` on links and `src`/`alt` on images, and the stylesheet
+ * recognises attachment links by that `href` prefix.
  */
 export function insertAttachment(editor: Editor, attachment: AttachmentPublic): void {
   const ref = toAttachmentRef(attachment);
@@ -13,7 +15,7 @@ export function insertAttachment(editor: Editor, attachment: AttachmentPublic): 
     editor
       .chain()
       .focus()
-      .setImage({ src: ref, alt: attachment.filename, title: attachment.filename })
+      .setImage({ src: ref, alt: attachment.filename })
       .run();
     return;
   }
@@ -26,7 +28,7 @@ export function insertAttachment(editor: Editor, attachment: AttachmentPublic): 
       {
         type: "text",
         text: attachment.filename,
-        marks: [{ type: "link", attrs: { href: ref, class: FILE_ATTACHMENT_CLASS } }],
+        marks: [{ type: "link", attrs: { href: ref } }],
       },
       { type: "text", text: " " },
     ])

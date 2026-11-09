@@ -114,7 +114,7 @@ describe("useAttachments", () => {
     const api = setup();
     const signedUrl = vi.spyOn(api.attachments, "signedUrl");
     const { container } = renderWithApi(
-      <Content html='<a href="attachment:doc-1" class="file-attachment">report.pdf</a>' attachments={[IMAGE, DOC]} />,
+      <Content html='<a href="attachment:doc-1">report.pdf</a>' attachments={[IMAGE, DOC]} />,
       api
     );
     await waitFor(() => expect(content(container).querySelector("a")).not.toBeNull());
@@ -136,7 +136,7 @@ describe("useAttachments", () => {
     const anchorClick = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
 
     const { container } = renderWithApi(
-      <Content html='<a href="attachment:doc-1" class="file-attachment">report.pdf</a>' attachments={[IMAGE, DOC]} />,
+      <Content html='<a href="attachment:doc-1">report.pdf</a>' attachments={[IMAGE, DOC]} />,
       api
     );
     await waitFor(() => expect(content(container).querySelector("a")).not.toBeNull());
@@ -160,7 +160,7 @@ describe("useAttachments", () => {
     const download = vi.spyOn(api.attachments, "download");
     const { container } = renderWithApi(
       <Content
-        html='<img src="attachment:other-img"><a href="attachment:other-doc" class="file-attachment">gone.pdf</a>'
+        html='<img src="attachment:other-img"><a href="attachment:other-doc">gone.pdf</a>'
         attachments={[IMAGE, DOC]}
       />,
       api

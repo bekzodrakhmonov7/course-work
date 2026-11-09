@@ -196,8 +196,11 @@ body {
   border: 1px solid #c3c6d7;
 }
 
-.ProseMirror a.file-attachment,
-.prose-content a.file-attachment {
+/* File attachment links are recognised by their href prefix: the attachment
+   reference (ATTACHMENT_REF_PREFIX in components/attachments/ref.ts). The
+   backend keeps no class on links, so the reference is the only hook. */
+.ProseMirror a[href^="attachment:"],
+.prose-content a[href^="attachment:"] {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -213,8 +216,8 @@ body {
   transition: background-color 0.15s ease;
 }
 
-.ProseMirror a.file-attachment::before,
-.prose-content a.file-attachment::before {
+.ProseMirror a[href^="attachment:"]::before,
+.prose-content a[href^="attachment:"]::before {
   content: "attach_file";
   font-family: "Material Symbols Outlined";
   font-size: 16px;
@@ -222,8 +225,8 @@ body {
   line-height: 1;
 }
 
-.ProseMirror a.file-attachment:hover,
-.prose-content a.file-attachment:hover {
+.ProseMirror a[href^="attachment:"]:hover,
+.prose-content a[href^="attachment:"]:hover {
   background: #eaedff;
 }
 
@@ -246,8 +249,8 @@ body {
 
 /* Unavailable file attachment: the label comes from CSS, never from rewriting
    the link text, because ProseMirror reads text changes back into the page. */
-.ProseMirror a.file-attachment[data-unavailable],
-.prose-content a.file-attachment[data-unavailable] {
+.ProseMirror a[href^="attachment:"][data-unavailable],
+.prose-content a[href^="attachment:"][data-unavailable] {
   color: #737686;
   background: #f8f9fe;
   border-style: dashed;
@@ -255,8 +258,8 @@ body {
   cursor: default;
 }
 
-.ProseMirror a.file-attachment[data-unavailable]::after,
-.prose-content a.file-attachment[data-unavailable]::after {
+.ProseMirror a[href^="attachment:"][data-unavailable]::after,
+.prose-content a[href^="attachment:"][data-unavailable]::after {
   content: "unavailable";
   display: inline-block;
   font-size: 11px;

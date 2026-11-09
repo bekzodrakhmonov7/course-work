@@ -20,6 +20,9 @@ _PAGE_EAGER_LOAD = (
     selectinload(Page.attachments),
 )
 
+# Authoritative content schema for stored page HTML. The frontend mirrors it in
+# frontend/components/page-content/content-schema.ts, from which both the Tiptap
+# editor configuration and the DOMPurify sanitizer are derived; change both.
 ALLOWED_HTML_TAGS = {
     "p", "h1", "h2", "h3", "h4", "ul", "ol", "li", "blockquote",
     "pre", "code", "a", "img", "strong", "em", "br", "span", "div",

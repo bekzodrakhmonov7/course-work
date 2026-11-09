@@ -10,9 +10,6 @@ export const ATTACHMENT_PROTOCOL = "attachment";
 /** Prefix of every attachment reference, including the colon. */
 export const ATTACHMENT_REF_PREFIX = `${ATTACHMENT_PROTOCOL}:`;
 
-/** Class that marks a file (non-image) attachment link in page content. */
-export const FILE_ATTACHMENT_CLASS = "file-attachment";
-
 export function toAttachmentRef(attachment: { id: string } | string): string {
   const id = typeof attachment === "string" ? attachment : attachment.id;
   return `${ATTACHMENT_REF_PREFIX}${id}`;
