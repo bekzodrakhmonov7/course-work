@@ -1,11 +1,8 @@
 "use client";
 
 import { useParams, useRouter } from "next/navigation";
-import Link from "next/link";
-import { useActiveHub, useApiClient, useHubPermissions, WikiTopbar, WikiSkeleton } from "@/components/shell";
+import { useActiveHub, useActivePage, useApiClient, useHubPermissions, WikiTopbar } from "@/components/shell";
 import { Icon } from "@/components/ui/icon";
-import { ErrorBanner } from "@/components/ui/error-banner";
-import { useResource } from "@/components/ui/use-resource";
 import { PageContent, VersionHistory, ViewingVersionBanner, useVersionHistory } from "@/components/page-content";
 import { displayName, timeAgo } from "@/lib/utils";
 import { DeletePageButton } from "./delete-page-button";
@@ -16,15 +13,13 @@ export default function PageReaderPage() {
   const api = useApiClient();
   const { hub, refreshPages } = useActiveHub();
   const { canEditPages } = useHubPermissions();
-  const pageRes = useResource((client) => client.pages.get(hubId, pageId), [hubId, pageId], {
-    fallback: "Failed to load page",
-  });
+  const { page, replace } = useActivePage();
 
   const history = useVersionHistory({
     hubId,
     pageId,
     onRestored: (restored) => {
-      pageRes.setData(() => restored);
+      replace(restored);
       void refreshPages(); // the restored title may differ
     },
   });
@@ -36,22 +31,6 @@ export default function PageReaderPage() {
     router.push(`/hubs/${hubId}`);
   }
 
-  if (pageRes.status === "loading") return <WikiSkeleton />;
-
-  if (pageRes.status === "error") {
-    return (
-      <main className="flex-1 p-6">
-        <ErrorBanner message={pageRes.error.message} />
-        {pageRes.error.kind === "not_found" && (
-          <Link href={`/hubs/${hub.id}`} className="mt-4 inline-block text-sm font-medium text-[#2563EB] hover:underline">
-            Back to hub
-          </Link>
-        )}
-      </main>
-    );
-  }
-
-  const page = pageRes.data;
   const shown = viewing ?? page;
 
   return (
