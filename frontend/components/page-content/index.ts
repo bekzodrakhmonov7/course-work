@@ -14,7 +14,7 @@
  * Sanitising stays private: nothing outside should show page HTML without
  * also getting heading ids.
  */
-export { renderPageHtml, plainTextPreview, headingSlug } from "./render-page-html";
+export { renderPageHtml, plainTextPreview } from "./render-page-html";
 export type { RenderedPage, TocEntry } from "./render-page-html";
 export { PageContent } from "./page-content";
 export type { PageContentProps } from "./page-content";

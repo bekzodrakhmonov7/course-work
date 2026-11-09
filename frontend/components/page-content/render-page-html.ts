@@ -1,4 +1,4 @@
-import { sanitizeToFragment } from "./sanitize";
+import { HEADING_TAGS, sanitizeToFragment } from "./sanitize";
 
 /** One heading of a page as the table of contents lists it. */
 export interface TocEntry {
@@ -6,7 +6,7 @@ export interface TocEntry {
   id: string;
   /** The heading's text with inline markup flattened. */
   text: string;
-  /** 1 for h1 … 4 for h4. */
+  /** 1 for h1, up to the deepest heading page content may hold. */
   level: number;
 }
 
@@ -16,8 +16,11 @@ export interface RenderedPage {
   toc: TocEntry[];
 }
 
-const HEADING_SELECTOR = "h1, h2, h3, h4";
-const BLOCK_SELECTOR = "p, h1, h2, h3, h4, li, blockquote, pre, div, tr, br";
+const HEADING_SELECTOR = HEADING_TAGS.join(", ");
+const BLOCK_SELECTOR = [...HEADING_TAGS, "p", "li", "blockquote", "pre", "div", "tr", "br"].join(", ");
+// Both functions need a DOM. During a server render they return nothing
+// rather than the unsanitised input.
+const hasDom = () => typeof document !== "undefined";
 
 /**
  * Turn stored page HTML into what the reader shows: sanitised, with an id on
@@ -25,7 +28,7 @@ const BLOCK_SELECTOR = "p, h1, h2, h3, h4, li, blockquote, pre, div, tr, br";
  * over one DOM fragment; pure apart from needing a DOM (browser or jsdom).
  */
 export function renderPageHtml(html: string): RenderedPage {
-  if (!html) return { html: "", toc: [] };
+  if (!html || !hasDom()) return { html: "", toc: [] };
   const fragment = sanitizeToFragment(html);
   const used = new Set<string>();
   const toc: TocEntry[] = [];
@@ -45,7 +48,7 @@ export function renderPageHtml(html: string): RenderedPage {
  * whitespace collapsed, cut to `max` characters with an ellipsis.
  */
 export function plainTextPreview(html: string, max: number): string {
-  if (!html) return "";
+  if (!html || !hasDom()) return "";
   const fragment = sanitizeToFragment(html);
   // Block boundaries become spaces so "<h1>A</h1><p>B</p>" reads "A B".
   fragment.querySelectorAll(BLOCK_SELECTOR).forEach((el) => el.after(" "));
@@ -54,7 +57,7 @@ export function plainTextPreview(html: string, max: number): string {
 }
 
 /** Lower-case; every run of non-letters/non-digits becomes one hyphen; no edge hyphens. */
-export function headingSlug(text: string): string {
+function headingSlug(text: string): string {
   return text
     .normalize("NFC")
     .toLowerCase()

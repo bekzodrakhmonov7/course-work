@@ -27,7 +27,9 @@ export function DeletePageButton({ onConfirm }: { onConfirm: () => Promise<void>
           setDeleting(true);
           try {
             await onConfirm();
-          } catch {
+          } finally {
+            // On success the reader navigates away; on failure or a silent
+            // return the button must not stay on "Deleting...".
             setDeleting(false);
             setConfirming(false);
           }

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { plainTextPreview, renderPageHtml } from "./render-page-html";
 
 function headings(html: string): { tag: string; id: string | null }[] {
@@ -85,8 +85,25 @@ describe("renderPageHtml", () => {
     expect(html).toContain("Deeper");
   });
 
+  it("keeps relative links", () => {
+    const { html } = renderPageHtml('<p><a href="docs/intro">guide</a> <a href="page2">next</a> <a href="../up">up</a></p>');
+    expect(html).toContain('href="docs/intro"');
+    expect(html).toContain('href="page2"');
+    expect(html).toContain('href="../up"');
+  });
+
   it("returns empty output for empty content", () => {
     expect(renderPageHtml("")).toEqual({ html: "", toc: [] });
+  });
+
+  describe("without a DOM", () => {
+    afterEach(() => vi.unstubAllGlobals());
+
+    it("renders nothing rather than the unsanitised input", () => {
+      vi.stubGlobal("document", undefined);
+      expect(renderPageHtml("<p>x</p><script>1</script>")).toEqual({ html: "", toc: [] });
+      expect(plainTextPreview("<p>x</p>", 10)).toBe("");
+    });
   });
 });
 

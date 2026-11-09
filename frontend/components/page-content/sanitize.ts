@@ -5,8 +5,11 @@ import { ATTACHMENT_PROTOCOL } from "@/components/attachments/ref";
 // This is a defense-in-depth layer — the backend is authoritative.
 // `id` is deliberately absent: heading ids are injected by the renderer
 // after sanitising, so stored content never decides an anchor.
+/** The heading levels page content may hold; the renderer gives each an id. */
+export const HEADING_TAGS = ["h1", "h2", "h3", "h4"] as const;
+
 const ALLOWED_TAGS = [
-  "p", "h1", "h2", "h3", "h4", "ul", "ol", "li", "blockquote",
+  "p", ...HEADING_TAGS, "ul", "ol", "li", "blockquote",
   "pre", "code", "a", "img", "strong", "em", "br", "span", "div",
   "table", "thead", "tbody", "tr", "td", "th",
 ];
@@ -14,9 +17,11 @@ const ALLOWED_TAGS = [
 const ALLOWED_ATTR = ["href", "title", "src", "alt", "class"];
 
 // Allow http, https, mailto, and the attachment reference protocol.
-// Relative URLs (no protocol) are always allowed.
+// Relative URLs (no protocol) are always allowed: DOMPurify's default shape,
+// where the hyphen in the second class must stay escaped or ".-:" becomes a
+// range that swallows "/" and digits.
 const ALLOWED_URI_REGEXP = new RegExp(
-  `^(?:(?:https?|mailto|${ATTACHMENT_PROTOCOL}):|[^a-z]|[a-z+.-]+(?:[^a-z+.-:]|$))`,
+  `^(?:(?:https?|mailto|${ATTACHMENT_PROTOCOL}):|[^a-z]|[a-z+.\\-]+(?:[^a-z+.\\-:]|$))`,
   "i"
 );
 
