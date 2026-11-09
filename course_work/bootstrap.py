@@ -1,63 +1,40 @@
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from course_work.models import Hub, HubMembership, HubRole, Page, PageVersion, User
+from course_work.models import Hub, HubMembership, HubRole, Page, User
+from course_work.services.pages import Pages
+
+STARTER_PAGE_TITLE = "Getting Started"
+STARTER_PAGE_CONTENT = (
+    "<p>Welcome to the Wiki System!</p>"
+    "<p>This starter page has been automatically generated to help you get familiar "
+    "with the environment.</p>"
+    "<p>Lorem ipsum dolor sit amet, consectetur adipiscing elit. Sed do eiusmod "
+    "tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, "
+    "quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo "
+    "consequat. Duis aute irure dolor in reprehenderit in voluptate velit esse "
+    "cillum dolore eu fugiat nulla pariatur. Excepteur sint occaecat cupidatat "
+    "non proident, sunt in culpa qui officia deserunt mollit anim id est laborum.</p>"
+)
 
 
-async def bootstrap_starter_hub(session: AsyncSession, user: User) -> None:
-    """Creates a default starter hub and a welcoming page for the first user."""
-    # Safety check: see if starter hub already exists
-    existing_hub = await session.scalar(
-        select(Hub).where(Hub.name == "Starter Hub")
-    )
+async def bootstrap_starter_hub(session: AsyncSession, user: User, pages: Pages) -> Page | None:
+    """Create the starter hub with its welcoming page for the first user.
+
+    Returns the starter page, or None if the starter hub already exists.
+    Creating the page commits `session`, so the hub, the membership and
+    anything else pending in it (the new user) are stored in the same transaction.
+    """
+    existing_hub = await session.scalar(select(Hub).where(Hub.name == "Starter Hub"))
     if existing_hub is not None:
-        return
+        return None
 
-    # 1. Create Starter Hub
     hub = Hub(
         name="Starter Hub",
         description="This is the default starter hub populated with an introductory guide.",
     )
     session.add(hub)
     await session.flush()
+    session.add(HubMembership(hub_id=hub.id, user_id=user.id, role=HubRole.admin))
 
-    # 2. Assign the user as administrator of the Starter Hub
-    membership = HubMembership(
-        hub_id=hub.id,
-        user_id=user.id,
-        role=HubRole.admin,
-    )
-    session.add(membership)
-
-    # 3. Create the starter page
-    page = Page(
-        hub_id=hub.id,
-        parent_id=None,
-        title="Getting Started",
-        content=(
-            "Welcome to the Wiki System!\n\n"
-            "This starter page has been automatically generated to help you get familiar "
-            "with the environment.\n\n"
-            "Lorem ipsum dolor sit amet, consectetur adipiscing elit. Sed do eiusmod "
-            "tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, "
-            "quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo "
-            "consequat. Duis aute irure dolor in reprehenderit in voluptate velit esse "
-            "cillum dolore eu fugiat nulla pariatur. Excepteur sint occaecat cupidatat "
-            "non proident, sunt in culpa qui officia deserunt mollit anim id est laborum."
-        ),
-        created_by_id=user.id,
-        updated_by_id=user.id,
-    )
-    session.add(page)
-    await session.flush()
-
-    # 4. Create initial version of starter page
-    version = PageVersion(
-        page_id=page.id,
-        version_number=1,
-        title=page.title,
-        content=page.content,
-        created_by_id=user.id,
-    )
-    session.add(version)
-
+    return await pages.create(hub.id, user, STARTER_PAGE_TITLE, STARTER_PAGE_CONTENT)

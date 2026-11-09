@@ -10,7 +10,7 @@ import { ATTACHMENT_PROTOCOL } from "@/components/attachments/ref";
  * Three things must agree on it: the editor (which nodes and marks it lets a
  * writer produce), the reader's sanitizer (which tags and attributes survive
  * `renderPageHtml`), and the backend sanitizer (nh3 in
- * `course_work/routers/pages.py`, which decides what is stored). Only the
+ * `course_work/services/pages/_content.py`, which decides what is stored). Only the
  * first two are derived from this file; the backend is a hand-kept mirror
  * and is authoritative. The editor is narrowed to the sanitizers rather than
  * the sanitizers widened to StarterKit's defaults, so a writer is never

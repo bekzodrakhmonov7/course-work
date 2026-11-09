@@ -1,8 +1,9 @@
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
+from typing import Any
 from uuid import UUID
 
 import jwt
-from fastapi import Depends, HTTPException, Request, status
+from fastapi import BackgroundTasks, Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -10,7 +11,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from course_work.database import get_session
 from course_work.models import GlobalRole, Hub, HubMembership, HubRole, User
 from course_work.security import decode_access_token
+from course_work.services.pages import Pages
 from course_work.services.search_index import SearchIndex
+from course_work.services.storage import get_storage_service
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/token")
 
@@ -26,6 +29,25 @@ async def get_db() -> AsyncIterator[AsyncSession]:
 def get_search_index(request: Request) -> SearchIndex:
     """The application's search index (built in `create_app`); tests override this."""
     return request.app.state.search_index
+
+
+def get_storage() -> Callable[[], Any]:
+    """How to reach attachment storage; tests override this.
+
+    A lookup rather than the storage itself, so a request that erases no files
+    works where storage is not configured.
+    """
+    return get_storage_service
+
+
+def get_pages(
+    background_tasks: BackgroundTasks,
+    session: AsyncSession = Depends(get_db),
+    search_index: SearchIndex = Depends(get_search_index),
+    storage: Callable[[], Any] = Depends(get_storage),
+) -> Pages:
+    """The pages, for this request: its session, and its background tasks for follow-up work."""
+    return Pages(session, search_index=search_index, storage=storage, defer=background_tasks.add_task)
 
 
 async def get_current_user(

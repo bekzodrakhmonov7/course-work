@@ -1,7 +1,7 @@
 import DOMPurify from "dompurify";
 import { sanitizeConfig } from "./content-schema";
 
-// Defense in depth: the backend (nh3 in course_work/routers/pages.py) is
+// Defense in depth: the backend (nh3 in course_work/services/pages/_content.py) is
 // authoritative; both derive from the content schema in ./content-schema.ts.
 
 /** Sanitise page HTML into a detached fragment the renderer can walk. Needs a DOM. */

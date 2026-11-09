@@ -179,7 +179,8 @@ async def test_send_message_streams_response(client: AsyncClient):
     token = await login(client, "chat7@test.com")
     hub_id, page_id = await add_indexed_page(client, token, "Handbook", "Test context")
 
-    create_resp = await client.post("/chat/sessions", headers=auth_header(token), json={})
+    # Scoped to the hub: across all hubs the starter page would be a source too.
+    create_resp = await client.post("/chat/sessions", headers=auth_header(token), json={"hub_id": hub_id})
     session_id = create_resp.json()["id"]
 
     with patch("course_work.services.rag.ai_retrieval.get_llm") as mock_get_llm:
@@ -299,7 +300,8 @@ async def test_send_message_never_draws_on_hubs_the_user_cannot_read(client: Asy
     assert scoped_resp.status_code == 201, scoped_resp.text
     scoped = scoped_resp.json()["id"]
     assert await sources_for(scoped) == ["secret text"]
-    assert await sources_for(unscoped) == ["secret text"]
+    # Across all hubs the starter page is readable as well; the nearest passage comes first.
+    assert (await sources_for(unscoped))[0] == "secret text"
 
     # Access is checked at every question: once it is lost, the old session finds nothing.
     await set_global_role("user")
@@ -312,10 +314,13 @@ async def test_send_message_no_results_returns_canned_message(client: AsyncClien
     await register(client, "chat10@test.com")
     token = await login(client, "chat10@test.com")
 
-    create_resp = await client.post("/chat/sessions", headers=auth_header(token), json={})
+    hub_resp = await client.post("/hubs", headers=auth_header(token), json={"name": "Empty hub"})
+    create_resp = await client.post(
+        "/chat/sessions", headers=auth_header(token), json={"hub_id": hub_resp.json()["id"]}
+    )
     session_id = create_resp.json()["id"]
 
-    # Nothing has been indexed, so the search finds no passages.
+    # The session's hub has no pages, so the search finds no passages.
     # LLM should NOT be called — if it is, the test fails
     with patch("course_work.services.rag.ai_retrieval.get_llm") as mock_get_llm:
         mock_get_llm.side_effect = AssertionError("LLM must not be called in NO_RESULTS state")

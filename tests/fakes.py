@@ -12,6 +12,10 @@ class FakeStorageService:
         self._files: dict[str, bytes] = {}
         self.downloads = 0
         self.fail_downloads = False
+        self.fail_deletes = False
+
+    def has(self, path: str) -> bool:
+        return path in self._files
 
     async def upload_file(self, path: str, content: bytes, content_type: str) -> str:
         self._files[path] = content
@@ -24,10 +28,31 @@ class FakeStorageService:
         return self._files[path]
 
     async def delete_file(self, path: str) -> None:
+        if self.fail_deletes:
+            raise RuntimeError("Storage is unavailable")
         self._files.pop(path, None)
 
     async def generate_signed_url(self, path, attachment_id, expires_in=900):
         return f"http://fake-supabase.test/download/{attachment_id}"
+
+
+class Deferred:
+    """Stands in for FastAPI's `background_tasks.add_task`: collects work, runs it on request."""
+
+    def __init__(self):
+        self._tasks: list[tuple] = []
+
+    def __call__(self, func, *args) -> None:
+        self._tasks.append((func, args))
+
+    @property
+    def pending(self) -> int:
+        return len(self._tasks)
+
+    async def run(self) -> None:
+        tasks, self._tasks = self._tasks, []
+        for func, args in tasks:
+            await func(*args)
 
 
 class FakeExtractor:

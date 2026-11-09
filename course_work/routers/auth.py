@@ -3,12 +3,14 @@ from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from course_work.bootstrap import bootstrap_starter_hub
 from course_work.config import get_settings
-from course_work.deps import get_current_user, get_db
+from course_work.deps import get_current_user, get_db, get_pages
 from course_work.models import GlobalRole, User
 from course_work.rate_limit import limiter
 from course_work.schemas import Token, UserCreate, UserPublic
 from course_work.security import create_access_token, hash_password, verify_password
+from course_work.services.pages import Pages
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -19,6 +21,7 @@ async def register_user(
     request: Request,
     payload: UserCreate,
     session: AsyncSession = Depends(get_db),
+    pages: Pages = Depends(get_pages),
 ) -> User:
     existing_user = await session.scalar(select(User).where(User.email == payload.email.lower()))
     if existing_user is not None:
@@ -39,8 +42,7 @@ async def register_user(
 
     if is_first:
         await session.flush()
-        from course_work.bootstrap import bootstrap_starter_hub
-        await bootstrap_starter_hub(session, user)
+        await bootstrap_starter_hub(session, user, pages)
 
     await session.commit()
     await session.refresh(user)

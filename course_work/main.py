@@ -1,6 +1,7 @@
 import uvicorn
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
 
@@ -9,6 +10,7 @@ from course_work.database import AsyncSessionLocal
 from course_work.rate_limit import limiter
 from course_work.routers import admin, attachments, auth, chat, pages, hubs, users
 from course_work.services.ai.factory import get_embedding
+from course_work.services.pages import NotFound, PageError
 from course_work.services.search_index import DoclingExtractor, SearchIndex
 from course_work.services.storage import get_storage_service
 
@@ -57,10 +59,17 @@ def create_app() -> FastAPI:
 
     @app.exception_handler(RateLimitExceeded)
     async def rate_limit_handler(request: Request, exc: RateLimitExceeded):
-        from fastapi.responses import JSONResponse
         return JSONResponse(
             status_code=429,
             content={"detail": "Too many requests. Please slow down."},
+        )
+
+    @app.exception_handler(PageError)
+    async def page_error_handler(request: Request, exc: PageError):
+        # A refused page operation: 404 when what it names is not in the hub, 400 when it breaks a rule.
+        return JSONResponse(
+            status_code=404 if isinstance(exc, NotFound) else 400,
+            content={"detail": str(exc)},
         )
 
     app.include_router(auth.router)

@@ -11,11 +11,15 @@ A named space that owns a set of pages and a list of members. The unit of access
 _Avoid_: project, space, workspace
 
 **Page**:
-A document inside a hub, authored as rich text. The visible page is always its latest version.
+A document inside a hub, authored as rich text. The visible page is always its latest version. Deleting a page removes its versions and attachments.
 _Avoid_: article, document, note
 
+**Child page**:
+A page placed under another page of the same hub, its parent page. Deleting a page deletes its child pages with it.
+_Avoid_: subpage, nested page
+
 **Version**:
-An immutable snapshot of a page's title and content, numbered per page. Restoring a version creates a new version rather than rewriting history.
+An immutable snapshot of a page's title and content, numbered per page. A save that changes neither title nor content creates no version, and neither does moving the page. Restoring a version creates a new version rather than rewriting history.
 _Avoid_: revision, history entry
 
 **Table of contents**:

@@ -2,8 +2,8 @@ import enum
 import uuid
 from datetime import datetime
 
-from sqlalchemy import JSON, Boolean, DateTime, Enum, ForeignKey, Index, Integer, String, Text, TypeDecorator, UniqueConstraint, Uuid, func
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy import JSON, Boolean, DateTime, Enum, ForeignKey, Index, Integer, String, Text, TypeDecorator, UniqueConstraint, Uuid, func, select
+from sqlalchemy.orm import Mapped, column_property, mapped_column, relationship
 
 from course_work.config import get_settings
 from course_work.database import Base
@@ -106,7 +106,11 @@ class Page(TimestampMixin, Base):
     created_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     updated_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
 
-    attachments: Mapped[list["Attachment"]] = relationship("Attachment", foreign_keys="Attachment.page_id")
+    # Read-only: attachments are added and removed as rows of their own, and a
+    # deleted page takes them along through the foreign key's ON DELETE CASCADE.
+    attachments: Mapped[list["Attachment"]] = relationship(
+        "Attachment", foreign_keys="Attachment.page_id", viewonly=True
+    )
     created_by: Mapped["User | None"] = relationship(foreign_keys=[created_by_id])
     updated_by: Mapped["User | None"] = relationship(foreign_keys=[updated_by_id])
 
@@ -128,6 +132,15 @@ class PageVersion(Base):
 
 
 Index("ix_page_versions_page_is_latest", PageVersion.page_id, PageVersion.is_latest)
+
+# The number of the page's newest version (0 if it has none), read in the same
+# SELECT as the page. Taken from the numbers, not from the is_latest flag.
+Page.latest_version_number = column_property(
+    select(func.coalesce(func.max(PageVersion.version_number), 0))
+    .where(PageVersion.page_id == Page.id)
+    .correlate_except(PageVersion)
+    .scalar_subquery()
+)
 
 
 class Attachment(TimestampMixin, Base):
