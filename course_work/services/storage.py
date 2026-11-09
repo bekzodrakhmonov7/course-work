@@ -1,6 +1,5 @@
 """Supabase-only storage service for file attachments."""
 
-import uuid
 from urllib.parse import quote
 
 import httpx
@@ -34,9 +33,16 @@ class StorageService:
 
         # Normalize URL (strip trailing slash)
         self.supabase_url = self.supabase_url.rstrip("/")
+        self._bucket_ready = False
 
     async def initialize_bucket(self) -> None:
-        """Attempts to create the Supabase storage bucket if it does not exist."""
+        """Create the Supabase storage bucket if it does not exist.
+
+        Asks Supabase once per process: after the bucket is seen or created,
+        later calls return at once. A failed attempt is retried on the next call.
+        """
+        if self._bucket_ready:
+            return
         async with httpx.AsyncClient() as client:
             headers = {
                 "Authorization": f"Bearer {self.supabase_key}",
@@ -47,7 +53,8 @@ class StorageService:
             url = f"{self.supabase_url}/storage/v1/bucket/{self.bucket}"
             resp = await client.get(url, headers=headers)
             if resp.status_code == 200:
-                return  # already exists
+                self._bucket_ready = True  # already exists
+                return
 
             # Try to create bucket
             create_url = f"{self.supabase_url}/storage/v1/bucket"
@@ -57,7 +64,8 @@ class StorageService:
                 "public": False,
                 "file_size_limit": 52428800,  # 50MB
             }
-            await client.post(create_url, headers=headers, json=body)
+            created = await client.post(create_url, headers=headers, json=body)
+            self._bucket_ready = created.is_success
 
     async def upload_file(self, path: str, content: bytes, content_type: str) -> str:
         """Uploads a file to Supabase Storage and returns the storage path."""
@@ -99,7 +107,11 @@ class StorageService:
             return resp.content
 
     async def delete_file(self, path: str) -> None:
-        """Deletes a file from Supabase Storage."""
+        """Deletes a file from Supabase Storage.
+
+        Raises RuntimeError if Supabase refuses. A file that is already gone
+        counts as deleted.
+        """
         encoded_path = _encode_object_path(path)
         url = f"{self.supabase_url}/storage/v1/object/{self.bucket}/{encoded_path}"
         headers = {
@@ -107,9 +119,14 @@ class StorageService:
             "apikey": self.supabase_key,
         }
         async with httpx.AsyncClient() as client:
-            await client.delete(url, headers=headers)
+            resp = await client.delete(url, headers=headers)
+            if resp.is_success or resp.status_code == 404 or "not found" in resp.text.lower():
+                return
+            raise RuntimeError(
+                f"Failed to delete file from Supabase Storage: {resp.status_code} {resp.text}"
+            )
 
-    async def generate_signed_url(self, path: str, attachment_id: uuid.UUID, expires_in: int = 900) -> str:
+    async def generate_signed_url(self, path: str, expires_in: int = 900) -> str:
         """Generates a signed URL for temporary access to download a file."""
         encoded_path = _encode_object_path(path)
         url = f"{self.supabase_url}/storage/v1/object/sign/{self.bucket}/{encoded_path}"

@@ -11,13 +11,17 @@ class FakeStorageService:
     def __init__(self):
         self._files: dict[str, bytes] = {}
         self.downloads = 0
+        self.fail_uploads = False
         self.fail_downloads = False
         self.fail_deletes = False
+        self.fail_signing = False
 
     def has(self, path: str) -> bool:
         return path in self._files
 
     async def upload_file(self, path: str, content: bytes, content_type: str) -> str:
+        if self.fail_uploads:
+            raise RuntimeError("Storage is unavailable")
         self._files[path] = content
         return path
 
@@ -32,8 +36,10 @@ class FakeStorageService:
             raise RuntimeError("Storage is unavailable")
         self._files.pop(path, None)
 
-    async def generate_signed_url(self, path, attachment_id, expires_in=900):
-        return f"http://fake-supabase.test/download/{attachment_id}"
+    async def generate_signed_url(self, path: str, expires_in: int = 900) -> str:
+        if self.fail_signing:
+            raise RuntimeError("Storage is unavailable")
+        return f"http://fake-supabase.test/download/{path}?expires_in={expires_in}"
 
 
 class Deferred:

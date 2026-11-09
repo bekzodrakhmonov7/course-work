@@ -266,7 +266,7 @@ async def get_attachment_signed_url(
 
     storage_service = get_storage_service()
     url = await storage_service.generate_signed_url(
-        attachment.storage_path, attachment.id, expires_in=expires_in
+        attachment.storage_path, expires_in=expires_in
     )
     return {"url": url, "expires_in": expires_in}
 
