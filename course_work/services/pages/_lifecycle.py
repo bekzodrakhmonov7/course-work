@@ -24,11 +24,7 @@ class PageError(Exception):
 
 
 class NotFound(PageError):
-    """What the operation names does not exist in this hub."""
-
-
-class Refused(PageError):
-    """The operation names existing things but would break a rule."""
+    """What the operation names does not exist in this hub. Every other `PageError` is a broken rule."""
 
 
 class PageNotFound(NotFound):
@@ -46,11 +42,11 @@ class VersionNotFound(NotFound):
         super().__init__("Version not found")
 
 
-class InvalidMove(Refused):
+class InvalidMove(PageError):
     """The move would put a page under itself or under one of its own child pages."""
 
 
-class AlreadyLatest(Refused):
+class AlreadyLatest(PageError):
     def __init__(self):
         super().__init__("Already the latest version")
 
@@ -73,18 +69,18 @@ class Pages:
       - deleting a page deletes its child pages, and the rows go before the bytes.
 
     Every operation takes the hub and finds the page inside it, raising
-    `PageNotFound` otherwise. Refusals are `PageError`s (`NotFound` or
-    `Refused`); who may do what is the caller's business.
+    `PageNotFound` otherwise. Refusals are `PageError`s (a `NotFound` one, or
+    a broken rule); who may do what is the caller's business.
 
     Each writing operation commits the session it was given, which also commits
     whatever else the caller had pending in it, and then defers the follow-up
-    work: syncing the search index and erasing attachment files.
+    work: erasing the bytes of deleted attachments and syncing the search index.
 
     Dependencies, handed in once:
       session       the request's database session
       search_index  told about every page whose text changed or went away
       storage       returns the attachment storage (`.delete_file(path)`);
-                    looked up only when there are files to erase
+                    looked up only when there are bytes to erase
       defer         `defer(func, *args)` runs `await func(*args)` after the
                     response is sent (FastAPI's `background_tasks.add_task`)
     """
@@ -237,9 +233,9 @@ class Pages:
     async def delete(self, hub_id: UUID, page_id: UUID) -> None:
         """Delete the page with its child pages, and every version and attachment under them.
 
-        The rows are deleted and committed first; the attachment files are
+        The rows are deleted and committed first; the attachments' bytes are
         erased afterwards, as deferred work. Storage failing, or not being
-        configured, does not undo or fail the delete: files that could not be
+        configured, does not undo or fail the delete: bytes that could not be
         erased are logged and stay behind in storage, where nothing refers to them.
         """
         await self._require(hub_id, page_id)
@@ -255,10 +251,12 @@ class Pages:
         await self._session.execute(delete(Page).where(Page.id == page_id))
         await self._session.commit()
 
+        # Erasing goes first: deferred work stops at the first error, and
+        # `_erase_bytes` never raises, while a sync can.
+        if paths:
+            self._defer(_erase_bytes, self._storage, paths)
         for gone in doomed:
             self._defer(self._search_index.sync_page, gone)
-        if paths:
-            self._defer(_erase_files, self._storage, paths)
 
     # ----- implementation -----
 
@@ -329,12 +327,15 @@ class Pages:
         return await self.get(hub_id, page_id)
 
 
-async def _erase_files(storage: Callable[[], Any], paths: list[str]) -> None:
-    """Erase attachment files whose rows are already gone. Never raises: what is left is logged."""
+async def _erase_bytes(storage: Callable[[], Any], paths: list[str]) -> None:
+    """Erase the bytes of attachments whose rows are already gone. Never raises: what is left is logged."""
     try:
         service = storage()
     except Exception as error:
-        logger.warning("Pages: storage unavailable (%s); %d files left behind: %s", error, len(paths), paths)
+        logger.warning(
+            "Pages: storage unavailable (%s); the bytes of %d attachments are left behind: %s",
+            error, len(paths), paths,
+        )
         return
     left = []
     for path in paths:
@@ -343,4 +344,7 @@ async def _erase_files(storage: Callable[[], Any], paths: list[str]) -> None:
         except Exception:
             left.append(path)
     if left:
-        logger.warning("Pages: %d files could not be erased and are left behind: %s", len(left), left)
+        logger.warning(
+            "Pages: the bytes of %d attachments could not be erased and are left behind: %s",
+            len(left), left,
+        )

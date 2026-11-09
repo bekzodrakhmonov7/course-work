@@ -775,13 +775,13 @@ async def test_editor_can_delete_page(client: AsyncClient):
     assert resp.status_code == 404
 
 
-async def test_deleting_a_page_with_an_attachment_erases_its_file(
+async def test_deleting_a_page_with_an_attachment_erases_its_bytes(
     client: AsyncClient, fake_storage: FakeStorageService
 ):
     ctx = await _setup_hub_with_editor(client)
     hub_id, headers = ctx["hub_id"], auth_header(ctx["editor_token"])
     page_id = (
-        await client.post(f"/hubs/{hub_id}/pages", headers=headers, json={"title": "With a file"})
+        await client.post(f"/hubs/{hub_id}/pages", headers=headers, json={"title": "With an attachment"})
     ).json()["id"]
     upload = await client.post(
         f"/hubs/{hub_id}/pages/{page_id}/attachments",

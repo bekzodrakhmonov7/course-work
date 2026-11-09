@@ -34,7 +34,7 @@ def get_search_index(request: Request) -> SearchIndex:
 def get_storage() -> Callable[[], Any]:
     """How to reach attachment storage; tests override this.
 
-    A lookup rather than the storage itself, so a request that erases no files
+    A lookup rather than the storage itself, so a request that erases no bytes
     works where storage is not configured.
     """
     return get_storage_service

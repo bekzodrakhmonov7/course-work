@@ -12,7 +12,6 @@ from ._lifecycle import (
     PageNotFound,
     Pages,
     ParentNotFound,
-    Refused,
     VersionNotFound,
 )
 
@@ -24,6 +23,5 @@ __all__ = [
     "PageNotFound",
     "Pages",
     "ParentNotFound",
-    "Refused",
     "VersionNotFound",
 ]
