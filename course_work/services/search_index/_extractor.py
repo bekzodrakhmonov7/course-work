@@ -7,14 +7,11 @@ read raises ExtractionError, so the two are never confused.
 
 from __future__ import annotations
 
-import logging
 import tempfile
 from pathlib import Path
 from typing import Any
 
 from course_work.config import get_settings
-
-logger = logging.getLogger(__name__)
 
 
 class ExtractionError(Exception):
@@ -120,52 +117,32 @@ def _convert_and_chunk(content: bytes | str, suffix: str, what: str) -> list[str
         _cleanup(path)
 
 
-# Mapping of content_type → file extension for temp files
-# txt and csv are mapped to .md because Docling's DocumentConverter does not
-# have default pipeline options for those formats (crashes on init).
-_CONTENT_TYPE_SUFFIX = {
+# How Docling is handed the bytes of each attachment type it reads: the suffix
+# of the temporary file. This says how to read text, not what may be an
+# attachment (the attachments module decides that): a content type missing
+# here simply has no text for the search index, as with images (no OCR) and
+# the legacy rtf and doc formats.
+# txt and csv go in as .md because Docling's DocumentConverter does not have
+# default pipeline options for those formats (crashes on init).
+_SUFFIX_FOR_BYTES = {
     "application/pdf": ".pdf",
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx",
     "application/vnd.openxmlformats-officedocument.presentationml.presentation": ".pptx",
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": ".xlsx",
-    "text/html": ".html",
     "text/markdown": ".md",
-    "text/plain": ".md",  # Docling processes as markdown (safe fallback)
-    "text/csv": ".md",    # Docling processes as markdown (safe fallback)
-    "application/json": ".md",  # treated as plain text via markdown suffix
-    "application/x-yaml": ".md",  # treated as plain text via markdown suffix
+    "text/plain": ".md",
+    "text/csv": ".md",
 }
 
-# Formats that Docling handles natively
-_DOCLING_TYPES = {
-    "application/pdf",
-    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-    "text/html",
-    "text/markdown",
-    "text/plain",
-    "text/csv",
-}
-
-# Image types — skipped (no OCR in v1)
-_IMAGE_TYPES = {
-    "image/png",
-    "image/jpeg",
-    "image/gif",
-    "image/webp",
-    "image/svg+xml",
-}
-
-# Legacy / unsupported — skipped
-_UNSUPPORTED_TYPES = {
-    "application/rtf",
-    "application/msword",
-}
+# Decoded as UTF-8 first and handed to Docling as plain text.
+_READ_AS_TEXT = {"application/json", "application/x-yaml"}
 
 
 class DoclingExtractor:
     """The production extractor: Docling conversion followed by HybridChunker."""
+
+    READS = frozenset(_SUFFIX_FOR_BYTES) | frozenset(_READ_AS_TEXT)
+    """The content types `file` reads text from; any other gives no passages."""
 
     def html(self, html: str, title: str = "") -> list[str]:
         """Passage texts for a page's Tiptap HTML; the title leads the first passage."""
@@ -181,15 +158,10 @@ class DoclingExtractor:
         content_type = content_type.lower().split(";")[0].strip()
         what = filename or "attachment"
 
-        if content_type in _IMAGE_TYPES or content_type in _UNSUPPORTED_TYPES:
-            return []
-
-        if content_type in _DOCLING_TYPES:
-            return _convert_and_chunk(content, _CONTENT_TYPE_SUFFIX.get(content_type, ".txt"), what)
-
-        # JSON / YAML — treat as plain text via Docling
-        if content_type in {"application/json", "application/x-yaml"}:
+        if content_type in _READ_AS_TEXT:
             return _convert_and_chunk(content.decode("utf-8", errors="replace"), ".txt", what)
 
-        logger.warning("Unsupported content type for indexing: %s (%s)", content_type, filename)
-        return []
+        suffix = _SUFFIX_FOR_BYTES.get(content_type)
+        if suffix is None:
+            return []
+        return _convert_and_chunk(content, suffix, what)

@@ -578,11 +578,18 @@ def test_pad_vector_accepts_what_providers_return():
     assert pad_vector(None) == [0.0] * MAX_EMBEDDING_DIM
 
 
-def test_file_kinds_are_routed_to_docling_or_skipped():
-    from course_work.services.search_index._extractor import _DOCLING_TYPES, _IMAGE_TYPES, _UNSUPPORTED_TYPES
+def test_the_extractor_reads_text_from_documents_and_from_no_other_attachment_type():
+    from course_work.services.attachments import ATTACHMENT_TYPES
+    from course_work.services.search_index import DoclingExtractor
 
-    assert "application/pdf" in _DOCLING_TYPES
-    assert "text/html" in _DOCLING_TYPES
-    assert "image/png" in _IMAGE_TYPES
-    assert "application/rtf" in _UNSUPPORTED_TYPES
-    assert "application/msword" in _UNSUPPORTED_TYPES
+    accepted = {kind.content_type for kind in ATTACHMENT_TYPES}
+    images = {kind.content_type for kind in ATTACHMENT_TYPES if kind.is_image}
+    without_text = images | {"application/rtf", "application/msword"}
+
+    # What may be an attachment is decided by the attachment types; the
+    # extractor only knows which of them it can read.
+    assert DoclingExtractor.READS == accepted - without_text
+
+    extractor = DoclingExtractor()
+    for content_type in sorted(without_text) + ["image/svg+xml", "application/x-msdownload"]:
+        assert extractor.file(b"bytes", content_type, "thing") == []
