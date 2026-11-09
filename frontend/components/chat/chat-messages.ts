@@ -10,7 +10,7 @@ export function isUserMessage(message: Message): boolean {
   return message?.role === "user";
 }
 
-/** The message is an answer from the assistant. */
-export function isAssistantMessage(message: Message): boolean {
+/** The message is an answer: the assistant's reply to a user message. */
+export function isAnswer(message: Message): boolean {
   return message?.role === "assistant";
 }

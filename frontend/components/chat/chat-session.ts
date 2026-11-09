@@ -1,0 +1,93 @@
+// The chat session reducer: a pure state machine over the messages of one
+// chat session. Stream events from the API and local events from the hook
+// both go through `applyChatEvent`, so the whole send/stream/finish path can
+// be exercised with an array of events and no React.
+
+import type { ChatMessagePublic, ChatStreamEvent } from "@/lib/api";
+
+export type ChatStatus = "idle" | "loading" | "streaming" | "error";
+
+export interface ChatSessionState {
+  messages: ChatMessagePublic[];
+  /** Id of the answer still arriving; null when no answer is streaming. */
+  streamingId: string | null;
+  status: ChatStatus;
+  /** Set exactly when `status` is "error". */
+  error: string | null;
+}
+
+export type LocalChatEvent =
+  /** The user sent `content`. `id` and `at` come from the caller so the reducer stays deterministic. */
+  | { type: "submit"; content: string; id: string; at: string }
+  /** Another session's messages are being fetched. */
+  | { type: "load" }
+  | { type: "loaded"; messages: ChatMessagePublic[] }
+  /** The load or the stream failed outside the protocol (transport, HTTP). */
+  | { type: "failed"; error: string }
+  | { type: "reset" };
+
+export type ChatEvent = ChatStreamEvent | LocalChatEvent;
+
+export const initialChatState: ChatSessionState = {
+  messages: [],
+  streamingId: null,
+  status: "idle",
+  error: null,
+};
+
+/** The temporary id of the answer to the user message `userMessageId`, until `done` names the real one. */
+export function answerIdFor(userMessageId: string): string {
+  return `${userMessageId}-answer`;
+}
+
+export function applyChatEvent(state: ChatSessionState, event: ChatEvent): ChatSessionState {
+  switch (event.type) {
+    case "submit": {
+      const content = event.content.trim();
+      if (!content || state.status === "streaming" || state.status === "loading") return state;
+      const base = { session_id: "", sources: null, created_at: event.at, updated_at: event.at };
+      const user: ChatMessagePublic = { ...base, id: event.id, role: "user", content };
+      const answer: ChatMessagePublic = { ...base, id: answerIdFor(event.id), role: "assistant", content: "" };
+      return { messages: [...state.messages, user, answer], streamingId: answer.id, status: "streaming", error: null };
+    }
+    case "token":
+      return patchAnswer(state, (answer) => ({ ...answer, content: answer.content + (event.content ?? "") }));
+    case "sources":
+      return patchAnswer(state, (answer) => ({ ...answer, sources: event.sources ?? null }));
+    case "done": {
+      if (!state.streamingId) return state;
+      const named = patchAnswer(state, (answer) => ({ ...answer, id: event.message_id ?? answer.id }));
+      return { ...named, streamingId: null, status: "idle" };
+    }
+    case "error":
+      return fail(state, event.content || "An error occurred");
+    case "failed":
+      return fail(state, event.error);
+    case "load":
+      return { ...initialChatState, status: "loading" };
+    case "loaded":
+      return { ...initialChatState, messages: event.messages };
+    case "reset":
+      return initialChatState;
+    default:
+      return state;
+  }
+}
+
+/** Ends streaming with an error. A partial answer stays; an answer with no tokens yet is dropped. */
+function fail(state: ChatSessionState, error: string): ChatSessionState {
+  const messages = state.messages.filter((m) => !(m.id === state.streamingId && m.content === ""));
+  return { messages, streamingId: null, status: "error", error };
+}
+
+/** Applies `patch` to the streaming answer; a no-op when nothing is streaming. */
+function patchAnswer(
+  state: ChatSessionState,
+  patch: (answer: ChatMessagePublic) => ChatMessagePublic
+): ChatSessionState {
+  if (!state.streamingId) return state;
+  return {
+    ...state,
+    messages: state.messages.map((m) => (m.id === state.streamingId ? patch(m) : m)),
+  };
+}

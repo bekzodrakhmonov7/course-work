@@ -1,42 +1,19 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { describeError, type ChatMessagePublic, type ChatSource } from "@/lib/api";
-import { isAssistantMessage, isUserMessage } from "@/lib/chat-messages";
+import { isAnswer, isUserMessage, SourceLinks } from "@/components/chat";
 import { useApi, useAuth } from "@/components/auth-provider";
 import { useChatSessions } from "@/components/shell";
 import { Icon } from "@/components/ui/icon";
 import { MarkdownRenderer } from "@/components/markdown-renderer";
-import { useAttachmentDownload } from "@/components/attachments";
-import { cn } from "@/lib/utils";
 
 interface ChatPanelProps {
   hubId?: string;
   headerTitle?: string;
   initialSessionId?: string | null;
   hideHeader?: boolean;
-}
-
-function dedupeSources(sources: ChatSource[]): ChatSource[] {
-  const seen = new Set<string>();
-  return sources.filter((s) => {
-    const key = s.attachment_id
-      ? `attachment:${s.attachment_id}`
-      : `page:${s.page_id}:${s.chunk_id}`;
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
-}
-
-function buildTextFragment(content: string): string {
-  const raw = content.slice(0, 100).trim();
-  if (!raw) return "";
-  const lastSpace = raw.lastIndexOf(" ");
-  const snippet = lastSpace > 50 ? raw.slice(0, lastSpace) : raw;
-  return `#:~:text=${encodeURIComponent(snippet)}`;
 }
 
 function AssistantAvatar() {
@@ -57,64 +34,6 @@ function TypingDots() {
           style={{ animationDelay: `${delay}ms` }}
         />
       ))}
-    </div>
-  );
-}
-
-function AttachmentSourceChip({ source }: { source: ChatSource & { attachment_id: string } }) {
-  const download = useAttachmentDownload();
-  const [error, setError] = useState("");
-
-  const handleClick = () => {
-    setError("");
-    download(source.hub_id, source.page_id, source.attachment_id, source.title).catch((err) => {
-      setError(describeError(err, "Failed to download attachment"));
-    });
-  };
-
-  return (
-    <button
-      onClick={handleClick}
-      title={error || `Download ${source.title}`}
-      className={cn(
-        "inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1.5 rounded-lg transition-colors cursor-pointer",
-        error
-          ? "bg-[#FEF2F2] hover:bg-[#FEE2E2] text-[#B91C1C]"
-          : "bg-[#F1F4FF] hover:bg-[#E2E8F0] text-[#2563EB]"
-      )}
-    >
-      <Icon name={error ? "error" : "attach_file"} className="text-[13px]" />
-      {source.title}
-    </button>
-  );
-}
-
-function SourceLinks({ sources }: { sources: ChatSource[] | null }) {
-  if (!sources || sources.length === 0) return null;
-  const unique = dedupeSources(sources);
-
-  return (
-    <div className="flex flex-wrap gap-2 mt-3">
-      {unique.map((source) => {
-        if (source.source_type === "attachment" && source.attachment_id) {
-          return (
-            <AttachmentSourceChip
-              key={`attachment-${source.attachment_id}`}
-              source={{ ...source, attachment_id: source.attachment_id }}
-            />
-          );
-        }
-        return (
-          <Link
-            key={`page-${source.page_id}-${source.chunk_id}`}
-            href={`/hubs/${source.hub_id}/pages/${source.page_id}${buildTextFragment(source.content)}`}
-            className="inline-flex items-center gap-1.5 bg-[#F1F4FF] hover:bg-[#E2E8F0] text-[#2563EB] text-xs font-medium px-2.5 py-1.5 rounded-lg transition-colors"
-          >
-            <Icon name="description" className="text-[13px]" />
-            {source.title}
-          </Link>
-        );
-      })}
     </div>
   );
 }
@@ -200,7 +119,7 @@ export function ChatPanel({ hubId, headerTitle, initialSessionId, hideHeader }: 
           assistantContent += event.content || "";
           setMessages((prev) => {
             const last = prev[prev.length - 1];
-            if (isAssistantMessage(last)) {
+            if (isAnswer(last)) {
               return [
                 ...prev.slice(0, -1),
                 {
@@ -227,7 +146,7 @@ export function ChatPanel({ hubId, headerTitle, initialSessionId, hideHeader }: 
           setStreamingId(null);
           setMessages((prev) => {
             const last = prev[prev.length - 1];
-            if (isAssistantMessage(last)) {
+            if (isAnswer(last)) {
               return [
                 ...prev.slice(0, -1),
                 {
@@ -292,7 +211,7 @@ export function ChatPanel({ hubId, headerTitle, initialSessionId, hideHeader }: 
               key={msg.id}
               className={`flex gap-4 ${isUserMessage(msg) ? "justify-end" : "justify-start"}`}
             >
-              {isAssistantMessage(msg) && <AssistantAvatar />}
+              {isAnswer(msg) && <AssistantAvatar />}
               <div
                 className={`max-w-[80%] ${
                   isUserMessage(msg) ? "" : "w-full"
@@ -305,7 +224,7 @@ export function ChatPanel({ hubId, headerTitle, initialSessionId, hideHeader }: 
                       : "bg-white border border-[#E2E8F0] text-[#1E293B] chat-markdown"
                   }`}
                 >
-                  {isAssistantMessage(msg) ? (
+                  {isAnswer(msg) ? (
                     streamingId === msg.id ? (
                       <div className="whitespace-pre-wrap break-words">
                         {msg.content}
@@ -318,7 +237,7 @@ export function ChatPanel({ hubId, headerTitle, initialSessionId, hideHeader }: 
                     msg.content
                   )}
                 </div>
-                {isAssistantMessage(msg) && msg.sources && msg.sources.length > 0 && (
+                {isAnswer(msg) && msg.sources && msg.sources.length > 0 && (
                   <SourceLinks sources={msg.sources} />
                 )}
               </div>
@@ -331,7 +250,7 @@ export function ChatPanel({ hubId, headerTitle, initialSessionId, hideHeader }: 
               )}
             </div>
           ))}
-          {loading && !isAssistantMessage(messages[messages.length - 1]) && (
+          {loading && !isAnswer(messages[messages.length - 1]) && (
             <div className="flex gap-4">
               <AssistantAvatar />
               <div className="bg-white border border-[#E2E8F0] rounded-2xl px-5 py-3">

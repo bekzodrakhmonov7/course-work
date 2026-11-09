@@ -36,9 +36,17 @@ _Avoid_: broken attachment, missing file, failed attachment
 
 ### Chat
 
+**Answer**:
+The assistant's message in reply to a user message. It may still be arriving.
+_Avoid_: response, completion, reply
+
 **Chat Session**:
 A conversation with the assistant, optionally scoped to one hub. Holds an ordered list of messages and the sources each answer cited.
 _Avoid_: thread, conversation, chat
+
+**Message**:
+One turn in a chat session, written either by the user or by the assistant.
+_Avoid_: turn, prompt, entry
 
 **Source**:
 A page or attachment passage the assistant drew on for an answer.

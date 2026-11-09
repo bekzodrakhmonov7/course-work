@@ -179,9 +179,12 @@ export interface ChatMessageCreatePayload {
   content: string;
 }
 
-export interface ChatStreamEvent {
-  type: string;
-  content?: string | null;
-  message_id?: string | null;
-  sources?: ChatSource[] | null;
-}
+/**
+ * One server-sent event while an answer streams. `sources` arrives first,
+ * then `token`s, then exactly one of `done` or `error`.
+ */
+export type ChatStreamEvent =
+  | { type: "sources"; sources?: ChatSource[] | null }
+  | { type: "token"; content?: string | null }
+  | { type: "done"; message_id?: string | null }
+  | { type: "error"; content?: string | null };
