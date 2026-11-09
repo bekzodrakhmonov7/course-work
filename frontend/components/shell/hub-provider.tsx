@@ -16,7 +16,7 @@ export interface ReadyHubState {
   hubId: string;
   hub: HubPublic;
   pages: PagePublic[];
-  /** Raw role answer. Deriving "may edit" / "may manage" belongs to the permissions module. */
+  /** Raw role answer. Ask `@/lib/permissions` (or `useHubPermissions()`) what it allows. */
   myRole: MyHubRole;
   /** Refetch the page list after a page was created, renamed, deleted or restored. Keeps the old list on failure. */
   refreshPages: () => Promise<void>;
