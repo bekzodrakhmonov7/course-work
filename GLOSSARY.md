@@ -22,6 +22,18 @@ _Avoid_: revision, history entry
 A file uploaded to a page and referenced from its content. Readers reach it through a short-lived signed link, never a permanent URL.
 _Avoid_: upload, file, asset
 
+**Attachment reference**:
+The stable pointer to an attachment stored inside page content. It never expires and is exchanged for a signed link only when the page is shown.
+_Avoid_: placeholder (that is the empty-editor hint), virtual URL, attachment link
+
+**Signed link**:
+A short-lived URL that lets the current reader fetch one attachment's bytes. Obtained from an attachment reference and discarded when it expires.
+_Avoid_: signed URL, download URL, public URL
+
+**Unavailable attachment**:
+An attachment reference whose attachment no longer belongs to the page being shown, for example because it was deleted or the reference was pasted from another page.
+_Avoid_: broken attachment, missing file, failed attachment
+
 ### Chat
 
 **Chat Session**:

@@ -244,6 +244,25 @@ body {
   font-size: 12px;
 }
 
+/* Unavailable file attachment: the label comes from CSS, never from rewriting
+   the link text, because ProseMirror reads text changes back into the page. */
+.ProseMirror a.file-attachment[data-unavailable],
+.prose-content a.file-attachment[data-unavailable] {
+  color: #737686;
+  background: #f8f9fe;
+  border-style: dashed;
+  text-decoration: line-through;
+  cursor: default;
+}
+
+.ProseMirror a.file-attachment[data-unavailable]::after,
+.prose-content a.file-attachment[data-unavailable]::after {
+  content: "unavailable";
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 400;
+}
+
 .ProseMirror img[data-unavailable]::before,
 .prose-content img[data-unavailable]::before {
   content: "broken_image";
