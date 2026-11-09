@@ -1,3 +1,4 @@
+import "@/test/dialog-polyfills";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { ApiError } from "@/lib/api";
