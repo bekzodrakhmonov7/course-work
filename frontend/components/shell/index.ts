@@ -7,3 +7,4 @@ export { HubListProvider, useHubs, type HubListState } from "./hub-list-provider
 export { ChatSessionsProvider, useChatSessions, type ChatSessionsState } from "./chat-sessions-provider";
 export { useHubPermissions } from "./use-hub-permissions";
 export { useApiClient } from "./use-api-client";
+export { useRequireAccess } from "./use-require-access";

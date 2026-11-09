@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { useActiveHub, WikiTopbar } from "@/components/shell";
+import { useActiveHub, useHubPermissions, WikiTopbar } from "@/components/shell";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { timeAgo } from "@/lib/utils";
@@ -11,6 +11,7 @@ import { plainTextPreview } from "@/components/page-content";
 export default function HubDashboardPage() {
   const router = useRouter();
   const { hub, pages } = useActiveHub();
+  const { canEditPages, canManageHub } = useHubPermissions();
 
   return (
     <>
@@ -29,21 +30,25 @@ export default function HubDashboardPage() {
             >
               <Icon name="chat" className="text-[20px]" />
             </Link>
-            <Link
-              href={`/hubs/${hub.id}/settings`}
-              className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-[#737686] transition-colors hover:bg-[#F1F4FF] hover:text-[#2563EB]"
-              title="Hub settings"
-            >
-              <Icon name="settings" className="text-[20px]" />
-            </Link>
-            <Button
-              size="sm"
-              onClick={() => router.push(`/hubs/${hub.id}/pages/new`)}
-              className="bg-[#2563EB] hover:bg-[#1D4ED8] text-white"
-            >
-              <Icon name="add" className="text-[16px] mr-1" />
-              New Page
-            </Button>
+            {canManageHub && (
+              <Link
+                href={`/hubs/${hub.id}/settings`}
+                className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-[#737686] transition-colors hover:bg-[#F1F4FF] hover:text-[#2563EB]"
+                title="Hub settings"
+              >
+                <Icon name="settings" className="text-[20px]" />
+              </Link>
+            )}
+            {canEditPages && (
+              <Button
+                size="sm"
+                onClick={() => router.push(`/hubs/${hub.id}/pages/new`)}
+                className="bg-[#2563EB] hover:bg-[#1D4ED8] text-white"
+              >
+                <Icon name="add" className="text-[16px] mr-1" />
+                New Page
+              </Button>
+            )}
           </div>
         }
       />
@@ -81,13 +86,15 @@ export default function HubDashboardPage() {
                 <p className="mt-1 text-[13px] text-[#737686]">
                   Create the first page to start building your knowledge base.
                 </p>
-                <Button
-                  className="mt-4 bg-[#2563EB] hover:bg-[#1D4ED8] text-white"
-                  onClick={() => router.push(`/hubs/${hub.id}/pages/new`)}
-                >
-                  <Icon name="add" className="text-sm mr-1" />
-                  New Page
-                </Button>
+                {canEditPages && (
+                  <Button
+                    className="mt-4 bg-[#2563EB] hover:bg-[#1D4ED8] text-white"
+                    onClick={() => router.push(`/hubs/${hub.id}/pages/new`)}
+                  >
+                    <Icon name="add" className="text-sm mr-1" />
+                    New Page
+                  </Button>
+                )}
               </div>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">

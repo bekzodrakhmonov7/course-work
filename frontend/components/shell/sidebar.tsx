@@ -8,7 +8,7 @@ import { useAuth } from "@/components/auth-provider";
 import { Spinner } from "@/components/ui/spinner";
 import { Icon } from "@/components/ui/icon";
 import { cn } from "@/lib/utils";
-import { canManageUsers } from "@/lib/permissions";
+import { canEditPages, canManageUsers } from "@/lib/permissions";
 import { useHubs } from "./hub-list-provider";
 import { useHub } from "./hub-provider";
 import { useChatSessions } from "./chat-sessions-provider";
@@ -29,7 +29,10 @@ export function WikiSidebar() {
   const showChatSessions = hubId ? pathname?.includes("/chat") : pathname?.startsWith("/chat");
   const { hubs, status: hubsStatus } = useHubs();
   const activeHub = useHub();
-  const pages = activeHub.status === "ready" && activeHub.hubId === hubId ? activeHub.pages : [];
+  const hubReady = activeHub.status === "ready" && activeHub.hubId === hubId;
+  const pages = hubReady ? activeHub.pages : [];
+  // Above the hub gate, so the state is checked here instead of through useHubPermissions().
+  const showNewPage = hubReady && canEditPages(activeHub.myRole);
   const { sessions: chatSessions, remove: removeChatSession } = useChatSessions();
   const loading = hubsStatus === "loading" && hubs.length === 0;
   // Hubs start expanded; this holds the ones the user folded.
@@ -106,18 +109,20 @@ export function WikiSidebar() {
           </>
         )}
 
-        {/* New Page button */}
-        <button
-          onClick={() => hubId && router.push(`/hubs/${hubId}/pages/new`)}
-          title="New Page"
-          className={cn(
-            "w-full mb-5 bg-[#2563EB] text-white py-1.5 rounded-lg text-[13px] font-semibold flex items-center hover:opacity-90 transition-all",
-            collapsed ? "justify-center px-2" : "justify-center gap-2 px-3"
-          )}
-        >
-          <Icon name="add" className="text-sm" />
-          {!collapsed && <span>New Page</span>}
-        </button>
+        {/* New Page: only inside a hub the user may edit pages in */}
+        {showNewPage && (
+          <button
+            onClick={() => router.push(`/hubs/${hubId}/pages/new`)}
+            title="New Page"
+            className={cn(
+              "w-full mb-5 bg-[#2563EB] text-white py-1.5 rounded-lg text-[13px] font-semibold flex items-center hover:opacity-90 transition-all",
+              collapsed ? "justify-center px-2" : "justify-center gap-2 px-3"
+            )}
+          >
+            <Icon name="add" className="text-sm" />
+            {!collapsed && <span>New Page</span>}
+          </button>
+        )}
 
         <nav className="space-y-1">
           {/* Home */}
