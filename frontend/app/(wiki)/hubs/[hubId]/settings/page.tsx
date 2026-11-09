@@ -2,8 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { useRouter, useParams } from "next/navigation";
-import { useAuth } from "@/components/auth-provider";
-import { useActiveHub, useApiClient, useHubPermissions, WikiTopbar } from "@/components/shell";
+import { useActiveHub, useApiClient, useHubPermissions, useRequireAccess, WikiTopbar } from "@/components/shell";
 import { Button } from "@/components/ui/button";
 import { FormModal } from "@/components/ui/form-modal";
 import { Select } from "@/components/ui/select";
@@ -25,10 +24,10 @@ export default function HubSettingsPage() {
   const router = useRouter();
   const params = useParams();
   const hubId = params.hubId as string;
-  const { user } = useAuth();
   const api = useApiClient();
   const { hub } = useActiveHub();
   const { canManageHub } = useHubPermissions();
+  const allowed = useRequireAccess(canManageHub, `/hubs/${hubId}`);
 
   const settings = useResource(
     async (client) => {
@@ -36,7 +35,8 @@ export default function HubSettingsPage() {
       return { members, users };
     },
     [hubId],
-    { fallback: "Failed to load hub settings" }
+    // Load nothing while the redirect is pending; a denied caller would only get 403s.
+    { fallback: "Failed to load hub settings", enabled: allowed }
   );
   const users = settings.data?.users;
   const [assignOpen, setAssignOpen] = useState(false);
@@ -56,11 +56,7 @@ export default function HubSettingsPage() {
     }));
   }
 
-  if (!user) return null;
-  if (!canManageHub) {
-    router.push(`/hubs/${hubId}`);
-    return null;
-  }
+  if (!allowed) return null;
 
   return (
     <>

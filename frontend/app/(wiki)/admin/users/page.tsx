@@ -1,9 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { useRouter } from "next/navigation";
 import { useAuth } from "@/components/auth-provider";
-import { useApiClient, WikiTopbar } from "@/components/shell";
+import { useApiClient, useRequireAccess, WikiTopbar } from "@/components/shell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -52,17 +51,14 @@ function roleOptions(actor: UserPublic, target?: UserPublic): SelectOption[] {
 }
 
 export default function AdminUsersPage() {
-  const router = useRouter();
   const { user } = useAuth();
-  const usersRes = useResource((api) => api.users.list(), [], { fallback: "Failed to load users" });
+  const allowed = useRequireAccess(canManageUsers(user), "/dashboard");
+  // Load nothing while the redirect is pending; a denied caller would only get 403s.
+  const usersRes = useResource((api) => api.users.list(), [], { fallback: "Failed to load users", enabled: allowed });
   const [createOpen, setCreateOpen] = useState(false);
   const [editingUser, setEditingUser] = useState<UserPublic | null>(null);
 
-  if (!user) return null;
-  if (!canManageUsers(user)) {
-    router.push("/dashboard");
-    return null;
-  }
+  if (!allowed || !user) return null;
 
   return (
     <>
