@@ -1,14 +1,13 @@
 "use client";
 
 import { useEffect } from "react";
-import { downloadAttachment } from "@/lib/api";
+import { useApi } from "@/components/auth-provider";
 import { triggerBlobDownload } from "@/lib/utils";
 
 interface UseAttachmentClicksArgs {
   containerRef: React.RefObject<HTMLElement | null>;
   hubId?: string | null;
   pageId?: string | null;
-  token?: string | null;
   ready?: boolean;
 }
 
@@ -16,11 +15,11 @@ export function useAttachmentClicks({
   containerRef,
   hubId,
   pageId,
-  token,
   ready = true,
 }: UseAttachmentClicksArgs) {
+  const api = useApi();
   useEffect(() => {
-    if (!ready || !hubId || !pageId || !token) return;
+    if (!ready || !hubId || !pageId || !api) return;
 
     const container = containerRef.current;
     if (!container) return;
@@ -40,12 +39,13 @@ export function useAttachmentClicks({
         anchor.textContent?.trim() ||
         "download";
 
-      downloadAttachment(hubId, pageId, id, token)
+      api.attachments
+        .download(hubId, pageId, id)
         .then((blob) => triggerBlobDownload(blob, filename))
         .catch((err) => console.error("Failed to download attachment:", err));
     };
 
     container.addEventListener("click", handler, true);
     return () => container.removeEventListener("click", handler, true);
-  }, [containerRef, hubId, pageId, token, ready]);
+  }, [containerRef, hubId, pageId, api, ready]);
 }

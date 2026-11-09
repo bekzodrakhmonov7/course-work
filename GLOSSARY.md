@@ -1,0 +1,59 @@
+# Course Work Wiki
+
+A Confluence-like knowledge base: people organise pages into hubs, keep every edit as a version, attach files, and ask a chat assistant questions grounded in hub content.
+
+## Language
+
+### Content
+
+**Hub**:
+A named space that owns a set of pages and a list of members. The unit of access control.
+_Avoid_: project, space, workspace
+
+**Page**:
+A document inside a hub, authored as rich text. The visible page is always its latest version.
+_Avoid_: article, document, note
+
+**Version**:
+An immutable snapshot of a page's title and content, numbered per page. Restoring a version creates a new version rather than rewriting history.
+_Avoid_: revision, history entry
+
+**Attachment**:
+A file uploaded to a page and referenced from its content. Readers reach it through a short-lived signed link, never a permanent URL.
+_Avoid_: upload, file, asset
+
+### Chat
+
+**Chat Session**:
+A conversation with the assistant, optionally scoped to one hub. Holds an ordered list of messages and the sources each answer cited.
+_Avoid_: thread, conversation, chat
+
+**Source**:
+A page or attachment passage the assistant drew on for an answer.
+_Avoid_: citation, reference, chunk
+
+### People and access
+
+**User**:
+Someone with an account. Has exactly one global role.
+_Avoid_: account, principal
+
+**Global role**:
+A user's standing across the whole wiki: `user`, `admin`, or `superadmin`. Only a superadmin may change another user's global role.
+_Avoid_: role (unqualified), system role, permission
+
+**Member**:
+A user who has been given a hub role in a specific hub.
+_Avoid_: participant, collaborator
+
+**Hub role**:
+What a member may do inside one hub: `viewer`, `editor`, or `hub admin`. Global admins and superadmins act as hub admin everywhere without being members.
+_Avoid_: role (unqualified), membership level, permission
+
+**Hub admin**:
+The hub role that may change membership and settings of that hub. Always say "hub admin" or "global admin"; bare "admin" is ambiguous.
+_Avoid_: admin, owner
+
+**Session**:
+A signed-in user's authenticated state in the browser, backed by a token. Ends on sign-out or when the server stops accepting the token.
+_Avoid_: login, auth state, token (when you mean the whole signed-in state)

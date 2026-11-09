@@ -2,21 +2,19 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
-import { useAuth } from "@/components/auth-provider";
+import Link from "next/link";
+import { useApi, useAuth } from "@/components/auth-provider";
 import { WikiLayout, WikiTopbar, WikiSkeleton } from "@/components/wiki-layout";
 import { Icon } from "@/components/ui/icon";
 import { Spinner } from "@/components/ui/spinner";
+import { ErrorBanner } from "@/components/ui/error-banner";
 import { useResolveAttachments } from "@/components/use-resolve-attachments";
 import { useAttachmentClicks } from "@/components/use-attachment-clicks";
 import { sanitizeHtml } from "@/lib/sanitize";
 import { displayName, timeAgo } from "@/lib/utils";
 import {
-  deletePage,
-  fetchHub,
-  fetchMyHubRole,
-  fetchPage,
-  fetchPageVersions,
-  restorePageVersion,
+  ApiError,
+  describeError,
   type HubPublic,
   type MyHubRole,
   type PagePublic,
@@ -26,11 +24,13 @@ import {
 export default function PageReaderPage() {
   const params = useParams<{ hubId: string; pageId: string }>();
   const router = useRouter();
-  const { token, user } = useAuth();
+  const { user } = useAuth();
+  const api = useApi();
   const [hub, setHub] = useState<HubPublic | null>(null);
   const [page, setPage] = useState<PagePublic | null>(null);
   const [myRole, setMyRole] = useState<MyHubRole | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<ApiError | null>(null);
   const contentRef = useRef<HTMLDivElement>(null);
 
   // Version dropdown / browsing state
@@ -47,21 +47,26 @@ export default function PageReaderPage() {
   const displayedContent = viewingVersion ? viewingVersion.content : page?.content ?? "";
 
   useEffect(() => {
-    if (!token || !params.hubId || !params.pageId) return;
+    if (!api || !params.hubId || !params.pageId) return;
     setLoading(true);
+    setLoadError(null);
     Promise.all([
-      fetchHub(params.hubId, token),
-      fetchPage(params.hubId, params.pageId, token),
-      fetchMyHubRole(params.hubId, token),
+      api.hubs.get(params.hubId),
+      api.pages.get(params.hubId, params.pageId),
+      api.hubs.myRole(params.hubId),
     ])
       .then(([h, p, r]) => {
         setHub(h);
         setPage(p);
         setMyRole(r);
       })
-      .catch(() => router.push("/dashboard"))
+      .catch((err) =>
+        setLoadError(
+          err instanceof ApiError ? err : new ApiError(describeError(err, "Failed to load page"), 0, "unknown")
+        )
+      )
       .finally(() => setLoading(false));
-  }, [token, params.hubId, params.pageId, router]);
+  }, [api, params.hubId, params.pageId]);
 
   // Click outside to close the version dropdown.
   useEffect(() => {
@@ -79,12 +84,12 @@ export default function PageReaderPage() {
   }, [versionsOpen]);
 
   async function openVersions() {
-    if (!token || !params.hubId || !params.pageId) return;
+    if (!api || !params.hubId || !params.pageId) return;
     setVersionsOpen(true);
     if (versions.length === 0) {
       setVersionsLoading(true);
       try {
-        const list = await fetchPageVersions(params.hubId, params.pageId, token);
+        const list = await api.pages.versions(params.hubId, params.pageId);
         setVersions(list);
       } catch {
         // ignore; dropdown remains empty
@@ -95,14 +100,9 @@ export default function PageReaderPage() {
   }
 
   async function handleRestore() {
-    if (!token || !params.hubId || !params.pageId || !viewingVersion) return;
+    if (!api || !params.hubId || !params.pageId || !viewingVersion) return;
     try {
-      const restored = await restorePageVersion(
-        params.hubId,
-        params.pageId,
-        viewingVersion.id,
-        token
-      );
+      const restored = await api.pages.restoreVersion(params.hubId, params.pageId, viewingVersion.id);
       setPage(restored);
       setVersions([]); // force refetch on next dropdown open
       setViewingVersion(null);
@@ -117,7 +117,6 @@ export default function PageReaderPage() {
     containerRef: contentRef,
     hubId: params.hubId,
     pageId: params.pageId,
-    token,
     attachments: page?.attachments ?? [],
     revision: contentRevision,
   });
@@ -127,7 +126,6 @@ export default function PageReaderPage() {
     containerRef: contentRef,
     hubId: params.hubId,
     pageId: params.pageId,
-    token,
     ready: !loading && !!page,
   });
 
@@ -141,6 +139,21 @@ export default function PageReaderPage() {
     return (
       <WikiLayout hubId={params.hubId} currentPageId={params.pageId}>
         <WikiSkeleton />
+      </WikiLayout>
+    );
+  }
+
+  if (loadError) {
+    return (
+      <WikiLayout hubId={params.hubId} currentPageId={params.pageId}>
+        <main className="flex-1 p-6">
+          <ErrorBanner message={loadError.message} />
+          {loadError.kind === "not_found" && (
+            <Link href="/dashboard" className="mt-4 inline-block text-sm font-medium text-[#2563EB] hover:underline">
+              Back to dashboard
+            </Link>
+          )}
+        </main>
       </WikiLayout>
     );
   }
@@ -172,10 +185,10 @@ export default function PageReaderPage() {
                 <div className="flex items-center gap-1">
                   <button
                     onClick={async () => {
-                      if (!token) return;
+                      if (!api) return;
                       setDeleting(true);
                       try {
-                        await deletePage(params.hubId, params.pageId, token);
+                        await api.pages.remove(params.hubId, params.pageId);
                         router.push(`/hubs/${params.hubId}`);
                       } catch {
                         setDeleting(false);

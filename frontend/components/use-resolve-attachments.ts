@@ -1,11 +1,8 @@
 "use client";
 
 import { useLayoutEffect, useRef } from "react";
-import {
-  ApiRequestError,
-  getAttachmentSignedUrl,
-  type AttachmentPublic,
-} from "@/lib/api";
+import { useApi } from "@/components/auth-provider";
+import { isApiError, type AttachmentPublic } from "@/lib/api";
 
 export const ATTACHMENT_PREFIX = "attachment:";
 
@@ -13,7 +10,6 @@ interface UseResolveAttachmentsArgs {
   containerRef: React.RefObject<HTMLElement | null>;
   hubId?: string | null;
   pageId?: string | null;
-  token?: string | null;
   attachments: AttachmentPublic[];
   revision?: number;
 }
@@ -29,21 +25,21 @@ export function useResolveAttachments({
   containerRef,
   hubId,
   pageId,
-  token,
   attachments,
   revision,
 }: UseResolveAttachmentsArgs) {
+  const api = useApi();
   const cacheRef = useRef<Map<string, CachedUrl>>(new Map());
   const failedIdsRef = useRef<Set<string>>(new Set());
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useLayoutEffect(() => {
     const container = containerRef.current;
-    if (!container || !hubId || !pageId || !token) return;
+    if (!container || !hubId || !pageId || !api) return;
 
     const _hubId = hubId;
     const _pageId = pageId;
-    const _token = token;
+    const _api = api;
     const byId = new Map(attachments.map((a) => [a.id, a]));
     const cache = cacheRef.current;
     const failedIds = failedIdsRef.current;
@@ -87,10 +83,10 @@ export function useResolveAttachments({
       Promise.all(
         Array.from(idsToFetch).map(async (id) => {
           try {
-            const res = await getAttachmentSignedUrl(_hubId, _pageId, id, _token);
+            const res = await _api.attachments.signedUrl(_hubId, _pageId, id);
             return [id, res.url] as const;
           } catch (err) {
-            if (err instanceof ApiRequestError && err.status === 404) {
+            if (isApiError(err, "not_found")) {
               failedIds.add(id);
             }
             console.error("Failed to resolve attachment signed URL:", id, err);
@@ -131,7 +127,7 @@ export function useResolveAttachments({
       }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [containerRef, hubId, pageId, token, attachments, revision]);
+  }, [containerRef, hubId, pageId, api, attachments, revision]);
 }
 
 function applyResolvedUrl(

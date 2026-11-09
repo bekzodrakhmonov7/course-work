@@ -3,14 +3,15 @@
 import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
-import { useAuth } from "@/components/auth-provider";
+import { useApi } from "@/components/auth-provider";
 import { WikiLayout, WikiTopbar, WikiSkeleton } from "@/components/wiki-layout";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
+import { ErrorBanner } from "@/components/ui/error-banner";
 import { timeAgo } from "@/lib/utils";
 import {
-  fetchHub,
-  fetchHubPages,
+  ApiError,
+  describeError,
   type HubPublic,
   type PagePublic,
 } from "@/lib/api";
@@ -18,30 +19,48 @@ import {
 export default function HubDashboardPage() {
   const params = useParams<{ hubId: string }>();
   const router = useRouter();
-  const { token } = useAuth();
+  const api = useApi();
   const [hub, setHub] = useState<HubPublic | null>(null);
   const [pages, setPages] = useState<PagePublic[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<ApiError | null>(null);
 
   useEffect(() => {
-    if (!token || !params.hubId) return;
+    if (!api || !params.hubId) return;
     setLoading(true);
-    Promise.all([
-      fetchHub(params.hubId, token),
-      fetchHubPages(params.hubId, token),
-    ])
+    setLoadError(null);
+    Promise.all([api.hubs.get(params.hubId), api.pages.list(params.hubId)])
       .then(([h, p]) => {
         setHub(h);
         setPages(p);
       })
-      .catch(() => router.push("/dashboard"))
+      .catch((err) =>
+        setLoadError(
+          err instanceof ApiError ? err : new ApiError(describeError(err, "Failed to load hub"), 0, "unknown")
+        )
+      )
       .finally(() => setLoading(false));
-  }, [token, params.hubId, router]);
+  }, [api, params.hubId]);
 
   if (loading) {
     return (
       <WikiLayout hubId={params.hubId}>
         <WikiSkeleton />
+      </WikiLayout>
+    );
+  }
+
+  if (loadError) {
+    return (
+      <WikiLayout hubId={params.hubId}>
+        <main className="flex-1 p-6">
+          <ErrorBanner message={loadError.message} />
+          {loadError.kind === "not_found" && (
+            <Link href="/dashboard" className="mt-4 inline-block text-sm font-medium text-[#2563EB] hover:underline">
+              Back to dashboard
+            </Link>
+          )}
+        </main>
       </WikiLayout>
     );
   }

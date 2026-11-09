@@ -4,7 +4,7 @@ import { useState, useEffect, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
-import { login, getMe } from "@/lib/api";
+import { describeError } from "@/lib/api";
 import { useAuth } from "@/components/auth-provider";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
@@ -12,7 +12,7 @@ import { Spinner } from "@/components/ui/spinner";
 
 export default function LoginPage() {
   const router = useRouter();
-  const { setSession, user } = useAuth();
+  const { signIn, user } = useAuth();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -38,12 +38,10 @@ export default function LoginPage() {
 
     setIsLoading(true);
     try {
-      const tokenRes = await login(email, password);
-      const userData = await getMe(tokenRes.access_token);
-      setSession(tokenRes.access_token, userData);
+      await signIn(email, password);
       router.push("/dashboard");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Login failed");
+      setError(describeError(err, "Login failed"));
     } finally {
       setIsLoading(false);
     }

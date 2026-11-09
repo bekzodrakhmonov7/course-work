@@ -2,17 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import {
-  ChatMessagePublic,
-  ChatSessionPublic,
-  ChatSource,
-  ChatStreamEvent,
-  createChatSession,
-  sendChatMessage,
-  getChatSession,
-  downloadAttachment as downloadAttachmentApi,
-} from "@/lib/api";
-import { useAuth } from "@/components/auth-provider";
+import { describeError, type ChatMessagePublic, type ChatSource } from "@/lib/api";
+import { useApi, useAuth } from "@/components/auth-provider";
 import { Icon } from "@/components/ui/icon";
 import { MarkdownRenderer } from "@/components/markdown-renderer";
 import { triggerBlobDownload } from "@/lib/utils";
@@ -66,13 +57,8 @@ function TypingDots() {
   );
 }
 
-function SourceLinks({
-  sources,
-  token,
-}: {
-  sources: ChatSource[] | null;
-  token: string;
-}) {
+function SourceLinks({ sources }: { sources: ChatSource[] | null }) {
+  const api = useApi();
   if (!sources || sources.length === 0) return null;
   const unique = dedupeSources(sources);
 
@@ -83,11 +69,13 @@ function SourceLinks({
           return (
             <button
               key={`attachment-${source.attachment_id}`}
-              onClick={() =>
-                downloadAttachmentApi(source.hub_id, source.page_id, source.attachment_id!, token)
+              onClick={() => {
+                if (!api) return;
+                api.attachments
+                  .download(source.hub_id, source.page_id, source.attachment_id!)
                   .then((blob) => triggerBlobDownload(blob, source.title))
-                  .catch((err) => console.error("Failed to download attachment:", err))
-              }
+                  .catch((err) => console.error("Failed to download attachment:", err));
+              }}
               className="inline-flex items-center gap-1.5 bg-[#F1F4FF] hover:bg-[#E2E8F0] text-[#2563EB] text-xs font-medium px-2.5 py-1.5 rounded-lg transition-colors cursor-pointer"
             >
               <Icon name="attach_file" className="text-[13px]" />
@@ -111,7 +99,8 @@ function SourceLinks({
 }
 
 export function ChatPanel({ hubId, headerTitle, initialSessionId, hideHeader }: ChatPanelProps) {
-  const { token, user } = useAuth();
+  const { user } = useAuth();
+  const api = useApi();
   const [activeSessionId, setActiveSessionId] = useState<string | null>(initialSessionId ?? null);
   const [messages, setMessages] = useState<ChatMessagePublic[]>([]);
   const [input, setInput] = useState("");
@@ -122,13 +111,14 @@ export function ChatPanel({ hubId, headerTitle, initialSessionId, hideHeader }: 
 
   // Load existing session messages on mount if initialSessionId is provided
   useEffect(() => {
-    if (!token || !initialSessionId) return;
-    getChatSession(initialSessionId, token)
+    if (!api || !initialSessionId) return;
+    api.chat
+      .getSession(initialSessionId)
       .then((data) => {
         setMessages(data.messages);
       })
       .catch(() => {});
-  }, [token, initialSessionId]);
+  }, [api, initialSessionId]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -136,7 +126,7 @@ export function ChatPanel({ hubId, headerTitle, initialSessionId, hideHeader }: 
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!token || !input.trim() || loading) return;
+    if (!api || !input.trim() || loading) return;
 
     const content = input.trim();
     setInput("");
@@ -157,10 +147,10 @@ export function ChatPanel({ hubId, headerTitle, initialSessionId, hideHeader }: 
     let sessionId = activeSessionId;
     try {
       if (!sessionId) {
-        const session = await createChatSession(
-          { title: content.slice(0, 100), hub_id: hubId || null },
-          token
-        );
+        const session = await api.chat.createSession({
+          title: content.slice(0, 100),
+          hub_id: hubId || null,
+        });
         sessionId = session.id;
         setActiveSessionId(sessionId);
       }
@@ -169,68 +159,63 @@ export function ChatPanel({ hubId, headerTitle, initialSessionId, hideHeader }: 
       let assistantMsgId: string | null = null;
       let currentSources: ChatSource[] | null = null;
 
-      await sendChatMessage(
-        sessionId,
-        { content },
-        token,
-        (event: ChatStreamEvent) => {
-          if (event.type === "sources") {
-            currentSources = event.sources || null;
-          } else if (event.type === "token") {
-            if (!assistantMsgId) {
-              assistantMsgId = `streaming-${Date.now()}`;
-              setStreamingId(assistantMsgId);
-            }
-            assistantContent += event.content || "";
-            setMessages((prev) => {
-              const last = prev[prev.length - 1];
-              if (last && last.role === "assistant") {
-                return [
-                  ...prev.slice(0, -1),
-                  {
-                    ...last,
-                    content: assistantContent,
-                    sources: currentSources ?? last.sources,
-                  },
-                ];
-              }
+      for await (const event of api.chat.sendMessage(sessionId, { content })) {
+        if (event.type === "sources") {
+          currentSources = event.sources || null;
+        } else if (event.type === "token") {
+          if (!assistantMsgId) {
+            assistantMsgId = `streaming-${Date.now()}`;
+            setStreamingId(assistantMsgId);
+          }
+          assistantContent += event.content || "";
+          setMessages((prev) => {
+            const last = prev[prev.length - 1];
+            if (last && last.role === "assistant") {
               return [
-                ...prev,
+                ...prev.slice(0, -1),
                 {
-                  id: assistantMsgId || `streaming-${Date.now()}`,
-                  session_id: sessionId || "",
-                  role: "assistant",
+                  ...last,
                   content: assistantContent,
-                  sources: currentSources,
-                  created_at: new Date().toISOString(),
-                  updated_at: new Date().toISOString(),
+                  sources: currentSources ?? last.sources,
                 },
               ];
-            });
-          } else if (event.type === "done") {
-            setStreamingId(null);
-            setMessages((prev) => {
-              const last = prev[prev.length - 1];
-              if (last && last.role === "assistant") {
-                return [
-                  ...prev.slice(0, -1),
-                  {
-                    ...last,
-                    id: event.message_id || last.id,
-                    sources: currentSources ?? last.sources,
-                  },
-                ];
-              }
-              return prev;
-            });
-          } else if (event.type === "error") {
-            setStreamingId(null);
-            setError(event.content || "An error occurred");
-          }
+            }
+            return [
+              ...prev,
+              {
+                id: assistantMsgId || `streaming-${Date.now()}`,
+                session_id: sessionId || "",
+                role: "assistant",
+                content: assistantContent,
+                sources: currentSources,
+                created_at: new Date().toISOString(),
+                updated_at: new Date().toISOString(),
+              },
+            ];
+          });
+        } else if (event.type === "done") {
+          setStreamingId(null);
+          setMessages((prev) => {
+            const last = prev[prev.length - 1];
+            if (last && last.role === "assistant") {
+              return [
+                ...prev.slice(0, -1),
+                {
+                  ...last,
+                  id: event.message_id || last.id,
+                  sources: currentSources ?? last.sources,
+                },
+              ];
+            }
+            return prev;
+          });
+        } else if (event.type === "error") {
+          setStreamingId(null);
+          setError(event.content || "An error occurred");
         }
-      );
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to send message");
+      setError(describeError(err, "Failed to send message"));
     } finally {
       setLoading(false);
       setStreamingId(null);
@@ -304,7 +289,7 @@ export function ChatPanel({ hubId, headerTitle, initialSessionId, hideHeader }: 
                   )}
                 </div>
                 {msg.role === "assistant" && msg.sources && msg.sources.length > 0 && (
-                  <SourceLinks sources={msg.sources} token={token || ""} />
+                  <SourceLinks sources={msg.sources} />
                 )}
               </div>
               {msg.role === "user" && (

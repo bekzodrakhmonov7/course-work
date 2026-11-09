@@ -1,0 +1,5 @@
+export * from "./types";
+export { ApiError, describeError, isApiError, kindForStatus } from "./errors";
+export type { ApiErrorKind } from "./errors";
+export { createApiClient } from "./client";
+export type { ApiClient, ApiClientConfig, StreamOptions } from "./client";

@@ -2,27 +2,36 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { useAuth } from "@/components/auth-provider";
+import { useApi, useAuth } from "@/components/auth-provider";
 import { Spinner } from "@/components/ui/spinner";
 import { Icon } from "@/components/ui/icon";
+import { ErrorBanner } from "@/components/ui/error-banner";
 import { CreateHubModal } from "@/components/create-hub-modal";
 import { WikiLayout, WikiTopbar } from "@/components/wiki-layout";
-import { fetchHubs, type HubPublic } from "@/lib/api";
+import { ApiError, describeError, type HubPublic } from "@/lib/api";
 
 export default function DashboardPage() {
-  const { user, token } = useAuth();
+  const { user } = useAuth();
+  const api = useApi();
   const [hubs, setHubs] = useState<ReadonlyArray<HubPublic>>([]);
   const [loadingHubs, setLoadingHubs] = useState(true);
+  const [loadError, setLoadError] = useState<ApiError | null>(null);
   const [showCreateModal, setShowCreateModal] = useState(false);
 
   useEffect(() => {
-    if (!token) return;
+    if (!api) return;
     setLoadingHubs(true);
-    fetchHubs(token)
+    setLoadError(null);
+    api.hubs
+      .list()
       .then(setHubs)
-      .catch(() => {})
+      .catch((err) =>
+        setLoadError(
+          err instanceof ApiError ? err : new ApiError(describeError(err, "Failed to load hubs"), 0, "unknown")
+        )
+      )
       .finally(() => setLoadingHubs(false));
-  }, [token]);
+  }, [api]);
 
   function handleHubCreated(hub: HubPublic) {
     setHubs((prev) => [hub, ...prev]);
@@ -60,13 +69,14 @@ export default function DashboardPage() {
             isOpen={showCreateModal}
             onClose={() => setShowCreateModal(false)}
             onCreated={handleHubCreated}
-            token={token}
           />
 
           {loadingHubs ? (
             <div className="flex justify-center py-12">
               <Spinner className="h-8 w-8" />
             </div>
+          ) : loadError ? (
+            <ErrorBanner message={loadError.message} />
           ) : hubs.length === 0 ? (
             <EmptyState />
           ) : (

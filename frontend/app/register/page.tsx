@@ -4,7 +4,7 @@ import { useState, useEffect, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
-import { register, login, getMe } from "@/lib/api";
+import { describeError } from "@/lib/api";
 import { useAuth } from "@/components/auth-provider";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
@@ -12,7 +12,7 @@ import { Spinner } from "@/components/ui/spinner";
 
 export default function RegisterPage() {
   const router = useRouter();
-  const { setSession, user } = useAuth();
+  const { register, user } = useAuth();
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -59,12 +59,9 @@ export default function RegisterPage() {
         password,
         full_name: fullName.trim() || null,
       });
-      const tokenRes = await login(email, password);
-      const userData = await getMe(tokenRes.access_token);
-      setSession(tokenRes.access_token, userData);
       router.push("/dashboard");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Registration failed");
+      setError(describeError(err, "Registration failed"));
     } finally {
       setIsLoading(false);
     }

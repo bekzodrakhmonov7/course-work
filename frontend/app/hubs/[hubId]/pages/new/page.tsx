@@ -2,37 +2,42 @@
 
 import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
-import { useAuth } from "@/components/auth-provider";
+import Link from "next/link";
+import { useApi } from "@/components/auth-provider";
 import { PageEditor } from "@/components/page-editor";
 import { WikiLayout, WikiSkeleton } from "@/components/wiki-layout";
 import { Icon } from "@/components/ui/icon";
-import { fetchHub, createPage, type HubPublic } from "@/lib/api";
+import { ErrorBanner } from "@/components/ui/error-banner";
+import { ApiError, describeError, type HubPublic } from "@/lib/api";
 
 export default function NewPagePage() {
   const params = useParams<{ hubId: string }>();
   const router = useRouter();
-  const { token } = useAuth();
+  const api = useApi();
   const [hub, setHub] = useState<HubPublic | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<ApiError | null>(null);
   const [creating, setCreating] = useState(false);
 
   useEffect(() => {
-    if (!token || !params.hubId) return;
-    fetchHub(params.hubId, token)
+    if (!api || !params.hubId) return;
+    setLoadError(null);
+    api.hubs
+      .get(params.hubId)
       .then(setHub)
-      .catch(() => router.push("/dashboard"))
+      .catch((err) =>
+        setLoadError(
+          err instanceof ApiError ? err : new ApiError(describeError(err, "Failed to load hub"), 0, "unknown")
+        )
+      )
       .finally(() => setLoading(false));
-  }, [token, params.hubId, router]);
+  }, [api, params.hubId]);
 
   async function handleCreate(title: string, content: string) {
-    if (!token || !params.hubId || !title.trim()) return;
+    if (!api || !params.hubId || !title.trim()) return;
     setCreating(true);
     try {
-      const page = await createPage(
-        params.hubId,
-        { title: title.trim(), content },
-        token
-      );
+      const page = await api.pages.create(params.hubId, { title: title.trim(), content });
       router.push(`/hubs/${params.hubId}/pages/${page.id}`);
     } catch (err) {
       console.error("Failed to create page:", err);
@@ -58,6 +63,21 @@ export default function NewPagePage() {
     );
   }
 
+  if (loadError) {
+    return (
+      <WikiLayout hubId={params.hubId}>
+        <main className="flex-1 p-6">
+          <ErrorBanner message={loadError.message} />
+          {loadError.kind === "not_found" && (
+            <Link href="/dashboard" className="mt-4 inline-block text-sm font-medium text-[#2563EB] hover:underline">
+              Back to dashboard
+            </Link>
+          )}
+        </main>
+      </WikiLayout>
+    );
+  }
+
   if (!hub) return null;
 
   return (
@@ -65,7 +85,6 @@ export default function NewPagePage() {
       <PageEditor
         hubName={hub.name}
         hubId={hub.id}
-        token={token}
         onSave={handleCreate}
         onCancel={handleCancel}
         saveLabel="Create"

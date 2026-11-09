@@ -17,7 +17,8 @@ import {
   ATTACHMENT_PREFIX,
 } from "@/components/use-resolve-attachments";
 import { useAttachmentClicks } from "@/components/use-attachment-clicks";
-import type { AttachmentPublic } from "@/lib/api";
+import { useApi } from "@/components/auth-provider";
+import { describeError, type AttachmentPublic } from "@/lib/api";
 
 interface PageEditorProps {
   initialTitle?: string;
@@ -25,7 +26,6 @@ interface PageEditorProps {
   hubName: string;
   hubId?: string | null;
   pageId?: string | null;
-  token?: string | null;
   initialAttachments?: AttachmentPublic[];
   onSave: (title: string, content: string) => void | Promise<void>;
   onCancel: () => void;
@@ -41,7 +41,6 @@ export function PageEditor({
   hubName,
   hubId,
   pageId,
-  token,
   initialAttachments = [],
   onSave,
   onCancel,
@@ -50,6 +49,7 @@ export function PageEditor({
   headerLeft,
   backButton,
 }: PageEditorProps) {
+  const api = useApi();
   const [title, setTitle] = useState(initialTitle);
   const [showLinkModal, setShowLinkModal] = useState(false);
   const [showAttachModal, setShowAttachModal] = useState(false);
@@ -60,7 +60,7 @@ export function PageEditor({
   const [editorTick, setEditorTick] = useState(0);
   const editorContainerRef = useRef<HTMLDivElement>(null);
 
-  const canAttach = Boolean(hubId && pageId && token);
+  const canAttach = Boolean(hubId && pageId && api);
 
   const editor = useEditor({
     extensions: [
@@ -81,7 +81,6 @@ export function PageEditor({
     containerRef: editorContainerRef,
     hubId,
     pageId,
-    token,
     attachments,
     revision: editorTick,
   });
@@ -91,7 +90,6 @@ export function PageEditor({
     containerRef: editorContainerRef,
     hubId,
     pageId,
-    token,
     ready: !!editor,
   });
 
@@ -119,7 +117,7 @@ export function PageEditor({
       const content = editor.getHTML();
       await onSave(title.trim(), content);
     } catch (err) {
-      const message = err instanceof Error ? err.message : "Failed to save";
+      const message = describeError(err, "Failed to save");
       setError(message);
       console.error("Save failed:", err);
     }
@@ -352,7 +350,7 @@ export function PageEditor({
         </div>
       </Modal>
 
-      {canAttach && hubId && pageId && token && (
+      {canAttach && hubId && pageId && (
         <AttachFileModal
           isOpen={showAttachModal}
           onClose={() => {
@@ -361,7 +359,6 @@ export function PageEditor({
           }}
           hubId={hubId}
           pageId={pageId}
-          token={token}
           onUploaded={handleUploaded}
         />
       )}

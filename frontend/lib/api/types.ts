@@ -1,0 +1,187 @@
+// Data shapes exchanged with the backend. Pure types, no behaviour.
+
+export type GlobalRole = "user" | "admin" | "superadmin";
+export type HubRole = "viewer" | "editor" | "admin";
+
+export interface TokenResponse {
+  access_token: string;
+  token_type: string;
+}
+
+export interface UserPublic {
+  id: string;
+  email: string;
+  full_name: string | null;
+  is_active: boolean;
+  role: GlobalRole;
+  created_at: string;
+}
+
+export interface UserBrief {
+  id: string;
+  email: string;
+  full_name: string | null;
+}
+
+export interface RegisterPayload {
+  email: string;
+  password: string;
+  full_name?: string | null;
+}
+
+export interface SignInResult {
+  token: string;
+  user: UserPublic;
+}
+
+export interface HubPublic {
+  id: string;
+  name: string;
+  description: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface HubCreatePayload {
+  name: string;
+  description?: string | null;
+}
+
+export interface MyHubRole {
+  role: HubRole | null;
+  global_role: GlobalRole;
+}
+
+export interface HubMembershipPublic {
+  hub_id: string;
+  user_id: string;
+  role: HubRole;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface HubMembershipAssignPayload {
+  user_id: string;
+  role: HubRole;
+}
+
+export interface AttachmentPublic {
+  id: string;
+  page_id: string;
+  filename: string;
+  content_type: string;
+  file_size: number;
+  created_by_id: string | null;
+  created_at: string;
+  updated_at: string;
+  is_image: boolean;
+}
+
+export interface SignedUrlResponse {
+  url: string;
+  expires_in: number;
+}
+
+export interface PagePublic {
+  id: string;
+  hub_id: string;
+  parent_id: string | null;
+  title: string;
+  content: string;
+  created_by_id: string | null;
+  updated_by_id: string | null;
+  created_by: UserBrief | null;
+  updated_by: UserBrief | null;
+  created_at: string;
+  updated_at: string;
+  attachments: AttachmentPublic[];
+  latest_version_number?: number | null;
+}
+
+export interface PageCreatePayload {
+  title: string;
+  content?: string;
+  parent_id?: string | null;
+}
+
+export interface PageUpdatePayload {
+  title?: string;
+  content?: string;
+  parent_id?: string | null;
+}
+
+export interface PageVersionPublic {
+  id: string;
+  page_id: string;
+  version_number: number;
+  title: string;
+  content: string;
+  created_by_id: string | null;
+  created_by: UserBrief | null;
+  is_latest: boolean;
+  created_at: string;
+}
+
+export interface UserAdminCreatePayload {
+  email: string;
+  password: string;
+  full_name?: string | null;
+  role?: GlobalRole;
+  is_active?: boolean;
+}
+
+export interface UserAdminUpdatePayload {
+  full_name?: string | null;
+  is_active?: boolean;
+  role?: GlobalRole;
+}
+
+export interface ChatSessionPublic {
+  id: string;
+  user_id: string;
+  hub_id: string | null;
+  title: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ChatSource {
+  chunk_id: string;
+  page_id: string;
+  hub_id: string;
+  chunk_index: number;
+  source_type: string;
+  attachment_id: string | null;
+  content: string;
+  title: string;
+}
+
+export interface ChatMessagePublic {
+  id: string;
+  session_id: string;
+  role: string;
+  content: string;
+  sources: ChatSource[] | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ChatSessionDetailPublic extends ChatSessionPublic {
+  messages: ChatMessagePublic[];
+}
+
+export interface ChatSessionCreatePayload {
+  title?: string | null;
+  hub_id?: string | null;
+}
+
+export interface ChatMessageCreatePayload {
+  content: string;
+}
+
+export interface ChatStreamEvent {
+  type: string;
+  content?: string | null;
+  message_id?: string | null;
+  sources?: ChatSource[] | null;
+}

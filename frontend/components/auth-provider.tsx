@@ -2,64 +2,116 @@
 
 import {
   createContext,
-  useContext,
-  useState,
-  useEffect,
   useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
   type ReactNode,
 } from "react";
-import { getMe, type UserPublic } from "@/lib/api";
+import { createApiClient, type ApiClient, type RegisterPayload, type UserPublic } from "@/lib/api";
 
 interface AuthContextValue {
-  token: string | null;
   user: UserPublic | null;
   isLoading: boolean;
-  setSession: (token: string, user: UserPublic) => void;
-  clearSession: () => void;
+  signIn: (email: string, password: string) => Promise<UserPublic>;
+  register: (payload: RegisterPayload) => Promise<UserPublic>;
+  signOut: () => void;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
+const ApiContext = createContext<ApiClient | null>(null);
 
 const TOKEN_KEY = "course_work_token";
 
-export function AuthProvider({ children }: { children: ReactNode }) {
+function readStoredToken(): string | null {
+  try {
+    return localStorage.getItem(TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredToken(token: string | null): void {
+  try {
+    if (token) localStorage.setItem(TOKEN_KEY, token);
+    else localStorage.removeItem(TOKEN_KEY);
+  } catch {
+    // Storage unavailable (private mode); the session just won't persist.
+  }
+}
+
+export function AuthProvider({ children, client }: { children: ReactNode; client?: ApiClient }) {
+  const tokenRef = useRef<string | null>(null);
   const [token, setToken] = useState<string | null>(null);
   const [user, setUser] = useState<UserPublic | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
-  useEffect(() => {
-    const stored = localStorage.getItem(TOKEN_KEY);
-    if (!stored) {
-      setIsLoading(false);
-      return;
-    }
-    setToken(stored);
-    getMe(stored)
-      .then((u) => setUser(u))
-      .catch(() => {
-        localStorage.removeItem(TOKEN_KEY);
-        setToken(null);
-      })
-      .finally(() => setIsLoading(false));
-  }, []);
-
-  const setSession = useCallback((newToken: string, newUser: UserPublic) => {
-    localStorage.setItem(TOKEN_KEY, newToken);
-    setToken(newToken);
-    setUser(newUser);
-  }, []);
-
   const clearSession = useCallback(() => {
-    localStorage.removeItem(TOKEN_KEY);
+    tokenRef.current = null;
+    writeStoredToken(null);
     setToken(null);
     setUser(null);
   }, []);
 
+  const api = useMemo<ApiClient>(
+    () =>
+      client ??
+      createApiClient({
+        getToken: () => tokenRef.current,
+        onUnauthorized: clearSession,
+        // SSE must reach the backend directly: the Next.js dev proxy buffers streams.
+        streamBaseUrl: process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000",
+      }),
+    [client, clearSession]
+  );
+
+  const setSession = useCallback((newToken: string, newUser: UserPublic) => {
+    tokenRef.current = newToken;
+    writeStoredToken(newToken);
+    setToken(newToken);
+    setUser(newUser);
+  }, []);
+
+  useEffect(() => {
+    const stored = readStoredToken();
+    if (!stored) {
+      setIsLoading(false);
+      return;
+    }
+    api.auth
+      .me(stored)
+      .then((u) => setSession(stored, u))
+      .catch(() => clearSession())
+      .finally(() => setIsLoading(false));
+  }, [api, setSession, clearSession]);
+
+  const signIn = useCallback(
+    async (email: string, password: string) => {
+      const result = await api.auth.signIn(email, password);
+      setSession(result.token, result.user);
+      return result.user;
+    },
+    [api, setSession]
+  );
+
+  const register = useCallback(
+    async (payload: RegisterPayload) => {
+      await api.auth.register(payload);
+      return signIn(payload.email, payload.password);
+    },
+    [api, signIn]
+  );
+
+  const value = useMemo<AuthContextValue>(
+    () => ({ user, isLoading, signIn, register, signOut: clearSession }),
+    [user, isLoading, signIn, register, clearSession]
+  );
+
   return (
-    <AuthContext.Provider
-      value={{ token, user, isLoading, setSession, clearSession }}
-    >
-      {children}
+    <AuthContext.Provider value={value}>
+      <ApiContext.Provider value={token ? api : null}>{children}</ApiContext.Provider>
     </AuthContext.Provider>
   );
 }
@@ -68,4 +120,9 @@ export function useAuth(): AuthContextValue {
   const ctx = useContext(AuthContext);
   if (!ctx) throw new Error("useAuth must be used within AuthProvider");
   return ctx;
+}
+
+/** The authenticated API client, or null until a session exists. */
+export function useApi(): ApiClient | null {
+  return useContext(ApiContext);
 }

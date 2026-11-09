@@ -1,0 +1,73 @@
+export type ApiErrorKind =
+  | "network"
+  | "unauthorized"
+  | "forbidden"
+  | "not_found"
+  | "conflict"
+  | "validation"
+  | "server"
+  | "unknown";
+
+/**
+ * The only error the API client throws. `status` is the HTTP status (0 for a
+ * network failure); `kind` is what callers branch on; `message` is already
+ * fit to show a user.
+ */
+export class ApiError extends Error {
+  readonly status: number;
+  readonly kind: ApiErrorKind;
+
+  constructor(message: string, status: number, kind: ApiErrorKind = kindForStatus(status)) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.kind = kind;
+  }
+
+  static network(): ApiError {
+    return new ApiError("Unable to connect to server. Is the backend running?", 0, "network");
+  }
+}
+
+export function kindForStatus(status: number): ApiErrorKind {
+  if (status === 0) return "network";
+  if (status === 401) return "unauthorized";
+  if (status === 403) return "forbidden";
+  if (status === 404) return "not_found";
+  if (status === 409) return "conflict";
+  if (status === 422) return "validation";
+  if (status >= 500) return "server";
+  return "unknown";
+}
+
+export function defaultMessageForStatus(status: number): string {
+  switch (kindForStatus(status)) {
+    case "network":
+      return "Unable to connect to server. Is the backend running?";
+    case "unauthorized":
+      return "Authentication required";
+    case "forbidden":
+      return "Permission denied";
+    case "not_found":
+      return "Not found";
+    case "conflict":
+      return "Conflict — already exists";
+    case "validation":
+      return "Invalid request data";
+    case "server":
+      return "Server error";
+    default:
+      return `Request failed (HTTP ${status})`;
+  }
+}
+
+/** Human-readable text for any thrown value, with a caller-supplied fallback. */
+export function describeError(err: unknown, fallback: string): string {
+  if (err instanceof ApiError) return err.message || fallback;
+  if (err instanceof Error && err.message) return err.message;
+  return fallback;
+}
+
+export function isApiError(err: unknown, kind?: ApiErrorKind): err is ApiError {
+  return err instanceof ApiError && (kind === undefined || err.kind === kind);
+}

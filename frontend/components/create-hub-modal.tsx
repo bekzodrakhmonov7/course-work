@@ -7,36 +7,37 @@ import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { Icon } from "@/components/ui/icon";
 import { ErrorBanner } from "@/components/ui/error-banner";
-import { createHub, type HubPublic } from "@/lib/api";
+import { useApi } from "@/components/auth-provider";
+import { describeError, type HubPublic } from "@/lib/api";
 
 interface CreateHubModalProps {
   isOpen: boolean;
   onClose: () => void;
   onCreated: (hub: HubPublic) => void;
-  token: string | null;
 }
 
-export function CreateHubModal({ isOpen, onClose, onCreated, token }: CreateHubModalProps) {
+export function CreateHubModal({ isOpen, onClose, onCreated }: CreateHubModalProps) {
+  const api = useApi();
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState("");
 
   async function handleCreate() {
-    if (!token || !name.trim() || creating) return;
+    if (!api || !name.trim() || creating) return;
     setCreating(true);
     setError("");
     try {
-      const hub = await createHub(
-        { name: name.trim(), description: description.trim() || null },
-        token
-      );
+      const hub = await api.hubs.create({
+        name: name.trim(),
+        description: description.trim() || null,
+      });
       onCreated(hub);
       setName("");
       setDescription("");
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to create hub");
+      setError(describeError(err, "Failed to create hub"));
     } finally {
       setCreating(false);
     }

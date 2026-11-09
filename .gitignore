@@ -27,3 +27,8 @@ frontend/node_modules/
 # OS files
 .DS_Store
 Thumbs.db
+frontend/tsconfig.tsbuildinfo
+
+# Local SQLite dev database
+dev.db
+dev.db-journal

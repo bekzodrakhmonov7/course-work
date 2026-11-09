@@ -4,19 +4,11 @@ import { useEffect, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
-import { useAuth } from "@/components/auth-provider";
+import { useApi, useAuth } from "@/components/auth-provider";
 import { Spinner } from "@/components/ui/spinner";
 import { Icon } from "@/components/ui/icon";
 import { cn } from "@/lib/utils";
-import {
-  deleteChatSession,
-  fetchHubs,
-  fetchHubPages,
-  listChatSessions,
-  type ChatSessionPublic,
-  type HubPublic,
-  type PagePublic,
-} from "@/lib/api";
+import type { ChatSessionPublic, HubPublic, PagePublic } from "@/lib/api";
 
 interface WikiLayoutProps {
   children: React.ReactNode;
@@ -41,7 +33,8 @@ export function WikiSidebar({
   currentPageId?: string;
   onNewPage?: () => void;
 }) {
-  const { token, user, clearSession } = useAuth();
+  const { user, signOut } = useAuth();
+  const api = useApi();
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -68,34 +61,36 @@ export function WikiSidebar({
   }
 
   useEffect(() => {
-    if (!token) return;
+    if (!api) return;
     setLoading(true);
-    fetchHubs(token)
+    api.hubs
+      .list()
       .then((h) => {
         setHubs(h);
         if (h.length > 0) {
           setExpandedHubs(new Set(h.map((x) => x.id)));
         }
       })
+      .catch(() => {})
       .finally(() => setLoading(false));
-  }, [token]);
+  }, [api]);
 
   useEffect(() => {
-    if (!token || !hubId) return;
-    fetchHubPages(hubId, token).then(setPages).catch(() => {});
-  }, [token, hubId]);
+    if (!api || !hubId) return;
+    api.pages.list(hubId).then(setPages).catch(() => {});
+  }, [api, hubId]);
 
   // Fetch chat sessions (hub-scoped or global depending on context).
   useEffect(() => {
-    if (!token) return;
+    if (!api) return;
     if (hubId) {
-      listChatSessions(token, hubId).then(setChatSessions).catch(() => setChatSessions([]));
+      api.chat.listSessions(hubId).then(setChatSessions).catch(() => setChatSessions([]));
     } else if (pathname?.startsWith("/chat")) {
-      listChatSessions(token).then(setChatSessions).catch(() => setChatSessions([]));
+      api.chat.listSessions().then(setChatSessions).catch(() => setChatSessions([]));
     } else {
       setChatSessions([]);
     }
-  }, [token, hubId, pathname]);
+  }, [api, hubId, pathname]);
 
   function toggleHub(id: string) {
     setExpandedHubs((prev) => {
@@ -111,9 +106,9 @@ export function WikiSidebar({
   ) {
     e.preventDefault();
     e.stopPropagation();
-    if (!token) return;
+    if (!api) return;
     try {
-      await deleteChatSession(sessionId, token);
+      await api.chat.deleteSession(sessionId);
       setChatSessions((prev) => prev.filter((s) => s.id !== sessionId));
     } catch (err) {
       console.error("Failed to delete chat session:", err);
@@ -361,7 +356,7 @@ export function WikiSidebar({
           )}
           <button
             onClick={() => {
-              clearSession();
+              signOut();
               router.push("/login");
             }}
             className="rounded p-1 text-[#737686] hover:bg-[#EAEDFF] transition-colors"

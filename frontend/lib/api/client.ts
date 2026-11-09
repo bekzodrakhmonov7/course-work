@@ -1,0 +1,296 @@
+import { ApiError, defaultMessageForStatus } from "./errors";
+import type {
+  AttachmentPublic,
+  ChatMessageCreatePayload,
+  ChatSessionCreatePayload,
+  ChatSessionDetailPublic,
+  ChatSessionPublic,
+  ChatStreamEvent,
+  HubCreatePayload,
+  HubMembershipAssignPayload,
+  HubMembershipPublic,
+  HubPublic,
+  MyHubRole,
+  PageCreatePayload,
+  PagePublic,
+  PageUpdatePayload,
+  PageVersionPublic,
+  RegisterPayload,
+  SignInResult,
+  SignedUrlResponse,
+  TokenResponse,
+  UserAdminCreatePayload,
+  UserAdminUpdatePayload,
+  UserPublic,
+} from "./types";
+
+export interface ApiClientConfig {
+  /** Current session token, or null when signed out. Read on every request. */
+  getToken: () => string | null;
+  /** Called when an authenticated request is rejected with 401. */
+  onUnauthorized?: () => void;
+  /** Prefix for ordinary requests. Defaults to the Next.js `/api` proxy. */
+  baseUrl?: string;
+  /** Prefix for streaming requests, which may need to bypass a buffering proxy. */
+  streamBaseUrl?: string;
+  fetch?: typeof fetch;
+}
+
+export interface StreamOptions {
+  signal?: AbortSignal;
+}
+
+export interface ApiClient {
+  auth: {
+    register(payload: RegisterPayload): Promise<UserPublic>;
+    signIn(email: string, password: string): Promise<SignInResult>;
+    me(token: string): Promise<UserPublic>;
+  };
+  hubs: {
+    list(): Promise<HubPublic[]>;
+    get(hubId: string): Promise<HubPublic>;
+    create(payload: HubCreatePayload): Promise<HubPublic>;
+    myRole(hubId: string): Promise<MyHubRole>;
+    listMembers(hubId: string): Promise<HubMembershipPublic[]>;
+    assignMember(hubId: string, payload: HubMembershipAssignPayload): Promise<HubMembershipPublic>;
+  };
+  pages: {
+    list(hubId: string): Promise<PagePublic[]>;
+    get(hubId: string, pageId: string): Promise<PagePublic>;
+    create(hubId: string, payload: PageCreatePayload): Promise<PagePublic>;
+    update(hubId: string, pageId: string, payload: PageUpdatePayload): Promise<PagePublic>;
+    remove(hubId: string, pageId: string): Promise<void>;
+    versions(hubId: string, pageId: string): Promise<PageVersionPublic[]>;
+    restoreVersion(hubId: string, pageId: string, versionId: string): Promise<PagePublic>;
+  };
+  attachments: {
+    upload(hubId: string, pageId: string, file: File): Promise<AttachmentPublic>;
+    signedUrl(hubId: string, pageId: string, attachmentId: string, expiresIn?: number): Promise<SignedUrlResponse>;
+    download(hubId: string, pageId: string, attachmentId: string): Promise<Blob>;
+  };
+  users: {
+    list(): Promise<UserPublic[]>;
+    create(payload: UserAdminCreatePayload): Promise<UserPublic>;
+    update(userId: string, payload: UserAdminUpdatePayload): Promise<UserPublic>;
+  };
+  chat: {
+    listSessions(hubId?: string | null): Promise<ChatSessionPublic[]>;
+    createSession(payload: ChatSessionCreatePayload): Promise<ChatSessionPublic>;
+    getSession(sessionId: string): Promise<ChatSessionDetailPublic>;
+    deleteSession(sessionId: string): Promise<void>;
+    /** Streams server-sent events until a `done` or `error` event arrives. */
+    sendMessage(
+      sessionId: string,
+      payload: ChatMessageCreatePayload,
+      options?: StreamOptions
+    ): AsyncIterable<ChatStreamEvent>;
+  };
+}
+
+type Auth = { kind: "session" } | { kind: "explicit"; token: string } | { kind: "none" };
+
+interface SendOptions {
+  method?: string;
+  body?: BodyInit;
+  headers?: Record<string, string>;
+  auth?: Auth;
+  base?: "default" | "stream";
+  signal?: AbortSignal;
+}
+
+export function createApiClient(config: ApiClientConfig): ApiClient {
+  const baseUrl = config.baseUrl ?? "/api";
+  const streamBaseUrl = config.streamBaseUrl ?? baseUrl;
+  const doFetch = config.fetch ?? ((input, init) => fetch(input, init));
+
+  /** Performs the HTTP exchange and turns every failure into an ApiError. */
+  async function send(path: string, options: SendOptions = {}): Promise<Response> {
+    const auth = options.auth ?? { kind: "session" };
+    const headers: Record<string, string> = { ...options.headers };
+
+    if (auth.kind === "session") {
+      const token = config.getToken();
+      if (!token) throw new ApiError(defaultMessageForStatus(401), 401);
+      headers.Authorization = `Bearer ${token}`;
+    } else if (auth.kind === "explicit") {
+      headers.Authorization = `Bearer ${auth.token}`;
+    }
+    if (typeof options.body === "string" && !headers["Content-Type"]) {
+      headers["Content-Type"] = "application/json";
+    }
+
+    const prefix = options.base === "stream" ? streamBaseUrl : baseUrl;
+    let res: Response;
+    try {
+      res = await doFetch(`${prefix}${path}`, {
+        method: options.method ?? "GET",
+        body: options.body,
+        headers,
+        signal: options.signal,
+      });
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") throw err;
+      throw ApiError.network();
+    }
+
+    if (!res.ok) {
+      const error = new ApiError(await errorMessage(res), res.status);
+      if (res.status === 401 && auth.kind === "session") config.onUnauthorized?.();
+      throw error;
+    }
+    return res;
+  }
+
+  async function request<T>(path: string, options?: SendOptions): Promise<T> {
+    const res = await send(path, options);
+    if (res.status === 204 || res.headers.get("content-length") === "0") {
+      return undefined as T;
+    }
+    return (await res.json()) as T;
+  }
+
+  const json = (value: unknown): BodyInit => JSON.stringify(value);
+
+  async function me(token: string): Promise<UserPublic> {
+    return request<UserPublic>("/auth/me", { auth: { kind: "explicit", token } });
+  }
+
+  async function* streamEvents(res: Response): AsyncGenerator<ChatStreamEvent> {
+    const reader = res.body?.getReader();
+    if (!reader) throw new ApiError("No response body", res.status, "unknown");
+    const decoder = new TextDecoder();
+    let buffer = "";
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() || "";
+        for (const line of lines) {
+          const event = parseSseLine(line);
+          if (!event) continue;
+          yield event;
+          if (event.type === "done" || event.type === "error") return;
+        }
+      }
+    } finally {
+      reader.releaseLock();
+    }
+  }
+
+  return {
+    auth: {
+      register: (payload) =>
+        request<UserPublic>("/auth/register", { method: "POST", body: json(payload), auth: { kind: "none" } }),
+      signIn: async (email, password) => {
+        const form = new URLSearchParams({ username: email, password });
+        const tokenRes = await request<TokenResponse>("/auth/token", {
+          method: "POST",
+          body: form.toString(),
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          auth: { kind: "none" },
+        });
+        const user = await me(tokenRes.access_token);
+        return { token: tokenRes.access_token, user };
+      },
+      me,
+    },
+    hubs: {
+      list: () => request<HubPublic[]>("/hubs"),
+      get: (hubId) => request<HubPublic>(`/hubs/${hubId}`),
+      create: (payload) => request<HubPublic>("/hubs", { method: "POST", body: json(payload) }),
+      myRole: (hubId) => request<MyHubRole>(`/hubs/${hubId}/my-role`),
+      listMembers: (hubId) => request<HubMembershipPublic[]>(`/hubs/${hubId}/members`),
+      assignMember: (hubId, payload) =>
+        request<HubMembershipPublic>(`/hubs/${hubId}/members`, { method: "POST", body: json(payload) }),
+    },
+    pages: {
+      list: (hubId) => request<PagePublic[]>(`/hubs/${hubId}/pages`),
+      get: (hubId, pageId) => request<PagePublic>(`/hubs/${hubId}/pages/${pageId}`),
+      create: (hubId, payload) =>
+        request<PagePublic>(`/hubs/${hubId}/pages`, { method: "POST", body: json(payload) }),
+      update: (hubId, pageId, payload) =>
+        request<PagePublic>(`/hubs/${hubId}/pages/${pageId}`, { method: "PATCH", body: json(payload) }),
+      remove: (hubId, pageId) => request<void>(`/hubs/${hubId}/pages/${pageId}`, { method: "DELETE" }),
+      versions: (hubId, pageId) => request<PageVersionPublic[]>(`/hubs/${hubId}/pages/${pageId}/versions`),
+      restoreVersion: (hubId, pageId, versionId) =>
+        request<PagePublic>(`/hubs/${hubId}/pages/${pageId}/versions/${versionId}/restore`, { method: "POST" }),
+    },
+    attachments: {
+      upload: (hubId, pageId, file) => {
+        const form = new FormData();
+        form.append("file", file);
+        return request<AttachmentPublic>(`/hubs/${hubId}/pages/${pageId}/attachments`, {
+          method: "POST",
+          body: form,
+        });
+      },
+      signedUrl: (hubId, pageId, attachmentId, expiresIn = 900) =>
+        request<SignedUrlResponse>(
+          `/hubs/${hubId}/pages/${pageId}/attachments/${attachmentId}/signed-url?expires_in=${expiresIn}`
+        ),
+      download: async (hubId, pageId, attachmentId) => {
+        const res = await send(`/hubs/${hubId}/pages/${pageId}/attachments/${attachmentId}/download`);
+        return res.blob();
+      },
+    },
+    users: {
+      list: () => request<UserPublic[]>("/users"),
+      create: (payload) => request<UserPublic>("/users", { method: "POST", body: json(payload) }),
+      update: (userId, payload) =>
+        request<UserPublic>(`/users/${userId}`, { method: "PATCH", body: json(payload) }),
+    },
+    chat: {
+      listSessions: (hubId) => {
+        const query = hubId ? `?hub_id=${encodeURIComponent(hubId)}` : "";
+        return request<ChatSessionPublic[]>(`/chat/sessions${query}`);
+      },
+      createSession: (payload) =>
+        request<ChatSessionPublic>("/chat/sessions", { method: "POST", body: json(payload) }),
+      getSession: (sessionId) => request<ChatSessionDetailPublic>(`/chat/sessions/${sessionId}`),
+      deleteSession: (sessionId) => request<void>(`/chat/sessions/${sessionId}`, { method: "DELETE" }),
+      sendMessage: (sessionId, payload, options) => ({
+        async *[Symbol.asyncIterator]() {
+          const res = await send(`/chat/sessions/${sessionId}/messages`, {
+            method: "POST",
+            body: json(payload),
+            headers: { Accept: "text/event-stream" },
+            base: "stream",
+            signal: options?.signal,
+          });
+          yield* streamEvents(res);
+        },
+      }),
+    },
+  };
+}
+
+/** Reads `{detail}` from an error body; falls back to a status-based message. */
+async function errorMessage(res: Response): Promise<string> {
+  try {
+    const body: unknown = await res.json();
+    const detail = (body as { detail?: unknown }).detail;
+    if (typeof detail === "string" && detail) return detail;
+    if (Array.isArray(detail)) {
+      const msgs = detail
+        .map((d) => (d && typeof d === "object" && "msg" in d ? String((d as { msg: unknown }).msg) : null))
+        .filter((m): m is string => Boolean(m));
+      if (msgs.length) return msgs.join("; ");
+    }
+  } catch {
+    // Non-JSON body (proxy HTML, empty response).
+  }
+  return defaultMessageForStatus(res.status);
+}
+
+export function parseSseLine(line: string): ChatStreamEvent | null {
+  if (!line.startsWith("data: ")) return null;
+  const payload = line.slice(6).trim();
+  if (!payload) return null;
+  try {
+    return JSON.parse(payload) as ChatStreamEvent;
+  } catch {
+    return null;
+  }
+}

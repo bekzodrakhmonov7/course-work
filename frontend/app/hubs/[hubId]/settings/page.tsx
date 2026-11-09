@@ -2,19 +2,18 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useRouter, useParams } from "next/navigation";
-import { useAuth } from "@/components/auth-provider";
+import { useApi, useAuth } from "@/components/auth-provider";
 import { WikiLayout, WikiTopbar } from "@/components/wiki-layout";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
 import { Select } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import { Icon } from "@/components/ui/icon";
+import { ErrorBanner } from "@/components/ui/error-banner";
 import { Table, Thead, Tbody, Tr, Th, Td } from "@/components/ui/table";
 import {
-  fetchHub,
-  listHubMembers,
-  assignHubMember,
-  listUsers,
+  ApiError,
+  describeError,
   type HubPublic,
   type HubMembershipPublic,
   type UserPublic,
@@ -31,28 +30,31 @@ export default function HubSettingsPage() {
   const router = useRouter();
   const params = useParams();
   const hubId = params.hubId as string;
-  const { token, user } = useAuth();
+  const { user } = useAuth();
+  const api = useApi();
 
   const [hub, setHub] = useState<HubPublic | null>(null);
   const [members, setMembers] = useState<HubMembershipPublic[]>([]);
   const [users, setUsers] = useState<UserPublic[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<ApiError | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
   const [assignOpen, setAssignOpen] = useState(false);
 
   useEffect(() => {
-    if (!token || !hubId) return;
+    if (!api || !hubId) return;
     loadAll();
-  }, [token, hubId]);
+  }, [api, hubId]);
 
   async function loadAll() {
-    if (!token || !hubId) return;
+    if (!api || !hubId) return;
     setLoading(true);
+    setLoadError(null);
     try {
       const [hubData, membersData, usersData] = await Promise.all([
-        fetchHub(hubId, token),
-        listHubMembers(hubId, token),
-        listUsers(token),
+        api.hubs.get(hubId),
+        api.hubs.listMembers(hubId),
+        api.users.list(),
       ]);
       setHub(hubData);
       setMembers(membersData);
@@ -62,8 +64,10 @@ export default function HubSettingsPage() {
       setIsAdmin(
         user?.role !== "user" || currentMembership?.role === "admin"
       );
-    } catch {
-      // ignore
+    } catch (err) {
+      setLoadError(
+        err instanceof ApiError ? err : new ApiError(describeError(err, "Failed to load hub settings"), 0, "unknown")
+      );
     } finally {
       setLoading(false);
     }
@@ -81,13 +85,12 @@ export default function HubSettingsPage() {
   }, [users]);
 
   async function handleAssign(userId: string, role: string) {
-    if (!token || !hubId) return;
+    if (!api || !hubId) return;
     try {
-      const assigned = await assignHubMember(
-        hubId,
-        { user_id: userId, role: role as "viewer" | "editor" | "admin" },
-        token
-      );
+      const assigned = await api.hubs.assignMember(hubId, {
+        user_id: userId,
+        role: role as "viewer" | "editor" | "admin",
+      });
       setMembers((prev) => {
         const filtered = prev.filter((m) => m.user_id !== assigned.user_id);
         return [...filtered, assigned];
@@ -99,7 +102,7 @@ export default function HubSettingsPage() {
   }
 
   if (!user) return null;
-  if (!loading && !isAdmin) {
+  if (!loading && !loadError && !isAdmin) {
     router.push(`/hubs/${hubId}`);
     return null;
   }
@@ -126,7 +129,9 @@ export default function HubSettingsPage() {
       />
       <main className="flex-1 overflow-y-auto px-6 py-6">
         <div className="mx-auto max-w-5xl space-y-6">
-          {loading || !hub ? (
+          {loadError ? (
+            <ErrorBanner message={loadError.message} />
+          ) : loading || !hub ? (
             <div className="flex justify-center py-12">
               <Spinner className="h-8 w-8" />
             </div>

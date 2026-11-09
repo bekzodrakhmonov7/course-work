@@ -1,0 +1,220 @@
+import { describe, expect, it, vi } from "vitest";
+import { createApiClient, parseSseLine } from "./client";
+import { ApiError, describeError, isApiError } from "./errors";
+
+type FetchMock = ReturnType<typeof vi.fn<typeof fetch>>;
+
+function jsonResponse(body: unknown, init: ResponseInit = {}): Response {
+  return new Response(JSON.stringify(body), {
+    status: 200,
+    headers: { "Content-Type": "application/json" },
+    ...init,
+  });
+}
+
+function makeClient(fetchMock: FetchMock, overrides: Partial<Parameters<typeof createApiClient>[0]> = {}) {
+  const onUnauthorized = vi.fn();
+  const client = createApiClient({
+    getToken: () => "tok-1",
+    onUnauthorized,
+    baseUrl: "/api",
+    streamBaseUrl: "http://backend",
+    fetch: fetchMock,
+    ...overrides,
+  });
+  return { client, onUnauthorized };
+}
+
+function lastRequest(fetchMock: FetchMock): { url: string; init: RequestInit } {
+  const call = fetchMock.mock.calls.at(-1);
+  if (!call) throw new Error("fetch was not called");
+  return { url: String(call[0]), init: call[1] ?? {} };
+}
+
+describe("createApiClient: requests", () => {
+  it("adds the Bearer header and JSON content type for session requests", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(jsonResponse({ id: "h1" }));
+    const { client } = makeClient(fetchMock);
+
+    await client.hubs.create({ name: "Docs" });
+
+    const { url, init } = lastRequest(fetchMock);
+    expect(url).toBe("/api/hubs");
+    expect(init.method).toBe("POST");
+    expect(init.headers).toMatchObject({
+      Authorization: "Bearer tok-1",
+      "Content-Type": "application/json",
+    });
+    expect(init.body).toBe(JSON.stringify({ name: "Docs" }));
+  });
+
+  it("does not set a JSON content type for FormData uploads", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(jsonResponse({ id: "a1" }));
+    const { client } = makeClient(fetchMock);
+
+    await client.attachments.upload("h1", "p1", new File(["x"], "x.txt", { type: "text/plain" }));
+
+    const { init } = lastRequest(fetchMock);
+    expect(init.body).toBeInstanceOf(FormData);
+    expect((init.headers as Record<string, string>)["Content-Type"]).toBeUndefined();
+  });
+
+  it("returns undefined for 204 responses", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 204 }));
+    const { client } = makeClient(fetchMock);
+
+    await expect(client.pages.remove("h1", "p1")).resolves.toBeUndefined();
+    expect(lastRequest(fetchMock).init.method).toBe("DELETE");
+  });
+
+  it("rejects with an unauthorized ApiError when there is no session token", async () => {
+    const fetchMock = vi.fn<typeof fetch>();
+    const { client, onUnauthorized } = makeClient(fetchMock, { getToken: () => null });
+
+    await expect(client.hubs.list()).rejects.toMatchObject({ kind: "unauthorized", status: 401 });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(onUnauthorized).not.toHaveBeenCalled();
+  });
+});
+
+describe("createApiClient: errors", () => {
+  it("maps HTTP statuses to kinds and uses the backend detail message", async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(jsonResponse({ detail: "Hub is read-only" }, { status: 403 }));
+    const { client } = makeClient(fetchMock);
+
+    const err = await client.hubs.get("h1").catch((e) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect(err).toMatchObject({ status: 403, kind: "forbidden", message: "Hub is read-only" });
+  });
+
+  it("falls back to a status message when the error body is not JSON", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(new Response("<html>", { status: 404 }));
+    const { client } = makeClient(fetchMock);
+
+    const err = await client.pages.get("h1", "p1").catch((e) => e);
+    expect(err).toMatchObject({ kind: "not_found", message: "Not found" });
+    expect(isApiError(err, "not_found")).toBe(true);
+  });
+
+  it("joins pydantic validation details", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
+      jsonResponse({ detail: [{ msg: "title required" }, { msg: "content too long" }] }, { status: 422 })
+    );
+    const { client } = makeClient(fetchMock);
+
+    const err = await client.pages.create("h1", { title: "" }).catch((e) => e);
+    expect(err).toMatchObject({ kind: "validation", message: "title required; content too long" });
+  });
+
+  it("turns a network failure into a status-0 network ApiError", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockRejectedValue(new TypeError("Failed to fetch"));
+    const { client } = makeClient(fetchMock);
+
+    const err = await client.hubs.list().catch((e) => e);
+    expect(err).toMatchObject({ status: 0, kind: "network" });
+    expect(describeError(err, "fallback")).toMatch(/Unable to connect/);
+  });
+
+  it("calls onUnauthorized for a 401 on a session request and still rejects", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(jsonResponse({ detail: "expired" }, { status: 401 }));
+    const { client, onUnauthorized } = makeClient(fetchMock);
+
+    await expect(client.users.list()).rejects.toMatchObject({ kind: "unauthorized" });
+    expect(onUnauthorized).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not call onUnauthorized when sign-in itself is rejected", async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(jsonResponse({ detail: "Incorrect email or password" }, { status: 401 }));
+    const { client, onUnauthorized } = makeClient(fetchMock);
+
+    await expect(client.auth.signIn("a@b.c", "nope")).rejects.toMatchObject({
+      kind: "unauthorized",
+      message: "Incorrect email or password",
+    });
+    expect(onUnauthorized).not.toHaveBeenCalled();
+    const { init } = lastRequest(fetchMock);
+    expect((init.headers as Record<string, string>).Authorization).toBeUndefined();
+  });
+});
+
+describe("createApiClient: auth", () => {
+  it("signIn exchanges credentials for a token, then loads the user with that token", async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(jsonResponse({ access_token: "fresh", token_type: "bearer" }))
+      .mockResolvedValueOnce(jsonResponse({ id: "u1", email: "a@b.c", role: "user" }));
+    const { client } = makeClient(fetchMock, { getToken: () => null });
+
+    const result = await client.auth.signIn("a@b.c", "secret");
+
+    expect(result.token).toBe("fresh");
+    expect(result.user).toMatchObject({ id: "u1" });
+    const [tokenCall, meCall] = fetchMock.mock.calls;
+    expect(String(tokenCall[0])).toBe("/api/auth/token");
+    expect(tokenCall[1]?.headers).toMatchObject({ "Content-Type": "application/x-www-form-urlencoded" });
+    expect(String(tokenCall[1]?.body)).toBe("username=a%40b.c&password=secret");
+    expect(String(meCall[0])).toBe("/api/auth/me");
+    expect(meCall[1]?.headers).toMatchObject({ Authorization: "Bearer fresh" });
+  });
+});
+
+describe("createApiClient: chat streaming", () => {
+  function sseResponse(chunks: string[]): Response {
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const chunk of chunks) controller.enqueue(encoder.encode(chunk));
+        controller.close();
+      },
+    });
+    return new Response(stream, { status: 200, headers: { "Content-Type": "text/event-stream" } });
+  }
+
+  it("uses the stream base URL and yields events until done", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
+      sseResponse([
+        'data: {"type":"token","content":"Hel"}\n',
+        'data: {"type":"tok', // split mid-line across chunks
+        'en","content":"lo"}\n\nnot-data\n',
+        'data: {"type":"done"}\n',
+        'data: {"type":"token","content":"ignored after done"}\n',
+      ])
+    );
+    const { client } = makeClient(fetchMock);
+
+    const events = [];
+    for await (const event of client.chat.sendMessage("s1", { content: "hi" })) events.push(event);
+
+    expect(events).toEqual([
+      { type: "token", content: "Hel" },
+      { type: "token", content: "lo" },
+      { type: "done" },
+    ]);
+    const { url, init } = lastRequest(fetchMock);
+    expect(url).toBe("http://backend/chat/sessions/s1/messages");
+    expect(init.headers).toMatchObject({ Accept: "text/event-stream", Authorization: "Bearer tok-1" });
+  });
+
+  it("rejects before yielding when the stream request fails", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(jsonResponse({ detail: "no such session" }, { status: 404 }));
+    const { client } = makeClient(fetchMock);
+
+    const iterate = async () => {
+      for await (const _ of client.chat.sendMessage("missing", { content: "hi" })) void _;
+    };
+    await expect(iterate()).rejects.toMatchObject({ kind: "not_found", message: "no such session" });
+  });
+});
+
+describe("parseSseLine", () => {
+  it("parses data lines and ignores everything else", () => {
+    expect(parseSseLine('data: {"type":"done"}')).toEqual({ type: "done" });
+    expect(parseSseLine("data: ")).toBeNull();
+    expect(parseSseLine("event: ping")).toBeNull();
+    expect(parseSseLine("data: {not json")).toBeNull();
+  });
+});

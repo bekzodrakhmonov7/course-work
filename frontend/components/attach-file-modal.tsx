@@ -6,7 +6,8 @@ import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { Icon } from "@/components/ui/icon";
 import { ErrorBanner } from "@/components/ui/error-banner";
-import { uploadAttachment, type AttachmentPublic } from "@/lib/api";
+import { useApi } from "@/components/auth-provider";
+import { describeError, type AttachmentPublic } from "@/lib/api";
 
 // Mirrors the backend allow-list in course_work/routers/attachments.py.
 // SVG and HTML are intentionally excluded (XSS vectors — backend rejects them).
@@ -73,7 +74,6 @@ interface AttachFileModalProps {
   onClose: () => void;
   hubId: string;
   pageId: string;
-  token: string;
   onUploaded: (attachment: AttachmentPublic) => void;
 }
 
@@ -82,9 +82,9 @@ export function AttachFileModal({
   onClose,
   hubId,
   pageId,
-  token,
   onUploaded,
 }: AttachFileModalProps) {
+  const api = useApi();
   const [file, setFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState("");
@@ -130,16 +130,16 @@ export function AttachFileModal({
   }
 
   async function handleUpload() {
-    if (!file || uploading) return;
+    if (!api || !file || uploading) return;
     setUploading(true);
     setError("");
     try {
-      const attachment = await uploadAttachment(hubId, pageId, file, token);
+      const attachment = await api.attachments.upload(hubId, pageId, file);
       onUploaded(attachment);
       reset();
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to upload file");
+      setError(describeError(err, "Failed to upload file"));
     } finally {
       setUploading(false);
     }

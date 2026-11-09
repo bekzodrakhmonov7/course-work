@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { useAuth } from "@/components/auth-provider";
+import { useApi, useAuth } from "@/components/auth-provider";
 import { WikiLayout, WikiTopbar } from "@/components/wiki-layout";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -10,11 +10,11 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Modal } from "@/components/ui/modal";
 import { Spinner } from "@/components/ui/spinner";
 import { Icon } from "@/components/ui/icon";
+import { ErrorBanner } from "@/components/ui/error-banner";
 import { Table, Thead, Tbody, Tr, Th, Td } from "@/components/ui/table";
 import {
-  listUsers,
-  createUser,
-  updateUser,
+  ApiError,
+  describeError,
   type UserPublic,
   type UserAdminCreatePayload,
   type UserAdminUpdatePayload,
@@ -30,25 +30,30 @@ const ROLE_LABELS: Record<GlobalRole, string> = {
 
 export default function AdminUsersPage() {
   const router = useRouter();
-  const { token, user } = useAuth();
+  const { user } = useAuth();
+  const api = useApi();
   const [users, setUsers] = useState<UserPublic[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<ApiError | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [editingUser, setEditingUser] = useState<UserPublic | null>(null);
 
   useEffect(() => {
-    if (!token) return;
+    if (!api) return;
     loadUsers();
-  }, [token]);
+  }, [api]);
 
   async function loadUsers() {
-    if (!token) return;
+    if (!api) return;
     setLoading(true);
+    setLoadError(null);
     try {
-      const data = await listUsers(token);
+      const data = await api.users.list();
       setUsers(data);
-    } catch {
-      // ignore
+    } catch (err) {
+      setLoadError(
+        err instanceof ApiError ? err : new ApiError(describeError(err, "Failed to load users"), 0, "unknown")
+      );
     } finally {
       setLoading(false);
     }
@@ -92,6 +97,8 @@ export default function AdminUsersPage() {
             <div className="flex justify-center py-12">
               <Spinner className="h-8 w-8" />
             </div>
+          ) : loadError ? (
+            <ErrorBanner message={loadError.message} />
           ) : users.length === 0 ? (
             <EmptyState onCreate={() => setCreateOpen(true)} />
           ) : (
@@ -152,7 +159,6 @@ export default function AdminUsersPage() {
           setUsers((prev) => [newUser, ...prev]);
           setCreateOpen(false);
         }}
-        token={token}
         currentUserRole={user.role}
       />
 
@@ -167,7 +173,6 @@ export default function AdminUsersPage() {
         }}
         currentUserId={user.id}
         currentUserRole={user.role}
-        token={token}
       />
     </WikiLayout>
   );
@@ -258,15 +263,14 @@ function CreateUserModal({
   isOpen,
   onClose,
   onCreated,
-  token,
   currentUserRole,
 }: {
   isOpen: boolean;
   onClose: () => void;
   onCreated: (user: UserPublic) => void;
-  token: string | null;
   currentUserRole: GlobalRole;
 }) {
+  const api = useApi();
   const [payload, setPayload] = useState<UserAdminCreatePayload>({
     email: "",
     password: "",
@@ -278,7 +282,7 @@ function CreateUserModal({
   const [error, setError] = useState("");
 
   async function handleSubmit() {
-    if (!token || !payload.email || !payload.password) return;
+    if (!api || !payload.email || !payload.password) return;
     if (payload.password.length < 12) {
       setError("Password must be at least 12 characters");
       return;
@@ -291,7 +295,7 @@ function CreateUserModal({
         email: payload.email.trim(),
         full_name: payload.full_name?.trim() || null,
       };
-      const user = await createUser(trimmed, token);
+      const user = await api.users.create(trimmed);
       onCreated(user);
       setPayload({
         email: "",
@@ -301,7 +305,7 @@ function CreateUserModal({
         is_active: true,
       });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to create user");
+      setError(describeError(err, "Failed to create user"));
     } finally {
       setSubmitting(false);
     }
@@ -392,15 +396,14 @@ function EditUserModal({
   onUpdated,
   currentUserId,
   currentUserRole,
-  token,
 }: {
   user: UserPublic | null;
   onClose: () => void;
   onUpdated: (user: UserPublic) => void;
   currentUserId: string;
   currentUserRole: GlobalRole;
-  token: string | null;
 }) {
+  const api = useApi();
   const [payload, setPayload] = useState<UserAdminUpdatePayload>({});
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
@@ -417,7 +420,7 @@ function EditUserModal({
   }, [user]);
 
   async function handleSubmit() {
-    if (!token || !user) return;
+    if (!api || !user) return;
     setSubmitting(true);
     setError("");
     try {
@@ -425,10 +428,10 @@ function EditUserModal({
         ...payload,
         full_name: payload.full_name?.trim() || null,
       };
-      const updated = await updateUser(user.id, trimmed, token);
+      const updated = await api.users.update(user.id, trimmed);
       onUpdated(updated);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to update user");
+      setError(describeError(err, "Failed to update user"));
     } finally {
       setSubmitting(false);
     }
