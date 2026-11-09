@@ -21,6 +21,7 @@ import {
   type GlobalRole,
 } from "@/lib/api";
 import { formatDate } from "@/lib/utils";
+import { canChangeGlobalRole, canManageUsers, isProtectedAccount } from "@/lib/permissions";
 
 const ROLE_LABELS: Record<GlobalRole, string> = {
   user: "User",
@@ -60,7 +61,7 @@ export default function AdminUsersPage() {
   }
 
   if (!user) return null;
-  if (user.role === "user") {
+  if (!canManageUsers(user)) {
     router.push("/dashboard");
     return null;
   }
@@ -159,7 +160,7 @@ export default function AdminUsersPage() {
           setUsers((prev) => [newUser, ...prev]);
           setCreateOpen(false);
         }}
-        currentUserRole={user.role}
+        currentUser={user}
       />
 
       <EditUserModal
@@ -171,8 +172,7 @@ export default function AdminUsersPage() {
           );
           setEditingUser(null);
         }}
-        currentUserId={user.id}
-        currentUserRole={user.role}
+        currentUser={user}
       />
     </>
   );
@@ -220,16 +220,16 @@ function RoleSelect({
   value,
   onChange,
   disabled,
-  currentUserRole,
+  currentUser,
   targetIsSuperadmin,
 }: {
   value: GlobalRole;
   onChange: (role: GlobalRole) => void;
   disabled?: boolean;
-  currentUserRole: GlobalRole;
+  currentUser: UserPublic;
   targetIsSuperadmin?: boolean;
 }) {
-  const isSuperadmin = currentUserRole === "superadmin";
+  const isSuperadmin = canChangeGlobalRole(currentUser);
   return (
     <div>
       <label className="mb-1.5 block text-[13px] font-medium text-[#0B1C30]">
@@ -263,12 +263,12 @@ function CreateUserModal({
   isOpen,
   onClose,
   onCreated,
-  currentUserRole,
+  currentUser,
 }: {
   isOpen: boolean;
   onClose: () => void;
   onCreated: (user: UserPublic) => void;
-  currentUserRole: GlobalRole;
+  currentUser: UserPublic;
 }) {
   const api = useApi();
   const [payload, setPayload] = useState<UserAdminCreatePayload>({
@@ -355,7 +355,7 @@ function CreateUserModal({
         <RoleSelect
           value={payload.role || "user"}
           onChange={(role) => setPayload((p) => ({ ...p, role }))}
-          currentUserRole={currentUserRole}
+          currentUser={currentUser}
         />
         <Checkbox
           label="Active"
@@ -394,14 +394,12 @@ function EditUserModal({
   user,
   onClose,
   onUpdated,
-  currentUserId,
-  currentUserRole,
+  currentUser,
 }: {
   user: UserPublic | null;
   onClose: () => void;
   onUpdated: (user: UserPublic) => void;
-  currentUserId: string;
-  currentUserRole: GlobalRole;
+  currentUser: UserPublic;
 }) {
   const api = useApi();
   const [payload, setPayload] = useState<UserAdminUpdatePayload>({});
@@ -443,9 +441,9 @@ function EditUserModal({
     onClose();
   }
 
-  const isSelf = user?.id === currentUserId;
-  const targetIsSuperadmin = user?.role === "superadmin";
-  const roleDisabled = currentUserRole !== "superadmin" || targetIsSuperadmin;
+  const isSelf = user?.id === currentUser.id;
+  const targetIsSuperadmin = !!user && isProtectedAccount(user);
+  const roleDisabled = !canChangeGlobalRole(currentUser) || targetIsSuperadmin;
 
   return (
     <Modal isOpen={!!user} onClose={handleClose} title="Edit User">
@@ -486,7 +484,7 @@ function EditUserModal({
             value={payload.role || user.role}
             onChange={(role) => setPayload((p) => ({ ...p, role }))}
             disabled={roleDisabled}
-            currentUserRole={currentUserRole}
+            currentUser={currentUser}
             targetIsSuperadmin={targetIsSuperadmin}
           />
           <div className="flex items-center gap-3 pt-2">

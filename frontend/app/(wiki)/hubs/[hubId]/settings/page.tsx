@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useRouter, useParams } from "next/navigation";
 import { useApi, useAuth } from "@/components/auth-provider";
-import { useActiveHub, WikiTopbar } from "@/components/shell";
+import { useActiveHub, useHubPermissions, WikiTopbar } from "@/components/shell";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
 import { Select } from "@/components/ui/select";
@@ -26,9 +26,8 @@ export default function HubSettingsPage() {
   const hubId = params.hubId as string;
   const { user } = useAuth();
   const api = useApi();
-  const { hub, myRole } = useActiveHub();
-  // Global admins manage every hub; otherwise only hub admins may be here.
-  const isAdmin = myRole.global_role !== "user" || myRole.role === "admin";
+  const { hub } = useActiveHub();
+  const { canManageHub } = useHubPermissions();
 
   const [members, setMembers] = useState<HubMembershipPublic[]>([]);
   const [users, setUsers] = useState<UserPublic[]>([]);
@@ -82,7 +81,7 @@ export default function HubSettingsPage() {
   }
 
   if (!user) return null;
-  if (!isAdmin) {
+  if (!canManageHub) {
     router.push(`/hubs/${hubId}`);
     return null;
   }

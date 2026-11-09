@@ -3,8 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
-import { useApi, useAuth } from "@/components/auth-provider";
-import { useActiveHub, WikiTopbar, WikiSkeleton } from "@/components/shell";
+import { useApi } from "@/components/auth-provider";
+import { useActiveHub, useHubPermissions, WikiTopbar, WikiSkeleton } from "@/components/shell";
 import { Icon } from "@/components/ui/icon";
 import { Spinner } from "@/components/ui/spinner";
 import { ErrorBanner } from "@/components/ui/error-banner";
@@ -17,9 +17,9 @@ import { ApiError, describeError, type PagePublic, type PageVersionPublic } from
 export default function PageReaderPage() {
   const params = useParams<{ hubId: string; pageId: string }>();
   const router = useRouter();
-  const { user } = useAuth();
   const api = useApi();
-  const { hub, myRole, refreshPages } = useActiveHub();
+  const { hub, refreshPages } = useActiveHub();
+  const { canEditPages } = useHubPermissions();
   const [page, setPage] = useState<PagePublic | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<ApiError | null>(null);
@@ -150,7 +150,7 @@ export default function PageReaderPage() {
           { label: page.title },
         ]}
         actions={
-          !viewingVersion && (user?.role !== "user" || myRole.role === "admin" || myRole.role === "editor") ? (
+          !viewingVersion && canEditPages ? (
             <div className="flex items-center gap-1">
               <button
                 onClick={() => router.push(`/hubs/${hub.id}/pages/${page.id}/edit`)}

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { describeError, type ChatMessagePublic, type ChatSource } from "@/lib/api";
+import { isAssistantMessage, isUserMessage } from "@/lib/chat-messages";
 import { useApi, useAuth } from "@/components/auth-provider";
 import { useChatSessions } from "@/components/shell";
 import { Icon } from "@/components/ui/icon";
@@ -181,7 +182,7 @@ export function ChatPanel({ hubId, headerTitle, initialSessionId, hideHeader }: 
           assistantContent += event.content || "";
           setMessages((prev) => {
             const last = prev[prev.length - 1];
-            if (last && last.role === "assistant") {
+            if (isAssistantMessage(last)) {
               return [
                 ...prev.slice(0, -1),
                 {
@@ -208,7 +209,7 @@ export function ChatPanel({ hubId, headerTitle, initialSessionId, hideHeader }: 
           setStreamingId(null);
           setMessages((prev) => {
             const last = prev[prev.length - 1];
-            if (last && last.role === "assistant") {
+            if (isAssistantMessage(last)) {
               return [
                 ...prev.slice(0, -1),
                 {
@@ -271,22 +272,22 @@ export function ChatPanel({ hubId, headerTitle, initialSessionId, hideHeader }: 
           {messages.map((msg) => (
             <div
               key={msg.id}
-              className={`flex gap-4 ${msg.role === "user" ? "justify-end" : "justify-start"}`}
+              className={`flex gap-4 ${isUserMessage(msg) ? "justify-end" : "justify-start"}`}
             >
-              {msg.role === "assistant" && <AssistantAvatar />}
+              {isAssistantMessage(msg) && <AssistantAvatar />}
               <div
                 className={`max-w-[80%] ${
-                  msg.role === "user" ? "" : "w-full"
+                  isUserMessage(msg) ? "" : "w-full"
                 }`}
               >
                 <div
                   className={`rounded-2xl px-5 py-3 text-sm leading-relaxed ${
-                    msg.role === "user"
+                    isUserMessage(msg)
                       ? "bg-[#2563EB] text-white"
                       : "bg-white border border-[#E2E8F0] text-[#1E293B] chat-markdown"
                   }`}
                 >
-                  {msg.role === "assistant" ? (
+                  {isAssistantMessage(msg) ? (
                     streamingId === msg.id ? (
                       <div className="whitespace-pre-wrap break-words">
                         {msg.content}
@@ -299,11 +300,11 @@ export function ChatPanel({ hubId, headerTitle, initialSessionId, hideHeader }: 
                     msg.content
                   )}
                 </div>
-                {msg.role === "assistant" && msg.sources && msg.sources.length > 0 && (
+                {isAssistantMessage(msg) && msg.sources && msg.sources.length > 0 && (
                   <SourceLinks sources={msg.sources} />
                 )}
               </div>
-              {msg.role === "user" && (
+              {isUserMessage(msg) && (
                 <div className="w-8 h-8 bg-[#F1F4FF] rounded-lg flex items-center justify-center shrink-0">
                   <span className="text-xs font-semibold text-[#2563EB]">
                     {user?.full_name?.[0]?.toUpperCase() || user?.email?.[0]?.toUpperCase() || "U"}
@@ -312,7 +313,7 @@ export function ChatPanel({ hubId, headerTitle, initialSessionId, hideHeader }: 
               )}
             </div>
           ))}
-          {loading && messages[messages.length - 1]?.role !== "assistant" && (
+          {loading && !isAssistantMessage(messages[messages.length - 1]) && (
             <div className="flex gap-4">
               <AssistantAvatar />
               <div className="bg-white border border-[#E2E8F0] rounded-2xl px-5 py-3">

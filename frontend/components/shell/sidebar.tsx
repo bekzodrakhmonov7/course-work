@@ -8,6 +8,7 @@ import { useAuth } from "@/components/auth-provider";
 import { Spinner } from "@/components/ui/spinner";
 import { Icon } from "@/components/ui/icon";
 import { cn } from "@/lib/utils";
+import { canManageUsers } from "@/lib/permissions";
 import { useHubs } from "./hub-list-provider";
 import { useHub } from "./hub-provider";
 import { useChatSessions } from "./chat-sessions-provider";
@@ -261,7 +262,7 @@ export function WikiSidebar() {
           </div>
 
           {/* Admin Section */}
-          {user?.role !== "user" && (
+          {canManageUsers(user) && (
             <div className="mt-4">
               {!collapsed && (
                 <div className="flex items-center gap-2 px-3 py-1 text-xs font-semibold text-[#737686] uppercase tracking-wider">
