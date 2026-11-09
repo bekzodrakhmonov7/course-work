@@ -4,12 +4,13 @@ import { useState, useEffect, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
-import { describeError } from "@/lib/api";
 import { useAuth } from "@/components/auth-provider";
 import { Button } from "@/components/ui/button";
-import { Icon } from "@/components/ui/icon";
+import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { ErrorBanner } from "@/components/ui/error-banner";
+import { useAsyncAction } from "@/components/ui/use-async-action";
+import { PasswordToggle } from "@/components/ui/password-toggle";
 
 export default function RegisterPage() {
   const router = useRouter();
@@ -21,9 +22,6 @@ export default function RegisterPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
 
-  const [error, setError] = useState("");
-  const [isLoading, setIsLoading] = useState(false);
-
   const passwordMatch =
     confirmPassword.length > 0 && password === confirmPassword;
   const passwordMismatch =
@@ -33,39 +31,26 @@ export default function RegisterPage() {
     if (user) router.push("/dashboard");
   }, [user, router]);
 
-  async function handleSubmit(e: FormEvent) {
-    e.preventDefault();
-    setError("");
-
-    if (!fullName.trim()) {
-      setError("Full name is required");
-      return;
-    }
-    if (!email.trim()) {
-      setError("Email is required");
-      return;
-    }
-    if (password.length < 12) {
-      setError("Password must be at least 12 characters");
-      return;
-    }
-    if (password !== confirmPassword) {
-      setError("Passwords do not match");
-      return;
-    }
-    setIsLoading(true);
-    try {
+  // Validation failures and API rejections both surface through the banner.
+  const submit = useAsyncAction(
+    async () => {
+      if (!fullName.trim()) throw new Error("Full name is required");
+      if (!email.trim()) throw new Error("Email is required");
+      if (password.length < 12) throw new Error("Password must be at least 12 characters");
+      if (password !== confirmPassword) throw new Error("Passwords do not match");
       await register({
         email,
         password,
         full_name: fullName.trim() || null,
       });
       router.push("/dashboard");
-    } catch (err) {
-      setError(describeError(err, "Registration failed"));
-    } finally {
-      setIsLoading(false);
-    }
+    },
+    { fallback: "Registration failed" }
+  );
+
+  function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    void submit.run();
   }
 
   return (
@@ -91,148 +76,70 @@ export default function RegisterPage() {
         </header>
 
         {/* Form */}
-        <form onSubmit={handleSubmit} className="w-full space-y-4">
-          <ErrorBanner message={error} />
+        <form onSubmit={handleSubmit} noValidate className="w-full space-y-4">
+          <ErrorBanner message={submit.error} />
 
-          {/* Full Name */}
-          <div className="flex flex-col space-y-1.5">
-            <label className="text-[#0F172A] font-semibold text-sm" htmlFor="full-name">
-              Full Name
-            </label>
-            <input
-              id="full-name"
-              type="text"
-              placeholder="John Doe"
-              value={fullName}
-              onChange={(e) => setFullName(e.target.value)}
-              autoComplete="name"
-              autoFocus
-              className="w-full px-4 py-2 rounded-lg border border-[#D1D5DB] bg-white text-sm text-[#0F172A] placeholder:text-[#9CA3AF] transition-all duration-200 focus:outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/20"
-            />
-          </div>
+          <Input
+            id="full-name"
+            label="Full Name"
+            type="text"
+            placeholder="John Doe"
+            value={fullName}
+            onChange={(e) => setFullName(e.target.value)}
+            autoComplete="name"
+            autoFocus
+          />
 
-          {/* Email */}
-          <div className="flex flex-col space-y-1.5">
-            <label className="text-[#0F172A] font-semibold text-sm" htmlFor="email">
-              Email
-            </label>
-            <input
-              id="email"
-              type="email"
-              placeholder="you@example.com"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              autoComplete="email"
-              className="w-full px-4 py-2 rounded-lg border border-[#D1D5DB] bg-white text-sm text-[#0F172A] placeholder:text-[#9CA3AF] transition-all duration-200 focus:outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/20"
-            />
-          </div>
+          <Input
+            id="email"
+            label="Email"
+            type="email"
+            placeholder="you@example.com"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            autoComplete="email"
+          />
 
-          {/* Password */}
-          <div className="flex flex-col space-y-1.5">
-            <label className="text-[#0F172A] font-semibold text-sm" htmlFor="password">
-              Password
-            </label>
-            <div className="relative">
-              <input
-                id="password"
-                type={showPassword ? "text" : "password"}
-                placeholder="Create a strong password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                autoComplete="new-password"
-                className="w-full px-4 py-2 rounded-lg border border-[#D1D5DB] bg-white text-sm text-[#0F172A] placeholder:text-[#9CA3AF] transition-all duration-200 focus:outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/20"
+          <Input
+            id="password"
+            label="Password"
+            type={showPassword ? "text" : "password"}
+            placeholder="Create a strong password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            autoComplete="new-password"
+            hint="At least 12 characters"
+            trailing={
+              <PasswordToggle shown={showPassword} onToggle={() => setShowPassword(!showPassword)} />
+            }
+          />
+
+          <Input
+            id="confirm-password"
+            label="Confirm Password"
+            type={showConfirmPassword ? "text" : "password"}
+            placeholder="Re-enter your password"
+            value={confirmPassword}
+            onChange={(e) => setConfirmPassword(e.target.value)}
+            autoComplete="new-password"
+            error={passwordMismatch ? "Passwords do not match" : undefined}
+            hint={passwordMatch ? "Passwords match" : undefined}
+            trailing={
+              <PasswordToggle
+                shown={showConfirmPassword}
+                onToggle={() => setShowConfirmPassword(!showConfirmPassword)}
               />
-              <button
-                type="button"
-                onClick={() => setShowPassword(!showPassword)}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-[#737686] hover:text-[#2563EB] transition-colors duration-200"
-                aria-label={showPassword ? "Hide password" : "Show password"}
-              >
-                <Icon name={showPassword ? "visibility_off" : "visibility"} className="text-[20px]" />
-              </button>
-            </div>
-            <div className="flex items-center gap-1.5 text-[#737686]">
-              <Icon name="info" className="text-[16px]" />
-              <p className="text-sm">At least 12 characters</p>
-            </div>
-          </div>
-
-          {/* Confirm Password */}
-          <div className="flex flex-col space-y-1.5">
-            <label className="text-[#0F172A] font-semibold text-sm" htmlFor="confirm-password">
-              Confirm Password
-            </label>
-            <div className="relative">
-              <input
-                id="confirm-password"
-                type={showConfirmPassword ? "text" : "password"}
-                placeholder="Re-enter your password"
-                value={confirmPassword}
-                onChange={(e) => setConfirmPassword(e.target.value)}
-                autoComplete="new-password"
-                className={
-                  "w-full px-4 py-2 rounded-lg bg-white text-sm text-[#0F172A] placeholder:text-[#9CA3AF] transition-all duration-200 focus:outline-none focus:ring-2 " +
-                  (passwordMismatch
-                    ? "border-2 border-[#BA1A1A] focus:ring-[#BA1A1A]/20"
-                    : passwordMatch
-                      ? "border-2 border-[#16A34A] focus:ring-[#16A34A]/20"
-                      : "border border-[#D1D5DB] focus:border-[#2563EB] focus:ring-[#2563EB]/20")
-                }
-              />
-              {passwordMatch && (
-                <span className="absolute right-10 top-1/2 -translate-y-1/2 pointer-events-none">
-                  <Icon
-                    name="check_circle"
-                    fill
-                    className="text-[#16A34A] text-xl"
-                  />
-                </span>
-              )}
-              {passwordMismatch && (
-                <span className="absolute right-10 top-1/2 -translate-y-1/2 pointer-events-none">
-                  <Icon
-                    name="error"
-                    fill
-                    className="text-[#BA1A1A] text-xl"
-                  />
-                </span>
-              )}
-              <button
-                type="button"
-                onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-[#737686] hover:text-[#2563EB] transition-colors duration-200"
-                aria-label={
-                  showConfirmPassword ? "Hide password" : "Show password"
-                }
-              >
-                <Icon
-                  name={showConfirmPassword ? "visibility_off" : "visibility"}
-                  className="text-[20px]"
-                />
-              </button>
-            </div>
-            {passwordMatch && (
-              <div className="flex items-center gap-1.5 text-[#16A34A]">
-                <Icon name="check_circle" fill className="text-[16px]" />
-                <p className="text-sm font-medium">Passwords match</p>
-              </div>
-            )}
-            {passwordMismatch && (
-              <div className="flex items-center gap-1.5 text-[#BA1A1A]">
-                <Icon name="error" fill className="text-[16px]" />
-                <p className="text-sm">Passwords do not match</p>
-              </div>
-            )}
-          </div>
+            }
+          />
 
           {/* Submit */}
           <Button
             type="submit"
             size="lg"
             className="w-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white shadow-sm active:scale-[0.98]"
-            disabled={isLoading}
+            disabled={submit.pending}
           >
-            {isLoading ? (
+            {submit.pending ? (
               <span className="flex items-center gap-2">
                 <Spinner className="h-4 w-4 border-white" />
                 Creating account...

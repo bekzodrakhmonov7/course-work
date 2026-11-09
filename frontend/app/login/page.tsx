@@ -4,12 +4,13 @@ import { useState, useEffect, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
-import { describeError } from "@/lib/api";
 import { useAuth } from "@/components/auth-provider";
 import { Button } from "@/components/ui/button";
-import { Icon } from "@/components/ui/icon";
+import { Input } from "@/components/ui/input";
+import { PasswordToggle } from "@/components/ui/password-toggle";
 import { Spinner } from "@/components/ui/spinner";
 import { ErrorBanner } from "@/components/ui/error-banner";
+import { useAsyncAction } from "@/components/ui/use-async-action";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -17,35 +18,25 @@ export default function LoginPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
-  const [error, setError] = useState("");
-  const [isLoading, setIsLoading] = useState(false);
 
   useEffect(() => {
     if (user) router.push("/dashboard");
   }, [user, router]);
 
-  async function handleSubmit(e: FormEvent) {
-    e.preventDefault();
-    setError("");
-
-    if (!email.trim()) {
-      setError("Email is required");
-      return;
-    }
-    if (!password) {
-      setError("Password is required");
-      return;
-    }
-
-    setIsLoading(true);
-    try {
+  // Validation failures and API rejections both surface through the banner.
+  const submit = useAsyncAction(
+    async () => {
+      if (!email.trim()) throw new Error("Email is required");
+      if (!password) throw new Error("Password is required");
       await signIn(email, password);
       router.push("/dashboard");
-    } catch (err) {
-      setError(describeError(err, "Login failed"));
-    } finally {
-      setIsLoading(false);
-    }
+    },
+    { fallback: "Login failed" }
+  );
+
+  function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    void submit.run();
   }
 
   return (
@@ -71,60 +62,41 @@ export default function LoginPage() {
         </header>
 
         {/* Form */}
-        <form onSubmit={handleSubmit} className="w-full space-y-4">
-          <ErrorBanner message={error} />
+        <form onSubmit={handleSubmit} noValidate className="w-full space-y-4">
+          <ErrorBanner message={submit.error} />
 
-          {/* Email */}
-          <div className="flex flex-col space-y-1.5">
-            <label className="text-[#0F172A] font-semibold text-sm" htmlFor="email">
-              Email
-            </label>
-            <input
-              id="email"
-              type="email"
-              placeholder="you@example.com"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              autoComplete="email"
-              autoFocus
-              className="w-full px-4 py-2 rounded-lg border border-[#D1D5DB] bg-white text-sm text-[#0F172A] placeholder:text-[#9CA3AF] transition-all duration-200 focus:outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/20"
-            />
-          </div>
+          <Input
+            id="email"
+            label="Email"
+            type="email"
+            placeholder="you@example.com"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            autoComplete="email"
+            autoFocus
+          />
 
-          {/* Password */}
-          <div className="flex flex-col space-y-1.5">
-            <label className="text-[#0F172A] font-semibold text-sm" htmlFor="password">
-              Password
-            </label>
-            <div className="relative">
-              <input
-                id="password"
-                type={showPassword ? "text" : "password"}
-                placeholder="Enter your password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                autoComplete="current-password"
-                className="w-full px-4 py-2 rounded-lg border border-[#D1D5DB] bg-white text-sm text-[#0F172A] placeholder:text-[#9CA3AF] transition-all duration-200 focus:outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/20"
-              />
-              <button
-                type="button"
-                onClick={() => setShowPassword(!showPassword)}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-[#737686] hover:text-[#2563EB] transition-colors duration-200"
-                aria-label={showPassword ? "Hide password" : "Show password"}
-              >
-                <Icon name={showPassword ? "visibility_off" : "visibility"} className="text-[20px]" />
-              </button>
-            </div>
-          </div>
+          <Input
+            id="password"
+            label="Password"
+            type={showPassword ? "text" : "password"}
+            placeholder="Enter your password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            autoComplete="current-password"
+            trailing={
+              <PasswordToggle shown={showPassword} onToggle={() => setShowPassword(!showPassword)} />
+            }
+          />
 
           {/* Submit */}
           <Button
             type="submit"
             size="lg"
             className="w-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white shadow-sm active:scale-[0.98]"
-            disabled={isLoading}
+            disabled={submit.pending}
           >
-            {isLoading ? (
+            {submit.pending ? (
               <span className="flex items-center gap-2">
                 <Spinner className="h-4 w-4 border-white" />
                 Signing in...
