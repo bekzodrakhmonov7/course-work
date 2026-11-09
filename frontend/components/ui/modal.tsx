@@ -24,6 +24,16 @@ export function Modal({ isOpen, onClose, title, children }: ModalProps) {
     };
   }, [isOpen]);
 
+  // Escape closes; the caller's onClose decides whether that is allowed right now.
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
 
   return (
@@ -38,6 +48,7 @@ export function Modal({ isOpen, onClose, title, children }: ModalProps) {
         <div className="flex items-center justify-between px-5 py-3 border-b border-[#C3C6D7]/50">
           <h2 className="text-base font-semibold text-[#0B1C30]">{title}</h2>
           <button
+            type="button"
             onClick={onClose}
             className="rounded-lg p-1.5 text-[#737686] hover:bg-[#F1F4FF] transition-colors"
           >

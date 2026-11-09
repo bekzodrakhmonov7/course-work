@@ -8,8 +8,10 @@ import Placeholder from "@tiptap/extension-placeholder";
 import { Icon } from "@/components/ui/icon";
 import { Spinner } from "@/components/ui/spinner";
 import { Input } from "@/components/ui/input";
-import { Modal } from "@/components/ui/modal";
+import { Button } from "@/components/ui/button";
+import { FormModal } from "@/components/ui/form-modal";
 import { ErrorBanner } from "@/components/ui/error-banner";
+import { useAsyncAction } from "@/components/ui/use-async-action";
 import { WikiTopbar } from "@/components/shell";
 import {
   AttachFileModal,
@@ -18,45 +20,51 @@ import {
   useAttachments,
 } from "@/components/attachments";
 import { useApi } from "@/components/auth-provider";
-import { describeError, type AttachmentPublic } from "@/lib/api";
+import type { AttachmentPublic, PagePublic } from "@/lib/api";
+
+export type PageEditorMode = "create" | "edit";
 
 interface PageEditorProps {
-  initialTitle?: string;
-  initialContent?: string;
+  mode: PageEditorMode;
   hubName: string;
   hubId?: string | null;
   pageId?: string | null;
-  initialAttachments?: AttachmentPublic[];
+  /** The page being edited; absent in create mode. */
+  initialPage?: Pick<PagePublic, "title" | "content" | "attachments">;
+  /** Persist the page. Reject (throw) to show the failure in the editor's banner. */
   onSave: (title: string, content: string) => void | Promise<void>;
   onCancel: () => void;
-  saveLabel?: string;
-  loading?: boolean;
-  headerLeft?: React.ReactNode;
-  backButton?: React.ReactNode;
 }
 
+/** Everything the chrome says differently between creating and editing a page. */
+const MODE_COPY: Record<
+  PageEditorMode,
+  { crumb: string; save: string; pending: string; back: string }
+> = {
+  create: { crumb: "New Page", save: "Create", pending: "Creating...", back: "Back to hub" },
+  edit: { crumb: "Edit", save: "Save", pending: "Saving...", back: "Back to page" },
+};
+
 export function PageEditor({
-  initialTitle = "",
-  initialContent = "",
+  mode,
   hubName,
   hubId,
   pageId,
-  initialAttachments = [],
+  initialPage,
   onSave,
   onCancel,
-  saveLabel = "Save",
-  loading = false,
-  headerLeft,
-  backButton,
 }: PageEditorProps) {
   const api = useApi();
+  const copy = MODE_COPY[mode];
+  const initialTitle = initialPage?.title ?? "";
+  const initialContent = initialPage?.content ?? "";
   const [title, setTitle] = useState(initialTitle);
   const [showLinkModal, setShowLinkModal] = useState(false);
   const [showAttachModal, setShowAttachModal] = useState(false);
-  const [linkUrl, setLinkUrl] = useState("");
-  const [error, setError] = useState("");
-  const [attachments, setAttachments] =
-    useState<AttachmentPublic[]>(initialAttachments);
+  const [linkInitialUrl, setLinkInitialUrl] = useState("");
+  const [attachments, setAttachments] = useState<AttachmentPublic[]>(
+    initialPage?.attachments ?? []
+  );
   const [editorTick, setEditorTick] = useState(0);
 
   const canAttach = Boolean(hubId && pageId && api);
@@ -95,40 +103,34 @@ export function PageEditor({
     }
   }, [editor, initialContent]);
 
-  const handleSave = async () => {
-    if (!editor || loading) return;
-    setError("");
-    try {
-      const content = editor.getHTML();
-      await onSave(title.trim(), content);
-    } catch (err) {
-      const message = describeError(err, "Failed to save");
-      setError(message);
-      console.error("Save failed:", err);
-    }
-  };
+  // The editor owns its save state: pending, re-entry guard, and the banner text.
+  const save = useAsyncAction(
+    async () => {
+      if (!editor) return;
+      await onSave(title.trim(), editor.getHTML());
+    },
+    { fallback: "Failed to save" }
+  );
 
   const openLinkModal = () => {
     if (!editor) return;
     const existingUrl = editor.getAttributes("link").href as string | undefined;
-    setLinkUrl(existingUrl || "");
+    setLinkInitialUrl(existingUrl || "");
     setShowLinkModal(true);
   };
 
   const closeLinkModal = () => {
     setShowLinkModal(false);
-    setLinkUrl("");
     editor?.chain().focus().run();
   };
 
-  const applyLink = () => {
+  const applyLink = (url: string) => {
     if (!editor) return;
-    if (linkUrl.trim()) {
-      editor.chain().focus().setLink({ href: linkUrl.trim() }).run();
+    if (url) {
+      editor.chain().focus().setLink({ href: url }).run();
     } else {
       editor.chain().focus().unsetLink().run();
     }
-    closeLinkModal();
   };
 
   const removeLink = () => {
@@ -185,32 +187,39 @@ export function PageEditor({
           { label: "Home", href: "/dashboard" },
           { label: "Hubs", href: "/dashboard" },
           { label: hubName },
-          { label: saveLabel === "Create" ? "New Page" : "Edit" },
+          { label: copy.crumb },
         ]}
         actions={
           <div className="flex items-center gap-3">
-            {backButton}
+            <button
+              onClick={onCancel}
+              disabled={save.pending}
+              className="rounded-lg p-1.5 text-[#737686] hover:bg-[#F1F4FF] transition-colors"
+              title={copy.back}
+            >
+              <Icon name="arrow_back" />
+            </button>
             <button
               className="px-3 py-1.5 text-[13px] font-medium text-[#737686] hover:bg-[#F1F4FF] rounded-lg transition-colors active:scale-[0.98]"
               onClick={onCancel}
-              disabled={loading}
+              disabled={save.pending}
             >
               Cancel
             </button>
             <button
               className="px-3 py-1.5 text-[13px] font-medium text-[#2563EB] bg-[#F1F4FF] hover:bg-[#EAEDFF] rounded-lg transition-colors active:scale-[0.98] disabled:opacity-50"
-              onClick={handleSave}
-              disabled={loading || !title.trim()}
+              onClick={() => save.run()}
+              disabled={save.pending || !title.trim()}
             >
-              {loading ? (
+              {save.pending ? (
                 <span className="flex items-center gap-2">
                   <Spinner className="h-4 w-4 border-[#2563EB]" />
-                  {saveLabel}...
+                  {copy.pending}
                 </span>
               ) : (
                 <span className="flex items-center gap-2">
                   <Icon name="save" />
-                  {saveLabel}
+                  {copy.save}
                 </span>
               )}
             </button>
@@ -240,7 +249,7 @@ export function PageEditor({
       <div className="flex flex-1 overflow-hidden">
         <div className="flex flex-1 flex-col max-w-5xl mx-auto w-full">
           <div className="mx-8 mt-3">
-            <ErrorBanner message={error} />
+            <ErrorBanner message={save.error} />
           </div>
           {/* Title Input */}
           <input
@@ -262,55 +271,18 @@ export function PageEditor({
         </div>
       </div>
 
-      {/* Link Modal */}
-      <Modal
-        isOpen={showLinkModal}
-        onClose={closeLinkModal}
-        title={editor?.isActive("link") ? "Edit Link" : "Insert Link"}
-      >
-        <div className="space-y-5">
-          <Input
-            label="URL"
-            type="url"
-            placeholder="https://example.com"
-            value={linkUrl}
-            onChange={(e) => setLinkUrl(e.target.value)}
-            autoFocus
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.preventDefault();
-                applyLink();
-              }
-            }}
-          />
-          <div className="flex items-center gap-3 pt-2">
-            <button
-              className="flex-1 px-4 py-2 text-sm font-medium text-white bg-[#2563EB] hover:bg-[#1D4ED8] rounded-lg transition-colors active:scale-[0.98]"
-              onClick={applyLink}
-            >
-              {editor?.isActive("link") ? "Update Link" : "Add Link"}
-            </button>
-            {editor?.isActive("link") && (
-              <button
-                className="px-4 py-2 text-sm font-medium text-[#BA1A1A] bg-red-50 hover:bg-red-100 rounded-lg transition-colors active:scale-[0.98]"
-                onClick={removeLink}
-              >
-                Remove
-              </button>
-            )}
-            <button
-              className="px-4 py-2 text-sm font-medium text-[#737686] hover:bg-[#F1F4FF] rounded-lg transition-colors active:scale-[0.98]"
-              onClick={closeLinkModal}
-            >
-              Cancel
-            </button>
-          </div>
-        </div>
-      </Modal>
+      {showLinkModal && (
+        <LinkModal
+          initialUrl={linkInitialUrl}
+          isEditing={editor.isActive("link")}
+          onApply={applyLink}
+          onRemove={removeLink}
+          onClose={closeLinkModal}
+        />
+      )}
 
-      {canAttach && hubId && pageId && (
+      {showAttachModal && hubId && pageId && (
         <AttachFileModal
-          isOpen={showAttachModal}
           onClose={() => {
             setShowAttachModal(false);
             editor?.chain().focus().run();
@@ -321,6 +293,49 @@ export function PageEditor({
         />
       )}
     </div>
+  );
+}
+
+/** Insert or edit a link mark. Mount only while open; the field resets by unmounting. */
+function LinkModal({
+  initialUrl,
+  isEditing,
+  onApply,
+  onRemove,
+  onClose,
+}: {
+  initialUrl: string;
+  isEditing: boolean;
+  onApply: (url: string) => void;
+  onRemove: () => void;
+  onClose: () => void;
+}) {
+  const [url, setUrl] = useState(initialUrl);
+  return (
+    <FormModal
+      title={isEditing ? "Edit Link" : "Insert Link"}
+      isOpen
+      onClose={onClose}
+      onSubmit={() => onApply(url.trim())}
+      submitLabel={isEditing ? "Update Link" : "Add Link"}
+      pendingLabel="Applying..."
+      extraAction={
+        isEditing ? (
+          <Button type="button" variant="destructive" onClick={onRemove}>
+            Remove
+          </Button>
+        ) : undefined
+      }
+    >
+      <Input
+        label="URL"
+        type="url"
+        placeholder="https://example.com"
+        value={url}
+        onChange={(e) => setUrl(e.target.value)}
+        autoFocus
+      />
+    </FormModal>
   );
 }
 

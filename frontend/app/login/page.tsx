@@ -9,6 +9,7 @@ import { useAuth } from "@/components/auth-provider";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { Spinner } from "@/components/ui/spinner";
+import { ErrorBanner } from "@/components/ui/error-banner";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -71,14 +72,7 @@ export default function LoginPage() {
 
         {/* Form */}
         <form onSubmit={handleSubmit} className="w-full space-y-4">
-          {error && (
-            <div
-              className="rounded-md bg-red-50 border border-red-200 p-3 text-sm text-destructive"
-              role="alert"
-            >
-              {error}
-            </div>
-          )}
+          <ErrorBanner message={error} />
 
           {/* Email */}
           <div className="flex flex-col space-y-1.5">

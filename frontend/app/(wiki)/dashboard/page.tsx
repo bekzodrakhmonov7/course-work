@@ -45,11 +45,9 @@ export default function DashboardPage() {
             </p>
           </div>
 
-          <CreateHubModal
-            isOpen={showCreateModal}
-            onClose={() => setShowCreateModal(false)}
-            onCreated={handleHubCreated}
-          />
+          {showCreateModal && (
+            <CreateHubModal onClose={() => setShowCreateModal(false)} onCreated={handleHubCreated} />
+          )}
 
           {loadingHubs ? (
             <div className="flex justify-center py-12">

@@ -5,6 +5,7 @@ import type { ChatMessagePublic } from "@/lib/api";
 import { useAuth } from "@/components/auth-provider";
 import { Icon } from "@/components/ui/icon";
 import { Spinner } from "@/components/ui/spinner";
+import { ErrorBanner } from "@/components/ui/error-banner";
 import { MarkdownRenderer } from "@/components/markdown-renderer";
 import { isBusy, type ChatStatus } from "./chat-session";
 import { isAnswer, isUserMessage } from "./chat-messages";
@@ -136,10 +137,9 @@ export function ChatPanel({ messages, status, streamingId, error, onSend }: Chat
       </div>
 
       {error && (
-        <div className="bg-red-50 border-t border-red-100 px-6 py-3 shrink-0">
-          <div className="max-w-3xl mx-auto flex items-center gap-2 text-sm text-red-600">
-            <Icon name="error" className="text-[16px]" />
-            {error}
+        <div className="border-t border-[#E2E8F0] px-6 py-3 shrink-0">
+          <div className="max-w-3xl mx-auto">
+            <ErrorBanner message={error} />
           </div>
         </div>
       )}

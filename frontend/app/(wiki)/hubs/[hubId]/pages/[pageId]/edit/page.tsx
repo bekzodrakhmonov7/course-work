@@ -6,7 +6,6 @@ import Link from "next/link";
 import { useApi } from "@/components/auth-provider";
 import { useActiveHub, WikiSkeleton } from "@/components/shell";
 import { PageEditor } from "@/components/page-editor";
-import { Icon } from "@/components/ui/icon";
 import { ErrorBanner } from "@/components/ui/error-banner";
 import { ApiError, describeError, type PagePublic } from "@/lib/api";
 
@@ -18,7 +17,6 @@ export default function PageEditorPage() {
   const [page, setPage] = useState<PagePublic | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<ApiError | null>(null);
-  const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     if (!api || !params.pageId) return;
@@ -35,19 +33,12 @@ export default function PageEditorPage() {
       .finally(() => setLoading(false));
   }, [api, hub.id, params.pageId]);
 
+  /** Rejections surface in the editor's banner. */
   async function handleSave(title: string, content: string) {
-    if (!api || !params.pageId) return;
-    setSaving(true);
-    try {
-      await api.pages.update(hub.id, params.pageId, { title, content });
-      await refreshPages();
-      router.push(`/hubs/${hub.id}/pages/${params.pageId}`);
-    } catch (err) {
-      console.error("Failed to save page:", err);
-      throw err;
-    } finally {
-      setSaving(false);
-    }
+    if (!api || !params.pageId) throw new Error("Not signed in");
+    await api.pages.update(hub.id, params.pageId, { title, content });
+    await refreshPages();
+    router.push(`/hubs/${hub.id}/pages/${params.pageId}`);
   }
 
   function handleCancel() {
@@ -77,25 +68,13 @@ export default function PageEditorPage() {
 
   return (
     <PageEditor
-      initialTitle={page.title}
-      initialContent={page.content || "<p></p>"}
-      initialAttachments={page.attachments ?? []}
+      mode="edit"
+      initialPage={page}
       hubName={hub.name}
       hubId={hub.id}
       pageId={page.id}
       onSave={handleSave}
       onCancel={handleCancel}
-      saveLabel="Save"
-      loading={saving}
-      backButton={
-        <button
-          onClick={handleCancel}
-          className="rounded-lg p-1.5 text-[#737686] hover:bg-[#F1F4FF] transition-colors"
-          title="Back to page"
-        >
-          <Icon name="arrow_back" />
-        </button>
-      }
     />
   );
 }

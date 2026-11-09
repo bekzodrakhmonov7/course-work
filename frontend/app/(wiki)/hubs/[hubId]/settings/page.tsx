@@ -5,7 +5,7 @@ import { useRouter, useParams } from "next/navigation";
 import { useApi, useAuth } from "@/components/auth-provider";
 import { useActiveHub, useHubPermissions, WikiTopbar } from "@/components/shell";
 import { Button } from "@/components/ui/button";
-import { Modal } from "@/components/ui/modal";
+import { FormModal } from "@/components/ui/form-modal";
 import { Select } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import { Icon } from "@/components/ui/icon";
@@ -63,21 +63,17 @@ export default function HubSettingsPage() {
     return map;
   }, [users]);
 
+  /** Rejections surface in the modal's banner; it closes itself on success. */
   async function handleAssign(userId: string, role: string) {
-    if (!api || !hubId) return;
-    try {
-      const assigned = await api.hubs.assignMember(hubId, {
-        user_id: userId,
-        role: role as "viewer" | "editor" | "admin",
-      });
-      setMembers((prev) => {
-        const filtered = prev.filter((m) => m.user_id !== assigned.user_id);
-        return [...filtered, assigned];
-      });
-      setAssignOpen(false);
-    } catch {
-      // ignore
-    }
+    if (!api || !hubId) throw new Error("Not signed in");
+    const assigned = await api.hubs.assignMember(hubId, {
+      user_id: userId,
+      role: role as "viewer" | "editor" | "admin",
+    });
+    setMembers((prev) => {
+      const filtered = prev.filter((m) => m.user_id !== assigned.user_id);
+      return [...filtered, assigned];
+    });
   }
 
   if (!user) return null;
@@ -180,36 +176,24 @@ export default function HubSettingsPage() {
         </div>
       </main>
 
-      <AssignRoleModal
-        isOpen={assignOpen}
-        onClose={() => setAssignOpen(false)}
-        onAssign={handleAssign}
-        users={users}
-      />
+      {assignOpen && (
+        <AssignRoleModal onClose={() => setAssignOpen(false)} onAssign={handleAssign} users={users} />
+      )}
     </>
   );
 }
 
 function AssignRoleModal({
-  isOpen,
   onClose,
   onAssign,
   users,
 }: {
-  isOpen: boolean;
   onClose: () => void;
-  onAssign: (userId: string, role: string) => void;
+  onAssign: (userId: string, role: string) => Promise<void>;
   users: UserPublic[];
 }) {
   const [userId, setUserId] = useState("");
   const [role, setRole] = useState("viewer");
-
-  useEffect(() => {
-    if (isOpen) {
-      setUserId("");
-      setRole("viewer");
-    }
-  }, [isOpen]);
 
   const options = users.map((u) => ({
     value: u.id,
@@ -217,39 +201,34 @@ function AssignRoleModal({
   }));
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title="Assign role">
-      <div className="space-y-4">
-        <Select
-          label="User"
-          placeholder="Select a user"
-          options={options}
-          value={userId}
-          onChange={(e) => setUserId(e.target.value)}
-        />
-        <Select
-          label="Role"
-          options={ROLE_OPTIONS}
-          value={role}
-          onChange={(e) => setRole(e.target.value)}
-        />
-        <p className="flex items-start gap-1.5 text-[13px] text-[#737686]">
-          <Icon name="info" className="mt-0.5 text-[16px]" />
-          Assigning an existing member changes their role.
-        </p>
-        <div className="flex items-center gap-3 pt-2">
-          <Button
-            onClick={() => userId && onAssign(userId, role)}
-            disabled={!userId}
-            className="flex-1"
-          >
-            Assign
-          </Button>
-          <Button variant="secondary" onClick={onClose}>
-            Cancel
-          </Button>
-        </div>
-      </div>
-    </Modal>
+    <FormModal
+      title="Assign role"
+      isOpen
+      onClose={onClose}
+      onSubmit={() => onAssign(userId, role)}
+      submitLabel="Assign"
+      pendingLabel="Assigning..."
+      disabled={!userId}
+      errorFallback="Failed to assign role"
+    >
+      <Select
+        label="User"
+        placeholder="Select a user"
+        options={options}
+        value={userId}
+        onChange={(e) => setUserId(e.target.value)}
+      />
+      <Select
+        label="Role"
+        options={ROLE_OPTIONS}
+        value={role}
+        onChange={(e) => setRole(e.target.value)}
+      />
+      <p className="flex items-start gap-1.5 text-[13px] text-[#737686]">
+        <Icon name="info" className="mt-0.5 text-[16px]" />
+        Assigning an existing member changes their role.
+      </p>
+    </FormModal>
   );
 }
 

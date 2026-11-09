@@ -7,7 +7,7 @@ import { WikiTopbar } from "@/components/shell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Modal } from "@/components/ui/modal";
+import { FormModal } from "@/components/ui/form-modal";
 import { Spinner } from "@/components/ui/spinner";
 import { Icon } from "@/components/ui/icon";
 import { ErrorBanner } from "@/components/ui/error-banner";
@@ -153,27 +153,24 @@ export default function AdminUsersPage() {
         </div>
       </main>
 
-      <CreateUserModal
-        isOpen={createOpen}
-        onClose={() => setCreateOpen(false)}
-        onCreated={(newUser) => {
-          setUsers((prev) => [newUser, ...prev]);
-          setCreateOpen(false);
-        }}
-        currentUser={user}
-      />
+      {createOpen && (
+        <CreateUserModal
+          onClose={() => setCreateOpen(false)}
+          onCreated={(newUser) => setUsers((prev) => [newUser, ...prev])}
+          currentUser={user}
+        />
+      )}
 
-      <EditUserModal
-        user={editingUser}
-        onClose={() => setEditingUser(null)}
-        onUpdated={(updated) => {
-          setUsers((prev) =>
-            prev.map((u) => (u.id === updated.id ? updated : u))
-          );
-          setEditingUser(null);
-        }}
-        currentUser={user}
-      />
+      {editingUser && (
+        <EditUserModal
+          user={editingUser}
+          onClose={() => setEditingUser(null)}
+          onUpdated={(updated) =>
+            setUsers((prev) => prev.map((u) => (u.id === updated.id ? updated : u)))
+          }
+          currentUser={user}
+        />
+      )}
     </>
   );
 }
@@ -260,12 +257,10 @@ function RoleSelect({
 }
 
 function CreateUserModal({
-  isOpen,
   onClose,
   onCreated,
   currentUser,
 }: {
-  isOpen: boolean;
   onClose: () => void;
   onCreated: (user: UserPublic) => void;
   currentUser: UserPublic;
@@ -278,115 +273,70 @@ function CreateUserModal({
     role: "user",
     is_active: true,
   });
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState("");
 
-  async function handleSubmit() {
-    if (!api || !payload.email || !payload.password) return;
+  async function submit() {
+    if (!api) throw new Error("Not signed in");
     if (payload.password.length < 12) {
-      setError("Password must be at least 12 characters");
-      return;
+      throw new Error("Password must be at least 12 characters");
     }
-    setSubmitting(true);
-    setError("");
-    try {
-      const trimmed: UserAdminCreatePayload = {
-        ...payload,
-        email: payload.email.trim(),
-        full_name: payload.full_name?.trim() || null,
-      };
-      const user = await api.users.create(trimmed);
-      onCreated(user);
-      setPayload({
-        email: "",
-        password: "",
-        full_name: "",
-        role: "user",
-        is_active: true,
-      });
-    } catch (err) {
-      setError(describeError(err, "Failed to create user"));
-    } finally {
-      setSubmitting(false);
-    }
-  }
-
-  function handleClose() {
-    if (submitting) return;
-    setError("");
-    onClose();
+    const user = await api.users.create({
+      ...payload,
+      email: payload.email.trim(),
+      full_name: payload.full_name?.trim() || null,
+    });
+    onCreated(user);
   }
 
   return (
-    <Modal isOpen={isOpen} onClose={handleClose} title="Create User">
-      <div className="space-y-4">
-        {error && (
-          <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-2.5 text-sm text-[#BA1A1A]">
-            <Icon name="error" className="mt-0.5 shrink-0 text-[18px]" />
-            <span>{error}</span>
-          </div>
-        )}
-        <Input
-          label="Email"
-          type="email"
-          value={payload.email}
-          onChange={(e) =>
-            setPayload((p) => ({ ...p, email: e.target.value }))
-          }
-          autoFocus
-        />
-        <Input
-          label="Password"
-          type="password"
-          value={payload.password}
-          onChange={(e) =>
-            setPayload((p) => ({ ...p, password: e.target.value }))
-          }
-          hint="At least 12 characters"
-        />
-        <Input
-          label="Full name"
-          type="text"
-          value={payload.full_name || ""}
-          onChange={(e) =>
-            setPayload((p) => ({ ...p, full_name: e.target.value }))
-          }
-        />
-        <RoleSelect
-          value={payload.role || "user"}
-          onChange={(role) => setPayload((p) => ({ ...p, role }))}
-          currentUser={currentUser}
-        />
-        <Checkbox
-          label="Active"
-          checked={payload.is_active ?? true}
-          onChange={(e) =>
-            setPayload((p) => ({ ...p, is_active: e.target.checked }))
-          }
-        />
-        <div className="flex items-center gap-3 pt-2">
-          <Button
-            onClick={handleSubmit}
-            disabled={
-              submitting || !payload.email.trim() || !payload.password
-            }
-            className="flex-1"
-          >
-            {submitting ? (
-              <span className="flex items-center justify-center gap-2">
-                <Spinner className="h-4 w-4 border-white" />
-                Creating...
-              </span>
-            ) : (
-              "Create User"
-            )}
-          </Button>
-          <Button variant="secondary" onClick={handleClose} disabled={submitting}>
-            Cancel
-          </Button>
-        </div>
-      </div>
-    </Modal>
+    <FormModal
+      title="Create User"
+      isOpen
+      onClose={onClose}
+      onSubmit={submit}
+      submitLabel="Create User"
+      pendingLabel="Creating..."
+      disabled={!api || !payload.email.trim() || !payload.password}
+      errorFallback="Failed to create user"
+    >
+      <Input
+        label="Email"
+        type="email"
+        value={payload.email}
+        onChange={(e) =>
+          setPayload((p) => ({ ...p, email: e.target.value }))
+        }
+        autoFocus
+      />
+      <Input
+        label="Password"
+        type="password"
+        value={payload.password}
+        onChange={(e) =>
+          setPayload((p) => ({ ...p, password: e.target.value }))
+        }
+        hint="At least 12 characters"
+      />
+      <Input
+        label="Full name"
+        type="text"
+        value={payload.full_name || ""}
+        onChange={(e) =>
+          setPayload((p) => ({ ...p, full_name: e.target.value }))
+        }
+      />
+      <RoleSelect
+        value={payload.role || "user"}
+        onChange={(role) => setPayload((p) => ({ ...p, role }))}
+        currentUser={currentUser}
+      />
+      <Checkbox
+        label="Active"
+        checked={payload.is_active ?? true}
+        onChange={(e) =>
+          setPayload((p) => ({ ...p, is_active: e.target.checked }))
+        }
+      />
+    </FormModal>
   );
 }
 
@@ -396,122 +346,74 @@ function EditUserModal({
   onUpdated,
   currentUser,
 }: {
-  user: UserPublic | null;
+  user: UserPublic;
   onClose: () => void;
   onUpdated: (user: UserPublic) => void;
   currentUser: UserPublic;
 }) {
   const api = useApi();
-  const [payload, setPayload] = useState<UserAdminUpdatePayload>({});
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState("");
+  const [payload, setPayload] = useState<UserAdminUpdatePayload>(() => ({
+    full_name: user.full_name,
+    is_active: user.is_active,
+    role: user.role,
+  }));
 
-  useEffect(() => {
-    if (user) {
-      setPayload({
-        full_name: user.full_name,
-        is_active: user.is_active,
-        role: user.role,
-      });
-      setError("");
-    }
-  }, [user]);
-
-  async function handleSubmit() {
-    if (!api || !user) return;
-    setSubmitting(true);
-    setError("");
-    try {
-      const trimmed: UserAdminUpdatePayload = {
-        ...payload,
-        full_name: payload.full_name?.trim() || null,
-      };
-      const updated = await api.users.update(user.id, trimmed);
-      onUpdated(updated);
-    } catch (err) {
-      setError(describeError(err, "Failed to update user"));
-    } finally {
-      setSubmitting(false);
-    }
+  async function submit() {
+    if (!api) throw new Error("Not signed in");
+    const updated = await api.users.update(user.id, {
+      ...payload,
+      full_name: payload.full_name?.trim() || null,
+    });
+    onUpdated(updated);
   }
 
-  function handleClose() {
-    if (submitting) return;
-    setError("");
-    onClose();
-  }
-
-  const isSelf = user?.id === currentUser.id;
-  const targetIsSuperadmin = !!user && isProtectedAccount(user);
+  const isSelf = user.id === currentUser.id;
+  const targetIsSuperadmin = isProtectedAccount(user);
   const roleDisabled = !canChangeGlobalRole(currentUser) || targetIsSuperadmin;
 
   return (
-    <Modal isOpen={!!user} onClose={handleClose} title="Edit User">
-      {user && (
-        <div className="space-y-4">
-          {error && (
-            <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-2.5 text-sm text-[#BA1A1A]">
-              <Icon name="error" className="mt-0.5 shrink-0 text-[18px]" />
-              <span>{error}</span>
-            </div>
-          )}
-          <p className="text-[13px] text-[#737686]">{user.email}</p>
-          <Input
-            label="Full name"
-            type="text"
-            value={payload.full_name || ""}
-            onChange={(e) =>
-              setPayload((p) => ({ ...p, full_name: e.target.value }))
-            }
-          />
-          <Checkbox
-            label="Active"
-            checked={payload.is_active ?? user.is_active}
-            onChange={(e) =>
-              setPayload((p) => ({ ...p, is_active: e.target.checked }))
-            }
-            disabled={isSelf || targetIsSuperadmin}
-          />
-          {(isSelf || targetIsSuperadmin) && (
-            <p className="flex items-start gap-1.5 text-[13px] text-[#737686]">
-              <Icon name="info" className="mt-0.5 text-[16px]" />
-              {isSelf
-                ? "Administrators cannot disable their own account."
-                : "Superadmin accounts cannot be disabled."}
-            </p>
-          )}
-          <RoleSelect
-            value={payload.role || user.role}
-            onChange={(role) => setPayload((p) => ({ ...p, role }))}
-            disabled={roleDisabled}
-            currentUser={currentUser}
-            targetIsSuperadmin={targetIsSuperadmin}
-          />
-          <div className="flex items-center gap-3 pt-2">
-            <Button
-              onClick={handleSubmit}
-              disabled={submitting}
-              className="flex-1"
-            >
-              {submitting ? (
-                <span className="flex items-center justify-center gap-2">
-                  <Spinner className="h-4 w-4 border-white" />
-                  Saving...
-                </span>
-              ) : (
-                "Save Changes"
-              )}
-            </Button>
-            <Button
-              variant="secondary"
-              onClick={handleClose}
-              disabled={submitting}
-            >
-              Cancel
-            </Button>
-          </div>
-        </div>
+    <FormModal
+      title="Edit User"
+      isOpen
+      onClose={onClose}
+      onSubmit={submit}
+      submitLabel="Save Changes"
+      pendingLabel="Saving..."
+      disabled={!api}
+      errorFallback="Failed to update user"
+    >
+      <p className="text-[13px] text-[#737686]">{user.email}</p>
+      <Input
+        label="Full name"
+        type="text"
+        value={payload.full_name || ""}
+        onChange={(e) =>
+          setPayload((p) => ({ ...p, full_name: e.target.value }))
+        }
+      />
+      <Checkbox
+        label="Active"
+        checked={payload.is_active ?? user.is_active}
+        onChange={(e) =>
+          setPayload((p) => ({ ...p, is_active: e.target.checked }))
+        }
+        disabled={isSelf || targetIsSuperadmin}
+      />
+      {(isSelf || targetIsSuperadmin) && (
+        <p className="flex items-start gap-1.5 text-[13px] text-[#737686]">
+          <Icon name="info" className="mt-0.5 text-[16px]" />
+          {isSelf
+            ? "Administrators cannot disable their own account."
+            : "Superadmin accounts cannot be disabled."}
+        </p>
       )}
-    </Modal>
+      <RoleSelect
+        value={payload.role || user.role}
+        onChange={(role) => setPayload((p) => ({ ...p, role }))}
+        disabled={roleDisabled}
+        currentUser={currentUser}
+        targetIsSuperadmin={targetIsSuperadmin}
+      />
+    </FormModal>
   );
 }
