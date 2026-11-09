@@ -2,9 +2,6 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useEditor, EditorContent } from "@tiptap/react";
-import StarterKit from "@tiptap/starter-kit";
-import Image from "@tiptap/extension-image";
-import Placeholder from "@tiptap/extension-placeholder";
 import { Icon } from "@/components/ui/icon";
 import { Spinner } from "@/components/ui/spinner";
 import { Input } from "@/components/ui/input";
@@ -13,12 +10,8 @@ import { FormModal } from "@/components/ui/form-modal";
 import { ErrorBanner } from "@/components/ui/error-banner";
 import { useAsyncAction } from "@/components/ui/use-async-action";
 import { WikiTopbar } from "@/components/shell";
-import {
-  AttachFileModal,
-  ATTACHMENT_PROTOCOL,
-  insertAttachment,
-  useAttachments,
-} from "@/components/attachments";
+import { AttachFileModal, insertAttachment, useAttachments } from "@/components/attachments";
+import { editorExtensions } from "@/components/page-content";
 import { useApi } from "@/components/auth-provider";
 import type { AttachmentPublic, PagePublic } from "@/lib/api";
 
@@ -70,15 +63,7 @@ export function PageEditor({
   const canAttach = Boolean(hubId && pageId && api);
 
   const editor = useEditor({
-    extensions: [
-      StarterKit.configure({
-        link: { protocols: [ATTACHMENT_PROTOCOL] },
-      }),
-      Image.configure({ inline: false, allowBase64: false }),
-      Placeholder.configure({
-        placeholder: "Start writing...",
-      }),
-    ],
+    extensions: editorExtensions(),
     content: initialContent,
     autofocus: "end",
   });

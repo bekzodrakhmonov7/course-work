@@ -1,10 +1,8 @@
 import "@/test/tiptap-polyfills";
 import { afterEach, describe, expect, it } from "vitest";
 import { Editor } from "@tiptap/core";
-import StarterKit from "@tiptap/starter-kit";
-import Image from "@tiptap/extension-image";
 import type { AttachmentPublic } from "@/lib/api";
-import { ATTACHMENT_PROTOCOL, FILE_ATTACHMENT_CLASS } from "./ref";
+import { editorExtensions } from "@/components/page-content";
 import { insertAttachment } from "./insert-attachment";
 
 function attachment(overrides: Partial<AttachmentPublic>): AttachmentPublic {
@@ -29,10 +27,7 @@ function makeEditor(content = "<p>hello</p>") {
   document.body.appendChild(element);
   editor = new Editor({
     element,
-    extensions: [
-      StarterKit.configure({ link: { protocols: [ATTACHMENT_PROTOCOL] } }),
-      Image.configure({ inline: false, allowBase64: false }),
-    ],
+    extensions: editorExtensions(),
     content,
   });
   return editor;
@@ -54,10 +49,11 @@ describe("insertAttachment", () => {
     const html = ed.getHTML();
     expect(html).toContain('src="attachment:img-1"');
     expect(html).toContain('alt="pic.png"');
+    expect(html).not.toContain("title=");
     expect(html).not.toContain("https://");
   });
 
-  it("inserts a file attachment as a link carrying the file-attachment class", () => {
+  it("inserts a file attachment as a plain link whose href is the attachment reference", () => {
     const ed = makeEditor();
     insertAttachment(
       ed,
@@ -65,7 +61,7 @@ describe("insertAttachment", () => {
     );
     const html = ed.getHTML();
     expect(html).toContain('href="attachment:doc-1"');
-    expect(html).toContain(`class="${FILE_ATTACHMENT_CLASS}"`);
+    expect(html).not.toContain("class=");
     expect(html).toContain(">report.pdf</a>");
   });
 

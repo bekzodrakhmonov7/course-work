@@ -8,13 +8,14 @@
  * - `AttachFileModal` picks, checks and uploads a file.
  * - `useAttachmentDownload` is the download path for places outside page
  *   content, such as chat sources.
- * - The reference scheme constants let sanitize and Tiptap whitelist the
- *   `attachment:` protocol without repeating the string.
+ * - The reference scheme constants let the content schema whitelist the
+ *   `attachment:` protocol, and `app/globals.css` styles attachment links by
+ *   the same prefix (`a[href^="attachment:"]`), without repeating the string
+ *   in code. The reference is the only contract: no class, no data attribute.
  */
 export {
   ATTACHMENT_PROTOCOL,
   ATTACHMENT_REF_PREFIX,
-  FILE_ATTACHMENT_CLASS,
   parseAttachmentRef,
   toAttachmentRef,
 } from "./ref";
