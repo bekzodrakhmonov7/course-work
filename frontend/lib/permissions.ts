@@ -42,6 +42,39 @@ export function isProtectedAccount(target: Pick<UserPublic, "role">): boolean {
   return target.role === "superadmin";
 }
 
+/** The three global roles, lowest first; the order a role picker lists them in. */
+const GLOBAL_ROLES: readonly GlobalRole[] = ["user", "admin", "superadmin"];
+
+export interface AssignableGlobalRole {
+  role: GlobalRole;
+  allowed: boolean;
+  /** Why the role is not allowed; absent when it is. */
+  reason?: "superadmin_only" | "protected";
+}
+
+/**
+ * Which global roles `actor` may give `target`, one row per global role so a
+ * picker can list them all and grey out the forbidden ones.
+ * `user` is always allowed; `admin` and `superadmin` only for a superadmin
+ * actor; `superadmin` never for a protected target. Omit `target` when the
+ * user is being created. When both reasons apply, `superadmin_only` wins:
+ * the actor's standing is the first thing to explain.
+ */
+export function assignableGlobalRoles(
+  actor: Actor,
+  target?: Pick<UserPublic, "role">
+): AssignableGlobalRole[] {
+  const superadmin = canChangeGlobalRole(actor);
+  return GLOBAL_ROLES.map((role) => {
+    if (role === "user") return { role, allowed: true };
+    if (!superadmin) return { role, allowed: false, reason: "superadmin_only" };
+    if (role === "superadmin" && target && isProtectedAccount(target)) {
+      return { role, allowed: false, reason: "protected" };
+    }
+    return { role, allowed: true };
+  });
+}
+
 // ---- Questions about the signed-in user inside the active hub ----
 
 /**

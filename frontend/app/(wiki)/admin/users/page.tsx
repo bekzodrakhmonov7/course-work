@@ -7,6 +7,7 @@ import { useApiClient, WikiTopbar } from "@/components/shell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Select, type SelectOption } from "@/components/ui/select";
 import { FormModal } from "@/components/ui/form-modal";
 import { Spinner } from "@/components/ui/spinner";
 import { Icon } from "@/components/ui/icon";
@@ -20,13 +21,35 @@ import {
   type GlobalRole,
 } from "@/lib/api";
 import { formatDate } from "@/lib/utils";
-import { canChangeGlobalRole, canManageUsers, isProtectedAccount } from "@/lib/permissions";
+import {
+  assignableGlobalRoles,
+  canChangeGlobalRole,
+  canManageUsers,
+  isProtectedAccount,
+  type AssignableGlobalRole,
+} from "@/lib/permissions";
 
 const ROLE_LABELS: Record<GlobalRole, string> = {
   user: "User",
   admin: "Admin",
   superadmin: "Superadmin",
 };
+
+const ROLE_DENIED_SUFFIX: Record<NonNullable<AssignableGlobalRole["reason"]>, string> = {
+  superadmin_only: " (superadmin only)",
+  protected: " (protected)",
+};
+
+const ELEVATED_ROLES_HINT = "Only superadmin can assign elevated roles.";
+
+/** The role picker's options for `actor` editing `target` (or creating a user). */
+function roleOptions(actor: UserPublic, target?: UserPublic): SelectOption[] {
+  return assignableGlobalRoles(actor, target).map(({ role, allowed, reason }) => ({
+    value: role,
+    label: ROLE_LABELS[role] + (reason ? ROLE_DENIED_SUFFIX[reason] : ""),
+    disabled: !allowed,
+  }));
+}
 
 export default function AdminUsersPage() {
   const router = useRouter();
@@ -188,49 +211,6 @@ function EmptyState({ onCreate }: { onCreate: () => void }) {
   );
 }
 
-function RoleSelect({
-  value,
-  onChange,
-  disabled,
-  currentUser,
-  targetIsSuperadmin,
-}: {
-  value: GlobalRole;
-  onChange: (role: GlobalRole) => void;
-  disabled?: boolean;
-  currentUser: UserPublic;
-  targetIsSuperadmin?: boolean;
-}) {
-  const isSuperadmin = canChangeGlobalRole(currentUser);
-  return (
-    <div>
-      <label className="mb-1.5 block text-[13px] font-medium text-[#0B1C30]">
-        Role
-      </label>
-      <select
-        value={value}
-        onChange={(e) => onChange(e.target.value as GlobalRole)}
-        disabled={disabled}
-        className="w-full rounded-lg border border-[#C3C6D7] bg-white px-3 py-2 text-sm text-[#0B1C30] outline-none transition-colors focus:border-[#2563EB] disabled:cursor-not-allowed disabled:bg-[#F8FAFC] disabled:text-[#737686]"
-      >
-        <option value="user">User</option>
-        <option value="admin" disabled={!isSuperadmin}>
-          Admin{!isSuperadmin ? " (superadmin only)" : ""}
-        </option>
-        <option value="superadmin" disabled={!isSuperadmin || targetIsSuperadmin}>
-          Superadmin{!isSuperadmin ? " (superadmin only)" : targetIsSuperadmin ? " (protected)" : ""}
-        </option>
-      </select>
-      {!isSuperadmin && (
-        <p className="mt-1 flex items-start gap-1.5 text-[13px] text-[#737686]">
-          <Icon name="info" className="mt-0.5 text-[16px]" />
-          Only superadmin can assign elevated roles.
-        </p>
-      )}
-    </div>
-  );
-}
-
 function CreateUserModal({
   onClose,
   onCreated,
@@ -298,10 +278,12 @@ function CreateUserModal({
           setPayload((p) => ({ ...p, full_name: e.target.value }))
         }
       />
-      <RoleSelect
+      <Select
+        label="Role"
+        options={roleOptions(currentUser)}
         value={payload.role || "user"}
-        onChange={(role) => setPayload((p) => ({ ...p, role }))}
-        currentUser={currentUser}
+        onChange={(e) => setPayload((p) => ({ ...p, role: e.target.value as GlobalRole }))}
+        hint={canChangeGlobalRole(currentUser) ? undefined : ELEVATED_ROLES_HINT}
       />
       <Checkbox
         label="Active"
@@ -379,12 +361,13 @@ function EditUserModal({
             : "Superadmin accounts cannot be disabled."}
         </p>
       )}
-      <RoleSelect
+      <Select
+        label="Role"
+        options={roleOptions(currentUser, user)}
         value={payload.role || user.role}
-        onChange={(role) => setPayload((p) => ({ ...p, role }))}
+        onChange={(e) => setPayload((p) => ({ ...p, role: e.target.value as GlobalRole }))}
         disabled={roleDisabled}
-        currentUser={currentUser}
-        targetIsSuperadmin={targetIsSuperadmin}
+        hint={canChangeGlobalRole(currentUser) ? undefined : ELEVATED_ROLES_HINT}
       />
     </FormModal>
   );

@@ -1,0 +1,107 @@
+import "@/test/dialog-polyfills";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { StrictMode } from "react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { Modal } from "./modal";
+
+afterEach(cleanup);
+
+/** Escape inside a modal dialog reaches the page as the browser's `cancel` event. */
+function pressEscape(dialog: HTMLElement) {
+  fireEvent(dialog, new Event("cancel", { cancelable: true }));
+}
+
+function renderModal(props: { isOpen?: boolean; onClose?: () => void } = {}) {
+  const onClose = props.onClose ?? vi.fn();
+  const utils = render(
+    <Modal isOpen={props.isOpen ?? true} onClose={onClose} title="Create Thing">
+      <input aria-label="Name" />
+    </Modal>
+  );
+  return { ...utils, onClose };
+}
+
+describe("Modal", () => {
+  it("opens as a modal dialog named after its title", () => {
+    renderModal();
+    const dialog = screen.getByRole("dialog", { name: "Create Thing" }) as HTMLDialogElement;
+    expect(dialog.tagName).toBe("DIALOG");
+    expect(dialog.open).toBe(true);
+    expect(screen.getByLabelText("Name")).toBeTruthy();
+  });
+
+  it("renders nothing while closed", () => {
+    renderModal({ isOpen: false });
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("asks to close on Escape, on the close button and on a backdrop click, not on a click inside", () => {
+    const { onClose } = renderModal();
+    const dialog = screen.getByRole("dialog");
+    pressEscape(dialog);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(onClose).toHaveBeenCalledTimes(2);
+    fireEvent.click(dialog);
+    expect(onClose).toHaveBeenCalledTimes(3);
+    fireEvent.click(screen.getByLabelText("Name"));
+    expect(onClose).toHaveBeenCalledTimes(3);
+  });
+
+  it("stays open when onClose leaves isOpen alone, even if the browser closed the dialog itself", async () => {
+    const { onClose } = renderModal({ onClose: vi.fn() });
+    const dialog = screen.getByRole("dialog") as HTMLDialogElement;
+
+    pressEscape(dialog);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(dialog.open).toBe(true);
+
+    // A second Escape without user activation can skip `cancel` and close outright.
+    dialog.close();
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(dialog.open).toBe(true));
+    expect(screen.getByRole("dialog")).toBe(dialog);
+  });
+
+  it("survives StrictMode's effect replay without asking to close", async () => {
+    // Dev builds run mount -> cleanup -> mount; the cleanup's close() fires an
+    // asynchronous `close` event that must not be taken for a user's Escape.
+    const onClose = vi.fn();
+    render(
+      <StrictMode>
+        <Modal isOpen onClose={onClose} title="Create Thing">
+          <input aria-label="Name" />
+        </Modal>
+      </StrictMode>
+    );
+    const dialog = screen.getByRole("dialog") as HTMLDialogElement;
+    await new Promise((r) => setTimeout(r, 10));
+    expect(onClose).not.toHaveBeenCalled();
+    expect(dialog.open).toBe(true);
+  });
+
+  it("closes the dialog when isOpen flips and returns focus to the element that opened it", () => {
+    const trigger = document.createElement("button");
+    trigger.textContent = "Open";
+    document.body.appendChild(trigger);
+    trigger.focus();
+    expect(document.activeElement).toBe(trigger);
+
+    const { rerender } = render(
+      <Modal isOpen onClose={() => {}} title="Create Thing">
+        <input aria-label="Name" />
+      </Modal>
+    );
+    screen.getByLabelText("Name").focus();
+    expect(document.activeElement).not.toBe(trigger);
+
+    rerender(
+      <Modal isOpen={false} onClose={() => {}} title="Create Thing">
+        <input aria-label="Name" />
+      </Modal>
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+    trigger.remove();
+  });
+});
