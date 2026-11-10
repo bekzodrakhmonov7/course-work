@@ -12,7 +12,7 @@ from course_work.models import Hub, User
 from course_work.services.attachments import Attachments
 from course_work.services.pages import Pages
 from course_work.services.search_index import SearchIndex
-from tests.fakes import Deferred, FakeStorageService
+from tests.fakes import Clock, Deferred, FakeStorageService
 
 
 @dataclass
@@ -24,6 +24,7 @@ class Wiki:
     author: User
     hub_id: uuid.UUID
     storage: FakeStorageService
+    clock: Clock
     deferred: Deferred
     search_index: SearchIndex
     sessions: async_sessionmaker

@@ -1,160 +1,76 @@
-"""Supabase-only storage service for file attachments."""
+"""Attachment storage on the local disk: the bytes of each attachment in a file of its own.
 
-from urllib.parse import quote
+Why the disk, and not the database or an object store, is in docs/adr/0003.
+"""
 
-import httpx
+import asyncio
+import os
+from functools import lru_cache
+from pathlib import Path
 
 from course_work.config import get_settings
 
+_PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
-def _encode_object_path(path: str) -> str:
-    """Percent-encode each segment of a storage path for safe URL interpolation.
 
-    Supabase Storage decodes %2F to / in URL paths, so a filename containing
-    %2F would create unexpected subdirectories. Encoding each segment with
-    safe="" ensures characters like %, /, #, ? are sent as their encoded
-    equivalents, preventing path manipulation via crafted filenames.
+class FileStorage:
+    """Keeps bytes in files under `root`, each under a path such as "a/b/c".
+
+    A path names a file below `root` and nothing else: one that would lead out
+    of it is refused with `ValueError`. Directories are made as needed and
+    removed again when the last file in them is erased, so `root` holds
+    nothing but bytes that are in use.
+
+    Disk work runs off the event loop. Any method may raise `OSError`.
     """
-    return "/".join(quote(segment, safe="") for segment in path.split("/"))
 
+    def __init__(self, root: Path):
+        self._root = root.resolve()
 
-class StorageService:
-    def __init__(self):
-        settings = get_settings()
-        self.supabase_url = settings.supabase_url
-        self.supabase_key = settings.supabase_key
-        self.bucket = settings.supabase_bucket
-
-        if not self.supabase_url or not self.supabase_key:
-            raise ValueError(
-                "WIKI_SUPABASE_URL and WIKI_SUPABASE_KEY must be set. "
-                "File attachments are stored exclusively in Supabase Storage."
-            )
-
-        # Normalize URL (strip trailing slash)
-        self.supabase_url = self.supabase_url.rstrip("/")
-        self._bucket_ready = False
-
-    async def initialize_bucket(self) -> None:
-        """Create the Supabase storage bucket if it does not exist.
-
-        Asks Supabase once per process: after the bucket is seen or created,
-        later calls return at once. A failed attempt is retried on the next call.
-        """
-        if self._bucket_ready:
-            return
-        async with httpx.AsyncClient() as client:
-            headers = {
-                "Authorization": f"Bearer {self.supabase_key}",
-                "apikey": self.supabase_key,
-                "Content-Type": "application/json",
-            }
-            # Try to get bucket first
-            url = f"{self.supabase_url}/storage/v1/bucket/{self.bucket}"
-            resp = await client.get(url, headers=headers)
-            if resp.status_code == 200:
-                self._bucket_ready = True  # already exists
-                return
-
-            # Try to create bucket
-            create_url = f"{self.supabase_url}/storage/v1/bucket"
-            body = {
-                "id": self.bucket,
-                "name": self.bucket,
-                "public": False,
-                "file_size_limit": 52428800,  # 50MB
-            }
-            created = await client.post(create_url, headers=headers, json=body)
-            self._bucket_ready = created.is_success
-
-    async def upload_file(self, path: str, content: bytes, content_type: str) -> str:
-        """Uploads a file to Supabase Storage and returns the storage path."""
-        await self.initialize_bucket()
-        encoded_path = _encode_object_path(path)
-        url = f"{self.supabase_url}/storage/v1/object/{self.bucket}/{encoded_path}"
-        headers = {
-            "Authorization": f"Bearer {self.supabase_key}",
-            "apikey": self.supabase_key,
-            "Content-Type": content_type,
-        }
-        async with httpx.AsyncClient() as client:
-            resp = await client.post(url, headers=headers, content=content)
-            if resp.status_code != 200:
-                # If it failed due to already existing, we can try PUT
-                if resp.status_code == 400 and "already exists" in resp.text:
-                    resp = await client.put(url, headers=headers, content=content)
-
-                if resp.status_code != 200:
-                    raise RuntimeError(
-                        f"Failed to upload file to Supabase Storage: {resp.status_code} {resp.text}"
-                    )
-        return path
+    async def upload_file(self, path: str, content: bytes) -> None:
+        """Keep `content` under `path`, replacing what was there. It is there whole or not at all."""
+        await asyncio.to_thread(self._write, path, content)
 
     async def download_file(self, path: str) -> bytes:
-        """Downloads a file from Supabase Storage and returns the raw bytes."""
-        encoded_path = _encode_object_path(path)
-        url = f"{self.supabase_url}/storage/v1/object/{self.bucket}/{encoded_path}"
-        headers = {
-            "Authorization": f"Bearer {self.supabase_key}",
-            "apikey": self.supabase_key,
-        }
-        async with httpx.AsyncClient() as client:
-            resp = await client.get(url, headers=headers)
-            if resp.status_code != 200:
-                raise RuntimeError(
-                    f"Failed to download file from Supabase Storage: {resp.status_code} {resp.text}"
-                )
-            return resp.content
+        """The bytes under `path`; `FileNotFoundError` if there are none."""
+        return await asyncio.to_thread(self._file(path).read_bytes)
 
     async def delete_file(self, path: str) -> None:
-        """Deletes a file from Supabase Storage.
+        """Erase the bytes under `path`. Bytes that are already gone count as erased."""
+        await asyncio.to_thread(self._erase, path)
 
-        Raises RuntimeError if Supabase refuses. A file that is already gone
-        ("Object not found") counts as deleted; a missing bucket does not.
-        """
-        encoded_path = _encode_object_path(path)
-        url = f"{self.supabase_url}/storage/v1/object/{self.bucket}/{encoded_path}"
-        headers = {
-            "Authorization": f"Bearer {self.supabase_key}",
-            "apikey": self.supabase_key,
-        }
-        async with httpx.AsyncClient() as client:
-            resp = await client.delete(url, headers=headers)
-            if resp.is_success or "object not found" in resp.text.lower():
-                return
-            raise RuntimeError(
-                f"Failed to delete file from Supabase Storage: {resp.status_code} {resp.text}"
-            )
+    def _file(self, path: str) -> Path:
+        file = (self._root / path).resolve()
+        if file == self._root or not file.is_relative_to(self._root):
+            raise ValueError(f"Not a path inside attachment storage: {path!r}")
+        return file
 
-    async def generate_signed_url(self, path: str, expires_in: int = 900) -> str:
-        """Generates a signed URL for temporary access to download a file."""
-        encoded_path = _encode_object_path(path)
-        url = f"{self.supabase_url}/storage/v1/object/sign/{self.bucket}/{encoded_path}"
-        headers = {
-            "Authorization": f"Bearer {self.supabase_key}",
-            "apikey": self.supabase_key,
-            "Content-Type": "application/json",
-        }
-        body = {"expiresIn": expires_in}
-        async with httpx.AsyncClient() as client:
-            resp = await client.post(url, headers=headers, json=body)
-            if resp.status_code == 200:
-                data = resp.json()
-                signed_path = data.get("signedURL") or data.get("signedUrl")
-                if signed_path and signed_path.startswith("/"):
-                    return f"{self.supabase_url}{signed_path}"
-                return signed_path
-            else:
-                raise RuntimeError(
-                    f"Failed to generate signed URL from Supabase: {resp.status_code} {resp.text}"
-                )
+    def _write(self, path: str, content: bytes) -> None:
+        file = self._file(path)
+        partial = file.with_name(file.name + ".partial")
+        try:
+            file.parent.mkdir(parents=True, exist_ok=True)
+            partial.write_bytes(content)
+        except FileNotFoundError:
+            # An erase elsewhere removed the directory, just emptied, between the two steps.
+            file.parent.mkdir(parents=True, exist_ok=True)
+            partial.write_bytes(content)
+        os.replace(partial, file)
+
+    def _erase(self, path: str) -> None:
+        file = self._file(path)
+        file.unlink(missing_ok=True)
+        for directory in file.parents:
+            if directory == self._root:
+                break
+            try:
+                directory.rmdir()
+            except OSError:
+                break  # not empty: other bytes live there
 
 
-_storage_service = None
-
-
-def get_storage_service() -> StorageService:
-    global _storage_service
-    if _storage_service is None:
-        _storage_service = StorageService()
-    return _storage_service
+@lru_cache
+def get_storage_service() -> FileStorage:
+    """The wiki's attachment storage, under WIKI_ATTACHMENTS_DIR."""
+    root = Path(get_settings().attachments_dir)
+    return FileStorage(root if root.is_absolute() else _PROJECT_ROOT / root)

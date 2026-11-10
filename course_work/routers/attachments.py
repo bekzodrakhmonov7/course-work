@@ -5,10 +5,11 @@ refusal raised there (`AttachmentError`) is turned into a response by the
 handler in `create_app`.
 """
 
+import time
 from urllib.parse import quote
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, Request, UploadFile, status
+from fastapi import APIRouter, Depends, File, Request, Response, UploadFile, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -24,7 +25,7 @@ from course_work.deps import (
 from course_work.models import Attachment, HubRole, User
 from course_work.rate_limit import limiter
 from course_work.schemas import AttachmentPublic, SignedUrlResponse
-from course_work.services.attachments import Attachments
+from course_work.services.attachments import Attachments, SignedLink
 
 router = APIRouter(tags=["attachments"])
 
@@ -92,8 +93,34 @@ async def get_attachment_signed_url(
     current_user: User = Depends(get_current_user),
 ) -> dict:
     await _require_role(session, hub_id, current_user, HUB_READ_ROLES)
-    url = await attachments.signed_link(hub_id, page_id, attachment_id, expires_in)
-    return {"url": url, "expires_in": expires_in}
+    link = await attachments.signed_link(hub_id, page_id, attachment_id, expires_in)
+    path = router.url_path_for("read_signed_attachment", attachment_id=link.attachment_id)
+    return {
+        "url": f"{path}?expires={link.expires_at}&signature={link.signature}",
+        "expires_in": expires_in,
+    }
+
+
+@router.get("/attachments/{attachment_id}/signed", name="read_signed_attachment")
+async def read_signed_attachment(
+    attachment_id: UUID,
+    expires: int,
+    signature: str,
+    attachments: Attachments = Depends(get_attachments),
+) -> Response:
+    """The bytes of an image, for whoever holds a signed link to it.
+
+    No session is asked for: the browser fetches an `<img>` without the session
+    token, so the link itself is the leave. That is also why only images are
+    served here (see docs/adr/0003).
+    """
+    download = await attachments.read_signed(SignedLink(attachment_id, expires, signature))
+    return Response(
+        content=download.data,
+        media_type=download.content_type,
+        # The browser may keep the image for as long as the link would still fetch it.
+        headers={"Cache-Control": f"private, max-age={max(0, expires - int(time.time()))}"},
+    )
 
 
 @router.get(

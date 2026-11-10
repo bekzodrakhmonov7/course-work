@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import logging
 import re
+import time
 import uuid
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
@@ -18,7 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from course_work.models import Attachment, Page, User
 from course_work.services.search_index import SearchIndex
 
-from ._types import MB, AttachmentType, accepted_types, attachment_type, normalized
+from ._types import MB, AttachmentType, accepted_types, attachment_type, is_image, normalized
 
 logger = logging.getLogger(__name__)
 
@@ -31,13 +34,11 @@ LONGEST_SIGNED_LINK_SECONDS = 3600
 class Storage(Protocol):
     """Where the bytes of attachments are kept, each under a path. Any method may raise."""
 
-    async def upload_file(self, path: str, content: bytes, content_type: str) -> str: ...
+    async def upload_file(self, path: str, content: bytes) -> None: ...
 
     async def download_file(self, path: str) -> bytes: ...
 
     async def delete_file(self, path: str) -> None: ...
-
-    async def generate_signed_url(self, path: str, expires_in: int = 900) -> str: ...
 
 
 class AttachmentError(Exception):
@@ -80,8 +81,36 @@ class InvalidExpiry(AttachmentError):
         )
 
 
+class NotAnImage(AttachmentError):
+    """A signed link was asked for an attachment that is not an image."""
+
+    def __init__(self):
+        super().__init__("A signed link is made for images only; other attachments are downloaded")
+
+
+class SignedLinkRefused(AttachmentError):
+    """A signed link has expired, or was not signed by this wiki."""
+
+    def __init__(self):
+        super().__init__("This link has expired or is not valid")
+
+
 class StorageFailed(AttachmentError):
-    """Storage did not do what the operation needed, or is not configured. Nothing was changed."""
+    """Storage did not do what the operation needed. Nothing was changed."""
+
+
+@dataclass(frozen=True)
+class SignedLink:
+    """Leave to fetch the bytes of one image attachment, with no session, until it expires.
+
+    The three values together are the link. How they are written into a URL is
+    up to whoever serves it; `Attachments.read_signed` takes them back.
+    """
+
+    attachment_id: UUID
+    expires_at: int
+    """Seconds since the epoch."""
+    signature: str
 
 
 @dataclass(frozen=True)
@@ -114,13 +143,17 @@ class Attachments:
         before the row, deleting removes the row before the bytes. Bytes may
         outlive their row (they are logged, and nothing refers to them);
         a row never outlives its bytes;
-      - where the bytes of an attachment are kept in storage, and under what name;
-      - a signed link lasts between a minute and an hour.
+      - where the bytes of an attachment are kept in storage: under a path
+        made of ids, never of the filename;
+      - a signed link is the wiki's own: made for an image only, to last
+        between a minute and an hour, signed here and checked here. It names
+        the attachment, so it stops working the moment the attachment is
+        deleted (docs/adr/0003).
 
-    Every operation takes the hub and the page and finds the page inside the
-    hub, and the attachment on the page, raising `PageNotFound` or
-    `AttachmentNotFound` otherwise. Refusals are `AttachmentError`s; who may do
-    what is the caller's business.
+    Every operation but `read_signed` takes the hub and the page and finds the
+    page inside the hub, and the attachment on the page, raising `PageNotFound`
+    or `AttachmentNotFound` otherwise. Refusals are `AttachmentError`s; who may
+    do what is the caller's business.
 
     `add` and `delete` commit the session they were given, which also commits
     whatever else the caller had pending in it, and then defer the follow-up
@@ -129,11 +162,11 @@ class Attachments:
     Dependencies, handed in once:
       session       the request's database session
       search_index  told about every attachment added or deleted
-      storage       returns the attachment storage (a `Storage`); looked up
-                    only by an operation that touches bytes, so listing works
-                    where storage is not configured
+      storage       the attachment storage (a `Storage`)
+      signing_key   the secret signed links are signed with
       defer         `defer(func, *args)` runs `await func(*args)` after the
                     response is sent (FastAPI's `background_tasks.add_task`)
+      now           the time in seconds since the epoch; tests move it
     """
 
     def __init__(
@@ -141,13 +174,17 @@ class Attachments:
         session: AsyncSession,
         *,
         search_index: SearchIndex,
-        storage: Callable[[], Storage],
+        storage: Storage,
+        signing_key: bytes,
         defer: Callable[..., None],
+        now: Callable[[], float] = time.time,
     ):
         self._session = session
         self._search_index = search_index
         self._storage = storage
+        self._signing_key = signing_key
         self._defer = defer
+        self._now = now
 
     # ----- reading -----
 
@@ -163,30 +200,42 @@ class Attachments:
 
     async def signed_link(
         self, hub_id: UUID, page_id: UUID, attachment_id: UUID, expires_in: int = 900
-    ) -> str:
-        """A signed link to the attachment's bytes that stops working after `expires_in` seconds."""
+    ) -> SignedLink:
+        """A signed link to the image's bytes that stops working after `expires_in` seconds.
+
+        Refused with `NotAnImage` for any other attachment: a signed link is
+        opened by the browser as it is, and only an image is safe to open so.
+        """
         if not SHORTEST_SIGNED_LINK_SECONDS <= expires_in <= LONGEST_SIGNED_LINK_SECONDS:
             raise InvalidExpiry()
         attachment = await self._find(hub_id, page_id, attachment_id)
-        return await self._from_storage(
-            lambda storage: storage.generate_signed_url(attachment.storage_path, expires_in=expires_in),
-            "Failed to get a signed link from storage",
-            attachment_id,
-        )
+        if not is_image(attachment.content_type):
+            raise NotAnImage()
+        expires_at = int(self._now()) + expires_in
+        return SignedLink(attachment.id, expires_at, self._signature(attachment.id, expires_at))
+
+    async def read_signed(self, link: SignedLink) -> Download:
+        """The bytes a signed link gives leave to fetch. The link is all that is asked for.
+
+        Refused with `SignedLinkRefused` if the link has expired or any part of
+        it is not what `signed_link` made, and with `AttachmentNotFound` if the
+        attachment has been deleted since.
+        """
+        expected = self._signature(link.attachment_id, link.expires_at)
+        if not hmac.compare_digest(link.signature.encode(), expected.encode()):
+            raise SignedLinkRefused()
+        if self._now() >= link.expires_at:
+            raise SignedLinkRefused()
+        attachment = await self._session.get(Attachment, link.attachment_id)
+        if attachment is None:
+            raise AttachmentNotFound()
+        if not is_image(attachment.content_type):
+            raise NotAnImage()
+        return await self._download(attachment)
 
     async def read(self, hub_id: UUID, page_id: UUID, attachment_id: UUID) -> Download:
         """The attachment's bytes, whole."""
-        attachment = await self._find(hub_id, page_id, attachment_id)
-        data = await self._from_storage(
-            lambda storage: storage.download_file(attachment.storage_path),
-            "Failed to retrieve file from storage",
-            attachment_id,
-        )
-        return Download(
-            filename=_safe_filename(attachment.filename),
-            content_type=attachment.content_type or "application/octet-stream",
-            data=data,
-        )
+        return await self._download(await self._find(hub_id, page_id, attachment_id))
 
     # ----- writing -----
 
@@ -203,8 +252,8 @@ class Attachments:
 
         `content_type` is what the bytes are declared to be; it must name an
         accepted attachment type, and for types with a signature the bytes
-        must bear it. `filename` is kept without directories, control
-        characters or percent signs ("unnamed_file" if nothing is left).
+        must bear it. `filename` is kept without directories or control
+        characters ("unnamed_file" if nothing is left).
 
         The bytes are stored first. If storage fails, `StorageFailed` is raised
         and nothing was added; if the row then cannot be written, the bytes
@@ -215,9 +264,9 @@ class Attachments:
         filename = _safe_filename(filename)
 
         attachment_id = uuid.uuid4()
-        path = f"{hub_id}/{page_id}/{attachment_id}/{filename}"
+        path = f"{hub_id}/{page_id}/{attachment_id}"
         await self._from_storage(
-            lambda storage: storage.upload_file(path, data, kind.content_type),
+            lambda storage: storage.upload_file(path, data),
             "Failed to store file in storage",
             attachment_id,
         )
@@ -246,9 +295,9 @@ class Attachments:
         """Delete the attachment.
 
         The row is deleted and committed first; the bytes are erased
-        afterwards, as deferred work. Storage failing, or not being configured,
-        does not undo or fail the delete: bytes that could not be erased are
-        logged and stay behind in storage, where nothing refers to them.
+        afterwards, as deferred work. Storage failing does not undo or fail the
+        delete: bytes that could not be erased are logged and stay behind in
+        storage, where nothing refers to them.
         """
         attachment = await self._find(hub_id, page_id, attachment_id)
         doomed = DoomedBytes((attachment.storage_path,))
@@ -279,15 +328,31 @@ class Attachments:
 
     # ----- implementation -----
 
+    def _signature(self, attachment_id: UUID, expires_at: int) -> str:
+        message = f"{attachment_id}:{expires_at}".encode()
+        return hmac.new(self._signing_key, message, hashlib.sha256).hexdigest()
+
+    async def _download(self, attachment: Attachment) -> Download:
+        data = await self._from_storage(
+            lambda storage: storage.download_file(attachment.storage_path),
+            "Failed to retrieve file from storage",
+            attachment.id,
+        )
+        return Download(
+            filename=_safe_filename(attachment.filename),
+            content_type=attachment.content_type or "application/octet-stream",
+            data=data,
+        )
+
     async def _from_storage(
         self,
         ask: Callable[[Storage], Awaitable[_T]],
         refusal: str,
         attachment_id: UUID,
     ) -> _T:
-        """What storage answers to `ask`; `StorageFailed(refusal)` if it fails or is not configured."""
+        """What storage answers to `ask`; `StorageFailed(refusal)` if it fails."""
         try:
-            return await ask(self._storage())
+            return await ask(self._storage)
         except Exception as error:
             logger.error(
                 "Attachments: %s (attachment %s): %s: %s",
@@ -337,36 +402,26 @@ def _accepted(content_type: str | None, data: bytes) -> AttachmentType:
 
 
 def _safe_filename(raw: str | None) -> str:
-    """The name to keep an attachment under: no directories, control characters or percent signs.
+    """The name to keep an attachment under: no directories and no control characters.
 
-    The name becomes part of the storage path and of the Content-Disposition
-    header. The percent sign goes because storage decodes "%2F" to "/", which
-    would let a filename add directories to its path.
+    The name is shown to readers and sent in the Content-Disposition header.
+    It is never part of a path in storage.
     """
     if not raw:
         return "unnamed_file"
     name = Path(raw).name
     name = re.sub(r"[\x00-\x1f\x7f]", "", name)
-    name = name.replace("%", "_")
     if not name or name in (".", ".."):
         return "unnamed_file"
     return name[:255]
 
 
-async def _erase_bytes(storage: Callable[[], Storage], paths: list[str]) -> None:
+async def _erase_bytes(storage: Storage, paths: list[str]) -> None:
     """Erase the bytes of attachments whose rows are already gone. Never raises: what is left is logged."""
-    try:
-        service = storage()
-    except Exception as error:
-        logger.warning(
-            "Attachments: storage unavailable (%s); the bytes of %d attachments are left behind: %s",
-            error, len(paths), paths,
-        )
-        return
     left = []
     for path in paths:
         try:
-            await service.delete_file(path)
+            await storage.delete_file(path)
         except Exception:
             left.append(path)
     if left:

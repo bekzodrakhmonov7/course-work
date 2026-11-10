@@ -142,6 +142,7 @@ class AttachmentPublic(BaseModel):
 
 class SignedUrlResponse(BaseModel):
     url: str
+    """A path from the API root. The client puts its own base URL in front of it."""
     expires_in: int
 
 

@@ -31,7 +31,7 @@ from course_work.database import Base
 from course_work.models import Hub, User
 from course_work.services.attachments import Attachments
 from course_work.services.pages import Pages
-from tests.fakes import Deferred, FakeStorageService, make_search_index
+from tests.fakes import Clock, Deferred, FakeStorageService, make_search_index
 from tests.wiki import Wiki
 
 _test_database_ready = False
@@ -100,6 +100,7 @@ async def sessions(empty_schema):
 @pytest.fixture
 async def wiki(sessions):
     storage = FakeStorageService()
+    clock = Clock()
     deferred = Deferred()
     search_index = make_search_index(sessions, storage=storage)
     async with sessions() as session:
@@ -108,7 +109,12 @@ async def wiki(sessions):
         session.add_all([author, hub])
         await session.commit()
         attachments = Attachments(
-            session, search_index=search_index, storage=lambda: storage, defer=deferred
+            session,
+            search_index=search_index,
+            storage=storage,
+            signing_key=b"a signing key for tests",
+            defer=deferred,
+            now=clock,
         )
         yield Wiki(
             pages=Pages(session, search_index=search_index, attachments=attachments, defer=deferred),
@@ -116,6 +122,7 @@ async def wiki(sessions):
             author=author,
             hub_id=hub.id,
             storage=storage,
+            clock=clock,
             deferred=deferred,
             search_index=search_index,
             sessions=sessions,

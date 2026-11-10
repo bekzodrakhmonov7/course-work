@@ -50,7 +50,7 @@ async def add_attachment(
 ) -> uuid.UUID:
     attachment_id = uuid.uuid4()
     path = f"{page_id}/{attachment_id}/{filename}"
-    await storage.upload_file(path, data, content_type)
+    await storage.upload_file(path, data)
     async with sessions() as session:
         session.add(
             Attachment(
@@ -412,7 +412,7 @@ async def test_saving_and_deleting_content_over_http_keeps_the_index_in_step(ses
     app = create_app()
     app.dependency_overrides[get_db] = override_get_db
     app.dependency_overrides[get_search_index] = lambda: index
-    app.dependency_overrides[get_storage] = lambda: (lambda: storage)
+    app.dependency_overrides[get_storage] = lambda: storage
     app.state.limiter.reset()
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:

@@ -75,7 +75,7 @@ class SearchIndex:
       extractor        `.html(html, title)` and `.file(bytes, content_type, filename)`
                        return passage texts and raise ExtractionError
       embeddings       returns the embedding model, or None when none is configured
-      storage          returns the attachment storage (`.download_file(path)`)
+      storage          the attachment storage (`.download_file(path)`)
     """
 
     def __init__(
@@ -84,7 +84,7 @@ class SearchIndex:
         session_factory: async_sessionmaker[AsyncSession],
         extractor: Any,
         embeddings: Callable[[], Any | None],
-        storage: Callable[[], Any],
+        storage: Any,
     ):
         self._sessions = session_factory
         self._extractor = extractor
@@ -211,7 +211,7 @@ class SearchIndex:
             page_id, hub_id = page.id, page.hub_id
 
         try:
-            data = await self._storage().download_file(attachment.storage_path)
+            data = await self._storage.download_file(attachment.storage_path)
         except Exception as exc:
             raise _SyncFailed(f"download failed ({type(exc).__name__})") from exc
         texts = await self._extract(self._extractor.file, data, attachment.content_type, attachment.filename)

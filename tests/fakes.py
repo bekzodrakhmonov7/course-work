@@ -6,7 +6,7 @@ from course_work.services.search_index import ExtractionError, SearchIndex
 
 
 class FakeStorageService:
-    """In-memory stand-in for Supabase Storage."""
+    """In-memory stand-in for attachment storage."""
 
     def __init__(self):
         self._files: dict[str, bytes] = {}
@@ -14,7 +14,6 @@ class FakeStorageService:
         self.fail_uploads = False
         self.fail_downloads = False
         self.fail_deletes = False
-        self.fail_signing = False
 
     def has(self, path: str) -> bool:
         return path in self._files
@@ -24,11 +23,10 @@ class FakeStorageService:
         """Every path that has bytes under it now."""
         return list(self._files)
 
-    async def upload_file(self, path: str, content: bytes, content_type: str) -> str:
+    async def upload_file(self, path: str, content: bytes) -> None:
         if self.fail_uploads:
             raise RuntimeError("Storage is unavailable")
         self._files[path] = content
-        return path
 
     async def download_file(self, path: str) -> bytes:
         self.downloads += 1
@@ -41,10 +39,15 @@ class FakeStorageService:
             raise RuntimeError("Storage is unavailable")
         self._files.pop(path, None)
 
-    async def generate_signed_url(self, path: str, expires_in: int = 900) -> str:
-        if self.fail_signing:
-            raise RuntimeError("Storage is unavailable")
-        return f"http://fake-supabase.test/download/{path}?expires_in={expires_in}"
+
+class Clock:
+    """The time as `Attachments` reads it. Tests move it forward by adding to `now`."""
+
+    def __init__(self):
+        self.now = 1_800_000_000.0
+
+    def __call__(self) -> float:
+        return self.now
 
 
 class Deferred:
@@ -113,5 +116,5 @@ def make_search_index(session_factory, *, extractor=None, embedding="default", s
         session_factory=session_factory,
         extractor=extractor or FakeExtractor(),
         embeddings=lambda: embedding,
-        storage=lambda: storage,
+        storage=storage,
     )

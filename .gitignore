@@ -9,8 +9,8 @@ wheels/
 # Virtual environments
 .venv
 
-# Local storage uploads
-uploads/
+# Attachment bytes (WIKI_ATTACHMENTS_DIR)
+var/
 
 # Environment files
 .env

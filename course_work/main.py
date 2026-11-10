@@ -18,6 +18,7 @@ from course_work.services.storage import get_storage_service
 # The HTTP status that tells the client about each refused attachment operation.
 _ATTACHMENT_REFUSALS = (
     (attachment_rules.NotFound, 404),
+    (attachment_rules.SignedLinkRefused, 403),
     (attachment_rules.TooLarge, 413),
     (attachment_rules.UnsupportedType, 415),
     (attachment_rules.StorageFailed, 502),
@@ -36,13 +37,13 @@ def create_app() -> FastAPI:
         openapi_url="/openapi.json" if is_dev else None,
     )
     app.state.limiter = limiter
-    # The embedding model and the storage client are looked up on each use, so
-    # the app starts (and pages save) where neither is configured.
+    # The embedding model is looked up on each use, so the app starts (and
+    # pages save) where none is configured.
     app.state.search_index = SearchIndex(
         session_factory=AsyncSessionLocal,
         extractor=DoclingExtractor(),
         embeddings=get_embedding,
-        storage=get_storage_service,
+        storage=get_storage_service(),
     )
 
     origins = [o.strip() for o in settings.cors_origins.split(",") if o.strip()]

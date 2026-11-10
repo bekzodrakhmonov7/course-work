@@ -66,16 +66,9 @@ def attachment_type(content_type: str | None) -> AttachmentType | None:
 
 
 def is_image(content_type: str | None) -> bool:
-    """Whether an attachment of this content type is shown as an image.
-
-    Also answers for attachments stored before their type stopped being
-    accepted (SVG was, for a few days): those keep being told by the "image/"
-    prefix, as they were when they were added.
-    """
+    """Whether an attachment of this content type is shown as an image."""
     kind = attachment_type(content_type)
-    if kind is not None:
-        return kind.is_image
-    return normalized(content_type).startswith("image/")
+    return kind is not None and kind.is_image
 
 
 def accepted_types() -> str:

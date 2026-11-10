@@ -23,10 +23,9 @@ class Settings(BaseSettings):
     # Comma-separated list of allowed CORS origins. Defaults to local dev origins.
     cors_origins: str = "http://localhost:3000,http://localhost:8000"
 
-    # Supabase Storage Configuration (required)
-    supabase_url: str | None = None
-    supabase_key: str | None = None
-    supabase_bucket: str = "attachments"
+    # Where the bytes of attachments are kept on disk. A relative path is taken
+    # from the project root.
+    attachments_dir: str = "var/attachments"
 
     # AI Configuration (env-only — no DB settings tables)
     ai_llm_provider: str | None = None

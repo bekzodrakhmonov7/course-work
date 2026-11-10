@@ -11,7 +11,6 @@ import uuid
 import pytest
 
 from course_work.bootstrap import bootstrap_starter_hub
-from course_work.services.attachments import Attachments
 from course_work.services.pages import (
     AlreadyLatest,
     InvalidMove,
@@ -27,13 +26,6 @@ async def attach(wiki: Wiki, page_id: uuid.UUID, data: bytes = b"bytes", filenam
     """Add an attachment to the page; returns where its bytes are in storage."""
     added = await wiki.attachments.add(wiki.hub_id, page_id, wiki.author, filename, "text/plain", data)
     return added.storage_path
-
-
-def attachments_over(wiki: Wiki, storage) -> Attachments:
-    """The wiki's attachments, reaching storage through another lookup."""
-    return Attachments(
-        wiki.session, search_index=wiki.search_index, storage=storage, defer=wiki.deferred
-    )
 
 
 # ---------- create ----------
@@ -374,27 +366,6 @@ async def test_a_page_is_deleted_even_when_storage_cannot_erase_its_bytes(wiki: 
     with pytest.raises(PageNotFound):
         await wiki.pages.get(wiki.hub_id, page.id)
     # The bytes left behind are named in a warning, so they can be erased by hand.
-    assert len(warnings_naming(caplog, path)) == 1
-
-
-async def test_a_page_is_deleted_even_where_no_storage_is_configured(wiki: Wiki, caplog):
-    def no_storage():
-        raise ValueError("WIKI_SUPABASE_URL and WIKI_SUPABASE_KEY must be set")
-
-    pages = Pages(
-        wiki.session,
-        search_index=wiki.search_index,
-        attachments=attachments_over(wiki, no_storage),
-        defer=wiki.deferred,
-    )
-    page = await pages.create(wiki.hub_id, wiki.author, "With attachments")
-    path = await attach(wiki, page.id)
-
-    await pages.delete(wiki.hub_id, page.id)
-    await wiki.deferred.run()
-
-    with pytest.raises(PageNotFound):
-        await pages.get(wiki.hub_id, page.id)
     assert len(warnings_naming(caplog, path)) == 1
 
 
