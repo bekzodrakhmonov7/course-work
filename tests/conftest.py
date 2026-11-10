@@ -69,25 +69,32 @@ async def _ensure_test_database() -> None:
 
 
 @pytest.fixture
-async def sessions():
-    """A session factory over the wiki's tables, empty, in a schema dropped after the test."""
+async def empty_schema():
+    """An engine working in a schema of its own, with nothing in it; the schema is dropped after the test."""
     await _ensure_test_database()
     schema = f"wiki_test_{uuid.uuid4().hex[:12]}"
     admin = create_async_engine(TEST_DATABASE_URL)
     async with admin.begin() as connection:
         await connection.execute(text(f'CREATE SCHEMA "{schema}"'))
+    # `public` stays on the path: the vector type lives there.
     engine = create_async_engine(
         TEST_DATABASE_URL, connect_args={"server_settings": {"search_path": f"{schema},public"}}
     )
     try:
-        async with engine.begin() as connection:
-            await connection.run_sync(Base.metadata.create_all)
-        yield async_sessionmaker(engine, expire_on_commit=False)
+        yield engine
     finally:
         await engine.dispose()
         async with admin.begin() as connection:
             await connection.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
         await admin.dispose()
+
+
+@pytest.fixture
+async def sessions(empty_schema):
+    """A session factory over the wiki's tables, empty."""
+    async with empty_schema.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+    return async_sessionmaker(empty_schema, expire_on_commit=False)
 
 
 @pytest.fixture

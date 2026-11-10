@@ -1,3 +1,4 @@
+import asyncio
 from logging.config import fileConfig
 
 from alembic import context
@@ -9,7 +10,13 @@ from course_work.database import Base
 from course_work import models  # noqa: F401
 
 config = context.config
-if config.config_file_name is not None:
+
+# A caller that is already connected hands its connection in through
+# `config.attributes["connection"]` (the tests do, to migrate a throwaway
+# schema); the migrations then run on it, and logging is left as the caller set it.
+handed_connection = config.attributes.get("connection")
+
+if config.config_file_name is not None and handed_connection is None:
     fileConfig(config.config_file_name)
 
 target_metadata = Base.metadata
@@ -51,7 +58,7 @@ async def run_migrations_online() -> None:
 
 if context.is_offline_mode():
     run_migrations_offline()
+elif handed_connection is not None:
+    do_run_migrations(handed_connection)
 else:
-    import asyncio
-
     asyncio.run(run_migrations_online())
