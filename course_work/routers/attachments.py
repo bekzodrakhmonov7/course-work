@@ -1,3 +1,10 @@
+"""HTTP routes for attachments: who may do what, and how bytes travel over HTTP.
+
+The rules about attachments live in `course_work.services.attachments`; a
+refusal raised there (`AttachmentError`) is turned into a response by the
+handler in `create_app`.
+"""
+
 from urllib.parse import quote
 from uuid import UUID
 
@@ -19,9 +26,6 @@ from course_work.rate_limit import limiter
 from course_work.schemas import AttachmentPublic, SignedUrlResponse
 from course_work.services.attachments import Attachments
 
-# The routes check who may act (the hub exists, the user's hub role) and speak
-# HTTP; every rule about attachments is in `Attachments`, whose refusals
-# `create_app` turns into responses.
 router = APIRouter(tags=["attachments"])
 
 

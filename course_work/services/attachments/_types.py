@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-_MB = 1024 * 1024
+MB = 1024 * 1024
 
 
 @dataclass(frozen=True)
@@ -22,15 +22,15 @@ class AttachmentType:
 
 
 def _image(content_type: str, name: str) -> AttachmentType:
-    return AttachmentType(content_type, name, max_bytes=10 * _MB, is_image=True)
+    return AttachmentType(content_type, name, max_bytes=10 * MB, is_image=True)
 
 
 def _document(content_type: str, name: str) -> AttachmentType:
-    return AttachmentType(content_type, name, max_bytes=50 * _MB)
+    return AttachmentType(content_type, name, max_bytes=50 * MB)
 
 
 def _text(content_type: str, name: str) -> AttachmentType:
-    return AttachmentType(content_type, name, max_bytes=50 * _MB, has_signature=False)
+    return AttachmentType(content_type, name, max_bytes=50 * MB, has_signature=False)
 
 
 # SVG and HTML are left out on purpose: both can carry scripts.
@@ -63,6 +63,19 @@ def normalized(content_type: str | None) -> str:
 def attachment_type(content_type: str | None) -> AttachmentType | None:
     """The attachment type a content type names, or None if the wiki does not accept it."""
     return _BY_CONTENT_TYPE.get(normalized(content_type))
+
+
+def is_image(content_type: str | None) -> bool:
+    """Whether an attachment of this content type is shown as an image.
+
+    Also answers for attachments stored before their type stopped being
+    accepted (SVG was, for a few days): those keep being told by the "image/"
+    prefix, as they were when they were added.
+    """
+    kind = attachment_type(content_type)
+    if kind is not None:
+        return kind.is_image
+    return normalized(content_type).startswith("image/")
 
 
 def accepted_types() -> str:

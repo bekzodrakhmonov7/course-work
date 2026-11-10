@@ -7,12 +7,14 @@ HTTP; the fixtures are in tests/conftest.py.
 """
 
 import uuid
+from datetime import UTC, datetime
 
 import pytest
 from sqlalchemy import delete
 from sqlalchemy.exc import IntegrityError
 
 from course_work.models import Page
+from course_work.schemas import AttachmentPublic
 from course_work.services.attachments import (
     AttachmentNotFound,
     Attachments,
@@ -196,6 +198,35 @@ async def test_no_bytes_stay_behind_when_the_page_is_deleted_while_they_upload(w
     # The session is still good for the next operation.
     with pytest.raises(PageNotFound):
         await attachments.of_page(hub_id, page_id)
+
+
+# ---------- what the client is told about an attachment ----------
+
+
+@pytest.mark.parametrize(
+    "content_type, shown_as_image",
+    [
+        ("image/png", True),
+        ("application/pdf", False),
+        ("text/plain", False),
+        # Stored while SVG was still accepted; it was an image then and stays one.
+        ("image/svg+xml", True),
+    ],
+)
+def test_an_attachment_is_presented_as_an_image_by_its_attachment_type(content_type, shown_as_image):
+    now = datetime.now(UTC)
+    public = AttachmentPublic(
+        id=uuid.uuid4(),
+        page_id=uuid.uuid4(),
+        filename="thing",
+        content_type=content_type,
+        file_size=1,
+        created_by_id=None,
+        created_at=now,
+        updated_at=now,
+    )
+
+    assert public.is_image is shown_as_image
 
 
 # ---------- of_page ----------

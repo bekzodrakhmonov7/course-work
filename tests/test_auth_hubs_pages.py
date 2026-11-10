@@ -460,7 +460,7 @@ async def test_refused_attachment_operations_answer_with_a_status_and_a_reason(
     async def upload(filename: str, data: bytes, content_type: str, to: str = attachments_url):
         return await client.post(to, headers=headers, files={"file": (filename, data, content_type)})
 
-    async def refused(response, status_code: int, reason: str) -> None:
+    def refused(response, status_code: int, reason: str) -> None:
         assert response.status_code == status_code, response.text
         assert reason in response.json()["detail"]
 
@@ -470,29 +470,29 @@ async def test_refused_attachment_operations_answer_with_a_status_and_a_reason(
     nowhere = "00000000-0000-0000-0000-000000000000"
 
     # 415: not an accepted attachment type, or not the type it claims to be
-    await refused(await upload("evil.exe", b"MZ" + b"\x00" * 100, "application/x-msdownload"), 415, "Unsupported file type")
-    await refused(await upload("pic.png", b"%PDF-1.4\n", "image/png"), 415, "does not match declared type")
+    refused(await upload("evil.exe", b"MZ" + b"\x00" * 100, "application/x-msdownload"), 415, "Unsupported file type")
+    refused(await upload("pic.png", b"%PDF-1.4\n", "image/png"), 415, "does not match declared type")
     # 413: over the size limit of its attachment type (10 MB for an image)
-    await refused(await upload("big.png", png + b"\x00" * (10 * 1024 * 1024), "image/png"), 413, "File too large")
+    refused(await upload("big.png", png + b"\x00" * (10 * 1024 * 1024), "image/png"), 413, "File too large")
     # 400: a signed link outside one minute to one hour
-    await refused(
+    refused(
         await client.get(f"{attachment_url}/signed-url?expires_in=59", headers=headers),
         400,
         "expires_in must be between 60 and 3600 seconds",
     )
     # 404: no such attachment on the page, or no such page in the hub
-    await refused(await client.get(f"{attachments_url}/{nowhere}/download", headers=headers), 404, "Attachment not found")
-    await refused(await client.delete(f"{attachments_url}/{nowhere}", headers=headers), 404, "Attachment not found")
-    await refused(
+    refused(await client.get(f"{attachments_url}/{nowhere}/download", headers=headers), 404, "Attachment not found")
+    refused(await client.delete(f"{attachments_url}/{nowhere}", headers=headers), 404, "Attachment not found")
+    refused(
         await upload("pic.png", png, "image/png", to=f"/hubs/{hub_id}/pages/{nowhere}/attachments"),
         404,
         "Page not found",
     )
     # 502: storage did not do its part
     fake_storage.fail_uploads = fake_storage.fail_downloads = fake_storage.fail_signing = True
-    await refused(await upload("pic.png", png, "image/png"), 502, "Failed to store file in storage")
-    await refused(await client.get(f"{attachment_url}/download", headers=headers), 502, "Failed to retrieve file from storage")
-    await refused(await client.get(f"{attachment_url}/signed-url", headers=headers), 502, "Failed to get a signed link from storage")
+    refused(await upload("pic.png", png, "image/png"), 502, "Failed to store file in storage")
+    refused(await client.get(f"{attachment_url}/download", headers=headers), 502, "Failed to retrieve file from storage")
+    refused(await client.get(f"{attachment_url}/signed-url", headers=headers), 502, "Failed to get a signed link from storage")
 
     # Nothing but the first upload was added.
     listed = await client.get(attachments_url, headers=headers)

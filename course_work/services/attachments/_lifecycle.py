@@ -5,10 +5,10 @@ from __future__ import annotations
 import logging
 import re
 import uuid
-from collections.abc import Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
+from typing import Protocol, TypeVar
 from uuid import UUID
 
 import filetype
@@ -18,12 +18,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from course_work.models import Attachment, Page, User
 from course_work.services.search_index import SearchIndex
 
-from ._types import AttachmentType, accepted_types, attachment_type, normalized
+from ._types import MB, AttachmentType, accepted_types, attachment_type, normalized
 
 logger = logging.getLogger(__name__)
 
-SHORTEST_SIGNED_LINK = 60
-LONGEST_SIGNED_LINK = 3600
+_T = TypeVar("_T")
+
+SHORTEST_SIGNED_LINK_SECONDS = 60
+LONGEST_SIGNED_LINK_SECONDS = 3600
 
 
 class Storage(Protocol):
@@ -73,7 +75,8 @@ class InvalidExpiry(AttachmentError):
 
     def __init__(self):
         super().__init__(
-            f"expires_in must be between {SHORTEST_SIGNED_LINK} and {LONGEST_SIGNED_LINK} seconds"
+            f"expires_in must be between {SHORTEST_SIGNED_LINK_SECONDS} "
+            f"and {LONGEST_SIGNED_LINK_SECONDS} seconds"
         )
 
 
@@ -102,7 +105,11 @@ class Attachments:
 
     Rules kept here, and nowhere else:
       - an attachment is of an accepted attachment type, within that type's
-        size limit, and its bytes are what their declared type says;
+        size limit, and its bytes are what their declared type says. The
+        attachment types (`ATTACHMENT_TYPES`) are the one table of what may
+        be an attachment. Which of them have text to search is not kept
+        there: the search index's extractor knows what it can read, and an
+        attachment it cannot read simply has no passages;
       - an attachment never exists without its bytes: adding stores the bytes
         before the row, deleting removes the row before the bytes. Bytes may
         outlive their row (they are logged, and nothing refers to them);
@@ -158,27 +165,23 @@ class Attachments:
         self, hub_id: UUID, page_id: UUID, attachment_id: UUID, expires_in: int = 900
     ) -> str:
         """A signed link to the attachment's bytes that stops working after `expires_in` seconds."""
-        if not SHORTEST_SIGNED_LINK <= expires_in <= LONGEST_SIGNED_LINK:
+        if not SHORTEST_SIGNED_LINK_SECONDS <= expires_in <= LONGEST_SIGNED_LINK_SECONDS:
             raise InvalidExpiry()
         attachment = await self._find(hub_id, page_id, attachment_id)
-        try:
-            return await self._storage().generate_signed_url(
-                attachment.storage_path, expires_in=expires_in
-            )
-        except Exception as error:
-            raise _storage_failed(
-                "Failed to get a signed link from storage", attachment_id, error
-            ) from error
+        return await self._from_storage(
+            lambda storage: storage.generate_signed_url(attachment.storage_path, expires_in=expires_in),
+            "Failed to get a signed link from storage",
+            attachment_id,
+        )
 
     async def read(self, hub_id: UUID, page_id: UUID, attachment_id: UUID) -> Download:
         """The attachment's bytes, whole."""
         attachment = await self._find(hub_id, page_id, attachment_id)
-        try:
-            data = await self._storage().download_file(attachment.storage_path)
-        except Exception as error:
-            raise _storage_failed(
-                "Failed to retrieve file from storage", attachment_id, error
-            ) from error
+        data = await self._from_storage(
+            lambda storage: storage.download_file(attachment.storage_path),
+            "Failed to retrieve file from storage",
+            attachment_id,
+        )
         return Download(
             filename=_safe_filename(attachment.filename),
             content_type=attachment.content_type or "application/octet-stream",
@@ -213,10 +216,11 @@ class Attachments:
 
         attachment_id = uuid.uuid4()
         path = f"{hub_id}/{page_id}/{attachment_id}/{filename}"
-        try:
-            await self._storage().upload_file(path, data, kind.content_type)
-        except Exception as error:
-            raise _storage_failed("Failed to store file in storage", attachment_id, error) from error
+        await self._from_storage(
+            lambda storage: storage.upload_file(path, data, kind.content_type),
+            "Failed to store file in storage",
+            attachment_id,
+        )
 
         attachment = Attachment(
             id=attachment_id,
@@ -275,6 +279,22 @@ class Attachments:
 
     # ----- implementation -----
 
+    async def _from_storage(
+        self,
+        ask: Callable[[Storage], Awaitable[_T]],
+        refusal: str,
+        attachment_id: UUID,
+    ) -> _T:
+        """What storage answers to `ask`; `StorageFailed(refusal)` if it fails or is not configured."""
+        try:
+            return await ask(self._storage())
+        except Exception as error:
+            logger.error(
+                "Attachments: %s (attachment %s): %s: %s",
+                refusal, attachment_id, type(error).__name__, error,
+            )
+            raise StorageFailed(refusal) from error
+
     async def _require_page(self, hub_id: UUID, page_id: UUID) -> None:
         found = await self._session.scalar(
             select(Page.id).where(Page.id == page_id, Page.hub_id == hub_id)
@@ -303,7 +323,7 @@ def _accepted(content_type: str | None, data: bytes) -> AttachmentType:
     if len(data) > kind.max_bytes:
         raise TooLarge(
             f"File too large ({len(data)} bytes). "
-            f"Maximum size for this file type is {kind.max_bytes // (1024 * 1024)} MB."
+            f"Maximum size for this file type is {kind.max_bytes // MB} MB."
         )
     if kind.has_signature:
         # A declared type is only a claim; the first bytes show what the content is.
@@ -331,13 +351,6 @@ def _safe_filename(raw: str | None) -> str:
     if not name or name in (".", ".."):
         return "unnamed_file"
     return name[:255]
-
-
-def _storage_failed(message: str, attachment_id: UUID, error: Exception) -> StorageFailed:
-    logger.error(
-        "Attachments: %s (attachment %s): %s: %s", message, attachment_id, type(error).__name__, error
-    )
-    return StorageFailed(message)
 
 
 async def _erase_bytes(storage: Callable[[], Storage], paths: list[str]) -> None:

@@ -19,7 +19,7 @@ from ._lifecycle import (
     TooLarge,
     UnsupportedType,
 )
-from ._types import ATTACHMENT_TYPES, AttachmentType, attachment_type
+from ._types import ATTACHMENT_TYPES, AttachmentType, attachment_type, is_image
 
 __all__ = [
     "ATTACHMENT_TYPES",
@@ -38,4 +38,5 @@ __all__ = [
     "TooLarge",
     "UnsupportedType",
     "attachment_type",
+    "is_image",
 ]

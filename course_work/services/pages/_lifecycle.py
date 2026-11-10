@@ -317,4 +317,3 @@ class Pages:
         await self._session.commit()
         self._defer(self._search_index.sync_page, page_id)
         return await self.get(hub_id, page_id)
-

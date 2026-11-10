@@ -121,7 +121,7 @@ def _convert_and_chunk(content: bytes | str, suffix: str, what: str) -> list[str
 # of the temporary file. This says how to read text, not what may be an
 # attachment (the attachments module decides that): a content type missing
 # here simply has no text for the search index, as with images (no OCR) and
-# the legacy rtf and doc formats.
+# legacy rtf and doc attachments.
 # txt and csv go in as .md because Docling's DocumentConverter does not have
 # default pipeline options for those formats (crashes on init).
 _SUFFIX_FOR_BYTES = {

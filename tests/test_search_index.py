@@ -4,19 +4,16 @@ Every test runs on in-memory SQLite. Set WIKI_TEST_DATABASE_URL to a Postgres
 database that has the pgvector extension available (for example
 postgresql://postgres:postgres@localhost:5432/postgres) to run the same tests
 against the production ranking path as well; each run works in a throwaway
-schema and drops it afterwards.
+schema and drops it afterwards. The `sessions` fixture is in tests/conftest.py.
 """
 
-import os
 import uuid
 
 import pytest
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import delete, text, update
+from sqlalchemy import delete, update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
-
-os.environ.setdefault("WIKI_JWT_SECRET_KEY", "a" * 64)
 
 from course_work.database import Base
 from course_work.deps import get_db, get_search_index, get_storage
@@ -29,50 +26,6 @@ from tests.fakes import (
     fake_embedding,
     make_search_index,
 )
-
-
-# ---------- database: SQLite always, Postgres on request ----------
-
-
-@pytest.fixture(params=["sqlite", "postgres"])
-async def sessions(request):
-    if request.param == "sqlite":
-        engine = create_async_engine(
-            "sqlite+aiosqlite://",
-            connect_args={"check_same_thread": False},
-            poolclass=StaticPool,
-        )
-        async with engine.begin() as connection:
-            await connection.run_sync(Base.metadata.create_all)
-        yield async_sessionmaker(engine, expire_on_commit=False)
-        await engine.dispose()
-        return
-
-    url = os.environ.get("WIKI_TEST_DATABASE_URL")
-    if not url:
-        pytest.skip("set WIKI_TEST_DATABASE_URL to run against Postgres with pgvector")
-    if url.startswith("postgresql://"):
-        url = url.replace("postgresql://", "postgresql+asyncpg://", 1)
-
-    schema = f"search_index_test_{uuid.uuid4().hex[:12]}"
-    admin = create_async_engine(url)
-    async with admin.begin() as connection:
-        await connection.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
-        await connection.execute(text(f'CREATE SCHEMA "{schema}"'))
-    # Tables go into the throwaway schema; the vector type is found in the
-    # schema the extension lives in (public locally, extensions on Supabase).
-    engine = create_async_engine(
-        url, connect_args={"server_settings": {"search_path": f"{schema},public,extensions"}}
-    )
-    try:
-        async with engine.begin() as connection:
-            await connection.run_sync(Base.metadata.create_all)
-        yield async_sessionmaker(engine, expire_on_commit=False)
-    finally:
-        await engine.dispose()
-        async with admin.begin() as connection:
-            await connection.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
-        await admin.dispose()
 
 
 # ---------- seeding content directly in the database ----------

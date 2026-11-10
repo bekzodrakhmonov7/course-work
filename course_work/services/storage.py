@@ -110,7 +110,7 @@ class StorageService:
         """Deletes a file from Supabase Storage.
 
         Raises RuntimeError if Supabase refuses. A file that is already gone
-        counts as deleted.
+        ("Object not found") counts as deleted; a missing bucket does not.
         """
         encoded_path = _encode_object_path(path)
         url = f"{self.supabase_url}/storage/v1/object/{self.bucket}/{encoded_path}"
@@ -120,7 +120,7 @@ class StorageService:
         }
         async with httpx.AsyncClient() as client:
             resp = await client.delete(url, headers=headers)
-            if resp.is_success or resp.status_code == 404 or "not found" in resp.text.lower():
+            if resp.is_success or "object not found" in resp.text.lower():
                 return
             raise RuntimeError(
                 f"Failed to delete file from Supabase Storage: {resp.status_code} {resp.text}"
