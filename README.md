@@ -1,34 +1,53 @@
 # Course Work Wiki
 
-FastAPI backend foundation for a Confluence-like knowledge management system with project spaces, RBAC, page versioning, and persistent audit logs.
+A Confluence-like knowledge base: people organise pages into hubs, keep every edit as a version, attach files, and ask a chat assistant questions grounded in hub content.
+
+A FastAPI backend, a Next.js frontend, and Postgres with pgvector. Everything runs on one machine: the database comes from Docker Compose, and attachments are files on disk. The project's vocabulary is in [GLOSSARY.md](GLOSSARY.md), and the reasons behind its less obvious decisions are in [docs/adr](docs/adr).
 
 ## Setup
 
-1. Create a `.env` file from `.env.example` and set `WIKI_DATABASE_URL` to the Supabase Postgres connection string.
-2. Set `WIKI_JWT_SECRET_KEY` to a long random value before sharing or deploying the app.
-3. Install dependencies with `uv sync`.
+You need Docker, [uv](https://docs.astral.sh/uv/) and Node.js.
 
-## Database
+1. Start the database:
 
-Run migrations against the configured Postgres database:
+   ```bash
+   docker compose up -d --wait
+   ```
 
-```bash
-alembic upgrade head
-```
+2. Create `.env` from `.env.example` and set `WIKI_JWT_SECRET_KEY` to a long random value. It has no default, and the backend does not start without it.
 
-Supabase connection strings should include `?sslmode=require`; this encrypts the connection without requiring a local CA file. If you use `sslmode=verify-ca` or `sslmode=verify-full`, set `WIKI_DATABASE_CA_CERT_PATH` to the downloaded Supabase certificate path.
+3. Install the dependencies and create the tables:
+
+   ```bash
+   uv sync
+   uv run alembic upgrade head
+   npm install --prefix frontend
+   ```
+
+Nothing else needs configuring. The default `WIKI_DATABASE_URL` is the Compose database, and attachments go to `var/attachments`.
+
+The chat assistant and search need an AI provider, set through the `WIKI_AI_*` variables in `.env.example`. Without one, pages and attachments work, search finds nothing, and the assistant does not answer.
 
 ## Run
 
 ```bash
-fastapi dev course_work/main.py
+uv run fastapi dev course_work/main.py
 ```
-
-The legacy entrypoint also starts the API server:
 
 ```bash
-python main.py
+npm run dev --prefix frontend
 ```
+
+The wiki is at http://localhost:3000; the frontend proxies `/api` to the backend on port 8000.
+
+## Where the data is
+
+- **Pages, versions, users, the search index:** the Compose volume `postgres-data`. `docker compose down` keeps it; `docker compose down -v` deletes it.
+- **Attachment bytes:** `var/attachments`, or wherever `WIKI_ATTACHMENTS_DIR` points.
+
+A backup is a database dump plus that directory.
+
+If port 5432 is taken, set `WIKI_POSTGRES_PORT` for Compose and put the same port in `WIKI_DATABASE_URL`. Use `127.0.0.1` rather than `localhost` in that URL: the port is published on IPv4 only, and on Windows each new connection to `localhost` first spends two seconds trying IPv6.
 
 ## Tests
 
@@ -36,6 +55,12 @@ python main.py
 uv run pytest
 ```
 
-## Auth Bootstrap
+```bash
+npm test --prefix frontend
+```
 
-The first registered user becomes a global administrator. Public registration is disabled after bootstrap unless `WIKI_ALLOW_PUBLIC_REGISTRATION=true`. Global administrators can create users, create projects, list users, and read global audit logs. Project administrators can assign users to projects and read project audit logs.
+The backend tests need the Compose database running. They work in a database of their own, `course_work_test`, and never touch the development data.
+
+## The first user
+
+The first user to register becomes a superadmin and gets a starter hub. After that registration is closed unless `WIKI_ALLOW_PUBLIC_REGISTRATION=true`; a global admin creates the other users and the hubs, and a hub admin decides who is a member of a hub.
