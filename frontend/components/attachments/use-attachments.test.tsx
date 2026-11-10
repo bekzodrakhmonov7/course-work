@@ -110,6 +110,26 @@ describe("useAttachments", () => {
     });
   });
 
+  it("marks an image reference to a file attachment unavailable, and leaves a file link to it alone", async () => {
+    const api = setup();
+    const signedUrl = vi.spyOn(api.attachments, "signedUrl");
+    const { container } = renderWithApi(
+      <Content
+        html='<img src="attachment:doc-1"><a href="attachment:doc-1">report.pdf</a>'
+        attachments={[IMAGE, DOC]}
+      />,
+      api
+    );
+    await waitFor(() => {
+      expect(content(container).querySelector("img")?.getAttribute("data-unavailable")).toBe("true");
+    });
+    // The reference stays as it is, and the refusal is not asked for again.
+    expect(content(container).querySelector("img")?.getAttribute("src")).toBe("attachment:doc-1");
+    await new Promise((r) => setTimeout(r, 120));
+    expect(signedUrl).toHaveBeenCalledTimes(1);
+    expect(content(container).querySelector("a")?.hasAttribute("data-unavailable")).toBe(false);
+  });
+
   it("leaves a file link's href as the attachment reference and adds no handshake attributes", async () => {
     const api = setup();
     const signedUrl = vi.spyOn(api.attachments, "signedUrl");

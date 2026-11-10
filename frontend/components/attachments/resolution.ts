@@ -24,8 +24,14 @@ export interface SignedLinkEntry {
 
 export interface ResolutionCache {
   links: Map<string, SignedLinkEntry>;
-  /** Ids the API refused a signed link for (see `isRefusal`). Terminal. */
+  /** Ids the page does not own any more (404/403 from the API). Terminal. */
   unavailable: Set<string>;
+  /**
+   * Ids the page owns but the API makes no signed link for (see `isRefusal`):
+   * the attachment is not an image. Terminal, and only image references to it
+   * are unavailable; a file link to the same attachment still downloads.
+   */
+  noSignedLink: Set<string>;
   /** Ids with a signed-link request in flight. */
   pending: Set<string>;
   /** Ids that failed transiently, with the epoch ms before which not to retry. */
@@ -39,7 +45,13 @@ export interface ResolvePlan {
 }
 
 export function createResolutionCache(): ResolutionCache {
-  return { links: new Map(), unavailable: new Set(), pending: new Set(), retryAfter: new Map() };
+  return {
+    links: new Map(),
+    unavailable: new Set(),
+    noSignedLink: new Set(),
+    pending: new Set(),
+    retryAfter: new Map(),
+  };
 }
 
 export function planResolution(
@@ -59,6 +71,11 @@ export function planResolution(
     }
     // A known file link needs no signed link until it is clicked.
     if (ref.kind === "link") continue;
+
+    if (cache.noSignedLink.has(ref.id)) {
+      plan.unavailable.push(ref);
+      continue;
+    }
 
     const cached = cache.links.get(ref.id);
     if (cached && now < cached.freshUntil) {
@@ -88,10 +105,10 @@ export interface SignedLinkResponse {
 export type FetchSignedUrl = (attachmentId: string) => Promise<SignedLinkResponse>;
 
 /**
- * Whether the API said no in a way that asking again will not change: the
- * attachment is gone or not the reader's to see, or it is not an image and so
- * gets no signed link at all. An expired session (401), a timeout (408) and a
- * rate limit (429) pass, as server and network failures do, so those are retried.
+ * Whether the API said no in a way that asking again will not change, as it
+ * does for an attachment that is not an image and so gets no signed link at
+ * all. An expired session (401), a timeout (408) and a rate limit (429) pass,
+ * as server and network failures do, so those are retried.
  */
 function isRefusal(err: unknown): boolean {
   if (!isApiError(err)) return false;
@@ -133,8 +150,10 @@ export function createAttachmentResolver(
       cache.retryAfter.delete(id);
       return res.url;
     } catch (err) {
-      if (isRefusal(err)) {
+      if (isApiError(err, "not_found") || isApiError(err, "forbidden")) {
         cache.unavailable.add(id);
+      } else if (isRefusal(err)) {
+        cache.noSignedLink.add(id);
       } else {
         cache.retryAfter.set(id, now() + retryDelayMs);
         console.error("Failed to resolve attachment signed link:", id, err);

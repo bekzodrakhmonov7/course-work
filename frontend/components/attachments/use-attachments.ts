@@ -143,10 +143,12 @@ function applyPlan(
   byId: Map<string, AttachmentPublic>
 ) {
   const urlById = new Map(plan.setSrc.map((s) => [s.id, s.url]));
-  const unavailable = new Set(plan.unavailable.map((u) => u.id));
+  // By kind as well as id: an image reference can be unavailable while a file
+  // link to the same attachment is not (no signed link is made for a non-image).
+  const unavailable = new Set(plan.unavailable.map((u) => `${u.kind}:${u.id}`));
 
   for (const { el, id, kind } of found) {
-    if (unavailable.has(id)) {
+    if (unavailable.has(`${kind}:${id}`)) {
       markUnavailable(el, kind);
       continue;
     }

@@ -255,7 +255,9 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
       signedUrl: async (hubId, pageId, attachmentId, expiresIn = 900) => {
         requireUser();
         page(hubId, pageId);
-        if (!state.attachments.some((a) => a.id === attachmentId)) throw notFound("Attachment");
+        const att = state.attachments.find((a) => a.id === attachmentId) ?? raise(notFound("Attachment"));
+        // As the backend does: a signed link is made for an image and nothing else.
+        if (!att.is_image) throw new ApiError("A signed link is made for images only", 400);
         return { url: `blob:fake/${attachmentId}`, expires_in: expiresIn };
       },
       download: async (hubId, pageId, attachmentId) => {

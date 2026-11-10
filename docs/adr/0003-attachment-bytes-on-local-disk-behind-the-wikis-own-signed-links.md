@@ -21,6 +21,6 @@ Storage is reduced to storing, reading and erasing bytes. The attachments module
 - Attachments are now served from the wiki's own origin, the one whose `localStorage` holds the session token. A signed link therefore serves images only, always with `X-Content-Type-Options: nosniff`; every other attachment type travels only through the authenticated download route with `Content-Disposition: attachment`. Accepting an attachment type a browser executes (SVG, HTML) would turn an upload into script running as the reader, so the exclusion of those types in `ATTACHMENT_TYPES` is now load-bearing.
 - A database dump no longer contains everything: a backup is the dump plus the attachments directory.
 - The filename is not part of the path on disk. It lives only in the attachment's row, so no filename can be illegal for the filesystem.
-- A signed link to a deleted attachment stops working at once, because the link names the attachment and not a path.
+- A signed link to a deleted attachment stops working at once, because the link names the attachment and not a path. A browser that already fetched the image may keep showing it from its own cache until the link would have expired; the server no longer serves it.
 - Changing `WIKI_JWT_SECRET_KEY` ends every session and also invalidates every outstanding signed link (at most an hour's worth).
 - The bytes are on one machine. Running the backend on more than one machine would need a shared directory or a return to an object store; the `Storage` seam is where that would plug in.
