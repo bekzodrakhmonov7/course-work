@@ -1,0 +1,26 @@
+# The wiki's only database: Postgres with pgvector.
+#
+#   docker compose up -d --wait
+#
+# The credentials match the default WIKI_DATABASE_URL, so the backend and the
+# tests reach it with no configuration. The port is published on localhost
+# only; set WIKI_POSTGRES_PORT (and WIKI_DATABASE_URL to match) if 5432 is taken.
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: course_work
+    ports:
+      - "127.0.0.1:${WIKI_POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d course_work"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  postgres-data:

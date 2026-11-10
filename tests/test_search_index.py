@@ -1,10 +1,6 @@
 """The search index, tested through its interface: sync_page, sync_attachment, rebuild, search.
 
-Every test runs on in-memory SQLite. Set WIKI_TEST_DATABASE_URL to a Postgres
-database that has the pgvector extension available (for example
-postgresql://postgres:postgres@localhost:5432/postgres) to run the same tests
-against the production ranking path as well; each run works in a throwaway
-schema and drops it afterwards. The `sessions` fixture is in tests/conftest.py.
+The `sessions` fixture is in tests/conftest.py.
 """
 
 import uuid
@@ -12,10 +8,7 @@ import uuid
 import pytest
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import delete, update
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-from sqlalchemy.pool import StaticPool
 
-from course_work.database import Base
 from course_work.deps import get_db, get_search_index, get_storage
 from course_work.main import create_app
 from course_work.models import Attachment, Hub, Page
@@ -408,13 +401,7 @@ def auth_header(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
-async def test_saving_and_deleting_content_over_http_keeps_the_index_in_step():
-    engine = create_async_engine(
-        "sqlite+aiosqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
-    )
-    async with engine.begin() as connection:
-        await connection.run_sync(Base.metadata.create_all)
-    sessions = async_sessionmaker(engine, expire_on_commit=False)
+async def test_saving_and_deleting_content_over_http_keeps_the_index_in_step(sessions):
     storage = FakeStorageService()
     index = make_search_index(sessions, storage=storage)
 
@@ -487,21 +474,8 @@ async def test_saving_and_deleting_content_over_http_keeps_the_index_in_step():
         assert deleted.status_code == 204, deleted.text
         assert await indexed_texts(index, hub) == []
 
-    await engine.dispose()
 
-
-# ---------- internal seams: vector maths and file-kind routing ----------
-
-
-def test_cosine_distance_matches_pgvector_semantics():
-    from course_work.services.search_index._vectors import cosine_distance
-
-    assert cosine_distance([1.0, 0.0], [1.0, 0.0]) == pytest.approx(0.0)
-    assert cosine_distance([1.0, 0.0], [0.0, 1.0]) == pytest.approx(1.0)
-    assert cosine_distance([1.0, 0.0], [-1.0, 0.0]) == pytest.approx(2.0)
-    # Zero padding does not change the angle; a zero vector has no direction.
-    assert cosine_distance([1.0, 2.0], [1.0, 2.0, 0.0, 0.0]) == pytest.approx(0.0)
-    assert cosine_distance([0.0, 0.0], [1.0, 0.0]) == 1.0
+# ---------- internal seams: vector padding and file-kind routing ----------
 
 
 def test_pad_vector_pads_or_truncates_to_the_stored_width():

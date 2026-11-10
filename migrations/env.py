@@ -5,7 +5,7 @@ from sqlalchemy import pool
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
 from course_work.config import get_settings
-from course_work.database import Base, _engine_options
+from course_work.database import Base
 from course_work import models  # noqa: F401
 
 config = context.config
@@ -35,14 +35,12 @@ def do_run_migrations(connection) -> None:
 
 
 async def run_migrations_online() -> None:
-    url, connect_args = _engine_options()
     configuration = config.get_section(config.config_ini_section, {})
-    configuration["sqlalchemy.url"] = url.render_as_string(hide_password=False)
+    configuration["sqlalchemy.url"] = get_settings().sqlalchemy_database_url
     connectable = async_engine_from_config(
         configuration,
         prefix="sqlalchemy.",
         poolclass=pool.NullPool,
-        connect_args=connect_args,
     )
 
     async with connectable.connect() as connection:

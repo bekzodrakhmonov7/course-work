@@ -1,19 +1,31 @@
-"""Fixtures shared by the tests of the pages and attachments interfaces.
+"""Fixtures shared by the backend tests.
 
-Every test using them runs on in-memory SQLite. Set WIKI_TEST_DATABASE_URL to a
-Postgres database with the pgvector extension available to run them there as
-well; each run works in a throwaway schema.
+Every test that touches the database runs on Postgres with pgvector: by
+default the one `docker compose up -d --wait` starts, in a database of its own
+(`course_work_test`, created on first use) so the development data is never
+touched. Each test works in a throwaway schema. Set WIKI_TEST_DATABASE_URL to
+use another Postgres.
+
+Settings are fixed here rather than read from the developer's `.env`:
+environment variables win over the file.
 """
 
 import os
 import uuid
 
-import pytest
-from sqlalchemy import event, text
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-from sqlalchemy.pool import StaticPool
+TEST_DATABASE_URL = os.environ.get(
+    "WIKI_TEST_DATABASE_URL", "postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/course_work_test"
+).replace("postgresql://", "postgresql+asyncpg://", 1)
 
-os.environ.setdefault("WIKI_JWT_SECRET_KEY", "a" * 64)
+os.environ["WIKI_DATABASE_URL"] = TEST_DATABASE_URL
+os.environ["WIKI_JWT_SECRET_KEY"] = "a" * 64
+os.environ["WIKI_ALLOW_PUBLIC_REGISTRATION"] = "false"
+
+import asyncpg
+import pytest
+from sqlalchemy import text
+from sqlalchemy.engine import make_url
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from course_work.database import Base
 from course_work.models import Hub, User
@@ -22,42 +34,50 @@ from course_work.services.pages import Pages
 from tests.fakes import Deferred, FakeStorageService, make_search_index
 from tests.wiki import Wiki
 
+_test_database_ready = False
 
-@pytest.fixture(params=["sqlite", "postgres"])
-async def sessions(request):
-    if request.param == "sqlite":
-        engine = create_async_engine(
-            "sqlite+aiosqlite://",
-            connect_args={"check_same_thread": False},
-            poolclass=StaticPool,
-        )
 
-        # Deleting a page relies on ON DELETE CASCADE, which SQLite applies only when asked.
-        @event.listens_for(engine.sync_engine, "connect")
-        def _enable_foreign_keys(dbapi_connection, _):
-            cursor = dbapi_connection.cursor()
-            cursor.execute("PRAGMA foreign_keys=ON")
-            cursor.close()
-
-        async with engine.begin() as connection:
-            await connection.run_sync(Base.metadata.create_all)
-        yield async_sessionmaker(engine, expire_on_commit=False)
-        await engine.dispose()
+async def _ensure_test_database() -> None:
+    """Create the test database and its pgvector extension once per run; fail if Postgres is not there."""
+    global _test_database_ready
+    if _test_database_ready:
         return
+    url = make_url(TEST_DATABASE_URL)
+    server = dict(host=url.host, port=url.port, user=url.username, password=url.password)
+    failure = None
+    try:
+        connection = await asyncpg.connect(**server, database="postgres")
+        try:
+            if not await connection.fetchval("SELECT 1 FROM pg_database WHERE datname = $1", url.database):
+                await connection.execute(f'CREATE DATABASE "{url.database}"')
+        finally:
+            await connection.close()
+        connection = await asyncpg.connect(**server, database=url.database)
+        try:
+            await connection.execute("CREATE EXTENSION IF NOT EXISTS vector")
+        finally:
+            await connection.close()
+    except (OSError, asyncpg.PostgresError) as error:
+        failure = f"{type(error).__name__}: {error}"
+    if failure:
+        pytest.fail(
+            f"The tests need Postgres with pgvector at {url.render_as_string(hide_password=True)}, "
+            f"and it could not be used ({failure}). Start it with: docker compose up -d --wait",
+            pytrace=False,
+        )
+    _test_database_ready = True
 
-    url = os.environ.get("WIKI_TEST_DATABASE_URL")
-    if not url:
-        pytest.skip("set WIKI_TEST_DATABASE_URL to run against Postgres with pgvector")
-    if url.startswith("postgresql://"):
-        url = url.replace("postgresql://", "postgresql+asyncpg://", 1)
 
+@pytest.fixture
+async def sessions():
+    """A session factory over the wiki's tables, empty, in a schema dropped after the test."""
+    await _ensure_test_database()
     schema = f"wiki_test_{uuid.uuid4().hex[:12]}"
-    admin = create_async_engine(url)
+    admin = create_async_engine(TEST_DATABASE_URL)
     async with admin.begin() as connection:
-        await connection.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
         await connection.execute(text(f'CREATE SCHEMA "{schema}"'))
     engine = create_async_engine(
-        url, connect_args={"server_settings": {"search_path": f"{schema},public,extensions"}}
+        TEST_DATABASE_URL, connect_args={"server_settings": {"search_path": f"{schema},public"}}
     )
     try:
         async with engine.begin() as connection:

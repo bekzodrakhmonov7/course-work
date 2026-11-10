@@ -1,19 +1,9 @@
 import pytest
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import event
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-from sqlalchemy.pool import StaticPool
 
-from course_work.config import get_settings
-from course_work.database import Base
 from course_work.deps import get_db, get_search_index, get_storage
 from course_work.main import create_app
 from tests.fakes import FakeStorageService, make_search_index
-
-# Set a valid JWT secret before any test runs (config requires min 32 chars)
-import os
-os.environ.setdefault("WIKI_JWT_SECRET_KEY", "a" * 64)
-get_settings.cache_clear()
 
 
 @pytest.fixture
@@ -22,31 +12,14 @@ async def fake_storage():
 
 
 @pytest.fixture
-async def client(fake_storage):
-    engine = create_async_engine(
-        "sqlite+aiosqlite://",
-        connect_args={"check_same_thread": False},
-        poolclass=StaticPool,
-    )
-
-    @event.listens_for(engine.sync_engine, "connect")
-    def _enable_fk(dbapi_conn, _):
-        cursor = dbapi_conn.cursor()
-        cursor.execute("PRAGMA foreign_keys=ON")
-        cursor.close()
-
-    async with engine.begin() as connection:
-        await connection.run_sync(Base.metadata.create_all)
-
-    testing_session = async_sessionmaker(engine, expire_on_commit=False)
-
+async def client(sessions, fake_storage):
     async def override_get_db():
-        async with testing_session() as session:
+        async with sessions() as session:
             yield session
 
     # A real search index over the test database, with fakes for Docling, the
     # embedding provider and storage, so background syncs stay inside the test.
-    search_index = make_search_index(testing_session, storage=fake_storage)
+    search_index = make_search_index(sessions, storage=fake_storage)
     app = create_app()
     app.dependency_overrides[get_db] = override_get_db
     app.dependency_overrides[get_search_index] = lambda: search_index
@@ -56,8 +29,6 @@ async def client(fake_storage):
         app.state.limiter.reset()
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as test_client:
         yield test_client
-
-    await engine.dispose()
 
 
 async def register(client: AsyncClient, email: str, password: str = "long-secure-password") -> dict:

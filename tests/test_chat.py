@@ -3,14 +3,8 @@ import json
 import pytest
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-from sqlalchemy.pool import StaticPool
 from unittest.mock import AsyncMock, patch
 
-import os
-os.environ.setdefault("WIKI_JWT_SECRET_KEY", "a" * 64)
-
-from course_work.database import Base
 from course_work.deps import get_db, get_search_index
 from course_work.main import create_app
 from course_work.models import ChatMessage, ChatMessageRole, ChatSession
@@ -18,24 +12,14 @@ from tests.fakes import make_search_index
 
 
 @pytest.fixture
-async def client():
-    engine = create_async_engine(
-        "sqlite+aiosqlite://",
-        connect_args={"check_same_thread": False},
-        poolclass=StaticPool,
-    )
-    async with engine.begin() as connection:
-        await connection.run_sync(Base.metadata.create_all)
-
-    testing_session = async_sessionmaker(engine, expire_on_commit=False)
-
+async def client(sessions):
     async def override_get_db():
-        async with testing_session() as session:
+        async with sessions() as session:
             yield session
 
     # A real search index over the test database (fake Docling and embeddings):
     # a page created over HTTP is searchable by the time the request returns.
-    search_index = make_search_index(testing_session)
+    search_index = make_search_index(sessions)
 
     app = create_app()
     app.dependency_overrides[get_db] = override_get_db
@@ -44,8 +28,6 @@ async def client():
         app.state.limiter.reset()
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as test_client:
         yield test_client
-
-    await engine.dispose()
 
 
 async def register(client: AsyncClient, email: str, password: str = "long-secure-password") -> dict:

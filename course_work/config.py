@@ -9,15 +9,17 @@ class Settings(BaseSettings):
 
     app_name: str = "Course Work Wiki"
     environment: str = "development"
+    # The Postgres started by `docker compose up` (see compose.yaml). 127.0.0.1 and not
+    # localhost: the port is published on IPv4 only, and on Windows every new connection
+    # to "localhost" first spends two seconds trying IPv6.
     database_url: str = Field(
-        default="postgresql+asyncpg://postgres:postgres@localhost:5432/course_work"
+        default="postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/course_work"
     )
     # No default — app refuses to start without a real secret.
     jwt_secret_key: str = Field(min_length=32)
     jwt_algorithm: str = "HS256"
     access_token_expire_minutes: int = 60
     allow_public_registration: bool = False
-    database_ca_cert_path: str | None = None
     # Comma-separated list of allowed CORS origins. Defaults to local dev origins.
     cors_origins: str = "http://localhost:3000,http://localhost:8000"
 

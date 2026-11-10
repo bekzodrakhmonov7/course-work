@@ -2,50 +2,14 @@ import enum
 import uuid
 from datetime import datetime
 
-from sqlalchemy import JSON, Boolean, DateTime, Enum, ForeignKey, Index, Integer, String, Text, TypeDecorator, UniqueConstraint, Uuid, func, select
+from pgvector.sqlalchemy import Vector
+from sqlalchemy import JSON, Boolean, DateTime, Enum, ForeignKey, Index, Integer, String, Text, UniqueConstraint, Uuid, func, select
 from sqlalchemy.orm import Mapped, column_property, mapped_column, relationship
 
 from course_work.config import get_settings
 from course_work.database import Base
 
-try:
-    from pgvector.sqlalchemy import Vector as PGVector
-except ImportError:
-    PGVector = None
-
-
 MAX_EMBEDDING_DIM = 4096
-
-
-class EmbeddingType(TypeDecorator):
-    """pgvector.Vector on Postgres, Text on SQLite (for tests)."""
-
-    impl = Text
-    cache_ok = True
-
-    def load_dialect_impl(self, dialect):
-        if dialect.name == "postgresql" and PGVector is not None:
-            return dialect.type_descriptor(PGVector(MAX_EMBEDDING_DIM))
-        return dialect.type_descriptor(Text)
-
-    def process_bind_param(self, value, dialect):
-        if value is None:
-            return None
-        if dialect.name == "postgresql" and PGVector is not None:
-            return value
-        # SQLite fallback: serialize to JSON string
-        import json
-        if hasattr(value, "tolist"):
-            value = value.tolist()
-        return json.dumps(value)
-
-    def process_result_value(self, value, dialect):
-        if value is None:
-            return None
-        if dialect.name == "postgresql" and PGVector is not None:
-            return value
-        import json
-        return json.loads(value)
 
 
 class HubRole(str, enum.Enum):
@@ -75,7 +39,9 @@ class User(TimestampMixin, Base):
     password_hash: Mapped[str] = mapped_column(String(255))
     full_name: Mapped[str | None] = mapped_column(String(200))
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
-    role: Mapped[GlobalRole] = mapped_column(Enum(GlobalRole), default=GlobalRole.user, server_default="user")
+    role: Mapped[GlobalRole] = mapped_column(
+        Enum(GlobalRole, name="global_role"), default=GlobalRole.user, server_default=GlobalRole.user.value
+    )
 
 
 class Hub(TimestampMixin, Base):
@@ -178,7 +144,7 @@ class PageChunk(TimestampMixin, Base):
     attachment_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("attachments.id", ondelete="CASCADE"), index=True, nullable=True
     )
-    embedding = mapped_column(EmbeddingType(), nullable=True)
+    embedding = mapped_column(Vector(MAX_EMBEDDING_DIM), nullable=True)
     dimension: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 
