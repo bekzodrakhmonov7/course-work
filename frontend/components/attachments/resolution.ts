@@ -24,7 +24,7 @@ export interface SignedLinkEntry {
 
 export interface ResolutionCache {
   links: Map<string, SignedLinkEntry>;
-  /** Ids the page does not own any more (404/403 from the API). Terminal. */
+  /** Ids the API refused a signed link for (see `isRefusal`). Terminal. */
   unavailable: Set<string>;
   /** Ids with a signed-link request in flight. */
   pending: Set<string>;
@@ -87,6 +87,17 @@ export interface SignedLinkResponse {
 
 export type FetchSignedUrl = (attachmentId: string) => Promise<SignedLinkResponse>;
 
+/**
+ * Whether the API said no in a way that asking again will not change: the
+ * attachment is gone or not the reader's to see, or it is not an image and so
+ * gets no signed link at all. An expired session (401), a timeout (408) and a
+ * rate limit (429) pass, as server and network failures do, so those are retried.
+ */
+function isRefusal(err: unknown): boolean {
+  if (!isApiError(err)) return false;
+  return err.status >= 400 && err.status < 500 && ![401, 408, 429].includes(err.status);
+}
+
 export interface AttachmentResolver {
   plan(refs: readonly FoundRef[], knownIds: ReadonlySet<string>): ResolvePlan;
   /** Fetches signed links for `ids`, records the outcome, returns what resolved. */
@@ -122,7 +133,7 @@ export function createAttachmentResolver(
       cache.retryAfter.delete(id);
       return res.url;
     } catch (err) {
-      if (isApiError(err, "not_found") || isApiError(err, "forbidden")) {
+      if (isRefusal(err)) {
         cache.unavailable.add(id);
       } else {
         cache.retryAfter.set(id, now() + retryDelayMs);

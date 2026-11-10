@@ -117,24 +117,43 @@ describe("createAttachmentResolver", () => {
     expect(fetchSignedUrl).toHaveBeenCalledTimes(1);
   });
 
-  it("marks an id unavailable on not_found and forbidden, and never asks again", async () => {
+  it("marks an id unavailable when the API refuses it a signed link, and never asks again", async () => {
     const fetchSignedUrl = vi.fn(async (id: string) => {
       if (id === "gone") throw new ApiError("gone", 404);
       if (id === "locked") throw new ApiError("locked", 403);
+      // An <img> pointing at an attachment that is not an image: no signed link is made for it.
+      if (id === "a-pdf") throw new ApiError("A signed link is made for images only", 400);
       return { url: `blob:${id}`, expires_in: 900 };
     });
     const resolver = createAttachmentResolver(fetchSignedUrl, { now: () => 0 });
-    const resolved = await resolver.fetch(["gone", "locked", "img-1"]);
+    const resolved = await resolver.fetch(["gone", "locked", "a-pdf", "img-1"]);
     expect([...resolved.keys()]).toEqual(["img-1"]);
     const plan = resolver.plan(
-      [img("gone"), link("locked"), img("img-1")],
-      new Set(["gone", "locked", "img-1"])
+      [img("gone"), link("locked"), img("a-pdf"), img("img-1")],
+      new Set(["gone", "locked", "a-pdf", "img-1"])
     );
     expect(plan.unavailable).toEqual([
       { id: "gone", kind: "image" },
       { id: "locked", kind: "link" },
+      { id: "a-pdf", kind: "image" },
     ]);
     expect(plan.fetch).toEqual([]);
+    expect(fetchSignedUrl).toHaveBeenCalledTimes(4);
+  });
+
+  it.each([401, 408, 429, 502, 0])("retries after a failure that may pass (HTTP %i)", async (status) => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    let now = 0;
+    const resolver = createAttachmentResolver(
+      async () => {
+        throw new ApiError("not now", status);
+      },
+      { now: () => now }
+    );
+    await resolver.fetch(["img-1"]);
+    expect(resolver.plan([img("img-1")], known).unavailable).toEqual([]);
+    now = 30_000;
+    expect(resolver.plan([img("img-1")], known).fetch).toEqual(["img-1"]);
   });
 
   it("pauses retries for 30 seconds after any other failure", async () => {

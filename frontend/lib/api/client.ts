@@ -226,10 +226,14 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
           body: form,
         });
       },
-      signedUrl: (hubId, pageId, attachmentId, expiresIn = 900) =>
-        request<SignedUrlResponse>(
+      signedUrl: async (hubId, pageId, attachmentId, expiresIn = 900) => {
+        const res = await request<SignedUrlResponse>(
           `/hubs/${hubId}/pages/${pageId}/attachments/${attachmentId}/signed-url?expires_in=${expiresIn}`
-        ),
+        );
+        // The API answers with a path from its own root. Only this client knows
+        // where that root is, so it hands back a URL the browser can load as it is.
+        return { ...res, url: `${baseUrl}${res.url}` };
+      },
       download: async (hubId, pageId, attachmentId) => {
         const res = await send(`/hubs/${hubId}/pages/${pageId}/attachments/${attachmentId}/download`);
         return res.blob();

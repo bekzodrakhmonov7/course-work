@@ -59,6 +59,18 @@ describe("createApiClient: requests", () => {
     expect((init.headers as Record<string, string>)["Content-Type"]).toBeUndefined();
   });
 
+  it("turns the signed link's path from the API root into a URL the browser can load", async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(jsonResponse({ url: "/attachments/a1/signed?expires=9&signature=abc", expires_in: 60 }));
+    const { client } = makeClient(fetchMock);
+
+    const signed = await client.attachments.signedUrl("h1", "p1", "a1", 60);
+
+    expect(lastRequest(fetchMock).url).toBe("/api/hubs/h1/pages/p1/attachments/a1/signed-url?expires_in=60");
+    expect(signed).toEqual({ url: "/api/attachments/a1/signed?expires=9&signature=abc", expires_in: 60 });
+  });
+
   it("returns undefined for 204 responses", async () => {
     const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 204 }));
     const { client } = makeClient(fetchMock);

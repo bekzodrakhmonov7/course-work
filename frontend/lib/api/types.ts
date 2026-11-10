@@ -78,6 +78,7 @@ export interface AttachmentPublic {
 }
 
 export interface SignedUrlResponse {
+  /** As the API client returns it: a URL the browser can load as it is. */
   url: string;
   expires_in: number;
 }
