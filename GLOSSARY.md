@@ -81,20 +81,28 @@ Someone with an account. Has exactly one global role.
 _Avoid_: account, principal
 
 **Global role**:
-A user's standing across the whole wiki: `user`, `admin`, or `superadmin`. Only a superadmin may change another user's global role.
+A user's standing across the whole wiki: `user` or `admin`. A system administrator may change another user's global role, never their own.
 _Avoid_: role (unqualified), system role, permission
+
+**System administrator**:
+A user whose global role is `admin`. May create hubs and manage users. System administrators are peers: any of them may deactivate another or take the role away, and none may do either to themselves.
+_Avoid_: admin (unqualified), administrator (unqualified), global admin, superadmin, owner
+
+**Deactivated user**:
+A user who may no longer sign in. Keeps the account, the global role and every hub membership, so reactivating restores all of them.
+_Avoid_: disabled user, blocked user, banned user, deleted user
 
 **Member**:
 A user who has been given a hub role in a specific hub.
 _Avoid_: participant, collaborator
 
 **Hub role**:
-What a member may do inside one hub: `viewer`, `editor`, or `hub admin`. Global admins and superadmins act as hub admin everywhere without being members.
+What a member may do inside one hub: `viewer`, `editor`, or `hub administrator`. System administrators act as hub administrator everywhere without being members.
 _Avoid_: role (unqualified), membership level, permission
 
-**Hub admin**:
-The hub role that may change membership and settings of that hub. Always say "hub admin" or "global admin"; bare "admin" is ambiguous.
-_Avoid_: admin, owner
+**Hub administrator**:
+The hub role that may change membership and settings of that hub. Always say "hub administrator" or "system administrator"; bare "administrator" or "admin" is ambiguous.
+_Avoid_: admin, administrator (unqualified), hub admin, owner
 
 **Session**:
 A signed-in user's authenticated state in the browser, backed by a token. Ends on sign-out or when the server stops accepting the token.
