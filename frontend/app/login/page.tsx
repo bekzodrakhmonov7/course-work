@@ -89,6 +89,12 @@ export default function LoginPage() {
             }
           />
 
+          <div className="text-right">
+            <Link href="/forgot-password" className="text-sm text-[#2563EB] hover:underline">
+              Forgot password?
+            </Link>
+          </div>
+
           {/* Submit */}
           <Button
             type="submit"

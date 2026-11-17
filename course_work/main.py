@@ -14,6 +14,7 @@ from course_work.services import attachments as attachment_rules
 from course_work.services import invitations as invitation_rules
 from course_work.services.ai.factory import get_embedding
 from course_work.services.pages import NotFound, PageError
+from course_work.services.password_resets import ResetLinkNotValid
 from course_work.services.search_index import DoclingExtractor, SearchIndex
 from course_work.services.storage import get_storage_service
 
@@ -112,6 +113,11 @@ def create_app() -> FastAPI:
             status_code=502 if isinstance(exc, invitation_rules.EmailNotSent) else 409,
             content=content,
         )
+
+    @app.exception_handler(ResetLinkNotValid)
+    async def reset_link_not_valid_handler(request: Request, exc: ResetLinkNotValid):
+        # A reset link that cannot be used, answered as an invitation link that cannot be accepted is.
+        return JSONResponse(status_code=410, content={"detail": str(exc), "code": "reset_link_not_valid"})
 
     @app.exception_handler(PasswordRefused)
     async def password_refused_handler(request: Request, exc: PasswordRefused):

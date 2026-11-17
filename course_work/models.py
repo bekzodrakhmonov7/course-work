@@ -78,6 +78,17 @@ class Invitation(TimestampMixin, Base):
     )
 
 
+class PasswordReset(Base):
+    """The reset link a user was last emailed. One per user: asking again replaces it, using it removes it."""
+
+    __tablename__ = "password_resets"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    # The SHA-256 of the token in the emailed link. The token itself is never stored.
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
 class Hub(TimestampMixin, Base):
     __tablename__ = "hubs"
 

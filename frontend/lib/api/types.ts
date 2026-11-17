@@ -35,6 +35,12 @@ export interface PasswordChangePayload {
   new_password: string;
 }
 
+/** What the person who opened a reset link sends: the token from the link and the password they chose. */
+export interface PasswordResetPayload {
+  token: string;
+  password: string;
+}
+
 export interface SignInResult {
   token: string;
   user: UserPublic;

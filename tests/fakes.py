@@ -1,5 +1,7 @@
 """Test adapters for the seams behind the search index, attachment storage and email."""
 
+from datetime import UTC, datetime, timedelta
+
 from langchain_core.embeddings import DeterministicFakeEmbedding
 
 from course_work.services.mail import Email, MailError
@@ -52,6 +54,16 @@ class RecordingMailer:
         if self.fail:
             raise MailError("The mail server is unavailable")
         self.sent.append(email)
+
+
+class MovableClock:
+    """The time invitation and reset links expire by. Tests move it forward with `pass_(hours=...)`."""
+
+    def __init__(self) -> None:
+        self.now = datetime(2026, 11, 17, 9, 30, tzinfo=UTC)
+
+    def pass_(self, **delta) -> None:
+        self.now += timedelta(**delta)
 
 
 class Clock:

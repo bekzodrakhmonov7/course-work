@@ -14,6 +14,7 @@ import {
   createApiClient,
   type ApiClient,
   type InvitationAcceptPayload,
+  type PasswordResetPayload,
   type RegisterPayload,
   type UserPublic,
 } from "@/lib/api";
@@ -28,6 +29,13 @@ interface AuthContextValue {
    * replaces the session of whoever was signed in in this browser.
    */
   acceptInvitation: (payload: InvitationAcceptPayload) => Promise<UserPublic>;
+  /** Asks for a reset link to be emailed to the address. Works signed out; says nothing about the address. */
+  requestPasswordReset: (email: string) => Promise<void>;
+  /**
+   * Sets a new password with the token of a reset link and signs the user in.
+   * Works signed out, and replaces the session of whoever was signed in in this browser.
+   */
+  resetPassword: (payload: PasswordResetPayload) => Promise<UserPublic>;
   signOut: () => void;
 }
 
@@ -124,9 +132,29 @@ export function AuthProvider({ children, client }: { children: ReactNode; client
     [api, setSession]
   );
 
+  const requestPasswordReset = useCallback((email: string) => api.auth.requestPasswordReset(email), [api]);
+
+  const resetPassword = useCallback(
+    async (payload: PasswordResetPayload) => {
+      const result = await api.auth.resetPassword(payload);
+      setSession(result.token, result.user);
+      return result.user;
+    },
+    [api, setSession]
+  );
+
   const value = useMemo<AuthContextValue>(
-    () => ({ user, isLoading, signIn, register, acceptInvitation, signOut: clearSession }),
-    [user, isLoading, signIn, register, acceptInvitation, clearSession]
+    () => ({
+      user,
+      isLoading,
+      signIn,
+      register,
+      acceptInvitation,
+      requestPasswordReset,
+      resetPassword,
+      signOut: clearSession,
+    }),
+    [user, isLoading, signIn, register, acceptInvitation, requestPasswordReset, resetPassword, clearSession]
   );
 
   return (

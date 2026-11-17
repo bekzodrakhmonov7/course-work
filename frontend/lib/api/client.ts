@@ -19,6 +19,7 @@ import type {
   PageUpdatePayload,
   PageVersionPublic,
   PasswordChangePayload,
+  PasswordResetPayload,
   RegisterPayload,
   SignInResult,
   SignedUrlResponse,
@@ -51,6 +52,16 @@ export interface ApiClient {
     me(token: string): Promise<UserPublic>;
     /** Sets the signed-in user's own password; the session stays as it is. */
     changePassword(payload: PasswordChangePayload): Promise<void>;
+    /**
+     * Asks for a reset link to be emailed to the address. Needs no session.
+     * Resolves the same way whether or not the address has an account.
+     */
+    requestPasswordReset(email: string): Promise<void>;
+    /**
+     * Sets the password of the user the reset link was sent to and returns their session,
+     * as `signIn` does. Needs no session. Rejects with kind "gone" when the link is no longer valid.
+     */
+    resetPassword(payload: PasswordResetPayload): Promise<SignInResult>;
   };
   hubs: {
     list(): Promise<HubPublic[]>;
@@ -221,6 +232,9 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
       },
       me,
       changePassword: (payload) => request<void>("/auth/password", { method: "POST", body: json(payload) }),
+      requestPasswordReset: (email) =>
+        request<void>("/auth/password-reset", { method: "POST", body: json({ email }), auth: { kind: "none" } }),
+      resetPassword: (payload) => sessionFrom("/auth/password-reset/confirm", payload),
     },
     hubs: {
       list: () => request<HubPublic[]>("/hubs"),
