@@ -12,7 +12,7 @@ from sqlalchemy.exc import IntegrityError
 from course_work.deps import get_db, get_mailer, get_now
 from course_work.main import create_app
 from course_work.models import GlobalRole, Hub, HubMembership, HubRole, Invitation, User
-from course_work.security import create_access_token
+from course_work.security import create_access_token, hash_password
 from tests.fakes import RecordingMailer
 
 # The moment every request in these tests happens at.
@@ -170,12 +170,73 @@ async def test_the_address_of_an_active_user_is_refused_because_the_user_exists(
     assert await invitations(sessions) == []
 
 
-async def test_the_address_of_a_deactivated_user_is_refused(client, root, mailer, sessions):
-    await add_user(sessions, "gone@example.com", name="Gone", is_active=False)
+async def test_the_address_of_a_deactivated_user_is_refused_with_an_answer_that_names_the_user(
+    client, root, mailer, sessions
+):
+    gone = await add_user(sessions, "gone@example.com", name="Gone Person", is_active=False)
 
-    response = await invite(client, root, "gone@example.com")
+    response = await invite(client, root, "Gone@Example.com")
 
     assert response.status_code == 409
+    assert response.json() == {
+        "detail": "A deactivated user has this email address",
+        "code": "user_deactivated",
+        "user": {"id": str(gone.id), "email": "gone@example.com", "full_name": "Gone Person"},
+    }
+    assert mailer.sent == []
+    assert await invitations(sessions) == []
+
+
+async def test_the_refusal_for_an_active_user_carries_no_code_and_no_user(client, root, sessions):
+    await add_user(sessions, "ann@example.com", name="Ann")
+
+    response = await invite(client, root, "ann@example.com")
+
+    assert response.json() == {"detail": "A user with this email address already exists"}
+
+
+async def test_a_reactivated_user_has_the_password_global_role_and_hub_memberships_they_had(
+    client, root, mailer, sessions
+):
+    async with sessions() as session:
+        gone = User(
+            email="gone@example.com",
+            password_hash=hash_password("the-password-they-had"),
+            full_name="Gone Person",
+            role=GlobalRole.admin,
+            is_active=False,
+        )
+        hub = Hub(name="Hub")
+        session.add_all([gone, hub])
+        await session.flush()
+        session.add(HubMembership(hub_id=hub.id, user_id=gone.id, role=HubRole.editor))
+        await session.commit()
+        hub_id = hub.id
+    refusal = (await invite(client, root, "gone@example.com")).json()
+
+    # The users page reactivates through the existing update of the active state.
+    reactivated = await client.patch(f"/users/{refusal['user']['id']}", headers=root, json={"is_active": True})
+
+    assert reactivated.status_code == 200, reactivated.text
+    sign_in = await client.post(
+        "/auth/token", data={"username": "gone@example.com", "password": "the-password-they-had"}
+    )
+    assert sign_in.status_code == 200, sign_in.text
+    headers = {"Authorization": f"Bearer {sign_in.json()['access_token']}"}
+    assert (await client.get("/auth/me", headers=headers)).json()["role"] == "admin"
+    members = (await client.get(f"/hubs/{hub_id}/members", headers=root)).json()
+    assert [(member["user_id"], member["role"]) for member in members] == [(refusal["user"]["id"], "editor")]
+    assert mailer.sent == []
+    assert await invitations(sessions) == []
+
+
+async def test_a_deactivated_user_left_alone_stays_deactivated_and_nothing_is_created(client, root, mailer, sessions):
+    gone = await add_user(sessions, "gone@example.com", name="Gone Person", is_active=False)
+
+    await invite(client, root, "gone@example.com")
+
+    async with sessions() as session:
+        assert (await session.get(User, gone.id)).is_active is False
     assert mailer.sent == []
     assert await invitations(sessions) == []
 

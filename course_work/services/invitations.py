@@ -34,8 +34,11 @@ class UserExists(InvitationError):
 
 
 class UserDeactivated(InvitationError):
-    def __init__(self) -> None:
+    """The address belongs to a deactivated user, `user`, who can be reactivated instead."""
+
+    def __init__(self, user: User) -> None:
         super().__init__("A deactivated user has this email address")
+        self.user = user
 
 
 class AlreadyInvited(InvitationError):
@@ -77,7 +80,7 @@ class Invitations:
 
         user = await self._session.scalar(select(User).where(User.email == email))
         if user is not None:
-            raise UserExists() if user.is_active else UserDeactivated()
+            raise UserExists() if user.is_active else UserDeactivated(user)
         # An expired invitation is still pending and still holds its address.
         pending = await self._session.scalar(
             select(Invitation).where(Invitation.email == email, Invitation.status == InvitationStatus.pending)

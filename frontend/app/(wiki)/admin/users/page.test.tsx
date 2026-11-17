@@ -261,5 +261,83 @@ describe("AdminUsersPage", () => {
 
       expect(await screen.findByText("A user with this email address already exists")).toBeTruthy();
     });
+
+    describe("the address of a deactivated user", () => {
+      const withDeactivatedUser = () =>
+        signedInFakeApi({
+          currentUser: systemAdministrator(),
+          users: [fakeUser({ email: "gone@example.com", full_name: "Gone Person", role: "admin", is_active: false })],
+        });
+
+      async function inviteDeactivatedUser(address = "gone@example.com") {
+        await openInviteDialog();
+        fireEvent.change(screen.getByLabelText("Email"), { target: { value: address } });
+        sendInvitation();
+        return screen.findByRole("dialog", { name: "Reactivate user?" });
+      }
+
+      const rowOf = (email: string) => screen.getAllByText(email).map((el) => el.closest("tr")).find(Boolean)!;
+
+      it("asks whether to reactivate the user, naming them, instead of inviting", async () => {
+        const { api } = withDeactivatedUser();
+
+        renderWithApi(<AdminUsersPage />, api);
+        // The address matches without regard to letter case.
+        const prompt = await inviteDeactivatedUser("Gone@Example.COM");
+
+        expect(within(prompt).getByText(/Gone Person \(gone@example\.com\)/)).toBeTruthy();
+        expect(within(prompt).getByText(/reactivate them instead\?/i)).toBeTruthy();
+        expect(screen.queryByRole("button", { name: "Send invitation" })).toBeNull();
+        expect(screen.queryByText(/invitation sent/i)).toBeNull();
+        expect(api.state.invitations).toEqual([]);
+      });
+
+      it("confirming reactivates the user through the update of the active state", async () => {
+        const { api } = withDeactivatedUser();
+        const update = vi.spyOn(api.users, "update");
+        const gone = api.state.users.find((u) => u.email === "gone@example.com")!;
+
+        renderWithApi(<AdminUsersPage />, api);
+        const prompt = await inviteDeactivatedUser();
+        expect(within(rowOf("gone@example.com")).getByText("Inactive")).toBeTruthy();
+        fireEvent.click(within(prompt).getByRole("button", { name: "Reactivate" }));
+
+        await waitFor(() => expect(within(rowOf("gone@example.com")).getByText("Active")).toBeTruthy());
+        expect(update.mock.calls).toEqual([[gone.id, { is_active: true }]]);
+        expect(screen.queryByRole("dialog")).toBeNull();
+        // The global role they had is untouched, and nobody was invited.
+        expect(within(rowOf("gone@example.com")).getByText("Admin")).toBeTruthy();
+        expect(api.state.invitations).toEqual([]);
+      });
+
+      it("declining leaves the user deactivated and creates nothing", async () => {
+        const { api } = withDeactivatedUser();
+        const update = vi.spyOn(api.users, "update");
+
+        renderWithApi(<AdminUsersPage />, api);
+        const prompt = await inviteDeactivatedUser();
+        fireEvent.click(within(prompt).getByRole("button", { name: "Cancel" }));
+
+        await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+        expect(update).not.toHaveBeenCalled();
+        expect(within(rowOf("gone@example.com")).getByText("Inactive")).toBeTruthy();
+        expect(api.state.users.find((u) => u.email === "gone@example.com")!.is_active).toBe(false);
+        expect(api.state.invitations).toEqual([]);
+      });
+
+      it("shows why reactivating failed and keeps the prompt open", async () => {
+        const { api } = withDeactivatedUser();
+        api.users.update = async () => {
+          throw new ApiError("User not found", 404);
+        };
+
+        renderWithApi(<AdminUsersPage />, api);
+        const prompt = await inviteDeactivatedUser();
+        fireEvent.click(within(prompt).getByRole("button", { name: "Reactivate" }));
+
+        expect(await within(prompt).findByText("User not found")).toBeTruthy();
+        expect(within(rowOf("gone@example.com")).getByText("Inactive")).toBeTruthy();
+      });
+    });
   });
 });

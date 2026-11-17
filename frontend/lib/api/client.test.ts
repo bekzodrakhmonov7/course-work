@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { createApiClient, parseSseLine } from "./client";
-import { ApiError, describeError, isApiError } from "./errors";
+import { ApiError, deactivatedUserIn, describeError, isApiError } from "./errors";
 
 type FetchMock = ReturnType<typeof vi.fn<typeof fetch>>;
 
@@ -99,6 +99,36 @@ describe("createApiClient: errors", () => {
     const err = await client.hubs.get("h1").catch((e) => e);
     expect(err).toBeInstanceOf(ApiError);
     expect(err).toMatchObject({ status: 403, kind: "forbidden", message: "Hub is read-only" });
+  });
+
+  it("keeps the code and the other fields a refusal carries beside its detail", async () => {
+    const user = { id: "u1", email: "gone@example.com", full_name: "Gone Person" };
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
+      jsonResponse(
+        { detail: "A deactivated user has this email address", code: "user_deactivated", user },
+        { status: 409 }
+      )
+    );
+    const { client } = makeClient(fetchMock);
+
+    const err = await client.invitations.create({ email: "gone@example.com" }).catch((e) => e);
+    expect(err).toMatchObject({
+      kind: "conflict",
+      message: "A deactivated user has this email address",
+      code: "user_deactivated",
+    });
+    expect(deactivatedUserIn(err)).toEqual(user);
+  });
+
+  it("a refusal with only a detail has no code and names no deactivated user", async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(jsonResponse({ detail: "A user with this email address already exists" }, { status: 409 }));
+    const { client } = makeClient(fetchMock);
+
+    const err = await client.invitations.create({ email: "ann@example.com" }).catch((e) => e);
+    expect(err.code).toBeNull();
+    expect(deactivatedUserIn(err)).toBeNull();
   });
 
   it("falls back to a status message when the error body is not JSON", async () => {

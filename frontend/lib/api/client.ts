@@ -1,4 +1,4 @@
-import { ApiError, defaultMessageForStatus } from "./errors";
+import { ApiError, defaultMessageForStatus, type ApiErrorBody } from "./errors";
 import type {
   AttachmentPublic,
   ChatMessageCreatePayload,
@@ -140,7 +140,8 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
     }
 
     if (!res.ok) {
-      const error = new ApiError(await errorMessage(res), res.status);
+      const { message, body } = await readError(res);
+      const error = new ApiError(message, res.status, undefined, body);
       if (res.status === 401 && auth.kind === "session") config.onUnauthorized?.();
       throw error;
     }
@@ -279,22 +280,31 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
   };
 }
 
-/** Reads `{detail}` from an error body; falls back to a status-based message. */
-async function errorMessage(res: Response): Promise<string> {
+/**
+ * Reads an error body: the message from `detail`, falling back to one for the
+ * status, and whatever else the API put beside it (a `code`, the user a
+ * refusal names).
+ */
+async function readError(res: Response): Promise<{ message: string; body: ApiErrorBody }> {
+  let body: ApiErrorBody = {};
   try {
-    const body: unknown = await res.json();
-    const detail = (body as { detail?: unknown }).detail;
-    if (typeof detail === "string" && detail) return detail;
-    if (Array.isArray(detail)) {
-      const msgs = detail
-        .map((d) => (d && typeof d === "object" && "msg" in d ? String((d as { msg: unknown }).msg) : null))
-        .filter((m): m is string => Boolean(m));
-      if (msgs.length) return msgs.join("; ");
-    }
+    const parsed: unknown = await res.json();
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) body = parsed as ApiErrorBody;
   } catch {
     // Non-JSON body (proxy HTML, empty response).
   }
-  return defaultMessageForStatus(res.status);
+  return { message: detailMessage(body.detail) ?? defaultMessageForStatus(res.status), body };
+}
+
+function detailMessage(detail: unknown): string | null {
+  if (typeof detail === "string" && detail) return detail;
+  if (Array.isArray(detail)) {
+    const msgs = detail
+      .map((d) => (d && typeof d === "object" && "msg" in d ? String((d as { msg: unknown }).msg) : null))
+      .filter((m): m is string => Boolean(m));
+    if (msgs.length) return msgs.join("; ");
+  }
+  return null;
 }
 
 export function parseSseLine(line: string): ChatStreamEvent | null {

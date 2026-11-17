@@ -14,6 +14,8 @@ import { ErrorBanner } from "@/components/ui/error-banner";
 import { Table, Thead, Tbody, Tr, Th, Td } from "@/components/ui/table";
 import { useResource } from "@/components/ui/use-resource";
 import {
+  deactivatedUserIn,
+  type DeactivatedUser,
   type UserPublic,
   type UserAdminCreatePayload,
   type UserAdminUpdatePayload,
@@ -44,7 +46,11 @@ export default function AdminUsersPage() {
   const [inviteOpen, setInviteOpen] = useState(false);
   // The address the last invitation went to. The link itself is never shown here: it travels only by email.
   const [invitedEmail, setInvitedEmail] = useState<string | null>(null);
+  // The deactivated user whose address was just invited: nobody was invited, the page asks about them instead.
+  const [reactivating, setReactivating] = useState<DeactivatedUser | null>(null);
   const [editingUser, setEditingUser] = useState<UserPublic | null>(null);
+  const replaceUser = (updated: UserPublic) =>
+    usersRes.setData((prev) => prev.map((u) => (u.id === updated.id ? updated : u)));
 
   if (!allowed || !user) return null;
 
@@ -158,16 +164,22 @@ export default function AdminUsersPage() {
       )}
 
       {inviteOpen && (
-        <InviteModal onClose={() => setInviteOpen(false)} onInvited={setInvitedEmail} />
+        <InviteModal
+          onClose={() => setInviteOpen(false)}
+          onInvited={setInvitedEmail}
+          onDeactivatedUser={setReactivating}
+        />
+      )}
+
+      {reactivating && (
+        <ReactivateModal user={reactivating} onClose={() => setReactivating(null)} onReactivated={replaceUser} />
       )}
 
       {editingUser && (
         <EditUserModal
           user={editingUser}
           onClose={() => setEditingUser(null)}
-          onUpdated={(updated) =>
-            usersRes.setData((prev) => prev.map((u) => (u.id === updated.id ? updated : u)))
-          }
+          onUpdated={replaceUser}
           currentUser={user}
         />
       )}
@@ -215,17 +227,27 @@ function EmptyState({ onCreate }: { onCreate: () => void }) {
 function InviteModal({
   onClose,
   onInvited,
+  onDeactivatedUser,
 }: {
   onClose: () => void;
   onInvited: (email: string) => void;
+  /** The address belongs to a deactivated user: nobody was invited. */
+  onDeactivatedUser: (user: DeactivatedUser) => void;
 }) {
   const api = useApiClient();
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<GlobalRole>("user");
 
   async function submit() {
-    const invitation = await api.invitations.create({ email: email.trim(), role });
-    onInvited(invitation.email);
+    try {
+      const invitation = await api.invitations.create({ email: email.trim(), role });
+      onInvited(invitation.email);
+    } catch (err) {
+      const deactivated = deactivatedUserIn(err);
+      if (!deactivated) throw err;
+      // Returning closes this dialog; the page asks whether to reactivate the user.
+      onDeactivatedUser(deactivated);
+    }
   }
 
   return (
@@ -250,6 +272,43 @@ function InviteModal({
         value={role}
         onChange={(e) => setRole(e.target.value as GlobalRole)}
       />
+    </FormModal>
+  );
+}
+
+/** Asks whether to reactivate the deactivated user whose address was invited. Cancel changes nothing. */
+function ReactivateModal({
+  user,
+  onClose,
+  onReactivated,
+}: {
+  user: DeactivatedUser;
+  onClose: () => void;
+  onReactivated: (user: UserPublic) => void;
+}) {
+  const api = useApiClient();
+
+  async function submit() {
+    onReactivated(await api.users.update(user.id, { is_active: true }));
+  }
+
+  return (
+    <FormModal
+      title="Reactivate user?"
+      isOpen
+      onClose={onClose}
+      onSubmit={submit}
+      submitLabel="Reactivate"
+      pendingLabel="Reactivating..."
+      errorFallback="Failed to reactivate the user"
+    >
+      <p className="text-sm text-[#0B1C30]">
+        {user.full_name ? `${user.full_name} (${user.email})` : user.email} is a deactivated user, so no invitation was
+        sent. Reactivate them instead?
+      </p>
+      <p className="text-[13px] text-[#737686]">
+        They sign in with the password they had and get back their global role and hub memberships. No email is sent.
+      </p>
     </FormModal>
   );
 }
