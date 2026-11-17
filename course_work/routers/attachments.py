@@ -5,6 +5,7 @@ refusal raised there (`AttachmentError`) is turned into a response by the
 handler in `create_app`.
 """
 
+import re
 import time
 from urllib.parse import quote
 from uuid import UUID
@@ -38,8 +39,13 @@ async def _require_role(
 
 
 def encode_content_disposition(filename: str) -> str:
-    """RFC 6266 compliant Content-Disposition with percent-encoded filename*."""
-    safe_fallback = filename.replace('"', "_")
+    """RFC 6266 compliant Content-Disposition with percent-encoded filename*.
+
+    The plain `filename` is for old clients and is printable ASCII only, with
+    no double quote and no backslash: a header cannot carry anything else.
+    `filename*` carries the real name.
+    """
+    safe_fallback = re.sub(r'[^\x20-\x7e]|["\\]', "_", filename)
     return f"attachment; filename=\"fallback_{safe_fallback}\"; filename*=UTF-8''{quote(filename)}"
 
 

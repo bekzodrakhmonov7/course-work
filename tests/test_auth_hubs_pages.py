@@ -513,6 +513,71 @@ async def test_a_signed_link_fetches_an_image_with_no_session(client: AsyncClien
     assert (await client.get(link)).status_code == 404
 
 
+async def _upload_and_download(client: AsyncClient, filename: str) -> tuple[str, str, str]:
+    """Upload a text attachment under `filename` and download it.
+
+    Returns (the name the wiki kept, the plain `filename` of the
+    Content-Disposition header, the decoded `filename*` of the same header).
+    """
+    from urllib.parse import unquote
+
+    hub_id, page_id, token = await _setup_hub_with_page(client)
+    attachments_url = f"/hubs/{hub_id}/pages/{page_id}/attachments"
+    # The form is written by hand: httpx would send a double quote as %22, and
+    # the wiki would keep those three characters instead of the quote.
+    escaped = filename.replace("\\", "\\\\").replace('"', '\\"')
+    form = (
+        "--boundary\r\n"
+        f'Content-Disposition: form-data; name="file"; filename="{escaped}"\r\n'
+        "Content-Type: text/plain\r\n"
+        "\r\n"
+        "plain text\r\n"
+        "--boundary--\r\n"
+    ).encode()
+    uploaded = await client.post(
+        attachments_url,
+        headers={**auth_header(token), "Content-Type": "multipart/form-data; boundary=boundary"},
+        content=form,
+    )
+    assert uploaded.status_code == 201, uploaded.text
+
+    downloaded = await client.get(
+        f"{attachments_url}/{uploaded.json()['id']}/download", headers=auth_header(token)
+    )
+
+    assert downloaded.status_code == 200, downloaded.text
+    assert downloaded.content == b"plain text"
+    disposition = downloaded.headers["content-disposition"]
+    prefix, separator, encoded = disposition.partition("\"; filename*=UTF-8''")
+    assert separator and prefix.startswith('attachment; filename="'), disposition
+    return uploaded.json()["filename"], prefix.removeprefix('attachment; filename="'), unquote(encoded)
+
+
+async def test_an_attachment_with_a_cyrillic_filename_downloads_under_that_name(client: AsyncClient):
+    kept, plain, encoded = await _upload_and_download(client, "отчёт.txt")
+
+    assert kept == "отчёт.txt"
+    # filename* carries the real name; the plain filename is for old clients and is ASCII only.
+    assert encoded == "отчёт.txt"
+    assert plain == "fallback______.txt"
+
+
+async def test_an_attachment_with_a_quote_and_a_backslash_in_its_filename_downloads(client: AsyncClient):
+    kept, plain, encoded = await _upload_and_download(client, 'back\\slash "quoted".txt')
+
+    # On Windows the wiki keeps only what follows the backslash, as the last part of a path.
+    assert kept in ('back\\slash "quoted".txt', 'slash "quoted".txt')
+    assert encoded == kept
+    assert plain in ("fallback_back_slash _quoted_.txt", "fallback_slash _quoted_.txt")
+
+
+async def test_an_ascii_filename_is_sent_in_both_forms_unchanged(client: AsyncClient):
+    kept, plain, encoded = await _upload_and_download(client, "notes v2 (final).txt")
+
+    assert kept == encoded == "notes v2 (final).txt"
+    assert plain == "fallback_notes v2 (final).txt"
+
+
 async def test_attachment_public_includes_is_image(client: AsyncClient):
     hub_id, page_id, token = await _setup_hub_with_page(client)
 
