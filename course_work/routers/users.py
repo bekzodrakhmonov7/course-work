@@ -4,8 +4,8 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from course_work.deps import get_db, require_admin, require_superadmin
-from course_work.models import GlobalRole, User
+from course_work.deps import get_db, require_admin
+from course_work.models import User
 from course_work.schemas import UserAdminCreate, UserAdminUpdate, UserPublic
 from course_work.security import hash_password
 
@@ -25,10 +25,6 @@ async def create_user(
     session: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_admin),
 ) -> User:
-    # Only superadmin can create users with elevated roles
-    if payload.role != GlobalRole.user and current_user.role != GlobalRole.superadmin:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only superadmin can assign elevated roles")
-
     existing_user = await session.scalar(select(User).where(User.email == payload.email.lower()))
     if existing_user is not None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Email is already registered")
@@ -57,34 +53,19 @@ async def update_user(
     user = await session.get(User, user_id)
     if user is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
-    if user.id == current_user.id and payload.is_active is False:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Administrators cannot disable themselves")
-
-    # Superadmin protection: cannot be demoted or disabled by anyone
-    if user.role == GlobalRole.superadmin:
-        if payload.role is not None and payload.role != GlobalRole.superadmin:
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Cannot demote superadmin")
-        if payload.is_active is False:
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Cannot disable superadmin")
-
-    # Admin mutual protection: an admin (non-superadmin) cannot disable or
-    # demote another admin — only superadmin can.
-    if user.role == GlobalRole.admin and current_user.role == GlobalRole.admin:
+    # System administrators are peers: the only thing one may not do is act
+    # against themselves. Naming your own current state is not a change.
+    if user.id == current_user.id:
         if payload.is_active is False:
             raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Only superadmin can disable another admin",
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="System administrators cannot deactivate themselves",
             )
-        if payload.role is not None and payload.role != GlobalRole.admin:
+        if payload.role is not None and payload.role != user.role:
             raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Only superadmin can modify another admin's role",
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="System administrators cannot change their own global role",
             )
-
-    # Role changes require superadmin
-    if payload.role is not None and payload.role != user.role:
-        if current_user.role != GlobalRole.superadmin:
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only superadmin can change roles")
 
     changed_fields: list[str] = []
     if payload.full_name is not None:

@@ -20,13 +20,7 @@ import {
   type GlobalRole,
 } from "@/lib/api";
 import { formatDate } from "@/lib/utils";
-import {
-  assignableGlobalRoles,
-  canChangeGlobalRole,
-  canManageUsers,
-  isProtectedAccount,
-  type AssignableGlobalRole,
-} from "@/lib/permissions";
+import { canChangeGlobalRoleAndActiveState, canManageUsers } from "@/lib/permissions";
 
 const ROLE_LABELS: Record<GlobalRole, string> = {
   user: "User",
@@ -34,21 +28,13 @@ const ROLE_LABELS: Record<GlobalRole, string> = {
   superadmin: "Superadmin",
 };
 
-const ROLE_DENIED_SUFFIX: Record<NonNullable<AssignableGlobalRole["reason"]>, string> = {
-  superadmin_only: " (superadmin only)",
-  protected: " (protected)",
-};
+/** The global role picker's options: every global role, lowest first, all selectable. */
+const ROLE_OPTIONS: SelectOption[] = (["user", "admin", "superadmin"] satisfies GlobalRole[]).map((role) => ({
+  value: role,
+  label: ROLE_LABELS[role],
+}));
 
-const ELEVATED_ROLES_HINT = "Only superadmin can assign elevated roles.";
-
-/** The role picker's options for `actor` editing `target` (or creating a user). */
-function roleOptions(actor: UserPublic, target?: UserPublic): SelectOption[] {
-  return assignableGlobalRoles(actor, target).map(({ role, allowed, reason }) => ({
-    value: role,
-    label: ROLE_LABELS[role] + (reason ? ROLE_DENIED_SUFFIX[reason] : ""),
-    disabled: !allowed,
-  }));
-}
+const SELF_EDIT_HINT = "You cannot deactivate your own account or change your own global role.";
 
 export default function AdminUsersPage() {
   const { user } = useAuth();
@@ -151,7 +137,6 @@ export default function AdminUsersPage() {
         <CreateUserModal
           onClose={() => setCreateOpen(false)}
           onCreated={(newUser) => usersRes.setData((prev) => [newUser, ...prev])}
-          currentUser={user}
         />
       )}
 
@@ -210,11 +195,9 @@ function EmptyState({ onCreate }: { onCreate: () => void }) {
 function CreateUserModal({
   onClose,
   onCreated,
-  currentUser,
 }: {
   onClose: () => void;
   onCreated: (user: UserPublic) => void;
-  currentUser: UserPublic;
 }) {
   const api = useApiClient();
   const [payload, setPayload] = useState<UserAdminCreatePayload>({
@@ -276,10 +259,9 @@ function CreateUserModal({
       />
       <Select
         label="Role"
-        options={roleOptions(currentUser)}
+        options={ROLE_OPTIONS}
         value={payload.role || "user"}
         onChange={(e) => setPayload((p) => ({ ...p, role: e.target.value as GlobalRole }))}
-        hint={canChangeGlobalRole(currentUser) ? undefined : ELEVATED_ROLES_HINT}
       />
       <Checkbox
         label="Active"
@@ -318,9 +300,8 @@ function EditUserModal({
     onUpdated(updated);
   }
 
-  const isSelf = user.id === currentUser.id;
-  const targetIsSuperadmin = isProtectedAccount(user);
-  const roleDisabled = !canChangeGlobalRole(currentUser) || targetIsSuperadmin;
+  // Only system administrators reach this page, so this is true exactly when one edits themselves.
+  const locked = !canChangeGlobalRoleAndActiveState(currentUser, user);
 
   return (
     <FormModal
@@ -347,24 +328,21 @@ function EditUserModal({
         onChange={(e) =>
           setPayload((p) => ({ ...p, is_active: e.target.checked }))
         }
-        disabled={isSelf || targetIsSuperadmin}
+        disabled={locked}
       />
-      {(isSelf || targetIsSuperadmin) && (
-        <p className="flex items-start gap-1.5 text-[13px] text-[#737686]">
-          <Icon name="info" className="mt-0.5 text-[16px]" />
-          {isSelf
-            ? "Administrators cannot disable their own account."
-            : "Superadmin accounts cannot be disabled."}
-        </p>
-      )}
       <Select
         label="Role"
-        options={roleOptions(currentUser, user)}
+        options={ROLE_OPTIONS}
         value={payload.role || user.role}
         onChange={(e) => setPayload((p) => ({ ...p, role: e.target.value as GlobalRole }))}
-        disabled={roleDisabled}
-        hint={canChangeGlobalRole(currentUser) ? undefined : ELEVATED_ROLES_HINT}
+        disabled={locked}
       />
+      {locked && (
+        <p className="flex items-start gap-1.5 text-[13px] text-[#737686]">
+          <Icon name="info" className="mt-0.5 text-[16px]" />
+          {SELF_EDIT_HINT}
+        </p>
+      )}
     </FormModal>
   );
 }

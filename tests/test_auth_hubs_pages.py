@@ -929,120 +929,225 @@ async def test_my_role_non_member(client: AsyncClient):
     assert resp.status_code == 403
 
 
-async def test_superadmin_cannot_be_demoted(client: AsyncClient):
-    # First registered user is superadmin
-    await register(client, "superadmin@example.com")
-    superadmin_token = await login(client, "superadmin@example.com")
-    superadmin_id = (await client.get("/auth/me", headers=auth_header(superadmin_token))).json()["id"]
+# ── User management: system administrators are peers ──────────────────────
 
-    # Attempt to demote self -> forbidden
-    resp = await client.patch(
-        f"/users/{superadmin_id}",
-        headers=auth_header(superadmin_token),
-        json={"role": "admin"},
-    )
-    assert resp.status_code == 403
+async def _first_registrant(client: AsyncClient) -> tuple[dict, str]:
+    """Register the first user, who administers the wiki. Returns the user and their token."""
+    await register(client, "first@example.com")
+    token = await login(client, "first@example.com")
+    me = await client.get("/auth/me", headers=auth_header(token))
+    assert me.status_code == 200, me.text
+    return me.json(), token
 
 
-async def test_superadmin_cannot_be_disabled(client: AsyncClient):
-    await register(client, "superadmin@example.com")
-    superadmin_token = await login(client, "superadmin@example.com")
-    superadmin_id = (await client.get("/auth/me", headers=auth_header(superadmin_token))).json()["id"]
+async def _system_administrator(client: AsyncClient, token: str, email: str) -> tuple[dict, str]:
+    """Create a user, give them the global role `admin`, sign them in. Returns the user and their token."""
+    user = await create_user(client, token, email)
+    resp = await client.patch(f"/users/{user['id']}", headers=auth_header(token), json={"role": "admin"})
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["role"] == "admin"
+    return resp.json(), await login(client, email)
 
-    # Promote a second user to admin; admin tries to disable superadmin -> forbidden
-    admin_user = await create_user(client, superadmin_token, "admin2@example.com")
-    await client.patch(
-        f"/users/{admin_user['id']}",
-        headers=auth_header(superadmin_token),
-        json={"role": "admin"},
-    )
-    admin_token = await login(client, "admin2@example.com")
+
+async def test_a_system_administrator_who_is_not_the_first_registrant_can_promote_a_user(client: AsyncClient):
+    _, first_token = await _first_registrant(client)
+    _, second_token = await _system_administrator(client, first_token, "second@example.com")
+    user = await create_user(client, second_token, "regular@example.com")
 
     resp = await client.patch(
-        f"/users/{superadmin_id}",
-        headers=auth_header(admin_token),
-        json={"is_active": False},
+        f"/users/{user['id']}", headers=auth_header(second_token), json={"role": "admin"}
     )
-    assert resp.status_code == 403
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["role"] == "admin"
+    # The promoted user has the same standing: they manage users too.
+    promoted_token = await login(client, "regular@example.com")
+    assert (await client.get("/users", headers=auth_header(promoted_token))).status_code == 200
 
 
-async def test_admin_cannot_change_roles(client: AsyncClient):
-    # superadmin creates an admin and a regular user
-    await register(client, "superadmin@example.com")
-    superadmin_token = await login(client, "superadmin@example.com")
+async def test_a_system_administrator_can_create_a_system_administrator(client: AsyncClient):
+    _, first_token = await _first_registrant(client)
+    _, second_token = await _system_administrator(client, first_token, "second@example.com")
 
-    admin_user = await create_user(client, superadmin_token, "admin2@example.com")
-    # promote to admin
-    await client.patch(
-        f"/users/{admin_user['id']}",
-        headers=auth_header(superadmin_token),
-        json={"role": "admin"},
+    resp = await client.post(
+        "/users",
+        headers=auth_header(second_token),
+        json={"email": "third@example.com", "password": "long-secure-password", "role": "admin"},
     )
-    admin_token = await login(client, "admin2@example.com")
 
-    regular_user = await create_user(client, superadmin_token, "regular@example.com")
-
-    # admin tries to promote regular user -> forbidden
-    resp = await client.patch(
-        f"/users/{regular_user['id']}",
-        headers=auth_header(admin_token),
-        json={"role": "admin"},
-    )
-    assert resp.status_code == 403
-
-
-async def test_superadmin_can_promote_to_admin(client: AsyncClient):
-    await register(client, "superadmin@example.com")
-    superadmin_token = await login(client, "superadmin@example.com")
-    user = await create_user(client, superadmin_token, "regular@example.com")
-
-    resp = await client.patch(
-        f"/users/{user['id']}",
-        headers=auth_header(superadmin_token),
-        json={"role": "admin"},
-    )
-    assert resp.status_code == 200
+    assert resp.status_code == 201, resp.text
     assert resp.json()["role"] == "admin"
 
 
-async def test_admin_can_create_user_but_not_with_elevated_role(client: AsyncClient):
-    await register(client, "superadmin@example.com")
-    superadmin_token = await login(client, "superadmin@example.com")
-    admin_user = await create_user(client, superadmin_token, "admin2@example.com")
-    await client.patch(
-        f"/users/{admin_user['id']}",
-        headers=auth_header(superadmin_token),
-        json={"role": "admin"},
-    )
-    admin_token = await login(client, "admin2@example.com")
+async def test_a_system_administrator_can_demote_another_the_first_registrant_included(client: AsyncClient):
+    first, first_token = await _first_registrant(client)
+    _, second_token = await _system_administrator(client, first_token, "second@example.com")
+    third, _ = await _system_administrator(client, first_token, "third@example.com")
 
-    # admin can create a regular user
+    for target in (third, first):
+        resp = await client.patch(
+            f"/users/{target['id']}", headers=auth_header(second_token), json={"role": "user"}
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["role"] == "user"
+        assert resp.json()["is_active"] is True
+
+
+async def test_a_system_administrator_can_deactivate_and_reactivate_another_the_first_registrant_included(
+    client: AsyncClient,
+):
+    first, first_token = await _first_registrant(client)
+    _, second_token = await _system_administrator(client, first_token, "second@example.com")
+    third, third_token = await _system_administrator(client, first_token, "third@example.com")
+
+    for target, target_token in ((third, third_token), (first, first_token)):
+        resp = await client.patch(
+            f"/users/{target['id']}", headers=auth_header(second_token), json={"is_active": False}
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["is_active"] is False
+        # Deactivation leaves the global role alone and is immediate.
+        assert resp.json()["role"] == target["role"]
+        assert (await client.get("/users", headers=auth_header(target_token))).status_code == 401
+
+        resp = await client.patch(
+            f"/users/{target['id']}", headers=auth_header(second_token), json={"is_active": True}
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["is_active"] is True
+        assert resp.json()["role"] == target["role"]
+        assert (await client.get("/users", headers=auth_header(target_token))).status_code == 200
+
+
+async def test_a_system_administrator_cannot_deactivate_themselves(client: AsyncClient):
+    first, first_token = await _first_registrant(client)
+    second, second_token = await _system_administrator(client, first_token, "second@example.com")
+
+    for me, token in ((first, first_token), (second, second_token)):
+        resp = await client.patch(f"/users/{me['id']}", headers=auth_header(token), json={"is_active": False})
+        assert resp.status_code == 400, resp.text
+        assert resp.json()["detail"] == "System administrators cannot deactivate themselves"
+        # Keeping yourself active is not a change.
+        resp = await client.patch(f"/users/{me['id']}", headers=auth_header(token), json={"is_active": True})
+        assert resp.status_code == 200, resp.text
+
+
+async def test_a_system_administrator_cannot_change_their_own_global_role(client: AsyncClient):
+    first, first_token = await _first_registrant(client)
+    second, second_token = await _system_administrator(client, first_token, "second@example.com")
+
+    for me, token in ((first, first_token), (second, second_token)):
+        resp = await client.patch(f"/users/{me['id']}", headers=auth_header(token), json={"role": "user"})
+        assert resp.status_code == 400, resp.text
+        assert resp.json()["detail"] == "System administrators cannot change their own global role"
+        assert (await client.get("/auth/me", headers=auth_header(token))).json()["role"] == me["role"]
+
+
+async def test_a_system_administrator_can_save_their_full_name_while_naming_their_current_global_role(
+    client: AsyncClient,
+):
+    first, first_token = await _first_registrant(client)
+    second, second_token = await _system_administrator(client, first_token, "second@example.com")
+
+    for me, token in ((first, first_token), (second, second_token)):
+        resp = await client.patch(
+            f"/users/{me['id']}",
+            headers=auth_header(token),
+            json={"full_name": "Renamed", "role": me["role"], "is_active": True},
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["full_name"] == "Renamed"
+        assert resp.json()["role"] == me["role"]
+
+
+async def test_a_demoted_system_administrator_is_refused_by_user_management_on_their_next_request(
+    client: AsyncClient,
+):
+    _, first_token = await _first_registrant(client)
+    second, second_token = await _system_administrator(client, first_token, "second@example.com")
+    assert (await client.get("/users", headers=auth_header(second_token))).status_code == 200
+
+    resp = await client.patch(f"/users/{second['id']}", headers=auth_header(first_token), json={"role": "user"})
+    assert resp.status_code == 200, resp.text
+
+    # Same token as before the demotion.
+    assert (await client.get("/users", headers=auth_header(second_token))).status_code == 403
     resp = await client.post(
         "/users",
-        headers=auth_header(admin_token),
-        json={"email": "newuser@example.com", "password": "long-secure-password", "full_name": "New"},
-    )
-    assert resp.status_code == 201
-    assert resp.json()["role"] == "user"
-
-    # admin cannot create a user with admin role
-    resp = await client.post(
-        "/users",
-        headers=auth_header(admin_token),
-        json={"email": "newadmin@example.com", "password": "long-secure-password", "role": "admin"},
+        headers=auth_header(second_token),
+        json={"email": "new@example.com", "password": "long-secure-password"},
     )
     assert resp.status_code == 403
 
 
+async def test_a_demoted_system_administrator_keeps_their_hubs_and_loses_the_others(client: AsyncClient):
+    _, first_token = await _first_registrant(client)
+    second, second_token = await _system_administrator(client, first_token, "second@example.com")
+
+    own = await client.post("/hubs", headers=auth_header(second_token), json={"name": "Second's hub"})
+    assert own.status_code == 201, own.text
+    own_hub_id = own.json()["id"]
+    other = await client.post("/hubs", headers=auth_header(first_token), json={"name": "First's hub"})
+    assert other.status_code == 201, other.text
+    other_hub_id = other.json()["id"]
+    joined = await client.post("/hubs", headers=auth_header(first_token), json={"name": "Joined hub"})
+    assert joined.status_code == 201, joined.text
+    joined_hub_id = joined.json()["id"]
+    resp = await client.post(
+        f"/hubs/{joined_hub_id}/members",
+        headers=auth_header(first_token),
+        json={"user_id": second["id"], "role": "viewer"},
+    )
+    assert resp.status_code == 200, resp.text
+
+    async def members(hub_id: str) -> list[tuple[str, str]]:
+        resp = await client.get(f"/hubs/{hub_id}/members", headers=auth_header(first_token))
+        assert resp.status_code == 200, resp.text
+        return sorted((m["user_id"], m["role"]) for m in resp.json())
+
+    own_members_before = await members(own_hub_id)
+    other_members_before = await members(other_hub_id)
+    joined_members_before = await members(joined_hub_id)
+    assert (second["id"], "admin") in own_members_before
+    # Before the demotion a system administrator reads a hub they are not a member of.
+    assert (await client.get(f"/hubs/{other_hub_id}/pages", headers=auth_header(second_token))).status_code == 200
+
+    resp = await client.patch(f"/users/{second['id']}", headers=auth_header(first_token), json={"role": "user"})
+    assert resp.status_code == 200, resp.text
+
+    assert (await client.get(f"/hubs/{own_hub_id}/pages", headers=auth_header(second_token))).status_code == 200
+    my_role = await client.get(f"/hubs/{own_hub_id}/my-role", headers=auth_header(second_token))
+    assert my_role.json() == {"role": "admin", "global_role": "user"}
+    assert (await client.get(f"/hubs/{other_hub_id}/pages", headers=auth_header(second_token))).status_code == 403
+    assert await members(own_hub_id) == own_members_before
+    assert await members(other_hub_id) == other_members_before
+    assert (await client.get(f"/hubs/{joined_hub_id}/pages", headers=auth_header(second_token))).status_code == 200
+    my_role = await client.get(f"/hubs/{joined_hub_id}/my-role", headers=auth_header(second_token))
+    assert my_role.json() == {"role": "viewer", "global_role": "user"}
+    assert await members(joined_hub_id) == joined_members_before
+
+
 async def test_regular_user_cannot_access_admin_endpoints(client: AsyncClient):
-    await register(client, "superadmin@example.com")
-    superadmin_token = await login(client, "superadmin@example.com")
-    user = await create_user(client, superadmin_token, "regular@example.com")
+    _, first_token = await _first_registrant(client)
+    user = await create_user(client, first_token, "regular@example.com")
     user_token = await login(client, "regular@example.com")
 
     # regular user cannot list users
     resp = await client.get("/users", headers=auth_header(user_token))
     assert resp.status_code == 403
+
+    # nor create users
+    resp = await client.post(
+        "/users",
+        headers=auth_header(user_token),
+        json={"email": "new@example.com", "password": "long-secure-password", "role": "admin"},
+    )
+    assert resp.status_code == 403
+
+    # nor promote themselves
+    resp = await client.patch(f"/users/{user['id']}", headers=auth_header(user_token), json={"role": "admin"})
+    assert resp.status_code == 403
+    assert (await client.get("/auth/me", headers=auth_header(user_token))).json()["role"] == "user"
 
     # regular user cannot create hub
     resp = await client.post("/hubs", headers=auth_header(user_token), json={"name": "X"})
@@ -1054,15 +1159,8 @@ async def test_regular_user_cannot_access_admin_endpoints(client: AsyncClient):
 
 
 async def test_admin_can_access_admin_endpoints(client: AsyncClient):
-    await register(client, "superadmin@example.com")
-    superadmin_token = await login(client, "superadmin@example.com")
-    admin_user = await create_user(client, superadmin_token, "admin2@example.com")
-    await client.patch(
-        f"/users/{admin_user['id']}",
-        headers=auth_header(superadmin_token),
-        json={"role": "admin"},
-    )
-    admin_token = await login(client, "admin2@example.com")
+    _, first_token = await _first_registrant(client)
+    _, admin_token = await _system_administrator(client, first_token, "admin2@example.com")
 
     # admin can list users
     resp = await client.get("/users", headers=auth_header(admin_token))
@@ -1075,5 +1173,3 @@ async def test_admin_can_access_admin_endpoints(client: AsyncClient):
     # admin can trigger reindex
     resp = await client.post("/admin/reindex", headers=auth_header(admin_token))
     assert resp.status_code == 200
-
-

@@ -1,6 +1,6 @@
 import "@/test/dialog-polyfills";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { ApiError } from "@/lib/api";
 import { fakeUser } from "@/lib/api/fake";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
@@ -16,12 +16,31 @@ afterEach(() => {
   localStorage.clear();
 });
 
-const superadmin = () => fakeUser({ email: "root@example.com", full_name: "Root", role: "superadmin" });
+const systemAdministrator = () => fakeUser({ email: "root@example.com", full_name: "Root", role: "admin" });
+
+const SELF_HINT = "You cannot deactivate your own account or change your own global role.";
+
+/** Open the edit dialog from the table row that shows `email`. */
+async function openEditDialog(email: string) {
+  const row = (await screen.findByText(email)).closest("tr")!;
+  fireEvent.click(within(row).getByTitle("Edit user"));
+}
+
+const rolePicker = () => screen.getByLabelText("Role") as HTMLSelectElement;
+const activeCheckbox = () => screen.getByLabelText("Active") as HTMLInputElement;
+
+/** The global role picker lists every role by its plain name, all selectable, with no hint. */
+function expectPlainRolePicker() {
+  const options = within(rolePicker()).getAllByRole("option") as HTMLOptionElement[];
+  expect(options.map((o) => o.textContent)).toEqual(["User", "Admin", "Superadmin"]);
+  expect(options.every((o) => !o.disabled)).toBe(true);
+  expect(screen.queryByText(/elevated roles/i)).toBeNull();
+}
 
 describe("AdminUsersPage", () => {
   it("renders every user from the API as a table row", async () => {
     const { api } = signedInFakeApi({
-      currentUser: superadmin(),
+      currentUser: systemAdministrator(),
       users: [fakeUser({ email: "ann@example.com", full_name: "Ann" }), fakeUser({ email: "bob@example.com", full_name: "Bob" })],
     });
 
@@ -34,7 +53,7 @@ describe("AdminUsersPage", () => {
   });
 
   it("shows the error banner when the user list cannot be loaded", async () => {
-    const { api } = signedInFakeApi({ currentUser: superadmin() });
+    const { api } = signedInFakeApi({ currentUser: systemAdministrator() });
     api.users.list = async () => {
       throw new ApiError("Permission denied", 403);
     };
@@ -47,7 +66,7 @@ describe("AdminUsersPage", () => {
 
   it("puts a user created through the modal at the top of the table without reloading", async () => {
     const { api } = signedInFakeApi({
-      currentUser: superadmin(),
+      currentUser: systemAdministrator(),
       users: [fakeUser({ email: "ann@example.com", full_name: "Ann" })],
     });
     let listCalls = 0;
@@ -70,5 +89,97 @@ describe("AdminUsersPage", () => {
     const emails = screen.getAllByRole("row").slice(1).map((row) => row.querySelectorAll("td")[1]?.textContent);
     expect(emails[0]).toBe("new@example.com");
     expect(listCalls).toBe(1);
+  });
+
+  it("offers every global role without suffix or hint when creating a user", async () => {
+    const { api } = signedInFakeApi({ currentUser: systemAdministrator() });
+
+    renderWithApi(<AdminUsersPage />, api);
+    await screen.findByText("root@example.com");
+    fireEvent.click(screen.getByRole("button", { name: /create user/i }));
+
+    expectPlainRolePicker();
+    expect(rolePicker().disabled).toBe(false);
+  });
+
+  it("creating a user as a system administrator sends the global role admin", async () => {
+    const { api } = signedInFakeApi({ currentUser: systemAdministrator() });
+    const create = vi.spyOn(api.users, "create");
+
+    renderWithApi(<AdminUsersPage />, api);
+    await screen.findByText("root@example.com");
+    fireEvent.click(screen.getByRole("button", { name: /create user/i }));
+    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "peer@example.com" } });
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "a-long-enough-password" } });
+    fireEvent.change(rolePicker(), { target: { value: "admin" } });
+    const submit = screen.getAllByRole("button", { name: "Create User" }).find((b) => b.getAttribute("type") === "submit");
+    fireEvent.click(submit!);
+
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+    expect(create.mock.calls[0][0]).toMatchObject({ email: "peer@example.com", role: "admin" });
+    const row = (await screen.findByText("peer@example.com")).closest("tr")!;
+    expect(within(row).getByText("Admin")).toBeTruthy();
+  });
+
+  it("a system administrator editing themselves cannot touch their global role or active state", async () => {
+    const { api } = signedInFakeApi({ currentUser: systemAdministrator() });
+    const update = vi.spyOn(api.users, "update");
+
+    renderWithApi(<AdminUsersPage />, api);
+    await openEditDialog("root@example.com");
+
+    expect(rolePicker().disabled).toBe(true);
+    expect(activeCheckbox().disabled).toBe(true);
+    expect(screen.getByText(SELF_HINT)).toBeTruthy();
+    expectPlainRolePicker();
+
+    // The full name stays editable and saves.
+    const fullName = screen.getByLabelText("Full name") as HTMLInputElement;
+    expect(fullName.disabled).toBe(false);
+    fireEvent.change(fullName, { target: { value: "Renamed" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+    expect(update.mock.calls[0][1]).toMatchObject({ full_name: "Renamed", role: "admin", is_active: true });
+    expect(await screen.findByText("Renamed")).toBeTruthy();
+  });
+
+  it("a system administrator editing another system administrator finds nothing disabled", async () => {
+    const { api } = signedInFakeApi({
+      currentUser: systemAdministrator(),
+      users: [fakeUser({ email: "peer@example.com", full_name: "Peer", role: "admin" })],
+    });
+    const update = vi.spyOn(api.users, "update");
+
+    renderWithApi(<AdminUsersPage />, api);
+    await openEditDialog("peer@example.com");
+
+    expect(rolePicker().disabled).toBe(false);
+    expect(activeCheckbox().disabled).toBe(false);
+    expect(screen.queryByText(SELF_HINT)).toBeNull();
+    expectPlainRolePicker();
+
+    // Demote and deactivate the peer.
+    fireEvent.change(rolePicker(), { target: { value: "user" } });
+    fireEvent.click(activeCheckbox());
+    fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+    expect(update.mock.calls[0][1]).toMatchObject({ role: "user", is_active: false });
+  });
+
+  it("the first registrant's account is edited like any other", async () => {
+    const { api } = signedInFakeApi({
+      currentUser: systemAdministrator(),
+      users: [fakeUser({ email: "founder@example.com", full_name: "Founder", role: "superadmin" })],
+    });
+
+    renderWithApi(<AdminUsersPage />, api);
+    await openEditDialog("founder@example.com");
+
+    expect(rolePicker().disabled).toBe(false);
+    expect(activeCheckbox().disabled).toBe(false);
+    expect(screen.queryByText(SELF_HINT)).toBeNull();
+    expectPlainRolePicker();
   });
 });

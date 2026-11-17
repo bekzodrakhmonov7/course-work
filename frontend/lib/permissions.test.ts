@@ -2,13 +2,11 @@ import { describe, expect, it } from "vitest";
 import type { GlobalRole, HubRole, MyHubRole } from "@/lib/api";
 import { fakeUser } from "@/lib/api/fake";
 import {
-  assignableGlobalRoles,
-  canChangeGlobalRole,
+  canChangeGlobalRoleAndActiveState,
   canCreateHub,
   canEditPages,
   canManageHub,
   canManageUsers,
-  isProtectedAccount,
 } from "./permissions";
 
 const GLOBAL_ROLES: GlobalRole[] = ["user", "admin", "superadmin"];
@@ -39,79 +37,47 @@ describe("questions about a user", () => {
     expect(canManageUsers(fakeUser({ role }))).toBe(expected);
   });
 
-  it.each<[GlobalRole, boolean]>([
-    ["user", false],
-    ["admin", false],
-    ["superadmin", true],
-  ])("canChangeGlobalRole: global %s → %s", (role, expected) => {
-    expect(canChangeGlobalRole(fakeUser({ role }))).toBe(expected);
-  });
-
-  it.each<[GlobalRole, boolean]>([
-    ["user", false],
-    ["admin", false],
-    ["superadmin", true],
-  ])("isProtectedAccount: target with global %s → %s", (role, expected) => {
-    expect(isProtectedAccount(fakeUser({ role }))).toBe(expected);
-  });
-
   it("nobody signed in may do nothing", () => {
     for (const user of [null, undefined]) {
       expect(canCreateHub(user)).toBe(false);
       expect(canManageUsers(user)).toBe(false);
-      expect(canChangeGlobalRole(user)).toBe(false);
     }
   });
 });
 
-describe("assignableGlobalRoles: which global roles an actor may give a target", () => {
-  const allowed = (role: GlobalRole) => ({ role, allowed: true });
-  const denied = (role: GlobalRole, reason: "superadmin_only" | "protected") => ({ role, allowed: false, reason });
+describe("canChangeGlobalRoleAndActiveState: may this actor change that user's global role and active state", () => {
+  const me = fakeUser({ role: "admin" });
 
-  it("always lists the three global roles in rank order", () => {
-    expect(assignableGlobalRoles(fakeUser({ role: "superadmin" })).map((r) => r.role)).toEqual(GLOBAL_ROLES);
+  it.each<GlobalRole>(["user", "admin", "superadmin"])(
+    "a system administrator may, for another user with global %s",
+    (role) => {
+      expect(canChangeGlobalRoleAndActiveState(me, fakeUser({ role }))).toBe(true);
+    }
+  );
+
+  it("a system administrator may not for themselves", () => {
+    expect(canChangeGlobalRoleAndActiveState(me, me)).toBe(false);
+    // The same person as the API returned them a second time, not the same object.
+    expect(canChangeGlobalRoleAndActiveState(me, { ...me })).toBe(false);
   });
 
-  it.each<GlobalRole>(["user", "admin"])("a global %s may only assign `user`; elevated roles are superadmin-only", (role) => {
-    expect(assignableGlobalRoles(fakeUser({ role }))).toEqual([
-      allowed("user"),
-      denied("admin", "superadmin_only"),
-      denied("superadmin", "superadmin_only"),
-    ]);
+  it("a superadmin counts as a system administrator, with no extra power and no protection", () => {
+    const superadmin = fakeUser({ role: "superadmin" });
+    expect(canChangeGlobalRoleAndActiveState(superadmin, me)).toBe(true);
+    expect(canChangeGlobalRoleAndActiveState(superadmin, superadmin)).toBe(false);
+    expect(canChangeGlobalRoleAndActiveState(me, superadmin)).toBe(true);
   });
 
-  it("a superadmin creating a new user may assign any global role", () => {
-    expect(assignableGlobalRoles(fakeUser({ role: "superadmin" }))).toEqual([
-      allowed("user"),
-      allowed("admin"),
-      allowed("superadmin"),
-    ]);
+  it.each<GlobalRole>(["user", "admin"])("a `user` may not, for a target with global %s", (role) => {
+    const actor = fakeUser({ role: "user" });
+    expect(canChangeGlobalRoleAndActiveState(actor, fakeUser({ role }))).toBe(false);
+    expect(canChangeGlobalRoleAndActiveState(actor, actor)).toBe(false);
   });
 
-  it.each<GlobalRole>(["user", "admin"])("a superadmin editing a global %s may assign any global role", (role) => {
-    expect(assignableGlobalRoles(fakeUser({ role: "superadmin" }), fakeUser({ role }))).toEqual([
-      allowed("user"),
-      allowed("admin"),
-      allowed("superadmin"),
-    ]);
-  });
-
-  it("a superadmin editing a protected account may not hand out `superadmin`", () => {
-    expect(assignableGlobalRoles(fakeUser({ role: "superadmin" }), fakeUser({ role: "superadmin" }))).toEqual([
-      allowed("user"),
-      allowed("admin"),
-      denied("superadmin", "protected"),
-    ]);
-  });
-
-  it("for a non-superadmin actor, `superadmin_only` wins over `protected`", () => {
-    const rows = assignableGlobalRoles(fakeUser({ role: "admin" }), fakeUser({ role: "superadmin" }));
-    expect(rows[2]).toEqual(denied("superadmin", "superadmin_only"));
-  });
-
-  it("nobody signed in may assign only `user`", () => {
+  it("nobody signed in may not", () => {
     for (const actor of [null, undefined]) {
-      expect(assignableGlobalRoles(actor).filter((r) => r.allowed).map((r) => r.role)).toEqual(["user"]);
+      expect(canChangeGlobalRoleAndActiveState(actor, fakeUser({ role: "user" }))).toBe(false);
+      expect(canChangeGlobalRoleAndActiveState(actor, fakeUser({ role: "admin" }))).toBe(false);
     }
   });
 });
@@ -154,10 +120,10 @@ describe("questions about the signed-in user inside a hub", () => {
     expect(canManageHub(nonMember)).toBe(false);
   });
 
-  it("a global admin acts as hub admin in a hub they are not a member of", () => {
-    const globalAdmin: MyHubRole = { role: null, global_role: "admin" };
-    expect(canEditPages(globalAdmin)).toBe(true);
-    expect(canManageHub(globalAdmin)).toBe(true);
+  it("a system administrator acts as hub administrator in a hub they are not a member of", () => {
+    const systemAdministrator: MyHubRole = { role: null, global_role: "admin" };
+    expect(canEditPages(systemAdministrator)).toBe(true);
+    expect(canManageHub(systemAdministrator)).toBe(true);
   });
 
   it("a superadmin acts as hub admin even when only a viewer there", () => {
