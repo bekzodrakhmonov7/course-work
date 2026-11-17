@@ -164,17 +164,14 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
       get: async (hubId) => (requireUser(), hub(hubId)),
       create: async (payload) => {
         requireUser();
-        if (!state.users.some((u) => u.id === payload.hub_administrator_id)) throw notFound("User");
+        const named = state.users.find((u) => u.id === payload.hub_administrator_id) ?? raise(notFound("User"));
+        if (!named.is_active) {
+          throw new ApiError("A deactivated user cannot be named hub administrator.", 400);
+        }
         const created = fakeHub({ name: payload.name, description: payload.description ?? null });
         state.hubs.push(created);
         // The named user is the hub's only member; the creator is one only by naming themselves.
-        state.members.push({
-          hub_id: created.id,
-          user_id: payload.hub_administrator_id,
-          role: "admin",
-          created_at: now(),
-          updated_at: now(),
-        });
+        setHubRole(created.id, named.id, "admin");
         return created;
       },
       myRole: async (hubId): Promise<MyHubRole> => {

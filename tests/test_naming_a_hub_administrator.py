@@ -14,14 +14,8 @@ from tests.test_auth_hubs_pages import (  # noqa: F401  (client and fake_storage
     fake_storage,
     login,
 )
+from tests.hubs import create_hub
 from tests.test_hub_directory import STARTER_HUB, hub_directory
-
-
-async def create_hub(client: AsyncClient, token: str, name: str) -> dict:
-    """`token`'s system administrator creates a hub and is its only hub administrator."""
-    resp = await client.post("/hubs", headers=auth_header(token), json={"name": name})
-    assert resp.status_code == 201, resp.text
-    return resp.json()
 
 
 async def _hub_without_an_active_hub_administrator(client: AsyncClient) -> dict:
