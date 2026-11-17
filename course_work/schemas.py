@@ -63,6 +63,15 @@ class HubPublic(BaseModel):
     updated_at: datetime
 
 
+class HubDirectoryEntry(BaseModel):
+    """A hub as the hub directory shows it to system administrators: no content, no members."""
+
+    id: UUID
+    name: str
+    description: str | None
+    has_active_hub_administrator: bool
+
+
 class HubMembershipAssign(BaseModel):
     user_id: UUID
     role: HubRole

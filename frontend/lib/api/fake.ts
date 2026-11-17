@@ -176,6 +176,18 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         state.members.push(created);
         return created;
       },
+      directory: async () => {
+        requireUser();
+        const isActive = (userId: string) => state.users.some((u) => u.id === userId && u.is_active);
+        return state.hubs.map((h) => ({
+          id: h.id,
+          name: h.name,
+          description: h.description,
+          has_active_hub_administrator: state.members.some(
+            (m) => m.hub_id === h.id && m.role === "admin" && isActive(m.user_id)
+          ),
+        }));
+      },
     },
     pages: {
       list: async (hubId) => (requireUser(), hub(hubId), state.pages.filter((p) => p.hub_id === hubId)),

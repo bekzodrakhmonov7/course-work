@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, screen } from "@testing-library/react";
 import type { HubRole } from "@/lib/api";
-import { fakeHub } from "@/lib/api/fake";
+import { fakeHub, fakeUser } from "@/lib/api/fake";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
 import { WikiSidebar } from "./sidebar";
 import { WikiProviders } from "./wiki-providers";
@@ -50,6 +50,25 @@ describe("WikiSidebar", () => {
 
     expect(await screen.findByTitle("New Page")).toBeTruthy();
     expect(screen.queryByTitle("Users")).toBeNull();
+  });
+
+  it("links a system administrator to the hub directory, and a plain user to nothing of the kind", async () => {
+    const { api } = signedInFakeApi({ currentUser: fakeUser({ role: "admin" }) });
+    renderWithApi(
+      <WikiProviders>
+        <WikiSidebar />
+      </WikiProviders>,
+      api
+    );
+
+    expect((await screen.findByTitle("Hub directory")).getAttribute("href")).toBe("/admin/hubs");
+
+    cleanup();
+    localStorage.clear();
+    renderSidebar(null);
+
+    expect(await screen.findByTitle("Docs")).toBeTruthy();
+    expect(screen.queryByTitle("Hub directory")).toBeNull();
   });
 
   it("has no New Page outside a hub", async () => {

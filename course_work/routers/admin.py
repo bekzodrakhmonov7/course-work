@@ -1,11 +1,14 @@
 """Admin router — admin-only operations."""
 
 from fastapi import APIRouter, Depends, Request
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from course_work.deps import get_search_index, require_admin
-from course_work.models import User
+from course_work.deps import get_db, get_search_index, require_admin
+from course_work.hub_administrators import active_hub_administrator_exists
+from course_work.models import Hub, User
 from course_work.rate_limit import limiter
-from course_work.schemas import ReindexResponse, ReindexResult
+from course_work.schemas import HubDirectoryEntry, ReindexResponse, ReindexResult
 from course_work.services.search_index import SearchIndex
 
 router = APIRouter(tags=["admin"])
@@ -32,3 +35,22 @@ async def admin_reindex(
             for page in pages
         ],
     )
+
+
+@router.get("/admin/hubs", response_model=list[HubDirectoryEntry])
+async def hub_directory(
+    _: User = Depends(require_admin),
+    session: AsyncSession = Depends(get_db),
+) -> list[HubDirectoryEntry]:
+    """The hub directory: every hub, with nothing of its content and nothing of who its members are."""
+    rows = await session.execute(
+        select(Hub.id, Hub.name, Hub.description, active_hub_administrator_exists(Hub.id)).order_by(
+            Hub.name, Hub.id
+        )
+    )
+    return [
+        HubDirectoryEntry(
+            id=hub_id, name=name, description=description, has_active_hub_administrator=has_administrator
+        )
+        for hub_id, name, description, has_administrator in rows
+    ]

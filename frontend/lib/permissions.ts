@@ -29,6 +29,11 @@ export function canManageUsers(user: Actor): boolean {
   return !!user && isSystemAdministrator(user.role);
 }
 
+/** Only system administrators may see the hub directory, the list of every hub. */
+export function canSeeHubDirectory(user: Actor): boolean {
+  return !!user && isSystemAdministrator(user.role);
+}
+
 /**
  * May `actor` change `target`'s global role and active state?
  * Yes for a system administrator acting on someone else, whatever the

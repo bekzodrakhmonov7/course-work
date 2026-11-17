@@ -5,28 +5,11 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from course_work.deps import HUB_READ_ROLES, get_current_user, get_db, get_hub_or_404, require_hub_access, require_hub_role, require_admin
+from course_work.hub_administrators import has_active_hub_administrator
 from course_work.models import GlobalRole, Hub, HubMembership, HubRole, User
 from course_work.schemas import HubCreate, HubMembershipAssign, HubMembershipPublic, HubPublic, MyHubRoleResponse
 
 router = APIRouter(prefix="/hubs", tags=["hubs"])
-
-
-async def has_active_hub_administrator(
-    session: AsyncSession, hub_id: UUID, *, other_than: UUID | None = None
-) -> bool:
-    """Whether the hub has a hub administrator who is not deactivated, optionally one besides the user `other_than`."""
-    query = (
-        select(HubMembership.user_id)
-        .join(User, User.id == HubMembership.user_id)
-        .where(
-            HubMembership.hub_id == hub_id,
-            HubMembership.role == HubRole.admin,
-            User.is_active.is_(True),
-        )
-    )
-    if other_than is not None:
-        query = query.where(HubMembership.user_id != other_than)
-    return await session.scalar(query.limit(1)) is not None
 
 
 @router.post("", response_model=HubPublic, status_code=status.HTTP_201_CREATED)
