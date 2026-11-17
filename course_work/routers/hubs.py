@@ -11,6 +11,24 @@ from course_work.schemas import HubCreate, HubMembershipAssign, HubMembershipPub
 router = APIRouter(prefix="/hubs", tags=["hubs"])
 
 
+async def has_active_hub_administrator(
+    session: AsyncSession, hub_id: UUID, *, other_than: UUID | None = None
+) -> bool:
+    """Whether the hub has a hub administrator who is not deactivated, optionally one besides the user `other_than`."""
+    query = (
+        select(HubMembership.user_id)
+        .join(User, User.id == HubMembership.user_id)
+        .where(
+            HubMembership.hub_id == hub_id,
+            HubMembership.role == HubRole.admin,
+            User.is_active.is_(True),
+        )
+    )
+    if other_than is not None:
+        query = query.where(HubMembership.user_id != other_than)
+    return await session.scalar(query.limit(1)) is not None
+
+
 @router.post("", response_model=HubPublic, status_code=status.HTTP_201_CREATED)
 async def create_hub(
     payload: HubCreate,
@@ -90,6 +108,15 @@ async def assign_hub_member(
     if membership is None:
         membership = HubMembership(hub_id=hub_id, user_id=payload.user_id)
         session.add(membership)
+    elif (
+        membership.role == HubRole.admin
+        and payload.role != HubRole.admin
+        and not await has_active_hub_administrator(session, hub_id, other_than=payload.user_id)
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="This is the hub's last active hub administrator. Name another hub administrator first.",
+        )
 
     membership.role = payload.role
     await session.commit()
