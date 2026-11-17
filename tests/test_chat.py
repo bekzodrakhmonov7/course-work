@@ -57,13 +57,6 @@ async def starter_hub_id(client: AsyncClient, token: str) -> str:
     return (await client.get("/hubs", headers=auth_header(token))).json()[0]["id"]
 
 
-async def create_hub(client: AsyncClient, token: str, name: str) -> str:
-    """Create a hub as a system administrator, who becomes its hub administrator."""
-    response = await client.post("/hubs", headers=auth_header(token), json={"name": name})
-    assert response.status_code == 201, response.text
-    return response.json()["id"]
-
-
 async def start_session(client: AsyncClient, token: str, hub_id: str, title: str | None = None) -> str:
     response = await client.post(
         "/chat/sessions", headers=auth_header(token), json={"hub_id": hub_id, "title": title}
@@ -109,7 +102,7 @@ async def test_list_chat_sessions(client: AsyncClient):
     token = await login(client, "chat2@test.com")
 
     hub_id = await starter_hub_id(client, token)
-    other_hub_id = await create_hub(client, token, "Other hub")
+    other_hub_id = (await create_hub(client, token, "Other hub"))["id"]
 
     await start_session(client, token, hub_id, "Session A")
     await start_session(client, token, hub_id, "Session B")
