@@ -276,19 +276,22 @@ async def test_send_message_never_draws_on_hubs_the_user_cannot_read(client: Asy
     unscoped = (await client.post("/chat/sessions", headers=auth_header(other_token), json={})).json()["id"]
     assert await sources_for(unscoped) == []
 
-    # As a global admin the hub is readable, with or without a hub-scoped session.
+    # Becoming a system administrator changes nothing: no chat session in the hub,
+    # and the session across all hubs still finds nothing.
     await set_global_role("admin")
     scoped_resp = await client.post("/chat/sessions", headers=auth_header(other_token), json={"hub_id": hub_id})
-    assert scoped_resp.status_code == 201, scoped_resp.text
-    scoped = scoped_resp.json()["id"]
-    assert await sources_for(scoped) == ["secret text"]
-    # Across all hubs the starter page is readable as well; the nearest passage comes first.
-    assert (await sources_for(unscoped))[0] == "secret text"
-
-    # Access is checked at every question: once it is lost, the old session finds nothing.
-    await set_global_role("user")
-    assert await sources_for(scoped) == []
+    assert scoped_resp.status_code == 403, scoped_resp.text
     assert await sources_for(unscoped) == []
+
+    # Membership is what opens the hub, to a viewer as well.
+    resp = await client.post(
+        f"/hubs/{hub_id}/members", headers=auth_header(owner_token), json={"user_id": other["id"], "role": "viewer"}
+    )
+    assert resp.status_code == 200, resp.text
+    scoped_resp = await client.post("/chat/sessions", headers=auth_header(other_token), json={"hub_id": hub_id})
+    assert scoped_resp.status_code == 201, scoped_resp.text
+    assert await sources_for(scoped_resp.json()["id"]) == ["secret text"]
+    assert await sources_for(unscoped) == ["secret text"]
 
 
 async def test_send_message_no_results_returns_canned_message(client: AsyncClient):

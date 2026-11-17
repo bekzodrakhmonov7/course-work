@@ -112,10 +112,8 @@ async def get_hub_membership(
     )
 
 
-async def require_hub_access(session: AsyncSession, hub_id: UUID, user: User) -> HubMembership | None:
-    if user.role != GlobalRole.user:
-        return None
-
+async def require_hub_access(session: AsyncSession, hub_id: UUID, user: User) -> HubMembership:
+    """Require a member of the hub. The global role gives nothing here (docs/adr/0008)."""
     membership = await get_hub_membership(session, hub_id, user.id)
     if membership is None:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Hub access required")
@@ -127,21 +125,15 @@ async def require_hub_role(
     hub_id: UUID,
     user: User,
     allowed_roles: set[HubRole],
-) -> HubMembership | None:
-    if user.role != GlobalRole.user:
-        return None
+) -> HubMembership:
     membership = await require_hub_access(session, hub_id, user)
-    if membership is None or membership.role not in allowed_roles:
+    if membership.role not in allowed_roles:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient hub role")
     return membership
 
 
 async def get_accessible_hub_ids(session: AsyncSession, user: User) -> list[UUID]:
-    """Return all hub IDs the user can read (the hubs a search on their behalf may look in)."""
-    if user.role != GlobalRole.user:
-        result = await session.scalars(select(Hub.id))
-        return list(result)
-
+    """The hubs the user is a member of (the hubs a search on their behalf may look in)."""
     direct = await session.scalars(
         select(HubMembership.hub_id).where(HubMembership.user_id == user.id)
     )

@@ -147,7 +147,7 @@ class SignedUrlResponse(BaseModel):
 
 
 class MyHubRoleResponse(BaseModel):
-    role: HubRole | None
+    role: HubRole
     global_role: GlobalRole
 
 

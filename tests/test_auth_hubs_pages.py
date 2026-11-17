@@ -1040,15 +1040,15 @@ async def test_my_role_viewer(client: AsyncClient):
     assert resp.json()["global_role"] == "user"
 
 
-async def test_my_role_system_administrator(client: AsyncClient):
+async def test_my_role_system_administrator_who_is_a_member(client: AsyncClient):
+    # The system administrator created the hub, which made them its hub administrator.
     ctx = await _setup_hub_with_members(client)
     resp = await client.get(
         f"/hubs/{ctx['hub_id']}/my-role",
         headers=auth_header(ctx["admin_token"]),
     )
     assert resp.status_code == 200
-    assert resp.json()["role"] is None
-    assert resp.json()["global_role"] == "admin"
+    assert resp.json() == {"role": "admin", "global_role": "admin"}
 
 
 async def test_my_role_non_member(client: AsyncClient):
@@ -1226,7 +1226,7 @@ async def test_a_demoted_system_administrator_is_refused_by_user_management_on_t
     assert resp.status_code == 403
 
 
-async def test_a_demoted_system_administrator_keeps_their_hubs_and_loses_the_others(client: AsyncClient):
+async def test_a_demoted_system_administrator_keeps_exactly_the_hubs_they_are_a_member_of(client: AsyncClient):
     _, first_token = await _first_registrant(client)
     second, second_token = await _system_administrator(client, first_token, "second@example.com")
 
@@ -1246,17 +1246,18 @@ async def test_a_demoted_system_administrator_keeps_their_hubs_and_loses_the_oth
     )
     assert resp.status_code == 200, resp.text
 
-    async def members(hub_id: str) -> list[tuple[str, str]]:
-        resp = await client.get(f"/hubs/{hub_id}/members", headers=auth_header(first_token))
+    async def members(hub_id: str, token: str = first_token) -> list[tuple[str, str]]:
+        resp = await client.get(f"/hubs/{hub_id}/members", headers=auth_header(token))
         assert resp.status_code == 200, resp.text
         return sorted((m["user_id"], m["role"]) for m in resp.json())
 
-    own_members_before = await members(own_hub_id)
+    # Only a hub administrator lists the members, and in their own hub that is the second one.
+    own_members_before = await members(own_hub_id, second_token)
     other_members_before = await members(other_hub_id)
     joined_members_before = await members(joined_hub_id)
     assert (second["id"], "admin") in own_members_before
-    # Before the demotion a system administrator reads a hub they are not a member of.
-    assert (await client.get(f"/hubs/{other_hub_id}/pages", headers=auth_header(second_token))).status_code == 200
+    # The global role never opened a hub they are not a member of, so there is nothing to lose.
+    assert (await client.get(f"/hubs/{other_hub_id}/pages", headers=auth_header(second_token))).status_code == 403
 
     resp = await client.patch(f"/users/{second['id']}", headers=auth_header(first_token), json={"role": "user"})
     assert resp.status_code == 200, resp.text
@@ -1265,12 +1266,183 @@ async def test_a_demoted_system_administrator_keeps_their_hubs_and_loses_the_oth
     my_role = await client.get(f"/hubs/{own_hub_id}/my-role", headers=auth_header(second_token))
     assert my_role.json() == {"role": "admin", "global_role": "user"}
     assert (await client.get(f"/hubs/{other_hub_id}/pages", headers=auth_header(second_token))).status_code == 403
-    assert await members(own_hub_id) == own_members_before
+    assert await members(own_hub_id, second_token) == own_members_before
     assert await members(other_hub_id) == other_members_before
     assert (await client.get(f"/hubs/{joined_hub_id}/pages", headers=auth_header(second_token))).status_code == 200
     my_role = await client.get(f"/hubs/{joined_hub_id}/my-role", headers=auth_header(second_token))
     assert my_role.json() == {"role": "viewer", "global_role": "user"}
     assert await members(joined_hub_id) == joined_members_before
+
+
+# ── The global role gives nothing inside a hub (ADR 0008) ─────────────────
+
+async def _hub_with_a_system_administrator_outside(client: AsyncClient) -> dict:
+    """A hub with a two-version page and an attachment, made by the first registrant,
+    and a second system administrator who is not a member of it."""
+    _, member_token = await _first_registrant(client)
+    outsider, outsider_token = await _system_administrator(client, member_token, "outside@example.com")
+
+    hub = await client.post("/hubs", headers=auth_header(member_token), json={"name": "Members only"})
+    assert hub.status_code == 201, hub.text
+    hub_url = f"/hubs/{hub.json()['id']}"
+    page = await client.post(
+        f"{hub_url}/pages", headers=auth_header(member_token), json={"title": "Plan", "content": "first"}
+    )
+    assert page.status_code == 201, page.text
+    page_url = f"{hub_url}/pages/{page.json()['id']}"
+    edited = await client.patch(page_url, headers=auth_header(member_token), json={"content": "second"})
+    assert edited.status_code == 200, edited.text
+    versions = await client.get(f"{page_url}/versions", headers=auth_header(member_token))
+    first_version = next(v for v in versions.json() if not v["is_latest"])
+    uploaded = await client.post(
+        f"{page_url}/attachments",
+        headers=auth_header(member_token),
+        files={"file": ("notes.pdf", b"%PDF-1.4\n%notes", "application/pdf")},
+    )
+    assert uploaded.status_code == 201, uploaded.text
+
+    return {
+        "hub_url": hub_url,
+        "page_url": page_url,
+        "attachment_url": f"{page_url}/attachments/{uploaded.json()['id']}",
+        "restore_url": f"{page_url}/versions/{first_version['id']}/restore",
+        "member_token": member_token,
+        "outsider": outsider,
+        "outsider_token": outsider_token,
+    }
+
+
+async def test_a_system_administrator_who_is_not_a_member_reads_nothing_of_a_hub(client: AsyncClient):
+    ctx = await _hub_with_a_system_administrator_outside(client)
+    headers = auth_header(ctx["outsider_token"])
+
+    for url in (
+        ctx["hub_url"],
+        f"{ctx['hub_url']}/pages",
+        ctx["page_url"],
+        f"{ctx['page_url']}/versions",
+        f"{ctx['page_url']}/attachments",
+        f"{ctx['attachment_url']}/download",
+        f"{ctx['attachment_url']}/signed-url",
+    ):
+        resp = await client.get(url, headers=headers)
+        assert resp.status_code == 403, f"{url}: {resp.status_code} {resp.text}"
+
+
+async def test_a_system_administrator_who_is_not_a_member_changes_nothing_in_a_hub(client: AsyncClient):
+    ctx = await _hub_with_a_system_administrator_outside(client)
+    headers = auth_header(ctx["outsider_token"])
+
+    refusals = {
+        "create a page": await client.post(
+            f"{ctx['hub_url']}/pages", headers=headers, json={"title": "Mine", "content": "x"}
+        ),
+        "edit a page": await client.patch(ctx["page_url"], headers=headers, json={"content": "third"}),
+        "restore a version": await client.post(ctx["restore_url"], headers=headers),
+        "upload an attachment": await client.post(
+            f"{ctx['page_url']}/attachments",
+            headers=headers,
+            files={"file": ("more.pdf", b"%PDF-1.4\n%more", "application/pdf")},
+        ),
+        "delete an attachment": await client.delete(ctx["attachment_url"], headers=headers),
+        "delete a page": await client.delete(ctx["page_url"], headers=headers),
+    }
+
+    for action, resp in refusals.items():
+        assert resp.status_code == 403, f"{action}: {resp.status_code} {resp.text}"
+    # The hub is as its member left it.
+    member = auth_header(ctx["member_token"])
+    pages = (await client.get(f"{ctx['hub_url']}/pages", headers=member)).json()
+    assert [(p["title"], p["content"]) for p in pages] == [("Plan", "second")]
+    attachments = (await client.get(f"{ctx['page_url']}/attachments", headers=member)).json()
+    assert [a["filename"] for a in attachments] == ["notes.pdf"]
+
+
+async def test_a_system_administrator_who_is_not_a_member_neither_lists_nor_changes_the_members(
+    client: AsyncClient,
+):
+    ctx = await _hub_with_a_system_administrator_outside(client)
+    headers = auth_header(ctx["outsider_token"])
+    members_url = f"{ctx['hub_url']}/members"
+    members_before = (await client.get(members_url, headers=auth_header(ctx["member_token"]))).json()
+
+    listed = await client.get(members_url, headers=headers)
+    # Not even themselves: a system administrator cannot let themselves in.
+    assigned = await client.post(
+        members_url, headers=headers, json={"user_id": ctx["outsider"]["id"], "role": "admin"}
+    )
+
+    assert listed.status_code == 403, listed.text
+    assert assigned.status_code == 403, assigned.text
+    assert (await client.get(members_url, headers=auth_header(ctx["member_token"]))).json() == members_before
+
+
+async def test_my_role_refuses_a_system_administrator_who_is_not_a_member(client: AsyncClient):
+    ctx = await _hub_with_a_system_administrator_outside(client)
+
+    resp = await client.get(f"{ctx['hub_url']}/my-role", headers=auth_header(ctx["outsider_token"]))
+
+    assert resp.status_code == 403, resp.text
+
+
+async def test_a_system_administrator_who_is_a_viewer_reads_the_hub_and_no_more(client: AsyncClient):
+    ctx = await _hub_with_a_system_administrator_outside(client)
+    members_url = f"{ctx['hub_url']}/members"
+    resp = await client.post(
+        members_url,
+        headers=auth_header(ctx["member_token"]),
+        json={"user_id": ctx["outsider"]["id"], "role": "viewer"},
+    )
+    assert resp.status_code == 200, resp.text
+    headers = auth_header(ctx["outsider_token"])
+
+    my_role = await client.get(f"{ctx['hub_url']}/my-role", headers=headers)
+    assert my_role.json() == {"role": "viewer", "global_role": "admin"}
+    for url in (ctx["hub_url"], f"{ctx['hub_url']}/pages", ctx["page_url"], f"{ctx['page_url']}/versions"):
+        resp = await client.get(url, headers=headers)
+        assert resp.status_code == 200, f"{url}: {resp.status_code} {resp.text}"
+
+    refusals = {
+        "create a page": await client.post(
+            f"{ctx['hub_url']}/pages", headers=headers, json={"title": "Mine", "content": "x"}
+        ),
+        "edit a page": await client.patch(ctx["page_url"], headers=headers, json={"content": "third"}),
+        "restore a version": await client.post(ctx["restore_url"], headers=headers),
+        "delete an attachment": await client.delete(ctx["attachment_url"], headers=headers),
+        "delete a page": await client.delete(ctx["page_url"], headers=headers),
+        "list the members": await client.get(members_url, headers=headers),
+        "make themselves hub administrator": await client.post(
+            members_url, headers=headers, json={"user_id": ctx["outsider"]["id"], "role": "admin"}
+        ),
+    }
+    for action, resp in refusals.items():
+        assert resp.status_code == 403, f"{action}: {resp.status_code} {resp.text}"
+
+
+async def test_the_list_of_hubs_holds_only_the_hubs_a_system_administrator_is_a_member_of(client: AsyncClient):
+    ctx = await _hub_with_a_system_administrator_outside(client)
+    headers = auth_header(ctx["outsider_token"])
+
+    async def hub_names(token_headers: dict[str, str]) -> list[str]:
+        resp = await client.get("/hubs", headers=token_headers)
+        assert resp.status_code == 200, resp.text
+        return sorted(h["name"] for h in resp.json())
+
+    # The first registrant is a member of the starter hub and of the hub they created.
+    assert len(await hub_names(auth_header(ctx["member_token"]))) == 2
+    assert await hub_names(headers) == []
+
+    own = await client.post("/hubs", headers=headers, json={"name": "Own hub"})
+    assert own.status_code == 201, own.text
+    resp = await client.post(
+        f"{ctx['hub_url']}/members",
+        headers=auth_header(ctx["member_token"]),
+        json={"user_id": ctx["outsider"]["id"], "role": "viewer"},
+    )
+    assert resp.status_code == 200, resp.text
+
+    assert await hub_names(headers) == ["Members only", "Own hub"]
+    assert "Own hub" not in await hub_names(auth_header(ctx["member_token"]))
 
 
 async def test_regular_user_cannot_access_admin_endpoints(client: AsyncClient):

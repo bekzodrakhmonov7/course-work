@@ -5,7 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from course_work.deps import HUB_READ_ROLES, get_current_user, get_db, get_hub_or_404, require_hub_access, require_hub_role, require_admin
-from course_work.models import GlobalRole, Hub, HubMembership, HubRole, User
+from course_work.models import Hub, HubMembership, HubRole, User
 from course_work.schemas import HubCreate, HubMembershipAssign, HubMembershipPublic, HubPublic, MyHubRoleResponse
 
 router = APIRouter(prefix="/hubs", tags=["hubs"])
@@ -31,16 +31,13 @@ async def list_hubs(
     session: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> list[Hub]:
-    if current_user.role != GlobalRole.user:
-        result = await session.scalars(select(Hub).order_by(Hub.created_at.desc()))
-    else:
-        query = (
-            select(Hub)
-            .join(HubMembership, HubMembership.hub_id == Hub.id)
-            .where(HubMembership.user_id == current_user.id)
-            .order_by(Hub.created_at.desc())
-        )
-        result = await session.scalars(query)
+    """The hubs the caller is a member of, whatever their global role."""
+    result = await session.scalars(
+        select(Hub)
+        .join(HubMembership, HubMembership.hub_id == Hub.id)
+        .where(HubMembership.user_id == current_user.id)
+        .order_by(Hub.created_at.desc())
+    )
     return list(result)
 
 
@@ -67,8 +64,6 @@ async def my_hub_role(
     current_user: User = Depends(get_current_user),
 ) -> dict:
     await get_hub_or_404(session, hub_id)
-    if current_user.role != GlobalRole.user:
-        return {"role": None, "global_role": current_user.role}
     membership = await require_hub_access(session, hub_id, current_user)
     return {"role": membership.role, "global_role": current_user.role}
 

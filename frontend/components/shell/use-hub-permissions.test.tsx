@@ -43,9 +43,10 @@ describe("useHubPermissions", () => {
     expect(screen.getByTestId("manage").textContent).toBe("false");
   });
 
-  it("answers for a global admin who is not a member", async () => {
+  it("answers from the hub role for a system administrator who is a viewer", async () => {
     const hub = fakeHub();
-    const { api } = signedInFakeApi({ hubs: [hub], currentUser: fakeUser({ role: "admin" }) });
+    const { api, user } = signedInFakeApi({ hubs: [hub], currentUser: fakeUser({ role: "admin" }) });
+    api.state.members.push({ hub_id: hub.id, user_id: user.id, role: "viewer", created_at: "", updated_at: "" });
 
     renderWithApi(
       <HubProvider hubId={hub.id}>
@@ -54,7 +55,7 @@ describe("useHubPermissions", () => {
       api
     );
 
-    expect((await screen.findByTestId("edit")).textContent).toBe("true");
-    expect(screen.getByTestId("manage").textContent).toBe("true");
+    expect((await screen.findByTestId("edit")).textContent).toBe("false");
+    expect(screen.getByTestId("manage").textContent).toBe("false");
   });
 });
