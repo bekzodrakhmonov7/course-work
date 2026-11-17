@@ -3,7 +3,7 @@ import uuid
 from datetime import datetime
 
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import JSON, Boolean, DateTime, Enum, ForeignKey, Index, Integer, String, Text, UniqueConstraint, Uuid, func, select
+from sqlalchemy import JSON, Boolean, DateTime, Enum, ForeignKey, Index, Integer, String, Text, UniqueConstraint, Uuid, func, select, text
 from sqlalchemy.orm import Mapped, column_property, mapped_column, relationship
 
 from course_work.config import get_settings
@@ -23,6 +23,12 @@ class GlobalRole(str, enum.Enum):
     admin = "admin"
 
 
+class InvitationStatus(str, enum.Enum):
+    pending = "pending"
+    accepted = "accepted"
+    revoked = "revoked"
+
+
 class TimestampMixin:
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
@@ -40,6 +46,35 @@ class User(TimestampMixin, Base):
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
     role: Mapped[GlobalRole] = mapped_column(
         Enum(GlobalRole, name="global_role"), default=GlobalRole.user, server_default=GlobalRole.user.value
+    )
+
+
+class Invitation(TimestampMixin, Base):
+    """An offer to become a user, emailed to an address. No user exists until it is accepted."""
+
+    __tablename__ = "invitations"
+    __table_args__ = (
+        # At most one pending invitation per address. An expired one is still
+        # pending here: "expired" follows from `expires_at` and is not stored.
+        Index("uq_invitations_pending_email", "email", unique=True, postgresql_where=text("status = 'pending'")),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    # Lowercased, as user emails are.
+    email: Mapped[str] = mapped_column(String(320))
+    role: Mapped[GlobalRole] = mapped_column(
+        Enum(GlobalRole, name="global_role"), default=GlobalRole.user, server_default=GlobalRole.user.value
+    )
+    # The SHA-256 of the token in the emailed link. The token itself is never stored.
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    # The system administrator who sent it. The invitation belongs to the wiki
+    # and outlives its sender.
+    invited_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    status: Mapped[InvitationStatus] = mapped_column(
+        Enum(InvitationStatus, name="invitation_status"),
+        default=InvitationStatus.pending,
+        server_default=InvitationStatus.pending.value,
     )
 
 

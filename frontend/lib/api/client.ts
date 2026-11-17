@@ -10,6 +10,8 @@ import type {
   HubMembershipAssignPayload,
   HubMembershipPublic,
   HubPublic,
+  InvitationCreatePayload,
+  InvitationPublic,
   MyHubRole,
   PageCreatePayload,
   PagePublic,
@@ -72,6 +74,10 @@ export interface ApiClient {
     list(): Promise<UserPublic[]>;
     create(payload: UserAdminCreatePayload): Promise<UserPublic>;
     update(userId: string, payload: UserAdminUpdatePayload): Promise<UserPublic>;
+  };
+  invitations: {
+    /** Emails the address an invitation. Fails, creating nothing, when the email cannot be sent. */
+    create(payload: InvitationCreatePayload): Promise<InvitationPublic>;
   };
   chat: {
     listSessions(hubId?: string | null): Promise<ChatSessionPublic[]>;
@@ -244,6 +250,9 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
       create: (payload) => request<UserPublic>("/users", { method: "POST", body: json(payload) }),
       update: (userId, payload) =>
         request<UserPublic>(`/users/${userId}`, { method: "PATCH", body: json(payload) }),
+    },
+    invitations: {
+      create: (payload) => request<InvitationPublic>("/invitations", { method: "POST", body: json(payload) }),
     },
     chat: {
       listSessions: (hubId) => {

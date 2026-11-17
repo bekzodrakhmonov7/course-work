@@ -1,7 +1,8 @@
-"""Test adapters for the seams behind the search index and attachment storage."""
+"""Test adapters for the seams behind the search index, attachment storage and email."""
 
 from langchain_core.embeddings import DeterministicFakeEmbedding
 
+from course_work.services.mail import Email, MailError
 from course_work.services.search_index import ExtractionError, SearchIndex
 
 
@@ -38,6 +39,19 @@ class FakeStorageService:
         if self.fail_deletes:
             raise RuntimeError("Storage is unavailable")
         self._files.pop(path, None)
+
+
+class RecordingMailer:
+    """Keeps every email in `sent` instead of sending it. Set `fail` to refuse them, as a dead mail server does."""
+
+    def __init__(self):
+        self.sent: list[Email] = []
+        self.fail = False
+
+    async def send(self, email: Email) -> None:
+        if self.fail:
+            raise MailError("The mail server is unavailable")
+        self.sent.append(email)
 
 
 class Clock:

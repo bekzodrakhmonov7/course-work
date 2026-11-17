@@ -1,6 +1,7 @@
 from functools import lru_cache
+from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -23,6 +24,22 @@ class Settings(BaseSettings):
     # Comma-separated list of allowed CORS origins. Defaults to local dev origins.
     cors_origins: str = "http://localhost:3000,http://localhost:8000"
 
+    # Email. The defaults are the mail catcher that `docker compose up` starts
+    # (see compose.yaml), which takes mail on port 1025 without credentials or TLS.
+    smtp_host: str = "127.0.0.1"
+    smtp_port: int = 1025
+    smtp_username: str | None = None
+    smtp_password: str | None = None
+    # "none" sends in the clear, "starttls" upgrades the connection after
+    # connecting (usually port 587), "tls" connects encrypted (usually port 465).
+    smtp_tls: Literal["none", "starttls", "tls"] = "none"
+    smtp_timeout_seconds: float = 10
+    # The address the wiki's emails come from.
+    mail_from: str = "Course Work Wiki <wiki@localhost>"
+    # Where people reach the wiki in a browser: the frontend's address. Links in
+    # emails are built on it.
+    public_url: str = "http://localhost:3000"
+
     # Where the bytes of attachments are kept on disk. A relative path is taken
     # from the project root.
     attachments_dir: str = "var/attachments"
@@ -39,6 +56,11 @@ class Settings(BaseSettings):
     ai_chunk_tokenizer: str = "sentence-transformers/all-MiniLM-L6-v2"
     ai_chunk_size: int = 500
     ai_chunk_overlap: int = 50
+
+    @field_validator("public_url")
+    @classmethod
+    def _without_trailing_slash(cls, value: str) -> str:
+        return value.rstrip("/")
 
     @property
     def sqlalchemy_database_url(self) -> str:
