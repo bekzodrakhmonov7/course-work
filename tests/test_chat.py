@@ -1,59 +1,25 @@
 import json
 
 import pytest
-from httpx import ASGITransport, AsyncClient
+from httpx import AsyncClient
 from sqlalchemy import select
 from unittest.mock import AsyncMock, patch
 
-from course_work.deps import get_db, get_search_index
-from course_work.main import create_app
 from course_work.models import ChatMessage, ChatMessageRole, ChatSession
-from tests.fakes import make_search_index
+from tests.api import add_first_system_administrator, add_user, auth_header, login, wiki_client
 
 
 @pytest.fixture
 async def client(sessions):
-    async def override_get_db():
-        async with sessions() as session:
-            yield session
-
-    # A real search index over the test database (fake Docling and embeddings):
-    # a page created over HTTP is searchable by the time the request returns.
-    search_index = make_search_index(sessions)
-
-    app = create_app()
-    app.dependency_overrides[get_db] = override_get_db
-    app.dependency_overrides[get_search_index] = lambda: search_index
-    if hasattr(app.state, "limiter") and hasattr(app.state.limiter, "reset"):
-        app.state.limiter.reset()
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as test_client:
+    async with wiki_client(sessions) as test_client:
         yield test_client
-
-
-async def register(client: AsyncClient, email: str, password: str = "long-secure-password") -> dict:
-    response = await client.post(
-        "/auth/register",
-        json={"email": email, "password": password, "full_name": email.split("@")[0]},
-    )
-    assert response.status_code == 201, response.text
-    return response.json()
-
-
-async def login(client: AsyncClient, email: str, password: str = "long-secure-password") -> str:
-    response = await client.post("/auth/token", data={"username": email, "password": password})
-    assert response.status_code == 200, response.text
-    return response.json()["access_token"]
-
-
-def auth_header(token: str) -> dict[str, str]:
-    return {"Authorization": f"Bearer {token}"}
 
 
 # ---------- Chat session CRUD tests ----------
 
 
 async def test_create_chat_session(client: AsyncClient):
-    await register(client, "chat1@test.com")
+    await add_first_system_administrator(client, "chat1@test.com")
     token = await login(client, "chat1@test.com")
 
     resp = await client.post("/chat/sessions", headers=auth_header(token), json={"title": "My Session"})
@@ -64,7 +30,7 @@ async def test_create_chat_session(client: AsyncClient):
 
 
 async def test_list_chat_sessions(client: AsyncClient):
-    await register(client, "chat2@test.com")
+    await add_first_system_administrator(client, "chat2@test.com")
     token = await login(client, "chat2@test.com")
 
     await client.post("/chat/sessions", headers=auth_header(token), json={"title": "Session A"})
@@ -79,7 +45,7 @@ async def test_list_chat_sessions(client: AsyncClient):
 
 
 async def test_get_chat_session_with_messages(client: AsyncClient):
-    await register(client, "chat3@test.com")
+    await add_first_system_administrator(client, "chat3@test.com")
     token = await login(client, "chat3@test.com")
 
     create_resp = await client.post("/chat/sessions", headers=auth_header(token), json={})
@@ -93,7 +59,7 @@ async def test_get_chat_session_with_messages(client: AsyncClient):
 
 
 async def test_delete_chat_session(client: AsyncClient):
-    await register(client, "chat4@test.com")
+    await add_first_system_administrator(client, "chat4@test.com")
     token = await login(client, "chat4@test.com")
 
     create_resp = await client.post("/chat/sessions", headers=auth_header(token), json={})
@@ -107,27 +73,17 @@ async def test_delete_chat_session(client: AsyncClient):
 
 
 async def test_chat_session_not_found(client: AsyncClient):
-    await register(client, "chat5@test.com")
+    await add_first_system_administrator(client, "chat5@test.com")
     token = await login(client, "chat5@test.com")
 
     resp = await client.get(f"/chat/sessions/12345678-1234-1234-1234-123456789abc", headers=auth_header(token))
     assert resp.status_code == 404
 
 
-async def create_user(client: AsyncClient, token: str, email: str) -> dict:
-    response = await client.post(
-        "/users",
-        headers=auth_header(token),
-        json={"email": email, "password": "long-secure-password", "full_name": email.split("@")[0]},
-    )
-    assert response.status_code == 201, response.text
-    return response.json()
-
-
 async def test_chat_session_unauthorized(client: AsyncClient):
-    await register(client, "chat6a@test.com")
+    await add_first_system_administrator(client, "chat6a@test.com")
     token_a = await login(client, "chat6a@test.com")
-    user_b = await create_user(client, token_a, "chat6b@test.com")
+    user_b = await add_user(client, "chat6b@test.com")
     token_b = await login(client, "chat6b@test.com")
 
     create_resp = await client.post("/chat/sessions", headers=auth_header(token_a), json={})
@@ -157,7 +113,7 @@ def sse_events(body: str) -> list[dict]:
 
 
 async def test_send_message_streams_response(client: AsyncClient):
-    await register(client, "chat7@test.com")
+    await add_first_system_administrator(client, "chat7@test.com")
     token = await login(client, "chat7@test.com")
     hub_id, page_id = await add_indexed_page(client, token, "Handbook", "Test context")
 
@@ -191,7 +147,7 @@ async def test_send_message_streams_response(client: AsyncClient):
 
 
 async def test_send_message_auto_titles_session(client: AsyncClient):
-    await register(client, "chat8@test.com")
+    await add_first_system_administrator(client, "chat8@test.com")
     token = await login(client, "chat8@test.com")
 
     create_resp = await client.post("/chat/sessions", headers=auth_header(token), json={})
@@ -209,7 +165,7 @@ async def test_send_message_auto_titles_session(client: AsyncClient):
 
 
 async def test_send_message_no_llm_configured(client: AsyncClient):
-    await register(client, "chat9@test.com")
+    await add_first_system_administrator(client, "chat9@test.com")
     token = await login(client, "chat9@test.com")
     # A passage must be found so the flow reaches answer generation, where
     # get_llm() returns None → RuntimeError → error event.
@@ -232,7 +188,7 @@ async def test_send_message_no_llm_configured(client: AsyncClient):
 
 async def test_send_message_only_searches_the_session_hub(client: AsyncClient):
     """A hub-scoped chat session draws sources from that hub alone."""
-    await register(client, "chat-scope@test.com")
+    await add_first_system_administrator(client, "chat-scope@test.com")
     token = await login(client, "chat-scope@test.com")
     hub_id, _ = await add_indexed_page(client, token, "Inside", "inside text")
     await add_indexed_page(client, token, "Outside", "outside text")
@@ -253,10 +209,10 @@ async def test_send_message_only_searches_the_session_hub(client: AsyncClient):
 
 
 async def test_send_message_never_draws_on_hubs_the_user_cannot_read(client: AsyncClient):
-    await register(client, "chat-owner@test.com")  # first user: system administrator
+    await add_first_system_administrator(client, "chat-owner@test.com")  # first user: system administrator
     owner_token = await login(client, "chat-owner@test.com")
     hub_id, _ = await add_indexed_page(client, owner_token, "Private", "secret text")
-    other = await create_user(client, owner_token, "chat-other@test.com")
+    other = await add_user(client, "chat-other@test.com")
     other_token = await login(client, "chat-other@test.com")
 
     async def sources_for(session_id: str) -> list[str]:
@@ -293,7 +249,7 @@ async def test_send_message_never_draws_on_hubs_the_user_cannot_read(client: Asy
 
 async def test_send_message_no_results_returns_canned_message(client: AsyncClient):
     """State Machine: NO_RESULTS state — when no passages are found, return canned message without LLM."""
-    await register(client, "chat10@test.com")
+    await add_first_system_administrator(client, "chat10@test.com")
     token = await login(client, "chat10@test.com")
 
     hub_resp = await client.post("/hubs", headers=auth_header(token), json={"name": "Empty hub"})
@@ -332,7 +288,7 @@ async def test_send_message_no_results_returns_canned_message(client: AsyncClien
 
 async def test_create_chat_session_with_nonexistent_hub_returns_404(client: AsyncClient):
     """VULN-002: Creating a chat session with a non-existent hub_id should 404, not 500."""
-    await register(client, "chat-vuln002a@test.com")
+    await add_first_system_administrator(client, "chat-vuln002a@test.com")
     token = await login(client, "chat-vuln002a@test.com")
     fake_hub_id = "00000000-0000-0000-0000-000000000000"
     resp = await client.post(
@@ -345,8 +301,8 @@ async def test_create_chat_session_with_nonexistent_hub_returns_404(client: Asyn
 
 async def test_create_chat_session_with_inaccessible_hub_returns_403(client: AsyncClient):
     """VULN-002: Creating a chat session with a hub the user can't access should 403."""
-    # User A creates a hub (first registered user is a system administrator, can create hubs)
-    await register(client, "chat-vuln002b-owner@test.com")
+    # User A creates a hub (the first user is a system administrator, can create hubs)
+    await add_first_system_administrator(client, "chat-vuln002b-owner@test.com")
     owner_token = await login(client, "chat-vuln002b-owner@test.com")
     hub_resp = await client.post(
         "/hubs",
@@ -357,14 +313,7 @@ async def test_create_chat_session_with_inaccessible_hub_returns_403(client: Asy
     hub_id = hub_resp.json()["id"]
 
     # User B (regular user, no membership) tries to create a chat session scoped to that hub
-    # Need to allow public registration or have admin create the user
-    # First user is a system administrator, so they can create users
-    create_user_resp = await client.post(
-        "/users",
-        headers=auth_header(owner_token),
-        json={"email": "chat-vuln002b-other@test.com", "password": "long-secure-password", "full_name": "Other"},
-    )
-    assert create_user_resp.status_code == 201
+    await add_user(client, "chat-vuln002b-other@test.com")
     other_token = await login(client, "chat-vuln002b-other@test.com")
 
     resp = await client.post(
