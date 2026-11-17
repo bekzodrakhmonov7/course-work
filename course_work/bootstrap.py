@@ -19,7 +19,7 @@ STARTER_PAGE_CONTENT = (
 
 
 async def bootstrap_starter_hub(session: AsyncSession, user: User, pages: Pages) -> Page | None:
-    """Create the starter hub with its welcoming page for the first user.
+    """Create the starter hub with its welcoming page for the first system administrator.
 
     Returns the starter page, or None if the starter hub already exists.
     Creating the page commits `session`, so the hub, the membership and

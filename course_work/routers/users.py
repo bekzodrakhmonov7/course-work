@@ -6,9 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from course_work.deps import get_db, require_admin
 from course_work.models import User
-from course_work.password_rule import check_password
-from course_work.schemas import UserAdminCreate, UserAdminUpdate, UserPublic
-from course_work.security import hash_password
+from course_work.schemas import UserAdminUpdate, UserPublic
 
 router = APIRouter(prefix="/users", tags=["users"])
 
@@ -18,32 +16,6 @@ async def list_users(
     session: AsyncSession = Depends(get_db), _: User = Depends(require_admin)
 ) -> list[User]:
     return list(await session.scalars(select(User).order_by(User.created_at.desc())))
-
-
-@router.post("", response_model=UserPublic, status_code=status.HTTP_201_CREATED)
-async def create_user(
-    payload: UserAdminCreate,
-    session: AsyncSession = Depends(get_db),
-    current_user: User = Depends(require_admin),
-) -> User:
-    existing_user = await session.scalar(select(User).where(User.email == payload.email.lower()))
-    if existing_user is not None:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Email is already registered")
-
-    check_password(payload.password, email=payload.email, name=payload.full_name)
-
-    user = User(
-        email=payload.email.lower(),
-        password_hash=hash_password(payload.password),
-        full_name=payload.full_name,
-        is_active=payload.is_active,
-        role=payload.role,
-    )
-    session.add(user)
-    await session.flush()
-    await session.commit()
-    await session.refresh(user)
-    return user
 
 
 @router.patch("/{user_id}", response_model=UserPublic)

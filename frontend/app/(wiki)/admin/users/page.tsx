@@ -17,7 +17,6 @@ import {
   deactivatedUserIn,
   type DeactivatedUser,
   type UserPublic,
-  type UserAdminCreatePayload,
   type UserAdminUpdatePayload,
   type GlobalRole,
 } from "@/lib/api";
@@ -43,7 +42,6 @@ export default function AdminUsersPage() {
   const allowed = useRequireAccess(canManageUsers(user), "/dashboard");
   // Load nothing while the redirect is pending; a denied caller would only get 403s.
   const usersRes = useResource((api) => api.users.list(), [], { fallback: "Failed to load users", enabled: allowed });
-  const [createOpen, setCreateOpen] = useState(false);
   const [inviteOpen, setInviteOpen] = useState(false);
   // The address the last invitation went to. The link itself is never shown here: it travels only by email.
   const [invitedEmail, setInvitedEmail] = useState<string | null>(null);
@@ -70,14 +68,6 @@ export default function AdminUsersPage() {
             <Button onClick={() => setInviteOpen(true)} className="gap-1.5" size="sm">
               <Icon name="mail" className="text-[18px]" />
               Invite
-            </Button>
-            <Button
-              onClick={() => setCreateOpen(true)}
-              className="gap-1.5"
-              size="sm"
-            >
-              <Icon name="person_add" className="text-[18px]" />
-              Create User
             </Button>
           </div>
         }
@@ -107,7 +97,7 @@ export default function AdminUsersPage() {
           ) : usersRes.status === "error" ? (
             <ErrorBanner message={usersRes.error.message} />
           ) : usersRes.data.length === 0 ? (
-            <EmptyState onCreate={() => setCreateOpen(true)} />
+            <EmptyState />
           ) : (
             <Table>
               <Thead>
@@ -161,13 +151,6 @@ export default function AdminUsersPage() {
         </div>
       </main>
 
-      {createOpen && (
-        <CreateUserModal
-          onClose={() => setCreateOpen(false)}
-          onCreated={(newUser) => usersRes.setData((prev) => [newUser, ...prev])}
-        />
-      )}
-
       {inviteOpen && (
         <InviteModal
           onClose={() => setInviteOpen(false)}
@@ -217,7 +200,7 @@ function Badge({
   );
 }
 
-function EmptyState({ onCreate }: { onCreate: () => void }) {
+function EmptyState() {
   return (
     <div className="rounded-lg border border-[#C3C6D7] bg-white py-12 text-center">
       <Icon
@@ -225,9 +208,6 @@ function EmptyState({ onCreate }: { onCreate: () => void }) {
         className="mx-auto mb-3 text-[40px] text-[#737686]"
       />
       <p className="text-sm text-[#737686]">No users yet.</p>
-      <Button onClick={onCreate} className="mt-4" size="sm">
-        Create User
-      </Button>
     </div>
   );
 }
@@ -317,88 +297,6 @@ function ReactivateModal({
       <p className="text-[13px] text-[#737686]">
         They sign in with the password they had and get back their global role and hub memberships. No email is sent.
       </p>
-    </FormModal>
-  );
-}
-
-function CreateUserModal({
-  onClose,
-  onCreated,
-}: {
-  onClose: () => void;
-  onCreated: (user: UserPublic) => void;
-}) {
-  const api = useApiClient();
-  const [payload, setPayload] = useState<UserAdminCreatePayload>({
-    email: "",
-    password: "",
-    full_name: "",
-    role: "user",
-    is_active: true,
-  });
-
-  async function submit() {
-    if (payload.password.length < 12) {
-      throw new Error("Password must be at least 12 characters");
-    }
-    const user = await api.users.create({
-      ...payload,
-      email: payload.email.trim(),
-      full_name: payload.full_name?.trim() || null,
-    });
-    onCreated(user);
-  }
-
-  return (
-    <FormModal
-      title="Create User"
-      isOpen
-      onClose={onClose}
-      onSubmit={submit}
-      submitLabel="Create User"
-      pendingLabel="Creating..."
-      disabled={!payload.email.trim() || !payload.password}
-      errorFallback="Failed to create user"
-    >
-      <Input
-        label="Email"
-        type="email"
-        value={payload.email}
-        onChange={(e) =>
-          setPayload((p) => ({ ...p, email: e.target.value }))
-        }
-        autoFocus
-      />
-      <Input
-        label="Password"
-        type="password"
-        value={payload.password}
-        onChange={(e) =>
-          setPayload((p) => ({ ...p, password: e.target.value }))
-        }
-        hint="At least 12 characters"
-      />
-      <Input
-        label="Full name"
-        type="text"
-        value={payload.full_name || ""}
-        onChange={(e) =>
-          setPayload((p) => ({ ...p, full_name: e.target.value }))
-        }
-      />
-      <Select
-        label="Role"
-        options={ROLE_OPTIONS}
-        value={payload.role || "user"}
-        onChange={(e) => setPayload((p) => ({ ...p, role: e.target.value as GlobalRole }))}
-      />
-      <Checkbox
-        label="Active"
-        checked={payload.is_active ?? true}
-        onChange={(e) =>
-          setPayload((p) => ({ ...p, is_active: e.target.checked }))
-        }
-      />
     </FormModal>
   );
 }

@@ -14,18 +14,6 @@ class Token(BaseModel):
     token_type: str = "bearer"
 
 
-class UserCreate(BaseModel):
-    email: EmailStr
-    # Whether the password may be set is the password rule's decision, made in the route.
-    password: str
-    full_name: str | None = Field(default=None, max_length=200)
-
-
-class UserAdminCreate(UserCreate):
-    role: GlobalRole = GlobalRole.user
-    is_active: bool = True
-
-
 class PasswordChange(BaseModel):
     """A user's change of their own password. It names no user: the session says whose it is."""
 

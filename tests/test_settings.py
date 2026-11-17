@@ -50,3 +50,10 @@ def test_the_example_file_points_email_at_the_mail_catcher_from_compose() -> Non
 
     assert (example["WIKI_SMTP_HOST"], example["WIKI_SMTP_PORT"], example["WIKI_SMTP_TLS"]) == ("127.0.0.1", "1025", "none")
     assert '"127.0.0.1:${WIKI_SMTP_PORT:-1025}:1025"' in compose
+
+
+def test_no_setting_opens_registration_to_everyone():
+    example = ENV_EXAMPLE.read_text(encoding="utf-8")
+
+    assert "REGISTRATION" not in example.upper()
+    assert not [name for name in Settings.model_fields if "registration" in name]
