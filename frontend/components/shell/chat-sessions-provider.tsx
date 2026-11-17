@@ -5,7 +5,7 @@ import { useApi } from "@/components/auth-provider";
 import type { ChatSessionPublic } from "@/lib/api";
 
 export interface ChatSessionsState {
-  /** Sessions in the current scope: one hub's, or the global ones when no hub is active. */
+  /** The user's sessions in the active hub; none outside a hub, where there is no chat. */
   sessions: ChatSessionPublic[];
   status: "loading" | "ready" | "error";
   /** Show a session the chat panel just created, at the top. */
@@ -18,8 +18,8 @@ export interface ChatSessionsState {
 const ChatSessionsContext = createContext<ChatSessionsState | null>(null);
 
 /**
- * The list of chat sessions the sidebar shows. Reloads whenever the scope
- * (`hubId`) changes. The conversation inside a session is the chat panel's.
+ * The list of chat sessions the sidebar shows. Reloads whenever the hub
+ * changes. The conversation inside a session is the chat panel's.
  */
 export function ChatSessionsProvider({ hubId, children }: { hubId: string | null; children: ReactNode }) {
   const api = useApi();
@@ -30,9 +30,14 @@ export function ChatSessionsProvider({ hubId, children }: { hubId: string | null
   const refresh = useCallback(async () => {
     if (!api) return;
     const ticket = ++ticketRef.current;
+    if (!hubId) {
+      setSessions([]);
+      setStatus("ready");
+      return;
+    }
     setStatus("loading");
     try {
-      const list = await api.chat.listSessions(hubId ?? undefined);
+      const list = await api.chat.listSessions(hubId);
       if (ticketRef.current !== ticket) return;
       setSessions(list);
       setStatus("ready");

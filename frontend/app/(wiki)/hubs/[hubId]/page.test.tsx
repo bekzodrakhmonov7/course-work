@@ -46,6 +46,12 @@ describe("HubDashboardPage", () => {
     expect(screen.queryByRole("button", { name: /new page/i })).toBeNull();
   });
 
+  it("links to the chat of this hub", async () => {
+    renderAsMember("viewer");
+
+    expect((await screen.findByTitle("Chat")).getAttribute("href")).toBe(`/hubs/${params.hubId}/chat`);
+  });
+
   it("shows an editor New Page but not Settings", async () => {
     renderAsMember("editor");
 

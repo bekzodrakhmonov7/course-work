@@ -152,9 +152,8 @@ class ChatSession(TimestampMixin, Base):
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
-    hub_id: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("hubs.id", ondelete="SET NULL"), index=True, nullable=True
-    )
+    # A chat session belongs to one hub and goes with it, like the hub's pages.
+    hub_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("hubs.id", ondelete="CASCADE"), index=True)
     title: Mapped[str | None] = mapped_column(String(255), nullable=True)
 
     messages: Mapped[list["ChatMessage"]] = relationship(
