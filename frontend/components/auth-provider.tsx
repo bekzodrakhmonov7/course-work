@@ -15,7 +15,6 @@ import {
   type ApiClient,
   type InvitationAcceptPayload,
   type PasswordResetPayload,
-  type RegisterPayload,
   type UserPublic,
 } from "@/lib/api";
 
@@ -23,7 +22,6 @@ interface AuthContextValue {
   user: UserPublic | null;
   isLoading: boolean;
   signIn: (email: string, password: string) => Promise<UserPublic>;
-  register: (payload: RegisterPayload) => Promise<UserPublic>;
   /**
    * Accepts an invitation and signs the new user in. Works signed out, and
    * replaces the session of whoever was signed in in this browser.
@@ -115,14 +113,6 @@ export function AuthProvider({ children, client }: { children: ReactNode; client
     [api, setSession]
   );
 
-  const register = useCallback(
-    async (payload: RegisterPayload) => {
-      await api.auth.register(payload);
-      return signIn(payload.email, payload.password);
-    },
-    [api, signIn]
-  );
-
   const acceptInvitation = useCallback(
     async (payload: InvitationAcceptPayload) => {
       const result = await api.invitations.accept(payload);
@@ -148,13 +138,12 @@ export function AuthProvider({ children, client }: { children: ReactNode; client
       user,
       isLoading,
       signIn,
-      register,
       acceptInvitation,
       requestPasswordReset,
       resetPassword,
       signOut: clearSession,
     }),
-    [user, isLoading, signIn, register, acceptInvitation, requestPasswordReset, resetPassword, clearSession]
+    [user, isLoading, signIn, acceptInvitation, requestPasswordReset, resetPassword, clearSession]
   );
 
   return (

@@ -113,18 +113,6 @@ export default function LoginPage() {
           </Button>
         </form>
 
-        {/* Footer */}
-        <footer className="mt-6 text-center">
-          <p className="text-sm text-[#6B7280]">
-            Don&apos;t have an account?{" "}
-            <Link
-              href="/register"
-              className="text-[#2563EB] font-bold hover:underline"
-            >
-              Register
-            </Link>
-          </p>
-        </footer>
       </main>
     </div>
   );

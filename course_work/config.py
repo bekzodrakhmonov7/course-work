@@ -20,7 +20,6 @@ class Settings(BaseSettings):
     jwt_secret_key: str = Field(min_length=32)
     jwt_algorithm: str = "HS256"
     access_token_expire_minutes: int = 60
-    allow_public_registration: bool = False
     # Comma-separated list of allowed CORS origins. Defaults to local dev origins.
     cors_origins: str = "http://localhost:3000,http://localhost:8000"
 

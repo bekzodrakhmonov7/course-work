@@ -147,14 +147,6 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
   const api: FakeApi = {
     state,
     auth: {
-      register: async (payload) => {
-        if (state.users.some((u) => u.email === payload.email)) {
-          throw new ApiError("Email already registered", 409);
-        }
-        const user = fakeUser({ email: payload.email, full_name: payload.full_name ?? null });
-        state.users.push(user);
-        return user;
-      },
       signIn: async (email, password) => {
         const user = state.users.find((u) => u.email === email);
         if (!user || password !== state.signInPassword) {
@@ -342,17 +334,6 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     },
     users: {
       list: async () => (requireUser(), [...state.users]),
-      create: async (payload) => {
-        requireUser();
-        const user = fakeUser({
-          email: payload.email,
-          full_name: payload.full_name ?? null,
-          role: payload.role ?? "user",
-          is_active: payload.is_active ?? true,
-        });
-        state.users.push(user);
-        return user;
-      },
       update: async (userId, payload) => {
         requireUser();
         const user = state.users.find((u) => u.id === userId) ?? raise(notFound("User"));

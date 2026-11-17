@@ -23,56 +23,6 @@ async def client(sessions, fake_storage):
         yield test_client
 
 
-# ── Registration, and creating a user with a password ─────────────────────
-#
-# Only the tests that are about those two endpoints go through them, with
-# `register` and `create_user`. Every other test takes its users from tests/api.py.
-
-async def register(client: AsyncClient, email: str, password: str = "long-secure-password") -> dict:
-    response = await client.post(
-        "/auth/register",
-        json={"email": email, "password": password, "full_name": email.split("@")[0]},
-    )
-    assert response.status_code == 201, response.text
-    return response.json()
-
-
-async def create_user(client: AsyncClient, token: str, email: str) -> dict:
-    response = await client.post(
-        "/users",
-        headers=auth_header(token),
-        json={"email": email, "password": "long-secure-password", "full_name": email.split("@")[0]},
-    )
-    assert response.status_code == 201, response.text
-    return response.json()
-
-
-async def test_first_registered_user_is_admin_and_public_registration_closes(client: AsyncClient):
-    admin = await register(client, "admin@example.com")
-    assert admin["role"] == "admin"
-
-    # Login and check default hub exists
-    token = await login(client, "admin@example.com")
-    hubs_response = await client.get("/hubs", headers=auth_header(token))
-    assert hubs_response.status_code == 200
-    hubs = hubs_response.json()
-    assert len(hubs) == 1
-    hub_id = hubs[0]["id"]
-
-    # Check default page exists
-    pages_response = await client.get(f"/hubs/{hub_id}/pages", headers=auth_header(token))
-    assert pages_response.status_code == 200
-    pages = pages_response.json()
-    assert len(pages) == 1
-    assert "Lorem ipsum" in pages[0]["content"]
-
-    response = await client.post(
-        "/auth/register",
-        json={"email": "second@example.com", "password": "long-secure-password"},
-    )
-    assert response.status_code == 403
-
-
 async def test_hub_membership_controls_page_access_and_versions(client: AsyncClient):
     await add_first_system_administrator(client, "admin@example.com")
     admin_token = await login(client, "admin@example.com")
@@ -155,7 +105,7 @@ async def test_hub_membership_controls_page_access_and_versions(client: AsyncCli
 
 
 async def test_document_pages_hierarchy(client: AsyncClient):
-    # 1. Register & login
+    # 1. Sign in
     await add_first_system_administrator(client, "admin@example.com")
     admin_token = await login(client, "admin@example.com")
     
@@ -1061,25 +1011,7 @@ async def _signed_in_system_administrator(client: AsyncClient, email: str) -> tu
     return user, await login(client, email)
 
 
-async def _first_registrant(client: AsyncClient) -> tuple[dict, str]:
-    """Register the first user, who administers the wiki. Returns the user and their token."""
-    await register(client, "first@example.com")
-    token = await login(client, "first@example.com")
-    me = await client.get("/auth/me", headers=auth_header(token))
-    assert me.status_code == 200, me.text
-    return me.json(), token
-
-
-async def _system_administrator(client: AsyncClient, token: str, email: str) -> tuple[dict, str]:
-    """Create a user, give them the global role `admin`, sign them in. Returns the user and their token."""
-    user = await create_user(client, token, email)
-    resp = await client.patch(f"/users/{user['id']}", headers=auth_header(token), json={"role": "admin"})
-    assert resp.status_code == 200, resp.text
-    assert resp.json()["role"] == "admin"
-    return resp.json(), await login(client, email)
-
-
-async def test_a_system_administrator_who_is_not_the_first_registrant_can_promote_a_user(client: AsyncClient):
+async def test_a_system_administrator_who_is_not_the_first_system_administrator_can_promote_a_user(client: AsyncClient):
     await _signed_in_first_system_administrator(client)
     _, second_token = await _signed_in_system_administrator(client, "second@example.com")
     user = await add_user(client, "regular@example.com")
@@ -1095,36 +1027,16 @@ async def test_a_system_administrator_who_is_not_the_first_registrant_can_promot
     assert (await client.get("/users", headers=auth_header(promoted_token))).status_code == 200
 
 
-async def test_a_system_administrator_can_create_a_system_administrator(client: AsyncClient):
-    _, first_token = await _first_registrant(client)
-    _, second_token = await _system_administrator(client, first_token, "second@example.com")
-
-    resp = await client.post(
-        "/users",
-        headers=auth_header(second_token),
-        json={"email": "third@example.com", "password": "long-secure-password", "role": "admin"},
-    )
-
-    assert resp.status_code == 201, resp.text
-    assert resp.json()["role"] == "admin"
-
-
 async def test_the_global_role_superadmin_is_rejected_as_invalid(client: AsyncClient):
-    _, token = await _first_registrant(client)
-    user = await create_user(client, token, "regular@example.com")
+    _, token = await _signed_in_first_system_administrator(client)
+    user = await add_user(client, "regular@example.com")
 
-    created = await client.post(
-        "/users",
-        headers=auth_header(token),
-        json={"email": "third@example.com", "password": "long-secure-password", "role": "superadmin"},
-    )
     updated = await client.patch(f"/users/{user['id']}", headers=auth_header(token), json={"role": "superadmin"})
 
-    assert created.status_code == 422, created.text
     assert updated.status_code == 422, updated.text
 
 
-async def test_a_system_administrator_can_demote_another_the_first_registrant_included(client: AsyncClient):
+async def test_a_system_administrator_can_demote_another_the_first_system_administrator_included(client: AsyncClient):
     first, first_token = await _signed_in_first_system_administrator(client)
     _, second_token = await _signed_in_system_administrator(client, "second@example.com")
     third, _ = await _signed_in_system_administrator(client, "third@example.com")
@@ -1138,7 +1050,7 @@ async def test_a_system_administrator_can_demote_another_the_first_registrant_in
         assert resp.json()["is_active"] is True
 
 
-async def test_a_system_administrator_can_deactivate_and_reactivate_another_the_first_registrant_included(
+async def test_a_system_administrator_can_deactivate_and_reactivate_another_the_first_system_administrator_included(
     client: AsyncClient,
 ):
     first, first_token = await _signed_in_first_system_administrator(client)
@@ -1217,12 +1129,6 @@ async def test_a_demoted_system_administrator_is_refused_by_user_management_on_t
 
     # Same token as before the demotion.
     assert (await client.get("/users", headers=auth_header(second_token))).status_code == 403
-    resp = await client.post(
-        "/users",
-        headers=auth_header(second_token),
-        json={"email": "new@example.com", "password": "long-secure-password"},
-    )
-    assert resp.status_code == 403
 
 
 async def test_a_demoted_system_administrator_keeps_their_hubs_and_loses_the_others(client: AsyncClient):
@@ -1279,14 +1185,6 @@ async def test_regular_user_cannot_access_admin_endpoints(client: AsyncClient):
 
     # regular user cannot list users
     resp = await client.get("/users", headers=auth_header(user_token))
-    assert resp.status_code == 403
-
-    # nor create users
-    resp = await client.post(
-        "/users",
-        headers=auth_header(user_token),
-        json={"email": "new@example.com", "password": "long-secure-password", "role": "admin"},
-    )
     assert resp.status_code == 403
 
     # nor promote themselves

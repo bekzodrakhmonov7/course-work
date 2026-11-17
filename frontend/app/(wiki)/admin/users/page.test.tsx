@@ -64,61 +64,16 @@ describe("AdminUsersPage", () => {
     expect(screen.queryByTitle("Edit user")).toBeNull();
   });
 
-  it("puts a user created through the modal at the top of the table without reloading", async () => {
-    const { api } = signedInFakeApi({
-      currentUser: systemAdministrator(),
-      users: [fakeUser({ email: "ann@example.com", full_name: "Ann" })],
-    });
-    let listCalls = 0;
-    const list = api.users.list;
-    api.users.list = async () => {
-      listCalls++;
-      return list();
-    };
-
-    renderWithApi(<AdminUsersPage />, api);
-    await screen.findByText("ann@example.com");
-
-    fireEvent.click(screen.getByRole("button", { name: /create user/i }));
-    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "new@example.com" } });
-    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "a-long-enough-password" } });
-    const submit = screen.getAllByRole("button", { name: "Create User" }).find((b) => b.getAttribute("type") === "submit");
-    fireEvent.click(submit!);
-
-    await waitFor(() => expect(screen.getByText("new@example.com")).toBeTruthy());
-    const emails = screen.getAllByRole("row").slice(1).map((row) => row.querySelectorAll("td")[1]?.textContent);
-    expect(emails[0]).toBe("new@example.com");
-    expect(listCalls).toBe(1);
-  });
-
-  it("offers both global roles without suffix or hint when creating a user", async () => {
+  it("offers Invite and no way to type a password for someone else", async () => {
     const { api } = signedInFakeApi({ currentUser: systemAdministrator() });
 
     renderWithApi(<AdminUsersPage />, api);
     await screen.findByText("root@example.com");
-    fireEvent.click(screen.getByRole("button", { name: /create user/i }));
 
-    expectPlainRolePicker();
-    expect(rolePicker().disabled).toBe(false);
-  });
-
-  it("creating a user as a system administrator sends the global role admin", async () => {
-    const { api } = signedInFakeApi({ currentUser: systemAdministrator() });
-    const create = vi.spyOn(api.users, "create");
-
-    renderWithApi(<AdminUsersPage />, api);
-    await screen.findByText("root@example.com");
-    fireEvent.click(screen.getByRole("button", { name: /create user/i }));
-    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "peer@example.com" } });
-    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "a-long-enough-password" } });
-    fireEvent.change(rolePicker(), { target: { value: "admin" } });
-    const submit = screen.getAllByRole("button", { name: "Create User" }).find((b) => b.getAttribute("type") === "submit");
-    fireEvent.click(submit!);
-
-    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
-    expect(create.mock.calls[0][0]).toMatchObject({ email: "peer@example.com", role: "admin" });
-    const row = (await screen.findByText("peer@example.com")).closest("tr")!;
-    expect(within(row).getByText("Admin")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /create user/i })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /invite$/i }));
+    expect(screen.getByLabelText("Email")).toBeTruthy();
+    expect(screen.queryByLabelText(/password/i)).toBeNull();
   });
 
   it("a system administrator editing themselves cannot touch their global role or active state", async () => {
@@ -168,7 +123,7 @@ describe("AdminUsersPage", () => {
     expect(update.mock.calls[0][1]).toMatchObject({ role: "user", is_active: false });
   });
 
-  it("the first registrant's account is edited like any other", async () => {
+  it("the first system administrator is edited like any other", async () => {
     const { api } = signedInFakeApi({
       currentUser: systemAdministrator(),
       users: [fakeUser({ email: "founder@example.com", full_name: "Founder", role: "admin" })],

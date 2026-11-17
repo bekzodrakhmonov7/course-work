@@ -23,12 +23,6 @@ export interface UserBrief {
   full_name: string | null;
 }
 
-export interface RegisterPayload {
-  email: string;
-  password: string;
-  full_name?: string | null;
-}
-
 /** A user's change of their own password. It names no user: the session says whose it is. */
 export interface PasswordChangePayload {
   current_password: string;
@@ -133,14 +127,6 @@ export interface PageVersionPublic {
   created_by: UserBrief | null;
   is_latest: boolean;
   created_at: string;
-}
-
-export interface UserAdminCreatePayload {
-  email: string;
-  password: string;
-  full_name?: string | null;
-  role?: GlobalRole;
-  is_active?: boolean;
 }
 
 export interface InvitationCreatePayload {

@@ -144,15 +144,7 @@ Editor uses a **minimal full-width** layout:
 - Password visibility toggle (eye icon)
 - "Sign in" primary button with arrow_forward icon
 - "Forgot password?" link under the password field, to `/forgot-password`
-- Link to register ("Don't have an account?")
 - Footer links: Help Center, Contact Support, Terms
-
-### Register (`/register`)
-- Full name + email + password fields
-- Password hint: "At least 12 characters" with info icon
-- Terms checkbox (can be removed)
-- "Create account" primary button
-- Link to sign in
 
 ### Accept invitation (`/accept-invitation?token=...`)
 - Reached from the link in an invitation email, without a session; the same card as Login

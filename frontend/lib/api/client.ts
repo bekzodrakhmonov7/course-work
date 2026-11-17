@@ -20,11 +20,9 @@ import type {
   PageVersionPublic,
   PasswordChangePayload,
   PasswordResetPayload,
-  RegisterPayload,
   SignInResult,
   SignedUrlResponse,
   TokenResponse,
-  UserAdminCreatePayload,
   UserAdminUpdatePayload,
   UserPublic,
 } from "./types";
@@ -47,7 +45,6 @@ export interface StreamOptions {
 
 export interface ApiClient {
   auth: {
-    register(payload: RegisterPayload): Promise<UserPublic>;
     signIn(email: string, password: string): Promise<SignInResult>;
     me(token: string): Promise<UserPublic>;
     /** Sets the signed-in user's own password; the session stays as it is. */
@@ -87,7 +84,6 @@ export interface ApiClient {
   };
   users: {
     list(): Promise<UserPublic[]>;
-    create(payload: UserAdminCreatePayload): Promise<UserPublic>;
     update(userId: string, payload: UserAdminUpdatePayload): Promise<UserPublic>;
   };
   invitations: {
@@ -217,8 +213,6 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
 
   return {
     auth: {
-      register: (payload) =>
-        request<UserPublic>("/auth/register", { method: "POST", body: json(payload), auth: { kind: "none" } }),
       signIn: async (email, password) => {
         const form = new URLSearchParams({ username: email, password });
         const tokenRes = await request<TokenResponse>("/auth/token", {
@@ -281,7 +275,6 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
     },
     users: {
       list: () => request<UserPublic[]>("/users"),
-      create: (payload) => request<UserPublic>("/users", { method: "POST", body: json(payload) }),
       update: (userId, payload) =>
         request<UserPublic>(`/users/${userId}`, { method: "PATCH", body: json(payload) }),
     },
