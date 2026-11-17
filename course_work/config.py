@@ -53,6 +53,8 @@ class Settings(BaseSettings):
                 "Generate one with: python -c \"import secrets; print(secrets.token_urlsafe(48))\""
             )
         weak_secrets = {
+            # The placeholder in .env.example: copying that file is not enough.
+            "replace-with-a-long-random-secret",
             "change-me-before-deploying-use-env-secret",
             "secret", "password", "changeme", "default",
         }
