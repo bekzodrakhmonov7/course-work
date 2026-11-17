@@ -45,6 +45,8 @@ export interface HubPublic {
 export interface HubCreatePayload {
   name: string;
   description?: string | null;
+  /** The user who becomes the hub's first hub administrator; may be the creator. */
+  hub_administrator_id: string;
 }
 
 /** A hub as the hub directory shows it to system administrators: no content, no members. */

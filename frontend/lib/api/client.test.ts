@@ -36,7 +36,7 @@ describe("createApiClient: requests", () => {
     const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(jsonResponse({ id: "h1" }));
     const { client } = makeClient(fetchMock);
 
-    await client.hubs.create({ name: "Docs" });
+    await client.hubs.create({ name: "Docs", hub_administrator_id: "u1" });
 
     const { url, init } = lastRequest(fetchMock);
     expect(url).toBe("/api/hubs");
@@ -45,7 +45,7 @@ describe("createApiClient: requests", () => {
       Authorization: "Bearer tok-1",
       "Content-Type": "application/json",
     });
-    expect(init.body).toBe(JSON.stringify({ name: "Docs" }));
+    expect(init.body).toBe(JSON.stringify({ name: "Docs", hub_administrator_id: "u1" }));
   });
 
   it("does not set a JSON content type for FormData uploads", async () => {

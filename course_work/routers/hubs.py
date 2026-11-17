@@ -18,10 +18,23 @@ async def create_hub(
     session: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_admin),
 ) -> Hub:
+    """Create a hub together with its first hub administrator.
+
+    The creator becomes a member only by naming themselves.
+    """
+    hub_administrator = await session.get(User, payload.hub_administrator_id)
+    if hub_administrator is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    if not hub_administrator.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="A deactivated user cannot be named hub administrator.",
+        )
+
     hub = Hub(name=payload.name, description=payload.description)
     session.add(hub)
     await session.flush()
-    session.add(HubMembership(hub_id=hub.id, user_id=current_user.id, role=HubRole.admin))
+    session.add(HubMembership(hub_id=hub.id, user_id=hub_administrator.id, role=HubRole.admin))
     await session.commit()
     await session.refresh(hub)
     return hub

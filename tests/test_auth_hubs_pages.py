@@ -4,6 +4,7 @@ from httpx import ASGITransport, AsyncClient
 from course_work.deps import get_db, get_search_index, get_storage
 from course_work.main import create_app
 from tests.fakes import FakeStorageService, make_search_index
+from tests.hubs import create_hub
 
 
 @pytest.fixture
@@ -93,13 +94,7 @@ async def test_hub_membership_controls_page_access_and_versions(client: AsyncCli
     viewer = await create_user(client, admin_token, "viewer@example.com")
     outsider = await create_user(client, admin_token, "outsider@example.com")
 
-    hub_response = await client.post(
-        "/hubs",
-        headers=auth_header(admin_token),
-        json={"name": "Knowledge Base"},
-    )
-    assert hub_response.status_code == 201, hub_response.text
-    hub_id = hub_response.json()["id"]
+    hub_id = (await create_hub(client, admin_token, "Knowledge Base"))["id"]
 
     editor_assign_response = await client.post(
         f"/hubs/{hub_id}/members",
@@ -173,13 +168,7 @@ async def test_document_pages_hierarchy(client: AsyncClient):
     admin_token = await login(client, "admin@example.com")
     
     # 2. Create a hub
-    hub_response = await client.post(
-        "/hubs",
-        headers=auth_header(admin_token),
-        json={"name": "Wiki Hub"},
-    )
-    assert hub_response.status_code == 201
-    hub_id = hub_response.json()["id"]
+    hub_id = (await create_hub(client, admin_token, "Wiki Hub"))["id"]
     
     # 3. Create a parent page
     parent_response = await client.post(
@@ -292,13 +281,7 @@ async def test_attachments_feature(client: AsyncClient):
     editor_token = await login(client, "editor@example.com")
     viewer_token = await login(client, "viewer@example.com")
     
-    hub_response = await client.post(
-        "/hubs",
-        headers=auth_header(admin_token),
-        json={"name": "Science Hub"},
-    )
-    assert hub_response.status_code == 201
-    hub_id = hub_response.json()["id"]
+    hub_id = (await create_hub(client, admin_token, "Science Hub"))["id"]
     
     # Assign memberships
     await client.post(
@@ -399,11 +382,7 @@ async def _setup_hub_with_page(client: AsyncClient) -> tuple[str, str, str]:
     """Helper: create a system administrator, a hub, and a page. Returns (hub_id, page_id, token)."""
     await register(client, "owner@example.com")
     token = await login(client, "owner@example.com")
-    hub_resp = await client.post(
-        "/hubs", headers=auth_header(token), json={"name": "Upload Hub"}
-    )
-    assert hub_resp.status_code == 201, hub_resp.text
-    hub_id = hub_resp.json()["id"]
+    hub_id = (await create_hub(client, token, "Upload Hub"))["id"]
     page_resp = await client.post(
         f"/hubs/{hub_id}/pages",
         headers=auth_header(token),
@@ -696,11 +675,7 @@ async def _setup_hub_with_editor(client: AsyncClient) -> dict:
     admin_token = await login(client, "admin@example.com")
     editor = await create_user(client, admin_token, "editor@example.com")
 
-    hub_resp = await client.post(
-        "/hubs", headers=auth_header(admin_token), json={"name": "Versioning Hub"}
-    )
-    assert hub_resp.status_code == 201, hub_resp.text
-    hub_id = hub_resp.json()["id"]
+    hub_id = (await create_hub(client, admin_token, "Versioning Hub"))["id"]
 
     assign = await client.post(
         f"/hubs/{hub_id}/members",
@@ -748,11 +723,7 @@ async def _setup_hub_with_members(client: AsyncClient) -> dict:
     viewer = await create_user(client, admin_token, "viewer@example.com")
     outsider = await create_user(client, admin_token, "outsider@example.com")
 
-    hub_resp = await client.post(
-        "/hubs", headers=auth_header(admin_token), json={"name": "Member Hub"}
-    )
-    assert hub_resp.status_code == 201, hub_resp.text
-    hub_id = hub_resp.json()["id"]
+    hub_id = (await create_hub(client, admin_token, "Member Hub"))["id"]
 
     for user, role in [(editor, "editor"), (viewer, "viewer")]:
         assign = await client.post(
@@ -1230,15 +1201,9 @@ async def test_a_demoted_system_administrator_keeps_exactly_the_hubs_they_are_a_
     _, first_token = await _first_registrant(client)
     second, second_token = await _system_administrator(client, first_token, "second@example.com")
 
-    own = await client.post("/hubs", headers=auth_header(second_token), json={"name": "Second's hub"})
-    assert own.status_code == 201, own.text
-    own_hub_id = own.json()["id"]
-    other = await client.post("/hubs", headers=auth_header(first_token), json={"name": "First's hub"})
-    assert other.status_code == 201, other.text
-    other_hub_id = other.json()["id"]
-    joined = await client.post("/hubs", headers=auth_header(first_token), json={"name": "Joined hub"})
-    assert joined.status_code == 201, joined.text
-    joined_hub_id = joined.json()["id"]
+    own_hub_id = (await create_hub(client, second_token, "Second's hub"))["id"]
+    other_hub_id = (await create_hub(client, first_token, "First's hub"))["id"]
+    joined_hub_id = (await create_hub(client, first_token, "Joined hub"))["id"]
     resp = await client.post(
         f"/hubs/{joined_hub_id}/members",
         headers=auth_header(first_token),
@@ -1282,9 +1247,8 @@ async def _hub_with_a_system_administrator_outside(client: AsyncClient) -> dict:
     _, member_token = await _first_registrant(client)
     outsider, outsider_token = await _system_administrator(client, member_token, "outside@example.com")
 
-    hub = await client.post("/hubs", headers=auth_header(member_token), json={"name": "Members only"})
-    assert hub.status_code == 201, hub.text
-    hub_url = f"/hubs/{hub.json()['id']}"
+    hub = await create_hub(client, member_token, "Members only")
+    hub_url = f"/hubs/{hub['id']}"
     page = await client.post(
         f"{hub_url}/pages", headers=auth_header(member_token), json={"title": "Plan", "content": "first"}
     )
@@ -1432,8 +1396,7 @@ async def test_the_list_of_hubs_holds_only_the_hubs_a_system_administrator_is_a_
     assert len(await hub_names(auth_header(ctx["member_token"]))) == 2
     assert await hub_names(headers) == []
 
-    own = await client.post("/hubs", headers=headers, json={"name": "Own hub"})
-    assert own.status_code == 201, own.text
+    await create_hub(client, ctx["outsider_token"], "Own hub")
     resp = await client.post(
         f"{ctx['hub_url']}/members",
         headers=auth_header(ctx["member_token"]),
@@ -1485,8 +1448,7 @@ async def test_admin_can_access_admin_endpoints(client: AsyncClient):
     assert resp.status_code == 200
 
     # admin can create hub
-    resp = await client.post("/hubs", headers=auth_header(admin_token), json={"name": "New Hub"})
-    assert resp.status_code == 201
+    await create_hub(client, admin_token, "New Hub")
 
     # admin can trigger reindex
     resp = await client.post("/admin/reindex", headers=auth_header(admin_token))

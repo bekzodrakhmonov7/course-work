@@ -2,6 +2,7 @@
 
 from httpx import AsyncClient
 
+from tests.hubs import create_hub
 from tests.test_auth_hubs_pages import (  # noqa: F401  (client and fake_storage are fixtures)
     _first_registrant,
     _system_administrator,
@@ -27,17 +28,14 @@ async def test_a_system_administrator_gets_every_hub_the_ones_they_are_not_a_mem
 ):
     _, first_token = await _first_registrant(client)
     _, second_token = await _system_administrator(client, first_token, "second@example.com")
-    created = await client.post(
-        "/hubs", headers=auth_header(first_token), json={"name": "Research", "description": "Lab notes"}
-    )
-    assert created.status_code == 201, created.text
+    created = await create_hub(client, first_token, "Research", description="Lab notes")
 
     # The second system administrator was never made a member of either hub.
     directory = await hub_directory(client, second_token)
 
     assert set(directory) == {STARTER_HUB, "Research"}
     assert directory["Research"] == {
-        "id": created.json()["id"],
+        "id": created["id"],
         "name": "Research",
         "description": "Lab notes",
         "has_active_hub_administrator": True,

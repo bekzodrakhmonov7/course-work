@@ -13,9 +13,14 @@ import { canCreateHub } from "@/lib/permissions";
 
 export default function DashboardPage() {
   const { user } = useAuth();
-  const { hubs, status, error: loadError, add: handleHubCreated } = useHubs();
+  const { hubs, status, error: loadError, add: addHub } = useHubs();
   const loadingHubs = status === "loading" && hubs.length === 0;
   const [showCreateModal, setShowCreateModal] = useState(false);
+
+  /** The list of hubs holds the creator's hubs: the new hub joins it only if they are its hub administrator. */
+  function handleHubCreated(hub: HubPublic, hubAdministratorId: string) {
+    if (hubAdministratorId === user?.id) addHub(hub);
+  }
 
   return (
     <>

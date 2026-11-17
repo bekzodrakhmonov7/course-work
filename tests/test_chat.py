@@ -11,6 +11,7 @@ from course_work.deps import get_db, get_search_index
 from course_work.main import create_app
 from course_work.models import ChatSession, HubMembership
 from tests.fakes import make_search_index
+from tests.hubs import create_hub
 
 
 @pytest.fixture
@@ -54,13 +55,6 @@ def auth_header(token: str) -> dict[str, str]:
 async def starter_hub_id(client: AsyncClient, token: str) -> str:
     """The hub the first registered user is a member of from the start."""
     return (await client.get("/hubs", headers=auth_header(token))).json()[0]["id"]
-
-
-async def create_hub(client: AsyncClient, token: str, name: str) -> str:
-    """Create a hub as a system administrator, who becomes its hub administrator."""
-    response = await client.post("/hubs", headers=auth_header(token), json={"name": name})
-    assert response.status_code == 201, response.text
-    return response.json()["id"]
 
 
 async def start_session(client: AsyncClient, token: str, hub_id: str, title: str | None = None) -> str:
@@ -108,7 +102,7 @@ async def test_list_chat_sessions(client: AsyncClient):
     token = await login(client, "chat2@test.com")
 
     hub_id = await starter_hub_id(client, token)
-    other_hub_id = await create_hub(client, token, "Other hub")
+    other_hub_id = (await create_hub(client, token, "Other hub"))["id"]
 
     await start_session(client, token, hub_id, "Session A")
     await start_session(client, token, hub_id, "Session B")
@@ -192,9 +186,7 @@ async def test_chat_session_unauthorized(client: AsyncClient):
 
 async def add_indexed_page(client: AsyncClient, token: str, title: str, text: str) -> tuple[str, str]:
     """Create a hub with one page; the page is in the search index when this returns."""
-    hub_resp = await client.post("/hubs", headers=auth_header(token), json={"name": f"{title} hub"})
-    assert hub_resp.status_code == 201, hub_resp.text
-    hub_id = hub_resp.json()["id"]
+    hub_id = (await create_hub(client, token, f"{title} hub"))["id"]
     page_resp = await client.post(
         f"/hubs/{hub_id}/pages", headers=auth_header(token), json={"title": title, "content": text}
     )
@@ -434,10 +426,8 @@ async def test_send_message_no_results_returns_canned_message(client: AsyncClien
     await register(client, "chat10@test.com")
     token = await login(client, "chat10@test.com")
 
-    hub_resp = await client.post("/hubs", headers=auth_header(token), json={"name": "Empty hub"})
-    create_resp = await client.post(
-        "/chat/sessions", headers=auth_header(token), json={"hub_id": hub_resp.json()["id"]}
-    )
+    hub = await create_hub(client, token, "Empty hub")
+    create_resp = await client.post("/chat/sessions", headers=auth_header(token), json={"hub_id": hub["id"]})
     session_id = create_resp.json()["id"]
 
     # The session's hub has no pages, so the search finds no passages.
@@ -486,13 +476,7 @@ async def test_create_chat_session_with_inaccessible_hub_returns_403(client: Asy
     # User A creates a hub (first registered user is a system administrator, can create hubs)
     await register(client, "chat-vuln002b-owner@test.com")
     owner_token = await login(client, "chat-vuln002b-owner@test.com")
-    hub_resp = await client.post(
-        "/hubs",
-        headers=auth_header(owner_token),
-        json={"name": "Private Hub"},
-    )
-    assert hub_resp.status_code == 201
-    hub_id = hub_resp.json()["id"]
+    hub_id = (await create_hub(client, owner_token, "Private Hub"))["id"]
 
     # User B (regular user, no membership) tries to create a chat session scoped to that hub
     # Need to allow public registration or have admin create the user

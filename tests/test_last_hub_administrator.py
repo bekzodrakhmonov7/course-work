@@ -2,6 +2,7 @@
 
 from httpx import AsyncClient
 
+from tests.hubs import create_hub
 from tests.test_auth_hubs_pages import (  # noqa: F401  (client and fake_storage are fixtures)
     auth_header,
     client,
@@ -16,9 +17,8 @@ async def _hub_with_its_only_hub_administrator(client: AsyncClient) -> dict:
     """The first registrant creates a hub and is its only hub administrator."""
     creator = await register(client, "creator@example.com")
     token = await login(client, "creator@example.com")
-    hub = await client.post("/hubs", headers=auth_header(token), json={"name": "Hub"})
-    assert hub.status_code == 201, hub.text
-    return {"hub_id": hub.json()["id"], "creator": creator, "token": token}
+    hub = await create_hub(client, token, hub_administrator_id=creator["id"])
+    return {"hub_id": hub["id"], "creator": creator, "token": token}
 
 
 async def _assign(client: AsyncClient, token: str, hub_id: str, user_id: str, role: str):
