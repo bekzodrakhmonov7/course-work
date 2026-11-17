@@ -40,6 +40,7 @@ function renderAsHubAdministrator(globalRole: GlobalRole) {
     hubs: [hub],
   });
   api.state.members.push(fakeMembership(hub.id, user.id, "admin"), fakeMembership(hub.id, ann.id, "viewer"));
+  const listUsers = vi.spyOn(api.users, "list");
   renderWithApi(
     <WikiProviders>
       <HubLayout>
@@ -48,71 +49,100 @@ function renderAsHubAdministrator(globalRole: GlobalRole) {
     </WikiProviders>,
     api
   );
-  return { api, hub, user, ann, bob };
+  return { api, hub, user, ann, bob, listUsers };
 }
 
-/** Open the dialog, pick the user and the hub role, and submit. */
-function assignRole(userId: string, role: HubRole) {
-  fireEvent.click(screen.getByRole("button", { name: /assign role/i }));
-  fireEvent.change(screen.getByLabelText("User"), { target: { value: userId } });
+/** Open the dialog for a member's hub role, pick the member and the hub role, and submit. */
+function changeRole(userId: string, role: HubRole) {
+  fireEvent.click(screen.getByRole("button", { name: /change role/i }));
+  fireEvent.change(screen.getByLabelText("Member"), { target: { value: userId } });
   fireEvent.change(screen.getByLabelText("Role"), { target: { value: role } });
-  fireEvent.click(screen.getByRole("button", { name: "Assign" }));
+  fireEvent.click(screen.getByRole("button", { name: "Change" }));
 }
 
-/** The values the dialog's user picker offers, the placeholder left out. */
-function offeredUserIds(): string[] {
-  const options = within(screen.getByLabelText("User")).getAllByRole("option") as HTMLOptionElement[];
-  return options.map((o) => o.value).filter(Boolean);
+/** Open the dialog for adding a member, type the email address, pick the hub role, and submit. */
+function addMember(email: string, role: HubRole) {
+  fireEvent.click(screen.getByRole("button", { name: /add member/i }));
+  fireEvent.change(screen.getByLabelText("Email address"), { target: { value: email } });
+  fireEvent.change(screen.getByLabelText("Role"), { target: { value: role } });
+  fireEvent.click(screen.getByRole("button", { name: "Add" }));
 }
 
-/** The table row of the member shown by this text: their email, or their user id when the page cannot know more. */
-const memberRow = (text: string) => screen.getByText(text).closest("tr")!;
+/** The table row of the member with this email address. */
+const memberRow = (email: string) => within(screen.getByRole("table")).getByText(email).closest("tr")!;
 
 describe("HubSettingsPage", () => {
   it("shows the refusal to the last hub administrator who tries to give up the role", async () => {
     const { user } = renderAsHubAdministrator("user");
-    const row = (await screen.findByText("me@example.com")).closest("tr")!;
+    await screen.findByText("me@example.com");
 
-    assignRole(user.id, "editor");
+    changeRole(user.id, "editor");
 
     expect(await screen.findByText(LAST_HUB_ADMINISTRATOR)).toBeTruthy();
     // The dialog stays open on the refusal and the member keeps the role in the table.
-    expect(screen.getByLabelText("User")).toBeTruthy();
-    expect(within(row).getByText("Hub admin")).toBeTruthy();
+    expect(screen.getByLabelText("Member")).toBeTruthy();
+    expect(within(memberRow("me@example.com")).getByText("Hub admin")).toBeTruthy();
   });
 
-  it("loads for a hub administrator whose global role is user, who sees the members and changes a hub role", async () => {
-    const { api, hub, user, ann, bob } = renderAsHubAdministrator("user");
-    const listUsers = vi.spyOn(api.users, "list");
+  it.each<GlobalRole>(["user", "admin"])(
+    "loads without the list of users for a hub administrator whose global role is %s, and shows members by name and email address",
+    async (globalRole) => {
+      const { listUsers } = renderAsHubAdministrator(globalRole);
 
+      await screen.findByText("me@example.com");
+
+      expect(within(memberRow("me@example.com")).getByText("Me")).toBeTruthy();
+      expect(within(memberRow("me@example.com")).getByText("Hub admin")).toBeTruthy();
+      expect(within(memberRow("ann@example.com")).getByText("Ann")).toBeTruthy();
+      expect(within(memberRow("ann@example.com")).getByText("Viewer")).toBeTruthy();
+      // Membership is decided inside the hub: the page never asks for the list of users.
+      expect(listUsers).not.toHaveBeenCalled();
+    }
+  );
+
+  it("changes the hub role of a member, picked among the members by name and email address", async () => {
+    const { api, hub, user, ann } = renderAsHubAdministrator("user");
     await screen.findByText("me@example.com");
-    expect(within(memberRow("me@example.com")).getByText("Hub admin")).toBeTruthy();
-    expect(within(memberRow(ann.id)).getByText("Viewer")).toBeTruthy();
-    // The list of users is the system administrators': it is not asked for, and nobody outside the hub is offered.
-    expect(listUsers).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: /assign role/i }));
-    expect(offeredUserIds()).toEqual([user.id, ann.id]);
-    expect(offeredUserIds()).not.toContain(bob.id);
+
+    fireEvent.click(screen.getByRole("button", { name: /change role/i }));
+    const offered = within(screen.getByLabelText("Member")).getAllByRole("option") as HTMLOptionElement[];
+    expect(offered.map((o) => o.value).filter(Boolean)).toEqual([user.id, ann.id]);
+    expect(screen.getByRole("option", { name: "Ann (ann@example.com)" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
 
-    assignRole(ann.id, "editor");
+    changeRole(ann.id, "editor");
 
-    await waitFor(() => expect(within(memberRow(ann.id)).getByText("Editor")).toBeTruthy());
+    await waitFor(() => expect(within(memberRow("ann@example.com")).getByText("Editor")).toBeTruthy());
     expect(api.state.members).toContainEqual(expect.objectContaining({ hub_id: hub.id, user_id: ann.id, role: "editor" }));
   });
 
-  it("lets a hub administrator who is a system administrator add a user who is not a member yet", async () => {
-    const { user, ann, bob } = renderAsHubAdministrator("admin");
-    await screen.findByText("ann@example.com");
+  it.each<GlobalRole>(["user", "admin"])(
+    "adds a member by email address for a hub administrator whose global role is %s",
+    async (globalRole) => {
+      const { api, hub, bob, listUsers } = renderAsHubAdministrator(globalRole);
+      await screen.findByText("me@example.com");
 
-    fireEvent.click(screen.getByRole("button", { name: /assign role/i }));
-    expect(offeredUserIds()).toEqual([user.id, ann.id, bob.id]);
-    expect(screen.getByRole("option", { name: "Bob (bob@example.com)" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      addMember(" Bob@example.com ", "editor");
 
-    assignRole(bob.id, "viewer");
+      await waitFor(() => expect(within(memberRow("bob@example.com")).getByText("Editor")).toBeTruthy());
+      expect(within(memberRow("bob@example.com")).getByText("Bob")).toBeTruthy();
+      expect(api.state.members).toContainEqual(expect.objectContaining({ hub_id: hub.id, user_id: bob.id, role: "editor" }));
+      // The dialog closed itself, and the list of users was never needed.
+      expect(screen.queryByLabelText("Email address")).toBeNull();
+      expect(listUsers).not.toHaveBeenCalled();
+    }
+  );
 
-    expect(await screen.findByText("bob@example.com")).toBeTruthy();
-    expect(within(memberRow("bob@example.com")).getByText("Viewer")).toBeTruthy();
+  it("shows the refusal for an address that belongs to no user, and adds nobody", async () => {
+    const { api } = renderAsHubAdministrator("user");
+    await screen.findByText("me@example.com");
+
+    addMember("nobody@example.com", "viewer");
+
+    expect(await screen.findByText("No user has this email address.")).toBeTruthy();
+    // The dialog stays open with the address in it, so it can be corrected.
+    expect((screen.getByLabelText("Email address") as HTMLInputElement).value).toBe("nobody@example.com");
+    expect(api.state.members).toHaveLength(2);
+    expect(within(screen.getByRole("table")).getAllByRole("row")).toHaveLength(3);
   });
 });

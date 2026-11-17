@@ -12,6 +12,15 @@ async def assign_member(client: AsyncClient, token: str, hub_id: str, user_id: s
     )
 
 
+async def assign_member_by_email(client: AsyncClient, token: str, hub_id: str, email: str, role: str) -> Response:
+    """`token`'s user gives a hub role in the hub to the user with this email address; returns the response."""
+    return await client.post(
+        f"/hubs/{hub_id}/members",
+        headers={"Authorization": f"Bearer {token}"},
+        json={"email": email, "role": role},
+    )
+
+
 async def add_member(client: AsyncClient, token: str, hub_id: str, user_id: str, role: str) -> None:
     """`assign_member` that must be accepted."""
     response = await assign_member(client, token, hub_id, user_id, role)

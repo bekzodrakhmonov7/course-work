@@ -8,6 +8,7 @@ import type {
   ChatStreamEvent,
   HubCreatePayload,
   HubDirectoryEntry,
+  HubMemberPublic,
   HubMembershipAssignPayload,
   HubMembershipPublic,
   HubPublic,
@@ -52,8 +53,10 @@ export interface ApiClient {
     get(hubId: string): Promise<HubPublic>;
     create(payload: HubCreatePayload): Promise<HubPublic>;
     myRole(hubId: string): Promise<MyHubRole>;
-    listMembers(hubId: string): Promise<HubMembershipPublic[]>;
-    assignMember(hubId: string, payload: HubMembershipAssignPayload): Promise<HubMembershipPublic>;
+    /** The hub's members with their names and email addresses, for its hub administrators. */
+    listMembers(hubId: string): Promise<HubMemberPublic[]>;
+    /** Give a hub role: to a new member by exact email address, or to anyone by user id. */
+    assignMember(hubId: string, payload: HubMembershipAssignPayload): Promise<HubMemberPublic>;
     /** The hub directory: every hub, for system administrators only. */
     directory(): Promise<HubDirectoryEntry[]>;
     /**
@@ -209,9 +212,9 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
       get: (hubId) => request<HubPublic>(`/hubs/${hubId}`),
       create: (payload) => request<HubPublic>("/hubs", { method: "POST", body: json(payload) }),
       myRole: (hubId) => request<MyHubRole>(`/hubs/${hubId}/my-role`),
-      listMembers: (hubId) => request<HubMembershipPublic[]>(`/hubs/${hubId}/members`),
+      listMembers: (hubId) => request<HubMemberPublic[]>(`/hubs/${hubId}/members`),
       assignMember: (hubId, payload) =>
-        request<HubMembershipPublic>(`/hubs/${hubId}/members`, { method: "POST", body: json(payload) }),
+        request<HubMemberPublic>(`/hubs/${hubId}/members`, { method: "POST", body: json(payload) }),
       directory: () => request<HubDirectoryEntry[]>("/admin/hubs"),
       nameHubAdministrator: (hubId, userId) =>
         request<HubMembershipPublic>(`/admin/hubs/${hubId}/hub-administrator`, {

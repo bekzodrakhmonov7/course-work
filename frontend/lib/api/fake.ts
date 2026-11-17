@@ -5,6 +5,7 @@ import type {
   ChatMessagePublic,
   ChatSessionPublic,
   ChatStreamEvent,
+  HubMemberPublic,
   HubMembershipPublic,
   HubPublic,
   HubRole,
@@ -154,6 +155,19 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     if (!named.is_active) throw new ApiError("A deactivated user cannot be named hub administrator.", 400);
     return named;
   };
+  /** The user a hub administrator adds by exact email address, compared as signing in compares it on the server. */
+  const userToAddByEmail = (email: string): UserPublic => {
+    const found =
+      state.users.find((u) => u.email === email.toLowerCase()) ??
+      raise(new ApiError("No user has this email address.", 404));
+    if (!found.is_active) throw new ApiError("A deactivated user cannot be added to a hub.", 400);
+    return found;
+  };
+  /** A membership as the list of members carries it: with the member's name and email address. */
+  const member = (membership: HubMembershipPublic): HubMemberPublic => {
+    const user = state.users.find((u) => u.id === membership.user_id) ?? raise(notFound("User"));
+    return { ...membership, email: user.email, full_name: user.full_name };
+  };
   /**
    * Make the user a member with this hub role, or change the hub role they have.
    * Refused when it would take the role from the hub's last active hub administrator.
@@ -218,11 +232,16 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         return created;
       },
       myRole: async (hubId): Promise<MyHubRole> => ({ role: requireMember(hubId).role }),
-      listMembers: async (hubId) => (requireHubAdministrator(hubId), state.members.filter((m) => m.hub_id === hubId)),
+      listMembers: async (hubId) => (
+        requireHubAdministrator(hubId), state.members.filter((m) => m.hub_id === hubId).map(member)
+      ),
       assignMember: async (hubId, payload) => {
         requireHubAdministrator(hubId);
-        if (!state.users.some((u) => u.id === payload.user_id)) throw notFound("User");
-        return setHubRole(hubId, payload.user_id, payload.role);
+        const user =
+          payload.email !== undefined
+            ? userToAddByEmail(payload.email)
+            : state.users.find((u) => u.id === payload.user_id) ?? raise(notFound("User"));
+        return member(setHubRole(hubId, user.id, payload.role));
       },
       directory: async () => {
         requireSystemAdministrator();
