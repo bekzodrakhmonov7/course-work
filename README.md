@@ -89,9 +89,17 @@ A system administrator opens **Users**, chooses **Invite**, and enters an email 
 
 In development the email is in Mailpit at http://127.0.0.1:8025: open it there and follow the link.
 
+## Passwords
+
+A user who forgot their password chooses **Forgot password?** on the sign-in page and enters their email address. The wiki answers the same whatever the address, and emails an active user a link that works once, for one hour; asking again voids the link sent before. Whoever opens the link chooses a new password and is signed in. No system administrator sets or sees another person's password.
+
+A signed-in user changes their own password with **Change password** in the sidebar, by entering the current password and a new one. Changing it voids a reset link emailed earlier.
+
+Every password follows the rule described under [The first user](#the-first-user).
+
 ## Email
 
-An invitation is sent as part of the request, so nobody can be invited while the wiki cannot reach a mail server. The settings, all described in `.env.example`:
+Invitations and password reset links reach people only by email, so without a mail server the wiki has neither: nobody can be invited, and nobody who forgot their password can reset it. An invitation is sent as part of the request, which fails if the mail server cannot be reached; a reset link is sent after the request has been answered, so a failure there shows only in the server's log. The settings, all described in `.env.example`:
 
 | Setting | What it is | Default |
 | --- | --- | --- |
