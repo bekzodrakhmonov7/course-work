@@ -1,14 +1,16 @@
 """Admin router — admin-only operations."""
 
-from fastapi import APIRouter, Depends, Request
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from course_work.deps import get_db, get_search_index, require_admin
-from course_work.hub_administrators import active_hub_administrator_exists
-from course_work.models import Hub, User
+from course_work.deps import get_db, get_hub_or_404, get_search_index, require_admin
+from course_work.hub_administrators import active_hub_administrator_exists, has_active_hub_administrator
+from course_work.models import Hub, HubMembership, HubRole, User
 from course_work.rate_limit import limiter
-from course_work.schemas import HubDirectoryEntry, ReindexResponse, ReindexResult
+from course_work.schemas import HubAdministratorName, HubDirectoryEntry, HubMembershipPublic, ReindexResponse, ReindexResult
 from course_work.services.search_index import SearchIndex
 
 router = APIRouter(tags=["admin"])
@@ -54,3 +56,38 @@ async def hub_directory(
         )
         for hub_id, name, description, has_administrator in rows
     ]
+
+
+@router.post("/admin/hubs/{hub_id}/hub-administrator", response_model=HubMembershipPublic)
+async def name_hub_administrator(
+    hub_id: UUID,
+    payload: HubAdministratorName,
+    _: User = Depends(require_admin),
+    session: AsyncSession = Depends(get_db),
+) -> HubMembership:
+    """Name a hub administrator for a hub that has no active one.
+
+    The only way the global role reaches into a hub (ADR 0008).
+    """
+    await get_hub_or_404(session, hub_id)
+    if await has_active_hub_administrator(session, hub_id):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This hub already has an active hub administrator. Hub roles in it are given by its hub administrators.",
+        )
+    user = await session.get(User, payload.user_id)
+    if user is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    if not user.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="This user is deactivated. Name an active user hub administrator.",
+        )
+    membership = await session.get(HubMembership, {"hub_id": hub_id, "user_id": payload.user_id})
+    if membership is None:
+        membership = HubMembership(hub_id=hub_id, user_id=payload.user_id)
+        session.add(membership)
+    membership.role = HubRole.admin
+    await session.commit()
+    await session.refresh(membership)
+    return membership

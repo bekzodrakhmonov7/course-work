@@ -56,6 +56,11 @@ export interface ApiClient {
     assignMember(hubId: string, payload: HubMembershipAssignPayload): Promise<HubMembershipPublic>;
     /** The hub directory: every hub, for system administrators only. */
     directory(): Promise<HubDirectoryEntry[]>;
+    /**
+     * A system administrator names `userId` hub administrator of a hub that has no active one.
+     * Refused for a hub that has one: there, hub roles are given by its hub administrators.
+     */
+    nameHubAdministrator(hubId: string, userId: string): Promise<HubMembershipPublic>;
   };
   pages: {
     list(hubId: string): Promise<PagePublic[]>;
@@ -208,6 +213,11 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
       assignMember: (hubId, payload) =>
         request<HubMembershipPublic>(`/hubs/${hubId}/members`, { method: "POST", body: json(payload) }),
       directory: () => request<HubDirectoryEntry[]>("/admin/hubs"),
+      nameHubAdministrator: (hubId, userId) =>
+        request<HubMembershipPublic>(`/admin/hubs/${hubId}/hub-administrator`, {
+          method: "POST",
+          body: json({ user_id: userId }),
+        }),
     },
     pages: {
       list: (hubId) => request<PagePublic[]>(`/hubs/${hubId}/pages`),

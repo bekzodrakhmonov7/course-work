@@ -72,6 +72,12 @@ class HubDirectoryEntry(BaseModel):
     has_active_hub_administrator: bool
 
 
+class HubAdministratorName(BaseModel):
+    """The user a system administrator names hub administrator of a hub without an active one."""
+
+    user_id: UUID
+
+
 class HubMembershipAssign(BaseModel):
     user_id: UUID
     role: HubRole

@@ -7,6 +7,7 @@ import type {
   ChatStreamEvent,
   HubMembershipPublic,
   HubPublic,
+  HubRole,
   MyHubRole,
   PagePublic,
   PageVersionPublic,
@@ -115,6 +116,23 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
   const page = (hubId: string, id: string) =>
     state.pages.find((p) => p.hub_id === hubId && p.id === id) ?? raise(notFound("Page"));
 
+  const hasActiveHubAdministrator = (hubId: string) =>
+    state.members.some(
+      (m) => m.hub_id === hubId && m.role === "admin" && state.users.some((u) => u.id === m.user_id && u.is_active)
+    );
+  /** Make the user a member with this hub role, or change the hub role they have. */
+  const setHubRole = (hubId: string, userId: string, role: HubRole): HubMembershipPublic => {
+    const existing = state.members.find((m) => m.hub_id === hubId && m.user_id === userId);
+    if (existing) {
+      existing.role = role;
+      existing.updated_at = now();
+      return existing;
+    }
+    const created: HubMembershipPublic = { hub_id: hubId, user_id: userId, role, created_at: now(), updated_at: now() };
+    state.members.push(created);
+    return created;
+  };
+
   const api: FakeApi = {
     state,
     auth: {
@@ -160,33 +178,31 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
       assignMember: async (hubId, payload) => {
         requireUser();
         hub(hubId);
-        const existing = state.members.find((m) => m.hub_id === hubId && m.user_id === payload.user_id);
-        if (existing) {
-          existing.role = payload.role;
-          existing.updated_at = now();
-          return existing;
-        }
-        const created: HubMembershipPublic = {
-          hub_id: hubId,
-          user_id: payload.user_id,
-          role: payload.role,
-          created_at: now(),
-          updated_at: now(),
-        };
-        state.members.push(created);
-        return created;
+        return setHubRole(hubId, payload.user_id, payload.role);
       },
       directory: async () => {
         requireUser();
-        const isActive = (userId: string) => state.users.some((u) => u.id === userId && u.is_active);
         return state.hubs.map((h) => ({
           id: h.id,
           name: h.name,
           description: h.description,
-          has_active_hub_administrator: state.members.some(
-            (m) => m.hub_id === h.id && m.role === "admin" && isActive(m.user_id)
-          ),
+          has_active_hub_administrator: hasActiveHubAdministrator(h.id),
         }));
+      },
+      nameHubAdministrator: async (hubId, userId) => {
+        requireUser();
+        hub(hubId);
+        if (hasActiveHubAdministrator(hubId)) {
+          throw new ApiError(
+            "This hub already has an active hub administrator. Hub roles in it are given by its hub administrators.",
+            409
+          );
+        }
+        const named = state.users.find((u) => u.id === userId) ?? raise(notFound("User"));
+        if (!named.is_active) {
+          throw new ApiError("This user is deactivated. Name an active user hub administrator.", 400);
+        }
+        return setHubRole(hubId, userId, "admin");
       },
     },
     pages: {
