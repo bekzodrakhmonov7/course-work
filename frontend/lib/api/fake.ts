@@ -10,6 +10,7 @@ import type {
   HubPublic,
   InvitationPublic,
   MyHubRole,
+  UserBrief,
   PagePublic,
   PageVersionPublic,
   UserPublic,
@@ -19,10 +20,13 @@ import type {
  * In-memory adapter for the ApiClient seam. Pages render against it in tests
  * without a backend. State is plain arrays you can seed and inspect.
  */
+/** An invitation as the fake keeps it: with its sender. Whether it is expired follows from `expires_at`. */
+export type FakeInvitation = InvitationPublic & { invited_by: UserBrief | null };
+
 export interface FakeApiState {
   currentUser: UserPublic | null;
   users: UserPublic[];
-  invitations: InvitationPublic[];
+  invitations: FakeInvitation[];
   /** The token each invitation link carries, to the id of its invitation. Seed it: the API never shows a token. */
   invitationTokens: Record<string, string>;
   hubs: HubPublic[];
@@ -60,14 +64,18 @@ export function fakeUser(overrides: Partial<UserPublic> = {}): UserPublic {
   };
 }
 
-export function fakeInvitation(overrides: Partial<InvitationPublic> = {}): InvitationPublic {
+const INVITATION_LIFETIME_MS = 72 * 60 * 60 * 1000;
+const briefOf = (user: UserPublic): UserBrief => ({ id: user.id, email: user.email, full_name: user.full_name });
+
+export function fakeInvitation(overrides: Partial<FakeInvitation> = {}): FakeInvitation {
   return {
     id: nextId("invitation"),
     email: "invited@example.com",
     role: "user",
     status: "pending",
-    expires_at: new Date(Date.now() + 72 * 60 * 60 * 1000).toISOString(),
+    expires_at: new Date(Date.now() + INVITATION_LIFETIME_MS).toISOString(),
     created_at: now(),
+    invited_by: null,
     ...overrides,
   };
 }
@@ -134,6 +142,9 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     if (!state.currentUser) throw new ApiError("Authentication required", 401);
     return state.currentUser;
   };
+  const pendingInvitation = (id: string) =>
+    state.invitations.find((i) => i.id === id && i.status === "pending") ??
+    raise(new ApiError("This invitation does not exist or is no longer pending", 404));
   const hub = (id: string) => state.hubs.find((h) => h.id === id) ?? raise(notFound("Hub"));
   const page = (hubId: string, id: string) =>
     state.pages.find((p) => p.hub_id === hubId && p.id === id) ?? raise(notFound("Page"));
@@ -327,9 +338,35 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
             409
           );
         }
-        const invitation = fakeInvitation({ email, role: payload.role ?? "user" });
+        const invitation = fakeInvitation({
+          email,
+          role: payload.role ?? "user",
+          invited_by: briefOf(requireUser()),
+        });
         state.invitations.push(invitation);
         return invitation;
+      },
+      list: async () => {
+        requireUser();
+        return state.invitations
+          .filter((i) => i.status === "pending")
+          .map((i) => ({ ...i, expired: Date.parse(i.expires_at) <= Date.now() }))
+          .reverse();
+      },
+      resend: async (invitationId) => {
+        const sender = requireUser();
+        const invitation = pendingInvitation(invitationId);
+        // The link sent before stops working; the new one travels by email only, so no token is known here.
+        for (const [token, id] of Object.entries(state.invitationTokens)) {
+          if (id === invitationId) delete state.invitationTokens[token];
+        }
+        invitation.expires_at = new Date(Date.now() + INVITATION_LIFETIME_MS).toISOString();
+        invitation.invited_by = briefOf(sender);
+        return invitation;
+      },
+      revoke: async (invitationId) => {
+        requireUser();
+        pendingInvitation(invitationId).status = "revoked";
       },
       // No session is needed.
       accept: async (payload) => {

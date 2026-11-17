@@ -22,6 +22,7 @@ import {
 } from "@/lib/api";
 import { formatDate } from "@/lib/utils";
 import { canChangeGlobalRoleAndActiveState, canManageUsers } from "@/lib/permissions";
+import { InvitationList } from "./invitation-list";
 
 const ROLE_LABELS: Record<GlobalRole, string> = {
   user: "User",
@@ -44,6 +45,8 @@ export default function AdminUsersPage() {
   const [inviteOpen, setInviteOpen] = useState(false);
   // The address the last invitation went to. The link itself is never shown here: it travels only by email.
   const [invitedEmail, setInvitedEmail] = useState<string | null>(null);
+  // Counts the invitations sent from the dialog, so that the invitation list loads again after each.
+  const [invitationsSent, setInvitationsSent] = useState(0);
   // The deactivated user whose address was just invited: nobody was invited, the page asks about them instead.
   const [reactivating, setReactivating] = useState<DeactivatedUser | null>(null);
   const [editingUser, setEditingUser] = useState<UserPublic | null>(null);
@@ -143,13 +146,18 @@ export default function AdminUsersPage() {
               </Tbody>
             </Table>
           )}
+
+          <InvitationList version={invitationsSent} />
         </div>
       </main>
 
       {inviteOpen && (
         <InviteModal
           onClose={() => setInviteOpen(false)}
-          onInvited={setInvitedEmail}
+          onInvited={(email) => {
+            setInvitedEmail(email);
+            setInvitationsSent((count) => count + 1);
+          }}
           onDeactivatedUser={setReactivating}
         />
       )}

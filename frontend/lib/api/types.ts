@@ -145,6 +145,14 @@ export interface InvitationPublic {
   created_at: string;
 }
 
+/** An invitation in the list system administrators manage: pending, and possibly expired. */
+export interface InvitationListed extends InvitationPublic {
+  /** Past its expiry. Not a status: an expired invitation is still pending and can be sent again. */
+  expired: boolean;
+  /** Whoever sent it last. They may since have been deactivated or lost the global role. */
+  invited_by: UserBrief | null;
+}
+
 export interface UserAdminUpdatePayload {
   full_name?: string | null;
   is_active?: boolean;

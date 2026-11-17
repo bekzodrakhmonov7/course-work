@@ -183,7 +183,8 @@ describe("AdminUsersPage", () => {
 
       expect(await screen.findByText("Invitation sent to new@example.com.")).toBeTruthy();
       expect(screen.queryByRole("button", { name: "Send invitation" })).toBeNull();
-      expect(screen.getAllByRole("row")).toHaveLength(2);
+      // Still one user: the invited address is listed as an invitation, not as a user.
+      expect(screen.getAllByTitle("Edit user")).toHaveLength(1);
       expect(document.body.textContent).not.toMatch(/token|https?:/i);
     });
 
