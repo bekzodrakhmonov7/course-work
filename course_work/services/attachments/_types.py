@@ -52,6 +52,9 @@ ATTACHMENT_TYPES: tuple[AttachmentType, ...] = (
     _document("application/rtf", "rtf"),
 )
 
+LARGEST_ATTACHMENT_BYTES = max(kind.max_bytes for kind in ATTACHMENT_TYPES)
+"""The size no attachment of any type may exceed."""
+
 _BY_CONTENT_TYPE = {kind.content_type: kind for kind in ATTACHMENT_TYPES}
 
 

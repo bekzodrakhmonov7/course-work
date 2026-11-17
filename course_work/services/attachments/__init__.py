@@ -22,7 +22,14 @@ from ._lifecycle import (
     TooLarge,
     UnsupportedType,
 )
-from ._types import ATTACHMENT_TYPES, AttachmentType, attachment_type, is_image
+from ._types import (
+    ATTACHMENT_TYPES,
+    LARGEST_ATTACHMENT_BYTES,
+    MB,
+    AttachmentType,
+    attachment_type,
+    is_image,
+)
 
 __all__ = [
     "ATTACHMENT_TYPES",
@@ -34,6 +41,8 @@ __all__ = [
     "DoomedBytes",
     "Download",
     "InvalidExpiry",
+    "LARGEST_ATTACHMENT_BYTES",
+    "MB",
     "NotAnImage",
     "NotFound",
     "PageNotFound",

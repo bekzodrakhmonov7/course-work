@@ -1,8 +1,10 @@
 """HTTP routes for attachments: who may do what, and how bytes travel over HTTP.
 
-The rules about attachments live in `course_work.services.attachments`; a
-refusal raised there (`AttachmentError`) is turned into a response by the
-handler in `create_app`.
+The rules about attachments live in `course_work.services.attachments`, and
+its refusals (`AttachmentError`) are turned into responses by the handler in
+`create_app`. All but one are raised there: a request declaring a body no
+attachment could need is refused here with the module's `TooLarge`, before the
+body is read (`_SizeGuardedRoute`).
 """
 
 import re
@@ -27,12 +29,16 @@ from course_work.deps import (
 from course_work.models import Attachment, HubRole, User
 from course_work.rate_limit import limiter
 from course_work.schemas import AttachmentPublic, SignedUrlResponse
-from course_work.services.attachments import ATTACHMENT_TYPES, Attachments, SignedLink, TooLarge
+from course_work.services.attachments import (
+    LARGEST_ATTACHMENT_BYTES,
+    MB,
+    Attachments,
+    SignedLink,
+    TooLarge,
+)
 
-MB = 1024 * 1024
-_LARGEST_ATTACHMENT = max(kind.max_bytes for kind in ATTACHMENT_TYPES)
-# What a multipart request may weigh beyond its file: boundaries and part headers.
-_MULTIPART_ALLOWANCE = 1 * MB
+# The 1 MB is what a multipart request may weigh beyond its file: boundaries and part headers.
+_LARGEST_REQUEST = LARGEST_ATTACHMENT_BYTES + 1 * MB
 
 
 class _SizeGuardedRoute(APIRoute):
@@ -49,17 +55,19 @@ class _SizeGuardedRoute(APIRoute):
 
         async def guarded(request: Request) -> Response:
             declared = request.headers.get("content-length", "")
-            if declared.isdecimal() and int(declared) > _LARGEST_ATTACHMENT + _MULTIPART_ALLOWANCE:
+            if declared.isdecimal() and int(declared) > _LARGEST_REQUEST:
                 raise TooLarge(
                     f"Request too large ({int(declared)} bytes). "
-                    f"The largest attachment is {_LARGEST_ATTACHMENT // MB} MB."
+                    f"The largest attachment is {LARGEST_ATTACHMENT_BYTES // MB} MB."
                 )
             return await handle(request)
 
         return guarded
 
 
-router = APIRouter(tags=["attachments"], route_class=_SizeGuardedRoute)
+router = APIRouter(tags=["attachments"])
+# The upload is the only route with a body, so the only one that is guarded.
+_upload_router = APIRouter(route_class=_SizeGuardedRoute)
 
 
 async def _require_role(
@@ -80,7 +88,7 @@ def encode_content_disposition(filename: str) -> str:
     return f"attachment; filename=\"fallback_{safe_fallback}\"; filename*=UTF-8''{quote(filename)}"
 
 
-@router.post(
+@_upload_router.post(
     "/hubs/{hub_id}/pages/{page_id}/attachments",
     response_model=AttachmentPublic,
     status_code=status.HTTP_201_CREATED,
@@ -98,10 +106,13 @@ async def upload_attachment(
     await _require_role(session, hub_id, current_user, HUB_WRITE_ROLES)
     # One byte past the largest limit is enough for `Attachments` to refuse the
     # file as too large, whatever length the request declared, or none.
-    data = await file.read(_LARGEST_ATTACHMENT + 1)
+    data = await file.read(LARGEST_ATTACHMENT_BYTES + 1)
     return await attachments.add(
         hub_id, page_id, current_user, file.filename, file.content_type, data
     )
+
+
+router.include_router(_upload_router)
 
 
 @router.get(

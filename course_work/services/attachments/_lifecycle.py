@@ -68,7 +68,8 @@ class ContentMismatch(UnsupportedType):
 
 
 class TooLarge(AttachmentError):
-    """The bytes exceed the size limit of their attachment type."""
+    """The bytes exceed the size limit of their attachment type, or the request
+    declares more than any attachment could need."""
 
 
 class InvalidExpiry(AttachmentError):
