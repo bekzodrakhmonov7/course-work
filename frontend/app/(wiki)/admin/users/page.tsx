@@ -25,11 +25,10 @@ import { canChangeGlobalRoleAndActiveState, canManageUsers } from "@/lib/permiss
 const ROLE_LABELS: Record<GlobalRole, string> = {
   user: "User",
   admin: "Admin",
-  superadmin: "Superadmin",
 };
 
-/** The global role picker's options: every global role, lowest first, all selectable. */
-const ROLE_OPTIONS: SelectOption[] = (["user", "admin", "superadmin"] satisfies GlobalRole[]).map((role) => ({
+/** The global role picker's options: both global roles, `user` first, both selectable. */
+const ROLE_OPTIONS: SelectOption[] = (["user", "admin"] satisfies GlobalRole[]).map((role) => ({
   value: role,
   label: ROLE_LABELS[role],
 }));
@@ -162,7 +161,6 @@ function Badge({
   children: React.ReactNode;
 }) {
   const styles: Record<string, string> = {
-    superadmin: "bg-[#3E3FCC] text-white",
     admin: "bg-[#5B6CFF] text-white",
     user: "bg-[#EFF4FF] text-[#434655]",
     active: "bg-[#DBE1FF] text-[#2563EB]",

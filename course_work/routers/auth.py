@@ -36,7 +36,7 @@ async def register_user(
         email=payload.email.lower(),
         password_hash=hash_password(payload.password),
         full_name=payload.full_name,
-        role=GlobalRole.superadmin if is_first else GlobalRole.user,
+        role=GlobalRole.admin if is_first else GlobalRole.user,
     )
     session.add(user)
 

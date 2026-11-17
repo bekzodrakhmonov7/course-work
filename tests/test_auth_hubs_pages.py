@@ -62,7 +62,7 @@ async def create_user(client: AsyncClient, token: str, email: str) -> dict:
 
 async def test_first_registered_user_is_admin_and_public_registration_closes(client: AsyncClient):
     admin = await register(client, "admin@example.com")
-    assert admin["role"] == "superadmin"
+    assert admin["role"] == "admin"
 
     # Login and check default hub exists
     token = await login(client, "admin@example.com")
@@ -396,7 +396,7 @@ async def test_attachments_feature(client: AsyncClient):
 
 
 async def _setup_hub_with_page(client: AsyncClient) -> tuple[str, str, str]:
-    """Helper: create a superuser, a hub, and a page. Returns (hub_id, page_id, token)."""
+    """Helper: create a system administrator, a hub, and a page. Returns (hub_id, page_id, token)."""
     await register(client, "owner@example.com")
     token = await login(client, "owner@example.com")
     hub_resp = await client.post(
@@ -870,7 +870,7 @@ async def test_delete_page_404(client: AsyncClient):
 
 async def test_my_role_admin(client: AsyncClient):
     ctx = await _setup_hub_with_members(client)
-    # The first registered user is superuser; create a non-superuser admin.
+    # The first registered user is a system administrator; create a hub administrator who is not.
     admin2 = await create_user(client, ctx["admin_token"], "admin2@example.com")
     await client.post(
         f"/hubs/{ctx['hub_id']}/members",
@@ -909,7 +909,7 @@ async def test_my_role_viewer(client: AsyncClient):
     assert resp.json()["global_role"] == "user"
 
 
-async def test_my_role_superuser(client: AsyncClient):
+async def test_my_role_system_administrator(client: AsyncClient):
     ctx = await _setup_hub_with_members(client)
     resp = await client.get(
         f"/hubs/{ctx['hub_id']}/my-role",
@@ -917,7 +917,7 @@ async def test_my_role_superuser(client: AsyncClient):
     )
     assert resp.status_code == 200
     assert resp.json()["role"] is None
-    assert resp.json()["global_role"] == "superadmin"
+    assert resp.json()["global_role"] == "admin"
 
 
 async def test_my_role_non_member(client: AsyncClient):
@@ -977,6 +977,21 @@ async def test_a_system_administrator_can_create_a_system_administrator(client: 
 
     assert resp.status_code == 201, resp.text
     assert resp.json()["role"] == "admin"
+
+
+async def test_the_global_role_superadmin_is_rejected_as_invalid(client: AsyncClient):
+    _, token = await _first_registrant(client)
+    user = await create_user(client, token, "regular@example.com")
+
+    created = await client.post(
+        "/users",
+        headers=auth_header(token),
+        json={"email": "third@example.com", "password": "long-secure-password", "role": "superadmin"},
+    )
+    updated = await client.patch(f"/users/{user['id']}", headers=auth_header(token), json={"role": "superadmin"})
+
+    assert created.status_code == 422, created.text
+    assert updated.status_code == 422, updated.text
 
 
 async def test_a_system_administrator_can_demote_another_the_first_registrant_included(client: AsyncClient):

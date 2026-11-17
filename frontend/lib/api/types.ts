@@ -1,6 +1,6 @@
 // Data shapes exchanged with the backend. Pure types, no behaviour.
 
-export type GlobalRole = "user" | "admin" | "superadmin";
+export type GlobalRole = "user" | "admin";
 export type HubRole = "viewer" | "editor" | "admin";
 
 export interface TokenResponse {

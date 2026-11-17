@@ -253,7 +253,7 @@ async def test_send_message_only_searches_the_session_hub(client: AsyncClient):
 
 
 async def test_send_message_never_draws_on_hubs_the_user_cannot_read(client: AsyncClient):
-    await register(client, "chat-owner@test.com")  # first user: global superadmin
+    await register(client, "chat-owner@test.com")  # first user: system administrator
     owner_token = await login(client, "chat-owner@test.com")
     hub_id, _ = await add_indexed_page(client, owner_token, "Private", "secret text")
     other = await create_user(client, owner_token, "chat-other@test.com")
@@ -345,7 +345,7 @@ async def test_create_chat_session_with_nonexistent_hub_returns_404(client: Asyn
 
 async def test_create_chat_session_with_inaccessible_hub_returns_403(client: AsyncClient):
     """VULN-002: Creating a chat session with a hub the user can't access should 403."""
-    # User A creates a hub (first registered user is superadmin, can create hubs)
+    # User A creates a hub (first registered user is a system administrator, can create hubs)
     await register(client, "chat-vuln002b-owner@test.com")
     owner_token = await login(client, "chat-vuln002b-owner@test.com")
     hub_resp = await client.post(
@@ -358,7 +358,7 @@ async def test_create_chat_session_with_inaccessible_hub_returns_403(client: Asy
 
     # User B (regular user, no membership) tries to create a chat session scoped to that hub
     # Need to allow public registration or have admin create the user
-    # First user is superadmin, so they can create users
+    # First user is a system administrator, so they can create users
     create_user_resp = await client.post(
         "/users",
         headers=auth_header(owner_token),

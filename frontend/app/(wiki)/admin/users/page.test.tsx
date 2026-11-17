@@ -29,10 +29,10 @@ async function openEditDialog(email: string) {
 const rolePicker = () => screen.getByLabelText("Role") as HTMLSelectElement;
 const activeCheckbox = () => screen.getByLabelText("Active") as HTMLInputElement;
 
-/** The global role picker lists every role by its plain name, all selectable, with no hint. */
+/** The global role picker lists both global roles by their plain names, all selectable, with no hint. */
 function expectPlainRolePicker() {
   const options = within(rolePicker()).getAllByRole("option") as HTMLOptionElement[];
-  expect(options.map((o) => o.textContent)).toEqual(["User", "Admin", "Superadmin"]);
+  expect(options.map((o) => o.textContent)).toEqual(["User", "Admin"]);
   expect(options.every((o) => !o.disabled)).toBe(true);
   expect(screen.queryByText(/elevated roles/i)).toBeNull();
 }
@@ -91,7 +91,7 @@ describe("AdminUsersPage", () => {
     expect(listCalls).toBe(1);
   });
 
-  it("offers every global role without suffix or hint when creating a user", async () => {
+  it("offers both global roles without suffix or hint when creating a user", async () => {
     const { api } = signedInFakeApi({ currentUser: systemAdministrator() });
 
     renderWithApi(<AdminUsersPage />, api);
@@ -171,7 +171,7 @@ describe("AdminUsersPage", () => {
   it("the first registrant's account is edited like any other", async () => {
     const { api } = signedInFakeApi({
       currentUser: systemAdministrator(),
-      users: [fakeUser({ email: "founder@example.com", full_name: "Founder", role: "superadmin" })],
+      users: [fakeUser({ email: "founder@example.com", full_name: "Founder", role: "admin" })],
     });
 
     renderWithApi(<AdminUsersPage />, api);

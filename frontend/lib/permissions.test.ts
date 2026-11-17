@@ -9,11 +9,11 @@ import {
   canManageUsers,
 } from "./permissions";
 
-const GLOBAL_ROLES: GlobalRole[] = ["user", "admin", "superadmin"];
+const GLOBAL_ROLES: GlobalRole[] = ["user", "admin"];
 // `null` is a non-member: someone with no hub role in this hub.
 const HUB_ROLES: Array<HubRole | null> = [null, "viewer", "editor", "admin"];
 
-/** Every (global role, hub role) pair, so each hub question is checked on all twelve. */
+/** Every (global role, hub role) pair, so each hub question is checked on all eight. */
 const ALL_HUB_COMBINATIONS: MyHubRole[] = GLOBAL_ROLES.flatMap((global_role) =>
   HUB_ROLES.map((role) => ({ role, global_role }))
 );
@@ -24,7 +24,6 @@ describe("questions about a user", () => {
   it.each<[GlobalRole, boolean]>([
     ["user", false],
     ["admin", true],
-    ["superadmin", true],
   ])("canCreateHub: global %s → %s", (role, expected) => {
     expect(canCreateHub(fakeUser({ role }))).toBe(expected);
   });
@@ -32,7 +31,6 @@ describe("questions about a user", () => {
   it.each<[GlobalRole, boolean]>([
     ["user", false],
     ["admin", true],
-    ["superadmin", true],
   ])("canManageUsers: global %s → %s", (role, expected) => {
     expect(canManageUsers(fakeUser({ role }))).toBe(expected);
   });
@@ -48,24 +46,14 @@ describe("questions about a user", () => {
 describe("canChangeGlobalRoleAndActiveState: may this actor change that user's global role and active state", () => {
   const me = fakeUser({ role: "admin" });
 
-  it.each<GlobalRole>(["user", "admin", "superadmin"])(
-    "a system administrator may, for another user with global %s",
-    (role) => {
-      expect(canChangeGlobalRoleAndActiveState(me, fakeUser({ role }))).toBe(true);
-    }
-  );
+  it.each<GlobalRole>(["user", "admin"])("a system administrator may, for another user with global %s", (role) => {
+    expect(canChangeGlobalRoleAndActiveState(me, fakeUser({ role }))).toBe(true);
+  });
 
   it("a system administrator may not for themselves", () => {
     expect(canChangeGlobalRoleAndActiveState(me, me)).toBe(false);
     // The same person as the API returned them a second time, not the same object.
     expect(canChangeGlobalRoleAndActiveState(me, { ...me })).toBe(false);
-  });
-
-  it("a superadmin counts as a system administrator, with no extra power and no protection", () => {
-    const superadmin = fakeUser({ role: "superadmin" });
-    expect(canChangeGlobalRoleAndActiveState(superadmin, me)).toBe(true);
-    expect(canChangeGlobalRoleAndActiveState(superadmin, superadmin)).toBe(false);
-    expect(canChangeGlobalRoleAndActiveState(me, superadmin)).toBe(true);
   });
 
   it.each<GlobalRole>(["user", "admin"])("a `user` may not, for a target with global %s", (role) => {
@@ -126,9 +114,9 @@ describe("questions about the signed-in user inside a hub", () => {
     expect(canManageHub(systemAdministrator)).toBe(true);
   });
 
-  it("a superadmin acts as hub admin even when only a viewer there", () => {
-    const superadminViewer: MyHubRole = { role: "viewer", global_role: "superadmin" };
-    expect(canEditPages(superadminViewer)).toBe(true);
-    expect(canManageHub(superadminViewer)).toBe(true);
+  it("a system administrator acts as hub administrator even when only a viewer there", () => {
+    const systemAdministratorViewer: MyHubRole = { role: "viewer", global_role: "admin" };
+    expect(canEditPages(systemAdministratorViewer)).toBe(true);
+    expect(canManageHub(systemAdministratorViewer)).toBe(true);
   });
 });

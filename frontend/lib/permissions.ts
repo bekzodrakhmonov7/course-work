@@ -2,7 +2,7 @@
 // Pure functions over the API's role shapes; no React, no fetching.
 //
 // Vocabulary (GLOSSARY.md): a User has one Global role. A System administrator
-// is a user whose global role is not `user`. A Member has a Hub role in one hub
+// is a user whose global role is `admin`. A Member has a Hub role in one hub
 // (`viewer`, `editor`, `admin`; the last is a hub administrator). System administrators
 // act as hub administrator everywhere without being members, and are peers: none has
 // more standing than another.
@@ -12,9 +12,9 @@ import type { GlobalRole, MyHubRole, UserPublic } from "@/lib/api";
 /** The signed-in user, or nobody. Nobody may do anything. */
 type Actor = Pick<UserPublic, "id" | "role"> | null | undefined;
 
-/** A system administrator: any global role other than `user`. */
+/** A system administrator: the global role `admin`. */
 function isSystemAdministrator(role: GlobalRole): boolean {
-  return role !== "user";
+  return role === "admin";
 }
 
 // ---- Questions about a user, independent of any hub ----

@@ -9,7 +9,7 @@ from alembic import command
 from alembic.autogenerate import compare_metadata
 from alembic.config import Config
 from alembic.migration import MigrationContext
-from sqlalchemy import inspect
+from sqlalchemy import inspect, text
 
 from course_work.database import Base
 
@@ -48,3 +48,45 @@ async def test_the_migrations_can_be_undone_and_run_again(empty_schema):
 
     assert after_downgrade == ["alembic_version"]
     assert set(Base.metadata.tables) <= set(after_upgrade)
+
+
+async def test_superadmins_become_system_administrators_and_the_stored_type_loses_the_value(empty_schema):
+    def roles_and_offered(connection):
+        roles = dict(connection.execute(text("SELECT email, role::text FROM users")).all())
+        # Read from the catalog: a statement naming the type itself is cached and breaks once the type is replaced.
+        offered = connection.execute(
+            text(
+                "SELECT array_agg(enumlabel::text ORDER BY enumsortorder) FROM pg_enum JOIN pg_type ON pg_type.oid = enumtypid "
+                "WHERE typname = 'global_role' AND typnamespace = current_schema()::regnamespace"
+            )
+        ).scalar()
+        return roles, offered
+
+    def migrate(connection):
+        config = _alembic(connection)
+        command.upgrade(config, "0001")
+        for role in ("user", "admin", "superadmin"):
+            connection.execute(
+                text("INSERT INTO users (id, email, password_hash, role) VALUES (gen_random_uuid(), :email, 'x', :role)"),
+                {"email": f"was-{role}@example.com", "role": role},
+            )
+        command.upgrade(config, "head")
+        connection.execute(
+            text("INSERT INTO users (id, email, password_hash) VALUES (gen_random_uuid(), 'default@example.com', 'x')")
+        )
+        upgraded = roles_and_offered(connection)
+        command.downgrade(config, "0001")
+        return upgraded, roles_and_offered(connection)
+
+    async with empty_schema.begin() as connection:
+        (roles, offered), (roles_after_downgrade, offered_after_downgrade) = await connection.run_sync(migrate)
+
+    assert roles == {
+        "was-user@example.com": "user",
+        "was-admin@example.com": "admin",
+        "was-superadmin@example.com": "admin",
+        "default@example.com": "user",
+    }
+    assert offered == ["user", "admin"]
+    assert roles_after_downgrade == roles
+    assert offered_after_downgrade == ["user", "admin", "superadmin"]

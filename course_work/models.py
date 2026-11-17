@@ -21,7 +21,6 @@ class HubRole(str, enum.Enum):
 class GlobalRole(str, enum.Enum):
     user = "user"
     admin = "admin"
-    superadmin = "superadmin"
 
 
 class TimestampMixin:

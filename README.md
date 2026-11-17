@@ -63,4 +63,4 @@ The backend tests need the Compose database running. They work in a database of 
 
 ## The first user
 
-The first user to register becomes a superadmin and gets a starter hub. After that registration is closed unless `WIKI_ALLOW_PUBLIC_REGISTRATION=true`; a global admin creates the other users and the hubs, and a hub admin decides who is a member of a hub.
+The first person to register becomes a system administrator and gets a starter hub. After that registration is closed unless `WIKI_ALLOW_PUBLIC_REGISTRATION=true`; a system administrator creates the other users and the hubs, and a hub administrator decides who is a member of a hub.
