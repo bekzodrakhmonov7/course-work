@@ -1,3 +1,4 @@
+import { PASSWORD_REFUSALS, refusedRequirement } from "../password-rule";
 import { ApiError } from "./errors";
 import type { ApiClient } from "./client";
 import type {
@@ -31,7 +32,10 @@ export interface FakeApiState {
   messages: ChatMessagePublic[];
   /** Events the assistant streams back for every sent message. */
   chatReplies: ChatStreamEvent[];
+  /** The one password every user signs in with; a change of password replaces it. */
   signInPassword: string;
+  /** Passwords refused as being on the list of unsafe passwords. */
+  unsafePasswords: string[];
 }
 
 export interface FakeApi extends ApiClient {
@@ -106,6 +110,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     messages: [],
     chatReplies: [{ type: "token", content: "Hello" }, { type: "done" }],
     signInPassword: "password",
+    unsafePasswords: [],
     ...seed,
   };
 
@@ -142,6 +147,24 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         if (!user) throw new ApiError("Authentication required", 401);
         state.currentUser = user;
         return user;
+      },
+      changePassword: async ({ current_password, new_password }) => {
+        const user = requireUser();
+        if (current_password !== state.signInPassword) {
+          throw new ApiError("The current password is not correct", 400, undefined, {
+            code: "wrong_current_password",
+          });
+        }
+        const requirement = state.unsafePasswords.includes(new_password)
+          ? "unsafe"
+          : refusedRequirement(new_password, { email: user.email, name: user.full_name });
+        if (requirement) {
+          throw new ApiError(PASSWORD_REFUSALS[requirement], 422, undefined, {
+            code: "password_refused",
+            requirement,
+          });
+        }
+        state.signInPassword = new_password;
       },
     },
     hubs: {

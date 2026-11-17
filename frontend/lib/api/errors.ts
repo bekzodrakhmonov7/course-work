@@ -8,20 +8,38 @@ export type ApiErrorKind =
   | "server"
   | "unknown";
 
+/** What a refusal says about itself beyond its sentence, as the backend sends it. */
+export interface ApiRefusal {
+  /** Which refusal this is, e.g. `"password_refused"`. */
+  code?: string;
+  /** For `"password_refused"`: the requirement of the password rule that failed. */
+  requirement?: string;
+}
+
 /**
  * The only error the API client throws. `status` is the HTTP status (0 for a
  * network failure); `kind` is what callers branch on; `message` is already
- * fit to show a user.
+ * fit to show a user. `code` and `requirement` are set only when the backend
+ * names them, to tell apart refusals that share a status.
  */
 export class ApiError extends Error {
   readonly status: number;
   readonly kind: ApiErrorKind;
+  readonly code?: string;
+  readonly requirement?: string;
 
-  constructor(message: string, status: number, kind: ApiErrorKind = kindForStatus(status)) {
+  constructor(
+    message: string,
+    status: number,
+    kind: ApiErrorKind = kindForStatus(status),
+    refusal: ApiRefusal = {}
+  ) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.kind = kind;
+    this.code = refusal.code;
+    this.requirement = refusal.requirement;
   }
 
   static network(): ApiError {
