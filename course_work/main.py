@@ -7,6 +7,7 @@ from slowapi.middleware import SlowAPIMiddleware
 
 from course_work.config import get_settings
 from course_work.database import AsyncSessionLocal
+from course_work.password_rule import PasswordRefused
 from course_work.rate_limit import limiter
 from course_work.routers import admin, attachments, auth, chat, invitations, pages, hubs, users
 from course_work.services import attachments as attachment_rules
@@ -97,6 +98,15 @@ def create_app() -> FastAPI:
         return JSONResponse(
             status_code=502 if isinstance(exc, invitation_rules.EmailNotSent) else 409,
             content={"detail": str(exc)},
+        )
+
+    @app.exception_handler(PasswordRefused)
+    async def password_refused_handler(request: Request, exc: PasswordRefused):
+        # A password that may not be set. `detail` is the sentence for the person;
+        # `code` and `requirement` let a client tell which requirement failed.
+        return JSONResponse(
+            status_code=422,
+            content={"detail": str(exc), "code": "password_refused", "requirement": exc.requirement},
         )
 
     app.include_router(auth.router)

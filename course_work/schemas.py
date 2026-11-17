@@ -14,7 +14,8 @@ class Token(BaseModel):
 
 class UserCreate(BaseModel):
     email: EmailStr
-    password: str = Field(min_length=12, max_length=128)
+    # Whether the password may be set is the password rule's decision, made in the route.
+    password: str
     full_name: str | None = Field(default=None, max_length=200)
 
 
