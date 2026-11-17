@@ -19,7 +19,6 @@ TEST_DATABASE_URL = os.environ.get(
 
 os.environ["WIKI_DATABASE_URL"] = TEST_DATABASE_URL
 os.environ["WIKI_JWT_SECRET_KEY"] = "a" * 64
-os.environ["WIKI_ALLOW_PUBLIC_REGISTRATION"] = "false"
 os.environ["WIKI_PUBLIC_URL"] = "https://wiki.example.test"
 
 import asyncpg

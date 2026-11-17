@@ -1,56 +1,17 @@
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import JSONResponse, Response
 from fastapi.security import OAuth2PasswordRequestForm
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from course_work.bootstrap import bootstrap_starter_hub
-from course_work.config import get_settings
-from course_work.deps import get_current_user, get_db, get_pages
-from course_work.models import GlobalRole, User
+from course_work.deps import get_current_user, get_db
+from course_work.models import User
 from course_work.password_rule import check_password
 from course_work.rate_limit import limiter
-from course_work.schemas import PasswordChange, Token, UserCreate, UserPublic
+from course_work.schemas import PasswordChange, Token, UserPublic
 from course_work.security import create_access_token, hash_password, verify_password
-from course_work.services.pages import Pages
 
 router = APIRouter(prefix="/auth", tags=["auth"])
-
-
-@router.post("/register", response_model=UserPublic, status_code=status.HTTP_201_CREATED)
-@limiter.limit("10/hour")
-async def register_user(
-    request: Request,
-    payload: UserCreate,
-    session: AsyncSession = Depends(get_db),
-    pages: Pages = Depends(get_pages),
-) -> User:
-    existing_user = await session.scalar(select(User).where(User.email == payload.email.lower()))
-    if existing_user is not None:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Email is already registered")
-
-    user_count = await session.scalar(select(func.count(User.id)))
-    is_first = (user_count == 0)
-    if user_count and not get_settings().allow_public_registration:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Public registration is disabled")
-
-    check_password(payload.password, email=payload.email, name=payload.full_name)
-
-    user = User(
-        email=payload.email.lower(),
-        password_hash=hash_password(payload.password),
-        full_name=payload.full_name,
-        role=GlobalRole.admin if is_first else GlobalRole.user,
-    )
-    session.add(user)
-
-    if is_first:
-        await session.flush()
-        await bootstrap_starter_hub(session, user, pages)
-
-    await session.commit()
-    await session.refresh(user)
-    return user
 
 
 @router.post("/token", response_model=Token)

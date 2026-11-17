@@ -202,6 +202,24 @@ async def test_a_password_the_rule_refuses_is_refused_with_the_reason_and_the_li
     assert (await accept(client, token)).status_code == 200
 
 
+@pytest.mark.parametrize("password", ["kvkvkvkvkvkv", "kv" * 64, "plainlowercaseletters"])
+async def test_a_password_of_12_or_128_characters_or_of_lowercase_letters_only_is_accepted(
+    client, root, mailer, password
+):
+    token = await invited(client, root, mailer, "nina.novak@example.com")
+
+    assert (await accept(client, token, password=password)).status_code == 200
+    signed_in = await client.post("/auth/token", data={"username": "nina.novak@example.com", "password": password})
+    assert signed_in.status_code == 200, signed_in.text
+
+
+async def test_the_rule_is_checked_against_the_invited_person_not_the_sender(client, root, mailer):
+    token = await invited(client, root, mailer, "nina.novak@example.com")
+
+    # "root" is the inviting system administrator's name and address, not the invited person's.
+    assert (await accept(client, token, password="river-root-lantern")).status_code == 200
+
+
 async def test_a_name_is_required(client, root, mailer):
     token = await invited(client, root, mailer, "nina@example.com")
 
