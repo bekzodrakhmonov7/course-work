@@ -1,4 +1,4 @@
-import { ApiError, defaultMessageForStatus, type ApiErrorBody } from "./errors";
+import { ApiError, defaultMessageForStatus, type ApiRefusal, type DeactivatedUser } from "./errors";
 import type {
   AttachmentPublic,
   ChatMessageCreatePayload,
@@ -17,6 +17,7 @@ import type {
   PagePublic,
   PageUpdatePayload,
   PageVersionPublic,
+  PasswordChangePayload,
   RegisterPayload,
   SignInResult,
   SignedUrlResponse,
@@ -47,6 +48,8 @@ export interface ApiClient {
     register(payload: RegisterPayload): Promise<UserPublic>;
     signIn(email: string, password: string): Promise<SignInResult>;
     me(token: string): Promise<UserPublic>;
+    /** Sets the signed-in user's own password; the session stays as it is. */
+    changePassword(payload: PasswordChangePayload): Promise<void>;
   };
   hubs: {
     list(): Promise<HubPublic[]>;
@@ -140,8 +143,7 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
     }
 
     if (!res.ok) {
-      const { message, body } = await readError(res);
-      const error = new ApiError(message, res.status, undefined, body);
+      const error = await errorFromResponse(res);
       if (res.status === 401 && auth.kind === "session") config.onUnauthorized?.();
       throw error;
     }
@@ -202,6 +204,7 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
         return { token: tokenRes.access_token, user };
       },
       me,
+      changePassword: (payload) => request<void>("/auth/password", { method: "POST", body: json(payload) }),
     },
     hubs: {
       list: () => request<HubPublic[]>("/hubs"),
@@ -281,19 +284,33 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
 }
 
 /**
- * Reads an error body: the message from `detail`, falling back to one for the
- * status, and whatever else the API put beside it (a `code`, the user a
- * refusal names).
+ * The error for a failed response. Its message is `{detail}` from the body,
+ * or a status-based one; `code`, `requirement` and `user` are kept when the
+ * body names them.
  */
-async function readError(res: Response): Promise<{ message: string; body: ApiErrorBody }> {
-  let body: ApiErrorBody = {};
+async function errorFromResponse(res: Response): Promise<ApiError> {
+  let body: { detail?: unknown; code?: unknown; requirement?: unknown; user?: unknown } = {};
   try {
     const parsed: unknown = await res.json();
-    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) body = parsed as ApiErrorBody;
+    if (parsed && typeof parsed === "object") body = parsed;
   } catch {
     // Non-JSON body (proxy HTML, empty response).
   }
-  return { message: detailMessage(body.detail) ?? defaultMessageForStatus(res.status), body };
+  const refusal: ApiRefusal = {
+    code: typeof body.code === "string" ? body.code : undefined,
+    requirement: typeof body.requirement === "string" ? body.requirement : undefined,
+    user: namedUser(body.user),
+  };
+  const message = detailMessage(body.detail) ?? defaultMessageForStatus(res.status);
+  return new ApiError(message, res.status, undefined, refusal);
+}
+
+/** The user a refusal names, when the body carries one with an id and an address. */
+function namedUser(value: unknown): DeactivatedUser | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const { id, email, full_name } = value as Record<string, unknown>;
+  if (typeof id !== "string" || typeof email !== "string") return undefined;
+  return { id, email, full_name: typeof full_name === "string" ? full_name : null };
 }
 
 function detailMessage(detail: unknown): string | null {

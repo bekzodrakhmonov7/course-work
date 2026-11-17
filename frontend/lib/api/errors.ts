@@ -8,38 +8,6 @@ export type ApiErrorKind =
   | "server"
   | "unknown";
 
-/** What an error response carried besides its message, as the API sent it. */
-export type ApiErrorBody = Readonly<Record<string, unknown>>;
-
-/**
- * The only error the API client throws. `status` is the HTTP status (0 for a
- * network failure); `kind` is what callers branch on; `message` is already
- * fit to show a user. `code` names a refusal the API gives a code of its own,
- * for callers that must tell it from others of the same status; whatever else
- * the response carried is in `body`.
- */
-export class ApiError extends Error {
-  readonly status: number;
-  readonly kind: ApiErrorKind;
-  readonly body: ApiErrorBody;
-
-  constructor(message: string, status: number, kind: ApiErrorKind = kindForStatus(status), body: ApiErrorBody = {}) {
-    super(message);
-    this.name = "ApiError";
-    this.status = status;
-    this.kind = kind;
-    this.body = body;
-  }
-
-  get code(): string | null {
-    return typeof this.body.code === "string" ? this.body.code : null;
-  }
-
-  static network(): ApiError {
-    return new ApiError("Unable to connect to server. Is the backend running?", 0, "network");
-  }
-}
-
 /** The user a refused invitation names: the address belongs to them and they are deactivated. */
 export interface DeactivatedUser {
   id: string;
@@ -49,15 +17,55 @@ export interface DeactivatedUser {
 
 export const USER_DEACTIVATED = "user_deactivated";
 
+/** What a refusal says about itself beyond its sentence, as the backend sends it. */
+export interface ApiRefusal {
+  /** Which refusal this is, e.g. `"password_refused"`. */
+  code?: string;
+  /** For `"password_refused"`: the requirement of the password rule that failed. */
+  requirement?: string;
+  /** For `"user_deactivated"`: the deactivated user who has the invited address. */
+  user?: DeactivatedUser;
+}
+
+/**
+ * The only error the API client throws. `status` is the HTTP status (0 for a
+ * network failure); `kind` is what callers branch on; `message` is already
+ * fit to show a user. `code`, `requirement` and `user` are set only when the
+ * backend names them, to tell apart refusals that share a status.
+ */
+export class ApiError extends Error {
+  readonly status: number;
+  readonly kind: ApiErrorKind;
+  readonly code?: string;
+  readonly requirement?: string;
+  readonly user?: DeactivatedUser;
+
+  constructor(
+    message: string,
+    status: number,
+    kind: ApiErrorKind = kindForStatus(status),
+    refusal: ApiRefusal = {}
+  ) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.kind = kind;
+    this.code = refusal.code;
+    this.requirement = refusal.requirement;
+    this.user = refusal.user;
+  }
+
+  static network(): ApiError {
+    return new ApiError("Unable to connect to server. Is the backend running?", 0, "network");
+  }
+}
+
 /**
  * The deactivated user whose address was invited, when that is why `err` was
  * thrown; null for every other error, the refusal for an active user included.
  */
 export function deactivatedUserIn(err: unknown): DeactivatedUser | null {
-  if (!(err instanceof ApiError) || err.code !== USER_DEACTIVATED) return null;
-  const user = err.body.user as Partial<DeactivatedUser> | null | undefined;
-  if (!user || typeof user.id !== "string" || typeof user.email !== "string") return null;
-  return { id: user.id, email: user.email, full_name: typeof user.full_name === "string" ? user.full_name : null };
+  return err instanceof ApiError && err.code === USER_DEACTIVATED ? (err.user ?? null) : null;
 }
 
 export function kindForStatus(status: number): ApiErrorKind {

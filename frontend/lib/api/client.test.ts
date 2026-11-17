@@ -127,7 +127,7 @@ describe("createApiClient: errors", () => {
     const { client } = makeClient(fetchMock);
 
     const err = await client.invitations.create({ email: "ann@example.com" }).catch((e) => e);
-    expect(err.code).toBeNull();
+    expect(err.code).toBeUndefined();
     expect(deactivatedUserIn(err)).toBeNull();
   });
 
@@ -148,6 +148,64 @@ describe("createApiClient: errors", () => {
 
     const err = await client.pages.create("h1", { title: "" }).catch((e) => e);
     expect(err).toMatchObject({ kind: "validation", message: "title required; content too long" });
+  });
+
+  it("keeps the code and the requirement a refusal names", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
+      jsonResponse(
+        { detail: "The password is on the list of unsafe passwords", code: "password_refused", requirement: "unsafe" },
+        { status: 422 }
+      )
+    );
+    const { client } = makeClient(fetchMock);
+
+    const err = await client.auth
+      .changePassword({ current_password: "the-old-password", new_password: "QwertyUiop123" })
+      .catch((e) => e);
+    expect(err).toMatchObject({
+      kind: "validation",
+      message: "The password is on the list of unsafe passwords",
+      code: "password_refused",
+      requirement: "unsafe",
+    });
+  });
+
+  it("leaves the code and the requirement undefined when the refusal names none", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(jsonResponse({ detail: "Nope" }, { status: 400 }));
+    const { client } = makeClient(fetchMock);
+
+    const err = await client.hubs.get("h1").catch((e) => e);
+    expect(err.code).toBeUndefined();
+    expect(err.requirement).toBeUndefined();
+  });
+
+  it("does not end the session when the current password is wrong", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
+      jsonResponse({ detail: "The current password is not correct", code: "wrong_current_password" }, { status: 400 })
+    );
+    const { client, onUnauthorized } = makeClient(fetchMock);
+
+    const err = await client.auth
+      .changePassword({ current_password: "wrong", new_password: "copper-window-harvest" })
+      .catch((e) => e);
+    expect(err).toMatchObject({ status: 400, code: "wrong_current_password" });
+    expect(onUnauthorized).not.toHaveBeenCalled();
+  });
+
+  it("changes the password with the session's token and names no user", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 204 }));
+    const { client } = makeClient(fetchMock);
+
+    await client.auth.changePassword({ current_password: "the-old-password", new_password: "copper-window-harvest" });
+
+    const { url, init } = lastRequest(fetchMock);
+    expect(url).toBe("/api/auth/password");
+    expect(init.method).toBe("POST");
+    expect((init.headers as Record<string, string>).Authorization).toBe("Bearer tok-1");
+    expect(JSON.parse(init.body as string)).toEqual({
+      current_password: "the-old-password",
+      new_password: "copper-window-harvest",
+    });
   });
 
   it("turns a network failure into a status-0 network ApiError", async () => {
