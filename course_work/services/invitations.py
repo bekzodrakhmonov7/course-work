@@ -5,6 +5,7 @@ link. The link reaches the person only by email: nothing here returns it, and
 the database keeps only a hash of its token (ADR-0006).
 """
 
+import uuid
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from html import escape
@@ -12,6 +13,7 @@ from html import escape
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from course_work.models import GlobalRole, Invitation, InvitationStatus, User
 from course_work.password_rule import check_password
@@ -48,8 +50,15 @@ class AlreadyInvited(InvitationError):
 
 
 class EmailNotSent(InvitationError):
+    def __init__(self, consequence: str = "nobody was invited") -> None:
+        super().__init__(f"The invitation email could not be sent, so {consequence}")
+
+
+class InvitationNotFound(InvitationError):
+    """No invitation a system administrator can still manage has this id."""
+
     def __init__(self) -> None:
-        super().__init__("The invitation email could not be sent, so nobody was invited")
+        super().__init__("This invitation does not exist or is no longer pending")
 
 
 class InvitationNotValid(InvitationError):
@@ -112,10 +121,74 @@ class Invitations:
             await self._session.rollback()
             raise AlreadyInvited() from None
 
+        await self._email_link(invitation, token, sender_name=sender_name, or_else="nobody was invited")
+        await self._session.commit()
+        await self._session.refresh(invitation)
+        return invitation
+
+    async def listed(self) -> list[Invitation]:
+        """The invitations that still need attention, newest first: the pending ones, expired or not.
+
+        Each has its sender loaded as `invited_by`.
+        """
+        return list(
+            await self._session.scalars(
+                select(Invitation)
+                .where(Invitation.status == InvitationStatus.pending)
+                .options(selectinload(Invitation.invited_by))
+                .order_by(Invitation.created_at.desc(), Invitation.id)
+            )
+        )
+
+    def is_expired(self, invitation: Invitation) -> bool:
+        return invitation.expires_at <= self._now()
+
+    async def resend(self, invitation_id: uuid.UUID, *, sender: User) -> Invitation:
+        """Email the invitation's address a new link, good for 72 hours from now.
+
+        The link sent before stops working, and `sender` becomes who sent the
+        invitation. If the email cannot be sent, the invitation is as it was:
+        its earlier link and expiry stand.
+        """
+        sender_name = sender.full_name or sender.email
+        sender_id = sender.id
+        invitation = await self._pending(invitation_id)
+
+        token = new_link_token()
+        invitation.token_hash = hash_link_token(token)
+        invitation.expires_at = self._now() + INVITATION_LIFETIME
+        invitation.invited_by_id = sender_id
+        await self._session.flush()
+        await self._email_link(
+            invitation, token, sender_name=sender_name, or_else="the invitation is as it was before"
+        )
+        await self._session.commit()
+        await self._session.refresh(invitation)
+        return invitation
+
+    async def revoke(self, invitation_id: uuid.UUID) -> None:
+        """Make the invitation's link invalid at once and free its address to be invited again."""
+        invitation = await self._pending(invitation_id)
+        invitation.status = InvitationStatus.revoked
+        await self._session.commit()
+
+    async def _pending(self, invitation_id: uuid.UUID) -> Invitation:
+        """The pending invitation with this id, expired or not, locked against a concurrent acceptance."""
+        invitation = await self._session.scalar(
+            select(Invitation)
+            .where(Invitation.id == invitation_id, Invitation.status == InvitationStatus.pending)
+            .with_for_update()
+        )
+        if invitation is None:
+            raise InvitationNotFound()
+        return invitation
+
+    async def _email_link(self, invitation: Invitation, token: str, *, sender_name: str, or_else: str) -> None:
+        """Send the link that carries `token`. If that fails, nothing changed in this request is kept."""
         try:
             await self._mailer.send(
                 invitation_email(
-                    to=email,
+                    to=invitation.email,
                     wiki_name=self._wiki_name,
                     sender_name=sender_name,
                     link=f"{self._public_url}{ACCEPT_INVITATION_PATH}?token={token}",
@@ -124,11 +197,7 @@ class Invitations:
             )
         except MailError:
             await self._session.rollback()
-            raise EmailNotSent() from None
-
-        await self._session.commit()
-        await self._session.refresh(invitation)
-        return invitation
+            raise EmailNotSent(or_else) from None
 
     async def accept(self, *, token: str, full_name: str, password: str) -> User:
         """Make the invited person a user with the name and password they entered.

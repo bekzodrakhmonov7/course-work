@@ -79,6 +79,26 @@ describe("createApiClient: requests", () => {
     expect(lastRequest(fetchMock).init.method).toBe("DELETE");
   });
 
+  it("lists, resends and revokes invitations with the session, each on its own path", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async (_url, init) =>
+      init?.method === "DELETE" ? new Response(null, { status: 204 }) : jsonResponse([])
+    );
+    const { client } = makeClient(fetchMock);
+
+    await client.invitations.list();
+    await client.invitations.resend("i1");
+    await client.invitations.revoke("i1");
+
+    expect(fetchMock.mock.calls.map(([url, init]) => [String(url), init?.method ?? "GET"])).toEqual([
+      ["/api/invitations", "GET"],
+      ["/api/invitations/i1/resend", "POST"],
+      ["/api/invitations/i1", "DELETE"],
+    ]);
+    for (const [, init] of fetchMock.mock.calls) {
+      expect(init?.headers).toMatchObject({ Authorization: "Bearer tok-1" });
+    }
+  });
+
   it("rejects with an unauthorized ApiError when there is no session token", async () => {
     const fetchMock = vi.fn<typeof fetch>();
     const { client, onUnauthorized } = makeClient(fetchMock, { getToken: () => null });

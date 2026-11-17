@@ -97,6 +97,8 @@ def create_app() -> FastAPI:
         if isinstance(exc, invitation_rules.InvitationNotValid):
             # A link that cannot be accepted. `code` lets the page tell this from any other refusal.
             return JSONResponse(status_code=410, content={"detail": str(exc), "code": "invitation_not_valid"})
+        if isinstance(exc, invitation_rules.InvitationNotFound):
+            return JSONResponse(status_code=404, content={"detail": str(exc)})
         # A refused invitation: 502 when the mail server failed, 409 when the address is taken.
         content: dict = {"detail": str(exc)}
         if isinstance(exc, invitation_rules.UserDeactivated):

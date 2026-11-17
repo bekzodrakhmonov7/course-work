@@ -12,6 +12,7 @@ import type {
   HubPublic,
   InvitationAcceptPayload,
   InvitationCreatePayload,
+  InvitationListed,
   InvitationPublic,
   MyHubRole,
   PageCreatePayload,
@@ -82,6 +83,15 @@ export interface ApiClient {
   invitations: {
     /** Emails the address an invitation. Fails, creating nothing, when the email cannot be sent. */
     create(payload: InvitationCreatePayload): Promise<InvitationPublic>;
+    /** The invitations that still need attention: pending ones, expired or not. Accepted and revoked ones are absent. */
+    list(): Promise<InvitationListed[]>;
+    /**
+     * Emails a new link: the one sent before stops working and the 72 hours start anew.
+     * Fails, leaving the invitation as it was, when the email cannot be sent.
+     */
+    resend(invitationId: string): Promise<InvitationPublic>;
+    /** Makes the invitation's link invalid at once and frees its address to be invited again. */
+    revoke(invitationId: string): Promise<void>;
     /**
      * Makes the invited person a user and returns their session, as `auth.signIn` does.
      * Needs no session. Rejects with kind "gone" when the link is no longer valid.
@@ -273,6 +283,9 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
     },
     invitations: {
       create: (payload) => request<InvitationPublic>("/invitations", { method: "POST", body: json(payload) }),
+      list: () => request<InvitationListed[]>("/invitations"),
+      resend: (invitationId) => request<InvitationPublic>(`/invitations/${invitationId}/resend`, { method: "POST" }),
+      revoke: (invitationId) => request<void>(`/invitations/${invitationId}`, { method: "DELETE" }),
       accept: (payload) => sessionFrom("/invitations/accept", payload),
     },
     chat: {

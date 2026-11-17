@@ -69,6 +69,15 @@ class InvitationPublic(BaseModel):
     created_at: datetime
 
 
+class InvitationListed(InvitationPublic):
+    """An invitation in the list system administrators manage: pending, and possibly expired."""
+
+    # Past its expiry. Not a status: an expired invitation is still pending and can be sent again.
+    expired: bool
+    # Whoever sent it last. They may since have been deactivated or lost the global role.
+    invited_by: "UserBrief | None"
+
+
 class InvitationAccept(BaseModel):
     """What the invited person sends: the token from the link, their name and the password they chose."""
 

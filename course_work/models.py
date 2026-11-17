@@ -70,6 +70,7 @@ class Invitation(TimestampMixin, Base):
     # The system administrator who sent it. The invitation belongs to the wiki
     # and outlives its sender.
     invited_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    invited_by: Mapped[User | None] = relationship()
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     status: Mapped[InvitationStatus] = mapped_column(
         Enum(InvitationStatus, name="invitation_status"),
