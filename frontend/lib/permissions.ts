@@ -3,9 +3,9 @@
 //
 // Vocabulary (GLOSSARY.md): a User has one Global role. A System administrator
 // is a user whose global role is `admin`. A Member has a Hub role in one hub
-// (`viewer`, `editor`, `admin`; the last is a hub administrator). System administrators
-// act as hub administrator everywhere without being members, and are peers: none has
-// more standing than another.
+// (`viewer`, `editor`, `admin`; the last is a hub administrator). Inside a hub the
+// hub role alone decides: the global role gives nothing there (docs/adr/0008).
+// System administrators are peers: none has more standing than another.
 
 import type { GlobalRole, MyHubRole, UserPublic } from "@/lib/api";
 
@@ -45,18 +45,12 @@ export function canChangeGlobalRoleAndActiveState(actor: Actor, target: Pick<Use
 
 // ---- Questions about the signed-in user inside the active hub ----
 
-/**
- * Editors and hub administrators may create, edit, delete and restore pages.
- * System administrators may too, even in hubs they are not members of.
- */
+/** Editors and hub administrators may create, edit, delete and restore pages. */
 export function canEditPages(myRole: MyHubRole): boolean {
-  return isSystemAdministrator(myRole.global_role) || myRole.role === "editor" || myRole.role === "admin";
+  return myRole.role === "editor" || myRole.role === "admin";
 }
 
-/**
- * Hub administrators may change the membership and settings of their hub.
- * System administrators may too, even in hubs they are not members of.
- */
+/** Hub administrators may change the membership and settings of their hub. */
 export function canManageHub(myRole: MyHubRole): boolean {
-  return isSystemAdministrator(myRole.global_role) || myRole.role === "admin";
+  return myRole.role === "admin";
 }

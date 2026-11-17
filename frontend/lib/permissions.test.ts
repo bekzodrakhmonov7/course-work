@@ -80,16 +80,16 @@ describe("canChangeGlobalRoleAndActiveState: may this actor change that user's g
 });
 
 describe("questions about the signed-in user inside a hub", () => {
-  const expectedCanEditPages = (r: MyHubRole) =>
-    r.global_role !== "user" || r.role === "editor" || r.role === "admin";
-  const expectedCanManageHub = (r: MyHubRole) => r.global_role !== "user" || r.role === "admin";
+  // The hub role alone decides; the global role gives nothing inside a hub (docs/adr/0008).
+  const MAY_EDIT_PAGES: Record<string, boolean> = { none: false, viewer: false, editor: true, admin: true };
+  const MAY_MANAGE_HUB: Record<string, boolean> = { none: false, viewer: false, editor: false, admin: true };
 
   it.each(ALL_HUB_COMBINATIONS.map((r) => [label(r), r] as const))("canEditPages: %s", (_, r) => {
-    expect(canEditPages(r)).toBe(expectedCanEditPages(r));
+    expect(canEditPages(r)).toBe(MAY_EDIT_PAGES[r.role ?? "none"]);
   });
 
   it.each(ALL_HUB_COMBINATIONS.map((r) => [label(r), r] as const))("canManageHub: %s", (_, r) => {
-    expect(canManageHub(r)).toBe(expectedCanManageHub(r));
+    expect(canManageHub(r)).toBe(MAY_MANAGE_HUB[r.role ?? "none"]);
   });
 
   // The cases the rules above are written for, spelled out so a reader sees them.
@@ -117,15 +117,21 @@ describe("questions about the signed-in user inside a hub", () => {
     expect(canManageHub(nonMember)).toBe(false);
   });
 
-  it("a system administrator acts as hub administrator in a hub they are not a member of", () => {
+  it("a system administrator who is not a member may do nothing in the hub", () => {
     const systemAdministrator: MyHubRole = { role: null, global_role: "admin" };
-    expect(canEditPages(systemAdministrator)).toBe(true);
-    expect(canManageHub(systemAdministrator)).toBe(true);
+    expect(canEditPages(systemAdministrator)).toBe(false);
+    expect(canManageHub(systemAdministrator)).toBe(false);
   });
 
-  it("a system administrator acts as hub administrator even when only a viewer there", () => {
+  it("a system administrator who is a viewer may neither edit pages nor manage the hub", () => {
     const systemAdministratorViewer: MyHubRole = { role: "viewer", global_role: "admin" };
-    expect(canEditPages(systemAdministratorViewer)).toBe(true);
-    expect(canManageHub(systemAdministratorViewer)).toBe(true);
+    expect(canEditPages(systemAdministratorViewer)).toBe(false);
+    expect(canManageHub(systemAdministratorViewer)).toBe(false);
+  });
+
+  it("a system administrator who is an editor may edit pages but not manage the hub", () => {
+    const systemAdministratorEditor: MyHubRole = { role: "editor", global_role: "admin" };
+    expect(canEditPages(systemAdministratorEditor)).toBe(true);
+    expect(canManageHub(systemAdministratorEditor)).toBe(false);
   });
 });
