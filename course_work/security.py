@@ -1,5 +1,6 @@
 import hashlib
 import hmac
+import secrets
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
@@ -46,3 +47,13 @@ def decode_access_token(token: str) -> dict:
         algorithms=[settings.jwt_algorithm],
         options={"verify_aud": False},
     )
+
+
+def new_link_token() -> str:
+    """A random token for a single-use link sent by email. Only its hash is stored."""
+    return secrets.token_urlsafe(32)
+
+
+def hash_link_token(token: str) -> str:
+    """What the database keeps of a link's token: enough to recognise it, not to rebuild the link."""
+    return hashlib.sha256(token.encode()).hexdigest()
