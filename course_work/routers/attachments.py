@@ -12,6 +12,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Request, Response, UploadFile, status
 from fastapi.responses import StreamingResponse
+from fastapi.routing import APIRoute
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from course_work.deps import (
@@ -26,9 +27,39 @@ from course_work.deps import (
 from course_work.models import Attachment, HubRole, User
 from course_work.rate_limit import limiter
 from course_work.schemas import AttachmentPublic, SignedUrlResponse
-from course_work.services.attachments import Attachments, SignedLink
+from course_work.services.attachments import ATTACHMENT_TYPES, Attachments, SignedLink, TooLarge
 
-router = APIRouter(tags=["attachments"])
+MB = 1024 * 1024
+_LARGEST_ATTACHMENT = max(kind.max_bytes for kind in ATTACHMENT_TYPES)
+# What a multipart request may weigh beyond its file: boundaries and part headers.
+_MULTIPART_ALLOWANCE = 1 * MB
+
+
+class _SizeGuardedRoute(APIRoute):
+    """A route that refuses a request declaring a body no attachment could need.
+
+    FastAPI parses a multipart body, spooling the file to a temporary file on
+    disk, before it resolves any dependency, the sign-in check included
+    (`fastapi.routing.get_request_handler`). A dependency would come too late,
+    so the guard wraps the route handler itself.
+    """
+
+    def get_route_handler(self):
+        handle = super().get_route_handler()
+
+        async def guarded(request: Request) -> Response:
+            declared = request.headers.get("content-length", "")
+            if declared.isdecimal() and int(declared) > _LARGEST_ATTACHMENT + _MULTIPART_ALLOWANCE:
+                raise TooLarge(
+                    f"Request too large ({int(declared)} bytes). "
+                    f"The largest attachment is {_LARGEST_ATTACHMENT // MB} MB."
+                )
+            return await handle(request)
+
+        return guarded
+
+
+router = APIRouter(tags=["attachments"], route_class=_SizeGuardedRoute)
 
 
 async def _require_role(
@@ -65,8 +96,11 @@ async def upload_attachment(
     current_user: User = Depends(get_current_user),
 ) -> Attachment:
     await _require_role(session, hub_id, current_user, HUB_WRITE_ROLES)
+    # One byte past the largest limit is enough for `Attachments` to refuse the
+    # file as too large, whatever length the request declared, or none.
+    data = await file.read(_LARGEST_ATTACHMENT + 1)
     return await attachments.add(
-        hub_id, page_id, current_user, file.filename, file.content_type, await file.read()
+        hub_id, page_id, current_user, file.filename, file.content_type, data
     )
 
 
