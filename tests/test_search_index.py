@@ -6,12 +6,10 @@ The `sessions` fixture is in tests/conftest.py.
 import uuid
 
 import pytest
-from httpx import ASGITransport, AsyncClient
 from sqlalchemy import delete, update
 
-from course_work.deps import get_db, get_search_index, get_storage
-from course_work.main import create_app
 from course_work.models import Attachment, Hub, Page
+from tests.api import add_first_system_administrator, auth_header, login, wiki_client
 from tests.fakes import (
     FailingEmbedding,
     FakeExtractor,
@@ -397,34 +395,11 @@ async def test_passages_from_another_embedding_model_are_not_candidates(sessions
 # ---------- wiring: content changes made over HTTP reach the index ----------
 
 
-def auth_header(token: str) -> dict[str, str]:
-    return {"Authorization": f"Bearer {token}"}
-
-
 async def test_saving_and_deleting_content_over_http_keeps_the_index_in_step(sessions):
-    storage = FakeStorageService()
-    index = make_search_index(sessions, storage=storage)
-
-    async def override_get_db():
-        async with sessions() as session:
-            yield session
-
-    app = create_app()
-    app.dependency_overrides[get_db] = override_get_db
-    app.dependency_overrides[get_search_index] = lambda: index
-    app.dependency_overrides[get_storage] = lambda: storage
-    app.state.limiter.reset()
-
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-        registered = await client.post(
-            "/auth/register",
-            json={"email": "wiring@test.com", "password": "long-secure-password", "full_name": "Wiring"},
-        )
-        assert registered.status_code == 201, registered.text
-        login = await client.post(
-            "/auth/token", data={"username": "wiring@test.com", "password": "long-secure-password"}
-        )
-        headers = auth_header(login.json()["access_token"])
+    async with wiki_client(sessions) as client:
+        index = client.search_index
+        await add_first_system_administrator(client, "wiring@test.com")
+        headers = auth_header(await login(client, "wiring@test.com"))
         hub_id = (await client.post("/hubs", headers=headers, json={"name": "Wired"})).json()["id"]
         hub = uuid.UUID(hub_id)
         pages_url = f"/hubs/{hub_id}/pages"
@@ -461,7 +436,7 @@ async def test_saving_and_deleting_content_over_http_keeps_the_index_in_step(ses
         assert removed.status_code == 204, removed.text
         assert await indexed_texts(index, hub) == ["green", "red"]
 
-        # admin reindex reports every page, including the starter page made at registration
+        # admin reindex reports every page, including the starter page made with the first user
         reindex = await client.post("/admin/reindex", headers=headers)
         assert reindex.status_code == 200, reindex.text
         body = reindex.json()
