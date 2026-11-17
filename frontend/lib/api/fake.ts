@@ -23,6 +23,8 @@ export interface FakeApiState {
   currentUser: UserPublic | null;
   users: UserPublic[];
   invitations: InvitationPublic[];
+  /** The token each invitation link carries, to the id of its invitation. Seed it: the API never shows a token. */
+  invitationTokens: Record<string, string>;
   hubs: HubPublic[];
   pages: PagePublic[];
   versions: PageVersionPublic[];
@@ -53,6 +55,18 @@ export function fakeUser(overrides: Partial<UserPublic> = {}): UserPublic {
     full_name: "Someone",
     is_active: true,
     role: "user",
+    created_at: now(),
+    ...overrides,
+  };
+}
+
+export function fakeInvitation(overrides: Partial<InvitationPublic> = {}): InvitationPublic {
+  return {
+    id: nextId("invitation"),
+    email: "invited@example.com",
+    role: "user",
+    status: "pending",
+    expires_at: new Date(Date.now() + 72 * 60 * 60 * 1000).toISOString(),
     created_at: now(),
     ...overrides,
   };
@@ -101,6 +115,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     currentUser: null,
     users: [],
     invitations: [],
+    invitationTokens: {},
     hubs: [],
     pages: [],
     versions: [],
@@ -331,16 +346,37 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
             409
           );
         }
-        const invitation: InvitationPublic = {
-          id: nextId("invitation"),
-          email,
-          role: payload.role ?? "user",
-          status: "pending",
-          expires_at: new Date(Date.now() + 72 * 60 * 60 * 1000).toISOString(),
-          created_at: now(),
-        };
+        const invitation = fakeInvitation({ email, role: payload.role ?? "user" });
         state.invitations.push(invitation);
         return invitation;
+      },
+      // No session is needed.
+      accept: async (payload) => {
+        const invitation = state.invitations.find((i) => i.id === state.invitationTokens[payload.token]);
+        if (
+          !invitation ||
+          invitation.status !== "pending" ||
+          Date.parse(invitation.expires_at) <= Date.now() ||
+          state.users.some((u) => u.email === invitation.email)
+        ) {
+          // As the backend does: one answer, whatever made the link unusable.
+          throw new ApiError("This invitation is no longer valid. Ask a system administrator for a new one", 410);
+        }
+        // The rule knows the invited address and the name just entered; a refusal leaves the invitation pending.
+        const requirement = state.unsafePasswords.includes(payload.password)
+          ? "unsafe"
+          : refusedRequirement(payload.password, { email: invitation.email, name: payload.full_name });
+        if (requirement) {
+          throw new ApiError(PASSWORD_REFUSALS[requirement], 422, undefined, {
+            code: "password_refused",
+            requirement,
+          });
+        }
+        const user = fakeUser({ email: invitation.email, full_name: payload.full_name, role: invitation.role });
+        state.users.push(user);
+        invitation.status = "accepted";
+        state.currentUser = user;
+        return { token: `fake-token-${user.id}`, user };
       },
     },
     chat: {

@@ -10,6 +10,7 @@ import type {
   HubMembershipAssignPayload,
   HubMembershipPublic,
   HubPublic,
+  InvitationAcceptPayload,
   InvitationCreatePayload,
   InvitationPublic,
   MyHubRole,
@@ -81,6 +82,11 @@ export interface ApiClient {
   invitations: {
     /** Emails the address an invitation. Fails, creating nothing, when the email cannot be sent. */
     create(payload: InvitationCreatePayload): Promise<InvitationPublic>;
+    /**
+     * Makes the invited person a user and returns their session, as `auth.signIn` does.
+     * Needs no session. Rejects with kind "gone" when the link is no longer valid.
+     */
+    accept(payload: InvitationAcceptPayload): Promise<SignInResult>;
   };
   chat: {
     listSessions(hubId?: string | null): Promise<ChatSessionPublic[]>;
@@ -162,6 +168,16 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
 
   async function me(token: string): Promise<UserPublic> {
     return request<UserPublic>("/auth/me", { auth: { kind: "explicit", token } });
+  }
+
+  /** Posts JSON without a session to an endpoint that answers with a token, and loads the user it belongs to. */
+  async function sessionFrom(path: string, payload: unknown): Promise<SignInResult> {
+    const tokenRes = await request<TokenResponse>(path, {
+      method: "POST",
+      body: json(payload),
+      auth: { kind: "none" },
+    });
+    return { token: tokenRes.access_token, user: await me(tokenRes.access_token) };
   }
 
   async function* streamEvents(res: Response): AsyncGenerator<ChatStreamEvent> {
@@ -257,6 +273,7 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
     },
     invitations: {
       create: (payload) => request<InvitationPublic>("/invitations", { method: "POST", body: json(payload) }),
+      accept: (payload) => sessionFrom("/invitations/accept", payload),
     },
     chat: {
       listSessions: (hubId) => {

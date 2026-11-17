@@ -153,6 +153,13 @@ Editor uses a **minimal full-width** layout:
 - "Create account" primary button
 - Link to sign in
 
+### Accept invitation (`/accept-invitation?token=...`)
+- Reached from the link in an invitation email, without a session; the same card as Login
+- Full name + password fields, password visibility toggle
+- The password requirements listed under the field and checked as the person types
+- "Accept invitation" primary button; on success the person is signed in and lands on the dashboard
+- A link that cannot be used replaces the form with one message: "This invitation is no longer valid. Ask a system administrator for a new one."
+
 ### Dashboard (`/dashboard`)
 - Top header: `h-12`
 - "Welcome, {Name}" heading (`text-xl`)

@@ -4,6 +4,8 @@ export type ApiErrorKind =
   | "forbidden"
   | "not_found"
   | "conflict"
+  // What was asked for existed and cannot be used any more: an invitation link that is no longer valid.
+  | "gone"
   | "validation"
   | "server"
   | "unknown";
@@ -74,6 +76,7 @@ export function kindForStatus(status: number): ApiErrorKind {
   if (status === 403) return "forbidden";
   if (status === 404) return "not_found";
   if (status === 409) return "conflict";
+  if (status === 410) return "gone";
   if (status === 422) return "validation";
   if (status >= 500) return "server";
   return "unknown";
@@ -91,6 +94,8 @@ export function defaultMessageForStatus(status: number): string {
       return "Not found";
     case "conflict":
       return "Conflict — already exists";
+    case "gone":
+      return "No longer available";
     case "validation":
       return "Invalid request data";
     case "server":

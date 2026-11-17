@@ -14,7 +14,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from course_work.models import GlobalRole, Invitation, InvitationStatus, User
-from course_work.security import hash_link_token, new_link_token
+from course_work.password_rule import check_password
+from course_work.security import hash_link_token, hash_password, new_link_token
 from course_work.services.mail import Email, Mailer, MailError
 
 INVITATION_LIFETIME = timedelta(hours=72)
@@ -49,6 +50,13 @@ class AlreadyInvited(InvitationError):
 class EmailNotSent(InvitationError):
     def __init__(self) -> None:
         super().__init__("The invitation email could not be sent, so nobody was invited")
+
+
+class InvitationNotValid(InvitationError):
+    """The link cannot be accepted. One refusal for every reason, so the answer does not say which."""
+
+    def __init__(self) -> None:
+        super().__init__("This invitation is no longer valid. Ask a system administrator for a new one")
 
 
 class Invitations:
@@ -121,6 +129,45 @@ class Invitations:
         await self._session.commit()
         await self._session.refresh(invitation)
         return invitation
+
+    async def accept(self, *, token: str, full_name: str, password: str) -> User:
+        """Make the invited person a user with the name and password they entered.
+
+        Raises `InvitationNotValid` unless the token is that of a pending,
+        unexpired invitation whose address has no user, and `PasswordRefused`
+        when the password may not be set; the invitation then stays pending.
+        """
+        # The row is locked so that the same link accepted twice at once is accepted once.
+        invitation = await self._session.scalar(
+            select(Invitation).where(Invitation.token_hash == hash_link_token(token)).with_for_update()
+        )
+        if (
+            invitation is None
+            or invitation.status != InvitationStatus.pending
+            or invitation.expires_at <= self._now()
+        ):
+            raise InvitationNotValid()
+        if await self._session.scalar(select(User.id).where(User.email == invitation.email)) is not None:
+            raise InvitationNotValid()
+
+        check_password(password, email=invitation.email, name=full_name)
+
+        user = User(
+            email=invitation.email,
+            password_hash=hash_password(password),
+            full_name=full_name,
+            role=invitation.role,
+        )
+        self._session.add(user)
+        invitation.status = InvitationStatus.accepted
+        try:
+            await self._session.commit()
+        except IntegrityError:
+            # A user took the address in the same moment; the database's rule decided.
+            await self._session.rollback()
+            raise InvitationNotValid() from None
+        await self._session.refresh(user)
+        return user
 
 
 def invitation_email(*, to: str, wiki_name: str, sender_name: str, link: str, expires_at: datetime) -> Email:
