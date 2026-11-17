@@ -51,6 +51,8 @@ class UserBrief(BaseModel):
 class HubCreate(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     description: str | None = None
+    # The user who becomes the hub's first hub administrator; may be the creator.
+    hub_administrator_id: UUID
 
 
 class HubPublic(BaseModel):

@@ -19,6 +19,7 @@ from tests.fakes import (
     fake_embedding,
     make_search_index,
 )
+from tests.hubs import create_hub
 
 
 # ---------- seeding content directly in the database ----------
@@ -424,8 +425,9 @@ async def test_saving_and_deleting_content_over_http_keeps_the_index_in_step(ses
         login = await client.post(
             "/auth/token", data={"username": "wiring@test.com", "password": "long-secure-password"}
         )
-        headers = auth_header(login.json()["access_token"])
-        hub_id = (await client.post("/hubs", headers=headers, json={"name": "Wired"})).json()["id"]
+        token = login.json()["access_token"]
+        headers = auth_header(token)
+        hub_id = (await create_hub(client, token, "Wired"))["id"]
         hub = uuid.UUID(hub_id)
         pages_url = f"/hubs/{hub_id}/pages"
 

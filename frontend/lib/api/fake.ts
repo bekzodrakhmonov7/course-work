@@ -146,8 +146,17 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
       get: async (hubId) => (requireUser(), hub(hubId)),
       create: async (payload) => {
         requireUser();
+        if (!state.users.some((u) => u.id === payload.hub_administrator_id)) throw notFound("User");
         const created = fakeHub({ name: payload.name, description: payload.description ?? null });
         state.hubs.push(created);
+        // The named user is the hub's only member; the creator is one only by naming themselves.
+        state.members.push({
+          hub_id: created.id,
+          user_id: payload.hub_administrator_id,
+          role: "admin",
+          created_at: now(),
+          updated_at: now(),
+        });
         return created;
       },
       myRole: async (hubId): Promise<MyHubRole> => {
