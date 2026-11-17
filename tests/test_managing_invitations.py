@@ -1,20 +1,15 @@
 """System administrators list, send again and revoke invitations, over the HTTP API."""
 
-from datetime import UTC, datetime, timedelta
+from uuid import UUID
 
 import pytest
-from httpx import ASGITransport, AsyncClient
+from httpx import AsyncClient
 
-from course_work.deps import get_db, get_mailer, get_now
-from course_work.main import create_app
-from course_work.models import GlobalRole, Hub, HubMembership, HubRole, User
-from course_work.security import create_access_token
+from course_work.models import Hub, HubMembership, HubRole
+from tests.api import PASSWORD, add_system_administrator, add_user, signed_in, token_in
 from tests.fakes import RecordingMailer
 
-PASSWORD = "long-secure-password"
-
-# The moment the tests start at; a test moves the clock on from here.
-START = datetime(2026, 11, 17, 9, 30, tzinfo=UTC)
+# START in the comments below is where the shared client's clock stands at first: 17 November 2026, 09:30 UTC.
 
 # What every refused link is answered with, whatever made it unusable.
 NOT_VALID = {
@@ -25,65 +20,15 @@ NOT_VALID = {
 ALREADY_INVITED = "This email address already has an invitation. Send it again instead of inviting anew"
 
 
-class MovableClock:
-    def __init__(self) -> None:
-        self.now = START
-
-    def pass_(self, **delta) -> None:
-        self.now += timedelta(**delta)
-
-
 @pytest.fixture
-def mailer():
-    return RecordingMailer()
-
-
-@pytest.fixture
-def clock():
-    return MovableClock()
-
-
-@pytest.fixture
-async def client(sessions, mailer, clock):
-    async def override_get_db():
-        async with sessions() as session:
-            yield session
-
-    app = create_app()
-    app.dependency_overrides[get_db] = override_get_db
-    app.dependency_overrides[get_mailer] = lambda: mailer
-    app.dependency_overrides[get_now] = lambda: lambda: clock.now
-    app.state.limiter.reset()
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as test_client:
-        yield test_client
-
-
-async def add_user(sessions, email: str, *, name: str, role: GlobalRole = GlobalRole.user) -> User:
-    async with sessions() as session:
-        user = User(email=email, password_hash="x", full_name=name, role=role)
-        session.add(user)
-        await session.commit()
-        return user
-
-
-def signed_in(user: User) -> dict[str, str]:
-    return {"Authorization": f"Bearer {create_access_token(user.id)}"}
-
-
-@pytest.fixture
-async def root_user(sessions) -> User:
-    return await add_user(sessions, "root@example.com", name="Root Admin", role=GlobalRole.admin)
+async def root_user(client) -> dict:
+    return await add_system_administrator(client, "root@example.com", full_name="Root Admin")
 
 
 @pytest.fixture
 def root(root_user) -> dict[str, str]:
     """The headers of a signed-in system administrator named Root Admin."""
     return signed_in(root_user)
-
-
-def token_in(email) -> str:
-    """The token of the link an invitation email carries."""
-    return email.text.split("token=")[1].split()[0]
 
 
 async def invited(client: AsyncClient, headers: dict[str, str], mailer: RecordingMailer, email: str, **extra):
@@ -129,7 +74,7 @@ async def test_the_list_shows_a_pending_invitation_with_its_address_global_role_
         # 72 hours after START.
         "expires_at": "2026-11-20T09:30:00Z",
         "created_at": invitation["created_at"],
-        "invited_by": {"id": str(root_user.id), "email": "root@example.com", "full_name": "Root Admin"},
+        "invited_by": {"id": root_user["id"], "email": "root@example.com", "full_name": "Root Admin"},
     }
     assert token not in str(invitation)
 
@@ -159,13 +104,13 @@ async def test_accepted_and_revoked_invitations_are_absent_from_the_list(client,
     assert [i["email"] for i in await listed(client, root)] == ["waiting@example.com"]
 
 
-async def _hub_administrator(sessions) -> User:
-    user = await add_user(sessions, "hubadmin@example.com", name="Hub Admin")
-    async with sessions() as session:
+async def _hub_administrator(client) -> dict:
+    user = await add_user(client, "hubadmin@example.com", full_name="Hub Admin")
+    async with client.sessions() as session:
         hub = Hub(name="Hub")
         session.add(hub)
         await session.flush()
-        session.add(HubMembership(hub_id=hub.id, user_id=user.id, role=HubRole.admin))
+        session.add(HubMembership(hub_id=hub.id, user_id=UUID(user["id"]), role=HubRole.admin))
         await session.commit()
     return user
 
@@ -174,9 +119,9 @@ async def _hub_administrator(sessions) -> User:
 async def test_only_system_administrators_can_list_resend_and_revoke(client, root, mailer, sessions, who):
     invitation_id, token = await invited(client, root, mailer, "new@example.com")
     if who == "user":
-        headers = signed_in(await add_user(sessions, "plain@example.com", name="Plain"))
+        headers = signed_in(await add_user(client, "plain@example.com", full_name="Plain"))
     elif who == "hub administrator":
-        headers = signed_in(await _hub_administrator(sessions))
+        headers = signed_in(await _hub_administrator(client))
     else:
         headers = {}
     refused = 401 if who == "nobody" else 403
@@ -321,10 +266,10 @@ async def test_an_unknown_invitation_can_be_neither_resent_nor_revoked(client, r
 async def test_an_invitation_outlives_its_senders_deactivation_or_demotion(
     client, root, mailer, sessions, fate, action
 ):
-    sender = await add_user(sessions, "sender@example.com", name="Former Sender", role=GlobalRole.admin)
+    sender = await add_system_administrator(client, "sender@example.com", full_name="Former Sender")
     invitation_id, token = await invited(client, signed_in(sender), mailer, "new@example.com")
     change = {"is_active": False} if fate == "deactivated" else {"role": "user"}
-    assert (await client.patch(f"/users/{sender.id}", headers=root, json=change)).status_code == 200
+    assert (await client.patch(f"/users/{sender['id']}", headers=root, json=change)).status_code == 200
 
     # Still listed, still naming who sent it.
     (invitation,) = await listed(client, root)
@@ -344,7 +289,7 @@ async def test_an_invitation_outlives_its_senders_deactivation_or_demotion(
 async def test_the_email_of_a_resend_names_the_system_administrator_who_sent_it_again(
     client, root, mailer, sessions
 ):
-    sender = await add_user(sessions, "sender@example.com", name="First Sender", role=GlobalRole.admin)
+    sender = await add_system_administrator(client, "sender@example.com", full_name="First Sender")
     invitation_id, _ = await invited(client, signed_in(sender), mailer, "new@example.com")
 
     await resend(client, root, invitation_id)

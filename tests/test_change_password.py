@@ -1,50 +1,20 @@
 """A signed-in user changes their own password."""
 
 import pytest
-from httpx import ASGITransport, AsyncClient
+from httpx import AsyncClient
 
-from course_work.deps import get_db, get_search_index, get_storage
-from course_work.main import create_app
-from course_work.models import GlobalRole, User
-from course_work.security import create_access_token, hash_password
-from tests.fakes import FakeStorageService, make_search_index
+from tests.api import PASSWORD as OLD_PASSWORD
+from tests.api import add_system_administrator, add_user, signed_in
 
-OLD_PASSWORD = "river-stone-lantern"
 NEW_PASSWORD = "copper-window-harvest"
-
-
-@pytest.fixture
-async def client(sessions):
-    async def override_get_db():
-        async with sessions() as session:
-            yield session
-
-    storage = FakeStorageService()
-    search_index = make_search_index(sessions, storage=storage)
-    app = create_app()
-    app.dependency_overrides[get_db] = override_get_db
-    app.dependency_overrides[get_search_index] = lambda: search_index
-    app.dependency_overrides[get_storage] = lambda: storage
-    app.state.limiter.reset()
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as test_client:
-        yield test_client
-
-
-async def signed_in(sessions, email: str, *, name: str | None = None, role: GlobalRole = GlobalRole.user):
-    """Stores a user whose password is OLD_PASSWORD and returns the header of a session of theirs."""
-    async with sessions() as session:
-        user = User(email=email, password_hash=hash_password(OLD_PASSWORD), full_name=name, role=role)
-        session.add(user)
-        await session.commit()
-        return {"Authorization": f"Bearer {create_access_token(user.id)}"}
 
 
 async def sign_in(client: AsyncClient, email: str, password: str):
     return await client.post("/auth/token", data={"username": email, "password": password})
 
 
-async def test_after_a_change_the_new_password_signs_in_and_the_old_one_does_not(client: AsyncClient, sessions):
-    header = await signed_in(sessions, "maria.petrova@example.com", name="Maria Petrova")
+async def test_after_a_change_the_new_password_signs_in_and_the_old_one_does_not(client: AsyncClient):
+    header = signed_in(await add_user(client, "maria.petrova@example.com", full_name="Maria Petrova"))
 
     response = await client.post(
         "/auth/password", json={"current_password": OLD_PASSWORD, "new_password": NEW_PASSWORD}, headers=header
@@ -55,8 +25,8 @@ async def test_after_a_change_the_new_password_signs_in_and_the_old_one_does_not
     assert (await sign_in(client, "maria.petrova@example.com", OLD_PASSWORD)).status_code == 401
 
 
-async def test_a_system_administrator_changes_their_own_password_the_same_way(client: AsyncClient, sessions):
-    header = await signed_in(sessions, "root@example.com", role=GlobalRole.admin)
+async def test_a_system_administrator_changes_their_own_password_the_same_way(client: AsyncClient):
+    header = signed_in(await add_system_administrator(client, "root@example.com"))
 
     response = await client.post(
         "/auth/password", json={"current_password": OLD_PASSWORD, "new_password": NEW_PASSWORD}, headers=header
@@ -66,8 +36,8 @@ async def test_a_system_administrator_changes_their_own_password_the_same_way(cl
     assert (await sign_in(client, "root@example.com", NEW_PASSWORD)).status_code == 200
 
 
-async def test_the_session_that_changed_the_password_keeps_working(client: AsyncClient, sessions):
-    header = await signed_in(sessions, "maria.petrova@example.com")
+async def test_the_session_that_changed_the_password_keeps_working(client: AsyncClient):
+    header = signed_in(await add_user(client, "maria.petrova@example.com"))
 
     await client.post(
         "/auth/password", json={"current_password": OLD_PASSWORD, "new_password": NEW_PASSWORD}, headers=header
@@ -78,8 +48,8 @@ async def test_the_session_that_changed_the_password_keeps_working(client: Async
     assert me.json()["email"] == "maria.petrova@example.com"
 
 
-async def test_a_wrong_current_password_is_refused_and_nothing_changes(client: AsyncClient, sessions):
-    header = await signed_in(sessions, "maria.petrova@example.com")
+async def test_a_wrong_current_password_is_refused_and_nothing_changes(client: AsyncClient):
+    header = signed_in(await add_user(client, "maria.petrova@example.com"))
 
     response = await client.post(
         "/auth/password",
@@ -106,9 +76,9 @@ async def test_a_wrong_current_password_is_refused_and_nothing_changes(client: A
     ],
 )
 async def test_a_new_password_that_breaks_the_password_rule_is_refused_with_the_requirement(
-    client: AsyncClient, sessions, new_password, requirement, message
+    client: AsyncClient, new_password, requirement, message
 ):
-    header = await signed_in(sessions, "maria.petrova@example.com", name="Maria Petrova")
+    header = signed_in(await add_user(client, "maria.petrova@example.com", full_name="Maria Petrova"))
 
     response = await client.post(
         "/auth/password", json={"current_password": OLD_PASSWORD, "new_password": new_password}, headers=header
@@ -119,8 +89,8 @@ async def test_a_new_password_that_breaks_the_password_rule_is_refused_with_the_
     assert (await sign_in(client, "maria.petrova@example.com", OLD_PASSWORD)).status_code == 200
 
 
-async def test_a_wrong_current_password_is_reported_before_the_new_password_is_judged(client: AsyncClient, sessions):
-    header = await signed_in(sessions, "maria.petrova@example.com")
+async def test_a_wrong_current_password_is_reported_before_the_new_password_is_judged(client: AsyncClient):
+    header = signed_in(await add_user(client, "maria.petrova@example.com"))
 
     response = await client.post(
         "/auth/password", json={"current_password": "not-the-current-one", "new_password": "short"}, headers=header
@@ -129,9 +99,9 @@ async def test_a_wrong_current_password_is_reported_before_the_new_password_is_j
     assert response.status_code == 400, response.text
 
 
-async def test_the_password_changed_is_always_the_signed_in_users_own(client: AsyncClient, sessions):
-    maria = await signed_in(sessions, "maria.petrova@example.com")
-    await signed_in(sessions, "ivan@example.com")
+async def test_the_password_changed_is_always_the_signed_in_users_own(client: AsyncClient):
+    maria = signed_in(await add_user(client, "maria.petrova@example.com"))
+    signed_in(await add_user(client, "ivan@example.com"))
 
     # Naming someone else in the body changes nothing about whose password it is.
     response = await client.post(

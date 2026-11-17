@@ -1,16 +1,12 @@
 """The invited person accepts an invitation, over the HTTP API with a recording mailer and a clock the test moves."""
 
 import pytest
-from httpx import ASGITransport, AsyncClient
+from httpx import AsyncClient
 from sqlalchemy import select
 
-from course_work.deps import get_db, get_mailer, get_now
-from course_work.main import create_app
-from course_work.models import GlobalRole, Invitation, InvitationStatus, User
-from course_work.security import create_access_token
-from tests.fakes import MovableClock, RecordingMailer
-
-PASSWORD = "long-secure-password"
+from course_work.models import Invitation, InvitationStatus, User
+from tests.api import PASSWORD, add_system_administrator, add_user, signed_in, token_in
+from tests.fakes import RecordingMailer
 
 # What every refused link is answered with, whatever made it unusable.
 NOT_VALID = {
@@ -20,50 +16,16 @@ NOT_VALID = {
 
 
 @pytest.fixture
-def mailer():
-    return RecordingMailer()
-
-
-@pytest.fixture
-def clock():
-    return MovableClock()
-
-
-@pytest.fixture
-async def client(sessions, mailer, clock):
-    async def override_get_db():
-        async with sessions() as session:
-            yield session
-
-    app = create_app()
-    app.dependency_overrides[get_db] = override_get_db
-    app.dependency_overrides[get_mailer] = lambda: mailer
-    app.dependency_overrides[get_now] = lambda: lambda: clock.now
-    app.state.limiter.reset()
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as test_client:
-        yield test_client
-
-
-async def add_user(sessions, email: str, *, role: GlobalRole = GlobalRole.user, is_active: bool = True) -> User:
-    async with sessions() as session:
-        user = User(email=email, password_hash="x", full_name=email.split("@")[0], role=role, is_active=is_active)
-        session.add(user)
-        await session.commit()
-        return user
-
-
-@pytest.fixture
-async def root(sessions) -> dict[str, str]:
+async def root(client) -> dict[str, str]:
     """The headers of a signed-in system administrator."""
-    user = await add_user(sessions, "root@example.com", role=GlobalRole.admin)
-    return {"Authorization": f"Bearer {create_access_token(user.id)}"}
+    return signed_in(await add_system_administrator(client, "root@example.com"))
 
 
 async def invited(client: AsyncClient, root: dict[str, str], mailer: RecordingMailer, email: str, **extra) -> str:
     """Invite `email` and return the token of the link the email carries."""
     response = await client.post("/invitations", headers=root, json={"email": email, **extra})
     assert response.status_code == 201, response.text
-    return mailer.sent[-1].text.split("token=")[1].split()[0]
+    return token_in(mailer.sent[-1])
 
 
 async def accept(client: AsyncClient, token: str, *, full_name: str = "Nina Novak", password: str = PASSWORD):
@@ -158,7 +120,7 @@ async def test_when_a_user_has_the_address_by_now_the_answer_is_the_same_no_long
     client, root, mailer, sessions, is_active
 ):
     token = await invited(client, root, mailer, "nina@example.com")
-    await add_user(sessions, "nina@example.com", is_active=is_active)
+    await add_user(client, "nina@example.com", is_active=is_active)
 
     response = await accept(client, token)
 

@@ -56,24 +56,24 @@ class RecordingMailer:
         self.sent.append(email)
 
 
-class MovableClock:
-    """The time invitation and reset links expire by. Tests move it forward with `pass_(hours=...)`."""
+class Clock:
+    """The time as the wiki reads it: 17 November 2026, 09:30 UTC until a test moves it with `pass_(hours=...)`.
+
+    Calling it gives the moment invitation and reset links expire by;
+    `timestamp` gives the same moment in seconds, as `Attachments` reads it.
+    """
 
     def __init__(self) -> None:
         self.now = datetime(2026, 11, 17, 9, 30, tzinfo=UTC)
 
+    def __call__(self) -> datetime:
+        return self.now
+
+    def timestamp(self) -> float:
+        return self.now.timestamp()
+
     def pass_(self, **delta) -> None:
         self.now += timedelta(**delta)
-
-
-class Clock:
-    """The time as `Attachments` reads it. Tests move it forward by adding to `now`."""
-
-    def __init__(self):
-        self.now = 1_800_000_000.0
-
-    def __call__(self) -> float:
-        return self.now
 
 
 class Deferred:

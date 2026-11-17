@@ -1,18 +1,11 @@
 """A user appears in two ways only: the first-administrator command, and an accepted invitation."""
 
-import pytest
 from httpx import AsyncClient
 
 from course_work.first_system_administrator import create_first_system_administrator
-from tests.api import PASSWORD, add_first_system_administrator, auth_header, login, wiki_client
+from tests.api import PASSWORD, add_first_system_administrator, auth_header, login, token_in
 
 MARIA = {"email": "maria@example.com", "password": "river-stone-lantern", "full_name": "Maria Petrova"}
-
-
-@pytest.fixture
-async def client(sessions):
-    async with wiki_client(sessions) as test_client:
-        yield test_client
 
 
 async def test_nobody_registers_on_an_empty_wiki(client: AsyncClient):
@@ -64,7 +57,7 @@ async def test_a_fresh_wiki_gets_its_second_user_through_the_command_and_an_invi
     # The colleague opens the link from the one email the wiki sent, and chooses a name and a password.
     [email] = client.mailer.sent
     assert email.to == "nina@example.com"
-    token = email.text.split("/accept-invitation?token=")[1].split()[0]
+    token = token_in(email)
     accepted = await client.post(
         "/invitations/accept",
         json={"token": token, "full_name": "Nina Novak", "password": "river-stone-lantern"},

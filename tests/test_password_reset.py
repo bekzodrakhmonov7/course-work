@@ -3,53 +3,20 @@
 import hashlib
 
 import pytest
-from httpx import ASGITransport, AsyncClient
+from uuid import UUID
+
+from httpx import AsyncClient
 from sqlalchemy import select
 
-from course_work.deps import get_db, get_mailer, get_now
-from course_work.main import create_app
 from course_work.models import PasswordReset, User
-from course_work.security import hash_password
-from tests.fakes import MovableClock, RecordingMailer
+from tests.api import PASSWORD as OLD_PASSWORD
+from tests.api import add_user, token_in
+from tests.fakes import RecordingMailer
 
-OLD_PASSWORD = "the-forgotten-password"
-NEW_PASSWORD = "long-secure-password"
+NEW_PASSWORD = "a-newly-chosen-password"
 
 # What every refused link is answered with, whatever made it unusable.
 NOT_VALID = {"detail": "This reset link is no longer valid. Ask for a new one", "code": "reset_link_not_valid"}
-
-
-@pytest.fixture
-def mailer():
-    return RecordingMailer()
-
-
-@pytest.fixture
-def clock():
-    return MovableClock()
-
-
-@pytest.fixture
-async def client(sessions, mailer, clock):
-    async def override_get_db():
-        async with sessions() as session:
-            yield session
-
-    app = create_app()
-    app.dependency_overrides[get_db] = override_get_db
-    app.dependency_overrides[get_mailer] = lambda: mailer
-    app.dependency_overrides[get_now] = lambda: lambda: clock.now
-    app.state.limiter.reset()
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as test_client:
-        yield test_client
-
-
-async def add_user(sessions, email: str, *, full_name: str = "Nina Novak", is_active: bool = True) -> User:
-    async with sessions() as session:
-        user = User(email=email, password_hash=hash_password(OLD_PASSWORD), full_name=full_name, is_active=is_active)
-        session.add(user)
-        await session.commit()
-        return user
 
 
 async def ask(client: AsyncClient, email: str):
@@ -61,7 +28,7 @@ async def asked(client: AsyncClient, mailer: RecordingMailer, email: str) -> str
     before = len(mailer.sent)
     assert (await ask(client, email)).status_code == 204
     assert len(mailer.sent) == before + 1
-    return mailer.sent[-1].text.split("token=")[1].split()[0]
+    return token_in(mailer.sent[-1])
 
 
 async def reset(client: AsyncClient, token: str, password: str = NEW_PASSWORD):
@@ -75,7 +42,7 @@ async def sign_in(client: AsyncClient, email: str, password: str):
 async def test_an_active_user_is_emailed_a_link_on_the_wikis_public_address_that_says_when_it_expires(
     client, sessions, mailer
 ):
-    await add_user(sessions, "nina@example.com")
+    await add_user(client, "nina@example.com")
 
     response = await ask(client, "Nina@Example.com")
 
@@ -93,8 +60,8 @@ async def test_an_active_user_is_emailed_a_link_on_the_wikis_public_address_that
 async def test_the_answer_is_the_same_for_an_active_users_a_deactivated_users_and_an_unknown_address(
     client, sessions, mailer
 ):
-    await add_user(sessions, "active@example.com")
-    await add_user(sessions, "deactivated@example.com", is_active=False)
+    await add_user(client, "active@example.com")
+    await add_user(client, "deactivated@example.com", is_active=False)
 
     answers = [
         await ask(client, address)
@@ -108,7 +75,7 @@ async def test_the_answer_is_the_same_for_an_active_users_a_deactivated_users_an
 
 
 async def test_the_answer_does_not_depend_on_the_email_being_sent(client, sessions, mailer):
-    await add_user(sessions, "nina@example.com")
+    await add_user(client, "nina@example.com")
     mailer.fail = True
 
     response = await ask(client, "nina@example.com")
@@ -118,7 +85,7 @@ async def test_the_answer_does_not_depend_on_the_email_being_sent(client, sessio
 
 
 async def test_using_the_link_sets_the_new_password_and_signs_the_person_in(client, sessions, mailer):
-    await add_user(sessions, "nina@example.com")
+    await add_user(client, "nina@example.com")
     token = await asked(client, mailer, "nina@example.com")
 
     response = await reset(client, token)
@@ -132,7 +99,7 @@ async def test_using_the_link_sets_the_new_password_and_signs_the_person_in(clie
 
 
 async def test_a_link_works_once(client, sessions, mailer):
-    await add_user(sessions, "nina@example.com")
+    await add_user(client, "nina@example.com")
     token = await asked(client, mailer, "nina@example.com")
     assert (await reset(client, token)).status_code == 200
 
@@ -145,8 +112,8 @@ async def test_a_link_works_once(client, sessions, mailer):
 
 
 async def test_a_link_works_for_one_hour_and_no_longer(client, sessions, mailer, clock):
-    await add_user(sessions, "early@example.com")
-    await add_user(sessions, "late@example.com")
+    await add_user(client, "early@example.com")
+    await add_user(client, "late@example.com")
     in_time = await asked(client, mailer, "early@example.com")
     too_late = await asked(client, mailer, "late@example.com")
 
@@ -161,7 +128,7 @@ async def test_a_link_works_for_one_hour_and_no_longer(client, sessions, mailer,
 
 
 async def test_asking_again_makes_the_earlier_link_invalid(client, sessions, mailer):
-    await add_user(sessions, "nina@example.com")
+    await add_user(client, "nina@example.com")
     first = await asked(client, mailer, "nina@example.com")
     second = await asked(client, mailer, "nina@example.com")
 
@@ -173,8 +140,8 @@ async def test_asking_again_makes_the_earlier_link_invalid(client, sessions, mai
 
 
 async def test_an_unknown_a_used_and_an_expired_link_get_the_same_answer(client, sessions, mailer, clock):
-    await add_user(sessions, "used@example.com")
-    await add_user(sessions, "expired@example.com")
+    await add_user(client, "used@example.com")
+    await add_user(client, "expired@example.com")
     used = await asked(client, mailer, "used@example.com")
     await reset(client, used)
     expired = await asked(client, mailer, "expired@example.com")
@@ -201,7 +168,7 @@ async def test_an_unknown_a_used_and_an_expired_link_get_the_same_answer(client,
 async def test_a_password_the_rule_refuses_is_refused_with_the_reason_and_the_link_still_works(
     client, sessions, mailer, password, requirement, sentence
 ):
-    await add_user(sessions, "nina.novak@example.com")
+    await add_user(client, "nina.novak@example.com", full_name="Nina Novak")
     token = await asked(client, mailer, "nina.novak@example.com")
 
     refused = await reset(client, token, password)
@@ -213,10 +180,10 @@ async def test_a_password_the_rule_refuses_is_refused_with_the_reason_and_the_li
 
 
 async def test_a_user_deactivated_after_the_email_was_sent_cannot_use_the_link(client, sessions, mailer):
-    user = await add_user(sessions, "nina@example.com")
+    user = await add_user(client, "nina@example.com")
     token = await asked(client, mailer, "nina@example.com")
     async with sessions() as session:
-        (await session.get(User, user.id)).is_active = False
+        (await session.get(User, UUID(user["id"]))).is_active = False
         await session.commit()
 
     refused = await reset(client, token)
@@ -225,7 +192,7 @@ async def test_a_user_deactivated_after_the_email_was_sent_cannot_use_the_link(c
     assert refused.json() == NOT_VALID
     # The password is as it was: reactivated, the user signs in with the old one.
     async with sessions() as session:
-        (await session.get(User, user.id)).is_active = True
+        (await session.get(User, UUID(user["id"]))).is_active = True
         await session.commit()
     assert (await sign_in(client, "nina@example.com", NEW_PASSWORD)).status_code == 401
     assert (await sign_in(client, "nina@example.com", OLD_PASSWORD)).status_code == 200
@@ -244,7 +211,7 @@ async def test_using_a_link_is_rate_limited_like_sign_in(client):
 
 
 async def test_only_a_hash_of_the_token_is_stored(client, sessions, mailer):
-    await add_user(sessions, "nina@example.com")
+    await add_user(client, "nina@example.com")
     token = await asked(client, mailer, "nina@example.com")
 
     async with sessions() as session:

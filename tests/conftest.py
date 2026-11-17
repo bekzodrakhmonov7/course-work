@@ -31,6 +31,7 @@ from course_work.database import Base
 from course_work.models import Hub, User
 from course_work.services.attachments import Attachments
 from course_work.services.pages import Pages
+from tests.api import wiki_client
 from tests.fakes import Clock, Deferred, FakeStorageService, make_search_index
 from tests.wiki import Wiki
 
@@ -98,6 +99,25 @@ async def sessions(empty_schema):
 
 
 @pytest.fixture
+async def client(sessions):
+    """The wiki's HTTP API with no users yet. A test file that needs it built otherwise defines its own."""
+    async with wiki_client(sessions) as test_client:
+        yield test_client
+
+
+@pytest.fixture
+def mailer(client):
+    """What the wiki behind `client` emailed: `mailer.sent`."""
+    return client.mailer
+
+
+@pytest.fixture
+def clock(client):
+    """The clock of the wiki behind `client`."""
+    return client.clock
+
+
+@pytest.fixture
 async def wiki(sessions):
     storage = FakeStorageService()
     clock = Clock()
@@ -114,7 +134,7 @@ async def wiki(sessions):
             storage=storage,
             signing_key=b"a signing key for tests",
             defer=deferred,
-            now=clock,
+            now=clock.timestamp,
         )
         yield Wiki(
             pages=Pages(session, search_index=search_index, attachments=attachments, defer=deferred),

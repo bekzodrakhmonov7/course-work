@@ -9,20 +9,22 @@ wiki. Every user they store has the password `PASSWORD` and signs in with `login
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from functools import cache
+from uuid import UUID
 
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from course_work.bootstrap import bootstrap_starter_hub
-from course_work.deps import get_db, get_mailer, get_search_index, get_storage
+from course_work.deps import get_db, get_mailer, get_now, get_search_index, get_storage
 from course_work.main import create_app
 from course_work.models import GlobalRole, User
 from course_work.schemas import UserPublic
-from course_work.security import hash_password, signed_link_key
+from course_work.security import create_access_token, hash_password, signed_link_key
 from course_work.services.attachments import Attachments
+from course_work.services.mail import Email
 from course_work.services.pages import Pages
 from course_work.services.search_index import SearchIndex
-from tests.fakes import Deferred, FakeStorageService, RecordingMailer, make_search_index
+from tests.fakes import Clock, Deferred, FakeStorageService, RecordingMailer, make_search_index
 
 PASSWORD = "long-secure-password"
 
@@ -34,6 +36,7 @@ class WikiClient(AsyncClient):
     search_index: SearchIndex
     storage: FakeStorageService
     mailer: RecordingMailer
+    clock: Clock
 
 
 @asynccontextmanager
@@ -60,6 +63,9 @@ async def wiki_client(
     # Email is recorded, never sent: read it from `client.mailer.sent`.
     mailer = RecordingMailer()
     app.dependency_overrides[get_mailer] = lambda: mailer
+    # Invitation and reset links expire by a clock the test moves: `client.clock.pass_(hours=...)`.
+    clock = Clock()
+    app.dependency_overrides[get_now] = lambda: clock
     # The limiter is shared by every application in the process: without this, limits accumulate across tests.
     app.state.limiter.reset()
     async with WikiClient(transport=ASGITransport(app=app), base_url="http://test") as client:
@@ -67,6 +73,7 @@ async def wiki_client(
         client.search_index = search_index
         client.storage = storage
         client.mailer = mailer
+        client.clock = clock
         yield client
 
 
@@ -76,13 +83,19 @@ def _password_hash() -> str:
     return hash_password(PASSWORD)
 
 
-def _new_user(email: str, role: GlobalRole) -> User:
-    return User(email=email, password_hash=_password_hash(), full_name=email.split("@")[0], role=role)
+def _new_user(email: str, role: GlobalRole, *, full_name: str | None = None, is_active: bool = True) -> User:
+    return User(
+        email=email,
+        password_hash=_password_hash(),
+        full_name=full_name or email.split("@")[0],
+        role=role,
+        is_active=is_active,
+    )
 
 
-async def _add(client: WikiClient, email: str, role: GlobalRole) -> dict:
+async def _add(client: WikiClient, email: str, role: GlobalRole, **details) -> dict:
     async with client.sessions() as session:
-        user = _new_user(email, role)
+        user = _new_user(email, role, **details)
         session.add(user)
         await session.commit()
         await session.refresh(user)
@@ -119,14 +132,27 @@ async def add_first_system_administrator(client: WikiClient, email: str) -> dict
     return shown
 
 
-async def add_system_administrator(client: WikiClient, email: str) -> dict:
-    """Store a further system administrator."""
-    return await _add(client, email, GlobalRole.admin)
+async def add_system_administrator(client: WikiClient, email: str, *, full_name: str | None = None) -> dict:
+    """Store a further system administrator. Their name is the address's local part unless given."""
+    return await _add(client, email, GlobalRole.admin, full_name=full_name)
 
 
-async def add_user(client: WikiClient, email: str) -> dict:
-    """Store an ordinary user: global role `user`, a member of no hub."""
-    return await _add(client, email, GlobalRole.user)
+async def add_user(client: WikiClient, email: str, *, full_name: str | None = None, is_active: bool = True) -> dict:
+    """Store an ordinary user: global role `user`, a member of no hub.
+
+    Their name is the address's local part unless given.
+    """
+    return await _add(client, email, GlobalRole.user, full_name=full_name, is_active=is_active)
+
+
+def signed_in(user: dict) -> dict[str, str]:
+    """The header of a session of `user`, without signing in over HTTP: sign-in is limited to 5 a minute."""
+    return auth_header(create_access_token(UUID(user["id"])))
+
+
+def token_in(email: Email) -> str:
+    """The token of the link an invitation or reset email carries."""
+    return email.text.split("token=")[1].split()[0]
 
 
 async def login(client: AsyncClient, email: str, password: str = PASSWORD) -> str:

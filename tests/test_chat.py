@@ -1,18 +1,11 @@
 import json
 
-import pytest
 from httpx import AsyncClient
 from sqlalchemy import select
 from unittest.mock import AsyncMock, patch
 
 from course_work.models import ChatMessage, ChatMessageRole, ChatSession
-from tests.api import add_first_system_administrator, add_user, auth_header, login, wiki_client
-
-
-@pytest.fixture
-async def client(sessions):
-    async with wiki_client(sessions) as test_client:
-        yield test_client
+from tests.api import add_first_system_administrator, add_user, auth_header, login
 
 
 # ---------- Chat session CRUD tests ----------

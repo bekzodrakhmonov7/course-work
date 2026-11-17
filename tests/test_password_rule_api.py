@@ -1,17 +1,10 @@
 """Sign-in does not apply the password rule: a password set before the rule keeps working."""
 
-import pytest
 from httpx import AsyncClient
 
 from course_work.models import User
 from course_work.security import hash_password
-from tests.api import wiki_client
 
-
-@pytest.fixture
-async def client(sessions):
-    async with wiki_client(sessions) as test_client:
-        yield test_client
 
 
 async def test_an_existing_user_whose_password_does_not_meet_the_rule_still_signs_in(client: AsyncClient, sessions):

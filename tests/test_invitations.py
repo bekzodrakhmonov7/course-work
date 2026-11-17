@@ -3,58 +3,25 @@
 import hashlib
 import re
 from datetime import UTC, datetime, timedelta
+from uuid import UUID
 
 import pytest
-from httpx import ASGITransport, AsyncClient
+from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
-from course_work.deps import get_db, get_mailer, get_now
-from course_work.main import create_app
 from course_work.models import GlobalRole, Hub, HubMembership, HubRole, Invitation, User
-from course_work.security import create_access_token, hash_password
-from tests.fakes import RecordingMailer
+from course_work.security import hash_password
+from tests.api import add_system_administrator, add_user, signed_in, token_in
 
-# The moment every request in these tests happens at.
+# The moment every request in these tests happens at: where the shared client's clock stands.
 NOW = datetime(2026, 11, 17, 9, 30, tzinfo=UTC)
 
 
 @pytest.fixture
-def mailer():
-    return RecordingMailer()
-
-
-@pytest.fixture
-async def client(sessions, mailer):
-    async def override_get_db():
-        async with sessions() as session:
-            yield session
-
-    app = create_app()
-    app.dependency_overrides[get_db] = override_get_db
-    app.dependency_overrides[get_mailer] = lambda: mailer
-    app.dependency_overrides[get_now] = lambda: lambda: NOW
-    app.state.limiter.reset()
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as test_client:
-        yield test_client
-
-
-async def add_user(sessions, email: str, *, name: str, role: GlobalRole = GlobalRole.user, is_active: bool = True) -> User:
-    async with sessions() as session:
-        user = User(email=email, password_hash="x", full_name=name, role=role, is_active=is_active)
-        session.add(user)
-        await session.commit()
-        return user
-
-
-def signed_in(user: User) -> dict[str, str]:
-    return {"Authorization": f"Bearer {create_access_token(user.id)}"}
-
-
-@pytest.fixture
-async def root(sessions) -> dict[str, str]:
+async def root(client) -> dict[str, str]:
     """The headers of a signed-in system administrator named Root Admin."""
-    return signed_in(await add_user(sessions, "root@example.com", name="Root Admin", role=GlobalRole.admin))
+    return signed_in(await add_system_administrator(client, "root@example.com", full_name="Root Admin"))
 
 
 async def invite(client: AsyncClient, headers: dict[str, str], email: str, **extra):
@@ -95,7 +62,7 @@ async def test_the_answer_holds_neither_the_link_nor_its_token_and_the_database_
 ):
     response = await invite(client, root, "new@example.com")
 
-    token = link_in(mailer.sent[0].text).split("token=")[1]
+    token = token_in(mailer.sent[0])
     assert len(token) >= 32
     assert token not in response.text
     assert set(response.json()) == {"id", "email", "role", "status", "expires_at", "created_at"}
@@ -119,7 +86,7 @@ async def test_the_global_role_is_user_unless_the_system_administrator_chooses_a
 
 
 async def test_a_user_with_the_global_role_user_cannot_invite(client, sessions, mailer):
-    user = await add_user(sessions, "plain@example.com", name="Plain")
+    user = await add_user(client, "plain@example.com", full_name="Plain")
 
     response = await invite(client, signed_in(user), "new@example.com")
 
@@ -129,12 +96,12 @@ async def test_a_user_with_the_global_role_user_cannot_invite(client, sessions, 
 
 
 async def test_a_hub_administrator_who_is_not_a_system_administrator_cannot_invite(client, sessions, mailer):
-    user = await add_user(sessions, "hubadmin@example.com", name="Hub Admin")
+    user = await add_user(client, "hubadmin@example.com", full_name="Hub Admin")
     async with sessions() as session:
         hub = Hub(name="Hub")
         session.add(hub)
         await session.flush()
-        session.add(HubMembership(hub_id=hub.id, user_id=user.id, role=HubRole.admin))
+        session.add(HubMembership(hub_id=hub.id, user_id=UUID(user["id"]), role=HubRole.admin))
         await session.commit()
 
     response = await invite(client, signed_in(user), "new@example.com")
@@ -160,7 +127,7 @@ async def test_when_the_email_cannot_be_sent_no_invitation_exists_and_the_answer
 
 
 async def test_the_address_of_an_active_user_is_refused_because_the_user_exists(client, root, mailer, sessions):
-    await add_user(sessions, "ann@example.com", name="Ann")
+    await add_user(client, "ann@example.com", full_name="Ann")
 
     response = await invite(client, root, "Ann@Example.com")
 
@@ -173,7 +140,7 @@ async def test_the_address_of_an_active_user_is_refused_because_the_user_exists(
 async def test_the_address_of_a_deactivated_user_is_refused_with_an_answer_that_names_the_user(
     client, root, mailer, sessions
 ):
-    gone = await add_user(sessions, "gone@example.com", name="Gone Person", is_active=False)
+    gone = await add_user(client, "gone@example.com", full_name="Gone Person", is_active=False)
 
     response = await invite(client, root, "Gone@Example.com")
 
@@ -181,14 +148,14 @@ async def test_the_address_of_a_deactivated_user_is_refused_with_an_answer_that_
     assert response.json() == {
         "detail": "A deactivated user has this email address",
         "code": "user_deactivated",
-        "user": {"id": str(gone.id), "email": "gone@example.com", "full_name": "Gone Person"},
+        "user": {"id": gone["id"], "email": "gone@example.com", "full_name": "Gone Person"},
     }
     assert mailer.sent == []
     assert await invitations(sessions) == []
 
 
 async def test_the_refusal_for_an_active_user_carries_no_code_and_no_user(client, root, sessions):
-    await add_user(sessions, "ann@example.com", name="Ann")
+    await add_user(client, "ann@example.com", full_name="Ann")
 
     response = await invite(client, root, "ann@example.com")
 
@@ -231,12 +198,12 @@ async def test_a_reactivated_user_has_the_password_global_role_and_hub_membershi
 
 
 async def test_a_deactivated_user_left_alone_stays_deactivated_and_nothing_is_created(client, root, mailer, sessions):
-    gone = await add_user(sessions, "gone@example.com", name="Gone Person", is_active=False)
+    gone = await add_user(client, "gone@example.com", full_name="Gone Person", is_active=False)
 
     await invite(client, root, "gone@example.com")
 
     async with sessions() as session:
-        assert (await session.get(User, gone.id)).is_active is False
+        assert (await session.get(User, UUID(gone["id"]))).is_active is False
     assert mailer.sent == []
     assert await invitations(sessions) == []
 
