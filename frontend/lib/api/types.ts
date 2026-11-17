@@ -58,9 +58,9 @@ export interface HubDirectoryEntry {
   has_active_hub_administrator: boolean;
 }
 
+/** The caller's hub role in a hub they are a member of; a non-member is refused instead. */
 export interface MyHubRole {
-  role: HubRole | null;
-  global_role: GlobalRole;
+  role: HubRole;
 }
 
 export interface HubMembershipPublic {

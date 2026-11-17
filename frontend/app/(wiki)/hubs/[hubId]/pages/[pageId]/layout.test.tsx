@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 import { cleanup, fireEvent, screen } from "@testing-library/react";
 import { HubProvider, useActivePage } from "@/components/shell";
-import { fakeHub, fakePage } from "@/lib/api/fake";
+import { fakeHub, fakeMembership, fakePage } from "@/lib/api/fake";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
 import HubLayout from "../../layout";
 import PageLayout from "./layout";
@@ -53,7 +53,8 @@ describe("page gate layout", () => {
   it("shows the skeleton, then renders the route once the page is loaded", async () => {
     const hub = fakeHub();
     const page = fakePage({ hub_id: hub.id, title: "Intro" });
-    const { api } = signedInFakeApi({ hubs: [hub], pages: [page] });
+    const { api, user } = signedInFakeApi({ hubs: [hub], pages: [page] });
+    api.state.members.push(fakeMembership(hub.id, user.id));
 
     const { container } = mount(hub.id, page.id, api);
 
@@ -64,7 +65,8 @@ describe("page gate layout", () => {
 
   it("shows the error and a way back to the hub when the page does not exist", async () => {
     const hub = fakeHub();
-    const { api } = signedInFakeApi({ hubs: [hub] });
+    const { api, user } = signedInFakeApi({ hubs: [hub] });
+    api.state.members.push(fakeMembership(hub.id, user.id));
 
     mount(hub.id, "missing", api);
 
@@ -77,7 +79,8 @@ describe("page gate layout", () => {
   it("keeps one load while the route below it changes, and the next route sees a replaced page", async () => {
     const hub = fakeHub();
     const page = fakePage({ hub_id: hub.id, title: "Intro" });
-    const { api } = signedInFakeApi({ hubs: [hub], pages: [page] });
+    const { api, user } = signedInFakeApi({ hubs: [hub], pages: [page] });
+    api.state.members.push(fakeMembership(hub.id, user.id));
     const realGet = api.pages.get;
     let gets = 0;
     api.pages.get = async (hubId, pageId) => {

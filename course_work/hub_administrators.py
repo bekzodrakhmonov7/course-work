@@ -1,17 +1,20 @@
-"""The one place that answers "does this hub have an active hub administrator?"."""
+"""Hub administrators: whether a hub has an active one, who may be named one, and how a hub role is given."""
 
 from uuid import UUID
 
-from sqlalchemy import ColumnElement, exists, select
+from fastapi import HTTPException, status
+from sqlalchemy import ColumnElement, SQLColumnExpression, exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from course_work.models import HubMembership, HubRole, User
 
 
-def active_hub_administrator_exists(hub_id, *, other_than: UUID | None = None) -> ColumnElement[bool]:
+def active_hub_administrator_exists(
+    hub_id: UUID | SQLColumnExpression[UUID], *, other_than: UUID | None = None
+) -> ColumnElement[bool]:
     """SQL condition: the hub has a member with the hub role `admin` who is not deactivated.
 
-    `hub_id` is a hub's id or a column holding one (`Hub.id` inside a query over hubs).
+    `hub_id` is one hub's id, or the column `Hub.id` inside a query over hubs.
     With `other_than`, that user does not count.
     """
     condition = exists().where(
@@ -30,3 +33,41 @@ async def has_active_hub_administrator(
 ) -> bool:
     """Whether the hub has a hub administrator who is not deactivated, optionally one besides the user `other_than`."""
     return bool(await session.scalar(select(active_hub_administrator_exists(hub_id, other_than=other_than))))
+
+
+async def get_user_to_name_hub_administrator(session: AsyncSession, user_id: UUID) -> User:
+    """The user about to be named hub administrator: 404 for an unknown user, 400 for a deactivated one."""
+    user = await session.get(User, user_id)
+    if user is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    if not user.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="A deactivated user cannot be named hub administrator.",
+        )
+    return user
+
+
+async def give_hub_role(session: AsyncSession, hub_id: UUID, user_id: UUID, role: HubRole) -> HubMembership:
+    """Make the user a member of the hub with this hub role, or change the hub role they have.
+
+    Refused with 400 when it would take the role from the hub's last active hub administrator.
+    The caller has checked that the hub and the user exist and that the request is allowed.
+    """
+    membership = await session.get(HubMembership, {"hub_id": hub_id, "user_id": user_id})
+    if membership is None:
+        membership = HubMembership(hub_id=hub_id, user_id=user_id)
+        session.add(membership)
+    elif (
+        membership.role == HubRole.admin
+        and role != HubRole.admin
+        and not await has_active_hub_administrator(session, hub_id, other_than=user_id)
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="This is the hub's last active hub administrator. Name another hub administrator first.",
+        )
+    membership.role = role
+    await session.commit()
+    await session.refresh(membership)
+    return membership

@@ -11,7 +11,7 @@ from course_work.deps import get_db, get_search_index
 from course_work.main import create_app
 from course_work.models import ChatSession, HubMembership
 from tests.fakes import make_search_index
-from tests.hubs import create_hub
+from tests.hubs import add_member, create_hub
 
 
 @pytest.fixture
@@ -167,10 +167,7 @@ async def test_chat_session_unauthorized(client: AsyncClient):
     token_b = await login(client, "chat6b@test.com")
 
     hub_id = await starter_hub_id(client, token_a)
-    resp = await client.post(
-        f"/hubs/{hub_id}/members", headers=auth_header(token_a), json={"user_id": user_b["id"], "role": "viewer"}
-    )
-    assert resp.status_code == 200, resp.text
+    await add_member(client, token_a, hub_id, user_b["id"], "viewer")
     session_id = await start_session(client, token_a, hub_id)
 
     # A session is its owner's alone, even among members of the same hub.
@@ -315,10 +312,7 @@ async def test_send_message_never_draws_on_hubs_the_user_cannot_read(client: Asy
     assert scoped_resp.status_code == 403, scoped_resp.text
 
     # Membership is what opens the hub, to a viewer as well.
-    resp = await client.post(
-        f"/hubs/{hub_id}/members", headers=auth_header(owner_token), json={"user_id": other["id"], "role": "viewer"}
-    )
-    assert resp.status_code == 200, resp.text
+    await add_member(client, owner_token, hub_id, other["id"], "viewer")
     assert await sources_for(await start_session(client, other_token, hub_id)) == ["secret text"]
 
 
@@ -339,11 +333,26 @@ async def ask(client: AsyncClient, token: str, session_id: str, question: str):
         )
 
 
-async def add_member(client: AsyncClient, admin_token: str, hub_id: str, user_id: str, role: str) -> None:
-    resp = await client.post(
-        f"/hubs/{hub_id}/members", headers=auth_header(admin_token), json={"user_id": user_id, "role": role}
-    )
+async def test_a_system_administrator_who_is_a_viewer_asks_a_question_in_the_hub_and_gets_an_answer(
+    client: AsyncClient,
+):
+    await register(client, "chat-sysadmin-owner@test.com")
+    owner_token = await login(client, "chat-sysadmin-owner@test.com")
+    hub_id, _ = await add_indexed_page(client, owner_token, "Handbook", "handbook text")
+    viewer = await create_user(client, owner_token, "chat-sysadmin-viewer@test.com")
+    promoted = await client.patch(f"/users/{viewer['id']}", headers=auth_header(owner_token), json={"role": "admin"})
+    assert promoted.status_code == 200, promoted.text
+    await add_member(client, owner_token, hub_id, viewer["id"], "viewer")
+    viewer_token = await login(client, "chat-sysadmin-viewer@test.com")
+
+    session_id = await start_session(client, viewer_token, hub_id)
+    resp = await ask(client, viewer_token, session_id, "handbook text")
+
     assert resp.status_code == 200, resp.text
+    events = sse_events(resp.text)
+    assert [e["type"] for e in events] == ["sources", "token", "done"]
+    assert [s["content"] for s in events[0]["sources"]] == ["handbook text"]
+    assert events[1]["content"] == "Answer"
 
 
 @pytest.mark.parametrize("hub_role", ["viewer", "editor", "admin"])

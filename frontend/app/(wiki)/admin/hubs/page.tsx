@@ -12,7 +12,8 @@ import { ErrorBanner } from "@/components/ui/error-banner";
 import { Table, Thead, Tbody, Tr, Th, Td } from "@/components/ui/table";
 import { useResource } from "@/components/ui/use-resource";
 import type { HubDirectoryEntry } from "@/lib/api";
-import { canSeeHubDirectory } from "@/lib/permissions";
+import { canSeeAdminArea } from "@/lib/permissions";
+import { activeUserOptions } from "@/lib/user-options";
 
 /**
  * The hub directory: every hub, for system administrators. It shows a hub's name,
@@ -24,7 +25,7 @@ import { canSeeHubDirectory } from "@/lib/permissions";
  */
 export default function HubDirectoryPage() {
   const { user } = useAuth();
-  const allowed = useRequireAccess(canSeeHubDirectory(user), "/dashboard");
+  const allowed = useRequireAccess(canSeeAdminArea(user), "/dashboard");
   // Load nothing while the redirect is pending; a denied caller would only get a 403.
   const hubsRes = useResource((api) => api.hubs.directory(), [], {
     fallback: "Failed to load the hub directory",
@@ -42,7 +43,7 @@ export default function HubDirectoryPage() {
         breadcrumbs={[
           { label: "Home", href: "/dashboard" },
           { label: "Admin", href: "/admin/users" },
-          { label: "Hubs" },
+          { label: "Hub directory" },
         ]}
       />
       <main className="flex-1 overflow-y-auto px-6 py-6">
@@ -136,10 +137,7 @@ function NameHubAdministratorModal({
   const [userId, setUserId] = useState("");
   const usersRes = useResource((client) => client.users.list(), [], { fallback: "Failed to load users" });
 
-  // A deactivated user would leave the hub without an active hub administrator.
-  const options = (usersRes.data ?? [])
-    .filter((u) => u.is_active)
-    .map((u) => ({ value: u.id, label: `${u.full_name || "(no name)"} (${u.email})` }));
+  const options = activeUserOptions(usersRes.data ?? []);
 
   async function handleSubmit() {
     if (!api) return;

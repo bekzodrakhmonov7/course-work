@@ -27,7 +27,7 @@ describe("createFakeApi", () => {
     const result = await api.auth.signIn("a@b.c", "password");
     expect(result.user).toBe(user);
     expect(await api.auth.me(result.token)).toBe(user);
-    expect(await api.hubs.list()).toHaveLength(1);
+    expect(await api.hubs.list()).toEqual([]);
   });
 
   it("streams the scripted chat reply", async () => {
@@ -46,14 +46,93 @@ describe("createFakeApi", () => {
     expect((await api.chat.getSession(session.id)).messages).toHaveLength(1);
   });
 
-  it("derives my hub role from memberships and the global role", async () => {
-    const admin = fakeUser({ role: "admin" });
-    const hub = fakeHub();
-    const api = createFakeApi({ users: [admin], hubs: [hub], currentUser: admin });
-
-    expect(await api.hubs.myRole(hub.id)).toEqual({ role: null, global_role: "admin" });
-    await api.hubs.assignMember(hub.id, { user_id: admin.id, role: "editor" });
-    expect(await api.hubs.myRole(hub.id)).toEqual({ role: "editor", global_role: "admin" });
+  it("builds a page without attachments", () => {
     expect(fakePage().attachments).toEqual([]);
+  });
+});
+
+describe("createFakeApi: who may do what, as the server decides it", () => {
+  const FORBIDDEN = { kind: "forbidden" };
+
+  /** A hub with a hub administrator whose global role is `user`, a system administrator outside it, and an outsider. */
+  function hubWithItsHubAdministrator() {
+    const hubAdministrator = fakeUser({ email: "lead@example.com" });
+    const systemAdministrator = fakeUser({ email: "root@example.com", role: "admin" });
+    const outsider = fakeUser({ email: "out@example.com" });
+    const hub = fakeHub({ name: "Docs" });
+    const api = createFakeApi({ users: [hubAdministrator, systemAdministrator, outsider], hubs: [hub] });
+    api.state.members.push({ hub_id: hub.id, user_id: hubAdministrator.id, role: "admin", created_at: "", updated_at: "" });
+    const as = (user: typeof outsider) => {
+      api.state.currentUser = user;
+      return api;
+    };
+    return { hub, hubAdministrator, systemAdministrator, outsider, as };
+  }
+
+  it("answers a member's hub role and refuses a non-member, a system administrator included", async () => {
+    const { hub, hubAdministrator, systemAdministrator, outsider, as } = hubWithItsHubAdministrator();
+
+    expect(await as(hubAdministrator).hubs.myRole(hub.id)).toEqual({ role: "admin" });
+    await expect(as(outsider).hubs.myRole(hub.id)).rejects.toMatchObject(FORBIDDEN);
+    await expect(as(systemAdministrator).hubs.myRole(hub.id)).rejects.toMatchObject(FORBIDDEN);
+  });
+
+  it("lists the hubs the caller is a member of, whatever their global role", async () => {
+    const { hub, hubAdministrator, systemAdministrator, as } = hubWithItsHubAdministrator();
+
+    expect(await as(hubAdministrator).hubs.list()).toEqual([hub]);
+    expect(await as(systemAdministrator).hubs.list()).toEqual([]);
+  });
+
+  it("keeps the user list, the hub directory, hub creation and naming a hub administrator to system administrators", async () => {
+    const { hub, hubAdministrator, systemAdministrator, as } = hubWithItsHubAdministrator();
+
+    const api = as(hubAdministrator);
+    await expect(api.users.list()).rejects.toMatchObject(FORBIDDEN);
+    await expect(api.hubs.directory()).rejects.toMatchObject(FORBIDDEN);
+    await expect(api.hubs.create({ name: "New", hub_administrator_id: hubAdministrator.id })).rejects.toMatchObject(FORBIDDEN);
+    await expect(api.hubs.nameHubAdministrator(hub.id, hubAdministrator.id)).rejects.toMatchObject(FORBIDDEN);
+    expect(api.state.hubs).toEqual([hub]);
+
+    as(systemAdministrator);
+    expect(await api.users.list()).toHaveLength(3);
+    expect((await api.hubs.directory()).map((h) => h.name)).toEqual(["Docs"]);
+    const created = await api.hubs.create({ name: "New", hub_administrator_id: hubAdministrator.id });
+    // The creator named someone else, so the new hub is not among their own.
+    expect(await api.hubs.list()).toEqual([]);
+    expect((await as(hubAdministrator).hubs.list()).map((h) => h.id)).toEqual([hub.id, created.id]);
+  });
+
+  it("lets only a hub administrator see the members and give hub roles", async () => {
+    const { hub, hubAdministrator, systemAdministrator, outsider, as } = hubWithItsHubAdministrator();
+
+    await as(hubAdministrator).hubs.assignMember(hub.id, { user_id: outsider.id, role: "editor" });
+    expect((await as(hubAdministrator).hubs.listMembers(hub.id)).map((m) => m.role)).toEqual(["admin", "editor"]);
+
+    // An editor is a member but not a hub administrator; a system administrator is not even a member.
+    for (const user of [outsider, systemAdministrator]) {
+      await expect(as(user).hubs.listMembers(hub.id)).rejects.toMatchObject(FORBIDDEN);
+      await expect(
+        as(user).hubs.assignMember(hub.id, { user_id: user.id, role: "admin" })
+      ).rejects.toMatchObject(FORBIDDEN);
+    }
+  });
+
+  it("refuses to take the role from the hub's last active hub administrator", async () => {
+    const { hub, hubAdministrator, outsider, as } = hubWithItsHubAdministrator();
+    const api = as(hubAdministrator);
+    const stepDown = () => api.hubs.assignMember(hub.id, { user_id: hubAdministrator.id, role: "editor" });
+
+    await expect(stepDown()).rejects.toMatchObject({
+      status: 400,
+      message: "This is the hub's last active hub administrator. Name another hub administrator first.",
+    });
+
+    // A deactivated second hub administrator does not count; an active one does.
+    await api.hubs.assignMember(hub.id, { user_id: outsider.id, role: "admin" });
+    outsider.is_active = false;
+    await expect(stepDown()).rejects.toMatchObject({ status: 400 });
+    outsider.is_active = true;
+    expect((await stepDown()).role).toBe("editor");
   });
 });

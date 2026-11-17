@@ -986,7 +986,6 @@ async def test_my_role_admin(client: AsyncClient):
     )
     assert resp.status_code == 200, resp.text
     assert resp.json()["role"] == "admin"
-    assert resp.json()["global_role"] == "user"
 
 
 async def test_my_role_editor(client: AsyncClient):
@@ -997,7 +996,6 @@ async def test_my_role_editor(client: AsyncClient):
     )
     assert resp.status_code == 200, resp.text
     assert resp.json()["role"] == "editor"
-    assert resp.json()["global_role"] == "user"
 
 
 async def test_my_role_viewer(client: AsyncClient):
@@ -1008,7 +1006,6 @@ async def test_my_role_viewer(client: AsyncClient):
     )
     assert resp.status_code == 200, resp.text
     assert resp.json()["role"] == "viewer"
-    assert resp.json()["global_role"] == "user"
 
 
 async def test_my_role_system_administrator_who_is_a_member(client: AsyncClient):
@@ -1019,7 +1016,7 @@ async def test_my_role_system_administrator_who_is_a_member(client: AsyncClient)
         headers=auth_header(ctx["admin_token"]),
     )
     assert resp.status_code == 200
-    assert resp.json() == {"role": "admin", "global_role": "admin"}
+    assert resp.json() == {"role": "admin"}
 
 
 async def test_my_role_non_member(client: AsyncClient):
@@ -1229,13 +1226,13 @@ async def test_a_demoted_system_administrator_keeps_exactly_the_hubs_they_are_a_
 
     assert (await client.get(f"/hubs/{own_hub_id}/pages", headers=auth_header(second_token))).status_code == 200
     my_role = await client.get(f"/hubs/{own_hub_id}/my-role", headers=auth_header(second_token))
-    assert my_role.json() == {"role": "admin", "global_role": "user"}
+    assert my_role.json() == {"role": "admin"}
     assert (await client.get(f"/hubs/{other_hub_id}/pages", headers=auth_header(second_token))).status_code == 403
     assert await members(own_hub_id, second_token) == own_members_before
     assert await members(other_hub_id) == other_members_before
     assert (await client.get(f"/hubs/{joined_hub_id}/pages", headers=auth_header(second_token))).status_code == 200
     my_role = await client.get(f"/hubs/{joined_hub_id}/my-role", headers=auth_header(second_token))
-    assert my_role.json() == {"role": "viewer", "global_role": "user"}
+    assert my_role.json() == {"role": "viewer"}
     assert await members(joined_hub_id) == joined_members_before
 
 
@@ -1361,7 +1358,7 @@ async def test_a_system_administrator_who_is_a_viewer_reads_the_hub_and_no_more(
     headers = auth_header(ctx["outsider_token"])
 
     my_role = await client.get(f"{ctx['hub_url']}/my-role", headers=headers)
-    assert my_role.json() == {"role": "viewer", "global_role": "admin"}
+    assert my_role.json() == {"role": "viewer"}
     for url in (ctx["hub_url"], f"{ctx['hub_url']}/pages", ctx["page_url"], f"{ctx['page_url']}/versions"):
         resp = await client.get(url, headers=headers)
         assert resp.status_code == 200, f"{url}: {resp.status_code} {resp.text}"

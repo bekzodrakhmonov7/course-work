@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { ApiError } from "@/lib/api";
-import { fakeHub, fakePage } from "@/lib/api/fake";
+import { fakeHub, fakeMembership, fakePage } from "@/lib/api/fake";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
 import { HubProvider, useHub } from "./hub-provider";
 
@@ -14,7 +14,7 @@ function Probe() {
         <>
           <span data-testid="hub">{hub.hub.name}</span>
           <span data-testid="pages">{hub.pages.map((p) => p.title).join(",")}</span>
-          <span data-testid="role">{hub.myRole.role ?? "none"}</span>
+          <span data-testid="role">{hub.myRole.role}</span>
           <button onClick={() => void hub.refreshPages()}>refresh</button>
         </>
       )}
@@ -78,7 +78,8 @@ describe("HubProvider", () => {
 
   it("recovers from a network failure when retry is called", async () => {
     const hub = fakeHub({ name: "Docs" });
-    const { api } = signedInFakeApi({ hubs: [hub] });
+    const { api, user } = signedInFakeApi({ hubs: [hub] });
+    api.state.members.push(fakeMembership(hub.id, user.id));
     const realGet = api.hubs.get;
     let offline = true;
     api.hubs.get = async (id) => {
@@ -102,7 +103,8 @@ describe("HubProvider", () => {
   it("drops a late response for a hub that is no longer active", async () => {
     const a = fakeHub({ name: "A" });
     const b = fakeHub({ name: "B" });
-    const { api } = signedInFakeApi({ hubs: [a, b] });
+    const { api, user } = signedInFakeApi({ hubs: [a, b] });
+    api.state.members.push(fakeMembership(a.id, user.id), fakeMembership(b.id, user.id));
     const realGet = api.hubs.get;
     let releaseA!: () => void;
     const gateA = new Promise<void>((resolve) => {
@@ -137,7 +139,8 @@ describe("HubProvider", () => {
 
   it("refreshPages picks up a page created elsewhere without leaving ready", async () => {
     const hub = fakeHub();
-    const { api } = signedInFakeApi({ hubs: [hub], pages: [fakePage({ hub_id: hub.id, title: "First" })] });
+    const { api, user } = signedInFakeApi({ hubs: [hub], pages: [fakePage({ hub_id: hub.id, title: "First" })] });
+    api.state.members.push(fakeMembership(hub.id, user.id));
 
     renderWithApi(
       <HubProvider hubId={hub.id}>

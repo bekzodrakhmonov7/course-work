@@ -7,6 +7,7 @@ import { Select } from "@/components/ui/select";
 import { useResource } from "@/components/ui/use-resource";
 import { useApiClient } from "@/components/shell";
 import type { HubPublic } from "@/lib/api";
+import { activeUserOptions } from "@/lib/user-options";
 
 interface CreateHubModalProps {
   onClose: () => void;
@@ -61,9 +62,7 @@ export function CreateHubModal({ onClose, onCreated }: CreateHubModalProps) {
       <Select
         label="Hub Administrator"
         placeholder={users.status === "loading" ? "Loading users..." : "Select a user"}
-        options={(users.data ?? [])
-          .filter((u) => u.is_active)
-          .map((u) => ({ value: u.id, label: u.full_name ? `${u.full_name} (${u.email})` : u.email }))}
+        options={activeUserOptions(users.data ?? [])}
         value={hubAdministratorId}
         onChange={(e) => setHubAdministratorId(e.target.value)}
         error={users.error?.message}

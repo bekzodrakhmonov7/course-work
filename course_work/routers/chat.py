@@ -29,10 +29,10 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/chat", tags=["chat"])
 
 
-def _sessions_of(user: User):
+def _chat_sessions_of(user: User):
     """The user's chat sessions in the hubs they are a member of now.
 
-    A session outlives its owner's membership but is out of reach without it,
+    A chat session outlives its owner's membership but is out of reach without it,
     and comes back with it (docs/adr/0008).
     """
     return (
@@ -45,8 +45,8 @@ def _sessions_of(user: User):
     )
 
 
-async def _session_or_404(db: AsyncSession, session_id: uuid.UUID, user: User, *options) -> ChatSession:
-    session = await db.scalar(_sessions_of(user).where(ChatSession.id == session_id).options(*options))
+async def _chat_session_or_404(db: AsyncSession, session_id: uuid.UUID, user: User, *options) -> ChatSession:
+    session = await db.scalar(_chat_sessions_of(user).where(ChatSession.id == session_id).options(*options))
     if session is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
     return session
@@ -131,7 +131,7 @@ async def list_chat_sessions(
     user: User = Depends(get_current_user),
 ):
     result = await db.scalars(
-        _sessions_of(user).where(ChatSession.hub_id == hub_id).order_by(ChatSession.updated_at.desc())
+        _chat_sessions_of(user).where(ChatSession.hub_id == hub_id).order_by(ChatSession.updated_at.desc())
     )
     return list(result)
 
@@ -161,7 +161,7 @@ async def get_chat_session(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    return await _session_or_404(db, session_id, user, selectinload(ChatSession.messages))
+    return await _chat_session_or_404(db, session_id, user, selectinload(ChatSession.messages))
 
 
 @router.delete("/sessions/{session_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -170,7 +170,7 @@ async def delete_chat_session(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    session = await _session_or_404(db, session_id, user)
+    session = await _chat_session_or_404(db, session_id, user)
     await db.delete(session)
     await db.commit()
     return None
@@ -185,8 +185,8 @@ async def create_chat_message(
     user: User = Depends(get_current_user),
     search_index: SearchIndex = Depends(get_search_index),
 ):
-    # Refused before anything is stored: the owner must be a member of the session's hub now.
-    chat_session = await _session_or_404(db, session_id, user)
+    # Refused before anything is stored: the owner must be a member of the chat session's hub now.
+    chat_session = await _chat_session_or_404(db, session_id, user)
 
     # Save user message to Chat History DB
     user_msg = ChatMessage(

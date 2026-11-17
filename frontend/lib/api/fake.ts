@@ -57,6 +57,11 @@ export function fakeHub(overrides: Partial<HubPublic> = {}): HubPublic {
   return { id: nextId("hub"), name: "Hub", description: null, created_at: now(), updated_at: now(), ...overrides };
 }
 
+/** A membership to seed `state.members` with: the user has this hub role in the hub. */
+export function fakeMembership(hubId: string, userId: string, role: HubRole = "viewer"): HubMembershipPublic {
+  return { hub_id: hubId, user_id: userId, role, created_at: now(), updated_at: now() };
+}
+
 export function fakePage(overrides: Partial<PagePublic> = {}): PagePublic {
   return {
     id: nextId("page"),
@@ -112,18 +117,56 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     if (!state.currentUser) throw new ApiError("Authentication required", 401);
     return state.currentUser;
   };
+  /** The caller, who must be a system administrator. */
+  const requireSystemAdministrator = (): UserPublic => {
+    const user = requireUser();
+    if (user.role !== "admin") throw new ApiError("Administrator access required", 403);
+    return user;
+  };
   const hub = (id: string) => state.hubs.find((h) => h.id === id) ?? raise(notFound("Hub"));
+  /** The caller's membership of the hub. The global role gives nothing here, as on the server. */
+  const requireMember = (hubId: string): HubMembershipPublic => {
+    const user = requireUser();
+    hub(hubId);
+    return (
+      state.members.find((m) => m.hub_id === hubId && m.user_id === user.id) ??
+      raise(new ApiError("Hub access required", 403))
+    );
+  };
+  const requireHubAdministrator = (hubId: string): void => {
+    if (requireMember(hubId).role !== "admin") throw new ApiError("Insufficient hub role", 403);
+  };
   const page = (hubId: string, id: string) =>
     state.pages.find((p) => p.hub_id === hubId && p.id === id) ?? raise(notFound("Page"));
 
-  const hasActiveHubAdministrator = (hubId: string) =>
+  /** Whether the hub has a hub administrator who is not deactivated, optionally one besides `otherThan`. */
+  const hasActiveHubAdministrator = (hubId: string, otherThan?: string) =>
     state.members.some(
-      (m) => m.hub_id === hubId && m.role === "admin" && state.users.some((u) => u.id === m.user_id && u.is_active)
+      (m) =>
+        m.hub_id === hubId &&
+        m.role === "admin" &&
+        m.user_id !== otherThan &&
+        state.users.some((u) => u.id === m.user_id && u.is_active)
     );
-  /** Make the user a member with this hub role, or change the hub role they have. */
+  /** The user about to be named hub administrator: known and not deactivated. */
+  const userToNameHubAdministrator = (userId: string): UserPublic => {
+    const named = state.users.find((u) => u.id === userId) ?? raise(notFound("User"));
+    if (!named.is_active) throw new ApiError("A deactivated user cannot be named hub administrator.", 400);
+    return named;
+  };
+  /**
+   * Make the user a member with this hub role, or change the hub role they have.
+   * Refused when it would take the role from the hub's last active hub administrator.
+   */
   const setHubRole = (hubId: string, userId: string, role: HubRole): HubMembershipPublic => {
     const existing = state.members.find((m) => m.hub_id === hubId && m.user_id === userId);
     if (existing) {
+      if (existing.role === "admin" && role !== "admin" && !hasActiveHubAdministrator(hubId, userId)) {
+        throw new ApiError(
+          "This is the hub's last active hub administrator. Name another hub administrator first.",
+          400
+        );
+      }
       existing.role = role;
       existing.updated_at = now();
       return existing;
@@ -160,34 +203,29 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
       },
     },
     hubs: {
-      list: async () => (requireUser(), [...state.hubs]),
+      list: async () => {
+        const user = requireUser();
+        return state.hubs.filter((h) => state.members.some((m) => m.hub_id === h.id && m.user_id === user.id));
+      },
       get: async (hubId) => (requireUser(), hub(hubId)),
       create: async (payload) => {
-        requireUser();
-        const named = state.users.find((u) => u.id === payload.hub_administrator_id) ?? raise(notFound("User"));
-        if (!named.is_active) {
-          throw new ApiError("A deactivated user cannot be named hub administrator.", 400);
-        }
+        requireSystemAdministrator();
+        const named = userToNameHubAdministrator(payload.hub_administrator_id);
         const created = fakeHub({ name: payload.name, description: payload.description ?? null });
         state.hubs.push(created);
         // The named user is the hub's only member; the creator is one only by naming themselves.
         setHubRole(created.id, named.id, "admin");
         return created;
       },
-      myRole: async (hubId): Promise<MyHubRole> => {
-        const user = requireUser();
-        hub(hubId);
-        const membership = state.members.find((m) => m.hub_id === hubId && m.user_id === user.id);
-        return { role: membership?.role ?? null, global_role: user.role };
-      },
-      listMembers: async (hubId) => (requireUser(), hub(hubId), state.members.filter((m) => m.hub_id === hubId)),
+      myRole: async (hubId): Promise<MyHubRole> => ({ role: requireMember(hubId).role }),
+      listMembers: async (hubId) => (requireHubAdministrator(hubId), state.members.filter((m) => m.hub_id === hubId)),
       assignMember: async (hubId, payload) => {
-        requireUser();
-        hub(hubId);
+        requireHubAdministrator(hubId);
+        if (!state.users.some((u) => u.id === payload.user_id)) throw notFound("User");
         return setHubRole(hubId, payload.user_id, payload.role);
       },
       directory: async () => {
-        requireUser();
+        requireSystemAdministrator();
         return state.hubs.map((h) => ({
           id: h.id,
           name: h.name,
@@ -196,7 +234,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         }));
       },
       nameHubAdministrator: async (hubId, userId) => {
-        requireUser();
+        requireSystemAdministrator();
         hub(hubId);
         if (hasActiveHubAdministrator(hubId)) {
           throw new ApiError(
@@ -204,11 +242,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
             409
           );
         }
-        const named = state.users.find((u) => u.id === userId) ?? raise(notFound("User"));
-        if (!named.is_active) {
-          throw new ApiError("This user is deactivated. Name an active user hub administrator.", 400);
-        }
-        return setHubRole(hubId, userId, "admin");
+        return setHubRole(hubId, userToNameHubAdministrator(userId).id, "admin");
       },
     },
     pages: {
@@ -302,9 +336,9 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
       },
     },
     users: {
-      list: async () => (requireUser(), [...state.users]),
+      list: async () => (requireSystemAdministrator(), [...state.users]),
       create: async (payload) => {
-        requireUser();
+        requireSystemAdministrator();
         const user = fakeUser({
           email: payload.email,
           full_name: payload.full_name ?? null,
@@ -315,7 +349,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         return user;
       },
       update: async (userId, payload) => {
-        requireUser();
+        requireSystemAdministrator();
         const user = state.users.find((u) => u.id === userId) ?? raise(notFound("User"));
         Object.assign(user, payload);
         return user;

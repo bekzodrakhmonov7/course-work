@@ -1,6 +1,28 @@
-"""The one way the backend tests create a hub over HTTP."""
+"""The one way the backend tests create a hub, give a hub role and read a hub's members over HTTP."""
 
-from httpx import AsyncClient
+from httpx import AsyncClient, Response
+
+
+async def assign_member(client: AsyncClient, token: str, hub_id: str, user_id: str, role: str) -> Response:
+    """`token`'s user gives the user a hub role in the hub; returns the response, accepted or refused."""
+    return await client.post(
+        f"/hubs/{hub_id}/members",
+        headers={"Authorization": f"Bearer {token}"},
+        json={"user_id": user_id, "role": role},
+    )
+
+
+async def add_member(client: AsyncClient, token: str, hub_id: str, user_id: str, role: str) -> None:
+    """`assign_member` that must be accepted."""
+    response = await assign_member(client, token, hub_id, user_id, role)
+    assert response.status_code == 200, response.text
+
+
+async def hub_roles(client: AsyncClient, token: str, hub_id: str) -> dict[str, str]:
+    """The hub's list of members, as a hub administrator gets it: hub role by user."""
+    response = await client.get(f"/hubs/{hub_id}/members", headers={"Authorization": f"Bearer {token}"})
+    assert response.status_code == 200, response.text
+    return {m["user_id"]: m["role"] for m in response.json()}
 
 
 async def create_hub(
