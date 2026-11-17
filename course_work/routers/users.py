@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from course_work.deps import get_db, require_admin
 from course_work.models import User
+from course_work.password_rule import check_password
 from course_work.schemas import UserAdminCreate, UserAdminUpdate, UserPublic
 from course_work.security import hash_password
 
@@ -28,6 +29,8 @@ async def create_user(
     existing_user = await session.scalar(select(User).where(User.email == payload.email.lower()))
     if existing_user is not None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Email is already registered")
+
+    check_password(payload.password, email=payload.email, name=payload.full_name)
 
     user = User(
         email=payload.email.lower(),

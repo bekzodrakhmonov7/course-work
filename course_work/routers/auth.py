@@ -7,6 +7,7 @@ from course_work.bootstrap import bootstrap_starter_hub
 from course_work.config import get_settings
 from course_work.deps import get_current_user, get_db, get_pages
 from course_work.models import GlobalRole, User
+from course_work.password_rule import check_password
 from course_work.rate_limit import limiter
 from course_work.schemas import Token, UserCreate, UserPublic
 from course_work.security import create_access_token, hash_password, verify_password
@@ -31,6 +32,8 @@ async def register_user(
     is_first = (user_count == 0)
     if user_count and not get_settings().allow_public_registration:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Public registration is disabled")
+
+    check_password(payload.password, email=payload.email, name=payload.full_name)
 
     user = User(
         email=payload.email.lower(),
