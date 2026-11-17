@@ -157,9 +157,10 @@ async def test_a_link_works_for_one_hour_and_no_longer(client, sessions, mailer,
     assert (await sign_in(client, "late@example.com", OLD_PASSWORD)).status_code == 200
 
 
-async def test_asking_again_makes_the_earlier_link_invalid(client, sessions, mailer):
+async def test_asking_again_makes_the_earlier_link_invalid(client, sessions, mailer, clock):
     await add_user(client, "nina@example.com")
     first = await asked(client, mailer, "nina@example.com")
+    clock.pass_(minutes=1)
     second = await asked(client, mailer, "nina@example.com")
 
     refused = await reset(client, first)
@@ -167,6 +168,22 @@ async def test_asking_again_makes_the_earlier_link_invalid(client, sessions, mai
     assert refused.status_code == 410
     assert refused.json() == NOT_VALID
     assert (await reset(client, second)).status_code == 200
+
+
+async def test_asking_again_within_a_minute_sends_nothing_and_the_link_already_sent_still_works(
+    client, sessions, mailer, clock
+):
+    # Otherwise whoever knows an address could void each link before its owner opens it.
+    await add_user(client, "nina@example.com")
+    first = await asked(client, mailer, "nina@example.com")
+    clock.pass_(seconds=59)
+
+    again = await ask(client, "nina@example.com")
+
+    assert again.status_code == 204
+    assert again.content == b""
+    assert len(mailer.sent) == 1
+    assert (await reset(client, first)).status_code == 200
 
 
 async def test_an_unknown_a_used_and_an_expired_link_get_the_same_answer(client, sessions, mailer, clock):
@@ -192,20 +209,20 @@ async def test_an_unknown_a_used_and_an_expired_link_get_the_same_answer(client,
         ("p" * 129, "too_long", "The password must be at most 128 characters long"),
         ("password1234", "unsafe", "The password is on the list of unsafe passwords"),
         ("a-NINA.novak-secret", "contains_email", "The password must not contain your email address"),
-        ("the-nina NOVAK-secret", "contains_name", "The password must not contain your name"),
+        ("the-quiet-NOVAK-secret", "contains_name", "The password must not contain your name"),
     ],
 )
 async def test_a_password_the_rule_refuses_is_refused_with_the_reason_and_the_link_still_works(
     client, sessions, mailer, password, requirement, sentence
 ):
-    await add_user(client, "nina.novak@example.com", full_name="Nina Novak")
-    token = await asked(client, mailer, "nina.novak@example.com")
+    await add_user(client, "nina@example.com", full_name="Nina Novak")
+    token = await asked(client, mailer, "nina@example.com")
 
     refused = await reset(client, token, password)
 
     assert refused.status_code == 422
     assert refused.json() == {"detail": sentence, "code": "password_refused", "requirement": requirement}
-    assert (await sign_in(client, "nina.novak@example.com", OLD_PASSWORD)).status_code == 200
+    assert (await sign_in(client, "nina@example.com", OLD_PASSWORD)).status_code == 200
     assert (await reset(client, token)).status_code == 200
 
 

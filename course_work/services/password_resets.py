@@ -22,6 +22,9 @@ from course_work.services.mail import Mailer, MailError, link_email
 logger = logging.getLogger(__name__)
 
 RESET_LINK_LIFETIME = timedelta(hours=1)
+# A user is emailed at most one link in this time. Without it, whoever knows an
+# address could void each link before its owner opens it, and fill their inbox.
+RESET_LINK_INTERVAL = timedelta(minutes=1)
 
 # The page of the frontend a reset link opens.
 RESET_PASSWORD_PATH = "/reset-password"
@@ -58,6 +61,8 @@ class PasswordResets:
     async def request(self, *, email: str) -> None:
         """Email the active user with this address a reset link, voiding the one sent before.
 
+        A user emailed a link less than a minute ago is not emailed another.
+
         Nothing tells the caller whether that happened: an unknown address and
         a deactivated user get no email and no error. All of it happens after
         the request has been answered, so the answer takes as long for an
@@ -69,6 +74,10 @@ class PasswordResets:
         try:
             user = await self._session.scalar(select(User).where(User.email == email.lower()))
             if user is None or not user.is_active:
+                return
+            current = await self._session.get(PasswordReset, user.id)
+            if current is not None and current.expires_at - RESET_LINK_LIFETIME > self._now() - RESET_LINK_INTERVAL:
+                # They were emailed a link a moment ago, and it stays the one that works.
                 return
             token = new_link_token()
             expires_at = self._now() + RESET_LINK_LIFETIME
