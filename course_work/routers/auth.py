@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import Response
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -13,6 +13,13 @@ from course_work.security import create_access_token, hash_password, verify_pass
 from course_work.services.password_resets import PasswordResets
 
 router = APIRouter(prefix="/auth", tags=["auth"])
+
+
+class WrongCurrentPassword(Exception):
+    """The password given as the current one, to change it, is not the signed-in user's."""
+
+    def __init__(self) -> None:
+        super().__init__("The current password is not correct")
 
 
 @router.post("/token", response_model=Token)
@@ -55,17 +62,19 @@ async def change_own_password(
     payload: PasswordChange,
     current_user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),
+    password_resets: PasswordResets = Depends(get_password_resets),
 ) -> Response:
-    """Sets the signed-in user's password. Sessions already open, this one included, keep working."""
+    """Sets the signed-in user's password. Sessions already open, this one included, keep working.
+
+    A reset link the user was emailed stops working: whoever holds it can no
+    longer undo the change.
+    """
     if not verify_password(payload.current_password, current_user.password_hash):
-        # Not 401: that status tells the client its session has ended, and this session is fine.
-        return JSONResponse(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            content={"detail": "The current password is not correct", "code": "wrong_current_password"},
-        )
+        raise WrongCurrentPassword()
     check_password(payload.new_password, email=current_user.email, name=current_user.full_name)
 
     current_user.password_hash = hash_password(payload.new_password)
+    await password_resets.void_link_of(current_user)
     await session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 

@@ -4,7 +4,7 @@ import pytest
 from httpx import AsyncClient
 
 from tests.api import PASSWORD as OLD_PASSWORD
-from tests.api import add_system_administrator, add_user, signed_in
+from tests.api import add_system_administrator, add_user, signed_in, token_in
 
 NEW_PASSWORD = "copper-window-harvest"
 
@@ -46,6 +46,25 @@ async def test_the_session_that_changed_the_password_keeps_working(client: Async
     me = await client.get("/auth/me", headers=header)
     assert me.status_code == 200
     assert me.json()["email"] == "maria.petrova@example.com"
+
+
+async def test_changing_the_password_makes_a_reset_link_emailed_before_invalid(client: AsyncClient):
+    header = signed_in(await add_user(client, "maria.petrova@example.com"))
+    asked = await client.post("/auth/password-reset", json={"email": "maria.petrova@example.com"})
+    assert asked.status_code == 204, asked.text
+    token = token_in(client.mailer.sent[-1])
+
+    response = await client.post(
+        "/auth/password", json={"current_password": OLD_PASSWORD, "new_password": NEW_PASSWORD}, headers=header
+    )
+
+    assert response.status_code == 204, response.text
+    reset = await client.post(
+        "/auth/password-reset/confirm", json={"token": token, "password": "whoever-holds-the-old-link"}
+    )
+    assert reset.status_code == 410, reset.text
+    assert reset.json()["code"] == "reset_link_not_valid"
+    assert (await sign_in(client, "maria.petrova@example.com", NEW_PASSWORD)).status_code == 200
 
 
 async def test_a_wrong_current_password_is_refused_and_nothing_changes(client: AsyncClient):

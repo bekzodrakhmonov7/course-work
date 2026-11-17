@@ -1,5 +1,6 @@
 """The command that creates the first system administrator, run with the operator's answers typed for them."""
 
+import asyncio
 import getpass
 import inspect
 
@@ -86,6 +87,18 @@ async def sign_in(client: AsyncClient, email: str, password: str = PASSWORD):
 async def count(sessions, model) -> int:
     async with sessions() as session:
         return await session.scalar(select(func.count()).select_from(model))
+
+
+async def test_two_runs_at_the_same_moment_create_one_user(run_command, sessions):
+    outcomes = await asyncio.gather(
+        run_command(Terminal(email="olga.root@example.com")),
+        run_command(Terminal(email="pavel.root@example.com")),
+        return_exceptions=True,
+    )
+
+    assert sorted(type(outcome).__name__ for outcome in outcomes) == ["Refused", "User"]
+    assert await count(sessions, User) == 1
+    assert await count(sessions, Hub) == 1
 
 
 async def test_on_an_empty_database_the_command_creates_a_system_administrator_who_can_sign_in(

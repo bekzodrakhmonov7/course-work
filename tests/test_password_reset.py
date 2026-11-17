@@ -11,7 +11,8 @@ from sqlalchemy import select
 from course_work.models import PasswordReset, User
 from tests.api import PASSWORD as OLD_PASSWORD
 from tests.api import add_user, token_in
-from tests.fakes import RecordingMailer
+from course_work.services.password_resets import PasswordResets
+from tests.fakes import Clock, Deferred, RecordingMailer
 
 NEW_PASSWORD = "a-newly-chosen-password"
 
@@ -82,6 +83,35 @@ async def test_the_answer_does_not_depend_on_the_email_being_sent(client, sessio
 
     assert response.status_code == 204
     assert response.content == b""
+
+
+@pytest.mark.parametrize("address", ["active@example.com", "deactivated@example.com", "nobody@example.com"])
+async def test_every_address_is_answered_before_anything_is_stored_or_sent(client, sessions, address):
+    await add_user(client, "active@example.com")
+    await add_user(client, "deactivated@example.com", is_active=False)
+    mailer, after_the_answer = RecordingMailer(), Deferred()
+
+    async with sessions() as session:
+        password_resets = PasswordResets(
+            session,
+            mailer=mailer,
+            public_url="https://wiki.example.test",
+            wiki_name="Wiki",
+            now=Clock(),
+            defer=after_the_answer,
+        )
+        await password_resets.request(email=address)
+
+        # Whatever the address, the caller is answered with the same work left to do.
+        assert after_the_answer.pending == 1
+        assert mailer.sent == []
+        assert (await session.scalars(select(PasswordReset))).all() == []
+
+        await after_the_answer.run()
+
+    assert [email.to for email in mailer.sent] == (["active@example.com"] if address.startswith("active") else [])
+    async with sessions() as session:
+        assert len((await session.scalars(select(PasswordReset))).all()) == len(mailer.sent)
 
 
 async def test_using_the_link_sets_the_new_password_and_signs_the_person_in(client, sessions, mailer):

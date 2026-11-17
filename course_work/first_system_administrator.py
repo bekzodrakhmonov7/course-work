@@ -23,7 +23,7 @@ import sys
 from collections.abc import Callable, Sequence
 
 from email_validator import EmailNotValidError, validate_email
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from course_work.bootstrap import bootstrap_starter_hub
@@ -79,6 +79,9 @@ async def create_first_system_administrator(
         follow_up.append((func, args))
 
     async with sessions() as session:
+        # Nobody else adds a user until this transaction ends, so of two runs at
+        # the same moment the second waits here and then finds the first's user.
+        await session.execute(text(f"LOCK TABLE {User.__tablename__} IN SHARE ROW EXCLUSIVE MODE"))
         # Again: someone may have appeared while the operator was typing.
         await _refuse_if_a_user_exists(session)
         user = User(

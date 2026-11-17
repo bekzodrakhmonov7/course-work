@@ -8,7 +8,6 @@ the database keeps only a hash of its token (ADR-0006).
 import uuid
 from collections.abc import Callable
 from datetime import datetime, timedelta
-from html import escape
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -18,12 +17,11 @@ from sqlalchemy.orm import selectinload
 from course_work.models import GlobalRole, Invitation, InvitationStatus, User
 from course_work.password_rule import check_password
 from course_work.security import hash_link_token, hash_password, new_link_token
-from course_work.services.mail import Email, Mailer, MailError
+from course_work.services.mail import Mailer, MailError, link_email
 
 INVITATION_LIFETIME = timedelta(hours=72)
 
-# The page of the frontend an invitation link opens. The token rides in the
-# query string: <public address>/accept-invitation?token=<token>.
+# The page of the frontend an invitation link opens.
 ACCEPT_INVITATION_PATH = "/accept-invitation"
 
 
@@ -187,11 +185,17 @@ class Invitations:
         """Send the link that carries `token`. If that fails, nothing changed in this request is kept."""
         try:
             await self._mailer.send(
-                invitation_email(
+                link_email(
                     to=invitation.email,
-                    wiki_name=self._wiki_name,
-                    sender_name=sender_name,
-                    link=f"{self._public_url}{ACCEPT_INVITATION_PATH}?token={token}",
+                    subject=f"You are invited to {self._wiki_name}",
+                    opening=f"{sender_name} has invited you to {self._wiki_name}.",
+                    purpose="choose your name and password",
+                    link_label="Accept the invitation",
+                    after_link_label=" to choose your name and password",
+                    closing="If you did not expect this invitation, you can ignore this email.",
+                    public_url=self._public_url,
+                    path=ACCEPT_INVITATION_PATH,
+                    token=token,
                     expires_at=invitation.expires_at,
                 )
             )
@@ -237,24 +241,3 @@ class Invitations:
             raise InvitationNotValid() from None
         await self._session.refresh(user)
         return user
-
-
-def invitation_email(*, to: str, wiki_name: str, sender_name: str, link: str, expires_at: datetime) -> Email:
-    expires = f"{expires_at.day} {expires_at:%B %Y, %H:%M} UTC"
-    text = (
-        f"Hello,\n\n"
-        f"{sender_name} has invited you to {wiki_name}.\n\n"
-        f"Open this link to choose your name and password:\n\n"
-        f"{link}\n\n"
-        f"The link works once and expires on {expires}.\n\n"
-        f"If you did not expect this invitation, you can ignore this email.\n"
-    )
-    html = (
-        f"<p>Hello,</p>"
-        f"<p>{escape(sender_name)} has invited you to {escape(wiki_name)}.</p>"
-        f'<p><a href="{escape(link)}">Accept the invitation</a> to choose your name and password.</p>'
-        f"<p>If the link above does not open, copy this address into your browser:<br>{escape(link)}</p>"
-        f"<p>The link works once and expires on {escape(expires)}.</p>"
-        f"<p>If you did not expect this invitation, you can ignore this email.</p>"
-    )
-    return Email(to=to, subject=f"You are invited to {wiki_name}", text=text, html=html)

@@ -8,7 +8,9 @@ its place.
 import asyncio
 import smtplib
 from dataclasses import dataclass
+from datetime import datetime
 from email.message import EmailMessage
+from html import escape
 from typing import Protocol
 
 from course_work.config import Settings
@@ -26,6 +28,49 @@ class Email:
     subject: str
     text: str
     html: str
+
+
+def link_email(
+    *,
+    to: str,
+    subject: str,
+    opening: str,
+    purpose: str,
+    link_label: str,
+    after_link_label: str = "",
+    closing: str,
+    public_url: str,
+    path: str,
+    token: str,
+    expires_at: datetime,
+) -> Email:
+    """The email that carries a single-use link, as invitations and password resets send it.
+
+    The link opens the page of the frontend at `path` with the token in the
+    query string: <public address><path>?token=<token>. `opening` says why the
+    email came, `purpose` what the link is for ("choose a new password"),
+    `link_label` (with `after_link_label` behind it) is the link's wording in
+    the HTML version, and `closing` is for whoever did not expect the email.
+    """
+    link = f"{public_url}{path}?token={token}"
+    expires = f"{expires_at.day} {expires_at:%B %Y, %H:%M} UTC"
+    text = (
+        f"Hello,\n\n"
+        f"{opening}\n\n"
+        f"Open this link to {purpose}:\n\n"
+        f"{link}\n\n"
+        f"The link works once and expires on {expires}.\n\n"
+        f"{closing}\n"
+    )
+    html = (
+        f"<p>Hello,</p>"
+        f"<p>{escape(opening)}</p>"
+        f'<p><a href="{escape(link)}">{escape(link_label)}</a>{escape(after_link_label)}.</p>'
+        f"<p>If the link above does not open, copy this address into your browser:<br>{escape(link)}</p>"
+        f"<p>The link works once and expires on {escape(expires)}.</p>"
+        f"<p>{escape(closing)}</p>"
+    )
+    return Email(to=to, subject=subject, text=text, html=html)
 
 
 class Mailer(Protocol):
