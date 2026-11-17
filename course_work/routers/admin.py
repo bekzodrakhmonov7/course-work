@@ -7,10 +7,21 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from course_work.deps import get_db, get_hub_or_404, get_search_index, require_admin
-from course_work.hub_administrators import active_hub_administrator_exists, has_active_hub_administrator
+from course_work.hub_administrators import (
+    active_hub_administrator_exists,
+    get_user_to_name_hub_administrator,
+    give_hub_role,
+    has_active_hub_administrator,
+)
 from course_work.models import Hub, HubMembership, HubRole, User
 from course_work.rate_limit import limiter
-from course_work.schemas import HubAdministratorName, HubDirectoryEntry, HubMembershipPublic, ReindexResponse, ReindexResult
+from course_work.schemas import (
+    HubAdministratorNomination,
+    HubDirectoryEntry,
+    HubMembershipPublic,
+    ReindexResponse,
+    ReindexResult,
+)
 from course_work.services.search_index import SearchIndex
 
 router = APIRouter(tags=["admin"])
@@ -61,7 +72,7 @@ async def hub_directory(
 @router.post("/admin/hubs/{hub_id}/hub-administrator", response_model=HubMembershipPublic)
 async def name_hub_administrator(
     hub_id: UUID,
-    payload: HubAdministratorName,
+    payload: HubAdministratorNomination,
     _: User = Depends(require_admin),
     session: AsyncSession = Depends(get_db),
 ) -> HubMembership:
@@ -75,19 +86,5 @@ async def name_hub_administrator(
             status_code=status.HTTP_409_CONFLICT,
             detail="This hub already has an active hub administrator. Hub roles in it are given by its hub administrators.",
         )
-    user = await session.get(User, payload.user_id)
-    if user is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
-    if not user.is_active:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="This user is deactivated. Name an active user hub administrator.",
-        )
-    membership = await session.get(HubMembership, {"hub_id": hub_id, "user_id": payload.user_id})
-    if membership is None:
-        membership = HubMembership(hub_id=hub_id, user_id=payload.user_id)
-        session.add(membership)
-    membership.role = HubRole.admin
-    await session.commit()
-    await session.refresh(membership)
-    return membership
+    user = await get_user_to_name_hub_administrator(session, payload.user_id)
+    return await give_hub_role(session, hub_id, user.id, HubRole.admin)

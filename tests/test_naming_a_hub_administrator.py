@@ -14,7 +14,7 @@ from tests.test_auth_hubs_pages import (  # noqa: F401  (client and fake_storage
     fake_storage,
     login,
 )
-from tests.hubs import create_hub
+from tests.hubs import create_hub, hub_roles
 from tests.test_hub_directory import STARTER_HUB, hub_directory
 
 
@@ -38,13 +38,6 @@ async def name_hub_administrator(client: AsyncClient, token: str, hub_id: str, u
     )
 
 
-async def _hub_roles(client: AsyncClient, token: str, hub_id: str) -> dict[str, str]:
-    """The hub's list of members, as a hub administrator gets it: hub role by user."""
-    resp = await client.get(f"/hubs/{hub_id}/members", headers=auth_header(token))
-    assert resp.status_code == 200, resp.text
-    return {m["user_id"]: m["role"] for m in resp.json()}
-
-
 async def test_a_system_administrator_who_is_not_a_member_names_a_user_who_then_manages_the_hub(
     client: AsyncClient,
 ):
@@ -62,7 +55,7 @@ async def test_a_system_administrator_who_is_not_a_member_names_a_user_who_then_
     assert (await hub_directory(client, first_token))["Abandoned"]["has_active_hub_administrator"] is True
     # The named user manages the hub: they read its list of members, are on it, and give hub roles.
     heir_token = await login(client, "heir@example.com")
-    assert await _hub_roles(client, heir_token, hub_id) == {former["id"]: "admin", heir["id"]: "admin"}
+    assert await hub_roles(client, heir_token, hub_id) == {former["id"]: "admin", heir["id"]: "admin"}
     added = await client.post(
         f"/hubs/{hub_id}/members", headers=auth_header(heir_token), json={"user_id": viewer["id"], "role": "viewer"}
     )
@@ -87,7 +80,7 @@ async def test_a_system_administrator_names_themselves_and_from_then_on_reads_th
     assert my_role.status_code == 200, my_role.text
     assert my_role.json()["role"] == "admin"
     assert hub_id in [hub["id"] for hub in (await client.get("/hubs", headers=headers)).json()]
-    assert (await _hub_roles(client, first_token, hub_id))[first["id"]] == "admin"
+    assert (await hub_roles(client, first_token, hub_id))[first["id"]] == "admin"
 
 
 async def test_naming_is_refused_for_a_hub_that_has_an_active_hub_administrator_whoever_is_named(
@@ -104,12 +97,12 @@ async def test_naming_is_refused_for_a_hub_that_has_an_active_hub_administrator_
         assert resp.status_code == 409, resp.text
         assert "already has an active hub administrator" in resp.json()["detail"]
 
-    assert await _hub_roles(client, second_token, led["id"]) == {second["id"]: "admin"}
+    assert await hub_roles(client, second_token, led["id"]) == {second["id"]: "admin"}
     # The hub's own hub administrator is refused here too: inside the hub they give hub roles as a member.
     starter_hub_id = (await hub_directory(client, first_token))[STARTER_HUB]["id"]
     resp = await name_hub_administrator(client, first_token, starter_hub_id, plain["id"])
     assert resp.status_code == 409, resp.text
-    assert await _hub_roles(client, first_token, starter_hub_id) == {first["id"]: "admin"}
+    assert await hub_roles(client, first_token, starter_hub_id) == {first["id"]: "admin"}
 
 
 async def test_a_user_with_the_global_role_user_is_refused_and_nobody_is_named(client: AsyncClient):
@@ -146,7 +139,7 @@ async def test_a_member_with_a_lower_hub_role_has_it_raised(client: AsyncClient)
 
     assert named.status_code == 200, named.text
     editor_token = await login(client, "editor@example.com")
-    assert await _hub_roles(client, editor_token, hub["id"]) == {former["id"]: "admin", editor["id"]: "admin"}
+    assert await hub_roles(client, editor_token, hub["id"]) == {former["id"]: "admin", editor["id"]: "admin"}
 
 
 async def test_a_reactivated_hub_administrator_keeps_their_hub_role_so_the_hub_has_two(client: AsyncClient):
@@ -159,7 +152,7 @@ async def test_a_reactivated_hub_administrator_keeps_their_hub_role_so_the_hub_h
 
     # Both manage the hub, and either may now be given another hub role: neither is the last one.
     former_token = await login(client, "former@example.com")
-    assert await _hub_roles(client, former_token, hub_id) == {former["id"]: "admin", heir["id"]: "admin"}
+    assert await hub_roles(client, former_token, hub_id) == {former["id"]: "admin", heir["id"]: "admin"}
     demoted = await client.post(
         f"/hubs/{hub_id}/members", headers=auth_header(former_token), json={"user_id": heir["id"], "role": "viewer"}
     )

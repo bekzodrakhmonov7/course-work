@@ -74,7 +74,7 @@ class HubDirectoryEntry(BaseModel):
     has_active_hub_administrator: bool
 
 
-class HubAdministratorName(BaseModel):
+class HubAdministratorNomination(BaseModel):
     """The user a system administrator names hub administrator of a hub without an active one."""
 
     user_id: UUID
@@ -165,7 +165,6 @@ class SignedUrlResponse(BaseModel):
 
 class MyHubRoleResponse(BaseModel):
     role: HubRole
-    global_role: GlobalRole
 
 
 class ChatSessionCreate(BaseModel):

@@ -5,7 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from course_work.deps import HUB_READ_ROLES, get_current_user, get_db, get_hub_or_404, require_hub_access, require_hub_role, require_admin
-from course_work.hub_administrators import has_active_hub_administrator
+from course_work.hub_administrators import get_user_to_name_hub_administrator, give_hub_role
 from course_work.models import Hub, HubMembership, HubRole, User
 from course_work.schemas import HubCreate, HubMembershipAssign, HubMembershipPublic, HubPublic, MyHubRoleResponse
 
@@ -22,14 +22,7 @@ async def create_hub(
 
     The creator becomes a member only by naming themselves.
     """
-    hub_administrator = await session.get(User, payload.hub_administrator_id)
-    if hub_administrator is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
-    if not hub_administrator.is_active:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="A deactivated user cannot be named hub administrator.",
-        )
+    hub_administrator = await get_user_to_name_hub_administrator(session, payload.hub_administrator_id)
 
     hub = Hub(name=payload.name, description=payload.description)
     session.add(hub)
@@ -79,7 +72,7 @@ async def my_hub_role(
 ) -> dict:
     await get_hub_or_404(session, hub_id)
     membership = await require_hub_access(session, hub_id, current_user)
-    return {"role": membership.role, "global_role": current_user.role}
+    return {"role": membership.role}
 
 
 @router.post("/{hub_id}/members", response_model=HubMembershipPublic)
@@ -94,25 +87,7 @@ async def assign_hub_member(
     user = await session.get(User, payload.user_id)
     if user is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
-
-    membership = await session.get(HubMembership, {"hub_id": hub_id, "user_id": payload.user_id})
-    if membership is None:
-        membership = HubMembership(hub_id=hub_id, user_id=payload.user_id)
-        session.add(membership)
-    elif (
-        membership.role == HubRole.admin
-        and payload.role != HubRole.admin
-        and not await has_active_hub_administrator(session, hub_id, other_than=payload.user_id)
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="This is the hub's last active hub administrator. Name another hub administrator first.",
-        )
-
-    membership.role = payload.role
-    await session.commit()
-    await session.refresh(membership)
-    return membership
+    return await give_hub_role(session, hub_id, payload.user_id, payload.role)
 
 
 @router.get("/{hub_id}/members", response_model=list[HubMembershipPublic])
