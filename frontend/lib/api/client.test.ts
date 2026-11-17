@@ -313,6 +313,37 @@ describe("createApiClient: auth", () => {
     expect(err).toMatchObject({ status: 410, kind: "gone", message: detail });
     expect(onUnauthorized).not.toHaveBeenCalled();
   });
+
+  it("asking for a reset link sends the address and no session, and resolves on the empty answer", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 204 }));
+    const { client } = makeClient(fetchMock, { getToken: () => "someone-elses" });
+
+    await expect(client.auth.requestPasswordReset("nina@example.com")).resolves.toBeUndefined();
+
+    const [call] = fetchMock.mock.calls;
+    expect(String(call[0])).toBe("/api/auth/password-reset");
+    expect(call[1]?.method).toBe("POST");
+    expect(call[1]?.body).toBe(JSON.stringify({ email: "nina@example.com" }));
+    expect((call[1]?.headers as Record<string, string>).Authorization).toBeUndefined();
+  });
+
+  it("using a reset link sends no session, even when one exists, then loads the user with the token it got", async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(jsonResponse({ access_token: "fresh", token_type: "bearer" }))
+      .mockResolvedValueOnce(jsonResponse({ id: "u2", email: "nina@example.com", role: "user" }));
+    const { client } = makeClient(fetchMock, { getToken: () => "someone-elses" });
+    const payload = { token: "link-token", password: "a-long-enough-password" };
+
+    const result = await client.auth.resetPassword(payload);
+
+    expect(result).toMatchObject({ token: "fresh", user: { id: "u2" } });
+    const [resetCall, meCall] = fetchMock.mock.calls;
+    expect(String(resetCall[0])).toBe("/api/auth/password-reset/confirm");
+    expect(resetCall[1]?.body).toBe(JSON.stringify(payload));
+    expect((resetCall[1]?.headers as Record<string, string>).Authorization).toBeUndefined();
+    expect(meCall[1]?.headers).toMatchObject({ Authorization: "Bearer fresh" });
+  });
 });
 
 describe("createApiClient: chat streaming", () => {

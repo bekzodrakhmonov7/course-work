@@ -1,9 +1,9 @@
 "use client";
 
-import { Suspense, useState, type FormEvent, type ReactNode } from "react";
+import { Suspense, useState, type FormEvent } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import Image from "next/image";
 import { useAuth } from "@/components/auth-provider";
+import { SignedOutCard as Card } from "@/components/signed-out-card";
 import { isApiError } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -135,28 +135,5 @@ function AcceptInvitation() {
         </Button>
       </form>
     </Card>
-  );
-}
-
-function Card({ title, subtitle, children }: { title: string; subtitle?: string; children: ReactNode }) {
-  return (
-    <div className="min-h-screen flex items-center justify-center bg-[#F1F5F9] p-4">
-      <main className="w-full max-w-[480px] bg-white rounded-xl border border-[#E2E8F0] shadow-[0_4px_6px_-1px_rgba(0,0,0,0.1),0_2px_4px_-1px_rgba(0,0,0,0.06)] p-6 md:p-8 flex flex-col items-center">
-        <header className="text-center mb-6">
-          <div className="w-16 h-16 bg-[#2563EB] rounded-full flex items-center justify-center mb-4 mx-auto overflow-hidden">
-            <Image
-              src="/logo.svg"
-              alt="Course Work"
-              width={40}
-              height={40}
-              className="object-contain brightness-0 invert"
-            />
-          </div>
-          <h1 className="text-2xl font-semibold text-[#0F172A] mb-1">{title}</h1>
-          {subtitle && <p className="text-sm text-[#6B7280]">{subtitle}</p>}
-        </header>
-        {children}
-      </main>
-    </div>
   );
 }

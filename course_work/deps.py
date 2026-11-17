@@ -16,6 +16,7 @@ from course_work.services.attachments import Attachments, Storage
 from course_work.services.invitations import Invitations
 from course_work.services.mail import Mailer, SmtpMailer
 from course_work.services.pages import Pages
+from course_work.services.password_resets import PasswordResets
 from course_work.services.search_index import SearchIndex
 from course_work.services.storage import get_storage_service
 
@@ -59,6 +60,24 @@ def get_invitations(
     settings = get_settings()
     return Invitations(
         session, mailer=mailer, public_url=settings.public_url, wiki_name=settings.app_name, now=now
+    )
+
+
+def get_password_resets(
+    background_tasks: BackgroundTasks,
+    session: AsyncSession = Depends(get_db),
+    mailer: Mailer = Depends(get_mailer),
+    now: Callable[[], datetime] = Depends(get_now),
+) -> PasswordResets:
+    """The password resets, for this request: its session, and its background tasks for sending the email."""
+    settings = get_settings()
+    return PasswordResets(
+        session,
+        mailer=mailer,
+        public_url=settings.public_url,
+        wiki_name=settings.app_name,
+        now=now,
+        defer=background_tasks.add_task,
     )
 
 

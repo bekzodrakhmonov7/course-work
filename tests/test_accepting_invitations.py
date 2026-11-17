@@ -1,7 +1,5 @@
 """The invited person accepts an invitation, over the HTTP API with a recording mailer and a clock the test moves."""
 
-from datetime import UTC, datetime, timedelta
-
 import pytest
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select
@@ -10,7 +8,7 @@ from course_work.deps import get_db, get_mailer, get_now
 from course_work.main import create_app
 from course_work.models import GlobalRole, Invitation, InvitationStatus, User
 from course_work.security import create_access_token
-from tests.fakes import RecordingMailer
+from tests.fakes import MovableClock, RecordingMailer
 
 PASSWORD = "long-secure-password"
 
@@ -19,14 +17,6 @@ NOT_VALID = {
     "detail": "This invitation is no longer valid. Ask a system administrator for a new one",
     "code": "invitation_not_valid",
 }
-
-
-class MovableClock:
-    def __init__(self) -> None:
-        self.now = datetime(2026, 11, 17, 9, 30, tzinfo=UTC)
-
-    def pass_(self, **delta) -> None:
-        self.now += timedelta(**delta)
 
 
 @pytest.fixture

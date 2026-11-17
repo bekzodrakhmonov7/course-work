@@ -143,6 +143,7 @@ Editor uses a **minimal full-width** layout:
 - Email + password fields
 - Password visibility toggle (eye icon)
 - "Sign in" primary button with arrow_forward icon
+- "Forgot password?" link under the password field, to `/forgot-password`
 - Footer links: Help Center, Contact Support, Terms
 
 ### Accept invitation (`/accept-invitation?token=...`)
@@ -151,6 +152,18 @@ Editor uses a **minimal full-width** layout:
 - The password requirements listed under the field and checked as the person types
 - "Accept invitation" primary button; on success the person is signed in and lands on the dashboard
 - A link that cannot be used replaces the form with one message: "This invitation is no longer valid. Ask a system administrator for a new one."
+
+### Forgot password (`/forgot-password`)
+- Reached from the Login page, without a session; the same card as Login
+- Email field and a "Send reset link" primary button
+- After submitting, the form is replaced by one confirmation, the same whatever the address: "If this email address has an account, we have sent it a link to set a new password."
+- "Back to sign in" link
+
+### Reset password (`/reset-password?token=...`)
+- Reached from the link in a password reset email, without a session; the same card as Login
+- New password field with visibility toggle, the password requirements listed under it
+- "Set new password" primary button; on success the person is signed in and lands on the dashboard
+- A link that cannot be used replaces the form with one message, "This reset link is no longer valid.", and an "Ask for a new link" link to `/forgot-password`
 
 ### Dashboard (`/dashboard`)
 - Top header: `h-12`

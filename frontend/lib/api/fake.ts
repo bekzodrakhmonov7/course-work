@@ -29,6 +29,10 @@ export interface FakeApiState {
   invitations: FakeInvitation[];
   /** The token each invitation link carries, to the id of its invitation. Seed it: the API never shows a token. */
   invitationTokens: Record<string, string>;
+  /** The token each usable reset link carries, to the id of its user. Seed it: the API never shows a token. */
+  resetTokens: Record<string, string>;
+  /** Every address a reset link was asked for, whether or not it has an account. */
+  passwordResetRequests: string[];
   hubs: HubPublic[];
   pages: PagePublic[];
   versions: PageVersionPublic[];
@@ -124,6 +128,8 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     users: [],
     invitations: [],
     invitationTokens: {},
+    resetTokens: {},
+    passwordResetRequests: [],
     hubs: [],
     pages: [],
     versions: [],
@@ -183,6 +189,32 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
           });
         }
         state.signInPassword = new_password;
+      },
+      // No session is needed, and the answer says nothing about the address.
+      requestPasswordReset: async (email) => {
+        state.passwordResetRequests.push(email);
+      },
+      // No session is needed.
+      resetPassword: async ({ token, password }) => {
+        const user = state.users.find((u) => u.id === state.resetTokens[token]);
+        if (!user || !user.is_active) {
+          // As the backend does: one answer, whatever made the link unusable.
+          throw new ApiError("This reset link is no longer valid. Ask for a new one", 410);
+        }
+        // A refusal by the password rule leaves the link usable.
+        const requirement = state.unsafePasswords.includes(password)
+          ? "unsafe"
+          : refusedRequirement(password, { email: user.email, name: user.full_name });
+        if (requirement) {
+          throw new ApiError(PASSWORD_REFUSALS[requirement], 422, undefined, {
+            code: "password_refused",
+            requirement,
+          });
+        }
+        delete state.resetTokens[token];
+        state.signInPassword = password;
+        state.currentUser = user;
+        return { token: `fake-token-${user.id}`, user };
       },
     },
     hubs: {

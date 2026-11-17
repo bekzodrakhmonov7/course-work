@@ -22,6 +22,20 @@ class PasswordChange(BaseModel):
     new_password: str
 
 
+class PasswordResetRequest(BaseModel):
+    """What the "forgot password" form sends."""
+
+    email: EmailStr
+
+
+class PasswordResetConfirm(BaseModel):
+    """What the person who opened a reset link sends: the token from the link and the password they chose."""
+
+    token: str
+    # Whether the password may be set is the password rule's decision.
+    password: str
+
+
 class UserAdminUpdate(BaseModel):
     full_name: str | None = Field(default=None, max_length=200)
     is_active: bool | None = None
