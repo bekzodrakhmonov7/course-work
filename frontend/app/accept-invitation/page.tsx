@@ -1,24 +1,16 @@
 "use client";
 
-import { Suspense, useState, type FormEvent } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useState } from "react";
 import { useAuth } from "@/components/auth-provider";
-import { SignedOutCard as Card } from "@/components/signed-out-card";
-import { isApiError } from "@/lib/api";
+import { EmailedLinkPage, useEmailedLink } from "@/components/emailed-link";
+import { SignedOutCard } from "@/components/signed-out-card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { ErrorBanner } from "@/components/ui/error-banner";
-import { useAsyncAction } from "@/components/ui/use-async-action";
 import { PasswordToggle } from "@/components/ui/password-toggle";
 import { PasswordRequirements } from "@/components/ui/password-requirements";
 import { PASSWORD_REFUSALS, refusedRequirement } from "@/lib/password-rule";
-
-/** The API's refusal of one particular password. */
-interface Refusal {
-  password: string;
-  requirement: string;
-}
 
 /**
  * Where an invitation link leads: <public address>/accept-invitation?token=<token>.
@@ -28,67 +20,44 @@ interface Refusal {
  */
 export default function AcceptInvitationPage() {
   return (
-    // useSearchParams needs a Suspense boundary.
-    <Suspense fallback={null}>
+    <EmailedLinkPage>
       <AcceptInvitation />
-    </Suspense>
+    </EmailedLinkPage>
   );
 }
 
 function AcceptInvitation() {
-  const router = useRouter();
-  const token = useSearchParams().get("token") ?? "";
   const { acceptInvitation } = useAuth();
   const [fullName, setFullName] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
-  // One state for every reason a link cannot be used; the page never learns which it was.
-  const [notValid, setNotValid] = useState(!token);
-  const [refusal, setRefusal] = useState<Refusal | null>(null);
 
-  // Validation failures and API rejections both surface through the banner.
-  const submit = useAsyncAction(
-    async () => {
+  const { notValid, submit, refused, onSubmit } = useEmailedLink({
+    async use(token) {
       const name = fullName.trim();
       if (!name) throw new Error("Your name is required");
       // The invited address is not known here: the server judges that requirement.
       const failed = refusedRequirement(password, { name });
       if (failed) throw new Error(PASSWORD_REFUSALS[failed]);
-      try {
-        await acceptInvitation({ token, full_name: name, password });
-      } catch (err) {
-        if (isApiError(err, "gone")) {
-          setNotValid(true);
-          return;
-        }
-        if (isApiError(err) && err.code === "password_refused" && err.requirement) {
-          setRefusal({ password, requirement: err.requirement });
-        }
-        throw err;
-      }
-      router.replace("/dashboard");
+      await acceptInvitation({ token, full_name: name, password });
     },
-    { fallback: "The invitation could not be accepted" }
-  );
-
-  function handleSubmit(e: FormEvent) {
-    e.preventDefault();
-    void submit.run();
-  }
+    password,
+    fallback: "The invitation could not be accepted",
+  });
 
   if (notValid) {
     return (
-      <Card title="Invitation no longer valid">
+      <SignedOutCard title="Invitation no longer valid">
         <p role="alert" className="w-full text-center text-sm text-[#0F172A]">
           This invitation is no longer valid. Ask a system administrator for a new one.
         </p>
-      </Card>
+      </SignedOutCard>
     );
   }
 
   return (
-    <Card title="Accept your invitation" subtitle="Choose your name and a password">
-      <form onSubmit={handleSubmit} noValidate className="w-full space-y-4">
+    <SignedOutCard title="Accept your invitation" subtitle="Choose your name and a password">
+      <form onSubmit={onSubmit} noValidate className="w-full space-y-4">
         <ErrorBanner message={submit.error} />
 
         <Input
@@ -112,11 +81,8 @@ function AcceptInvitation() {
           trailing={<PasswordToggle shown={showPassword} onToggle={() => setShowPassword(!showPassword)} />}
         />
 
-        <PasswordRequirements
-          password={password}
-          name={fullName}
-          refused={refusal?.password === password ? refusal.requirement : null}
-        />
+        {/* The name is the one being typed; the invited address is not known here. */}
+        <PasswordRequirements password={password} name={fullName} refused={refused} />
 
         <Button
           type="submit"
@@ -134,6 +100,6 @@ function AcceptInvitation() {
           )}
         </Button>
       </form>
-    </Card>
+    </SignedOutCard>
   );
 }

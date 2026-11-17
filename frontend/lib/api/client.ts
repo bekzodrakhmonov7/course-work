@@ -52,7 +52,7 @@ export interface ApiClient {
     changePassword(payload: PasswordChangePayload): Promise<void>;
     /**
      * Asks for a reset link to be emailed to the address. Needs no session.
-     * Resolves the same way whether or not the address has an account.
+     * Resolves the same way whether or not the address belongs to a user.
      */
     requestPasswordReset(email: string): Promise<void>;
     /**

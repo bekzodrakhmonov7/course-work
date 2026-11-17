@@ -156,7 +156,7 @@ Editor uses a **minimal full-width** layout:
 ### Forgot password (`/forgot-password`)
 - Reached from the Login page, without a session; the same card as Login
 - Email field and a "Send reset link" primary button
-- After submitting, the form is replaced by one confirmation, the same whatever the address: "If this email address has an account, we have sent it a link to set a new password."
+- After submitting, the form is replaced by one confirmation, the same whatever the address: "If this email address belongs to a user, we have sent it a link to set a new password."
 - "Back to sign in" link
 
 ### Reset password (`/reset-password?token=...`)

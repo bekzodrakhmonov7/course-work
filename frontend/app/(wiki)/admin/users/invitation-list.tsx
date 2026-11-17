@@ -7,10 +7,9 @@ import { ErrorBanner } from "@/components/ui/error-banner";
 import { Table, Thead, Tbody, Tr, Th, Td } from "@/components/ui/table";
 import { useAsyncAction } from "@/components/ui/use-async-action";
 import { useResource } from "@/components/ui/use-resource";
-import type { GlobalRole, InvitationListed } from "@/lib/api";
+import type { InvitationListed } from "@/lib/api";
 import { displayName, parseApiDate } from "@/lib/utils";
-
-const ROLE_LABELS: Record<GlobalRole, string> = { user: "User", admin: "Admin" };
+import { GLOBAL_ROLE_LABELS } from "./global-role-labels";
 
 /** The 72 hours of an invitation are counted to the minute, so the expiry shows its time as well. */
 function formatExpiry(iso: string): string {
@@ -108,7 +107,7 @@ export function InvitationList({ version = 0 }: { version?: number }) {
                   <Td>
                     <span className="text-sm font-medium text-[#0B1C30]">{invitation.email}</span>
                   </Td>
-                  <Td className="text-[#434655]">{ROLE_LABELS[invitation.role]}</Td>
+                  <Td className="text-[#434655]">{GLOBAL_ROLE_LABELS[invitation.role]}</Td>
                   <Td className="text-[#434655]">{displayName(invitation.invited_by)}</Td>
                   <Td>
                     <span

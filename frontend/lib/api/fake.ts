@@ -1,4 +1,4 @@
-import { PASSWORD_REFUSALS, refusedRequirement } from "../password-rule";
+import { PASSWORD_REFUSALS, refusedRequirement, type PasswordOwner } from "../password-rule";
 import { ApiError, USER_DEACTIVATED } from "./errors";
 import type { ApiClient } from "./client";
 import type {
@@ -31,7 +31,7 @@ export interface FakeApiState {
   invitationTokens: Record<string, string>;
   /** The token each usable reset link carries, to the id of its user. Seed it: the API never shows a token. */
   resetTokens: Record<string, string>;
-  /** Every address a reset link was asked for, whether or not it has an account. */
+  /** Every address a reset link was asked for, whether or not it belongs to a user. */
   passwordResetRequests: string[];
   hubs: HubPublic[];
   pages: PagePublic[];
@@ -144,6 +144,14 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
   };
 
   const notFound = (what: string) => new ApiError(`${what} not found`, 404);
+  /** Throws the API's refusal of a password the rule does not let this person set. */
+  function refuseByThePasswordRule(password: string, owner: PasswordOwner): void {
+    const requirement = state.unsafePasswords.includes(password) ? "unsafe" : refusedRequirement(password, owner);
+    if (requirement) {
+      throw new ApiError(PASSWORD_REFUSALS[requirement], 422, undefined, { code: "password_refused", requirement });
+    }
+  }
+
   const requireUser = (): UserPublic => {
     if (!state.currentUser) throw new ApiError("Authentication required", 401);
     return state.currentUser;
@@ -179,15 +187,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
             code: "wrong_current_password",
           });
         }
-        const requirement = state.unsafePasswords.includes(new_password)
-          ? "unsafe"
-          : refusedRequirement(new_password, { email: user.email, name: user.full_name });
-        if (requirement) {
-          throw new ApiError(PASSWORD_REFUSALS[requirement], 422, undefined, {
-            code: "password_refused",
-            requirement,
-          });
-        }
+        refuseByThePasswordRule(new_password, { email: user.email, name: user.full_name });
         state.signInPassword = new_password;
       },
       // No session is needed, and the answer says nothing about the address.
@@ -202,15 +202,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
           throw new ApiError("This reset link is no longer valid. Ask for a new one", 410);
         }
         // A refusal by the password rule leaves the link usable.
-        const requirement = state.unsafePasswords.includes(password)
-          ? "unsafe"
-          : refusedRequirement(password, { email: user.email, name: user.full_name });
-        if (requirement) {
-          throw new ApiError(PASSWORD_REFUSALS[requirement], 422, undefined, {
-            code: "password_refused",
-            requirement,
-          });
-        }
+        refuseByThePasswordRule(password, { email: user.email, name: user.full_name });
         delete state.resetTokens[token];
         state.signInPassword = password;
         state.currentUser = user;
@@ -413,15 +405,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
           throw new ApiError("This invitation is no longer valid. Ask a system administrator for a new one", 410);
         }
         // The rule knows the invited address and the name just entered; a refusal leaves the invitation pending.
-        const requirement = state.unsafePasswords.includes(payload.password)
-          ? "unsafe"
-          : refusedRequirement(payload.password, { email: invitation.email, name: payload.full_name });
-        if (requirement) {
-          throw new ApiError(PASSWORD_REFUSALS[requirement], 422, undefined, {
-            code: "password_refused",
-            requirement,
-          });
-        }
+        refuseByThePasswordRule(payload.password, { email: invitation.email, name: payload.full_name });
         const user = fakeUser({ email: invitation.email, full_name: payload.full_name, role: invitation.role });
         state.users.push(user);
         invitation.status = "accepted";

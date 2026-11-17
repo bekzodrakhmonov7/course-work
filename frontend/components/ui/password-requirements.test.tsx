@@ -56,11 +56,33 @@ describe("PasswordRequirements", () => {
     expect(stateOf("Is on the list of unsafe passwords, choose another one")).toBe("unmet");
   });
 
+  it("leaves the email address and the name unjudged where the page does not know them", () => {
+    // A page opened from a link does not know whose password it is.
+    render(<PasswordRequirements password="river-stone-lantern" />);
+
+    expect(stateOf(`${EMAIL} (checked when you submit)`)).toBe("pending");
+    expect(stateOf(`${NAME} (checked when you submit)`)).toBe("pending");
+    expect(stateOf(LENGTH)).toBe("met");
+  });
+
+  it("judges the part it knows and leaves the other unjudged", () => {
+    // The page that accepts an invitation knows the name being typed, not the invited address.
+    render(<PasswordRequirements password="river-maria petrova-stone" name="Maria Petrova" />);
+
+    expect(stateOf(NAME)).toBe("unmet");
+    expect(stateOf(`${EMAIL} (checked when you submit)`)).toBe("pending");
+  });
+
   it("shows as unmet the requirement the API named even where the page could not judge it", () => {
-    // A page that does not know whose password it is, such as one opened from a link.
     render(<PasswordRequirements password="river-maria.petrova-stone" refused="contains_email" />);
 
     expect(stateOf(EMAIL)).toBe("unmet");
+    expect(stateOf(`${NAME} (checked when you submit)`)).toBe("pending");
+  });
+
+  it("counts a user without a name as known: there is no name for the password to contain", () => {
+    render(<PasswordRequirements password="river-stone-lantern" email="maria@example.com" name={null} />);
+
     expect(stateOf(NAME)).toBe("met");
   });
 });

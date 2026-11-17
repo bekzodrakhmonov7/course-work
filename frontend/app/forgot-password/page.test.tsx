@@ -13,7 +13,7 @@ afterEach(() => {
   localStorage.clear();
 });
 
-const CONFIRMATION = "If this email address has an account, we have sent it a link to set a new password.";
+const CONFIRMATION = "If this email address belongs to a user, we have sent it a link to set a new password.";
 
 const wiki = () =>
   createFakeApi({
@@ -38,7 +38,7 @@ describe("ForgotPasswordPage", () => {
 
       expect(await screen.findByText(CONFIRMATION)).toBeTruthy();
       expect(api.state.passwordResetRequests).toEqual([address]);
-      // The form is gone, and nothing on the page names the address or says whether it has an account.
+      // The form is gone, and nothing on the page names the address or says whether it belongs to a user.
       expect(screen.queryByLabelText("Email")).toBeNull();
       expect(document.body.textContent).not.toContain(address);
     }

@@ -13,7 +13,7 @@ import { useAsyncAction } from "@/components/ui/use-async-action";
 /**
  * The "forgot password" form, reached from the sign-in page. It asks for a
  * reset link by email and then says the same thing whatever the address:
- * nothing here reveals whether an address has an account.
+ * nothing here reveals whether an address belongs to a user.
  */
 export default function ForgotPasswordPage() {
   const { requestPasswordReset } = useAuth();
@@ -39,7 +39,7 @@ export default function ForgotPasswordPage() {
     return (
       <SignedOutCard title="Check your email">
         <p role="status" className="w-full text-center text-sm text-[#0F172A]">
-          If this email address has an account, we have sent it a link to set a new password.
+          If this email address belongs to a user, we have sent it a link to set a new password.
         </p>
         <p className="mt-2 w-full text-center text-sm text-[#6B7280]">The link works once, for one hour.</p>
         <BackToSignIn />

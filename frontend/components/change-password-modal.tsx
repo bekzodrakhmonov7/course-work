@@ -7,14 +7,8 @@ import { FormModal } from "@/components/ui/form-modal";
 import { Input } from "@/components/ui/input";
 import { PasswordRequirements } from "@/components/ui/password-requirements";
 import { PasswordToggle } from "@/components/ui/password-toggle";
-import { isApiError } from "@/lib/api";
+import { usePasswordRefusal } from "@/components/ui/use-password-refusal";
 import { PASSWORD_REFUSALS, refusedRequirement } from "@/lib/password-rule";
-
-/** The API's refusal of one particular new password. */
-interface Refusal {
-  password: string;
-  requirement: string;
-}
 
 /**
  * The signed-in user changes their own password. The session stays as it is.
@@ -27,7 +21,7 @@ export function ChangePasswordModal({ onClose }: { onClose: () => void }) {
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [shown, setShown] = useState(false);
-  const [refusal, setRefusal] = useState<Refusal | null>(null);
+  const refusal = usePasswordRefusal();
 
   const mismatch = confirmPassword !== "" && confirmPassword !== newPassword;
 
@@ -38,9 +32,7 @@ export function ChangePasswordModal({ onClose }: { onClose: () => void }) {
     try {
       await api.auth.changePassword({ current_password: currentPassword, new_password: newPassword });
     } catch (err) {
-      if (isApiError(err) && err.code === "password_refused" && err.requirement) {
-        setRefusal({ password: newPassword, requirement: err.requirement });
-      }
+      refusal.note(err, newPassword);
       throw err;
     }
   }
@@ -81,7 +73,7 @@ export function ChangePasswordModal({ onClose }: { onClose: () => void }) {
         password={newPassword}
         email={user?.email}
         name={user?.full_name}
-        refused={refusal?.password === newPassword ? refusal.requirement : null}
+        refused={refusal.requirementFor(newPassword)}
       />
       <Input
         label="Confirm new password"

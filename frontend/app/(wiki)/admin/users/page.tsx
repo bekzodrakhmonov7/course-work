@@ -22,17 +22,13 @@ import {
 } from "@/lib/api";
 import { formatDate } from "@/lib/utils";
 import { canChangeGlobalRoleAndActiveState, canManageUsers } from "@/lib/permissions";
+import { GLOBAL_ROLE_LABELS } from "./global-role-labels";
 import { InvitationList } from "./invitation-list";
-
-const ROLE_LABELS: Record<GlobalRole, string> = {
-  user: "User",
-  admin: "Admin",
-};
 
 /** The global role picker's options: both global roles, `user` first, both selectable. */
 const ROLE_OPTIONS: SelectOption[] = (["user", "admin"] satisfies GlobalRole[]).map((role) => ({
   value: role,
-  label: ROLE_LABELS[role],
+  label: GLOBAL_ROLE_LABELS[role],
 }));
 
 const SELF_EDIT_HINT = "You cannot deactivate your own account or change your own global role.";
@@ -120,7 +116,7 @@ export default function AdminUsersPage() {
                     </Td>
                     <Td className="text-[#434655]">{u.email}</Td>
                     <Td>
-                      <Badge variant={u.role}>{ROLE_LABELS[u.role]}</Badge>
+                      <Badge variant={u.role}>{GLOBAL_ROLE_LABELS[u.role]}</Badge>
                     </Td>
                     <Td>
                       {u.is_active ? (

@@ -53,6 +53,9 @@ describe("ResetPasswordPage", () => {
 
     type(PASSWORD);
     expect(requirement("12 to 128 characters long")).toBe("met");
+    // Whose link this is is not known here, so these two stay unjudged.
+    expect(requirement("Does not contain your email address (checked when you submit)")).toBe("pending");
+    expect(requirement("Does not contain your name (checked when you submit)")).toBe("pending");
   });
 
   it("sets the new password, signs the person in and opens the wiki", async () => {

@@ -61,6 +61,8 @@ describe("AcceptInvitationPage", () => {
     type(passwordField(), PASSWORD);
     expect(requirement("12 to 128 characters long")).toBe("met");
     expect(requirement("Does not contain your name")).toBe("met");
+    // The invited address is not known here, so this one stays unjudged.
+    expect(requirement("Does not contain your email address (checked when you submit)")).toBe("pending");
   });
 
   it("makes the person a user, signs them in and opens the wiki", async () => {

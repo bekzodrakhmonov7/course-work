@@ -1,25 +1,17 @@
 "use client";
 
-import { Suspense, useState, type FormEvent } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useState } from "react";
 import Link from "next/link";
 import { useAuth } from "@/components/auth-provider";
+import { EmailedLinkPage, useEmailedLink } from "@/components/emailed-link";
 import { SignedOutCard } from "@/components/signed-out-card";
-import { isApiError } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { ErrorBanner } from "@/components/ui/error-banner";
-import { useAsyncAction } from "@/components/ui/use-async-action";
 import { PasswordToggle } from "@/components/ui/password-toggle";
 import { PasswordRequirements } from "@/components/ui/password-requirements";
 import { PASSWORD_REFUSALS, refusedRequirement } from "@/lib/password-rule";
-
-/** The API's refusal of one particular password. */
-interface Refusal {
-  password: string;
-  requirement: string;
-}
 
 /**
  * Where a reset link leads: <public address>/reset-password?token=<token>.
@@ -28,49 +20,27 @@ interface Refusal {
  */
 export default function ResetPasswordPage() {
   return (
-    // useSearchParams needs a Suspense boundary.
-    <Suspense fallback={null}>
+    <EmailedLinkPage>
       <ResetPassword />
-    </Suspense>
+    </EmailedLinkPage>
   );
 }
 
 function ResetPassword() {
-  const router = useRouter();
-  const token = useSearchParams().get("token") ?? "";
   const { resetPassword } = useAuth();
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
-  // One state for every reason a link cannot be used; the page never learns which it was.
-  const [notValid, setNotValid] = useState(!token);
-  const [refusal, setRefusal] = useState<Refusal | null>(null);
 
-  const submit = useAsyncAction(
-    async () => {
+  const { notValid, submit, refused, onSubmit } = useEmailedLink({
+    async use(token) {
       // Whose link this is is not known here: the server judges the email and name requirements.
       const failed = refusedRequirement(password, {});
       if (failed) throw new Error(PASSWORD_REFUSALS[failed]);
-      try {
-        await resetPassword({ token, password });
-      } catch (err) {
-        if (isApiError(err, "gone")) {
-          setNotValid(true);
-          return;
-        }
-        if (isApiError(err) && err.code === "password_refused" && err.requirement) {
-          setRefusal({ password, requirement: err.requirement });
-        }
-        throw err;
-      }
-      router.replace("/dashboard");
+      await resetPassword({ token, password });
     },
-    { fallback: "The password could not be set" }
-  );
-
-  function handleSubmit(e: FormEvent) {
-    e.preventDefault();
-    void submit.run();
-  }
+    password,
+    fallback: "The password could not be set",
+  });
 
   if (notValid) {
     return (
@@ -89,7 +59,7 @@ function ResetPassword() {
 
   return (
     <SignedOutCard title="Set a new password" subtitle="Choose the password you will sign in with">
-      <form onSubmit={handleSubmit} noValidate className="w-full space-y-4">
+      <form onSubmit={onSubmit} noValidate className="w-full space-y-4">
         <ErrorBanner message={submit.error} />
 
         <Input
@@ -103,10 +73,7 @@ function ResetPassword() {
           trailing={<PasswordToggle shown={showPassword} onToggle={() => setShowPassword(!showPassword)} />}
         />
 
-        <PasswordRequirements
-          password={password}
-          refused={refusal?.password === password ? refusal.requirement : null}
-        />
+        <PasswordRequirements password={password} refused={refused} />
 
         <Button
           type="submit"
