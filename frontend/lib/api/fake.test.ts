@@ -30,6 +30,26 @@ describe("createFakeApi", () => {
     expect(await api.hubs.list()).toHaveLength(1);
   });
 
+  it("changes the password only with the right current one, and refuses an unsafe new one", async () => {
+    const user = fakeUser({ email: "zed@b.c" });
+    const api = createFakeApi({ users: [user], currentUser: user, unsafePasswords: ["QwertyUiop123"] });
+
+    await expect(
+      api.auth.changePassword({ current_password: "wrong", new_password: "copper-window-harvest" })
+    ).rejects.toMatchObject({ status: 400, code: "wrong_current_password" });
+    await expect(
+      api.auth.changePassword({ current_password: "password", new_password: "QwertyUiop123" })
+    ).rejects.toMatchObject({ status: 422, code: "password_refused", requirement: "unsafe" });
+    await expect(
+      api.auth.changePassword({ current_password: "password", new_password: "short" })
+    ).rejects.toMatchObject({ status: 422, code: "password_refused", requirement: "too_short" });
+
+    await api.auth.changePassword({ current_password: "password", new_password: "copper-window-harvest" });
+
+    await expect(api.auth.signIn("zed@b.c", "password")).rejects.toMatchObject({ kind: "unauthorized" });
+    expect((await api.auth.signIn("zed@b.c", "copper-window-harvest")).user).toBe(user);
+  });
+
   it("streams the scripted chat reply", async () => {
     const user = fakeUser();
     const api = createFakeApi({

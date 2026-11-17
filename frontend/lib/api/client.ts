@@ -1,4 +1,4 @@
-import { ApiError, defaultMessageForStatus } from "./errors";
+import { ApiError, defaultMessageForStatus, type ApiRefusal } from "./errors";
 import type {
   AttachmentPublic,
   ChatMessageCreatePayload,
@@ -15,6 +15,7 @@ import type {
   PagePublic,
   PageUpdatePayload,
   PageVersionPublic,
+  PasswordChangePayload,
   RegisterPayload,
   SignInResult,
   SignedUrlResponse,
@@ -45,6 +46,8 @@ export interface ApiClient {
     register(payload: RegisterPayload): Promise<UserPublic>;
     signIn(email: string, password: string): Promise<SignInResult>;
     me(token: string): Promise<UserPublic>;
+    /** Sets the signed-in user's own password; the session stays as it is. */
+    changePassword(payload: PasswordChangePayload): Promise<void>;
   };
   hubs: {
     list(): Promise<HubPublic[]>;
@@ -134,7 +137,7 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
     }
 
     if (!res.ok) {
-      const error = new ApiError(await errorMessage(res), res.status);
+      const error = await errorFromResponse(res);
       if (res.status === 401 && auth.kind === "session") config.onUnauthorized?.();
       throw error;
     }
@@ -195,6 +198,7 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
         return { token: tokenRes.access_token, user };
       },
       me,
+      changePassword: (payload) => request<void>("/auth/password", { method: "POST", body: json(payload) }),
     },
     hubs: {
       list: () => request<HubPublic[]>("/hubs"),
@@ -270,22 +274,36 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
   };
 }
 
-/** Reads `{detail}` from an error body; falls back to a status-based message. */
-async function errorMessage(res: Response): Promise<string> {
+/**
+ * The error for a failed response. Its message is `{detail}` from the body,
+ * or a status-based one; `code` and `requirement` are kept when the body
+ * names them.
+ */
+async function errorFromResponse(res: Response): Promise<ApiError> {
+  let body: { detail?: unknown; code?: unknown; requirement?: unknown } = {};
   try {
-    const body: unknown = await res.json();
-    const detail = (body as { detail?: unknown }).detail;
-    if (typeof detail === "string" && detail) return detail;
-    if (Array.isArray(detail)) {
-      const msgs = detail
-        .map((d) => (d && typeof d === "object" && "msg" in d ? String((d as { msg: unknown }).msg) : null))
-        .filter((m): m is string => Boolean(m));
-      if (msgs.length) return msgs.join("; ");
-    }
+    const parsed: unknown = await res.json();
+    if (parsed && typeof parsed === "object") body = parsed;
   } catch {
     // Non-JSON body (proxy HTML, empty response).
   }
-  return defaultMessageForStatus(res.status);
+  const refusal: ApiRefusal = {
+    code: typeof body.code === "string" ? body.code : undefined,
+    requirement: typeof body.requirement === "string" ? body.requirement : undefined,
+  };
+  const message = detailMessage(body.detail) ?? defaultMessageForStatus(res.status);
+  return new ApiError(message, res.status, undefined, refusal);
+}
+
+function detailMessage(detail: unknown): string | null {
+  if (typeof detail === "string" && detail) return detail;
+  if (Array.isArray(detail)) {
+    const msgs = detail
+      .map((d) => (d && typeof d === "object" && "msg" in d ? String((d as { msg: unknown }).msg) : null))
+      .filter((m): m is string => Boolean(m));
+    if (msgs.length) return msgs.join("; ");
+  }
+  return null;
 }
 
 export function parseSseLine(line: string): ChatStreamEvent | null {

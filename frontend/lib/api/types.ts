@@ -29,6 +29,12 @@ export interface RegisterPayload {
   full_name?: string | null;
 }
 
+/** A user's change of their own password. It names no user: the session says whose it is. */
+export interface PasswordChangePayload {
+  current_password: string;
+  new_password: string;
+}
+
 export interface SignInResult {
   token: string;
   user: UserPublic;
