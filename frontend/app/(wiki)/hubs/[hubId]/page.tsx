@@ -24,7 +24,7 @@ export default function HubDashboardPage() {
         actions={
           <div className="flex items-center gap-2">
             <Link
-              href="/chat"
+              href={`/hubs/${hub.id}/chat`}
               className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-[#737686] transition-colors hover:bg-[#F1F4FF] hover:text-[#2563EB]"
               title="Chat"
             >

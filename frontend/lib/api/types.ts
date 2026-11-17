@@ -149,7 +149,7 @@ export interface UserAdminUpdatePayload {
 export interface ChatSessionPublic {
   id: string;
   user_id: string;
-  hub_id: string | null;
+  hub_id: string;
   title: string | null;
   created_at: string;
   updated_at: string;
@@ -182,7 +182,7 @@ export interface ChatSessionDetailPublic extends ChatSessionPublic {
 
 export interface ChatSessionCreatePayload {
   title?: string | null;
-  hub_id?: string | null;
+  hub_id: string;
 }
 
 export interface ChatMessageCreatePayload {
