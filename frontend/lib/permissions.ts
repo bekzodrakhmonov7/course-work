@@ -24,7 +24,7 @@ export function canCreateHub(user: Actor): boolean {
   return !!user && isSystemAdministrator(user.role);
 }
 
-/** Only system administrators may list, create and edit users. */
+/** Only system administrators may list, invite and edit users. */
 export function canManageUsers(user: Actor): boolean {
   return !!user && isSystemAdministrator(user.role);
 }
