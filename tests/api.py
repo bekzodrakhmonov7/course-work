@@ -14,7 +14,7 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from course_work.bootstrap import bootstrap_starter_hub
-from course_work.deps import get_db, get_search_index, get_storage
+from course_work.deps import get_db, get_mailer, get_search_index, get_storage
 from course_work.main import create_app
 from course_work.models import GlobalRole, User
 from course_work.schemas import UserPublic
@@ -22,7 +22,7 @@ from course_work.security import hash_password, signed_link_key
 from course_work.services.attachments import Attachments
 from course_work.services.pages import Pages
 from course_work.services.search_index import SearchIndex
-from tests.fakes import Deferred, FakeStorageService, make_search_index
+from tests.fakes import Deferred, FakeStorageService, RecordingMailer, make_search_index
 
 PASSWORD = "long-secure-password"
 
@@ -33,6 +33,7 @@ class WikiClient(AsyncClient):
     sessions: async_sessionmaker
     search_index: SearchIndex
     storage: FakeStorageService
+    mailer: RecordingMailer
 
 
 @asynccontextmanager
@@ -56,12 +57,16 @@ async def wiki_client(
     app.dependency_overrides[get_db] = override_get_db
     app.dependency_overrides[get_search_index] = lambda: search_index
     app.dependency_overrides[get_storage] = lambda: storage
+    # Email is recorded, never sent: read it from `client.mailer.sent`.
+    mailer = RecordingMailer()
+    app.dependency_overrides[get_mailer] = lambda: mailer
     # The limiter is shared by every application in the process: without this, limits accumulate across tests.
     app.state.limiter.reset()
     async with WikiClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         client.sessions = sessions
         client.search_index = search_index
         client.storage = storage
+        client.mailer = mailer
         yield client
 
 
