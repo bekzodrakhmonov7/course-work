@@ -7,6 +7,7 @@ its place.
 
 import asyncio
 import smtplib
+import ssl
 from dataclasses import dataclass
 from datetime import datetime
 from email.message import EmailMessage
@@ -99,10 +100,18 @@ class SmtpMailer:
 
     def _deliver(self, message: EmailMessage) -> None:
         settings = self._settings
-        connect = smtplib.SMTP_SSL if settings.smtp_tls == "tls" else smtplib.SMTP
-        with connect(settings.smtp_host, settings.smtp_port, timeout=settings.smtp_timeout_seconds) as smtp:
+        # smtplib's own default does not check the server's certificate; this one does,
+        # so nobody between the wiki and the mail server can read the links.
+        verified = ssl.create_default_context()
+        if settings.smtp_tls == "tls":
+            smtp = smtplib.SMTP_SSL(
+                settings.smtp_host, settings.smtp_port, timeout=settings.smtp_timeout_seconds, context=verified
+            )
+        else:
+            smtp = smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=settings.smtp_timeout_seconds)
+        with smtp:
             if settings.smtp_tls == "starttls":
-                smtp.starttls()
+                smtp.starttls(context=verified)
             if settings.smtp_username:
                 smtp.login(settings.smtp_username, settings.smtp_password or "")
             smtp.send_message(message)
