@@ -95,9 +95,19 @@ def create_app() -> FastAPI:
     @app.exception_handler(invitation_rules.InvitationError)
     async def invitation_error_handler(request: Request, exc: invitation_rules.InvitationError):
         # A refused invitation: 502 when the mail server failed, 409 when the address is taken.
+        content: dict = {"detail": str(exc)}
+        if isinstance(exc, invitation_rules.UserDeactivated):
+            # `code` tells a client this is not the refusal for an active user;
+            # `user` is who it may offer to reactivate instead.
+            content["code"] = "user_deactivated"
+            content["user"] = {
+                "id": str(exc.user.id),
+                "email": exc.user.email,
+                "full_name": exc.user.full_name,
+            }
         return JSONResponse(
             status_code=502 if isinstance(exc, invitation_rules.EmailNotSent) else 409,
-            content={"detail": str(exc)},
+            content=content,
         )
 
     @app.exception_handler(PasswordRefused)

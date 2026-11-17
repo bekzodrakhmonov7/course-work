@@ -1,4 +1,4 @@
-import { ApiError, defaultMessageForStatus, type ApiRefusal } from "./errors";
+import { ApiError, defaultMessageForStatus, type ApiRefusal, type DeactivatedUser } from "./errors";
 import type {
   AttachmentPublic,
   ChatMessageCreatePayload,
@@ -285,11 +285,11 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
 
 /**
  * The error for a failed response. Its message is `{detail}` from the body,
- * or a status-based one; `code` and `requirement` are kept when the body
- * names them.
+ * or a status-based one; `code`, `requirement` and `user` are kept when the
+ * body names them.
  */
 async function errorFromResponse(res: Response): Promise<ApiError> {
-  let body: { detail?: unknown; code?: unknown; requirement?: unknown } = {};
+  let body: { detail?: unknown; code?: unknown; requirement?: unknown; user?: unknown } = {};
   try {
     const parsed: unknown = await res.json();
     if (parsed && typeof parsed === "object") body = parsed;
@@ -299,9 +299,18 @@ async function errorFromResponse(res: Response): Promise<ApiError> {
   const refusal: ApiRefusal = {
     code: typeof body.code === "string" ? body.code : undefined,
     requirement: typeof body.requirement === "string" ? body.requirement : undefined,
+    user: namedUser(body.user),
   };
   const message = detailMessage(body.detail) ?? defaultMessageForStatus(res.status);
   return new ApiError(message, res.status, undefined, refusal);
+}
+
+/** The user a refusal names, when the body carries one with an id and an address. */
+function namedUser(value: unknown): DeactivatedUser | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const { id, email, full_name } = value as Record<string, unknown>;
+  if (typeof id !== "string" || typeof email !== "string") return undefined;
+  return { id, email, full_name: typeof full_name === "string" ? full_name : null };
 }
 
 function detailMessage(detail: unknown): string | null {

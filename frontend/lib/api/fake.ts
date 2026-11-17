@@ -1,5 +1,5 @@
 import { PASSWORD_REFUSALS, refusedRequirement } from "../password-rule";
-import { ApiError } from "./errors";
+import { ApiError, USER_DEACTIVATED } from "./errors";
 import type { ApiClient } from "./client";
 import type {
   AttachmentPublic,
@@ -317,9 +317,14 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
       create: async (payload) => {
         requireUser();
         const email = payload.email.toLowerCase();
-        if (state.users.some((u) => u.email.toLowerCase() === email)) {
-          throw new ApiError("A user with this email address already exists", 409);
+        const existing = state.users.find((u) => u.email.toLowerCase() === email);
+        if (existing && !existing.is_active) {
+          throw new ApiError("A deactivated user has this email address", 409, undefined, {
+            code: USER_DEACTIVATED,
+            user: { id: existing.id, email: existing.email, full_name: existing.full_name },
+          });
         }
+        if (existing) throw new ApiError("A user with this email address already exists", 409);
         if (state.invitations.some((i) => i.email === email && i.status === "pending")) {
           throw new ApiError(
             "This email address already has an invitation. Send it again instead of inviting anew",
