@@ -8,6 +8,7 @@ import type {
   ChatStreamEvent,
   HubMembershipPublic,
   HubPublic,
+  InvitationPublic,
   MyHubRole,
   PagePublic,
   PageVersionPublic,
@@ -21,6 +22,7 @@ import type {
 export interface FakeApiState {
   currentUser: UserPublic | null;
   users: UserPublic[];
+  invitations: InvitationPublic[];
   hubs: HubPublic[];
   pages: PagePublic[];
   versions: PageVersionPublic[];
@@ -98,6 +100,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
   const state: FakeApiState = {
     currentUser: null,
     users: [],
+    invitations: [],
     hubs: [],
     pages: [],
     versions: [],
@@ -308,6 +311,31 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         const user = state.users.find((u) => u.id === userId) ?? raise(notFound("User"));
         Object.assign(user, payload);
         return user;
+      },
+    },
+    invitations: {
+      create: async (payload) => {
+        requireUser();
+        const email = payload.email.toLowerCase();
+        if (state.users.some((u) => u.email.toLowerCase() === email)) {
+          throw new ApiError("A user with this email address already exists", 409);
+        }
+        if (state.invitations.some((i) => i.email === email && i.status === "pending")) {
+          throw new ApiError(
+            "This email address already has an invitation. Send it again instead of inviting anew",
+            409
+          );
+        }
+        const invitation: InvitationPublic = {
+          id: nextId("invitation"),
+          email,
+          role: payload.role ?? "user",
+          status: "pending",
+          expires_at: new Date(Date.now() + 72 * 60 * 60 * 1000).toISOString(),
+          created_at: now(),
+        };
+        state.invitations.push(invitation);
+        return invitation;
       },
     },
     chat: {

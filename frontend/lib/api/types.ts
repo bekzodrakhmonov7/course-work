@@ -137,6 +137,21 @@ export interface UserAdminCreatePayload {
   is_active?: boolean;
 }
 
+export interface InvitationCreatePayload {
+  email: string;
+  role?: GlobalRole;
+}
+
+/** An invitation as the API shows it. The link and its token are never part of it. */
+export interface InvitationPublic {
+  id: string;
+  email: string;
+  role: GlobalRole;
+  status: "pending" | "accepted" | "revoked";
+  expires_at: string;
+  created_at: string;
+}
+
 export interface UserAdminUpdatePayload {
   full_name?: string | null;
   is_active?: boolean;

@@ -41,6 +41,9 @@ export default function AdminUsersPage() {
   // Load nothing while the redirect is pending; a denied caller would only get 403s.
   const usersRes = useResource((api) => api.users.list(), [], { fallback: "Failed to load users", enabled: allowed });
   const [createOpen, setCreateOpen] = useState(false);
+  const [inviteOpen, setInviteOpen] = useState(false);
+  // The address the last invitation went to. The link itself is never shown here: it travels only by email.
+  const [invitedEmail, setInvitedEmail] = useState<string | null>(null);
   const [editingUser, setEditingUser] = useState<UserPublic | null>(null);
 
   if (!allowed || !user) return null;
@@ -54,14 +57,20 @@ export default function AdminUsersPage() {
           { label: "Users" },
         ]}
         actions={
-          <Button
-            onClick={() => setCreateOpen(true)}
-            className="gap-1.5"
-            size="sm"
-          >
-            <Icon name="person_add" className="text-[18px]" />
-            Create User
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button onClick={() => setInviteOpen(true)} className="gap-1.5" size="sm">
+              <Icon name="mail" className="text-[18px]" />
+              Invite
+            </Button>
+            <Button
+              onClick={() => setCreateOpen(true)}
+              className="gap-1.5"
+              size="sm"
+            >
+              <Icon name="person_add" className="text-[18px]" />
+              Create User
+            </Button>
+          </div>
         }
       />
       <main className="flex-1 overflow-y-auto px-6 py-6">
@@ -72,6 +81,15 @@ export default function AdminUsersPage() {
               Manage all platform users
             </p>
           </div>
+
+          {invitedEmail && (
+            <p
+              role="status"
+              className="mb-4 rounded-lg border border-[#C3C6D7] bg-[#EFF4FF] px-4 py-3 text-[13px] text-[#0B1C30]"
+            >
+              Invitation sent to {invitedEmail}.
+            </p>
+          )}
 
           {usersRes.status === "loading" ? (
             <div className="flex justify-center py-12">
@@ -139,6 +157,10 @@ export default function AdminUsersPage() {
         />
       )}
 
+      {inviteOpen && (
+        <InviteModal onClose={() => setInviteOpen(false)} onInvited={setInvitedEmail} />
+      )}
+
       {editingUser && (
         <EditUserModal
           user={editingUser}
@@ -187,6 +209,48 @@ function EmptyState({ onCreate }: { onCreate: () => void }) {
         Create User
       </Button>
     </div>
+  );
+}
+
+function InviteModal({
+  onClose,
+  onInvited,
+}: {
+  onClose: () => void;
+  onInvited: (email: string) => void;
+}) {
+  const api = useApiClient();
+  const [email, setEmail] = useState("");
+  const [role, setRole] = useState<GlobalRole>("user");
+
+  async function submit() {
+    const invitation = await api.invitations.create({ email: email.trim(), role });
+    onInvited(invitation.email);
+  }
+
+  return (
+    <FormModal
+      title="Invite"
+      isOpen
+      onClose={onClose}
+      onSubmit={submit}
+      submitLabel="Send invitation"
+      pendingLabel="Sending..."
+      disabled={!email.trim()}
+      errorFallback="Failed to send the invitation"
+    >
+      <p className="text-[13px] text-[#737686]">
+        The wiki emails this address a link that works once, for 72 hours. The person chooses their own name and
+        password.
+      </p>
+      <Input label="Email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoFocus />
+      <Select
+        label="Global role"
+        options={ROLE_OPTIONS}
+        value={role}
+        onChange={(e) => setRole(e.target.value as GlobalRole)}
+      />
+    </FormModal>
   );
 }
 

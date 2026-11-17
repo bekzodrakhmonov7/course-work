@@ -9,8 +9,9 @@ from course_work.config import get_settings
 from course_work.database import AsyncSessionLocal
 from course_work.password_rule import PasswordRefused
 from course_work.rate_limit import limiter
-from course_work.routers import admin, attachments, auth, chat, pages, hubs, users
+from course_work.routers import admin, attachments, auth, chat, invitations, pages, hubs, users
 from course_work.services import attachments as attachment_rules
+from course_work.services import invitations as invitation_rules
 from course_work.services.ai.factory import get_embedding
 from course_work.services.pages import NotFound, PageError
 from course_work.services.search_index import DoclingExtractor, SearchIndex
@@ -91,6 +92,14 @@ def create_app() -> FastAPI:
         )
         return JSONResponse(status_code=status_code, content={"detail": str(exc)})
 
+    @app.exception_handler(invitation_rules.InvitationError)
+    async def invitation_error_handler(request: Request, exc: invitation_rules.InvitationError):
+        # A refused invitation: 502 when the mail server failed, 409 when the address is taken.
+        return JSONResponse(
+            status_code=502 if isinstance(exc, invitation_rules.EmailNotSent) else 409,
+            content={"detail": str(exc)},
+        )
+
     @app.exception_handler(PasswordRefused)
     async def password_refused_handler(request: Request, exc: PasswordRefused):
         # A password that may not be set. `detail` is the sentence for the person;
@@ -102,6 +111,7 @@ def create_app() -> FastAPI:
 
     app.include_router(auth.router)
     app.include_router(users.router)
+    app.include_router(invitations.router)
     app.include_router(hubs.router)
     app.include_router(pages.router)
     app.include_router(admin.router)
