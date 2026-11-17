@@ -1,6 +1,6 @@
 /**
  * The password rule as far as a page can judge it while the person types: the
- * length, and not containing their email address or name. Whether the
+ * length, and not containing a word of their email address or name. Whether the
  * password is on the list of unsafe passwords only the backend knows, and it
  * says so after the form is submitted. The backend's rule is the one that
  * decides (`course_work/password_rule.py`); this mirrors it so the form can
@@ -43,18 +43,26 @@ export function refusedRequirement(
   return null;
 }
 
-// An empty string is contained in every password, so an empty part is skipped.
+/** Shorter parts of a name or an address are not looked for in a password. */
+const MIN_WORD_LENGTH = 4;
 
-/** Whether `password` contains the part of the address before the "@", whatever the letter case. */
-export function containsEmail(password: string, email: string | null | undefined): boolean {
-  const address = (email ?? "").trim().toLowerCase();
-  const at = address.lastIndexOf("@");
-  const localPart = at > 0 ? address.slice(0, at) : address;
-  return localPart !== "" && password.toLowerCase().includes(localPart);
+/** Whether `password` contains a word of `text`: a run of letters and digits at least four characters long. */
+function containsAWordOf(text: string, password: string): boolean {
+  const lowered = password.toLowerCase();
+  return text
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .some((word) => word.length >= MIN_WORD_LENGTH && lowered.includes(word));
 }
 
-/** Whether `password` contains the person's name, whatever the letter case. */
+/** Whether `password` contains a word of the part of the address before the "@", whatever the letter case. */
+export function containsEmail(password: string, email: string | null | undefined): boolean {
+  const address = (email ?? "").trim();
+  const at = address.lastIndexOf("@");
+  return containsAWordOf(at > 0 ? address.slice(0, at) : address, password);
+}
+
+/** Whether `password` contains a word of the person's name, whatever the letter case. */
 export function containsName(password: string, name: string | null | undefined): boolean {
-  const personName = (name ?? "").trim().toLowerCase();
-  return personName !== "" && password.toLowerCase().includes(personName);
+  return containsAWordOf(name ?? "", password);
 }

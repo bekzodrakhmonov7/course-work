@@ -81,7 +81,7 @@ After the migrations, the operator installing the wiki runs this once on the ser
 uv run python -m course_work.first_system_administrator
 ```
 
-It asks in the terminal for an email address, a name and a password (the password twice, without echo), and creates an active system administrator who owns a starter hub. It takes no arguments, so the password never lands in the shell history. The password must be 12 to 128 characters long, must not be on the list of unsafe passwords, and must not contain the email address or the name. Once any user exists, the command refuses and changes nothing.
+It asks in the terminal for an email address, a name and a password (the password twice, without echo), and creates an active system administrator who owns a starter hub. It takes no arguments, so the password never lands in the shell history. The password must be 12 to 128 characters long, must not be on the list of unsafe passwords, and must not contain a word of the name or of the part of the email address before the `@` (words shorter than four characters are not looked for). Once any user exists, the command refuses and changes nothing.
 
 ## Inviting people
 

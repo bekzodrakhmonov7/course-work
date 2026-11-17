@@ -54,6 +54,21 @@ def test_the_letter_case_of_the_email_address_and_the_name_does_not_matter_eithe
     assert refused_requirement("river-maria petrova-stone", email="mp@example.com", name="MARIA PETROVA") == "contains_name"
 
 
+@pytest.mark.parametrize("password", ["mariapetrova2026!", "Petrova-and-the-river", "2026-MARIA-2026"])
+def test_a_password_containing_one_word_of_the_name_is_refused(password):
+    assert refused_requirement(password, email="mp@example.com") == "contains_name"
+
+
+def test_a_password_containing_one_word_of_the_part_before_the_at_sign_is_refused():
+    assert refused_requirement("river-petrova-stone", email="maria.petrova@example.com", name=None) == "contains_email"
+
+
+def test_a_part_of_the_name_or_address_shorter_than_four_characters_is_not_looked_for():
+    # "ed" and "li" are in most passwords; refusing them would refuse almost everything.
+    check_password("wednesday-morning-coffee", email="ed@example.com", name="Ed Li")
+    check_password("river-ann-stone-lee", email="ann.lee@example.com", name="Ann Lee")
+
+
 @pytest.mark.parametrize("name", [None, "", "   "])
 def test_a_person_without_a_name_is_checked_against_the_email_address_only(name):
     check_password("plainlowercaseletters", email=EMAIL, name=name)

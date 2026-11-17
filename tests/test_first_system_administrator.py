@@ -174,13 +174,13 @@ async def test_the_command_cannot_be_run_a_second_time(run_command, sessions):
         ("kv" * 64 + "k", "The password must be at most 128 characters long"),
         ("QwertyUiop123", "The password is on the list of unsafe passwords"),
         ("river-OLGA.root-stone", "The password must not contain your email address"),
-        ("river-olga ROOT-stone", "The password must not contain your name"),
+        ("river-the-ROOT-stone", "The password must not contain your name"),
     ],
 )
 async def test_a_password_that_fails_the_password_rule_is_refused_with_the_reason_and_nothing_is_created(
     run_command, sessions, password, reason
 ):
-    terminal = Terminal(email="olga.root@example.com", name="Olga Root", password=password)
+    terminal = Terminal(email="olga@example.com", name="Olga Root", password=password)
 
     with pytest.raises(Refused) as refusal:
         await run_command(terminal)

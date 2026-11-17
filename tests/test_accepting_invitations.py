@@ -128,7 +128,7 @@ async def test_when_a_user_has_the_address_by_now_the_answer_is_the_same_no_long
     assert response.json() == NOT_VALID
 
 
-# The address invited is nina.novak@example.com and the name entered is Nina Novak.
+# The address invited is nina@example.com and the name entered is Nina Novak.
 @pytest.mark.parametrize(
     ("password", "requirement", "sentence"),
     [
@@ -136,13 +136,13 @@ async def test_when_a_user_has_the_address_by_now_the_answer_is_the_same_no_long
         ("p" * 129, "too_long", "The password must be at most 128 characters long"),
         ("password1234", "unsafe", "The password is on the list of unsafe passwords"),
         ("a-NINA.novak-secret", "contains_email", "The password must not contain your email address"),
-        ("the-nina NOVAK-secret", "contains_name", "The password must not contain your name"),
+        ("the-quiet-NOVAK-secret", "contains_name", "The password must not contain your name"),
     ],
 )
 async def test_a_password_the_rule_refuses_is_refused_with_the_reason_and_the_link_still_works(
     client, root, mailer, sessions, password, requirement, sentence
 ):
-    token = await invited(client, root, mailer, "nina.novak@example.com")
+    token = await invited(client, root, mailer, "nina@example.com")
 
     refused = await accept(client, token, password=password)
 
@@ -150,7 +150,7 @@ async def test_a_password_the_rule_refuses_is_refused_with_the_reason_and_the_li
     assert refused.json() == {"detail": sentence, "code": "password_refused", "requirement": requirement}
     async with sessions() as session:
         assert (await session.scalar(select(Invitation))).status == InvitationStatus.pending
-        assert await session.scalar(select(User).where(User.email == "nina.novak@example.com")) is None
+        assert await session.scalar(select(User).where(User.email == "nina@example.com")) is None
     assert (await accept(client, token)).status_code == 200
 
 

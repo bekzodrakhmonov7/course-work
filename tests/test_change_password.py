@@ -91,13 +91,13 @@ async def test_a_wrong_current_password_is_refused_and_nothing_changes(client: A
         ("kv" * 64 + "k", "too_long", "The password must be at most 128 characters long"),
         ("QwertyUiop123", "unsafe", "The password is on the list of unsafe passwords"),
         ("copper-MARIA.petrova-window", "contains_email", "The password must not contain your email address"),
-        ("copper-maria PETROVA-window", "contains_name", "The password must not contain your name"),
+        ("copper-PETROVA-window", "contains_name", "The password must not contain your name"),
     ],
 )
 async def test_a_new_password_that_breaks_the_password_rule_is_refused_with_the_requirement(
     client: AsyncClient, new_password, requirement, message
 ):
-    header = signed_in(await add_user(client, "maria.petrova@example.com", full_name="Maria Petrova"))
+    header = signed_in(await add_user(client, "maria@example.com", full_name="Maria Petrova"))
 
     response = await client.post(
         "/auth/password", json={"current_password": OLD_PASSWORD, "new_password": new_password}, headers=header
@@ -105,11 +105,11 @@ async def test_a_new_password_that_breaks_the_password_rule_is_refused_with_the_
 
     assert response.status_code == 422, response.text
     assert response.json() == {"detail": message, "code": "password_refused", "requirement": requirement}
-    assert (await sign_in(client, "maria.petrova@example.com", OLD_PASSWORD)).status_code == 200
+    assert (await sign_in(client, "maria@example.com", OLD_PASSWORD)).status_code == 200
 
 
 async def test_a_wrong_current_password_is_reported_before_the_new_password_is_judged(client: AsyncClient):
-    header = signed_in(await add_user(client, "maria.petrova@example.com"))
+    header = signed_in(await add_user(client, "maria@example.com"))
 
     response = await client.post(
         "/auth/password", json={"current_password": "not-the-current-one", "new_password": "short"}, headers=header

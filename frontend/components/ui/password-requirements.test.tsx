@@ -33,14 +33,16 @@ describe("PasswordRequirements", () => {
   });
 
   it("shows a password that contains the part of the address before the @ as unmet, whatever the letter case", () => {
-    render(<PasswordRequirements password="river-maria.PETROVA-stone" {...maria} />);
+    // The name shares no word with the address, so only the address is found in the password.
+    render(<PasswordRequirements password="river-maria.PETROVA-stone" {...maria} name="Anna Sokolova" />);
 
     expect(stateOf(EMAIL)).toBe("unmet");
     expect(stateOf(NAME)).toBe("met");
   });
 
   it("shows a password that contains the name as unmet, whatever the letter case", () => {
-    render(<PasswordRequirements password="river-MARIA petrova-stone" {...maria} />);
+    // The address shares no word with the name, so only the name is found in the password.
+    render(<PasswordRequirements password="river-MARIA petrova-stone" {...maria} email="mp@example.com" />);
 
     expect(stateOf(NAME)).toBe("unmet");
     expect(stateOf(EMAIL)).toBe("met");

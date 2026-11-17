@@ -1,9 +1,12 @@
 """The one rule that decides whether a password may be set.
 
 A password is 12 to 128 characters long, is not on the list of unsafe
-passwords, and does not contain the person's email address, the part of it
-before the "@", or their name. Letter case is ignored in the comparisons. No
-character classes are required (NIST SP 800-63B).
+passwords, and does not contain a word of the person's name or of the part of
+their email address before the "@". A word is a run of letters and digits at
+least four characters long: "Nina Petrova" forbids "nina" and "petrova", so
+"ninapetrova2026" is refused, and the address ed@example.com forbids nothing,
+or every password with "ed" in it would be refused. Letter case is ignored in
+the comparisons. No character classes are required (NIST SP 800-63B).
 
 The rule is applied when a password is set, never at sign-in, so a password
 stored before the rule existed keeps working.
@@ -15,12 +18,15 @@ added by hand. Shorter ones are left out because the length requirement
 already refuses them. Nothing outside the repository is asked.
 """
 
+import re
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
 MIN_LENGTH = 12
 MAX_LENGTH = 128
+# Shorter parts of a name or an address are not looked for in a password.
+MIN_WORD_LENGTH = 4
 
 Requirement = Literal["too_short", "too_long", "unsafe", "contains_email", "contains_name"]
 
@@ -64,12 +70,13 @@ def check_password(password: str, *, email: str, name: str | None) -> None:
     if folded in _unsafe_passwords():
         raise PasswordRefused("unsafe")
 
-    # An empty string is contained in every password, so an empty part is skipped.
-    address = email.strip().casefold()
-    local_part = address.rpartition("@")[0] or address
-    if local_part and local_part in folded:
+    local_part = email.strip().rpartition("@")[0] or email
+    if _contains_a_word_of(local_part, folded):
         raise PasswordRefused("contains_email")
-
-    person_name = (name or "").strip().casefold()
-    if person_name and person_name in folded:
+    if _contains_a_word_of(name or "", folded):
         raise PasswordRefused("contains_name")
+
+
+def _contains_a_word_of(text: str, folded_password: str) -> bool:
+    words = re.split(r"[\W_]+", text.casefold())
+    return any(len(word) >= MIN_WORD_LENGTH and word in folded_password for word in words)
