@@ -94,6 +94,9 @@ def create_app() -> FastAPI:
 
     @app.exception_handler(invitation_rules.InvitationError)
     async def invitation_error_handler(request: Request, exc: invitation_rules.InvitationError):
+        if isinstance(exc, invitation_rules.InvitationNotValid):
+            # A link that cannot be accepted. `code` lets the page tell this from any other refusal.
+            return JSONResponse(status_code=410, content={"detail": str(exc), "code": "invitation_not_valid"})
         # A refused invitation: 502 when the mail server failed, 409 when the address is taken.
         return JSONResponse(
             status_code=502 if isinstance(exc, invitation_rules.EmailNotSent) else 409,

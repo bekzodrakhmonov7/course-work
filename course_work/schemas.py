@@ -1,7 +1,9 @@
 from datetime import datetime
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, computed_field
+from typing import Annotated
+
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, StringConstraints, computed_field
 
 from course_work.models import GlobalRole, HubRole, InvitationStatus
 from course_work.services.attachments import is_image
@@ -57,6 +59,15 @@ class InvitationPublic(BaseModel):
     status: InvitationStatus
     expires_at: datetime
     created_at: datetime
+
+
+class InvitationAccept(BaseModel):
+    """What the invited person sends: the token from the link, their name and the password they chose."""
+
+    token: str
+    full_name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+    # Whether the password may be set is the password rule's decision.
+    password: str
 
 
 class UserBrief(BaseModel):

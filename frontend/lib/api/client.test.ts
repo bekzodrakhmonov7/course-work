@@ -172,6 +172,39 @@ describe("createApiClient: auth", () => {
     expect(String(meCall[0])).toBe("/api/auth/me");
     expect(meCall[1]?.headers).toMatchObject({ Authorization: "Bearer fresh" });
   });
+
+  it("accepting an invitation sends no session, even when one exists, then loads the new user with the token it got", async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(jsonResponse({ access_token: "fresh", token_type: "bearer" }))
+      .mockResolvedValueOnce(jsonResponse({ id: "u2", email: "nina@example.com", role: "user" }));
+    const { client } = makeClient(fetchMock, { getToken: () => "someone-elses" });
+    const payload = { token: "link-token", full_name: "Nina Novak", password: "a-long-enough-password" };
+
+    const result = await client.invitations.accept(payload);
+
+    expect(result).toMatchObject({ token: "fresh", user: { id: "u2" } });
+    const [acceptCall, meCall] = fetchMock.mock.calls;
+    expect(String(acceptCall[0])).toBe("/api/invitations/accept");
+    expect(acceptCall[1]?.method).toBe("POST");
+    expect(acceptCall[1]?.body).toBe(JSON.stringify(payload));
+    expect((acceptCall[1]?.headers as Record<string, string>).Authorization).toBeUndefined();
+    expect(String(meCall[0])).toBe("/api/auth/me");
+    expect(meCall[1]?.headers).toMatchObject({ Authorization: "Bearer fresh" });
+  });
+
+  it("an invitation link that is no longer valid is the kind 'gone', with the backend's sentence", async () => {
+    const detail = "This invitation is no longer valid. Ask a system administrator for a new one";
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(jsonResponse({ detail, code: "invitation_not_valid" }, { status: 410 }));
+    const { client, onUnauthorized } = makeClient(fetchMock);
+
+    const err = await client.invitations.accept({ token: "t", full_name: "N", password: "p" }).catch((e) => e);
+
+    expect(err).toMatchObject({ status: 410, kind: "gone", message: detail });
+    expect(onUnauthorized).not.toHaveBeenCalled();
+  });
 });
 
 describe("createApiClient: chat streaming", () => {

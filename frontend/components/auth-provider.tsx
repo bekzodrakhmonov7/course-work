@@ -10,13 +10,24 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { createApiClient, type ApiClient, type RegisterPayload, type UserPublic } from "@/lib/api";
+import {
+  createApiClient,
+  type ApiClient,
+  type InvitationAcceptPayload,
+  type RegisterPayload,
+  type UserPublic,
+} from "@/lib/api";
 
 interface AuthContextValue {
   user: UserPublic | null;
   isLoading: boolean;
   signIn: (email: string, password: string) => Promise<UserPublic>;
   register: (payload: RegisterPayload) => Promise<UserPublic>;
+  /**
+   * Accepts an invitation and signs the new user in. Works signed out, and
+   * replaces the session of whoever was signed in in this browser.
+   */
+  acceptInvitation: (payload: InvitationAcceptPayload) => Promise<UserPublic>;
   signOut: () => void;
 }
 
@@ -104,9 +115,18 @@ export function AuthProvider({ children, client }: { children: ReactNode; client
     [api, signIn]
   );
 
+  const acceptInvitation = useCallback(
+    async (payload: InvitationAcceptPayload) => {
+      const result = await api.invitations.accept(payload);
+      setSession(result.token, result.user);
+      return result.user;
+    },
+    [api, setSession]
+  );
+
   const value = useMemo<AuthContextValue>(
-    () => ({ user, isLoading, signIn, register, signOut: clearSession }),
-    [user, isLoading, signIn, register, clearSession]
+    () => ({ user, isLoading, signIn, register, acceptInvitation, signOut: clearSession }),
+    [user, isLoading, signIn, register, acceptInvitation, clearSession]
   );
 
   return (

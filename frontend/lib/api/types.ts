@@ -136,6 +136,13 @@ export interface InvitationCreatePayload {
   role?: GlobalRole;
 }
 
+/** What the invited person sends: the token from the link, their name and the password they chose. */
+export interface InvitationAcceptPayload {
+  token: string;
+  full_name: string;
+  password: string;
+}
+
 /** An invitation as the API shows it. The link and its token are never part of it. */
 export interface InvitationPublic {
   id: string;
