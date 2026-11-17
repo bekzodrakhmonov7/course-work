@@ -7,6 +7,7 @@ import {
   canEditPages,
   canManageHub,
   canManageUsers,
+  canSeeHubDirectory,
 } from "./permissions";
 
 const GLOBAL_ROLES: GlobalRole[] = ["user", "admin"];
@@ -35,8 +36,16 @@ describe("questions about a user", () => {
     expect(canManageUsers(fakeUser({ role }))).toBe(expected);
   });
 
+  it.each<[GlobalRole, boolean]>([
+    ["user", false],
+    ["admin", true],
+  ])("canSeeHubDirectory: global %s → %s", (role, expected) => {
+    expect(canSeeHubDirectory(fakeUser({ role }))).toBe(expected);
+  });
+
   it("nobody signed in may do nothing", () => {
     for (const user of [null, undefined]) {
+      expect(canSeeHubDirectory(user)).toBe(false);
       expect(canCreateHub(user)).toBe(false);
       expect(canManageUsers(user)).toBe(false);
     }

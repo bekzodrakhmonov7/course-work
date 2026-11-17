@@ -8,7 +8,7 @@ import { useAuth } from "@/components/auth-provider";
 import { Spinner } from "@/components/ui/spinner";
 import { Icon } from "@/components/ui/icon";
 import { cn } from "@/lib/utils";
-import { canEditPages, canManageUsers } from "@/lib/permissions";
+import { canEditPages, canManageUsers, canSeeHubDirectory } from "@/lib/permissions";
 import { useHubs } from "./hub-list-provider";
 import { useHub } from "./hub-provider";
 import { useChatSessions } from "./chat-sessions-provider";
@@ -288,6 +288,19 @@ export function WikiSidebar() {
                   <Icon name="people" className="text-[18px]" />
                   {!collapsed && <span className="text-[13px] font-medium">Users</span>}
                 </Link>
+                {canSeeHubDirectory(user) && (
+                  <Link
+                    href="/admin/hubs"
+                    title="Hub directory"
+                    className={cn(
+                      "flex items-center gap-3 text-[#737686] hover:bg-[#EAEDFF] transition-all px-3 py-1.5 rounded-lg",
+                      collapsed && "justify-center px-2"
+                    )}
+                  >
+                    <Icon name="hub" className="text-[18px]" />
+                    {!collapsed && <span className="text-[13px] font-medium">Hubs</span>}
+                  </Link>
+                )}
               </div>
             </div>
           )}

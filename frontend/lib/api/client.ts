@@ -7,6 +7,7 @@ import type {
   ChatSessionPublic,
   ChatStreamEvent,
   HubCreatePayload,
+  HubDirectoryEntry,
   HubMembershipAssignPayload,
   HubMembershipPublic,
   HubPublic,
@@ -53,6 +54,8 @@ export interface ApiClient {
     myRole(hubId: string): Promise<MyHubRole>;
     listMembers(hubId: string): Promise<HubMembershipPublic[]>;
     assignMember(hubId: string, payload: HubMembershipAssignPayload): Promise<HubMembershipPublic>;
+    /** The hub directory: every hub, for system administrators only. */
+    directory(): Promise<HubDirectoryEntry[]>;
   };
   pages: {
     list(hubId: string): Promise<PagePublic[]>;
@@ -204,6 +207,7 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
       listMembers: (hubId) => request<HubMembershipPublic[]>(`/hubs/${hubId}/members`),
       assignMember: (hubId, payload) =>
         request<HubMembershipPublic>(`/hubs/${hubId}/members`, { method: "POST", body: json(payload) }),
+      directory: () => request<HubDirectoryEntry[]>("/admin/hubs"),
     },
     pages: {
       list: (hubId) => request<PagePublic[]>(`/hubs/${hubId}/pages`),

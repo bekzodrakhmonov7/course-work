@@ -47,6 +47,15 @@ export interface HubCreatePayload {
   description?: string | null;
 }
 
+/** A hub as the hub directory shows it to system administrators: no content, no members. */
+export interface HubDirectoryEntry {
+  id: string;
+  name: string;
+  description: string | null;
+  /** Whether a member with the hub role `admin` is not deactivated. */
+  has_active_hub_administrator: boolean;
+}
+
 export interface MyHubRole {
   role: HubRole | null;
   global_role: GlobalRole;
