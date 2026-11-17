@@ -11,7 +11,14 @@ import { Spinner } from "@/components/ui/spinner";
 import { ErrorBanner } from "@/components/ui/error-banner";
 import { useAsyncAction } from "@/components/ui/use-async-action";
 import { PasswordToggle } from "@/components/ui/password-toggle";
-import { PasswordRequirements, passwordProblem } from "@/components/ui/password-requirements";
+import { PasswordRequirements } from "@/components/ui/password-requirements";
+import { PASSWORD_REFUSALS, refusedRequirement } from "@/lib/password-rule";
+
+/** The API's refusal of one particular password. */
+interface Refusal {
+  password: string;
+  requirement: string;
+}
 
 /**
  * Where an invitation link leads: <public address>/accept-invitation?token=<token>.
@@ -37,20 +44,25 @@ function AcceptInvitation() {
   const [showPassword, setShowPassword] = useState(false);
   // One state for every reason a link cannot be used; the page never learns which it was.
   const [notValid, setNotValid] = useState(!token);
+  const [refusal, setRefusal] = useState<Refusal | null>(null);
 
   // Validation failures and API rejections both surface through the banner.
   const submit = useAsyncAction(
     async () => {
       const name = fullName.trim();
       if (!name) throw new Error("Your name is required");
-      const problem = passwordProblem(password, { name });
-      if (problem) throw new Error(problem);
+      // The invited address is not known here: the server judges that requirement.
+      const failed = refusedRequirement(password, { name });
+      if (failed) throw new Error(PASSWORD_REFUSALS[failed]);
       try {
         await acceptInvitation({ token, full_name: name, password });
       } catch (err) {
         if (isApiError(err, "gone")) {
           setNotValid(true);
           return;
+        }
+        if (isApiError(err) && err.code === "password_refused" && err.requirement) {
+          setRefusal({ password, requirement: err.requirement });
         }
         throw err;
       }
@@ -100,7 +112,11 @@ function AcceptInvitation() {
           trailing={<PasswordToggle shown={showPassword} onToggle={() => setShowPassword(!showPassword)} />}
         />
 
-        <PasswordRequirements password={password} name={fullName} />
+        <PasswordRequirements
+          password={password}
+          name={fullName}
+          refused={refusal?.password === password ? refusal.requirement : null}
+        />
 
         <Button
           type="submit"

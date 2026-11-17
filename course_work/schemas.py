@@ -26,6 +26,14 @@ class UserAdminCreate(UserCreate):
     is_active: bool = True
 
 
+class PasswordChange(BaseModel):
+    """A user's change of their own password. It names no user: the session says whose it is."""
+
+    current_password: str
+    # Whether the new password may be set is the password rule's decision, made in the route.
+    new_password: str
+
+
 class UserAdminUpdate(BaseModel):
     full_name: str | None = Field(default=None, max_length=200)
     is_active: bool | None = None

@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
-import { ApiError } from "@/lib/api";
 import { createFakeApi, fakeInvitation, fakeUser, type FakeApi } from "@/lib/api/fake";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
 import AcceptInvitationPage from "./page";
@@ -45,22 +44,22 @@ describe("AcceptInvitationPage", () => {
   it("shows the password requirements and checks them as the person types", () => {
     renderWithApi(<AcceptInvitationPage />, invitedNina());
 
-    expect(requirement("12 to 128 characters")).toBe("pending");
+    expect(requirement("12 to 128 characters long")).toBe("pending");
     expect(requirement("Does not contain your name")).toBe("pending");
     expect(screen.getByText(/does not contain your email address/i)).toBeTruthy();
     expect(screen.getByText(/not on the list of unsafe passwords/i)).toBeTruthy();
 
     type(nameField(), "Nina Novak");
     type(passwordField(), "short");
-    expect(requirement("12 to 128 characters")).toBe("unmet");
+    expect(requirement("12 to 128 characters long")).toBe("unmet");
     expect(requirement("Does not contain your name")).toBe("met");
 
     type(passwordField(), "my-NINA novak-password");
-    expect(requirement("12 to 128 characters")).toBe("met");
+    expect(requirement("12 to 128 characters long")).toBe("met");
     expect(requirement("Does not contain your name")).toBe("unmet");
 
     type(passwordField(), PASSWORD);
-    expect(requirement("12 to 128 characters")).toBe("met");
+    expect(requirement("12 to 128 characters long")).toBe("met");
     expect(requirement("Does not contain your name")).toBe("met");
   });
 
@@ -93,24 +92,34 @@ describe("AcceptInvitationPage", () => {
   });
 
   it("tells the person after submitting that the password is on the list of unsafe passwords, and lets them try again", async () => {
-    const api = invitedNina();
-    const accept = api.invitations.accept;
-    api.invitations.accept = async () => {
-      throw new ApiError("The password is on the list of unsafe passwords", 422);
-    };
+    const api = invitedNina({ unsafePasswords: ["password1234"] });
     renderWithApi(<AcceptInvitationPage />, api);
 
     type(nameField(), "Nina Novak");
     type(passwordField(), "password1234");
+    expect(requirement(/not on the list of unsafe passwords/i)).toBe("pending");
     submit();
 
     expect(await screen.findByText("The password is on the list of unsafe passwords")).toBeTruthy();
+    expect(requirement(/^Is on the list of unsafe passwords/)).toBe("unmet");
     expect(navigation.replace).not.toHaveBeenCalled();
+    expect(api.state.invitations[0].status).toBe("pending");
 
-    api.invitations.accept = accept;
     type(passwordField(), PASSWORD);
+    expect(requirement(/not on the list of unsafe passwords/i)).toBe("pending");
     submit();
     await waitFor(() => expect(navigation.replace).toHaveBeenCalledWith("/dashboard"));
+  });
+
+  it("marks the requirement about the email address once the server, which knows the invited address, refuses", async () => {
+    renderWithApi(<AcceptInvitationPage />, invitedNina());
+
+    type(nameField(), "N. Novak");
+    type(passwordField(), "nina-is-my-secret");
+    submit();
+
+    expect(await screen.findByText("The password must not contain your email address")).toBeTruthy();
+    expect(requirement("Does not contain your email address")).toBe("unmet");
   });
 
   it.each([
