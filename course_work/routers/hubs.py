@@ -5,9 +5,9 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from course_work.deps import HUB_READ_ROLES, get_current_user, get_db, get_hub_or_404, require_hub_access, require_hub_role, require_admin
-from course_work.hub_administrators import get_user_to_name_hub_administrator, give_hub_role
+from course_work.hub_administrators import get_user_to_add_by_email, get_user_to_name_hub_administrator, give_hub_role
 from course_work.models import Hub, HubMembership, HubRole, User
-from course_work.schemas import HubCreate, HubMembershipAssign, HubMembershipPublic, HubPublic, MyHubRoleResponse
+from course_work.schemas import HubCreate, HubMemberPublic, HubMembershipAssign, HubPublic, MyHubRoleResponse
 
 router = APIRouter(prefix="/hubs", tags=["hubs"])
 
@@ -75,32 +75,41 @@ async def my_hub_role(
     return {"role": membership.role}
 
 
-@router.post("/{hub_id}/members", response_model=HubMembershipPublic)
+@router.post("/{hub_id}/members", response_model=HubMemberPublic)
 async def assign_hub_member(
     hub_id: UUID,
     payload: HubMembershipAssign,
     session: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
-) -> HubMembership:
+) -> HubMemberPublic:
+    """Give a hub role to a user: a new member by exact email address, or anyone by user id.
+
+    A hub administrator needs no list of users to add a member (ADR 0008).
+    """
     await get_hub_or_404(session, hub_id)
     await require_hub_role(session, hub_id, current_user, {HubRole.admin})
-    user = await session.get(User, payload.user_id)
-    if user is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
-    return await give_hub_role(session, hub_id, payload.user_id, payload.role)
+    if payload.email is not None:
+        user = await get_user_to_add_by_email(session, payload.email)
+    else:
+        user = await session.get(User, payload.user_id)
+        if user is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    return HubMemberPublic.of(await give_hub_role(session, hub_id, user.id, payload.role), user)
 
 
-@router.get("/{hub_id}/members", response_model=list[HubMembershipPublic])
+@router.get("/{hub_id}/members", response_model=list[HubMemberPublic])
 async def list_hub_members(
     hub_id: UUID,
     session: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
-) -> list[HubMembership]:
+) -> list[HubMemberPublic]:
+    """The hub's members with their names and email addresses, for its hub administrators."""
     await get_hub_or_404(session, hub_id)
     await require_hub_role(session, hub_id, current_user, {HubRole.admin})
-    result = await session.scalars(
-        select(HubMembership)
+    rows = await session.execute(
+        select(HubMembership, User)
+        .join(User, User.id == HubMembership.user_id)
         .where(HubMembership.hub_id == hub_id)
         .order_by(HubMembership.created_at.desc())
     )
-    return list(result)
+    return [HubMemberPublic.of(membership, user) for membership, user in rows]

@@ -71,10 +71,17 @@ export interface HubMembershipPublic {
   updated_at: string;
 }
 
-export interface HubMembershipAssignPayload {
-  user_id: string;
-  role: HubRole;
+/** A member as the hub's list of members shows them to a hub administrator: the membership and whose it is. */
+export interface HubMemberPublic extends HubMembershipPublic {
+  email: string;
+  full_name: string | null;
 }
+
+/** A hub role for one user, named by id or by their exact email address: one of the two. */
+export type HubMembershipAssignPayload = { role: HubRole } & (
+  | { user_id: string; email?: never }
+  | { email: string; user_id?: never }
+);
 
 export interface AttachmentPublic {
   id: string;

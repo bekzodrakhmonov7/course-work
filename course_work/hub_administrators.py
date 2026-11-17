@@ -48,6 +48,21 @@ async def get_user_to_name_hub_administrator(session: AsyncSession, user_id: UUI
     return user
 
 
+async def get_user_to_add_by_email(session: AsyncSession, email: str) -> User:
+    """The user a hub administrator adds by exact email address: 404 when no user has it, 400 for a deactivated user.
+
+    The address is compared as signing in compares it: lower-cased against the stored one.
+    """
+    user = await session.scalar(select(User).where(User.email == email.lower()))
+    if user is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No user has this email address.")
+    if not user.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="A deactivated user cannot be added to a hub."
+        )
+    return user
+
+
 async def give_hub_role(session: AsyncSession, hub_id: UUID, user_id: UUID, role: HubRole) -> HubMembership:
     """Make the user a member of the hub with this hub role, or change the hub role they have.
 

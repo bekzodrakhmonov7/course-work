@@ -1,19 +1,18 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { useRouter, useParams } from "next/navigation";
 import { useActiveHub, useApiClient, useHubPermissions, useRequireAccess, WikiTopbar } from "@/components/shell";
 import { Button } from "@/components/ui/button";
 import { FormModal } from "@/components/ui/form-modal";
+import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import { Icon } from "@/components/ui/icon";
 import { ErrorBanner } from "@/components/ui/error-banner";
 import { Table, Thead, Tbody, Tr, Th, Td } from "@/components/ui/table";
 import { useResource } from "@/components/ui/use-resource";
-import { useAuth } from "@/components/auth-provider";
-import type { HubRole, UserPublic } from "@/lib/api";
-import { canSeeAdminArea } from "@/lib/permissions";
+import type { HubMemberPublic, HubMembershipAssignPayload, HubRole } from "@/lib/api";
 import { userOption, type UserOption } from "@/lib/user-options";
 import { formatDate } from "@/lib/utils";
 
@@ -32,51 +31,20 @@ export default function HubSettingsPage() {
   const { canManageHub } = useHubPermissions();
   const allowed = useRequireAccess(canManageHub, `/hubs/${hubId}`);
 
-  // The list of users is the system administrators'. A hub administrator who is not one
-  // still sees the members and changes their hub roles, but has nobody to add from.
-  const { user: me } = useAuth();
-  const mayListUsers = canSeeAdminArea(me);
-
-  const settings = useResource(
-    async (client) => {
-      const [members, users] = await Promise.all([
-        client.hubs.listMembers(hubId),
-        mayListUsers ? client.users.list() : null,
-      ]);
-      return { members, users };
-    },
-    [hubId, mayListUsers],
+  // Membership is decided inside the hub: the list of members carries each member's name and
+  // email address, and the list of users is never asked for, whatever the caller's global role.
+  const members = useResource(
+    (client) => client.hubs.listMembers(hubId),
+    [hubId],
     // Load nothing while the redirect is pending; a denied caller would only get 403s.
     { fallback: "Failed to load hub settings", enabled: allowed }
   );
-  const members = settings.data?.members;
-  const users = settings.data?.users;
-  const [assignOpen, setAssignOpen] = useState(false);
+  const [dialog, setDialog] = useState<"add" | "change" | null>(null);
 
-  /** The users this page knows: all of them with the list of users, the signed-in one without. */
-  const userMap = useMemo(() => {
-    const map = new Map<string, UserPublic>();
-    if (me) map.set(me.id, me);
-    users?.forEach((u) => map.set(u.id, u));
-    return map;
-  }, [me, users]);
-
-  /** Whom a hub role can be given to: any user with the list of users, the current members without. */
-  const assignableUsers = useMemo(() => {
-    if (users) return users.map(userOption);
-    return (members ?? []).map((m) => {
-      const known = userMap.get(m.user_id);
-      return known ? userOption(known) : { value: m.user_id, label: m.user_id };
-    });
-  }, [users, members, userMap]);
-
-  /** Rejections surface in the modal's banner; it closes itself on success. */
-  async function handleAssign(userId: string, role: HubRole) {
-    const assigned = await api.hubs.assignMember(hubId, { user_id: userId, role });
-    settings.setData((current) => ({
-      ...current,
-      members: [...current.members.filter((m) => m.user_id !== assigned.user_id), assigned],
-    }));
+  /** Rejections surface in the open dialog's banner; it closes itself on success. */
+  async function giveHubRole(payload: HubMembershipAssignPayload) {
+    const given = await api.hubs.assignMember(hubId, payload);
+    members.setData((current) => [...current.filter((m) => m.user_id !== given.user_id), given]);
   }
 
   if (!allowed) return null;
@@ -103,9 +71,9 @@ export default function HubSettingsPage() {
       />
       <main className="flex-1 overflow-y-auto px-6 py-6">
         <div className="mx-auto max-w-5xl space-y-6">
-          {settings.status === "error" ? (
-            <ErrorBanner message={settings.error.message} />
-          ) : settings.status === "loading" ? (
+          {members.status === "error" ? (
+            <ErrorBanner message={members.error.message} />
+          ) : members.status === "loading" ? (
             <div className="flex justify-center py-12">
               <Spinner className="h-8 w-8" />
             </div>
@@ -124,16 +92,27 @@ export default function HubSettingsPage() {
                   <h2 className="text-xl font-semibold text-[#0B1C30]">
                     Members
                   </h2>
-                  <Button
-                    onClick={() => setAssignOpen(true)}
-                    size="sm"
-                    className="gap-1.5"
-                  >
-                    <Icon name="person_add" className="text-[18px]" />
-                    Assign role
-                  </Button>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      variant="secondary"
+                      onClick={() => setDialog("change")}
+                      size="sm"
+                      className="gap-1.5"
+                    >
+                      <Icon name="manage_accounts" className="text-[18px]" />
+                      Change role
+                    </Button>
+                    <Button
+                      onClick={() => setDialog("add")}
+                      size="sm"
+                      className="gap-1.5"
+                    >
+                      <Icon name="person_add" className="text-[18px]" />
+                      Add member
+                    </Button>
+                  </div>
                 </div>
-                {settings.data.members.length === 0 ? (
+                {members.data.length === 0 ? (
                   <p className="text-[13px] text-[#737686]">No members yet.</p>
                 ) : (
                   <Table>
@@ -145,25 +124,22 @@ export default function HubSettingsPage() {
                       </Tr>
                     </Thead>
                     <Tbody>
-                      {settings.data.members.map((member) => {
-                        const u = userMap.get(member.user_id);
-                        return (
-                          <Tr key={member.user_id}>
-                            <Td className="text-sm font-medium text-[#0B1C30]">
-                              {u?.full_name || "(no name)"}
-                              <div className="text-[12px] font-normal text-[#737686]">
-                                {u?.email || member.user_id}
-                              </div>
-                            </Td>
-                            <Td>
-                              <RoleBadge role={member.role} />
-                            </Td>
-                            <Td className="text-[#737686]">
-                              {formatDate(member.updated_at)}
-                            </Td>
-                          </Tr>
-                        );
-                      })}
+                      {members.data.map((member) => (
+                        <Tr key={member.user_id}>
+                          <Td className="text-sm font-medium text-[#0B1C30]">
+                            {member.full_name || "(no name)"}
+                            <div className="text-[12px] font-normal text-[#737686]">
+                              {member.email}
+                            </div>
+                          </Td>
+                          <Td>
+                            <RoleBadge role={member.role} />
+                          </Td>
+                          <Td className="text-[#737686]">
+                            {formatDate(member.updated_at)}
+                          </Td>
+                        </Tr>
+                      ))}
                     </Tbody>
                   </Table>
                 )}
@@ -173,47 +149,98 @@ export default function HubSettingsPage() {
         </div>
       </main>
 
-      {assignOpen && (
-        <AssignRoleModal
-          onClose={() => setAssignOpen(false)}
-          onAssign={handleAssign}
-          options={assignableUsers}
-          canAddMembers={mayListUsers}
+      {dialog === "add" && (
+        <AddMemberModal
+          onClose={() => setDialog(null)}
+          onAdd={(email, role) => giveHubRole({ email, role })}
+        />
+      )}
+      {dialog === "change" && (
+        <ChangeRoleModal
+          onClose={() => setDialog(null)}
+          onChange={(userId, role) => giveHubRole({ user_id: userId, role })}
+          options={(members.data ?? []).map(memberOption)}
         />
       )}
     </>
   );
 }
 
-function AssignRoleModal({
+/** A member as a picker option, labelled as every user picker labels a user. */
+function memberOption(member: HubMemberPublic): UserOption {
+  return userOption({ id: member.user_id, email: member.email, full_name: member.full_name });
+}
+
+/** The one way to add a member, the same for everyone: the user's exact email address and a hub role. */
+function AddMemberModal({
   onClose,
-  onAssign,
-  options,
-  canAddMembers,
+  onAdd,
 }: {
   onClose: () => void;
-  onAssign: (userId: string, role: HubRole) => Promise<void>;
+  onAdd: (email: string, role: HubRole) => Promise<void>;
+}) {
+  const [email, setEmail] = useState("");
+  const [role, setRole] = useState<HubRole>("viewer");
+
+  return (
+    <FormModal
+      title="Add member"
+      isOpen
+      onClose={onClose}
+      onSubmit={() => onAdd(email.trim(), role)}
+      submitLabel="Add"
+      pendingLabel="Adding..."
+      disabled={!email.trim()}
+      errorFallback="Failed to add member"
+    >
+      <Input
+        label="Email address"
+        type="email"
+        placeholder="name@example.com"
+        value={email}
+        onChange={(e) => setEmail(e.target.value)}
+      />
+      <Select
+        label="Role"
+        options={ROLE_OPTIONS}
+        value={role}
+        onChange={(e) => setRole(e.target.value as HubRole)}
+      />
+      <p className="flex items-start gap-1.5 text-[13px] text-[#737686]">
+        <Icon name="info" className="mt-0.5 text-[16px]" />
+        Type the exact email address the user signs in with.
+      </p>
+    </FormModal>
+  );
+}
+
+function ChangeRoleModal({
+  onClose,
+  onChange,
+  options,
+}: {
+  onClose: () => void;
+  onChange: (userId: string, role: HubRole) => Promise<void>;
+  /** The hub's members. */
   options: UserOption[];
-  /** Whether `options` reaches beyond the hub's members, so that assigning can add one. */
-  canAddMembers: boolean;
 }) {
   const [userId, setUserId] = useState("");
   const [role, setRole] = useState<HubRole>("viewer");
 
   return (
     <FormModal
-      title="Assign role"
+      title="Change role"
       isOpen
       onClose={onClose}
-      onSubmit={() => onAssign(userId, role)}
-      submitLabel="Assign"
-      pendingLabel="Assigning..."
+      onSubmit={() => onChange(userId, role)}
+      submitLabel="Change"
+      pendingLabel="Changing..."
       disabled={!userId}
-      errorFallback="Failed to assign role"
+      errorFallback="Failed to change role"
     >
       <Select
-        label="User"
-        placeholder="Select a user"
+        label="Member"
+        placeholder="Select a member"
         options={options}
         value={userId}
         onChange={(e) => setUserId(e.target.value)}
@@ -224,12 +251,6 @@ function AssignRoleModal({
         value={role}
         onChange={(e) => setRole(e.target.value as HubRole)}
       />
-      <p className="flex items-start gap-1.5 text-[13px] text-[#737686]">
-        <Icon name="info" className="mt-0.5 text-[16px]" />
-        {canAddMembers
-          ? "Assigning an existing member changes their role."
-          : "Only the hub's members are listed: you can change the hub role of a member."}
-      </p>
     </FormModal>
   );
 }

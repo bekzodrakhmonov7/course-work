@@ -118,6 +118,53 @@ describe("createFakeApi: who may do what, as the server decides it", () => {
     }
   });
 
+  it("adds a member by exact email address, compared as signing in compares it, and lists members with name and address", async () => {
+    const { hub, hubAdministrator, outsider, as } = hubWithItsHubAdministrator();
+    const api = as(hubAdministrator);
+
+    const added = await api.hubs.assignMember(hub.id, { email: "Out@Example.com", role: "editor" });
+
+    expect(added).toMatchObject({ user_id: outsider.id, role: "editor", email: "out@example.com", full_name: "Someone" });
+    expect((await api.hubs.listMembers(hub.id)).map((m) => [m.email, m.full_name, m.role])).toEqual([
+      ["lead@example.com", "Someone", "admin"],
+      ["out@example.com", "Someone", "editor"],
+    ]);
+  });
+
+  it("refuses an address that belongs to no user, a deactivated user, and anyone but a hub administrator", async () => {
+    const { hub, hubAdministrator, systemAdministrator, outsider, as } = hubWithItsHubAdministrator();
+    const api = as(hubAdministrator);
+
+    for (const email of ["nobody@example.com", "out@example", "out"]) {
+      await expect(api.hubs.assignMember(hub.id, { email, role: "viewer" })).rejects.toMatchObject({
+        status: 404,
+        message: "No user has this email address.",
+      });
+    }
+    outsider.is_active = false;
+    await expect(api.hubs.assignMember(hub.id, { email: "out@example.com", role: "viewer" })).rejects.toMatchObject({
+      status: 400,
+      message: "A deactivated user cannot be added to a hub.",
+    });
+    outsider.is_active = true;
+    // Refused before the address is looked at, a system administrator who is not a member included.
+    for (const user of [outsider, systemAdministrator]) {
+      await expect(
+        as(user).hubs.assignMember(hub.id, { email: "nobody@example.com", role: "viewer" })
+      ).rejects.toMatchObject(FORBIDDEN);
+    }
+    expect(api.state.members.map((m) => m.user_id)).toEqual([hubAdministrator.id]);
+  });
+
+  it("keeps the last active hub administrator's role when their own address is given another one", async () => {
+    const { hub, hubAdministrator, as } = hubWithItsHubAdministrator();
+
+    await expect(
+      as(hubAdministrator).hubs.assignMember(hub.id, { email: "lead@example.com", role: "viewer" })
+    ).rejects.toMatchObject({ status: 400 });
+    expect(await as(hubAdministrator).hubs.myRole(hub.id)).toEqual({ role: "admin" });
+  });
+
   it("refuses to take the role from the hub's last active hub administrator", async () => {
     const { hub, hubAdministrator, outsider, as } = hubWithItsHubAdministrator();
     const api = as(hubAdministrator);

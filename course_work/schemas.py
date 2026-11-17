@@ -1,9 +1,10 @@
 from datetime import datetime
+from typing import Self
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, computed_field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, computed_field, model_validator
 
-from course_work.models import GlobalRole, HubRole
+from course_work.models import GlobalRole, HubMembership, HubRole, User
 from course_work.services.attachments import is_image
 
 
@@ -81,8 +82,17 @@ class HubAdministratorNomination(BaseModel):
 
 
 class HubMembershipAssign(BaseModel):
-    user_id: UUID
+    """A hub role for one user, named by `user_id` or by their exact email address: one of the two."""
+
+    user_id: UUID | None = None
+    email: str | None = Field(default=None, max_length=320)
     role: HubRole
+
+    @model_validator(mode="after")
+    def _names_one_user(self) -> Self:
+        if (self.user_id is None) == (self.email is None):
+            raise ValueError("Name the user by user_id or by email, not both.")
+        return self
 
 
 class HubMembershipPublic(BaseModel):
@@ -93,6 +103,21 @@ class HubMembershipPublic(BaseModel):
     role: HubRole
     created_at: datetime
     updated_at: datetime
+
+
+class HubMemberPublic(HubMembershipPublic):
+    """A member as the hub's list of members shows them to a hub administrator: the membership and whose it is."""
+
+    email: EmailStr
+    full_name: str | None
+
+    @classmethod
+    def of(cls, membership: HubMembership, user: User) -> Self:
+        return cls(
+            **HubMembershipPublic.model_validate(membership).model_dump(),
+            email=user.email,
+            full_name=user.full_name,
+        )
 
 
 class PageCreate(BaseModel):
