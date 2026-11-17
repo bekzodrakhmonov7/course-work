@@ -2,12 +2,14 @@ import json
 
 import pytest
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import select
+from sqlalchemy import delete
+from sqlalchemy.exc import IntegrityError
 from unittest.mock import AsyncMock, patch
+from uuid import UUID
 
 from course_work.deps import get_db, get_search_index
 from course_work.main import create_app
-from course_work.models import ChatMessage, ChatMessageRole, ChatSession
+from course_work.models import ChatSession, HubMembership
 from tests.fakes import make_search_index
 from tests.hubs import create_hub
 
@@ -50,6 +52,26 @@ def auth_header(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
+async def starter_hub_id(client: AsyncClient, token: str) -> str:
+    """The hub the first registered user is a member of from the start."""
+    return (await client.get("/hubs", headers=auth_header(token))).json()[0]["id"]
+
+
+async def create_hub(client: AsyncClient, token: str, name: str) -> str:
+    """Create a hub as a system administrator, who becomes its hub administrator."""
+    response = await client.post("/hubs", headers=auth_header(token), json={"name": name})
+    assert response.status_code == 201, response.text
+    return response.json()["id"]
+
+
+async def start_session(client: AsyncClient, token: str, hub_id: str, title: str | None = None) -> str:
+    response = await client.post(
+        "/chat/sessions", headers=auth_header(token), json={"hub_id": hub_id, "title": title}
+    )
+    assert response.status_code == 201, response.text
+    return response.json()["id"]
+
+
 # ---------- Chat session CRUD tests ----------
 
 
@@ -57,21 +79,43 @@ async def test_create_chat_session(client: AsyncClient):
     await register(client, "chat1@test.com")
     token = await login(client, "chat1@test.com")
 
-    resp = await client.post("/chat/sessions", headers=auth_header(token), json={"title": "My Session"})
+    hub_id = await starter_hub_id(client, token)
+
+    resp = await client.post(
+        "/chat/sessions", headers=auth_header(token), json={"title": "My Session", "hub_id": hub_id}
+    )
     assert resp.status_code == 201
     data = resp.json()
     assert data["title"] == "My Session"
     assert data["user_id"] is not None
+    assert data["hub_id"] == hub_id
+
+
+async def test_starting_a_chat_session_without_a_hub_is_rejected(client: AsyncClient):
+    await register(client, "chat-nohub@test.com")
+    token = await login(client, "chat-nohub@test.com")
+
+    for payload in ({}, {"title": "No hub"}, {"hub_id": None}):
+        resp = await client.post("/chat/sessions", headers=auth_header(token), json=payload)
+        assert resp.status_code == 422, resp.text
+
+    # Nor is there a list of sessions outside a hub.
+    resp = await client.get("/chat/sessions", headers=auth_header(token))
+    assert resp.status_code == 422, resp.text
 
 
 async def test_list_chat_sessions(client: AsyncClient):
     await register(client, "chat2@test.com")
     token = await login(client, "chat2@test.com")
 
-    await client.post("/chat/sessions", headers=auth_header(token), json={"title": "Session A"})
-    await client.post("/chat/sessions", headers=auth_header(token), json={"title": "Session B"})
+    hub_id = await starter_hub_id(client, token)
+    other_hub_id = await create_hub(client, token, "Other hub")
 
-    resp = await client.get("/chat/sessions", headers=auth_header(token))
+    await start_session(client, token, hub_id, "Session A")
+    await start_session(client, token, hub_id, "Session B")
+    await start_session(client, token, other_hub_id, "Elsewhere")
+
+    resp = await client.get("/chat/sessions", headers=auth_header(token), params={"hub_id": hub_id})
     assert resp.status_code == 200
     data = resp.json()
     assert len(data) == 2
@@ -83,8 +127,7 @@ async def test_get_chat_session_with_messages(client: AsyncClient):
     await register(client, "chat3@test.com")
     token = await login(client, "chat3@test.com")
 
-    create_resp = await client.post("/chat/sessions", headers=auth_header(token), json={})
-    session_id = create_resp.json()["id"]
+    session_id = await start_session(client, token, await starter_hub_id(client, token))
 
     get_resp = await client.get(f"/chat/sessions/{session_id}", headers=auth_header(token))
     assert get_resp.status_code == 200
@@ -97,8 +140,7 @@ async def test_delete_chat_session(client: AsyncClient):
     await register(client, "chat4@test.com")
     token = await login(client, "chat4@test.com")
 
-    create_resp = await client.post("/chat/sessions", headers=auth_header(token), json={})
-    session_id = create_resp.json()["id"]
+    session_id = await start_session(client, token, await starter_hub_id(client, token))
 
     del_resp = await client.delete(f"/chat/sessions/{session_id}", headers=auth_header(token))
     assert del_resp.status_code == 204
@@ -131,8 +173,16 @@ async def test_chat_session_unauthorized(client: AsyncClient):
     user_b = await create_user(client, token_a, "chat6b@test.com")
     token_b = await login(client, "chat6b@test.com")
 
-    create_resp = await client.post("/chat/sessions", headers=auth_header(token_a), json={})
-    session_id = create_resp.json()["id"]
+    hub_id = await starter_hub_id(client, token_a)
+    resp = await client.post(
+        f"/hubs/{hub_id}/members", headers=auth_header(token_a), json={"user_id": user_b["id"], "role": "viewer"}
+    )
+    assert resp.status_code == 200, resp.text
+    session_id = await start_session(client, token_a, hub_id)
+
+    # A session is its owner's alone, even among members of the same hub.
+    resp = await client.get("/chat/sessions", headers=auth_header(token_b), params={"hub_id": hub_id})
+    assert resp.json() == []
 
     resp = await client.get(f"/chat/sessions/{session_id}", headers=auth_header(token_b))
     assert resp.status_code == 404
@@ -160,7 +210,6 @@ async def test_send_message_streams_response(client: AsyncClient):
     token = await login(client, "chat7@test.com")
     hub_id, page_id = await add_indexed_page(client, token, "Handbook", "Test context")
 
-    # Scoped to the hub: across all hubs the starter page would be a source too.
     create_resp = await client.post("/chat/sessions", headers=auth_header(token), json={"hub_id": hub_id})
     session_id = create_resp.json()["id"]
 
@@ -193,9 +242,7 @@ async def test_send_message_auto_titles_session(client: AsyncClient):
     await register(client, "chat8@test.com")
     token = await login(client, "chat8@test.com")
 
-    create_resp = await client.post("/chat/sessions", headers=auth_header(token), json={})
-    session_id = create_resp.json()["id"]
-    assert create_resp.json()["title"] is None
+    session_id = await start_session(client, token, await starter_hub_id(client, token))
 
     await client.post(
         f"/chat/sessions/{session_id}/messages",
@@ -212,10 +259,8 @@ async def test_send_message_no_llm_configured(client: AsyncClient):
     token = await login(client, "chat9@test.com")
     # A passage must be found so the flow reaches answer generation, where
     # get_llm() returns None → RuntimeError → error event.
-    await add_indexed_page(client, token, "Notes", "Some context")
-
-    create_resp = await client.post("/chat/sessions", headers=auth_header(token), json={})
-    session_id = create_resp.json()["id"]
+    hub_id, _ = await add_indexed_page(client, token, "Notes", "Some context")
+    session_id = await start_session(client, token, hub_id)
 
     with patch("course_work.services.rag.ai_retrieval.get_llm") as mock_get_llm:
         mock_get_llm.return_value = None
@@ -230,7 +275,7 @@ async def test_send_message_no_llm_configured(client: AsyncClient):
 
 
 async def test_send_message_only_searches_the_session_hub(client: AsyncClient):
-    """A hub-scoped chat session draws sources from that hub alone."""
+    """An answer in one hub never cites a passage of another hub the asker is also a member of."""
     await register(client, "chat-scope@test.com")
     token = await login(client, "chat-scope@test.com")
     hub_id, _ = await add_indexed_page(client, token, "Inside", "inside text")
@@ -271,26 +316,116 @@ async def test_send_message_never_draws_on_hubs_the_user_cannot_read(client: Asy
         resp = await client.patch(f"/users/{other['id']}", headers=auth_header(owner_token), json={"role": role})
         assert resp.status_code == 200, resp.text
 
-    # Not a member of any hub: a session across all hubs finds nothing.
-    unscoped = (await client.post("/chat/sessions", headers=auth_header(other_token), json={})).json()["id"]
-    assert await sources_for(unscoped) == []
-
-    # Becoming a system administrator changes nothing: no chat session in the hub,
-    # and the session across all hubs still finds nothing.
+    # Becoming a system administrator changes nothing: no chat session in the hub.
     await set_global_role("admin")
     scoped_resp = await client.post("/chat/sessions", headers=auth_header(other_token), json={"hub_id": hub_id})
     assert scoped_resp.status_code == 403, scoped_resp.text
-    assert await sources_for(unscoped) == []
 
     # Membership is what opens the hub, to a viewer as well.
     resp = await client.post(
         f"/hubs/{hub_id}/members", headers=auth_header(owner_token), json={"user_id": other["id"], "role": "viewer"}
     )
     assert resp.status_code == 200, resp.text
-    scoped_resp = await client.post("/chat/sessions", headers=auth_header(other_token), json={"hub_id": hub_id})
-    assert scoped_resp.status_code == 201, scoped_resp.text
-    assert await sources_for(scoped_resp.json()["id"]) == ["secret text"]
-    assert await sources_for(unscoped) == ["secret text"]
+    assert await sources_for(await start_session(client, other_token, hub_id)) == ["secret text"]
+
+
+async def ask(client: AsyncClient, token: str, session_id: str, question: str):
+    """Ask in a session with an assistant that answers "Answer"; return the response."""
+    with patch("course_work.services.rag.ai_retrieval.get_llm") as mock_get_llm:
+        mock_llm = AsyncMock()
+
+        async def mock_astream(msgs):
+            yield type("Chunk", (), {"content": "Answer"})()
+
+        mock_llm.astream = mock_astream
+        mock_get_llm.return_value = mock_llm
+        return await client.post(
+            f"/chat/sessions/{session_id}/messages",
+            headers={**auth_header(token), "Accept": "text/event-stream"},
+            json={"content": question},
+        )
+
+
+async def add_member(client: AsyncClient, admin_token: str, hub_id: str, user_id: str, role: str) -> None:
+    resp = await client.post(
+        f"/hubs/{hub_id}/members", headers=auth_header(admin_token), json={"user_id": user_id, "role": role}
+    )
+    assert resp.status_code == 200, resp.text
+
+
+@pytest.mark.parametrize("hub_role", ["viewer", "editor", "admin"])
+async def test_a_member_of_any_hub_role_starts_a_session_and_gets_an_answer(client: AsyncClient, hub_role: str):
+    await register(client, "chat-roles-owner@test.com")
+    owner_token = await login(client, "chat-roles-owner@test.com")
+    hub_id, _ = await add_indexed_page(client, owner_token, "Handbook", "handbook text")
+    member = await create_user(client, owner_token, "chat-roles-member@test.com")
+    member_token = await login(client, "chat-roles-member@test.com")
+    await add_member(client, owner_token, hub_id, member["id"], hub_role)
+
+    session_id = await start_session(client, member_token, hub_id)
+    resp = await ask(client, member_token, session_id, "handbook text")
+
+    assert resp.status_code == 200, resp.text
+    events = sse_events(resp.text)
+    assert [e["type"] for e in events] == ["sources", "token", "done"]
+    assert [s["content"] for s in events[0]["sources"]] == ["handbook text"]
+    assert events[1]["content"] == "Answer"
+
+
+async def test_a_chat_session_follows_its_owners_membership_of_the_hub(client: AsyncClient, sessions):
+    await register(client, "chat-follow-owner@test.com")
+    owner_token = await login(client, "chat-follow-owner@test.com")
+    hub_id, _ = await add_indexed_page(client, owner_token, "Handbook", "handbook text")
+    member = await create_user(client, owner_token, "chat-follow-member@test.com")
+    token = await login(client, "chat-follow-member@test.com")
+    await add_member(client, owner_token, hub_id, member["id"], "viewer")
+
+    session_id = await start_session(client, token, hub_id, "Kept")
+    assert (await ask(client, token, session_id, "handbook text")).status_code == 200
+
+    async def listed() -> list[str]:
+        resp = await client.get("/chat/sessions", headers=auth_header(token), params={"hub_id": hub_id})
+        assert resp.status_code == 200, resp.text
+        return [s["id"] for s in resp.json()]
+
+    async def messages() -> list[tuple[str, str]]:
+        resp = await client.get(f"/chat/sessions/{session_id}", headers=auth_header(token))
+        assert resp.status_code == 200, resp.text
+        return [(m["role"], m["content"]) for m in resp.json()["messages"]]
+
+    before = [("user", "handbook text"), ("assistant", "Answer")]
+    assert await listed() == [session_id]
+    assert await messages() == before
+
+    # No request ends a membership yet, so the row is removed directly.
+    async with sessions() as db:
+        await db.execute(
+            delete(HubMembership).where(
+                HubMembership.hub_id == UUID(hub_id), HubMembership.user_id == UUID(member["id"])
+            )
+        )
+        await db.commit()
+
+    assert await listed() == []
+    assert (await client.get(f"/chat/sessions/{session_id}", headers=auth_header(token))).status_code == 404
+    assert (await ask(client, token, session_id, "asked from outside")).status_code == 404
+    assert (await client.delete(f"/chat/sessions/{session_id}", headers=auth_header(token))).status_code == 404
+
+    # Nothing was deleted and the refused question stored nothing: it all returns with the membership.
+    await add_member(client, owner_token, hub_id, member["id"], "viewer")
+    assert await listed() == [session_id]
+    assert await messages() == before
+    assert (await ask(client, token, session_id, "back again")).status_code == 200
+    assert await messages() == before + [("user", "back again"), ("assistant", "Answer")]
+
+
+async def test_the_database_refuses_a_chat_session_without_a_hub(client: AsyncClient, sessions):
+    user = await register(client, "chat-db@test.com")
+
+    async with sessions() as db:
+        db.add(ChatSession(user_id=UUID(user["id"]), hub_id=None))
+        with pytest.raises(IntegrityError):
+            await db.commit()
 
 
 async def test_send_message_no_results_returns_canned_message(client: AsyncClient):

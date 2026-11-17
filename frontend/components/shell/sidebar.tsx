@@ -26,7 +26,8 @@ export function WikiSidebar() {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const activeSessionId = searchParams.get("session");
-  const showChatSessions = hubId ? pathname?.includes("/chat") : pathname?.startsWith("/chat");
+  // A chat exists only inside a hub.
+  const onChat = hubId ? pathname?.startsWith(`/hubs/${hubId}/chat`) : false;
   const { hubs, status: hubsStatus } = useHubs();
   const activeHub = useHub();
   const hubReady = activeHub.status === "ready" && activeHub.hubId === hubId;
@@ -66,7 +67,7 @@ export function WikiSidebar() {
     try {
       await removeChatSession(sessionId);
       if (sessionId === activeSessionId) {
-        router.replace(hubId ? `/hubs/${hubId}/chat` : "/chat");
+        router.replace(`/hubs/${hubId}/chat`);
       }
     } catch (err) {
       console.error("Failed to delete chat session:", err);
@@ -138,34 +139,31 @@ export function WikiSidebar() {
             {!collapsed && <span className="text-[13px] font-medium">Home</span>}
           </Link>
 
-          {/* Chat — hub-scoped when inside a hub, global otherwise */}
-          <Link
-            href={hubId ? `/hubs/${hubId}/chat` : "/chat"}
-            title="Chat"
-            className={cn(
-              "flex items-center gap-3 transition-all px-3 py-1.5 rounded-lg",
-              collapsed ? "justify-center px-2" : "",
-              pathname?.includes("/chat")
-                ? "text-[#2563EB] font-medium bg-[#EAEDFF]"
-                : "text-[#737686] hover:bg-[#EAEDFF]"
-            )}
-          >
-            <Icon name="chat" className="text-[18px]" />
-            {!collapsed && <span className="text-[13px] font-medium">Chat</span>}
-          </Link>
+          {/* Chat: the active hub's, so only inside a hub */}
+          {hubId && (
+            <Link
+              href={`/hubs/${hubId}/chat`}
+              title="Chat"
+              className={cn(
+                "flex items-center gap-3 transition-all px-3 py-1.5 rounded-lg",
+                collapsed ? "justify-center px-2" : "",
+                onChat ? "text-[#2563EB] font-medium bg-[#EAEDFF]" : "text-[#737686] hover:bg-[#EAEDFF]"
+              )}
+            >
+              <Icon name="chat" className="text-[18px]" />
+              {!collapsed && <span className="text-[13px] font-medium">Chat</span>}
+            </Link>
+          )}
 
-          {/* Chat sessions (hub-scoped or global) */}
-          {!collapsed && showChatSessions && (
+          {/* The user's chat sessions in the active hub */}
+          {!collapsed && onChat && (
             <div className="ml-6 border-l border-[#C3C6D7]">
               {chatSessions.length > 0 ? (
                 chatSessions.map((session) => {
-                  const href = hubId
-                    ? `/hubs/${hubId}/chat?session=${session.id}`
-                    : `/chat?session=${session.id}`;
                   return (
                     <Link
                       key={session.id}
-                      href={href}
+                      href={`/hubs/${hubId}/chat?session=${session.id}`}
                       className={cn(
                         "group flex items-center justify-between px-3 py-1 text-[13px] transition-all",
                         activeSessionId === session.id

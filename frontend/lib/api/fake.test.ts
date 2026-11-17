@@ -37,7 +37,7 @@ describe("createFakeApi", () => {
       currentUser: user,
       chatReplies: [{ type: "token", content: "42" }, { type: "done" }],
     });
-    const session = await api.chat.createSession({ title: null, hub_id: null });
+    const session = await api.chat.createSession({ title: null, hub_id: "hub-1" });
 
     const events = [];
     for await (const e of api.chat.sendMessage(session.id, { content: "answer?" })) events.push(e);

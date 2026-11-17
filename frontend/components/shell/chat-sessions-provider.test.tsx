@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import type { ChatSessionPublic } from "@/lib/api";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
@@ -8,7 +8,7 @@ function session(overrides: Partial<ChatSessionPublic>): ChatSessionPublic {
   return {
     id: "s",
     user_id: "u",
-    hub_id: null,
+    hub_id: "hub-1",
     title: "Untitled",
     created_at: "",
     updated_at: "",
@@ -34,7 +34,6 @@ afterEach(() => {
 });
 
 const seeded = [
-  session({ id: "g1", title: "Global" }),
   session({ id: "h1", hub_id: "hub-1", title: "Hub one" }),
   session({ id: "h2", hub_id: "hub-2", title: "Hub two" }),
 ];
@@ -52,7 +51,7 @@ describe("ChatSessionsProvider", () => {
     expect(screen.getByTestId("sessions").textContent).toBe("Hub one");
   });
 
-  it("reloads when the scope changes", async () => {
+  it("reloads when the hub changes", async () => {
     const { api } = signedInFakeApi({ sessions: seeded });
     const { rerenderWithApi } = renderWithApi(
       <ChatSessionsProvider hubId="hub-1">
@@ -62,11 +61,31 @@ describe("ChatSessionsProvider", () => {
     );
     await screen.findByText("ready");
     rerenderWithApi(
+      <ChatSessionsProvider hubId="hub-2">
+        <Probe />
+      </ChatSessionsProvider>
+    );
+    await waitFor(() => expect(screen.getByTestId("sessions").textContent).toBe("Hub two"));
+  });
+
+  it("has no sessions outside a hub, and asks the server for none", async () => {
+    const { api } = signedInFakeApi({ sessions: seeded });
+    const listSessions = vi.spyOn(api.chat, "listSessions");
+    const { rerenderWithApi } = renderWithApi(
+      <ChatSessionsProvider hubId="hub-1">
+        <Probe />
+      </ChatSessionsProvider>,
+      api
+    );
+    await waitFor(() => expect(screen.getByTestId("sessions").textContent).toBe("Hub one"));
+    rerenderWithApi(
       <ChatSessionsProvider hubId={null}>
         <Probe />
       </ChatSessionsProvider>
     );
-    await waitFor(() => expect(screen.getByTestId("sessions").textContent).toBe("Global,Hub one,Hub two"));
+    await waitFor(() => expect(screen.getByTestId("sessions").textContent).toBe(""));
+    expect(screen.getByTestId("status").textContent).toBe("ready");
+    expect(listSessions.mock.calls).toEqual([["hub-1"]]);
   });
 
   it("add shows a new session first; remove deletes it on the server and drops it", async () => {

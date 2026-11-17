@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from course_work.deps import get_current_user, get_db, get_hub_or_404, get_search_index, require_hub_access
-from course_work.models import ChatMessage, ChatMessageRole, ChatSession, User
+from course_work.models import ChatMessage, ChatMessageRole, ChatSession, HubMembership, User
 from course_work.schemas import (
     ChatMessageCreate,
     ChatMessagePublic,
@@ -29,12 +29,34 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/chat", tags=["chat"])
 
 
+def _sessions_of(user: User):
+    """The user's chat sessions in the hubs they are a member of now.
+
+    A session outlives its owner's membership but is out of reach without it,
+    and comes back with it (docs/adr/0008).
+    """
+    return (
+        select(ChatSession)
+        .join(
+            HubMembership,
+            (HubMembership.hub_id == ChatSession.hub_id) & (HubMembership.user_id == ChatSession.user_id),
+        )
+        .where(ChatSession.user_id == user.id)
+    )
+
+
+async def _session_or_404(db: AsyncSession, session_id: uuid.UUID, user: User, *options) -> ChatSession:
+    session = await db.scalar(_sessions_of(user).where(ChatSession.id == session_id).options(*options))
+    if session is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
+    return session
+
+
 async def _stream_chat_response(
     search_index: SearchIndex,
     session: AsyncSession,
     chat_session: ChatSession,
     user_message: ChatMessage,
-    user: User,
 ) -> AsyncGenerator[str, None]:
     # Flow: load history → retrieve context → stream LLM answer (or canned no-results)
     try:
@@ -48,9 +70,8 @@ async def _stream_chat_response(
         passages, sources = await retrieve_context(
             search_index=search_index,
             session=session,
-            user=user,
             query=user_message.content,
-            hub_scope=chat_session.hub_id,
+            hub_id=chat_session.hub_id,
         )
 
         yield f"data: {json.dumps({'type': 'sources', 'sources': [s.model_dump(mode='json') for s in sources]})}\n\n"
@@ -105,17 +126,13 @@ async def _stream_chat_response(
 
 @router.get("/sessions", response_model=list[ChatSessionPublic])
 async def list_chat_sessions(
-    hub_id: uuid.UUID | None = None,
+    hub_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    stmt = select(ChatSession).where(ChatSession.user_id == user.id)
-    if hub_id is not None:
-        stmt = stmt.where(ChatSession.hub_id == hub_id)
-    else:
-        stmt = stmt.where(ChatSession.hub_id.is_(None))
-    stmt = stmt.order_by(ChatSession.updated_at.desc())
-    result = await db.scalars(stmt)
+    result = await db.scalars(
+        _sessions_of(user).where(ChatSession.hub_id == hub_id).order_by(ChatSession.updated_at.desc())
+    )
     return list(result)
 
 
@@ -125,9 +142,8 @@ async def create_chat_session(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    if payload.hub_id is not None:
-        await get_hub_or_404(db, payload.hub_id)
-        await require_hub_access(db, payload.hub_id, user)
+    await get_hub_or_404(db, payload.hub_id)
+    await require_hub_access(db, payload.hub_id, user)
     session = ChatSession(
         user_id=user.id,
         title=payload.title,
@@ -145,15 +161,7 @@ async def get_chat_session(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    result = await db.scalars(
-        select(ChatSession)
-        .where(ChatSession.id == session_id, ChatSession.user_id == user.id)
-        .options(selectinload(ChatSession.messages))
-    )
-    session = result.first()
-    if not session:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
-    return session
+    return await _session_or_404(db, session_id, user, selectinload(ChatSession.messages))
 
 
 @router.delete("/sessions/{session_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -162,12 +170,7 @@ async def delete_chat_session(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    result = await db.scalars(
-        select(ChatSession).where(ChatSession.id == session_id, ChatSession.user_id == user.id)
-    )
-    session = result.first()
-    if not session:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
+    session = await _session_or_404(db, session_id, user)
     await db.delete(session)
     await db.commit()
     return None
@@ -182,13 +185,8 @@ async def create_chat_message(
     user: User = Depends(get_current_user),
     search_index: SearchIndex = Depends(get_search_index),
 ):
-    # Verify session ownership
-    result = await db.scalars(
-        select(ChatSession).where(ChatSession.id == session_id, ChatSession.user_id == user.id)
-    )
-    chat_session = result.first()
-    if not chat_session:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
+    # Refused before anything is stored: the owner must be a member of the session's hub now.
+    chat_session = await _session_or_404(db, session_id, user)
 
     # Save user message to Chat History DB
     user_msg = ChatMessage(
@@ -207,6 +205,6 @@ async def create_chat_message(
 
     # Return SSE stream
     return StreamingResponse(
-        _stream_chat_response(search_index, db, chat_session, user_msg, user),
+        _stream_chat_response(search_index, db, chat_session, user_msg),
         media_type="text/event-stream",
     )

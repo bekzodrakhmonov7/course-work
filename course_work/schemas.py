@@ -164,7 +164,7 @@ class MyHubRoleResponse(BaseModel):
 
 class ChatSessionCreate(BaseModel):
     title: str | None = Field(default=None, max_length=255)
-    hub_id: UUID | None = None
+    hub_id: UUID
 
 
 class ChatSessionPublic(BaseModel):
@@ -172,7 +172,7 @@ class ChatSessionPublic(BaseModel):
 
     id: UUID
     user_id: UUID
-    hub_id: UUID | None = None
+    hub_id: UUID
     title: str | None
     created_at: datetime
     updated_at: datetime
