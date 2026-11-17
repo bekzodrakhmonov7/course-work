@@ -2,7 +2,7 @@
 
 A Confluence-like knowledge base: people organise pages into hubs, keep every edit as a version, attach files, and ask a chat assistant questions grounded in hub content.
 
-A FastAPI backend, a Next.js frontend, and Postgres with pgvector. Everything runs on one machine: the database comes from Docker Compose, and attachments are files on disk. The project's vocabulary is in [GLOSSARY.md](GLOSSARY.md), and the reasons behind its less obvious decisions are in [docs/adr](docs/adr).
+A FastAPI backend, a Next.js frontend, and PostgreSQL 18 with pgvector. Everything runs on one machine: the database comes from Docker Compose, and attachments are files on disk. The project's vocabulary is in [GLOSSARY.md](GLOSSARY.md), and the reasons behind its less obvious decisions are in [docs/adr](docs/adr).
 
 ## Setup
 
@@ -13,6 +13,8 @@ You need Docker, [uv](https://docs.astral.sh/uv/) and Node.js.
    ```bash
    docker compose up -d --wait
    ```
+
+   This is PostgreSQL 18, on the pinned image `pgvector/pgvector:0.8.7-pg18`. If you have a volume left from PostgreSQL 17, run `docker compose down -v` first: version 18 cannot read it and keeps its data in a different directory. That deletes the old database.
 
 2. Create `.env` from `.env.example` and set `WIKI_JWT_SECRET_KEY` to a long random value. It has no default, and the backend does not start without it.
 
