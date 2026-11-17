@@ -1,4 +1,5 @@
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
+from datetime import UTC, datetime
 from uuid import UUID
 
 import jwt
@@ -7,10 +8,13 @@ from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from course_work.config import get_settings
 from course_work.database import get_session
 from course_work.models import GlobalRole, Hub, HubMembership, HubRole, User
 from course_work.security import decode_access_token, signed_link_key
 from course_work.services.attachments import Attachments, Storage
+from course_work.services.invitations import Invitations
+from course_work.services.mail import Mailer, SmtpMailer
 from course_work.services.pages import Pages
 from course_work.services.search_index import SearchIndex
 from course_work.services.storage import get_storage_service
@@ -34,6 +38,28 @@ def get_search_index(request: Request) -> SearchIndex:
 def get_storage() -> Storage:
     """The attachment storage; tests override this."""
     return get_storage_service()
+
+
+def get_mailer() -> Mailer:
+    """What sends the wiki's email; tests override this with a recorder."""
+    return SmtpMailer(get_settings())
+
+
+def get_now() -> Callable[[], datetime]:
+    """The clock that invitation and reset links expire by; tests override this."""
+    return lambda: datetime.now(UTC)
+
+
+def get_invitations(
+    session: AsyncSession = Depends(get_db),
+    mailer: Mailer = Depends(get_mailer),
+    now: Callable[[], datetime] = Depends(get_now),
+) -> Invitations:
+    """The invitations, for this request."""
+    settings = get_settings()
+    return Invitations(
+        session, mailer=mailer, public_url=settings.public_url, wiki_name=settings.app_name, now=now
+    )
 
 
 def get_attachments(

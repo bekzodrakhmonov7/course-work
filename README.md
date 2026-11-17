@@ -8,7 +8,7 @@ A FastAPI backend, a Next.js frontend, and PostgreSQL 18 with pgvector. Everythi
 
 You need Docker, [uv](https://docs.astral.sh/uv/) and Node.js.
 
-1. Start the database:
+1. Start the database and the mail catcher:
 
    ```bash
    docker compose up -d --wait
@@ -26,7 +26,7 @@ You need Docker, [uv](https://docs.astral.sh/uv/) and Node.js.
    npm install --prefix frontend
    ```
 
-Nothing else needs configuring. The default `WIKI_DATABASE_URL` is the Compose database, and attachments go to `var/attachments`.
+Nothing else needs configuring for development. The default `WIKI_DATABASE_URL` is the Compose database, and attachments go to `var/attachments`. Email goes to Mailpit, the mail catcher Compose starts: it delivers nothing, and shows every email the wiki sent at http://127.0.0.1:8025. To send real email, set the `WIKI_SMTP_*` settings, `WIKI_MAIL_FROM` and `WIKI_PUBLIC_URL` described in `.env.example`.
 
 The chat assistant and search need an AI provider, set through the `WIKI_AI_*` variables in `.env.example`. Without one, pages and attachments work, search finds nothing, and the assistant does not answer.
 

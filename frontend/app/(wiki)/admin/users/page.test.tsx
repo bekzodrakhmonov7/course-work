@@ -182,4 +182,84 @@ describe("AdminUsersPage", () => {
     expect(screen.queryByText(SELF_HINT)).toBeNull();
     expectPlainRolePicker();
   });
+  describe("inviting", () => {
+    async function openInviteDialog() {
+      await screen.findByText("root@example.com");
+      fireEvent.click(screen.getByRole("button", { name: /invite$/i }));
+    }
+
+    const sendInvitation = () => fireEvent.click(screen.getByRole("button", { name: "Send invitation" }));
+
+    it("the invite dialog sends the address with the global role user unless another is chosen", async () => {
+      const { api } = signedInFakeApi({ currentUser: systemAdministrator() });
+      const create = vi.spyOn(api.invitations, "create");
+
+      renderWithApi(<AdminUsersPage />, api);
+      await openInviteDialog();
+      expect(screen.queryByLabelText("Password")).toBeNull();
+      fireEvent.change(screen.getByLabelText("Email"), { target: { value: " new@example.com " } });
+      sendInvitation();
+
+      await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+      expect(create.mock.calls[0][0]).toEqual({ email: "new@example.com", role: "user" });
+    });
+
+    it("a system administrator can choose the global role admin for the invited person", async () => {
+      const { api } = signedInFakeApi({ currentUser: systemAdministrator() });
+      const create = vi.spyOn(api.invitations, "create");
+
+      renderWithApi(<AdminUsersPage />, api);
+      await openInviteDialog();
+      fireEvent.change(screen.getByLabelText("Email"), { target: { value: "peer@example.com" } });
+      fireEvent.change(screen.getByLabelText("Global role"), { target: { value: "admin" } });
+      sendInvitation();
+
+      await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+      expect(create.mock.calls[0][0]).toEqual({ email: "peer@example.com", role: "admin" });
+    });
+
+    it("says the invitation was sent, shows no link, and adds nobody to the users", async () => {
+      const { api } = signedInFakeApi({ currentUser: systemAdministrator() });
+
+      renderWithApi(<AdminUsersPage />, api);
+      await openInviteDialog();
+      fireEvent.change(screen.getByLabelText("Email"), { target: { value: "new@example.com" } });
+      sendInvitation();
+
+      expect(await screen.findByText("Invitation sent to new@example.com.")).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Send invitation" })).toBeNull();
+      expect(screen.getAllByRole("row")).toHaveLength(2);
+      expect(document.body.textContent).not.toMatch(/token|https?:/i);
+    });
+
+    it("shows that the email could not be sent and keeps the dialog open", async () => {
+      const { api } = signedInFakeApi({ currentUser: systemAdministrator() });
+      api.invitations.create = async () => {
+        throw new ApiError("The invitation email could not be sent, so nobody was invited", 502);
+      };
+
+      renderWithApi(<AdminUsersPage />, api);
+      await openInviteDialog();
+      fireEvent.change(screen.getByLabelText("Email"), { target: { value: "new@example.com" } });
+      sendInvitation();
+
+      expect(await screen.findByText("The invitation email could not be sent, so nobody was invited")).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Send invitation" })).toBeTruthy();
+      expect(screen.queryByText(/invitation sent/i)).toBeNull();
+    });
+
+    it("shows the refusal for an address that is already a user", async () => {
+      const { api } = signedInFakeApi({
+        currentUser: systemAdministrator(),
+        users: [fakeUser({ email: "ann@example.com", full_name: "Ann" })],
+      });
+
+      renderWithApi(<AdminUsersPage />, api);
+      await openInviteDialog();
+      fireEvent.change(screen.getByLabelText("Email"), { target: { value: "Ann@Example.com" } });
+      sendInvitation();
+
+      expect(await screen.findByText("A user with this email address already exists")).toBeTruthy();
+    });
+  });
 });

@@ -3,7 +3,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, computed_field
 
-from course_work.models import GlobalRole, HubRole
+from course_work.models import GlobalRole, HubRole, InvitationStatus
 from course_work.services.attachments import is_image
 
 
@@ -37,6 +37,24 @@ class UserPublic(BaseModel):
     full_name: str | None
     is_active: bool
     role: GlobalRole
+    created_at: datetime
+
+
+class InvitationCreate(BaseModel):
+    email: EmailStr
+    role: GlobalRole = GlobalRole.user
+
+
+class InvitationPublic(BaseModel):
+    """An invitation as the API shows it: never the link, its token or the token's hash."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    email: EmailStr
+    role: GlobalRole
+    status: InvitationStatus
+    expires_at: datetime
     created_at: datetime
 
 
