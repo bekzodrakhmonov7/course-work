@@ -71,6 +71,20 @@ describe("WikiSidebar", () => {
     expect(screen.queryByTitle("Hub directory")).toBeNull();
   });
 
+  it("offers the chat of the hub one is in, and no chat outside a hub", async () => {
+    renderSidebar("viewer");
+
+    expect((await screen.findByTitle("Chat")).getAttribute("href")).toBe(`/hubs/${params.hubId}/chat`);
+
+    cleanup();
+    localStorage.clear();
+    delete params.hubId;
+    renderSidebar(null);
+
+    expect(await screen.findByTitle("Docs")).toBeTruthy();
+    expect(screen.queryByTitle("Chat")).toBeNull();
+  });
+
   it("has no New Page outside a hub", async () => {
     renderSidebar(null);
 

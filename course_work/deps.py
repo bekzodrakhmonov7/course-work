@@ -130,11 +130,3 @@ async def require_hub_role(
     if membership.role not in allowed_roles:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient hub role")
     return membership
-
-
-async def get_accessible_hub_ids(session: AsyncSession, user: User) -> list[UUID]:
-    """The hubs the user is a member of (the hubs a search on their behalf may look in)."""
-    direct = await session.scalars(
-        select(HubMembership.hub_id).where(HubMembership.user_id == user.id)
-    )
-    return list(direct)

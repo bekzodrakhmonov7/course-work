@@ -77,7 +77,7 @@ export interface ApiClient {
     update(userId: string, payload: UserAdminUpdatePayload): Promise<UserPublic>;
   };
   chat: {
-    listSessions(hubId?: string | null): Promise<ChatSessionPublic[]>;
+    listSessions(hubId: string): Promise<ChatSessionPublic[]>;
     createSession(payload: ChatSessionCreatePayload): Promise<ChatSessionPublic>;
     getSession(sessionId: string): Promise<ChatSessionDetailPublic>;
     deleteSession(sessionId: string): Promise<void>;
@@ -250,10 +250,8 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
         request<UserPublic>(`/users/${userId}`, { method: "PATCH", body: json(payload) }),
     },
     chat: {
-      listSessions: (hubId) => {
-        const query = hubId ? `?hub_id=${encodeURIComponent(hubId)}` : "";
-        return request<ChatSessionPublic[]>(`/chat/sessions${query}`);
-      },
+      listSessions: (hubId) =>
+        request<ChatSessionPublic[]>(`/chat/sessions?hub_id=${encodeURIComponent(hubId)}`),
       createSession: (payload) =>
         request<ChatSessionPublic>("/chat/sessions", { method: "POST", body: json(payload) }),
       getSession: (sessionId) => request<ChatSessionDetailPublic>(`/chat/sessions/${sessionId}`),

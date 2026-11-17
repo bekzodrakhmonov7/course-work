@@ -36,7 +36,7 @@ let localSeq = 0;
  */
 export function useChatSession(
   sessionId: string | null,
-  hubId: string | null,
+  hubId: string,
   options: UseChatSessionOptions = {}
 ): ChatSessionHandle {
   const api = useApi();

@@ -302,14 +302,14 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     chat: {
       listSessions: async (hubId) => {
         requireUser();
-        return state.sessions.filter((s) => (hubId ? s.hub_id === hubId : true));
+        return state.sessions.filter((s) => s.hub_id === hubId);
       },
       createSession: async (payload) => {
         const user = requireUser();
         const session: ChatSessionPublic = {
           id: nextId("session"),
           user_id: user.id,
-          hub_id: payload.hub_id ?? null,
+          hub_id: payload.hub_id,
           title: payload.title ?? null,
           created_at: now(),
           updated_at: now(),

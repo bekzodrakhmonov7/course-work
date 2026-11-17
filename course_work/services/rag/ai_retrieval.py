@@ -11,8 +11,7 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from course_work.deps import get_accessible_hub_ids
-from course_work.models import Attachment, ChatMessage, ChatMessageRole, Page, User
+from course_work.models import Attachment, ChatMessage, ChatMessageRole, Page
 from course_work.schemas import ChatSource
 from course_work.services.ai.factory import get_llm
 from course_work.services.search_index import Passage, SearchIndex
@@ -90,30 +89,22 @@ async def _passages_to_sources(session: AsyncSession, passages: list[Passage]) -
     return sources
 
 
-async def _readable_hub_ids(session: AsyncSession, user: User, hub_scope: UUID | None) -> list[UUID]:
-    """The hubs a search for `user` may look in: every hub they can read, or `hub_scope` alone if it is one of them."""
-    readable = await get_accessible_hub_ids(session, user)
-    if hub_scope is None:
-        return readable
-    return [hub_scope] if hub_scope in readable else []
-
-
 async def retrieve_context(
     search_index: SearchIndex,
     session: AsyncSession,
-    user: User,
     query: str,
-    hub_scope: UUID | None = None,
+    hub_id: UUID,
     top_k: int = 5,
 ) -> tuple[list[Passage], list[ChatSource]]:
-    """AI Retrieval Logic: find the passages relevant to `query` that `user` may read.
+    """AI Retrieval Logic: find the passages of one hub relevant to `query`.
 
-    Access is decided here; the search index looks wherever it is told to (see
-    docs/adr/0002). Returns (passages, sources), where sources are the same
-    passages as ChatSource schemas with page titles and file names added.
+    Access is the caller's to decide: the question comes from a chat session,
+    which is only found while its owner is a member of its hub. The search
+    index looks wherever it is told to (see docs/adr/0002). Returns (passages,
+    sources), where sources are the same passages as ChatSource schemas with
+    page titles and file names added.
     """
-    hub_ids = await _readable_hub_ids(session, user, hub_scope)
-    passages = await search_index.search(query, hub_ids, limit=top_k)
+    passages = await search_index.search(query, [hub_id], limit=top_k)
     sources = await _passages_to_sources(session, passages)
     return passages, sources
 
