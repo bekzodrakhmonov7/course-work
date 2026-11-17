@@ -11,7 +11,10 @@ import { Icon } from "@/components/ui/icon";
 import { ErrorBanner } from "@/components/ui/error-banner";
 import { Table, Thead, Tbody, Tr, Th, Td } from "@/components/ui/table";
 import { useResource } from "@/components/ui/use-resource";
+import { useAuth } from "@/components/auth-provider";
 import type { HubRole, UserPublic } from "@/lib/api";
+import { canSeeAdminArea } from "@/lib/permissions";
+import { userOption, type UserOption } from "@/lib/user-options";
 import { formatDate } from "@/lib/utils";
 
 const ROLE_OPTIONS: { value: HubRole; label: string }[] = [
@@ -29,23 +32,43 @@ export default function HubSettingsPage() {
   const { canManageHub } = useHubPermissions();
   const allowed = useRequireAccess(canManageHub, `/hubs/${hubId}`);
 
+  // The list of users is the system administrators'. A hub administrator who is not one
+  // still sees the members and changes their hub roles, but has nobody to add from.
+  const { user: me } = useAuth();
+  const mayListUsers = canSeeAdminArea(me);
+
   const settings = useResource(
     async (client) => {
-      const [members, users] = await Promise.all([client.hubs.listMembers(hubId), client.users.list()]);
+      const [members, users] = await Promise.all([
+        client.hubs.listMembers(hubId),
+        mayListUsers ? client.users.list() : null,
+      ]);
       return { members, users };
     },
-    [hubId],
+    [hubId, mayListUsers],
     // Load nothing while the redirect is pending; a denied caller would only get 403s.
     { fallback: "Failed to load hub settings", enabled: allowed }
   );
+  const members = settings.data?.members;
   const users = settings.data?.users;
   const [assignOpen, setAssignOpen] = useState(false);
 
+  /** The users this page knows: all of them with the list of users, the signed-in one without. */
   const userMap = useMemo(() => {
     const map = new Map<string, UserPublic>();
+    if (me) map.set(me.id, me);
     users?.forEach((u) => map.set(u.id, u));
     return map;
-  }, [users]);
+  }, [me, users]);
+
+  /** Whom a hub role can be given to: any user with the list of users, the current members without. */
+  const assignableUsers = useMemo(() => {
+    if (users) return users.map(userOption);
+    return (members ?? []).map((m) => {
+      const known = userMap.get(m.user_id);
+      return known ? userOption(known) : { value: m.user_id, label: m.user_id };
+    });
+  }, [users, members, userMap]);
 
   /** Rejections surface in the modal's banner; it closes itself on success. */
   async function handleAssign(userId: string, role: HubRole) {
@@ -111,9 +134,7 @@ export default function HubSettingsPage() {
                   </Button>
                 </div>
                 {settings.data.members.length === 0 ? (
-                  <p className="text-[13px] text-[#737686]">
-                    No members yet. Assign a role to add someone.
-                  </p>
+                  <p className="text-[13px] text-[#737686]">No members yet.</p>
                 ) : (
                   <Table>
                     <Thead>
@@ -153,7 +174,12 @@ export default function HubSettingsPage() {
       </main>
 
       {assignOpen && (
-        <AssignRoleModal onClose={() => setAssignOpen(false)} onAssign={handleAssign} users={users ?? []} />
+        <AssignRoleModal
+          onClose={() => setAssignOpen(false)}
+          onAssign={handleAssign}
+          options={assignableUsers}
+          canAddMembers={mayListUsers}
+        />
       )}
     </>
   );
@@ -162,19 +188,17 @@ export default function HubSettingsPage() {
 function AssignRoleModal({
   onClose,
   onAssign,
-  users,
+  options,
+  canAddMembers,
 }: {
   onClose: () => void;
   onAssign: (userId: string, role: HubRole) => Promise<void>;
-  users: UserPublic[];
+  options: UserOption[];
+  /** Whether `options` reaches beyond the hub's members, so that assigning can add one. */
+  canAddMembers: boolean;
 }) {
   const [userId, setUserId] = useState("");
   const [role, setRole] = useState<HubRole>("viewer");
-
-  const options = users.map((u) => ({
-    value: u.id,
-    label: `${u.full_name || "(no name)"} (${u.email})`,
-  }));
 
   return (
     <FormModal
@@ -202,7 +226,9 @@ function AssignRoleModal({
       />
       <p className="flex items-start gap-1.5 text-[13px] text-[#737686]">
         <Icon name="info" className="mt-0.5 text-[16px]" />
-        Assigning an existing member changes their role.
+        {canAddMembers
+          ? "Assigning an existing member changes their role."
+          : "Only the hub's members are listed: you can change the hub role of a member."}
       </p>
     </FormModal>
   );

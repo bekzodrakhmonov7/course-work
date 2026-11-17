@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, screen } from "@testing-library/react";
 import type { HubRole } from "@/lib/api";
-import { fakeHub, fakeUser } from "@/lib/api/fake";
+import { fakeHub, fakeMembership, fakeUser } from "@/lib/api/fake";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
 import { WikiSidebar } from "./sidebar";
 import { WikiProviders } from "./wiki-providers";
@@ -21,12 +21,15 @@ afterEach(() => {
   delete params.hubId;
 });
 
-/** The sidebar as a plain user with hub role `role` sees it inside the hub; `null` renders it outside any hub. */
+/**
+ * The sidebar as a plain user with hub role `role` in the hub "Docs" sees it inside that hub;
+ * `null` renders it outside any hub, for a viewer of "Docs".
+ */
 function renderSidebar(role: HubRole | null) {
   const hub = fakeHub({ name: "Docs" });
   if (role) params.hubId = hub.id;
   const { api, user } = signedInFakeApi({ hubs: [hub] });
-  if (role) api.state.members.push({ hub_id: hub.id, user_id: user.id, role, created_at: "", updated_at: "" });
+  api.state.members.push(fakeMembership(hub.id, user.id, role ?? "viewer"));
   renderWithApi(
     <WikiProviders>
       <WikiSidebar />
@@ -61,7 +64,9 @@ describe("WikiSidebar", () => {
       api
     );
 
-    expect((await screen.findByTitle("Hub directory")).getAttribute("href")).toBe("/admin/hubs");
+    const link = await screen.findByTitle("Hub directory");
+    expect(link.getAttribute("href")).toBe("/admin/hubs");
+    expect(link.textContent).toContain("Hub directory");
 
     cleanup();
     localStorage.clear();

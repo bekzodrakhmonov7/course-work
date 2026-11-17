@@ -20,7 +20,7 @@ import {
   type GlobalRole,
 } from "@/lib/api";
 import { formatDate } from "@/lib/utils";
-import { canChangeGlobalRoleAndActiveState, canManageUsers } from "@/lib/permissions";
+import { canChangeGlobalRoleAndActiveState, canSeeAdminArea } from "@/lib/permissions";
 
 const ROLE_LABELS: Record<GlobalRole, string> = {
   user: "User",
@@ -37,7 +37,7 @@ const SELF_EDIT_HINT = "You cannot deactivate your own account or change your ow
 
 export default function AdminUsersPage() {
   const { user } = useAuth();
-  const allowed = useRequireAccess(canManageUsers(user), "/dashboard");
+  const allowed = useRequireAccess(canSeeAdminArea(user), "/dashboard");
   // Load nothing while the redirect is pending; a denied caller would only get 403s.
   const usersRes = useResource((api) => api.users.list(), [], { fallback: "Failed to load users", enabled: allowed });
   const [createOpen, setCreateOpen] = useState(false);

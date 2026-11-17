@@ -36,7 +36,10 @@ const flush = () => act(async () => {});
 describe("useResource", () => {
   // Rule 1 — loading → ready / error.
   it("starts loading and reports ready with the loaded data", async () => {
-    const { api, user } = signedInFakeApi({ users: [fakeUser({ email: "a@example.com" })] });
+    const { api, user } = signedInFakeApi({
+      currentUser: fakeUser({ email: "root@example.com", role: "admin" }),
+      users: [fakeUser({ email: "a@example.com" })],
+    });
     const { result } = renderHook(
       () => useResource((client) => client.users.list(), [], { fallback: "Failed to load users" }),
       { wrapper: withApi(api) }

@@ -1,7 +1,7 @@
 import "@/test/dialog-polyfills";
 import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
-import { fakeHub, fakeUser, type FakeApi } from "@/lib/api/fake";
+import { fakeHub, fakeMembership, fakeUser, type FakeApi } from "@/lib/api/fake";
 import { HubListProvider } from "@/components/shell";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
 import DashboardPage from "./page";
@@ -34,7 +34,9 @@ describe("DashboardPage: creating a hub", () => {
   function seeded() {
     const root = fakeUser({ email: "root@example.com", full_name: "Root", role: "admin" });
     const ann = fakeUser({ email: "ann@example.com", full_name: "Ann" });
-    const { api } = signedInFakeApi({ currentUser: root, users: [ann], hubs: [fakeHub({ name: "Starter Hub" })] });
+    const starter = fakeHub({ name: "Starter Hub" });
+    const { api } = signedInFakeApi({ currentUser: root, users: [ann], hubs: [starter] });
+    api.state.members.push(fakeMembership(starter.id, root.id, "admin"));
     return { api, root, ann };
   }
 

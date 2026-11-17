@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, fireEvent, screen } from "@testing-library/react";
-import { fakeHub } from "@/lib/api/fake";
+import { fakeHub, fakeMembership } from "@/lib/api/fake";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
 import { HubListProvider, useHubs } from "./hub-list-provider";
 
@@ -21,8 +21,10 @@ afterEach(() => {
 });
 
 describe("HubListProvider", () => {
-  it("loads the hub list once the session exists", async () => {
-    const { api } = signedInFakeApi({ hubs: [fakeHub({ name: "Alpha" }), fakeHub({ name: "Beta" })] });
+  it("loads the hubs the user is a member of once the session exists", async () => {
+    const hubs = [fakeHub({ name: "Alpha" }), fakeHub({ name: "Beta" }), fakeHub({ name: "Not mine" })];
+    const { api, user } = signedInFakeApi({ hubs });
+    api.state.members.push(fakeMembership(hubs[0].id, user.id), fakeMembership(hubs[1].id, user.id));
     renderWithApi(
       <HubListProvider>
         <Probe />
@@ -34,7 +36,9 @@ describe("HubListProvider", () => {
   });
 
   it("add puts a new hub first without refetching", async () => {
-    const { api } = signedInFakeApi({ hubs: [fakeHub({ name: "Alpha" })] });
+    const alpha = fakeHub({ name: "Alpha" });
+    const { api, user } = signedInFakeApi({ hubs: [alpha] });
+    api.state.members.push(fakeMembership(alpha.id, user.id));
     renderWithApi(
       <HubListProvider>
         <Probe />

@@ -159,7 +159,7 @@ describe("HubDirectoryPage", () => {
     expect(screen.queryByText(NO_ADMINISTRATOR)).toBeNull();
     expect(screen.queryByRole("button", { name: NAME_ACTION })).toBeNull();
     expect(screen.queryByLabelText("User")).toBeNull();
-    expect(await api.hubs.listMembers(abandoned.id)).toMatchObject([
+    expect(api.state.members.filter((m) => m.hub_id === abandoned.id)).toMatchObject([
       { user_id: gone.id, role: "admin" },
       { user_id: ann.id, role: "admin" },
     ]);
@@ -199,7 +199,7 @@ describe("HubDirectoryPage", () => {
 
     await waitFor(async () => expect(within(await rowOf("Archive")).getByText("Active")).toBeTruthy());
     expect(myHubs).toHaveBeenCalledTimes(2);
-    expect(await api.hubs.listMembers(abandoned.id)).toMatchObject([{ user_id: user.id, role: "admin" }]);
+    expect(api.state.members.filter((m) => m.hub_id === abandoned.id)).toMatchObject([{ user_id: user.id, role: "admin" }]);
   });
 
   it("leaves the list of the system administrator's hubs alone when they name someone else", async () => {
@@ -229,7 +229,7 @@ describe("HubDirectoryPage", () => {
 
     expect(await screen.findByText(/already has an active hub administrator/i)).toBeTruthy();
     expect(screen.getByLabelText("User")).toBeTruthy();
-    expect(await api.hubs.listMembers(abandoned.id)).toMatchObject([{ user_id: bob.id, role: "admin" }]);
+    expect(api.state.members.filter((m) => m.hub_id === abandoned.id)).toMatchObject([{ user_id: bob.id, role: "admin" }]);
     await waitFor(async () => expect(within(await rowOf("Archive")).getByText("Active")).toBeTruthy());
   });
 });

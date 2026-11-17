@@ -19,7 +19,7 @@ const ChatSessionsContext = createContext<ChatSessionsState | null>(null);
 
 /**
  * The list of chat sessions the sidebar shows. Reloads whenever the hub
- * changes. The conversation inside a session is the chat panel's.
+ * changes. The messages inside a chat session are the chat panel's.
  */
 export function ChatSessionsProvider({ hubId, children }: { hubId: string | null; children: ReactNode }) {
   const api = useApi();

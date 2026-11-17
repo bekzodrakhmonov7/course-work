@@ -24,13 +24,11 @@ export function canCreateHub(user: Actor): boolean {
   return !!user && isSystemAdministrator(user.role);
 }
 
-/** Only system administrators may list, create and edit users. */
-export function canManageUsers(user: Actor): boolean {
-  return !!user && isSystemAdministrator(user.role);
-}
-
-/** Only system administrators may see the hub directory, the list of every hub. */
-export function canSeeHubDirectory(user: Actor): boolean {
+/**
+ * Only system administrators have the admin area: they list, create and edit
+ * users, and see the hub directory, the list of every hub.
+ */
+export function canSeeAdminArea(user: Actor): boolean {
   return !!user && isSystemAdministrator(user.role);
 }
 
