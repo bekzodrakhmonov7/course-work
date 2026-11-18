@@ -4,6 +4,7 @@ import { ApiError, CODE_NEEDED, LOCKOUT, SET_UP_DUE, USER_DEACTIVATED } from "./
 import type { ApiClient } from "./client";
 import type {
   AttachmentPublic,
+  AttachmentVersionPublic,
   AuthenticatorSetUp,
   ChatMessagePublic,
   ChatSessionPublic,
@@ -55,6 +56,11 @@ export interface FakeApiState {
   /** The id of the user who archived each archived hub, by the hub's id. */
   archivedBy: Record<string, string>;
   attachments: AttachmentPublic[];
+  /**
+   * The versions of each attachment, newest first, by the attachment's id. An attachment seeded without
+   * any has one: version 1, current, as large as the attachment.
+   */
+  attachmentVersions: Record<string, AttachmentVersionPublic[]>;
   sessions: ChatSessionPublic[];
   messages: ChatMessagePublic[];
   /** Events the assistant streams back for every sent message. */
@@ -195,6 +201,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     members: [],
     archivedBy: {},
     attachments: [],
+    attachmentVersions: {},
     sessions: [],
     messages: [],
     chatReplies: [{ type: "token", content: "Hello" }, { type: "done" }],
@@ -284,6 +291,24 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
   };
   const page = (hubId: string, id: string) =>
     state.pages.find((p) => p.hub_id === hubId && p.id === id) ?? raise(notFound("Page"));
+  /** The attachment of the page, for a current member of the hub, archived or not, as the server finds it. */
+  const attachmentToRead = (hubId: string, pageId: string, attachmentId: string): AttachmentPublic => {
+    requireMember(hubId);
+    page(hubId, pageId);
+    return (
+      state.attachments.find((a) => a.id === attachmentId && a.page_id === pageId) ?? raise(notFound("Attachment"))
+    );
+  };
+  const versionsOf = (attachment: AttachmentPublic): AttachmentVersionPublic[] =>
+    state.attachmentVersions[attachment.id] ?? [
+      {
+        version_number: 1,
+        file_size: attachment.file_size,
+        uploaded_by_name: null,
+        created_at: attachment.created_at,
+        is_current: true,
+      },
+    ];
   /**
    * Refuse a change of a page or an attachment in an archived hub, as the server does: the hub role first, so
    * someone who may not change pages anyway is answered as in any hub, then "Hub is read-only".
@@ -748,16 +773,33 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
           created_at: now(),
           updated_at: now(),
           is_image: file.type.startsWith("image/"),
+          version_count: 1,
+          current_version_number: 1,
         };
         state.attachments.push(created);
         target.attachments.push(created);
+        state.attachmentVersions[created.id] = [
+          {
+            version_number: 1,
+            file_size: created.file_size,
+            uploaded_by_name: displayName(user),
+            created_at: created.created_at,
+            is_current: true,
+          },
+        ];
         return created;
       },
       download: async (hubId, pageId, attachmentId) => {
         // As the backend does: the bytes are for the hub's current members, image or not.
-        requireMember(hubId);
-        page(hubId, pageId);
-        const att = state.attachments.find((a) => a.id === attachmentId) ?? raise(notFound("Attachment"));
+        const att = attachmentToRead(hubId, pageId, attachmentId);
+        return new Blob([att.filename], { type: att.content_type });
+      },
+      versions: async (hubId, pageId, attachmentId) => [
+        ...versionsOf(attachmentToRead(hubId, pageId, attachmentId)),
+      ],
+      downloadVersion: async (hubId, pageId, attachmentId, versionNumber) => {
+        const att = attachmentToRead(hubId, pageId, attachmentId);
+        if (!versionsOf(att).some((v) => v.version_number === versionNumber)) throw notFound("Attachment version");
         return new Blob([att.filename], { type: att.content_type });
       },
     },

@@ -82,7 +82,7 @@ describe("the fake API in an archived hub", () => {
     }
   });
 
-  it("still gives every member the pages, the versions and the bytes of an attachment", async () => {
+  it("still gives every member the pages, the versions, the bytes of an attachment and its attachment versions", async () => {
     const { as, hub, page, attachment, hubAdministrator, editor, viewer, systemAdministrator } = await hubWithContent();
     await as(systemAdministrator).hubs.archive(hub.id);
 
@@ -92,6 +92,8 @@ describe("the fake API in an archived hub", () => {
       expect(await api.pages.get(hub.id, page.id)).toEqual(page);
       expect((await api.pages.versions(hub.id, page.id)).map((v) => v.version_number)).toEqual([1, 2]);
       expect((await api.attachments.download(hub.id, page.id, attachment.id)).type).toBe("text/plain");
+      expect((await api.attachments.versions(hub.id, page.id, attachment.id)).map((v) => v.version_number)).toEqual([1]);
+      expect((await api.attachments.downloadVersion(hub.id, page.id, attachment.id, 1)).type).toBe("text/plain");
     }
   });
 

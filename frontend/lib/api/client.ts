@@ -1,6 +1,7 @@
 import { ApiError, defaultMessageForStatus, type ApiRefusal, type DeactivatedUser } from "./errors";
 import type {
   AttachmentPublic,
+  AttachmentVersionPublic,
   AuthenticatorSetUp,
   AuthenticatorSetUpCompleted,
   ChatMessageCreatePayload,
@@ -162,6 +163,13 @@ export interface ApiClient {
      * attachment's content type.
      */
     download(hubId: string, pageId: string, attachmentId: string): Promise<Blob>;
+    /** The attachment's versions, newest first. */
+    versions(hubId: string, pageId: string, attachmentId: string): Promise<AttachmentVersionPublic[]>;
+    /**
+     * The bytes of one attachment version, fetched with the session. The server sends them as a download,
+     * an image included, under a name that carries the version's number.
+     */
+    downloadVersion(hubId: string, pageId: string, attachmentId: string, versionNumber: number): Promise<Blob>;
   };
   users: {
     list(): Promise<UserPublic[]>;
@@ -415,6 +423,14 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
       },
       download: async (hubId, pageId, attachmentId) => {
         const res = await send(`/hubs/${hubId}/pages/${pageId}/attachments/${attachmentId}/download`);
+        return res.blob();
+      },
+      versions: (hubId, pageId, attachmentId) =>
+        request<AttachmentVersionPublic[]>(`/hubs/${hubId}/pages/${pageId}/attachments/${attachmentId}/versions`),
+      downloadVersion: async (hubId, pageId, attachmentId, versionNumber) => {
+        const res = await send(
+          `/hubs/${hubId}/pages/${pageId}/attachments/${attachmentId}/versions/${versionNumber}/download`
+        );
         return res.blob();
       },
     },

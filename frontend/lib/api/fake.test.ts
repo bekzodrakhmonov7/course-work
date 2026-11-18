@@ -285,6 +285,31 @@ describe("createFakeApi: who may do what, as the server decides it", () => {
     await expect(as(outsider).attachments.download(hub.id, page.id, image.id)).rejects.toMatchObject(FORBIDDEN);
   });
 
+  it("keeps an uploaded attachment as one current version, which members list and fetch and nobody else", async () => {
+    const { hub, hubAdministrator, systemAdministrator, outsider, as } = hubWithItsHubAdministrator();
+    const page = await as(hubAdministrator).pages.create(hub.id, { title: "Plan", content: "" });
+    const file = new File(["pdf bytes"], "report.pdf", { type: "application/pdf" });
+    const report = await as(hubAdministrator).attachments.upload(hub.id, page.id, file);
+    await as(hubAdministrator).hubs.assignMember(hub.id, { user_id: outsider.id, role: "viewer" });
+
+    expect(report).toMatchObject({ version_count: 1, current_version_number: 1 });
+    const [version, ...others] = await as(outsider).attachments.versions(hub.id, page.id, report.id);
+    expect(others).toEqual([]);
+    expect(version).toMatchObject({ version_number: 1, file_size: file.size, is_current: true });
+    expect(version.uploaded_by_name).toBe(hubAdministrator.full_name);
+    expect((await as(outsider).attachments.downloadVersion(hub.id, page.id, report.id, 1)).type).toBe("application/pdf");
+    await expect(as(outsider).attachments.downloadVersion(hub.id, page.id, report.id, 2)).rejects.toMatchObject({
+      status: 404,
+      message: "Attachment version not found",
+    });
+
+    await as(hubAdministrator).hubs.removeMember(hub.id, outsider.id);
+    for (const user of [outsider, systemAdministrator]) {
+      await expect(as(user).attachments.versions(hub.id, page.id, report.id)).rejects.toMatchObject(FORBIDDEN);
+      await expect(as(user).attachments.downloadVersion(hub.id, page.id, report.id, 1)).rejects.toMatchObject(FORBIDDEN);
+    }
+  });
+
   it("refuses to remove the hub's last active hub administrator, and removes a deactivated one", async () => {
     const { hub, hubAdministrator, outsider, as } = hubWithItsHubAdministrator();
     const api = as(hubAdministrator);
