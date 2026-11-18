@@ -7,6 +7,7 @@ whose names start with an underscore are its implementation.
 from ._lifecycle import (
     AlreadyLatest,
     DeletedPage,
+    DeletedTree,
     InvalidMove,
     NotFound,
     PageError,
@@ -19,6 +20,7 @@ from ._lifecycle import (
 __all__ = [
     "AlreadyLatest",
     "DeletedPage",
+    "DeletedTree",
     "InvalidMove",
     "NotFound",
     "PageError",

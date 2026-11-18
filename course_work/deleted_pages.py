@@ -1,4 +1,4 @@
-"""Who may list and restore the deleted pages of a hub.
+"""Who may list, read and restore the deleted pages of a hub.
 
 The rules about deleted pages themselves live in `course_work.services.pages`. Routes ask here.
 """
@@ -29,6 +29,18 @@ def may_restore(deleted: DeletedPage, user: User, hub_role: HubRole) -> bool:
     )
 
 
+async def may_read(pages: Pages, hub_id: UUID, page_id: UUID, user: User, hub_role: HubRole) -> bool:
+    """Whether someone with this hub role may read the page as a deleted page: whoever may restore it.
+
+    False for a page that is not a deleted page that can still be restored.
+    """
+    try:
+        deleted = await pages.deleted_page(hub_id, page_id)
+    except PageNotFound:
+        return False
+    return may_restore(deleted, user, hub_role)
+
+
 async def require_to_list(session: AsyncSession, hub_id: UUID, user: User) -> HubMembership:
     """Require a hub role that has the list of deleted pages, archived hub or not; returns the membership.
 
@@ -41,15 +53,24 @@ async def require_to_list(session: AsyncSession, hub_id: UUID, user: User) -> Hu
     return membership
 
 
-async def require_to_restore(session: AsyncSession, pages: Pages, hub_id: UUID, page_id: UUID, user: User) -> None:
-    """Require that the user may restore the deleted page, in a hub that can be changed.
+async def require_to_read(session: AsyncSession, pages: Pages, hub_id: UUID, page_id: UUID, user: User) -> HubMembership:
+    """Require that the user may read the deleted page, archived hub or not; returns the membership.
 
-    Membership is checked first (403), then that the page is a deleted page the
-    user may restore (`PageNotFound` otherwise, as for a page that does not
-    exist), then that the hub is not archived (403).
+    Whoever may restore a deleted page may read it. Membership is checked first (403), then
+    that the page is a deleted page the user may restore (`PageNotFound` otherwise, as for
+    a page that does not exist).
     """
-    hub = await get_hub_or_404(session, hub_id)
+    await get_hub_or_404(session, hub_id)
     membership = await require_hub_access(session, hub_id, user)
     if not may_restore(await pages.deleted_page(hub_id, page_id), user, membership.role):
         raise PageNotFound()
-    require_changeable(hub)
+    return membership
+
+
+async def require_to_restore(session: AsyncSession, pages: Pages, hub_id: UUID, page_id: UUID, user: User) -> None:
+    """Require that the user may restore the deleted page, in a hub that can be changed.
+
+    As `require_to_read`, then that the hub is not archived (403).
+    """
+    await require_to_read(session, pages, hub_id, page_id, user)
+    require_changeable(await get_hub_or_404(session, hub_id))

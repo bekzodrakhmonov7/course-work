@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from datetime import datetime
 from typing import Annotated, Self
 from uuid import UUID
@@ -6,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field, StringConstraints, 
 
 from course_work.models import GlobalRole, HubMembership, HubRole, InvitationStatus, TwoStepSignInRequirement, User
 from course_work.services.attachments import is_image
-from course_work.services.pages import DeletedPage
+from course_work.services.pages import DeletedPage, DeletedTree
 from course_work.services.two_step_sign_in import REMEMBERED_BROWSER_DAYS_AT_LEAST, REMEMBERED_BROWSER_DAYS_AT_MOST
 
 
@@ -359,6 +360,47 @@ class AttachmentPublic(BaseModel):
     @property
     def is_image(self) -> bool:
         return is_image(self.content_type)
+
+
+class DeletedPageInTree(BaseModel):
+    """A page under a deleted page that would come back with it, as reading the deleted page shows it."""
+
+    id: UUID
+    title: str
+    # Whether the caller may restore it, and so open it; it comes back with the page above it either way.
+    may_restore: bool
+    child_pages: list["DeletedPageInTree"]
+
+    @classmethod
+    def of(cls, tree: DeletedTree, may_restore: Callable[[DeletedPage], bool]) -> Self:
+        return cls(
+            id=tree.deleted.page.id,
+            title=tree.deleted.page.title,
+            may_restore=may_restore(tree.deleted),
+            child_pages=[cls.of(child, may_restore) for child in tree.child_pages],
+        )
+
+
+class DeletedPageRead(DeletedPagePublic):
+    """A deleted page as it is read before restoring it: as it was when it was deleted. No version history."""
+
+    content: str
+    attachments: list[AttachmentPublic]
+    # The pages under it that would come back with it, as a tree.
+    child_pages: list[DeletedPageInTree]
+
+    @classmethod
+    def of_tree(cls, tree: DeletedTree, may_restore: Callable[[DeletedPage], bool]) -> Self:
+        page = tree.deleted.page
+        return cls(
+            **DeletedPagePublic.of(tree.deleted).model_dump(),
+            content=page.content,
+            # Newest first, as the list of a page's attachments.
+            attachments=[
+                AttachmentPublic.model_validate(a) for a in sorted(page.attachments, key=lambda a: a.created_at, reverse=True)
+            ],
+            child_pages=[DeletedPageInTree.of(child, may_restore) for child in tree.child_pages],
+        )
 
 
 class MyHubRoleResponse(BaseModel):
