@@ -13,13 +13,30 @@ MB = 1024 * 1024
 
 
 @dataclass(frozen=True)
+class AttachmentLimits:
+    """The sizes no attachment may exceed, whatever its type: settings of the installation's configuration."""
+
+    largest_mb: int
+    """The largest attachment."""
+    largest_unpacked_mb: int
+    """The largest a Word, Excel or PowerPoint file may unpack to, by the sizes its archive declares."""
+
+    @property
+    def largest_bytes(self) -> int:
+        return self.largest_mb * MB
+
+    @property
+    def largest_unpacked_bytes(self) -> int:
+        return self.largest_unpacked_mb * MB
+
+
+@dataclass(frozen=True)
 class AttachmentType:
     """One kind of content an attachment may hold."""
 
     content_type: str
     extensions: tuple[str, ...]
     """The extensions of the file names it is told by, lower case: ("jpg", "jpeg")."""
-    max_bytes: int
     searchable: bool = False
     """Whether its text becomes passages of the search index; the others are only kept, downloaded or shown."""
     is_image: bool = False
@@ -31,21 +48,19 @@ class AttachmentType:
 
 
 def _image(content_type: str, *extensions: str) -> AttachmentType:
-    return AttachmentType(content_type, extensions, max_bytes=10 * MB, is_image=True)
+    return AttachmentType(content_type, extensions, is_image=True)
 
 
 def _document(content_type: str, *extensions: str, searchable: bool) -> AttachmentType:
-    return AttachmentType(content_type, extensions, max_bytes=50 * MB, searchable=searchable)
+    return AttachmentType(content_type, extensions, searchable=searchable)
 
 
 def _office(content_type: str, extension: str, archive_folder: str) -> AttachmentType:
-    return AttachmentType(
-        content_type, (extension,), max_bytes=50 * MB, searchable=True, archive_folder=archive_folder
-    )
+    return AttachmentType(content_type, (extension,), searchable=True, archive_folder=archive_folder)
 
 
 def _text(content_type: str, *extensions: str) -> AttachmentType:
-    return AttachmentType(content_type, extensions, max_bytes=50 * MB, searchable=True, is_text=True)
+    return AttachmentType(content_type, extensions, searchable=True, is_text=True)
 
 
 # SVG, HTML and XML are left out on purpose: a browser runs what they carry.
@@ -67,9 +82,6 @@ ATTACHMENT_TYPES: tuple[AttachmentType, ...] = (
     _image("image/gif", "gif"),
     _image("image/webp", "webp"),
 )
-
-LARGEST_ATTACHMENT_BYTES = max(kind.max_bytes for kind in ATTACHMENT_TYPES)
-"""The size no attachment of any type may exceed."""
 
 ACCEPTED_EXTENSIONS: tuple[str, ...] = tuple(
     extension for kind in ATTACHMENT_TYPES for extension in kind.extensions

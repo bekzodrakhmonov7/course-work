@@ -1,8 +1,10 @@
 /**
  * How the fake API judges an uploaded file, as the server does
  * (course_work/services/attachments): the file name first, then the
- * attachment type its extension tells, then the content against that type.
- * The Content-Type the browser gives the file plays no part.
+ * attachment type its extension tells, then the size against the server's
+ * default limit, then the content against that type. The Content-Type the
+ * browser gives the file plays no part. What a Word, Excel or PowerPoint file
+ * unpacks to is not judged.
  *
  * The content is judged by the same rules, a little more loosely: a binary
  * type by the first bytes of its signature, Word, Excel and PowerPoint by the
@@ -15,10 +17,14 @@ import {
   NAME_NOT_VALID,
   NOT_ACCEPTED,
   attachmentTypeOf,
+  tooLarge,
   extensionOf,
   type AttachmentType,
 } from "../attachment-types";
 import { ApiError } from "./errors";
+
+/** The largest attachment, in MB: the server's setting as it starts. */
+const LARGEST_ATTACHMENT_MB = 25;
 
 const ascii = (text: string) => Array.from(text, (c) => c.charCodeAt(0));
 
@@ -59,6 +65,7 @@ export async function judgeUpload(file: File): Promise<{ filename: string; kind:
   }
   const kind = attachmentTypeOf(filename);
   if (!kind) throw new ApiError(NOT_ACCEPTED, 415);
+  if (file.size > LARGEST_ATTACHMENT_MB * 1024 * 1024) throw new ApiError(tooLarge(LARGEST_ATTACHMENT_MB), 413);
   if (!holds(kind, await bytesOf(file))) throw new ApiError(DOES_NOT_MATCH, 415);
   return { filename, kind };
 }

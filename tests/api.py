@@ -17,7 +17,7 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from course_work.bootstrap import bootstrap_starter_hub
-from course_work.deps import get_db, get_mailer, get_now, get_search_index, get_storage
+from course_work.deps import attachment_limits, get_db, get_mailer, get_now, get_search_index, get_storage
 from course_work.main import create_app
 from course_work.models import GlobalRole, User
 from course_work.schemas import UserPublic
@@ -132,6 +132,7 @@ async def add_first_system_administrator(client: WikiClient, email: str) -> dict
             search_index=client.search_index,
             storage=client.storage,
             defer=deferred,
+            limits=attachment_limits(),
         )
         pages = Pages(session, search_index=client.search_index, attachments=attachments, defer=deferred)
         user = _new_user(email, GlobalRole.admin)

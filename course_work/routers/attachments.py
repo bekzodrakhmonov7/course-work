@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from course_work.archived_hubs import require_to_change
 from course_work.deps import (
     HUB_READ_ROLES,
+    attachment_limits,
     get_attachments,
     get_current_user,
     get_db,
@@ -29,7 +30,6 @@ from course_work.models import Attachment, HubRole, User
 from course_work.rate_limit import limiter
 from course_work.schemas import AttachmentPublic, AttachmentVersionPublic
 from course_work.services.attachments import (
-    LARGEST_ATTACHMENT_BYTES,
     MB,
     Attachments,
     Download,
@@ -38,12 +38,13 @@ from course_work.services.attachments import (
     is_image,
 )
 
-# The 1 MB is what a multipart request may weigh beyond its file: boundaries and part headers.
-_LARGEST_REQUEST = LARGEST_ATTACHMENT_BYTES + 1 * MB
+# What a multipart request may weigh beyond its file: boundaries and part headers.
+_FORM_MARGIN = 1 * MB
 
 
 class _SizeGuardedRoute(APIRoute):
-    """A route that refuses a request declaring a body no attachment could need.
+    """A route that refuses a request declaring a body no attachment could need,
+    by the largest attachment the configuration sets.
 
     FastAPI parses a multipart body, spooling the file to a temporary file on
     disk, before it resolves any dependency, the sign-in check included
@@ -56,11 +57,9 @@ class _SizeGuardedRoute(APIRoute):
 
         async def guarded(request: Request) -> Response:
             declared = request.headers.get("content-length", "")
-            if declared.isdecimal() and int(declared) > _LARGEST_REQUEST:
-                raise TooLarge(
-                    f"Request too large ({int(declared)} bytes). "
-                    f"The largest attachment is {LARGEST_ATTACHMENT_BYTES // MB} MB."
-                )
+            limits = attachment_limits()
+            if declared.isdecimal() and int(declared) > limits.largest_bytes + _FORM_MARGIN:
+                raise TooLarge(limits.largest_mb)
             return await handle(request)
 
         return guarded
@@ -105,9 +104,9 @@ async def upload_attachment(
     current_user: User = Depends(get_current_user),
 ) -> Attachment:
     await require_to_change(session, hub_id, current_user)
-    # One byte past the largest limit is enough for `Attachments` to refuse the
-    # file as too large, whatever length the request declared, or none.
-    data = await file.read(LARGEST_ATTACHMENT_BYTES + 1)
+    # One byte past the limit is enough for `Attachments` to refuse the file as
+    # too large, whatever length the request declared, or none.
+    data = await file.read(attachment_limits().largest_bytes + 1)
     # The Content-Type the upload declares is not passed on: the file name tells what the file is.
     return await attachments.add(hub_id, page_id, current_user, file.filename, data)
 

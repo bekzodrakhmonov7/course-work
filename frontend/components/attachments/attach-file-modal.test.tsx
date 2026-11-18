@@ -93,6 +93,30 @@ describe("AttachFileModal", () => {
     expect(api.state.attachments).toEqual([]);
   });
 
+  it("names no size limit of its own and sends an image of 11 MB, which it once refused", async () => {
+    const { onUploaded } = await openDialog();
+    expect(screen.queryByText(/ up to /)).toBeNull();
+
+    const image = new Uint8Array(11 * 1024 * 1024);
+    image.set(PNG);
+    pick("photo.png", image);
+
+    expect((screen.getByRole("button", { name: /Upload & Insert$/ }) as HTMLButtonElement).disabled).toBe(false);
+    upload();
+    await waitFor(() => expect(onUploaded).toHaveBeenCalledTimes(1));
+  });
+
+  it("leaves the size to the server and shows its refusal of a file above the limit", async () => {
+    const { api, onUploaded } = await openDialog();
+
+    pick("scan.pdf", new Uint8Array(25 * 1024 * 1024 + 1));
+    upload();
+
+    expect(await screen.findByText("This file is too large. The limit is 25 MB.")).toBeTruthy();
+    expect(onUploaded).not.toHaveBeenCalled();
+    expect(api.state.attachments).toEqual([]);
+  });
+
   it.each(["letter.doc", "letter.RTF", "scan.png", "scan.jpg", "scan.jpeg", "scan.gif", "scan.webp"])(
     "says, once %s is picked and before it is sent, that the assistant will not answer from it",
     async (name) => {

@@ -13,7 +13,7 @@ from course_work.config import get_settings
 from course_work.database import get_session
 from course_work.models import GlobalRole, Hub, HubMembership, HubRole, User
 from course_work.security import authenticator_secret_key, decode_access_token
-from course_work.services.attachments import Attachments, Storage
+from course_work.services.attachments import AttachmentLimits, Attachments, Storage
 from course_work.services.invitations import Invitations
 from course_work.services.lockouts import Lockouts
 from course_work.services.mail import Mailer, SmtpMailer
@@ -121,6 +121,12 @@ def get_password_resets(
     )
 
 
+def attachment_limits() -> AttachmentLimits:
+    """The sizes no attachment may exceed, as the installation's configuration sets them."""
+    settings = get_settings()
+    return AttachmentLimits(settings.largest_attachment_mb, settings.largest_unpacked_attachment_mb)
+
+
 def get_attachments(
     background_tasks: BackgroundTasks,
     session: AsyncSession = Depends(get_db),
@@ -133,6 +139,7 @@ def get_attachments(
         search_index=search_index,
         storage=storage,
         defer=background_tasks.add_task,
+        limits=attachment_limits(),
     )
 
 

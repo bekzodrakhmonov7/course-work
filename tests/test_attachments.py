@@ -13,6 +13,7 @@ import pytest
 from sqlalchemy import delete
 from sqlalchemy.exc import IntegrityError
 
+from course_work.deps import attachment_limits
 from course_work.models import Attachment, AttachmentVersion, Page
 from course_work.schemas import AttachmentPublic
 from course_work.services.attachments import (
@@ -22,14 +23,10 @@ from course_work.services.attachments import (
     FileNameNotValid,
     PageNotFound,
     StorageFailed,
-    TooLarge,
     UnsupportedType,
 )
 from tests.fakes import FakeStorageService
 from tests.wiki import Wiki, add_hub, add_user, warnings_naming
-
-MB = 1024 * 1024
-
 
 PDF = b"%PDF-1.4\n%a pdf, by its first bytes"
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
@@ -81,26 +78,6 @@ async def test_a_refused_file_leaves_nothing_behind(wiki: Wiki, filename, data, 
 
     assert await wiki.attachments.of_page(wiki.hub_id, page.id) == []
     assert wiki.storage.paths == []
-
-
-async def test_an_image_may_hold_10_mb_and_a_document_50(wiki: Wiki):
-    page = await wiki.pages.create(wiki.hub_id, wiki.author, "Tea")
-
-    async def add(filename: str, signature: bytes, size: int):
-        data = signature + b"\x00" * (size - len(signature))
-        return await wiki.attachments.add(wiki.hub_id, page.id, wiki.author, filename, data)
-
-    assert (await add("pic.png", PNG, 10 * MB)).file_size == 10 * MB
-    with pytest.raises(TooLarge) as refusal:
-        await add("pic.png", PNG, 10 * MB + 1)
-    assert "Maximum size for this file type is 10 MB" in str(refusal.value)
-
-    assert (await add("scan.pdf", PDF, 10 * MB + 1)).file_size == 10 * MB + 1
-    with pytest.raises(TooLarge) as refusal:
-        await add("scan.pdf", PDF, 50 * MB + 1)
-    assert "Maximum size for this file type is 50 MB" in str(refusal.value)
-
-    assert len(await wiki.attachments.of_page(wiki.hub_id, page.id)) == 2
 
 
 async def test_the_bytes_are_kept_under_a_path_of_ids_whatever_the_filename(wiki: Wiki):
@@ -160,6 +137,7 @@ async def test_no_bytes_stay_behind_when_the_page_is_deleted_while_they_upload(w
         search_index=wiki.search_index,
         storage=storage,
         defer=wiki.deferred,
+        limits=attachment_limits(),
     )
 
     # The row cannot be written, which is a failure rather than a refusal.

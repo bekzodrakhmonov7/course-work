@@ -165,9 +165,6 @@ export function AttachFileModal({
         >
           <Icon name="attach_file" className="text-[24px]" />
           <span className="text-sm font-medium">Choose a file to upload</span>
-          <span className="text-xs">
-            Images up to 10 MB, documents up to 50 MB
-          </span>
         </button>
       )}
 
