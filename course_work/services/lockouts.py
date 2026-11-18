@@ -121,6 +121,10 @@ class Lockouts:
         await self._session.execute(delete(FailedSignIns).where(FailedSignIns.email == email.lower()))
         await self._session.commit()
 
+    async def end_lockout_of(self, user: User) -> None:
+        """Open sign-in for the user's address and forget its failed sign-ins. The caller commits."""
+        await self._session.execute(delete(FailedSignIns).where(FailedSignIns.email == user.email.lower()))
+
     async def request_unlock_link(self, email: str) -> None:
         """Email the active user with this address an unlock link, if the address is locked out now.
 
