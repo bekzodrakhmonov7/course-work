@@ -9,6 +9,7 @@ wiki. Every user they store has the password `PASSWORD` and signs in with `login
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from functools import cache
+from itertools import count
 from uuid import UUID
 
 from fastapi import FastAPI
@@ -28,6 +29,16 @@ from course_work.services.search_index import SearchIndex
 from tests.fakes import Clock, Deferred, FakeStorageService, RecordingMailer, make_search_index
 
 PASSWORD = "long-secure-password"
+WRONG_PASSWORD = "not-the-password-at-all"
+
+# What sign-in answers while the address is locked out, whatever the password.
+LOCKED_OUT = {
+    "detail": (
+        "Too many sign-in attempts. Please try again in 15 minutes, "
+        "or get an email with a link to sign in sooner."
+    ),
+    "code": "lockout",
+}
 
 
 class WikiClient(AsyncClient):
@@ -167,3 +178,30 @@ async def login(client: AsyncClient, email: str, password: str = PASSWORD) -> st
 
 def auth_header(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
+
+
+_client_addresses = count(1)
+
+
+def from_elsewhere(client: WikiClient) -> AsyncClient:
+    """A client of the same wiki at a client address nobody used before: one address may ask a route 5 times a minute."""
+    high, low = divmod(next(_client_addresses), 256)
+    transport = ASGITransport(app=client.app, client=(f"10.{high}.{low}.1", 50000))
+    return AsyncClient(transport=transport, base_url="http://test")
+
+
+async def sign_in_from_elsewhere(client: WikiClient, email: str, password: str = WRONG_PASSWORD):
+    """Sign in from a client address nobody signed in from before; the answer, whatever it is."""
+    async with from_elsewhere(client) as someone:
+        return await someone.post("/auth/token", data={"username": email, "password": password})
+
+
+async def fail_to_sign_in(client: WikiClient, email: str, times: int) -> list[int]:
+    """Sign in with a wrong password `times` times, from elsewhere each time; the statuses of the answers."""
+    return [(await sign_in_from_elsewhere(client, email)).status_code for _ in range(times)]
+
+
+async def ask_for_unlock_link(client: WikiClient, email: str):
+    """Ask for an unlock link from a client address nobody asked from before."""
+    async with from_elsewhere(client) as someone:
+        return await someone.post("/auth/unlock-link", json={"email": email})

@@ -9,7 +9,7 @@ from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import case, delete, or_, select
+from sqlalchemy import case, delete, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -32,8 +32,8 @@ UNLOCK_LINKS_PER_LOCKOUT = 3
 # The page of the frontend an unlock link opens.
 UNLOCK_PATH = "/unlock"
 
-# No user's address is longer: users.email holds this many characters.
-_LONGEST_ADDRESS = 320
+# No user's address is longer, and a longer one cannot be kept.
+_LONGEST_ADDRESS = FailedSignIns.email.type.length
 
 
 class LockedOut(Exception):
@@ -41,7 +41,7 @@ class LockedOut(Exception):
 
     def __init__(self) -> None:
         super().__init__(
-            "Too many sign-in attempts. Please try again in 15 minutes, "
+            f"Too many sign-in attempts. Please try again in {LOCKOUT_LENGTH // timedelta(minutes=1)} minutes, "
             "or get an email with a link to sign in sooner."
         )
 
@@ -54,7 +54,12 @@ class UnlockLinkNotValid(Exception):
 
 
 class Lockouts:
-    """The wiki's lockouts, for one request. An address is the same whatever its letter case."""
+    """The wiki's lockouts, for one request. An address is the same whatever its letter case.
+
+    An attempt to sign in asks `is_locked_out`, judges the password and records
+    the outcome with one of the two `record_*`, which commit: they end the
+    attempt. `end_lockout_of` is a part of its caller's change, and the caller commits.
+    """
 
     def __init__(
         self,
@@ -74,14 +79,22 @@ class Lockouts:
         # Runs a call once the request has been answered.
         self._defer = defer
 
-    async def is_locked_out(self, email: str) -> bool:
-        """Whether sign-in is closed for the address now."""
+    async def is_locked_out(self, *, email: str) -> bool:
+        """Whether sign-in is closed for the address now.
+
+        Whoever asks holds the address until their transaction ends, and the
+        next to ask waits: attempts arriving at once are judged one after
+        another, so no sixth password is tested beside the fifth failure, and a
+        right one cannot clear a lockout that started while it was being checked.
+        """
+        email = email.lower()
+        await self._session.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(email, 0))))
         locked_until = await self._session.scalar(
-            select(FailedSignIns.locked_until).where(FailedSignIns.email == email.lower())
+            select(FailedSignIns.locked_until).where(FailedSignIns.email == email)
         )
         return locked_until is not None and locked_until > self._now()
 
-    async def record_failed_sign_in(self, email: str) -> None:
+    async def record_failed_sign_in(self, *, email: str) -> None:
         """Count a failed sign-in for the address; the fifth in a row inside the window starts a lockout.
 
         During a lockout nothing changes: attempts do not extend it. Records
@@ -123,20 +136,23 @@ class Lockouts:
                 FAILED_SIGN_INS_FOR_A_LOCKOUT,
             )
 
-    async def record_successful_sign_in(self, email: str) -> None:
+    async def record_successful_sign_in(self, *, email: str) -> None:
         """Forget the failed sign-ins of the address: the next failure is the first again. Commits."""
-        await self._session.execute(delete(FailedSignIns).where(FailedSignIns.email == email.lower()))
+        await self._forget_failed_sign_ins(email)
         await self._session.commit()
+
+    async def _forget_failed_sign_ins(self, email: str) -> None:
+        await self._session.execute(delete(FailedSignIns).where(FailedSignIns.email == email.lower()))
 
     async def end_lockout_of(self, user: User) -> None:
         """Open sign-in for the user's address and forget its failed sign-ins.
 
         The unlock link they were emailed, if any, stops working. The caller commits.
         """
-        await self._session.execute(delete(FailedSignIns).where(FailedSignIns.email == user.email.lower()))
+        await self._forget_failed_sign_ins(user.email)
         await self._session.execute(delete(UnlockLink).where(UnlockLink.user_id == user.id))
 
-    async def use_unlock_link(self, token: str) -> None:
+    async def use_unlock_link(self, *, token: str) -> None:
         """End the lockout of the user the link was emailed to, with its count. The link then stops working.
 
         It opens sign-in and nothing more: no session, and the password stays.
@@ -158,7 +174,7 @@ class Lockouts:
         await self._session.commit()
         logger.info("Unlock link used: sign-in is open again for %r", email)
 
-    async def request_unlock_link(self, email: str) -> None:
+    async def request_unlock_link(self, *, email: str) -> None:
         """Email the active user with this address an unlock link, if the address is locked out now.
 
         The link works until the lockout would have ended, and voids the one
@@ -215,13 +231,15 @@ class Lockouts:
 
         message = link_email(
             to=to,
-            subject=f"Sign in to {self._wiki_name} again",
+            subject=f"Too many sign-in attempts at {self._wiki_name}",
             opening=(
                 f"There were several failed sign-in attempts for this address at {self._wiki_name}, "
-                "so signing in with it is paused for a short while."
+                "so sign-in is closed for it for a short while."
             ),
-            purpose="sign in again without waiting",
-            link_label="Sign in again without waiting",
+            purpose="end the wait and sign in with your password as usual",
+            # The link signs nobody in: it only opens sign-in again.
+            link_label="End the wait",
+            after_link_label=" and sign in with your password as usual",
             closing="If it was not you who tried to sign in, set a new password once you have signed in.",
             public_url=self._public_url,
             path=UNLOCK_PATH,

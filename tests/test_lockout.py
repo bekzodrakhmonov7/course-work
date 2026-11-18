@@ -7,39 +7,14 @@ times a minute.
 
 import asyncio
 import logging
-from itertools import count
 
-from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select
 
 from course_work.models import FailedSignIns
-from tests.api import PASSWORD, WikiClient, add_user, auth_header
+from tests.api import LOCKED_OUT, PASSWORD, WRONG_PASSWORD, add_user, auth_header
+from tests.api import fail_to_sign_in as fail
+from tests.api import sign_in_from_elsewhere as sign_in
 from tests.wiki import warnings_naming
-
-WRONG_PASSWORD = "not-the-password-at-all"
-
-# What sign-in answers while the address is locked out, whatever the password.
-LOCKED_OUT = {
-    "detail": (
-        "Too many sign-in attempts. Please try again in 15 minutes, "
-        "or get an email with a link to sign in sooner."
-    ),
-    "code": "lockout",
-}
-
-_client_addresses = count(1)
-
-
-async def sign_in(client: WikiClient, email: str, password: str = WRONG_PASSWORD):
-    """Sign in from a client address nobody signed in from before."""
-    transport = ASGITransport(app=client.app, client=(f"10.0.{next(_client_addresses)}.1", 50000))
-    async with AsyncClient(transport=transport, base_url="http://test") as someone:
-        return await someone.post("/auth/token", data={"username": email, "password": password})
-
-
-async def fail(client: WikiClient, email: str, times: int) -> list[int]:
-    """Sign in with a wrong password `times` times; the statuses of the answers."""
-    return [(await sign_in(client, email)).status_code for _ in range(times)]
 
 
 async def test_four_failed_sign_ins_leave_the_address_open_and_the_fifth_closes_it(client):
@@ -168,6 +143,30 @@ async def test_five_wrong_passwords_sent_at_the_same_moment_end_in_a_lockout(cli
 
     assert [answer.status_code for answer in answers] == [401, 401, 401, 401, 401]
     assert (await sign_in(client, "nina@example.com", PASSWORD)).status_code == 429
+
+
+async def test_of_many_wrong_passwords_sent_at_the_same_moment_only_five_are_judged(client):
+    await add_user(client, "nina@example.com")
+
+    answers = await asyncio.gather(*(sign_in(client, "nina@example.com") for _ in range(12)))
+
+    # The rest meet the lockout: no sixth guess is tested.
+    assert sorted(answer.status_code for answer in answers) == [401] * 5 + [429] * 7
+
+
+async def test_a_right_password_sent_with_many_wrong_ones_does_not_undo_the_lockout_they_start(client):
+    await add_user(client, "nina@example.com")
+    await fail(client, "nina@example.com", 4)
+
+    passwords = [WRONG_PASSWORD] * 3 + [PASSWORD] + [WRONG_PASSWORD] * 3
+    answers = await asyncio.gather(*(sign_in(client, "nina@example.com", password) for password in passwords))
+
+    right = answers.pop(3).status_code
+    wrong = sorted(answer.status_code for answer in answers)
+    # Either the right password was judged first, and the six wrong ones then counted from nothing,
+    # or a wrong one came first, was the fifth failure, and everything after it met the lockout.
+    assert (right, wrong) in [(200, [401] * 5 + [429]), (429, [401] + [429] * 5)]
+    assert (await sign_in(client, "nina@example.com", PASSWORD)).json() == LOCKED_OUT
 
 
 async def test_the_start_of_a_lockout_is_written_to_the_application_log_with_the_address(client, caplog):

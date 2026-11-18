@@ -6,25 +6,19 @@ ends at 09:45.
 """
 
 import logging
-from itertools import count
 from uuid import UUID
 
-from httpx import ASGITransport, AsyncClient
-
 from course_work.models import User
-from tests.api import PASSWORD, WikiClient, add_user, signed_in, token_in
-from tests.test_lockout import LOCKED_OUT, fail, sign_in
-from tests.test_unlock_link import ask
+from tests.api import LOCKED_OUT, PASSWORD, WikiClient, add_user, from_elsewhere, signed_in, token_in
+from tests.api import ask_for_unlock_link as ask
+from tests.api import fail_to_sign_in as fail
+from tests.api import sign_in_from_elsewhere as sign_in
 
 NOT_VALID = {"detail": "This link is no longer valid.", "code": "unlock_link_not_valid"}
 
-_client_addresses = count(1)
-
-
 async def use(client: WikiClient, token: str, **kwargs):
     """Use an unlock link from a client address nobody used one from before."""
-    transport = ASGITransport(app=client.app, client=(f"10.2.{next(_client_addresses)}.1", 50000))
-    async with AsyncClient(transport=transport, base_url="http://test") as someone:
+    async with from_elsewhere(client) as someone:
         return await someone.post("/auth/unlock", json={"token": token}, **kwargs)
 
 
@@ -109,6 +103,18 @@ async def test_the_link_of_an_earlier_email_is_refused_once_a_newer_email_was_se
     assert refused.json() == NOT_VALID
     assert (await sign_in(client, "nina@example.com", PASSWORD)).status_code == 429
     assert (await use(client, second)).status_code == 204
+    assert (await sign_in(client, "nina@example.com", PASSWORD)).status_code == 200
+
+
+async def test_asking_again_within_a_minute_sends_nothing_and_the_link_already_sent_still_works(client, mailer, clock):
+    await add_user(client, "nina@example.com")
+    token = await locked_out_with_a_link(client)
+    clock.pass_(seconds=59)
+
+    await ask(client, "nina@example.com")
+
+    assert len(mailer.sent) == 1
+    assert (await use(client, token)).status_code == 204
     assert (await sign_in(client, "nina@example.com", PASSWORD)).status_code == 200
 
 
