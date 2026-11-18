@@ -17,8 +17,11 @@ export interface AttachmentListProps {
   pageId: string;
   /** What an entry shows beside its name, for some readers only (such as "not searchable"). */
   mark?: (attachment: AttachmentPublic) => ReactNode;
-  /** What an entry offers beside its download, for some readers only (such as deleting it). */
-  action?: (attachment: AttachmentPublic) => ReactNode;
+  /**
+   * What an entry offers beside its download, for some readers only (such as deleting it). `leaveTheList`
+   * takes the entry off the list without asking the server again.
+   */
+  action?: (attachment: AttachmentPublic, leaveTheList: () => void) => ReactNode;
 }
 
 /**
@@ -57,7 +60,9 @@ export function AttachmentList({ hubId, pageId, mark, action }: AttachmentListPr
               pageId={pageId}
               attachment={attachment}
               mark={mark?.(attachment)}
-              action={action?.(attachment)}
+              action={action?.(attachment, () =>
+                list.setData((listed) => listed.filter((a) => a.id !== attachment.id))
+              )}
             />
           ))}
         </ul>
