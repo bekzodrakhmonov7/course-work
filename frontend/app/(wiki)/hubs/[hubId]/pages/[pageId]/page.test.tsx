@@ -287,4 +287,49 @@ describe("moving a page", () => {
     expect(treeShown()).not.toContain("Roadmap");
     expect(pathShown()).toEqual(["Guides"]);
   });
+
+  type Api = ReturnType<typeof readBackend>["api"];
+  it.each<[string, { role: HubRole; mine: boolean }, (api: Api) => void, string, string[]]>([
+    [
+      "the person lost the right to move it",
+      { role: "admin", mine: false },
+      (api) => {
+        api.state.members.find((m) => m.role === "admin")!.role = "editor";
+      },
+      "Only the page's creator or a hub administrator may move or delete it",
+      ["Guides", "Backend", "Roadmap"],
+    ],
+    [
+      "the page was deleted",
+      { role: "editor", mine: true },
+      (api) => {
+        api.state.pages = api.state.pages.filter((p) => !["backend", "migrations", "schema"].includes(p.id));
+      },
+      "Page not found",
+      ["Guides", "Roadmap"],
+    ],
+    [
+      "the page chosen was moved under the page",
+      { role: "editor", mine: true },
+      (api) => {
+        api.state.pages.find((p) => p.id === "roadmap")!.parent_id = "migrations";
+      },
+      "Cannot set a descendant page as parent",
+      ["Guides", "Backend"],
+    ],
+  ])("shows the server's refusal in the window when meanwhile %s, and loads the tree again", async (_, as, meanwhile, reason, tree) => {
+    const { api, parentOf } = readBackend(as.role, { mine: as.mine });
+    const list = vi.spyOn(api.pages, "list");
+
+    const dialog = await openMove();
+    meanwhile(api);
+    const listedBefore = list.mock.calls.length;
+    fireEvent.click(within(dialog).getByRole("radio", { name: "Roadmap" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Move" }));
+
+    expect(await within(dialog).findByText(reason)).toBeTruthy();
+    await waitFor(() => expect(list.mock.calls.length).toBeGreaterThan(listedBefore));
+    await waitFor(() => expect(treeShown()).toEqual(tree));
+    expect(parentOf("backend")).not.toBe("roadmap");
+  });
 });

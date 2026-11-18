@@ -5,12 +5,12 @@ import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import type { HubRole } from "@/lib/api";
 import { fakeHub, fakePage, fakeUser } from "@/lib/api/fake";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
-import { WikiProviders } from "@/components/shell";
+import { WikiProviders, WikiSidebar } from "@/components/shell";
 import HubLayout from "../../layout";
 import NewPagePage from "./page";
 
 // WikiProviders reads the hub id from the route and the form the parent page from the query; the guard redirects through the router.
-const params: { hubId?: string } = {};
+const params: { hubId?: string; pageId?: string } = {};
 let query = new URLSearchParams();
 const replace = vi.fn();
 const push = vi.fn();
@@ -27,6 +27,7 @@ afterEach(() => {
   replace.mockClear();
   push.mockClear();
   query = new URLSearchParams();
+  delete params.pageId;
 });
 
 /**
@@ -46,15 +47,26 @@ function renderAsMember(role: HubRole, search = "") {
   const { api, user } = signedInFakeApi({ hubs: [hub], pages, users: [author] });
   api.state.members.push({ hub_id: hub.id, user_id: user.id, role, created_at: "", updated_at: "" });
   api.state.members.push({ hub_id: hub.id, user_id: author.id, role: "editor", created_at: "", updated_at: "" });
-  renderWithApi(
+  // The sidebar stands beside the route; once a page is open, the route is that page's, drawn as nothing here.
+  const route = () => (
     <WikiProviders>
-      <HubLayout>
-        <NewPagePage />
-      </HubLayout>
-    </WikiProviders>,
-    api
+      <WikiSidebar />
+      <HubLayout>{params.pageId ? null : <NewPagePage />}</HubLayout>
+    </WikiProviders>
   );
-  return { api, hub };
+  const { rerenderWithApi } = renderWithApi(route(), api);
+  /** Goes to the same route with another query, as a link does: the route stays mounted. */
+  const navigate = (next: string) => {
+    query = new URLSearchParams(next);
+    rerenderWithApi(route());
+  };
+  /** Opens the page `pageId`, as the form does once it has created it. */
+  const open = (pageId: string) => {
+    params.pageId = pageId;
+    query = new URLSearchParams();
+    rerenderWithApi(route());
+  };
+  return { api, hub, navigate, open };
 }
 
 /** Writes the title and creates the page; resolves to the page saved. */
@@ -99,6 +111,32 @@ describe("NewPagePage", () => {
     expect(place()).toBe("Under: Backend");
     const page = await create(api, "Migrations");
     expect(page.parent_id).toBe("backend");
+  });
+
+  it("puts the child page in the sidebar's tree under its parent page, the path to it open, once it is created", async () => {
+    const { api, hub, open } = renderAsMember("editor", "parent=backend");
+
+    await screen.findByPlaceholderText("Page title");
+    const page = await create(api, "Migrations");
+    expect(push).toHaveBeenCalledWith(`/hubs/${hub.id}/pages/${page.id}`);
+    open(page.id);
+
+    const tree = screen.getByRole("link", { name: "Migrations" }).closest("li")!.parentElement!.closest("li")!;
+    expect(tree.querySelector("a")!.textContent).toBe("Backend");
+    for (const parent of ["Guides", "Backend"]) {
+      expect(screen.getByRole("button", { name: `Child pages of ${parent}` }).getAttribute("aria-expanded")).toBe("true");
+    }
+    expect(screen.getByRole("link", { name: "Migrations" }).getAttribute("aria-current")).toBe("page");
+  });
+
+  it("follows the query when New Page in the sidebar is used from a child page's form", async () => {
+    const { api, navigate } = renderAsMember("editor", "parent=backend");
+
+    await screen.findByPlaceholderText("Page title");
+    expect(place()).toBe("Under: Backend");
+    navigate("");
+    await waitFor(() => expect(place()).toBe("Top of the hub"));
+    expect((await create(api, "Glossary")).parent_id).toBeNull();
   });
 
   it("ignores a parent in the query that is not a page of the hub", async () => {

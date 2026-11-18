@@ -7,15 +7,23 @@ import { PageEditor } from "@/components/page-editor";
 import { PagePicker } from "@/components/page-tree";
 import { Icon } from "@/components/ui/icon";
 
-/** Creates a page at the top of the hub, or as a child page of the page named by `?parent=`. */
+/**
+ * Creates a page at the top of the hub, or as a child page of the page named by `?parent=`. Going to the route with
+ * another query, as "New Page" in the sidebar does from a child page's form, keeps it mounted, so the form is keyed
+ * on the query and starts afresh.
+ */
 export default function NewPagePage() {
+  const queried = useSearchParams().get("parent");
+  return <NewPageForm key={queried ?? ""} queried={queried} />;
+}
+
+function NewPageForm({ queried }: { queried: string | null }) {
   const router = useRouter();
   const api = useApiClient();
   const { hub, pages, refreshPages } = useActiveHub();
   const { canEditPages } = useHubPermissions();
   const allowed = useRequireAccess(canEditPages, `/hubs/${hub.id}`);
   // A parent in the query that is not a page of the hub is ignored: the page goes to the top.
-  const queried = useSearchParams().get("parent");
   const [parentId, setParentId] = useState(() => (pages.some((p) => p.id === queried) ? queried : null));
   const [picking, setPicking] = useState(false);
   const parent = pages.find((p) => p.id === parentId);
