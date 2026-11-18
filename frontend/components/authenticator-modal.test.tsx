@@ -182,4 +182,79 @@ describe("AuthenticatorModal", () => {
       expect(api.state.recoveryCodes[user.id]).toEqual(["AAAA-BBBB-CCCC-DDDD"]);
     });
   });
+
+  /** Opens the form of an action on the authenticator and sends the password and a code from it. */
+  async function prove(action: string, submit: string, password: string, code: string) {
+    fireEvent.click(screen.getByRole("button", { name: action, hidden: true }));
+    fireEvent.change(screen.getByLabelText("Current password"), { target: { value: password } });
+    fireEvent.change(screen.getByLabelText("Code"), { target: { value: code } });
+    fireEvent.click(screen.getByRole("button", { name: submit, hidden: true }));
+  }
+
+  it("offers moving and turning off only to a user with an authenticator", async () => {
+    await openDialog();
+    expect(screen.queryByRole("button", { name: "Move to another device", hidden: true })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Turn off", hidden: true })).toBeNull();
+
+    cleanup();
+    await openDialog(true);
+    expect(screen.getByRole("button", { name: "Move to another device", hidden: true })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Turn off", hidden: true })).toBeTruthy();
+  });
+
+  describe("moving to another device", () => {
+    it("asks for the password and a code, shows the new QR code and secret, and after a first code the new recovery codes", async () => {
+      const { api, user } = await openDialog(true);
+      api.state.recoveryCodes[user.id] = ["AAAA-BBBB-CCCC-DDDD"];
+
+      await prove("Move to another device", "Continue", api.state.signInPassword, api.state.authenticatorCode);
+
+      expect(await screen.findByRole("img", { name: "QR code for your authenticator app" })).toBeTruthy();
+      expect(screen.getByText(api.state.authenticatorSecret)).toBeTruthy();
+      // Nothing is moved before the new device's first code.
+      expect(api.state.recoveryCodes[user.id]).toEqual(["AAAA-BBBB-CCCC-DDDD"]);
+
+      await confirmWith(api.state.authenticatorCode);
+
+      const codes = await shownCodes();
+      expect(codes).toHaveLength(10);
+      expect(codes).toEqual(api.state.recoveryCodes[user.id]);
+      fireEvent.click(screen.getByLabelText("I have saved these codes"));
+      fireEvent.click(done());
+      expect(screen.getByText(SET_UP)).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Move to another device", hidden: true })).toBeTruthy();
+    });
+
+    it("is refused on a wrong code, which is said, and shows no secret", async () => {
+      const { api } = await openDialog(true);
+
+      await prove("Move to another device", "Continue", api.state.signInPassword, "000000");
+
+      expect(await screen.findByText("That code is not correct.")).toBeTruthy();
+      expect(screen.queryByText(api.state.authenticatorSecret)).toBeNull();
+    });
+  });
+
+  describe("turning off", () => {
+    it("asks for the password and a code, then says that none is set up and offers set-up", async () => {
+      const { api, user } = await openDialog(true);
+
+      await prove("Turn off", "Turn off the authenticator", api.state.signInPassword, api.state.authenticatorCode);
+
+      expect(await screen.findByText(NOT_SET_UP)).toBeTruthy();
+      expect(user.has_authenticator).toBe(false);
+      expect(screen.getByRole("button", { name: "Set up an authenticator", hidden: true })).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Turn off", hidden: true })).toBeNull();
+    });
+
+    it("is refused on a wrong password, which is said, and the authenticator stays", async () => {
+      const { api, user } = await openDialog(true);
+
+      await prove("Turn off", "Turn off the authenticator", "not-the-password", api.state.authenticatorCode);
+
+      expect(await screen.findByText("The current password is not correct")).toBeTruthy();
+      expect(user.has_authenticator).toBe(true);
+      expect(screen.queryByText(NOT_SET_UP)).toBeNull();
+    });
+  });
 });

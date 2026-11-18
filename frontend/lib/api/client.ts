@@ -74,6 +74,17 @@ export interface ApiClient {
      */
     newRecoveryCodes(password: string, code: string): Promise<string[]>;
     /**
+     * Begins moving the signed-in user's authenticator to another device, proving their password and
+     * a code from the authenticator they have. That one keeps working until a first code from the new
+     * device is given to `completeAuthenticatorSetUp`, which then resolves with a new set of recovery codes.
+     */
+    beginAuthenticatorMove(password: string, code: string): Promise<AuthenticatorSetUp>;
+    /**
+     * Turns the signed-in user's authenticator off, proving their password and a code from it.
+     * The recovery codes go with it; sign-in is the password alone again.
+     */
+    turnOffAuthenticator(password: string, code: string): Promise<void>;
+    /**
      * Asks for a reset link to be emailed to the address. Needs no session.
      * Resolves the same way whether or not the address belongs to a user.
      */
@@ -288,6 +299,10 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
         request<AuthenticatorSetUp>("/auth/authenticator/set-up", { method: "POST", body: json({ password }) }),
       completeAuthenticatorSetUp: (code) => recoveryCodesFrom("/auth/authenticator/confirm", { code }),
       newRecoveryCodes: (password, code) => recoveryCodesFrom("/auth/authenticator/recovery-codes", { password, code }),
+      beginAuthenticatorMove: (password, code) =>
+        request<AuthenticatorSetUp>("/auth/authenticator/move", { method: "POST", body: json({ password, code }) }),
+      turnOffAuthenticator: (password, code) =>
+        request<void>("/auth/authenticator/turn-off", { method: "POST", body: json({ password, code }) }),
       requestPasswordReset: (email) =>
         request<void>("/auth/password-reset", { method: "POST", body: json({ email }), auth: { kind: "none" } }),
       requestUnlockLink: (email) =>

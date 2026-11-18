@@ -134,6 +134,9 @@ class Authenticator(Base):
     confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # The time step of the last accepted code: only a code of a later step passes, so each passes once.
     last_accepted_step: Mapped[int | None] = mapped_column(BigInteger)
+    # The secret of the device the authenticator is being moved to, encrypted; it replaces
+    # the secret once a first code from that device is accepted. Empty when no move is begun.
+    pending_secret_encrypted: Mapped[str | None] = mapped_column(String(255))
 
 
 class RecoveryCode(Base):

@@ -48,8 +48,8 @@ class RecoveryCodes(BaseModel):
     recovery_codes: list[str]
 
 
-class RecoveryCodesRenewal(BaseModel):
-    """What asks for a new set of recovery codes: the signed-in user's password and a code from their authenticator."""
+class PasswordAndCode(BaseModel):
+    """What an action on one's own authenticator asks: the signed-in user's password and a code from the authenticator."""
 
     password: str
     code: str

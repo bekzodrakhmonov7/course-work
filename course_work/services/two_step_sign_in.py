@@ -97,8 +97,8 @@ class TwoStepSignIn:
 
         Raises `SetUpRefused` when the user has an authenticator.
         """
-        secret = pyotp.random_base32(_SECRET_LENGTH)
-        pending = {"secret_encrypted": self._fernet.encrypt(secret.encode()).decode()}
+        secret, secret_encrypted = self._new_secret()
+        pending = {"secret_encrypted": secret_encrypted}
         replaced = await self._session.scalar(
             insert(Authenticator)
             .values(user_id=user.id, **pending)
@@ -109,41 +109,90 @@ class TwoStepSignIn:
         )
         if replaced is None:
             raise SetUpRefused("An authenticator is already set up.")
-        address = self._codes(secret).provisioning_uri(name=user.email, issuer_name=self._wiki_name)
+        address = self._address(user, secret)
+        await self._session.commit()
+        return secret, address
+
+    async def begin_move(self, user: User, *, code: str) -> tuple[str, str]:
+        """Start moving the user's authenticator to another device: a new secret, and its `otpauth://` address.
+
+        The authenticator the user has works until a first code from the new
+        device is accepted by `complete_set_up`. Beginning again replaces the
+        new secret. The caller has checked the password; `code` is a code from
+        the authenticator the user has. Commits.
+
+        Raises `NoAuthenticator` when the user has none and `WrongCode` when the code is not right.
+        """
+        authenticator = await self._authenticator_proved_by(user, code)
+        secret, authenticator.pending_secret_encrypted = self._new_secret()
+        address = self._address(user, secret)
         await self._session.commit()
         return secret, address
 
     async def complete_set_up(self, user: User, *, code: str) -> list[str]:
-        """Confirm the pending set-up with a first code. From now on the user signs in with a code.
+        """Confirm the pending set-up, or the move that was begun, with a first code from the new device.
 
-        Returns the user's recovery codes, which are shown this once. The user
-        is emailed that it happened. Commits.
+        From now on the user signs in with a code from that device; after a
+        move the device they had no longer gives one. Returns the user's new
+        recovery codes, which are shown this once; an older set is void. The
+        user is emailed that it happened. Commits.
 
-        Raises `SetUpRefused` when no set-up is pending and `WrongCode` when the code is not right.
+        Raises `SetUpRefused` when neither is pending and `WrongCode` when the code is not right.
         """
         authenticator = await self._locked_authenticator_of(user)
-        if authenticator is None or authenticator.confirmed_at is not None:
+        moving = authenticator is not None and authenticator.confirmed_at is not None
+        new_secret = authenticator and (
+            authenticator.pending_secret_encrypted if moving else authenticator.secret_encrypted
+        )
+        if new_secret is None:
             raise SetUpRefused("Begin setting up an authenticator first.")
-        if not self._accept(authenticator, code):
+        step = self._step_of(new_secret, code, after=None)
+        if step is None:
             raise WrongCode()
+        authenticator.secret_encrypted = new_secret
+        authenticator.pending_secret_encrypted = None
+        authenticator.last_accepted_step = step
         authenticator.confirmed_at = self._now()
         email = user.email
         recovery_codes = await self._issue_recovery_codes(user)
         await self._session.commit()
         # A warning: the application sets up no logging, so INFO is never written.
-        logger.warning("Authenticator set up for %r", email)
-        self._defer(
-            self._send,
-            notice_email(
-                to=email,
-                subject=f"An authenticator was set up for your account at {self._wiki_name}",
-                what_happened=(
-                    f"An authenticator was set up for your account at {self._wiki_name}. "
-                    "From now on, signing in asks for a code from it after your password."
-                ),
-            ),
-        )
+        if moving:
+            logger.warning("Authenticator moved for %r", email)
+            self._notify(
+                email,
+                f"Your authenticator at {self._wiki_name} was moved to another device",
+                "From now on, signing in asks for a code from the new device, "
+                "and the recovery codes you had no longer work.",
+            )
+        else:
+            logger.warning("Authenticator set up for %r", email)
+            self._notify(
+                email,
+                f"An authenticator was set up for your account at {self._wiki_name}",
+                "From now on, signing in asks for a code from it after your password.",
+            )
         return recovery_codes
+
+    async def turn_off(self, user: User, *, code: str) -> None:
+        """Remove the user's authenticator and recovery codes. Sign-in is the password alone again. Commits.
+
+        The caller has checked the password; `code` is a code from the
+        authenticator. The user is emailed that it happened.
+
+        Raises `NoAuthenticator` when the user has none and `WrongCode` when the code is not right.
+        """
+        authenticator = await self._authenticator_proved_by(user, code)
+        email = user.email
+        await self._session.delete(authenticator)
+        await self._session.execute(delete(RecoveryCode).where(RecoveryCode.user_id == user.id))
+        await self._session.commit()
+        logger.warning("Authenticator turned off for %r", email)
+        self._notify(
+            email,
+            f"The authenticator of your account at {self._wiki_name} was turned off",
+            "From now on, signing in asks for your password only.",
+        )
 
     async def check_at_sign_in(self, user: User, *, code: str | None) -> int | None:
         """Judge the second step of a sign-in whose password was right. The caller commits.
@@ -203,11 +252,7 @@ class TwoStepSignIn:
 
         Raises `NoAuthenticator` when the user has none and `WrongCode` when the code is not right.
         """
-        authenticator = await self._locked_authenticator_of(user)
-        if authenticator is None or authenticator.confirmed_at is None:
-            raise NoAuthenticator()
-        if not self._accept(authenticator, code):
-            raise WrongCode()
+        await self._authenticator_proved_by(user, code)
         recovery_codes = await self._issue_recovery_codes(user)
         await self._session.commit()
         return recovery_codes
@@ -218,6 +263,15 @@ class TwoStepSignIn:
         codes = [_new_recovery_code() for _ in range(RECOVERY_CODES_IN_A_SET)]
         self._session.add_all(RecoveryCode(user_id=user.id, code_hash=_recovery_code_hash(code)) for code in codes)
         return codes
+
+    async def _authenticator_proved_by(self, user: User, code: str) -> Authenticator:
+        """The user's authenticator, locked, once `code` is accepted as a code from it."""
+        authenticator = await self._locked_authenticator_of(user)
+        if authenticator is None or authenticator.confirmed_at is None:
+            raise NoAuthenticator()
+        if not self._accept(authenticator, code):
+            raise WrongCode()
+        return authenticator
 
     async def _locked_authenticator_of(self, user: User) -> Authenticator | None:
         # The row is locked so that the same code sent twice at once is accepted once.
@@ -233,16 +287,35 @@ class TwoStepSignIn:
 
         If so the step is noted, and the code will not pass again.
         """
+        step = self._step_of(authenticator.secret_encrypted, code, after=authenticator.last_accepted_step)
+        if step is None:
+            return False
+        authenticator.last_accepted_step = step
+        return True
+
+    def _step_of(self, secret_encrypted: str, code: str, *, after: int | None) -> int | None:
+        """The time step near now, later than `after`, for which the secret gives this code; None if there is none."""
         code = "".join(code.split())
-        codes = self._codes(self._fernet.decrypt(authenticator.secret_encrypted.encode()).decode())
+        codes = self._codes(self._fernet.decrypt(secret_encrypted.encode()).decode())
         current_step = codes.timecode(self._now())
         for step in range(current_step - CODE_STEP_TOLERANCE, current_step + CODE_STEP_TOLERANCE + 1):
-            if authenticator.last_accepted_step is not None and step <= authenticator.last_accepted_step:
+            if after is not None and step <= after:
                 continue
             if hmac.compare_digest(codes.at(step * CODE_STEP_SECONDS).encode(), code.encode()):
-                authenticator.last_accepted_step = step
-                return True
-        return False
+                return step
+        return None
+
+    def _new_secret(self) -> tuple[str, str]:
+        """A new secret: as the authenticator app takes it, and as the database keeps it."""
+        secret = pyotp.random_base32(_SECRET_LENGTH)
+        return secret, self._fernet.encrypt(secret.encode()).decode()
+
+    def _address(self, user: User, secret: str) -> str:
+        return self._codes(secret).provisioning_uri(name=user.email, issuer_name=self._wiki_name)
+
+    def _notify(self, to: str, subject: str, then: str) -> None:
+        """Email the user, once the request is answered, that `subject` happened and what follows from it."""
+        self._defer(self._send, notice_email(to=to, subject=subject, what_happened=f"{subject}. {then}"))
 
     async def _send(self, email: Email) -> None:
         try:

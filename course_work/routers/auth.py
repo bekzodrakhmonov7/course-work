@@ -12,11 +12,11 @@ from course_work.schemas import (
     AuthenticatorCode,
     AuthenticatorSetUp,
     AuthenticatorSetUpBegin,
+    PasswordAndCode,
     PasswordChange,
     PasswordResetConfirm,
     PasswordResetRequest,
     RecoveryCodes,
-    RecoveryCodesRenewal,
     Token,
     UnlockLinkRequest,
     UnlockLinkUse,
@@ -207,7 +207,7 @@ async def complete_authenticator_set_up(
 @limiter.limit("5/minute")
 async def new_recovery_codes(
     request: Request,
-    payload: RecoveryCodesRenewal,
+    payload: PasswordAndCode,
     current_user: User = Depends(get_current_user),
     lockouts: Lockouts = Depends(get_lockouts),
     two_step_sign_in: TwoStepSignIn = Depends(get_two_step_sign_in),
@@ -218,17 +218,65 @@ async def new_recovery_codes(
     counts as a failed sign-in for the user's address, and during a lockout
     the request is refused, as changing the password is.
     """
-    if await lockouts.is_locked_out(email=current_user.email):
+    recovery_codes = await _proving_password_and_code(
+        two_step_sign_in.new_recovery_codes, current_user, payload, lockouts
+    )
+    return RecoveryCodes(recovery_codes=recovery_codes)
+
+
+@router.post("/authenticator/move", response_model=AuthenticatorSetUp)
+@limiter.limit("5/minute")
+async def begin_authenticator_move(
+    request: Request,
+    payload: PasswordAndCode,
+    current_user: User = Depends(get_current_user),
+    lockouts: Lockouts = Depends(get_lockouts),
+    two_step_sign_in: TwoStepSignIn = Depends(get_two_step_sign_in),
+) -> AuthenticatorSetUp:
+    """Begins moving the signed-in user's authenticator to another device: a new secret for it.
+
+    The authenticator the user has keeps working until a first code from the
+    new device is confirmed, as in set-up. The password and a code from the
+    authenticator are asked, as for a new set of recovery codes.
+    """
+    secret, otpauth_uri = await _proving_password_and_code(two_step_sign_in.begin_move, current_user, payload, lockouts)
+    return AuthenticatorSetUp(secret=secret, otpauth_uri=otpauth_uri)
+
+
+@router.post("/authenticator/turn-off", status_code=status.HTTP_204_NO_CONTENT)
+@limiter.limit("5/minute")
+async def turn_off_authenticator(
+    request: Request,
+    payload: PasswordAndCode,
+    current_user: User = Depends(get_current_user),
+    lockouts: Lockouts = Depends(get_lockouts),
+    two_step_sign_in: TwoStepSignIn = Depends(get_two_step_sign_in),
+) -> Response:
+    """Removes the signed-in user's authenticator and recovery codes. Sign-in is the password alone again.
+
+    The password and a code from the authenticator are asked, as for a new set
+    of recovery codes. Sessions already open keep working.
+    """
+    await _proving_password_and_code(two_step_sign_in.turn_off, current_user, payload, lockouts)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+async def _proving_password_and_code(action, user: User, payload: PasswordAndCode, lockouts: Lockouts):
+    """Run an action on the user's own authenticator that asks the password and a code from it; what it returns.
+
+    A wrong one counts as a failed sign-in for the user's address, and during
+    a lockout the action is refused, as changing the password is.
+    """
+    if await lockouts.is_locked_out(email=user.email):
         raise LockedOut()
-    if not verify_password(payload.password, current_user.password_hash):
-        await lockouts.record_failed_sign_in(email=current_user.email)
+    if not verify_password(payload.password, user.password_hash):
+        await lockouts.record_failed_sign_in(email=user.email)
         raise WrongCurrentPassword()
     try:
-        recovery_codes = await two_step_sign_in.new_recovery_codes(current_user, code=payload.code)
+        return await action(user, code=payload.code)
     except WrongCode:
-        await lockouts.record_failed_sign_in(email=current_user.email)
+        await lockouts.record_failed_sign_in(email=user.email)
         raise
-    return RecoveryCodes(recovery_codes=recovery_codes)
 
 
 @router.post("/password-reset", status_code=status.HTTP_204_NO_CONTENT)

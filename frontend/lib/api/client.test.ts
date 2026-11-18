@@ -355,6 +355,28 @@ describe("createApiClient: auth", () => {
     expect(init?.headers).toMatchObject({ Authorization: "Bearer tok-1" });
   });
 
+  it("begins a move of the authenticator and turns it off with the password, a code and the session's token", async () => {
+    const setUp = { secret: "JBSWY3DP", otpauth_uri: "otpauth://totp/Wiki:a%40b.c?secret=JBSWY3DP&issuer=Wiki" };
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(jsonResponse(setUp))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    const { client } = makeClient(fetchMock);
+
+    expect(await client.auth.beginAuthenticatorMove("the-password", "123456")).toEqual(setUp);
+    expect(await client.auth.turnOffAuthenticator("the-password", "654321")).toBeUndefined();
+
+    const [move, turnOff] = fetchMock.mock.calls;
+    expect(String(move[0])).toBe("/api/auth/authenticator/move");
+    expect(JSON.parse(move[1]?.body as string)).toEqual({ password: "the-password", code: "123456" });
+    expect(String(turnOff[0])).toBe("/api/auth/authenticator/turn-off");
+    expect(JSON.parse(turnOff[1]?.body as string)).toEqual({ password: "the-password", code: "654321" });
+    for (const [, init] of [move, turnOff]) {
+      expect(init?.method).toBe("POST");
+      expect(init?.headers).toMatchObject({ Authorization: "Bearer tok-1" });
+    }
+  });
+
   it("accepting an invitation sends no session, even when one exists, then loads the new user with the token it got", async () => {
     const fetchMock = vi
       .fn<typeof fetch>()

@@ -576,4 +576,84 @@ describe("createFakeApi decides two-step sign-in as the server does", () => {
       });
     });
   });
+
+  describe("moving and turning off an authenticator", () => {
+    /** Omar, signed in, with an authenticator just set up; the recovery codes set-up answered with. */
+    const setUp = async () => {
+      const omar = fakeUser({ email: "omar@example.com" });
+      const api = createFakeApi({ users: [omar], currentUser: omar });
+      await api.auth.beginAuthenticatorSetUp("password");
+      return { api, omar, codes: await api.auth.completeAuthenticatorSetUp(api.state.authenticatorCode) };
+    };
+
+    it("moves for the password and a code, then a first code: the old recovery codes stay until then and a new set follows", async () => {
+      const { api, omar, codes: old } = await setUp();
+
+      const begun = await api.auth.beginAuthenticatorMove("password", api.state.authenticatorCode);
+
+      expect(begun.secret).toBe(api.state.authenticatorSecret);
+      expect(omar.has_authenticator).toBe(true);
+      expect(api.state.recoveryCodes[omar.id]).toEqual(old);
+
+      const fresh = await api.auth.completeAuthenticatorSetUp(api.state.authenticatorCode);
+
+      expect(new Set(fresh).size).toBe(10);
+      expect(fresh.filter((code) => old.includes(code))).toEqual([]);
+      expect(omar.has_authenticator).toBe(true);
+      await expect(api.auth.signIn("omar@example.com", "password", old[0])).rejects.toMatchObject(WRONG_CODE);
+      // The move is over.
+      await expect(api.auth.completeAuthenticatorSetUp(api.state.authenticatorCode)).rejects.toMatchObject({
+        status: 409,
+      });
+    });
+
+    it("turns off for the password and a code: the password alone signs in and the recovery codes are gone", async () => {
+      const { api, omar } = await setUp();
+
+      await api.auth.turnOffAuthenticator("password", api.state.authenticatorCode);
+
+      expect(omar.has_authenticator).toBe(false);
+      expect(api.state.recoveryCodes[omar.id]).toBeUndefined();
+      expect((await api.auth.signIn("omar@example.com", "password")).user).toBe(omar);
+    });
+
+    it("refuses both on a wrong password or code, counting each, and to a user without an authenticator", async () => {
+      const { api, omar, codes } = await setUp();
+
+      await expect(api.auth.beginAuthenticatorMove("wrong", api.state.authenticatorCode)).rejects.toMatchObject({
+        status: 400,
+        code: "wrong_current_password",
+      });
+      await expect(api.auth.turnOffAuthenticator("wrong", api.state.authenticatorCode)).rejects.toMatchObject({
+        status: 400,
+        code: "wrong_current_password",
+      });
+      await expect(api.auth.beginAuthenticatorMove("password", "000000")).rejects.toMatchObject(
+        { status: 400, code: "wrong_code" }
+      );
+      // A recovery code is not a code from the authenticator.
+      for (const wrong of ["000000", codes[0]]) {
+        await expect(api.auth.turnOffAuthenticator("password", wrong)).rejects.toMatchObject({
+          status: 400,
+          code: "wrong_code",
+        });
+      }
+      await expect(api.auth.beginAuthenticatorMove("password", api.state.authenticatorCode)).rejects.toMatchObject(
+        LOCKED_OUT
+      );
+      await expect(api.auth.turnOffAuthenticator("password", api.state.authenticatorCode)).rejects.toMatchObject(
+        LOCKED_OUT
+      );
+      expect(omar.has_authenticator).toBe(true);
+
+      const nina = fakeUser({ email: "nina@example.com" });
+      const other = createFakeApi({ users: [nina], currentUser: nina });
+      for (const refused of [other.auth.beginAuthenticatorMove, other.auth.turnOffAuthenticator]) {
+        await expect(refused("password", other.state.authenticatorCode)).rejects.toMatchObject({
+          status: 409,
+          code: "no_authenticator",
+        });
+      }
+    });
+  });
 });

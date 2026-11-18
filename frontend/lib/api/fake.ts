@@ -3,6 +3,7 @@ import { ApiError, CODE_NEEDED, LOCKOUT, USER_DEACTIVATED } from "./errors";
 import type { ApiClient } from "./client";
 import type {
   AttachmentPublic,
+  AuthenticatorSetUp,
   ChatMessagePublic,
   ChatSessionPublic,
   ChatStreamEvent,
@@ -301,6 +302,29 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     refuseDuringALockout(address);
     return { user, address };
   };
+  /** The caller, having proved their password and a code from their authenticator; a wrong one is a failed sign-in. */
+  const requireUserProving = (password: string, code: string): UserPublic => {
+    const { user, address } = requireUserNotLockedOut();
+    if (password !== state.signInPassword) {
+      recordFailedSignIn(address);
+      throw new ApiError("The current password is not correct", 400, undefined, {
+        code: "wrong_current_password",
+      });
+    }
+    if (!user.has_authenticator) {
+      throw new ApiError("No authenticator is set up.", 409, undefined, { code: "no_authenticator" });
+    }
+    if (code !== state.authenticatorCode) {
+      recordFailedSignIn(address);
+      throw wrongCode(400);
+    }
+    return user;
+  };
+  const authenticatorSetUpOf = (user: UserPublic): AuthenticatorSetUp => {
+    const secret = state.authenticatorSecret;
+    const account = encodeURIComponent(`Course Work Wiki:${user.email}`);
+    return { secret, otpauth_uri: `otpauth://totp/${account}?secret=${secret}&issuer=Course%20Work%20Wiki` };
+  };
   // As the backend does: letter case and separators, as typed, do not matter.
   const asStored = (recoveryCode: string) => recoveryCode.toUpperCase().replace(/[^A-Z0-9]/g, "");
   let recoveryCodeSets = 0;
@@ -379,12 +403,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
           throw new ApiError("An authenticator is already set up.", 409, undefined, { code: "set_up_refused" });
         }
         if (!state.authenticatorSetUpsBegun.includes(user.id)) state.authenticatorSetUpsBegun.push(user.id);
-        const secret = state.authenticatorSecret;
-        const account = encodeURIComponent(`Course Work Wiki:${user.email}`);
-        return {
-          secret,
-          otpauth_uri: `otpauth://totp/${account}?secret=${secret}&issuer=Course%20Work%20Wiki`,
-        };
+        return authenticatorSetUpOf(user);
       },
       completeAuthenticatorSetUp: async (code) => {
         const { user, address } = requireUserNotLockedOut();
@@ -401,22 +420,18 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         user.has_authenticator = true;
         return issueRecoveryCodes(user);
       },
-      newRecoveryCodes: async (password, code) => {
-        const { user, address } = requireUserNotLockedOut();
-        if (password !== state.signInPassword) {
-          recordFailedSignIn(address);
-          throw new ApiError("The current password is not correct", 400, undefined, {
-            code: "wrong_current_password",
-          });
-        }
-        if (!user.has_authenticator) {
-          throw new ApiError("No authenticator is set up.", 409, undefined, { code: "no_authenticator" });
-        }
-        if (code !== state.authenticatorCode) {
-          recordFailedSignIn(address);
-          throw wrongCode(400);
-        }
-        return issueRecoveryCodes(user);
+      newRecoveryCodes: async (password, code) => issueRecoveryCodes(requireUserProving(password, code)),
+      beginAuthenticatorMove: async (password, code) => {
+        const user = requireUserProving(password, code);
+        // What the user has stays until the first code from the new device, as in set-up.
+        if (!state.authenticatorSetUpsBegun.includes(user.id)) state.authenticatorSetUpsBegun.push(user.id);
+        return authenticatorSetUpOf(user);
+      },
+      turnOffAuthenticator: async (password, code) => {
+        const user = requireUserProving(password, code);
+        state.authenticatorSetUpsBegun = state.authenticatorSetUpsBegun.filter((id) => id !== user.id);
+        user.has_authenticator = false;
+        delete state.recoveryCodes[user.id];
       },
       // No session is needed, and the answer says nothing about the address.
       requestPasswordReset: async (email) => {

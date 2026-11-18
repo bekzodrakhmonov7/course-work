@@ -14,15 +14,22 @@ import type { AuthenticatorSetUp } from "@/lib/api";
 
 /**
  * Two-step sign-in in account settings: whether the signed-in user has an
- * authenticator, setting one up, and a new set of recovery codes. Mount only while open.
+ * authenticator, setting one up, moving it to another device, turning it off,
+ * and a new set of recovery codes. Mount only while open.
  */
 export function AuthenticatorModal({ onClose }: { onClose: () => void }) {
-  const { user } = useAuth();
-  // Set up in this dialog a moment ago; the user as loaded may not say so yet.
-  const [justSetUp, setJustSetUp] = useState(false);
+  const api = useApiClient();
+  const { user, refreshUser } = useAuth();
+  // Set up or turned off in this dialog a moment ago; the user as loaded may not say so yet.
+  const [changedTo, setChangedTo] = useState<boolean | null>(null);
   // A set of recovery codes just received. It is shown this once, so the dialog stays until the user has saved it.
   const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
-  const [renewing, setRenewing] = useState(false);
+  // What the user chose to do with the authenticator they have.
+  const [action, setAction] = useState<"new-recovery-codes" | "move" | "turn-off" | null>(null);
+  const showCodes = (codes: string[]) => {
+    setAction(null);
+    setRecoveryCodes(codes);
+  };
 
   if (recoveryCodes !== null) {
     return (
@@ -35,22 +42,51 @@ export function AuthenticatorModal({ onClose }: { onClose: () => void }) {
   return (
     <Modal title="Two-step sign-in" isOpen onClose={onClose}>
       <div className="space-y-4">
-        {user?.has_authenticator || justSetUp ? (
+        {(changedTo ?? user?.has_authenticator) ? (
           <>
             <p role="status" className="text-sm text-foreground">
               An authenticator is set up. Signing in asks for a code from it after your password.
             </p>
-            {renewing ? (
-              <NewRecoveryCodes
-                onDone={(codes) => {
-                  setRenewing(false);
-                  setRecoveryCodes(codes);
+            {action === "new-recovery-codes" && (
+              <PasswordAndCode
+                note="The recovery codes you have now stop working once you get new ones."
+                submitLabel="Get new recovery codes"
+                fallback="New recovery codes could not be given"
+                onSubmit={async (password, code) => showCodes(await api.auth.newRecoveryCodes(password, code))}
+              />
+            )}
+            {action === "move" && <Move onDone={showCodes} />}
+            {action === "turn-off" && (
+              <PasswordAndCode
+                note="Without an authenticator, signing in asks for your password only. Your recovery codes stop working."
+                submitLabel="Turn off the authenticator"
+                fallback="The authenticator could not be turned off"
+                onSubmit={async (password, code) => {
+                  await api.auth.turnOffAuthenticator(password, code);
+                  setAction(null);
+                  setChangedTo(false);
+                  // Nothing is lost if this fails: the next load of the user says the same.
+                  await refreshUser().catch(() => {});
                 }}
               />
-            ) : (
-              <Button type="button" variant="secondary" className="w-full" onClick={() => setRenewing(true)}>
-                New recovery codes
-              </Button>
+            )}
+            {action === null && (
+              <>
+                <Button type="button" variant="secondary" className="w-full" onClick={() => setAction("move")}>
+                  Move to another device
+                </Button>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  className="w-full"
+                  onClick={() => setAction("new-recovery-codes")}
+                >
+                  New recovery codes
+                </Button>
+                <Button type="button" variant="destructive" className="w-full" onClick={() => setAction("turn-off")}>
+                  Turn off
+                </Button>
+              </>
             )}
           </>
         ) : (
@@ -60,7 +96,7 @@ export function AuthenticatorModal({ onClose }: { onClose: () => void }) {
             </p>
             <SetUp
               onDone={(codes) => {
-                setJustSetUp(true);
+                setChangedTo(true);
                 setRecoveryCodes(codes);
               }}
             />
@@ -82,22 +118,12 @@ function submit(e: FormEvent, action: { run: () => Promise<boolean> }) {
 /** Setting up an authenticator: the password, then the QR code and the secret, then a first code. */
 function SetUp({ onDone }: { onDone: (recoveryCodes: string[]) => void }) {
   const api = useApiClient();
-  const { refreshUser } = useAuth();
   const [password, setPassword] = useState("");
   const [setUp, setSetUp] = useState<AuthenticatorSetUp | null>(null);
-  const [code, setCode] = useState("");
 
   const begin = useAsyncAction(async () => setSetUp(await api.auth.beginAuthenticatorSetUp(password)), {
     fallback: "Set-up could not begin",
   });
-  const confirm = useAsyncAction(
-    async () => {
-      onDone(await api.auth.completeAuthenticatorSetUp(code));
-      // Nothing is lost if this fails: the next load of the user says the same.
-      await refreshUser().catch(() => {});
-    },
-    { fallback: "The code could not be confirmed" }
-  );
 
   if (setUp === null) {
     return (
@@ -117,6 +143,42 @@ function SetUp({ onDone }: { onDone: (recoveryCodes: string[]) => void }) {
       </form>
     );
   }
+
+  return <FirstCode setUp={setUp} onDone={onDone} />;
+}
+
+/** Moving the authenticator to another device: the password and a code from the device in use, then set-up again. */
+function Move({ onDone }: { onDone: (recoveryCodes: string[]) => void }) {
+  const api = useApiClient();
+  const [setUp, setSetUp] = useState<AuthenticatorSetUp | null>(null);
+
+  if (setUp === null) {
+    return (
+      <PasswordAndCode
+        note="Enter a code from the device you use now. It keeps working until you have entered a first code from the new one."
+        submitLabel="Continue"
+        fallback="The move could not begin"
+        onSubmit={async (password, code) => setSetUp(await api.auth.beginAuthenticatorMove(password, code))}
+      />
+    );
+  }
+  return <FirstCode setUp={setUp} onDone={onDone} />;
+}
+
+/** The QR code and the secret for a new device, and the first code from it, which makes it the user's authenticator. */
+function FirstCode({ setUp, onDone }: { setUp: AuthenticatorSetUp; onDone: (recoveryCodes: string[]) => void }) {
+  const api = useApiClient();
+  const { refreshUser } = useAuth();
+  const [code, setCode] = useState("");
+
+  const confirm = useAsyncAction(
+    async () => {
+      onDone(await api.auth.completeAuthenticatorSetUp(code));
+      // Nothing is lost if this fails: the next load of the user says the same.
+      await refreshUser().catch(() => {});
+    },
+    { fallback: "The code could not be confirmed" }
+  );
 
   return (
     <form onSubmit={(e) => submit(e, confirm)} noValidate className="space-y-4">
@@ -143,19 +205,27 @@ function SetUp({ onDone }: { onDone: (recoveryCodes: string[]) => void }) {
   );
 }
 
-/** Asking for a new set of recovery codes: the password and a code from the authenticator. */
-function NewRecoveryCodes({ onDone }: { onDone: (recoveryCodes: string[]) => void }) {
-  const api = useApiClient();
+/** What every action on an authenticator the user has asks first: the password and a code from the authenticator. */
+function PasswordAndCode({
+  note,
+  submitLabel,
+  fallback,
+  onSubmit,
+}: {
+  note: string;
+  submitLabel: string;
+  /** What to say when the refusal says nothing fit to show. */
+  fallback: string;
+  onSubmit: (password: string, code: string) => Promise<void>;
+}) {
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
 
-  const ask = useAsyncAction(async () => onDone(await api.auth.newRecoveryCodes(password, code)), {
-    fallback: "New recovery codes could not be given",
-  });
+  const ask = useAsyncAction(() => onSubmit(password, code), { fallback });
 
   return (
     <form onSubmit={(e) => submit(e, ask)} noValidate className="space-y-4">
-      <p className="text-sm text-foreground">The recovery codes you have now stop working once you get new ones.</p>
+      <p className="text-sm text-foreground">{note}</p>
       <ErrorBanner message={ask.error} />
       <Input
         label="Current password"
@@ -173,7 +243,7 @@ function NewRecoveryCodes({ onDone }: { onDone: (recoveryCodes: string[]) => voi
         autoComplete="one-time-code"
       />
       <Button type="submit" className="w-full" disabled={!password || !code.trim() || ask.pending}>
-        Get new recovery codes
+        {submitLabel}
       </Button>
     </form>
   );
