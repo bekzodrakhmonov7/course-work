@@ -2,6 +2,7 @@
 
 import { useParams, useRouter } from "next/navigation";
 import { useActiveHub, useActivePage, useApiClient, useHubPermissions, WikiTopbar } from "@/components/shell";
+import { AttachmentList } from "@/components/attachments";
 import { Icon } from "@/components/ui/icon";
 import { PageContent, VersionHistory, ViewingVersionBanner, useVersionHistory } from "@/components/page-content";
 import { displayName, timeAgo } from "@/lib/utils";
@@ -58,7 +59,13 @@ export default function PageReaderPage() {
         }
       />
 
-      <PageContent html={shown.content} hubId={hubId} pageId={pageId} attachments={page.attachments}>
+      <PageContent
+        html={shown.content}
+        hubId={hubId}
+        pageId={pageId}
+        attachments={page.attachments}
+        belowBody={<AttachmentList hubId={hubId} pageId={pageId} />}
+      >
         <header className="mb-4">
           <h1 className="text-2xl font-bold text-[#0B1C30] mb-3">{shown.title}</h1>
           <div className="flex items-center gap-3 text-sm text-[#737686]">

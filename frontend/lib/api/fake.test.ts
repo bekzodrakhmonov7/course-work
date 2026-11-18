@@ -286,6 +286,25 @@ describe("createFakeApi: who may do what, as the server decides it", () => {
     await expect(as(outsider).attachments.download(hub.id, page.id, image.id)).rejects.toMatchObject(FORBIDDEN);
   });
 
+  it("lists a page's attachments, newest first, to the hub's members and to nobody else", async () => {
+    const { hub, hubAdministrator, systemAdministrator, outsider, as } = hubWithItsHubAdministrator();
+    const page = await as(hubAdministrator).pages.create(hub.id, { title: "Plan", content: "" });
+    const other = await as(hubAdministrator).pages.create(hub.id, { title: "Other", content: "" });
+    const older = await as(hubAdministrator).attachments.upload(hub.id, page.id, new File(["a"], "a.txt"));
+    const newer = await as(hubAdministrator).attachments.upload(hub.id, page.id, new File(["b"], "b.txt"));
+    await as(hubAdministrator).attachments.upload(hub.id, other.id, new File(["c"], "c.txt"));
+    older.created_at = "2026-11-01T09:00:00Z";
+    newer.created_at = "2026-11-02T09:00:00Z";
+    await as(hubAdministrator).hubs.assignMember(hub.id, { user_id: outsider.id, role: "viewer" });
+
+    expect((await as(outsider).attachments.list(hub.id, page.id)).map((a) => a.filename)).toEqual(["b.txt", "a.txt"]);
+
+    await as(hubAdministrator).hubs.removeMember(hub.id, outsider.id);
+    for (const user of [outsider, systemAdministrator]) {
+      await expect(as(user).attachments.list(hub.id, page.id)).rejects.toMatchObject(FORBIDDEN);
+    }
+  });
+
   it("keeps an uploaded attachment as one current version, which members list and fetch and nobody else", async () => {
     const { hub, hubAdministrator, systemAdministrator, outsider, as } = hubWithItsHubAdministrator();
     const page = await as(hubAdministrator).pages.create(hub.id, { title: "Plan", content: "" });

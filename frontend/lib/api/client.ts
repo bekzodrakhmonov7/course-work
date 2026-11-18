@@ -157,6 +157,8 @@ export interface ApiClient {
   };
   attachments: {
     upload(hubId: string, pageId: string, file: File): Promise<AttachmentPublic>;
+    /** The page's attachments, newest first, for every member who reads the page. */
+    list(hubId: string, pageId: string): Promise<AttachmentPublic[]>;
     /**
      * The attachment's bytes, fetched with the session: the only way they are
      * had, an image shown in a page included. The blob's type is the
@@ -421,6 +423,7 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
           body: form,
         });
       },
+      list: (hubId, pageId) => request<AttachmentPublic[]>(`/hubs/${hubId}/pages/${pageId}/attachments`),
       download: async (hubId, pageId, attachmentId) => {
         const res = await send(`/hubs/${hubId}/pages/${pageId}/attachments/${attachmentId}/download`);
         return res.blob();
