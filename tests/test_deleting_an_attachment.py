@@ -11,7 +11,6 @@ from fastapi import Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from course_work.deps import get_attachments, get_db
-from course_work.models import Attachment, AttachmentVersion
 from course_work.services.attachments import Attachments
 from tests.api import WikiClient, auth_header
 from tests.fakes import Deferred
@@ -32,34 +31,13 @@ async def _page_with_notes(client: WikiClient) -> dict:
     uploaded = await client.post(attachments_url, headers=editor, files={"file": ("notes.txt", b"kiwi|plum", "text/plain")})
     assert uploaded.status_code == 201, uploaded.text
     attachment_id = uuid.UUID(uploaded.json()["id"])
-    await _add_a_version(client, attachment_id, b"mango|pear")
+    again = await client.post(attachments_url, headers=editor, files={"file": ("notes.txt", b"mango|pear", "text/plain")})
+    assert (again.status_code, again.json()["id"]) == (201, str(attachment_id)), again.text
     ctx = {**ctx, "attachments_url": attachments_url, "attachment_url": f"{attachments_url}/{attachment_id}"}
     versions = await client.get(f"{ctx['attachment_url']}/versions", headers=editor)
     assert [v["version_number"] for v in versions.json()] == [2, 1]
     assert await _found(client, ctx) == ["mango", "pear"]
     return ctx
-
-
-async def _add_a_version(client: WikiClient, attachment_id: uuid.UUID, data: bytes) -> None:
-    """Give the attachment a second version, current and indexed, as uploading its name again will.
-
-    shortcut: written straight to the database, since no upload adds a version yet (ticket 04 of attachments).
-    """
-    async with client.sessions() as session:
-        attachment = await session.get(Attachment, attachment_id)
-        version = AttachmentVersion(
-            attachment_id=attachment_id,
-            version_number=2,
-            content_type="text/plain",
-            file_size=len(data),
-            storage_path=f"versions/{uuid.uuid4()}",
-        )
-        await client.storage.upload_file(version.storage_path, data)
-        session.add(version)
-        await session.flush()
-        attachment.current_version_id = version.id
-        await session.commit()
-    await client.search_index.sync_attachment(attachment_id)
 
 
 async def _found(client: WikiClient, ctx: dict) -> list[str]:
