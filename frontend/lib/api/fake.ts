@@ -171,32 +171,42 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
   const page = (hubId: string, id: string) =>
     state.pages.find((p) => p.hub_id === hubId && p.id === id) ?? raise(notFound("Page"));
 
+  // As the backend does: five failed sign-ins in a row inside 15 minutes close the address for 15 minutes.
+  /** Throws the lockout answer while the lowercased address is locked out. */
+  function refuseDuringALockout(address: string): void {
+    const lockedUntil = state.failedSignIns[address]?.lockedUntil;
+    if (lockedUntil && lockedUntil > Date.now()) {
+      throw new ApiError(
+        "Too many sign-in attempts. Please try again in 15 minutes, or get an email with a link to sign in sooner.",
+        429,
+        undefined,
+        { code: LOCKOUT }
+      );
+    }
+  }
+  /** Counts a failed sign-in for the lowercased address. Call it only when the address is not locked out. */
+  function recordFailedSignIn(address: string): void {
+    const at = Date.now();
+    let record = state.failedSignIns[address];
+    // A record whose window is over counts for nothing; so does one whose lockout is over.
+    if (!record || record.firstFailedAt <= at - FIFTEEN_MINUTES_MS) {
+      record = { failures: 0, firstFailedAt: at, lockedUntil: null };
+    }
+    record.failures += 1;
+    if (record.failures >= 5) record.lockedUntil = at + FIFTEEN_MINUTES_MS;
+    state.failedSignIns[address] = record;
+  }
+
   const api: FakeApi = {
     state,
     auth: {
-      // As the backend does: five failed sign-ins in a row inside 15 minutes close the address for 15 minutes.
       signIn: async (email, password) => {
         const address = email.toLowerCase();
-        const at = Date.now();
-        let record = state.failedSignIns[address];
-        if (record?.lockedUntil && record.lockedUntil > at) {
-          throw new ApiError(
-            "Too many sign-in attempts. Please try again in 15 minutes, or get an email with a link to sign in sooner.",
-            429,
-            undefined,
-            { code: LOCKOUT }
-          );
-        }
+        refuseDuringALockout(address);
         const user = state.users.find((u) => u.email.toLowerCase() === address);
         const passwordIsRight = password === state.signInPassword;
         if (!user || !passwordIsRight || !user.is_active) {
-          // A record whose window is over counts for nothing; so does one whose lockout is over.
-          if (!record || record.firstFailedAt <= at - FIFTEEN_MINUTES_MS) {
-            record = { failures: 0, firstFailedAt: at, lockedUntil: null };
-          }
-          record.failures += 1;
-          if (record.failures >= 5) record.lockedUntil = at + FIFTEEN_MINUTES_MS;
-          state.failedSignIns[address] = record;
+          recordFailedSignIn(address);
           if (user && passwordIsRight) throw new ApiError("User is disabled", 403);
           throw new ApiError("Incorrect email or password", 401);
         }
@@ -212,13 +222,18 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
       },
       changePassword: async ({ current_password, new_password }) => {
         const user = requireUser();
+        // A wrong current password counts as a failed sign-in for the user's address.
+        const address = user.email.toLowerCase();
+        refuseDuringALockout(address);
         if (current_password !== state.signInPassword) {
+          recordFailedSignIn(address);
           throw new ApiError("The current password is not correct", 400, undefined, {
             code: "wrong_current_password",
           });
         }
         refuseByThePasswordRule(new_password, { email: user.email, name: user.full_name });
         state.signInPassword = new_password;
+        delete state.failedSignIns[address];
       },
       // No session is needed, and the answer says nothing about the address.
       requestPasswordReset: async (email) => {

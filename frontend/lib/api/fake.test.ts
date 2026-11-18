@@ -136,6 +136,54 @@ describe("createFakeApi decides a lockout as the server does", () => {
     await expect(api.auth.signIn("deactivated@example.com", "password")).rejects.toMatchObject(LOCKED_OUT);
   });
 
+  describe("on the change of one's own password", () => {
+    const signedIn = async () => {
+      const api = wiki();
+      await api.auth.signIn("active@example.com", "password");
+      return api;
+    };
+    const change = (api: ReturnType<typeof wiki>, current_password: string) =>
+      api.auth.changePassword({ current_password, new_password: "copper-window-harvest" });
+    const failToChange = async (api: ReturnType<typeof wiki>, times: number) => {
+      for (let i = 0; i < times; i++) {
+        await expect(change(api, "wrong")).rejects.toMatchObject({ status: 400, code: "wrong_current_password" });
+      }
+    };
+
+    it("counts a wrong current password with the failed sign-ins of the user's address", async () => {
+      const api = await signedIn();
+
+      await failToChange(api, 2);
+      await fail(api, "Active@example.com", 2);
+      await failToChange(api, 1);
+
+      await expect(api.auth.signIn("active@example.com", "password")).rejects.toMatchObject(LOCKED_OUT);
+    });
+
+    it("refuses the change during a lockout, even with the right current password, and keeps the session", async () => {
+      const api = await signedIn();
+      await fail(api, "active@example.com", 5);
+
+      await expect(change(api, "password")).rejects.toMatchObject(LOCKED_OUT);
+
+      expect(api.state.signInPassword).toBe("password");
+      expect(api.state.currentUser?.email).toBe("active@example.com");
+      expect(await api.hubs.list()).toEqual([]);
+    });
+
+    it("clears the count on a successful change", async () => {
+      const api = await signedIn();
+      await failToChange(api, 4);
+      await change(api, "password");
+
+      await failToChange(api, 4);
+
+      expect((await api.auth.signIn("active@example.com", "copper-window-harvest")).user.email).toBe(
+        "active@example.com"
+      );
+    });
+  });
+
   it("does not count failures spread over more than 15 minutes", async () => {
     vi.useFakeTimers();
     const api = wiki();
