@@ -33,11 +33,8 @@ interface AuthContextValue {
   requestUnlockLink: (email: string) => Promise<void>;
   /** Uses an unlock link: the lockout ends. Works signed out or in, and leaves the session as it is. */
   unlock: (token: string) => Promise<void>;
-  /**
-   * Sets a new password with the token of a reset link and signs the user in.
-   * Works signed out, and replaces the session of whoever was signed in in this browser.
-   */
-  resetPassword: (payload: PasswordResetPayload) => Promise<UserPublic>;
+  /** Sets a new password with the token of a reset link. Works signed out or in, and leaves the session as it is. */
+  resetPassword: (payload: PasswordResetPayload) => Promise<void>;
   signOut: () => void;
 }
 
@@ -132,14 +129,7 @@ export function AuthProvider({ children, client }: { children: ReactNode; client
 
   const unlock = useCallback((token: string) => api.auth.unlock(token), [api]);
 
-  const resetPassword = useCallback(
-    async (payload: PasswordResetPayload) => {
-      const result = await api.auth.resetPassword(payload);
-      setSession(result.token, result.user);
-      return result.user;
-    },
-    [api, setSession]
-  );
+  const resetPassword = useCallback((payload: PasswordResetPayload) => api.auth.resetPassword(payload), [api]);
 
   const value = useMemo<AuthContextValue>(
     () => ({

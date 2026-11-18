@@ -146,17 +146,17 @@ async def request_password_reset(
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-@router.post("/password-reset/confirm", response_model=Token)
+@router.post("/password-reset/confirm", status_code=status.HTTP_204_NO_CONTENT)
 @limiter.limit("5/minute")
 async def reset_password(
     request: Request,
     payload: PasswordResetConfirm,
     password_resets: PasswordResets = Depends(get_password_resets),
-) -> Token:
-    """Open to whoever holds the token of the link. The answer is a session, as sign-in gives.
+) -> Response:
+    """Open to whoever holds the token of the link. Sets the password and gives no session (ADR-0010).
 
     Sessions already open keep working until they end on their own. A lockout
     of the user's address ends: sign-in is open again at once.
     """
-    user = await password_resets.reset(token=payload.token, password=payload.password)
-    return Token(access_token=create_access_token(user.id))
+    await password_resets.reset(token=payload.token, password=payload.password)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

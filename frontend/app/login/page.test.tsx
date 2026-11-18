@@ -47,6 +47,13 @@ describe("LoginPage", () => {
     expect(screen.getByRole("status").textContent).toBe("You can sign in again.");
   });
 
+  it("tells a person who comes from resetting their password that they can sign in with it", () => {
+    navigation.query = "reset=1";
+    renderWithApi(<LoginPage />, createFakeApi());
+
+    expect(screen.getByRole("status").textContent).toBe("Your password was changed. You can sign in now.");
+  });
+
   it("shows the usual error on a failed sign-in, and the lockout message once the address is locked out", async () => {
     const api = createFakeApi({ users: [fakeUser({ email: "nina@example.com" })] });
     renderWithApi(<LoginPage />, api);

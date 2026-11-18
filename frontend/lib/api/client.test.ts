@@ -353,22 +353,19 @@ describe("createApiClient: auth", () => {
     expect((call[1]?.headers as Record<string, string>).Authorization).toBeUndefined();
   });
 
-  it("using a reset link sends no session, even when one exists, then loads the user with the token it got", async () => {
-    const fetchMock = vi
-      .fn<typeof fetch>()
-      .mockResolvedValueOnce(jsonResponse({ access_token: "fresh", token_type: "bearer" }))
-      .mockResolvedValueOnce(jsonResponse({ id: "u2", email: "nina@example.com", role: "user" }));
+  it("using a reset link sends no session, even when one exists, and gets none", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(new Response(null, { status: 204 }));
     const { client } = makeClient(fetchMock, { getToken: () => "someone-elses" });
     const payload = { token: "link-token", password: "a-long-enough-password" };
 
-    const result = await client.auth.resetPassword(payload);
+    await expect(client.auth.resetPassword(payload)).resolves.toBeUndefined();
 
-    expect(result).toMatchObject({ token: "fresh", user: { id: "u2" } });
-    const [resetCall, meCall] = fetchMock.mock.calls;
+    // One call: no user is loaded, as there is no session to load one with.
+    const [resetCall] = fetchMock.mock.calls;
+    expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(String(resetCall[0])).toBe("/api/auth/password-reset/confirm");
     expect(resetCall[1]?.body).toBe(JSON.stringify(payload));
     expect((resetCall[1]?.headers as Record<string, string>).Authorization).toBeUndefined();
-    expect(meCall[1]?.headers).toMatchObject({ Authorization: "Bearer fresh" });
   });
 });
 

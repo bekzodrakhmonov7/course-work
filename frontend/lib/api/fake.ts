@@ -335,7 +335,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         delete state.unlockTokens[token];
         delete state.failedSignIns[user.email.toLowerCase()];
       },
-      // No session is needed.
+      // No session is needed, and none is given.
       resetPassword: async ({ token, password }) => {
         const user = state.users.find((u) => u.id === state.resetTokens[token]);
         if (!user || !user.is_active) {
@@ -348,8 +348,6 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         // As the backend does: a lockout of the user's address ends, with its count.
         delete state.failedSignIns[user.email.toLowerCase()];
         state.signInPassword = password;
-        state.currentUser = user;
-        return { token: `fake-token-${user.id}`, user };
       },
     },
     hubs: {

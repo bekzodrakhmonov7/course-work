@@ -68,10 +68,10 @@ export interface ApiClient {
      */
     unlock(token: string): Promise<void>;
     /**
-     * Sets the password of the user the reset link was sent to and returns their session,
-     * as `signIn` does. Needs no session. Rejects with kind "gone" when the link is no longer valid.
+     * Sets the password of the user the reset link was sent to. Needs no session and gives none:
+     * the person signs in with the new password. Rejects with kind "gone" when the link is no longer valid.
      */
-    resetPassword(payload: PasswordResetPayload): Promise<SignInResult>;
+    resetPassword(payload: PasswordResetPayload): Promise<void>;
   };
   hubs: {
     list(): Promise<HubPublic[]>;
@@ -263,7 +263,8 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
         request<void>("/auth/unlock-link", { method: "POST", body: json({ email }), auth: { kind: "none" } }),
       unlock: (token) =>
         request<void>("/auth/unlock", { method: "POST", body: json({ token }), auth: { kind: "none" } }),
-      resetPassword: (payload) => sessionFrom("/auth/password-reset/confirm", payload),
+      resetPassword: (payload) =>
+        request<void>("/auth/password-reset/confirm", { method: "POST", body: json(payload), auth: { kind: "none" } }),
     },
     hubs: {
       list: () => request<HubPublic[]>("/hubs"),

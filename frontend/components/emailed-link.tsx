@@ -34,11 +34,12 @@ export function useLinkToken() {
 
 /**
  * What the pages that set a password from an emailed link share: the form
- * that uses the link and so opens a session.
+ * that uses the link.
  *
  * `use(token)` checks the fields and makes the API call; what it throws is
  * shown through `submit.error` (`fallback` when it carries no text). On
- * success the person lands on the dashboard. `notValid` is that of
+ * success the person lands on `landsOn`: the dashboard, for a link that
+ * opens a session. `notValid` is that of
  * `useLinkToken`. `refused` is for `PasswordRequirements`, while `password`
  * is still the one the API refused.
  */
@@ -46,10 +47,12 @@ export function useEmailedLink({
   use,
   password,
   fallback,
+  landsOn = "/dashboard",
 }: {
   use: (token: string) => Promise<void>;
   password: string;
   fallback: string;
+  landsOn?: string;
 }) {
   const router = useRouter();
   const { token, notValid, isNotValid } = useLinkToken();
@@ -64,7 +67,7 @@ export function useEmailedLink({
         refusal.note(err, password);
         throw err;
       }
-      router.replace("/dashboard");
+      router.replace(landsOn);
     },
     { fallback }
   );

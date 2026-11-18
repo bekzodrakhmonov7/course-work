@@ -195,7 +195,7 @@ async def test_a_password_reset_that_ends_the_lockout_leaves_no_unlock_link_behi
         "/auth/password-reset/confirm",
         json={"token": token_in(mailer.sent[-1]), "password": "a-newly-chosen-password"},
     )
-    assert reset.status_code == 200, reset.text
+    assert reset.status_code == 204, reset.text
 
     assert await stored_links(client) == []
 
