@@ -68,7 +68,17 @@ describe("questions about the signed-in user inside a hub", () => {
     ["admin", true, true],
   ])("hub role %s: canEditPages → %s, canManageHub → %s", (role, mayEditPages, mayManageHub) => {
     const myRole: MyHubRole = { role };
-    expect(canEditPages(myRole)).toBe(mayEditPages);
+    expect(canEditPages(myRole, { archived_at: null })).toBe(mayEditPages);
+    expect(canManageHub(myRole)).toBe(mayManageHub);
+  });
+
+  it.each<[HubRole, boolean]>([
+    ["viewer", false],
+    ["editor", false],
+    ["admin", true],
+  ])("hub role %s in an archived hub: nobody edits pages, canManageHub → %s", (role, mayManageHub) => {
+    const myRole: MyHubRole = { role };
+    expect(canEditPages(myRole, { archived_at: "2026-11-17T09:30:00Z" })).toBe(false);
     expect(canManageHub(myRole)).toBe(mayManageHub);
   });
 });

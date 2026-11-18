@@ -6,6 +6,8 @@ import { useHub, WikiTopbar } from "@/components/shell";
 import { Spinner } from "@/components/ui/spinner";
 import { Button } from "@/components/ui/button";
 import { ErrorBanner } from "@/components/ui/error-banner";
+import { isArchived } from "@/lib/permissions";
+import { formatDate } from "@/lib/utils";
 
 /**
  * Hub gate: renders children only once the active hub is loaded, so every
@@ -15,7 +17,23 @@ import { ErrorBanner } from "@/components/ui/error-banner";
 export default function HubLayout({ children }: { children: ReactNode }) {
   const hub = useHub();
 
-  if (hub.status === "ready") return <>{children}</>;
+  if (hub.status === "ready") {
+    // Every screen of an archived hub says so, and since when; who archived it is for the hub directory.
+    const activeHub = hub.hub;
+    return (
+      <>
+        {isArchived(activeHub) && (
+          <p
+            role="note"
+            className="flex shrink-0 items-center gap-2 border-b border-[#C3C6D7] bg-[#DBE1FF] px-4 py-2 text-[13px] font-medium text-[#434655]"
+          >
+            This hub was archived on {formatDate(activeHub.archived_at)} and is read-only.
+          </p>
+        )}
+        {children}
+      </>
+    );
+  }
 
   if (hub.status === "error") {
     // An id that is not even well-formed (422) names no hub: same as not found.

@@ -5,11 +5,12 @@ import Link from "next/link";
 import { useAuth } from "@/components/auth-provider";
 import { Spinner } from "@/components/ui/spinner";
 import { Icon } from "@/components/ui/icon";
+import { ArchivedBadge } from "@/components/ui/archived-badge";
 import { ErrorBanner } from "@/components/ui/error-banner";
 import { CreateHubModal } from "@/components/create-hub-modal";
 import { useHubs, WikiTopbar } from "@/components/shell";
 import type { HubPublic } from "@/lib/api";
-import { canCreateHub } from "@/lib/permissions";
+import { canCreateHub, isArchived } from "@/lib/permissions";
 
 export default function DashboardPage() {
   const { user } = useAuth();
@@ -94,8 +95,11 @@ function HubCard({ hub }: { hub: HubPublic }) {
       href={`/hubs/${hub.id}`}
       className="group flex h-full flex-col rounded-lg border border-border bg-white p-3.5 transition-all hover:border-primary hover:shadow-[0_4px_6px_-1px_rgba(0,0,0,0.1)]"
     >
-      <div className="mb-3 flex h-9 w-9 items-center justify-center rounded-xl bg-primary/10">
-        <Icon name="hub" className="text-primary text-xl" />
+      <div className="mb-3 flex items-center justify-between">
+        <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-primary/10">
+          <Icon name="hub" className="text-primary text-xl" />
+        </div>
+        {isArchived(hub) && <ArchivedBadge />}
       </div>
       <div className="flex-grow">
         <h2 className="mb-1 text-base font-semibold text-foreground group-hover:text-primary transition-colors">

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useApi, useAuth } from "@/components/auth-provider";
 import { useHubs, useRequireAccess, WikiTopbar } from "@/components/shell";
 import { Button } from "@/components/ui/button";
@@ -8,20 +8,25 @@ import { FormModal } from "@/components/ui/form-modal";
 import { Select } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import { Icon } from "@/components/ui/icon";
+import { ArchivedBadge } from "@/components/ui/archived-badge";
 import { ErrorBanner } from "@/components/ui/error-banner";
 import { Table, Thead, Tbody, Tr, Th, Td } from "@/components/ui/table";
 import { useResource } from "@/components/ui/use-resource";
-import type { HubDirectoryEntry } from "@/lib/api";
-import { canSeeAdminArea } from "@/lib/permissions";
+import type { ApiClient, HubDirectoryEntry } from "@/lib/api";
+import { canSeeAdminArea, isArchived } from "@/lib/permissions";
+import { formatDate } from "@/lib/utils";
 import { activeUserOptions } from "@/lib/user-options";
 
 /**
  * The hub directory: every hub, for system administrators. It shows a hub's name,
- * description and whether it has an active hub administrator, and nothing else:
+ * description, whether it has an active hub administrator and whether it is archived, and nothing else:
  * no content, no members, and no link into the hub, which the reader may not be a member of.
  *
  * For a hub without an active hub administrator, and only for such a hub, it offers naming one:
  * the only way the global role reaches into a hub (ADR 0008).
+ *
+ * It is where a hub is archived and brought back. Both act on the hub as a whole, as creating does,
+ * and need no membership of it.
  */
 export default function HubDirectoryPage() {
   const { user } = useAuth();
@@ -34,6 +39,14 @@ export default function HubDirectoryPage() {
 
   const { refresh: refreshMyHubs } = useHubs();
   const [naming, setNaming] = useState<HubDirectoryEntry | null>(null);
+  const [archiving, setArchiving] = useState<HubDirectoryEntry | null>(null);
+  const [bringingBack, setBringingBack] = useState<HubDirectoryEntry | null>(null);
+
+  /** Archived, brought back or refused, the hub may no longer be as the page or the reader's own list of hubs shows it. */
+  function hubChanged() {
+    void hubsRes.reload();
+    void refreshMyHubs();
+  }
 
   if (!allowed) return null;
 
@@ -72,6 +85,7 @@ export default function HubDirectoryPage() {
                   <Th>Name</Th>
                   <Th>Description</Th>
                   <Th>Hub administrator</Th>
+                  <Th>Archived</Th>
                 </Tr>
               </Thead>
               <Tbody>
@@ -98,6 +112,28 @@ export default function HubDirectoryPage() {
                         </div>
                       )}
                     </Td>
+                    <Td>
+                      <div className="flex flex-wrap items-center gap-3">
+                        {isArchived(hub) ? (
+                          <>
+                            <span className="text-[13px] text-[#434655]">
+                              <ArchivedBadge className="mr-1" />{" "}
+                              {hub.archived_by_name ? `by ${hub.archived_by_name} ` : ""}on {formatDate(hub.archived_at)}
+                            </span>
+                            <Button variant="secondary" size="sm" onClick={() => setBringingBack(hub)}>
+                              Bring back
+                            </Button>
+                          </>
+                        ) : (
+                          <>
+                            <span className="text-[13px] text-[#737686]">Not archived</span>
+                            <Button variant="secondary" size="sm" onClick={() => setArchiving(hub)}>
+                              Archive
+                            </Button>
+                          </>
+                        )}
+                      </div>
+                    </Td>
                   </Tr>
                 ))}
               </Tbody>
@@ -118,7 +154,81 @@ export default function HubDirectoryPage() {
           }}
         />
       )}
+      {archiving && (
+        <ConfirmModal
+          title="Archive hub"
+          submitLabel="Archive"
+          pendingLabel="Archiving..."
+          errorFallback="Failed to archive the hub"
+          act={(api) => api.hubs.archive(archiving.id)}
+          onClose={() => setArchiving(null)}
+          onSettled={hubChanged}
+        >
+          Archive {archiving.name}? Its members will still read it, but nobody will change its pages or
+          attachments, and the assistant will take no question in it. Any system administrator can bring it back.
+        </ConfirmModal>
+      )}
+      {bringingBack && (
+        <ConfirmModal
+          title="Bring hub back"
+          submitLabel="Bring back"
+          pendingLabel="Bringing back..."
+          errorFallback="Failed to bring the hub back"
+          act={(api) => api.hubs.bringBack(bringingBack.id)}
+          onClose={() => setBringingBack(null)}
+          onSettled={hubChanged}
+        >
+          Bring {bringingBack.name} back? It will be a hub like any other again: its editors will change its pages
+          and attachments, and the assistant will answer from it.
+        </ConfirmModal>
+      )}
     </>
+  );
+}
+
+/** A plain confirmation of an act on a hub that can be undone: a question and two buttons, nothing to type. */
+function ConfirmModal({
+  title,
+  submitLabel,
+  pendingLabel,
+  errorFallback,
+  act,
+  onClose,
+  onSettled,
+  children,
+}: {
+  title: string;
+  submitLabel: string;
+  pendingLabel: string;
+  errorFallback: string;
+  act: (api: ApiClient) => Promise<unknown>;
+  onClose: () => void;
+  onSettled: () => void;
+  children: ReactNode;
+}) {
+  const api = useApi();
+
+  async function handleSubmit() {
+    if (!api) return;
+    try {
+      await act(api);
+    } finally {
+      onSettled();
+    }
+  }
+
+  return (
+    <FormModal
+      title={title}
+      isOpen
+      onClose={onClose}
+      onSubmit={handleSubmit}
+      submitLabel={submitLabel}
+      pendingLabel={pendingLabel}
+      errorFallback={errorFallback}
+    >
+      <p className="text-sm text-[#434655]">{children}</p>
+    </FormModal>
   );
 }
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from typing import Any, Literal
 from uuid import UUID
@@ -13,7 +13,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from course_work.models import Attachment, ChunkSourceType, Page, PageChunk
+from course_work.models import Attachment, ChunkSourceType, Hub, Page, PageChunk
 
 from ._extractor import ExtractionError
 from ._ranking import Passage, nearest_passages
@@ -33,9 +33,11 @@ class SyncOutcome:
                 the sync scheduled by that save will write
     failed      extraction, the embedding provider or the download failed (see
                 `reason`); the passages already in the index were kept
+    archived    the hub is archived; nothing was written, the passages already
+                in the index were kept
     """
 
-    status: Literal["indexed", "cleared", "removed", "superseded", "failed"]
+    status: Literal["indexed", "cleared", "removed", "superseded", "failed", "archived"]
     passages: int = 0
     reason: str | None = None
 
@@ -99,21 +101,28 @@ class SearchIndex:
         Covers the page's own text only; its attachments are synced one by one
         with `sync_attachment`. If the page is gone, every passage that belonged
         to it (attachments included) is removed.
+
+        In an archived hub nothing is written: work that was waiting when the
+        hub was archived does nothing, and whoever brings the hub back syncs
+        its pages and attachments again.
         """
-        try:
-            return await self._sync_page(page_id)
-        except _SyncFailed as failure:
-            return _failed("page", page_id, failure)
+        return await _outcome("page", page_id, self._sync_page(page_id, skip_archived=True))
 
     async def sync_attachment(self, attachment_id: UUID) -> SyncOutcome:
-        """Make the index match the attachment's file, or forget it if it is gone."""
-        try:
-            return await self._sync_attachment(attachment_id)
-        except _SyncFailed as failure:
-            return _failed("attachment", attachment_id, failure)
+        """Make the index match the attachment's file, or forget it if it is gone.
+
+        In an archived hub nothing is written, as with `sync_page`.
+        """
+        return await _outcome(
+            "attachment", attachment_id, self._sync_attachment(attachment_id, skip_archived=True)
+        )
 
     async def rebuild(self) -> list[PageRebuild]:
-        """Sync every page and every attachment; one page failing does not stop the rest."""
+        """Sync every page and every attachment; one page failing does not stop the rest.
+
+        Archived hubs are rebuilt like the others, so that a hub brought back
+        is answerable at once.
+        """
         async with self._sessions() as session:
             page_ids = list(await session.scalars(select(Page.id).order_by(Page.created_at)))
             attachments: dict[UUID, list[UUID]] = {}
@@ -123,9 +132,13 @@ class SearchIndex:
         results = []
         for page_id in page_ids:
             try:
-                outcomes = [await self.sync_page(page_id)]
+                outcomes = [await _outcome("page", page_id, self._sync_page(page_id, skip_archived=False))]
                 for attachment_id in attachments.get(page_id, []):
-                    outcomes.append(await self.sync_attachment(attachment_id))
+                    outcomes.append(
+                        await _outcome(
+                            "attachment", attachment_id, self._sync_attachment(attachment_id, skip_archived=False)
+                        )
+                    )
             except Exception:
                 logger.exception("Search index: rebuild failed for page %s", page_id)
                 results.append(PageRebuild(page_id, ok=False, error="internal error"))
@@ -167,12 +180,19 @@ class SearchIndex:
 
     # ----- implementation -----
 
-    async def _sync_page(self, page_id: UUID) -> SyncOutcome:
+    # `_sync_page` and `_sync_attachment` raise `_SyncFailed`, which `_outcome`
+    # turns into a `failed` outcome. With `skip_archived` they write nothing in
+    # an archived hub; the hub is asked about again just before writing, since
+    # it may be archived while the text is extracted and embedded.
+
+    async def _sync_page(self, page_id: UUID, *, skip_archived: bool) -> SyncOutcome:
         whole_page = PageChunk.page_id == page_id
         async with self._sessions() as session:
             page = await session.get(Page, page_id)
             if page is None:
                 return await self._forget(session, whole_page)
+            if skip_archived and await _hub_is_archived(session, page.hub_id):
+                return SyncOutcome("archived")
             title, content, hub_id = page.title, page.content, page.hub_id
 
         texts = await self._extract(self._extractor.html, content, title)
@@ -184,6 +204,8 @@ class SearchIndex:
                 return await self._forget(session, whole_page)
             if (page.title, page.content) != (title, content):
                 return SyncOutcome("superseded")
+            if skip_archived and await _hub_is_archived(session, hub_id):
+                return SyncOutcome("archived")
             return await self._replace(
                 session,
                 (whole_page, PageChunk.source_type == ChunkSourceType.page),
@@ -201,13 +223,15 @@ class SearchIndex:
                 ],
             )
 
-    async def _sync_attachment(self, attachment_id: UUID) -> SyncOutcome:
+    async def _sync_attachment(self, attachment_id: UUID, *, skip_archived: bool) -> SyncOutcome:
         of_attachment = PageChunk.attachment_id == attachment_id
         async with self._sessions() as session:
             attachment = await session.get(Attachment, attachment_id)
             page = await session.get(Page, attachment.page_id) if attachment else None
             if attachment is None or page is None:
                 return await self._forget(session, of_attachment)
+            if skip_archived and await _hub_is_archived(session, page.hub_id):
+                return SyncOutcome("archived")
             page_id, hub_id = page.id, page.hub_id
 
         try:
@@ -220,6 +244,8 @@ class SearchIndex:
         async with self._sessions() as session:
             if await session.get(Attachment, attachment_id) is None:
                 return await self._forget(session, of_attachment)
+            if skip_archived and await _hub_is_archived(session, hub_id):
+                return SyncOutcome("archived")
             return await self._replace(
                 session,
                 (of_attachment,),
@@ -280,12 +306,23 @@ class SearchIndex:
         return SyncOutcome("removed")
 
 
-def _failed(kind: str, subject_id: UUID, failure: _SyncFailed) -> SyncOutcome:
-    logger.warning(
-        "Search index: %s %s not synced, existing passages kept: %s",
-        kind,
-        subject_id,
-        failure.reason,
-        exc_info=failure.__cause__,
-    )
-    return SyncOutcome("failed", reason=failure.reason)
+async def _hub_is_archived(session: AsyncSession, hub_id: UUID) -> bool:
+    # Read from the hub's row: the index does not depend on the request-level
+    # module `course_work.archived_hubs`, which raises HTTPException (docs/adr/0002).
+    hub = await session.get(Hub, hub_id)
+    return hub is not None and hub.archived_at is not None
+
+
+async def _outcome(kind: str, subject_id: UUID, sync: Awaitable[SyncOutcome]) -> SyncOutcome:
+    """The outcome of `sync`; an expected failure inside it is logged and becomes a `failed` outcome."""
+    try:
+        return await sync
+    except _SyncFailed as failure:
+        logger.warning(
+            "Search index: %s %s not synced, existing passages kept: %s",
+            kind,
+            subject_id,
+            failure.reason,
+            exc_info=failure.__cause__,
+        )
+        return SyncOutcome("failed", reason=failure.reason)

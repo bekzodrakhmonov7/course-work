@@ -8,9 +8,10 @@ import { useAuth } from "@/components/auth-provider";
 import { AuthenticatorModal } from "@/components/authenticator-modal";
 import { ChangePasswordModal } from "@/components/change-password-modal";
 import { Spinner } from "@/components/ui/spinner";
+import { ArchivedBadge } from "@/components/ui/archived-badge";
 import { Icon } from "@/components/ui/icon";
 import { cn } from "@/lib/utils";
-import { canEditPages, canSeeAdminArea } from "@/lib/permissions";
+import { canEditPages, canSeeAdminArea, isArchived } from "@/lib/permissions";
 import { useHubs } from "./hub-list-provider";
 import { useHub } from "./hub-provider";
 import { useChatSessions } from "./chat-sessions-provider";
@@ -35,7 +36,7 @@ export function WikiSidebar() {
   const hubReady = activeHub.status === "ready" && activeHub.hubId === hubId;
   const pages = hubReady ? activeHub.pages : [];
   // Above the hub gate, so the state is checked here instead of through useHubPermissions().
-  const showNewPage = hubReady && canEditPages(activeHub.myRole);
+  const showNewPage = hubReady && canEditPages(activeHub.myRole, activeHub.hub);
   const { sessions: chatSessions, remove: removeChatSession } = useChatSessions();
   const loading = hubsStatus === "loading" && hubs.length === 0;
   // Hubs start expanded; this holds the ones the user folded.
@@ -226,7 +227,8 @@ export function WikiSidebar() {
                         )}
                         <Link
                           href={`/hubs/${hub.id}`}
-                          title={hub.name}
+                          // The collapsed sidebar shows only the icon, so the title says it too.
+                          title={isArchived(hub) ? `${hub.name} (archived)` : hub.name}
                           className={cn(
                             "flex flex-1 items-center gap-2 text-left text-[13px] transition-colors min-w-0",
                             collapsed ? "justify-center px-1 py-1.5" : "px-2 py-1.5",
@@ -237,6 +239,7 @@ export function WikiSidebar() {
                         >
                           <Icon name="folder" className="text-[16px] shrink-0" />
                           {!collapsed && <span className="truncate">{hub.name}</span>}
+                          {!collapsed && isArchived(hub) && <ArchivedBadge className="ml-auto shrink-0" />}
                         </Link>
                       </div>
                       {!collapsed && isExpanded && hub.id === hubId && (

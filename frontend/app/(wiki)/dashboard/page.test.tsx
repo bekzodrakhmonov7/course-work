@@ -1,6 +1,6 @@
 import "@/test/dialog-polyfills";
 import { afterEach, describe, expect, it } from "vitest";
-import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { fakeHub, fakeMembership, fakeUser, type FakeApi } from "@/lib/api/fake";
 import { HubListProvider } from "@/components/shell";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
@@ -60,5 +60,22 @@ describe("DashboardPage: creating a hub", () => {
     await createHub("My hub", root.id);
 
     expect(await screen.findByText("My hub")).toBeTruthy();
+  });
+});
+
+describe("DashboardPage: archived hubs", () => {
+  it("still lists an archived hub, marked Archived, and marks no other hub", async () => {
+    const archived = fakeHub({ name: "Old projects", archived_at: "2026-11-17T09:30:00Z" });
+    const live = fakeHub({ name: "Docs" });
+    const { api, user } = signedInFakeApi({ hubs: [archived, live] });
+    api.state.members.push(fakeMembership(archived.id, user.id), fakeMembership(live.id, user.id));
+
+    renderDashboard(api);
+
+    const archivedCard = (await screen.findByText("Old projects")).closest("a")!;
+    expect(archivedCard.getAttribute("href")).toBe(`/hubs/${archived.id}`);
+    expect(within(archivedCard).getByText("Archived")).toBeTruthy();
+    expect(within(screen.getByText("Docs").closest("a")!).queryByText("Archived")).toBeNull();
+    expect(screen.getAllByText("Archived")).toHaveLength(1);
   });
 });

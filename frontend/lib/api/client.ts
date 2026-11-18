@@ -137,6 +137,13 @@ export interface ApiClient {
      * Refused for a hub that has one: there, hub roles are given by its hub administrators.
      */
     nameHubAdministrator(hubId: string, userId: string): Promise<HubMembershipPublic>;
+    /**
+     * A system administrator archives a hub, a member of it or not. Answers with the hub's entry of the
+     * hub directory as it now is. Refused for a hub that is already archived.
+     */
+    archive(hubId: string): Promise<HubDirectoryEntry>;
+    /** A system administrator brings an archived hub back, whoever archived it. Refused for a hub that is not archived. */
+    bringBack(hubId: string): Promise<HubDirectoryEntry>;
   };
   pages: {
     list(hubId: string): Promise<PagePublic[]>;
@@ -382,6 +389,8 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
           method: "POST",
           body: json({ user_id: userId }),
         }),
+      archive: (hubId) => request<HubDirectoryEntry>(`/admin/hubs/${hubId}/archive`, { method: "POST" }),
+      bringBack: (hubId) => request<HubDirectoryEntry>(`/admin/hubs/${hubId}/bring-back`, { method: "POST" }),
     },
     pages: {
       list: (hubId) => request<PagePublic[]>(`/hubs/${hubId}/pages`),

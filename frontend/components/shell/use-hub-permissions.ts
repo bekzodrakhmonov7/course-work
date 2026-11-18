@@ -8,6 +8,6 @@ import { useActiveHub } from "./hub-provider";
  * user. Only call below the hub gate; the rules live in `@/lib/permissions`.
  */
 export function useHubPermissions(): { canEditPages: boolean; canManageHub: boolean } {
-  const { myRole } = useActiveHub();
-  return { canEditPages: canEditPages(myRole), canManageHub: canManageHub(myRole) };
+  const { myRole, hub } = useActiveHub();
+  return { canEditPages: canEditPages(myRole, hub), canManageHub: canManageHub(myRole) };
 }

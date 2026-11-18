@@ -90,3 +90,17 @@ async def test_superadmins_become_system_administrators_and_the_stored_type_lose
     assert offered == ["user", "admin"]
     assert roles_after_downgrade == roles
     assert offered_after_downgrade == ["user", "admin", "superadmin"]
+
+
+async def test_a_hub_that_existed_before_hubs_could_be_archived_is_not_archived(empty_schema):
+    def migrate(connection):
+        config = _alembic(connection)
+        command.upgrade(config, "0013")
+        connection.execute(text("INSERT INTO hubs (id, name) VALUES (gen_random_uuid(), 'Research')"))
+        command.upgrade(config, "head")
+        return connection.execute(text("SELECT name, archived_at, archived_by_id FROM hubs")).all()
+
+    async with empty_schema.begin() as connection:
+        hubs = await connection.run_sync(migrate)
+
+    assert [tuple(hub) for hub in hubs] == [("Research", None, None)]

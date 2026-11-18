@@ -2,6 +2,7 @@
 
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useActiveHub, WikiTopbar } from "@/components/shell";
+import { isArchived } from "@/lib/permissions";
 import { ChatPanel } from "./chat-panel";
 import { useChatSession } from "./use-chat-session";
 
@@ -38,6 +39,7 @@ export function ChatScreen() {
           streamingId={chat.streamingId}
           error={chat.error}
           onSend={(content) => void chat.send(content)}
+          archived={isArchived(hub)}
         />
       </div>
     </>
