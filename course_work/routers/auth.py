@@ -14,6 +14,7 @@ from course_work.schemas import (
     PasswordResetRequest,
     Token,
     UnlockLinkRequest,
+    UnlockLinkUse,
     UserPublic,
 )
 from course_work.security import create_access_token, hash_password, verify_password
@@ -79,6 +80,18 @@ async def request_unlock_link(
 ) -> Response:
     """Emails an unlock link if the address is locked out and an active user's. The answer is always the same."""
     await lockouts.request_unlock_link(payload.email)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/unlock", status_code=status.HTTP_204_NO_CONTENT)
+@limiter.limit("5/minute")
+async def use_unlock_link(
+    request: Request,
+    payload: UnlockLinkUse,
+    lockouts: Lockouts = Depends(get_lockouts),
+) -> Response:
+    """Open to whoever holds the token of the link. Ends the lockout and gives no session."""
+    await lockouts.use_unlock_link(payload.token)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 

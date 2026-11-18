@@ -1,7 +1,7 @@
 "use client";
 
-import { useState, useEffect, type FormEvent } from "react";
-import { useRouter } from "next/navigation";
+import { Suspense, useState, useEffect, type FormEvent } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { useAuth } from "@/components/auth-provider";
 import { ApiError, LOCKOUT } from "@/lib/api";
@@ -14,7 +14,18 @@ import { ErrorBanner } from "@/components/ui/error-banner";
 import { useAsyncAction } from "@/components/ui/use-async-action";
 
 export default function LoginPage() {
+  // useSearchParams needs a Suspense boundary.
+  return (
+    <Suspense fallback={null}>
+      <Login />
+    </Suspense>
+  );
+}
+
+function Login() {
   const router = useRouter();
+  // The page an unlock link opens sends the person here once the lockout has ended.
+  const unlocked = useSearchParams().get("unlocked") !== null;
   const { signIn, requestUnlockLink, user } = useAuth();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -71,6 +82,11 @@ export default function LoginPage() {
   return (
     <SignedOutCard title="Sign in to Course Work" subtitle="Continue your knowledge journey">
       <form onSubmit={handleSubmit} noValidate className="w-full space-y-4">
+        {unlocked && !submit.error && (
+          <p role="status" className="text-center text-sm text-[#0F172A]">
+            You can sign in again.
+          </p>
+        )}
         <ErrorBanner message={submit.error} />
 
         {lockedOutAddress !== null && (

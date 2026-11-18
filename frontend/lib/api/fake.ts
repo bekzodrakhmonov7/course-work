@@ -33,6 +33,8 @@ export interface FakeApiState {
   resetTokens: Record<string, string>;
   /** Every address a reset link was asked for, whether or not it belongs to a user. */
   passwordResetRequests: string[];
+  /** The token each usable unlock link carries, to the id of its user. Seed it: the API never shows a token. */
+  unlockTokens: Record<string, string>;
   /** Every address an unlock link was asked for, as it was typed, whether or not it is locked out or a user's. */
   unlockLinkRequests: string[];
   /**
@@ -139,6 +141,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     invitationTokens: {},
     resetTokens: {},
     passwordResetRequests: [],
+    unlockTokens: {},
     unlockLinkRequests: [],
     failedSignIns: {},
     hubs: [],
@@ -245,6 +248,16 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
       // No session is needed, and the answer says nothing about the address.
       requestUnlockLink: async (email) => {
         state.unlockLinkRequests.push(email);
+      },
+      // No session is needed, and none is given.
+      unlock: async (token) => {
+        const user = state.users.find((u) => u.id === state.unlockTokens[token]);
+        if (!user || !user.is_active) {
+          // As the backend does: one answer, whatever made the link unusable.
+          throw new ApiError("This link is no longer valid.", 410);
+        }
+        delete state.unlockTokens[token];
+        delete state.failedSignIns[user.email.toLowerCase()];
       },
       // No session is needed.
       resetPassword: async ({ token, password }) => {

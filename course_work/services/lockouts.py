@@ -46,6 +46,13 @@ class LockedOut(Exception):
         )
 
 
+class UnlockLinkNotValid(Exception):
+    """The link cannot be used. One refusal for every reason, so the answer does not say which."""
+
+    def __init__(self) -> None:
+        super().__init__("This link is no longer valid.")
+
+
 class Lockouts:
     """The wiki's lockouts, for one request. An address is the same whatever its letter case."""
 
@@ -128,6 +135,28 @@ class Lockouts:
         """
         await self._session.execute(delete(FailedSignIns).where(FailedSignIns.email == user.email.lower()))
         await self._session.execute(delete(UnlockLink).where(UnlockLink.user_id == user.id))
+
+    async def use_unlock_link(self, token: str) -> None:
+        """End the lockout of the user the link was emailed to, with its count. The link then stops working.
+
+        It opens sign-in and nothing more: no session, and the password stays.
+
+        Raises `UnlockLinkNotValid` unless the token is that of the user's
+        current link, the lockout it belongs to has not ended, and the user is active.
+        """
+        # The row is locked so that the same link used twice at once is used once.
+        link = await self._session.scalar(
+            select(UnlockLink).where(UnlockLink.token_hash == hash_link_token(token)).with_for_update()
+        )
+        if link is None or link.expires_at <= self._now():
+            raise UnlockLinkNotValid()
+        user = await self._session.get(User, link.user_id)
+        if user is None or not user.is_active:
+            raise UnlockLinkNotValid()
+        await self.end_lockout_of(user)
+        email = user.email
+        await self._session.commit()
+        logger.info("Unlock link used: sign-in is open again for %r", email)
 
     async def request_unlock_link(self, email: str) -> None:
         """Email the active user with this address an unlock link, if the address is locked out now.
