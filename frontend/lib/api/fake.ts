@@ -9,7 +9,9 @@ import type {
   ChatMessagePublic,
   ChatSessionPublic,
   ChatStreamEvent,
+  DeletedPageInTree,
   DeletedPagePublic,
+  DeletedPageRead,
   HubDirectoryEntry,
   HubMemberPublic,
   HubMembershipPublic,
@@ -376,6 +378,15 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
       .filter((p) => !aboveInItsDeletion(p).some((above) => mayRestore(membership, above)))
       .map(entryOf)
       .sort((a, b) => Date.parse(b.deleted_at) - Date.parse(a.deleted_at));
+  /** The deleted page as the server reads it to the member: with the tree of the pages that would come back with it. */
+  const readOf = (p: PagePublic, membership: HubMembershipPublic): DeletedPageRead => {
+    const childPagesOf = (above: PagePublic): DeletedPageInTree[] =>
+      state.pages
+        .filter((c) => c.parent_id === above.id && state.deletedPages[c.id] === state.deletedPages[above.id])
+        .sort((a, b) => a.title.localeCompare(b.title))
+        .map((c) => ({ id: c.id, title: c.title, may_restore: mayRestore(membership, c), child_pages: childPagesOf(c) }));
+    return { ...entryOf(p), content: p.content, attachments: [...p.attachments], child_pages: childPagesOf(p) };
+  };
   /**
    * Refuse a change of a page or an attachment in an archived hub, as the server does: the hub role first, so
    * someone who may not change pages anyway is answered as in any hub, then "Hub is read-only".
@@ -864,6 +875,12 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         if (membership.role === "viewer") throw new ApiError("Insufficient hub role", 403);
         return deletedEntries(hubId, membership);
       },
+      get: async (hubId, pageId) => {
+        // As the server: membership, then a deleted page the caller may restore (else "not found"), archived hub or not.
+        const membership = requireMember(hubId);
+        const target = restorable(hubId, membership).find((p) => p.id === pageId) ?? raise(notFound("Page"));
+        return readOf(target, membership);
+      },
       restore: async (hubId, pageId) => {
         // As the server: membership, then a deleted page the caller may restore (else "not found"), then the hub.
         const membership = requireMember(hubId);
@@ -902,10 +919,13 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         return created;
       },
       download: async (hubId, pageId, attachmentId) => {
-        // As the backend does: the bytes are for the hub's current members, image or not.
-        requireMember(hubId);
-        page(hubId, pageId);
+        // As the backend does: the bytes are for the hub's current members, image or not; of a deleted page, an image
+        // is for those who may restore it, and a document for nobody.
+        const membership = requireMember(hubId);
+        const deleted = restorable(hubId, membership).some((p) => p.id === pageId);
+        if (!deleted) page(hubId, pageId);
         const att = state.attachments.find((a) => a.id === attachmentId) ?? raise(notFound("Attachment"));
+        if (deleted && !att.is_image) throw notFound("Page");
         return new Blob([att.filename], { type: att.content_type });
       },
     },

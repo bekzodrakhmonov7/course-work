@@ -79,6 +79,14 @@ describe("the Deleted pages screen", () => {
     expect(budget).toContain("19 days left");
   });
 
+  it("opens each entry's deleted page to be read", async () => {
+    const { hub, dept } = await deletedPagesAs("admin");
+
+    const link = within(await screen.findByRole("listitem", { name: "Dept" })).getByRole("link", { name: "Dept" });
+
+    expect(link.getAttribute("href")).toBe(`/hubs/${hub.id}/deleted-pages/${dept.id}`);
+  });
+
   it("warns that a page whose parent is still deleted will stand at the top of the hub, and lands on it once restored", async () => {
     const { api, hub, budget } = await deletedPagesAs("admin");
 

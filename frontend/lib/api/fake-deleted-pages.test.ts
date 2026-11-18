@@ -134,6 +134,45 @@ describe("the fake API keeps deleted pages and restores them as the server does"
     expect((await as(hubAdministrator).deletedPages.list(hub.id)).map((e) => [e.title, e.pages_under])).toEqual([["Top", 1]]);
   });
 
+  it("reads a deleted page with the tree of the pages that would come back to those who may restore it, and to nobody else", async () => {
+    const { api, as, hub, top, ann, boris, viewer, outsider, hubAdministrator } = hubWithPages();
+    const budget = await as(boris).pages.create(hub.id, { title: "Budget", parent_id: top.id });
+    await as(ann).pages.create(hub.id, { title: "Estimate", parent_id: budget.id });
+    await api.pages.remove(hub.id, top.id);
+    const tree = (nodes: { title: string; may_restore: boolean; child_pages: unknown[] }[]): unknown[] =>
+      nodes.map((n) => [n.title, n.may_restore, tree(n.child_pages as typeof nodes)]);
+
+    const read = await as(ann).deletedPages.get(hub.id, top.id);
+
+    expect(read).toMatchObject({ id: top.id, title: "Top", content: top.content, attachments: [], deleted_with: null });
+    expect(tree(read.child_pages)).toEqual([
+      ["Budget", false, [["Estimate", true, []]]],
+      ["Child", true, []],
+    ]);
+    expect(tree((await as(hubAdministrator).deletedPages.get(hub.id, top.id)).child_pages)).toEqual([
+      ["Budget", true, [["Estimate", true, []]]],
+      ["Child", true, []],
+    ]);
+    expect((await as(boris).deletedPages.get(hub.id, budget.id)).deleted_with).toBe("Top");
+    await expect(as(boris).deletedPages.get(hub.id, top.id)).rejects.toMatchObject({ status: 404 });
+    await expect(as(viewer).deletedPages.get(hub.id, top.id)).rejects.toMatchObject({ status: 404 });
+    await expect(as(outsider).deletedPages.get(hub.id, top.id)).rejects.toMatchObject({ status: 403 });
+  });
+
+  it("serves an image of a deleted page to those who may restore it, and a document of it to nobody", async () => {
+    const { api, as, hub, top, ann, boris, hubAdministrator } = hubWithPages();
+    as(ann);
+    const image = await api.attachments.upload(hub.id, top.id, new File(["png"], "pic.png", { type: "image/png" }));
+    const document = await api.attachments.upload(hub.id, top.id, new File(["pdf"], "a.pdf", { type: "application/pdf" }));
+    await api.pages.remove(hub.id, top.id);
+
+    for (const user of [ann, hubAdministrator]) {
+      expect((await as(user).attachments.download(hub.id, top.id, image.id)).type).toBe("image/png");
+      await expect(api.attachments.download(hub.id, top.id, document.id)).rejects.toMatchObject({ status: 404 });
+    }
+    await expect(as(boris).attachments.download(hub.id, top.id, image.id)).rejects.toMatchObject({ status: 404 });
+  });
+
   it("lists and restores a page a hub administrator deleted to no editor, its creator included", async () => {
     const { as, hub, top, ann, hubAdministrator } = hubWithPages();
     await as(hubAdministrator).pages.remove(hub.id, top.id);
