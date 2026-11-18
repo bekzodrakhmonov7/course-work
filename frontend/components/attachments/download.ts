@@ -31,6 +31,29 @@ export async function downloadAttachment(
   triggerBlobDownload(blob, filename);
 }
 
+/**
+ * Downloads one attachment version through the backend and saves it under the name the server gives it,
+ * which carries the version's number: "report (version 2).pdf".
+ */
+export async function downloadAttachmentVersion(
+  api: ApiClient,
+  hubId: string,
+  pageId: string,
+  attachment: { id: string; filename: string },
+  versionNumber: number
+): Promise<void> {
+  const blob = await api.attachments.downloadVersion(hubId, pageId, attachment.id, versionNumber);
+  triggerBlobDownload(blob, withVersion(attachment.filename, versionNumber));
+}
+
+/** The name a version is downloaded under, as the server names it: "report (version 2).pdf". */
+export function withVersion(filename: string, versionNumber: number): string {
+  const dot = filename.lastIndexOf(".");
+  const suffix = ` (version ${versionNumber})`;
+  // A name with nothing before its last dot has no extension.
+  return dot > 0 ? `${filename.slice(0, dot)}${suffix}${filename.slice(dot)}` : `${filename}${suffix}`;
+}
+
 export type DownloadAttachment = (
   hubId: string,
   pageId: string,
