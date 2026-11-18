@@ -1,4 +1,5 @@
 import { PASSWORD_REFUSALS, refusedRequirement, type PasswordOwner } from "../password-rule";
+import { pageAndPagesUnder } from "../page-tree";
 import { displayName } from "../utils";
 import { ApiError, CODE_NEEDED, LOCKOUT, SET_UP_DUE, USER_DEACTIVATED } from "./errors";
 import type { ApiClient } from "./client";
@@ -717,6 +718,17 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
       update: async (hubId, pageId, payload) => {
         // A parent_id that was sent, null included, is a move, which not every editor may make.
         const target = "parent_id" in payload ? requireToDisposeOf(hubId, pageId) : (requireToChange(hubId), page(hubId, pageId));
+        // The move goes first, as on the server: if it is refused, nothing is saved.
+        const parentId = payload.parent_id;
+        if (parentId != null && parentId !== target.parent_id) {
+          if (parentId === target.id) throw new ApiError("A page cannot be its own parent", 400);
+          if (!state.pages.some((p) => p.hub_id === hubId && p.id === parentId)) {
+            throw new ApiError("Parent page not found in this hub", 404);
+          }
+          if (pageAndPagesUnder(state.pages, target.id).has(parentId)) {
+            throw new ApiError("Cannot set a descendant page as parent", 400);
+          }
+        }
         Object.assign(target, payload, { updated_at: now() });
         return target;
       },

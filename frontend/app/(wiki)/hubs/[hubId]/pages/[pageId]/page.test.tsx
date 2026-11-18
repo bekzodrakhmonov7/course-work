@@ -1,11 +1,11 @@
 import "@/test/dialog-polyfills";
 import "@/test/tiptap-polyfills";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, screen } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import type { HubRole } from "@/lib/api";
 import { fakeHub, fakeMembership, fakePage, fakeUser } from "@/lib/api/fake";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
-import { WikiProviders } from "@/components/shell";
+import { WikiProviders, WikiSidebar } from "@/components/shell";
 import HubLayout from "../../layout";
 import PageLayout from "./layout";
 import PageReaderPage from "./page";
@@ -145,5 +145,146 @@ describe("the Delete button of a page", () => {
     expect(await screen.findByRole("heading", { name: "Doc" })).toBeTruthy();
     expect(screen.queryByTitle("Edit page")).toBeNull();
     expect(screen.queryByTitle("Delete page")).toBeNull();
+  });
+});
+
+/**
+ * The page "Backend" of the hub "Docs", with Guides > Backend > Migrations > Schema and Roadmap, as a member with
+ * `role` reads it, the sidebar beside it. `mine` says whether they created Backend; a colleague created every other page.
+ */
+function readBackend(role: HubRole, { mine = true }: { mine?: boolean } = {}) {
+  const hub = fakeHub({ name: "Docs" });
+  const page = (id: string, title: string, parent_id: string | null = null) =>
+    fakePage({ id, hub_id: hub.id, title, parent_id, created_by_id: colleague.id });
+  const pages = [
+    page("guides", "Guides"),
+    page("backend", "Backend", "guides"),
+    page("migrations", "Migrations", "backend"),
+    page("schema", "Schema", "migrations"),
+    page("roadmap", "Roadmap"),
+  ];
+  params.hubId = hub.id;
+  params.pageId = "backend";
+  const { api, user } = signedInFakeApi({ hubs: [hub], pages, users: [colleague] });
+  if (mine) pages[1].created_by_id = user.id;
+  api.state.members.push(fakeMembership(hub.id, user.id, role), fakeMembership(hub.id, colleague.id, "editor"));
+  renderWithApi(
+    <WikiProviders>
+      <WikiSidebar />
+      <HubLayout>
+        <PageLayout>
+          <PageReaderPage />
+        </PageLayout>
+      </HubLayout>
+    </WikiProviders>,
+    api
+  );
+  const parentOf = (id: string) => api.state.pages.find((p) => p.id === id)?.parent_id;
+  return { api, hub, parentOf };
+}
+
+const pathShown = () =>
+  [...screen.getByRole("navigation", { name: "Page path" }).querySelectorAll("a")].map((a) => a.textContent);
+/** The links to pages in the sidebar, in the order shown. */
+const treeShown = () =>
+  screen
+    .getAllByRole("link")
+    .filter((a) => a.closest("nav[aria-label='Page path']") === null && a.getAttribute("href")?.includes("/pages/"))
+    .map((a) => a.textContent);
+
+async function openMove() {
+  fireEvent.click(await screen.findByTitle("Move page"));
+  return screen.getByRole("dialog", { name: "Move Backend" });
+}
+
+describe("moving a page", () => {
+  it.each<[string, HubRole, boolean]>([
+    ["its creator, an editor", "editor", true],
+    ["a hub administrator, on another editor's page", "admin", false],
+  ])("offers Move to %s", async (_, role, mine) => {
+    readBackend(role, { mine });
+
+    expect(await screen.findByTitle("Move page")).toBeTruthy();
+  });
+
+  it.each<[string, HubRole, boolean]>([
+    ["another editor", "editor", false],
+    ["a viewer, not even on a page they once created", "viewer", true],
+  ])("offers no Move to %s", async (_, role, mine) => {
+    readBackend(role, { mine });
+
+    expect(await screen.findByRole("heading", { name: "Backend" })).toBeTruthy();
+    expect(screen.queryByTitle("Move page")).toBeNull();
+  });
+
+  it("does not offer the page itself or the pages under it, and says how many pages move with it", async () => {
+    readBackend("editor");
+
+    const dialog = await openMove();
+
+    expect(within(dialog).getByText("2 pages under it move with it.")).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Child pages of Backend" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Child pages of Migrations" }));
+    for (const name of [/Backend/, "Migrations", "Schema"]) {
+      expect((within(dialog).getByRole("radio", { name }) as HTMLInputElement).disabled).toBe(true);
+    }
+    for (const name of ["Top of the hub", /Guides/, "Roadmap"]) {
+      expect((within(dialog).getByRole("radio", { name }) as HTMLInputElement).disabled).toBe(false);
+    }
+  });
+
+  it("puts the page under the page chosen, the pages under it going along; the person stays on it and sees its new path and place in the tree", async () => {
+    const { parentOf } = readBackend("editor");
+
+    const dialog = await openMove();
+    fireEvent.click(within(dialog).getByRole("radio", { name: "Roadmap" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Move" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect([parentOf("backend"), parentOf("migrations")]).toEqual(["roadmap", "backend"]);
+    await waitFor(() => expect(pathShown()).toEqual(["Roadmap"]));
+    expect(treeShown()).toEqual(["Guides", "Roadmap", "Backend"]);
+    expect(screen.getByRole("heading", { level: 1, name: "Backend" })).toBeTruthy();
+    expect(push).not.toHaveBeenCalled();
+  });
+
+  it("puts the page at the top of the hub, where it shows no path", async () => {
+    const { parentOf } = readBackend("editor");
+
+    const dialog = await openMove();
+    fireEvent.click(within(dialog).getByRole("radio", { name: "Top of the hub" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Move" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(parentOf("backend")).toBeNull();
+    await waitFor(() => expect(screen.queryByRole("navigation", { name: "Page path" })).toBeNull());
+    expect(treeShown()).toEqual(["Backend", "Guides", "Roadmap"]);
+  });
+
+  it("sends nothing when the current place is confirmed", async () => {
+    const { api } = readBackend("editor");
+    const update = vi.spyOn(api.pages, "update");
+
+    const dialog = await openMove();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Move" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it("shows a refusal by the server in the window and loads the tree again as the server has it", async () => {
+    const { api, parentOf } = readBackend("editor");
+
+    const dialog = await openMove();
+    // Meanwhile a colleague deleted Roadmap.
+    api.state.pages = api.state.pages.filter((p) => p.id !== "roadmap");
+    fireEvent.click(within(dialog).getByRole("radio", { name: "Roadmap" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Move" }));
+
+    expect(await within(dialog).findByText("Parent page not found in this hub")).toBeTruthy();
+    expect(parentOf("backend")).toBe("guides");
+    await waitFor(() => expect(within(dialog).queryByRole("radio", { name: "Roadmap" })).toBeNull());
+    expect(treeShown()).not.toContain("Roadmap");
+    expect(pathShown()).toEqual(["Guides"]);
   });
 });
