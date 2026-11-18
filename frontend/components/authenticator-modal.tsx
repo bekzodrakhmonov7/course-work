@@ -190,7 +190,7 @@ function Move({ onDone }: { onDone: (recoveryCodes: string[]) => void }) {
   if (setUp === null) {
     return (
       <PasswordAndCode
-        note="Enter a code from the device you use now. It keeps working until you have entered a first code from the new one."
+        note="Enter a code from the authenticator you have now. It keeps working until you have entered a first code from the new one."
         submitLabel="Continue"
         fallback="The move could not begin"
         onSubmit={async (password, code) => setSetUp(await api.auth.beginAuthenticatorMove(password, code))}

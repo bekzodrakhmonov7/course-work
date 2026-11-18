@@ -256,7 +256,7 @@ class TwoStepSignIn:
             self._notify(
                 email,
                 f"Your authenticator at {self._wiki_name} was moved to another device",
-                "From now on, signing in asks for a code from the new device, "
+                "From now on, signing in asks for a code from the authenticator on that device, "
                 "and the recovery codes you had no longer work.",
             )
         else:
