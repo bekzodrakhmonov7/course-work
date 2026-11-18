@@ -27,7 +27,7 @@ export default function PageReaderPage() {
   const { hubId, pageId } = useParams<{ hubId: string; pageId: string }>();
   const router = useRouter();
   const api = useApiClient();
-  const { user } = useAuth();
+  const { user, refreshUser } = useAuth();
   const { hub, pages, refreshPages } = useActiveHub();
   const { canEditPages, canDisposeOf } = useHubPermissions();
   const { page, replace } = useActivePage();
@@ -72,6 +72,8 @@ export default function PageReaderPage() {
               {canDisposeOf(page) && (
                 <DeletePageButton
                   onConfirm={deletePage}
+                  // The period of restoring in force now, which a system administrator may have changed since.
+                  onOpen={refreshUser}
                   consequence={deletingSays(countPagesUnder(pages, page.id), user?.restorable_days ?? RESTORABLE_DAYS)}
                 />
               )}

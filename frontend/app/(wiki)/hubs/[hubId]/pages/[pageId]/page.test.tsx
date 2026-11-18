@@ -109,7 +109,7 @@ describe("deleting a page", () => {
 
     fireEvent.click(await screen.findByTitle("Delete page"));
 
-    const consequence = screen.getByRole("note").textContent;
+    const consequence = (await screen.findByRole("note")).textContent;
     expect(consequence).toContain("2 child pages go with it");
     expect(consequence).toContain(`It can be restored until ${formatDate("2026-12-18T10:00:00Z")}`);
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
@@ -139,10 +139,39 @@ describe("deleting a page", () => {
 
     fireEvent.click(await screen.findByTitle("Delete page"));
 
-    expect(screen.getByRole("note").textContent).toContain(`It can be restored until ${formatDate("2026-11-25T10:00:00Z")}`);
+    expect((await screen.findByRole("note")).textContent).toContain(`It can be restored until ${formatDate("2026-11-25T10:00:00Z")}`);
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
     await waitFor(() => expect(push).toHaveBeenCalledWith(`/hubs/${hub.id}`));
     const [entry] = await api.deletedPages.list(hub.id);
     expect(entry.restorable_until).toBe("2026-11-25T10:00:00.000Z");
+  });
+
+  it("names the date that follows from the period in force when the confirmation opens, set since the page was opened", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-18T10:00:00Z"));
+    const hub = fakeHub({ name: "Docs" });
+    const page = fakePage({ hub_id: hub.id, title: "Doc" });
+    params.hubId = hub.id;
+    params.pageId = page.id;
+    const { api, user } = signedInFakeApi({ hubs: [hub], pages: [page] });
+    api.state.members.push(fakeMembership(hub.id, user.id, "admin"));
+    renderWithApi(
+      <WikiProviders>
+        <HubLayout>
+          <PageLayout>
+            <PageReaderPage />
+          </PageLayout>
+        </HubLayout>
+      </WikiProviders>,
+      api
+    );
+    const deleteButton = await screen.findByTitle("Delete page");
+
+    // A system administrator shortens the period while the page is open.
+    api.state.restorableDays = 3;
+    fireEvent.click(deleteButton);
+
+    const consequence = await screen.findByRole("note");
+    expect(consequence.textContent).toContain(`It can be restored until ${formatDate("2026-11-21T10:00:00Z")}`);
   });
 });
