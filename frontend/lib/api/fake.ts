@@ -812,6 +812,19 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         if (!versionsOf(att).some((v) => v.version_number === versionNumber)) throw notFound("Attachment version");
         return new Blob([att.filename], { type: att.content_type });
       },
+      remove: async (hubId, pageId, attachmentId) => {
+        // As the server does: membership, then the hub role, then an archived hub, then the attachment.
+        if (requireMember(hubId).role === "viewer") throw new ApiError("Insufficient hub role", 403);
+        requireChangeable(hubId);
+        const onPage = state.pages.find((p) => p.hub_id === hubId && p.id === pageId);
+        const doomed =
+          state.attachments.find((a) => a.id === attachmentId && a.page_id === onPage?.id) ??
+          raise(notFound("Attachment"));
+        // Every version goes with it.
+        state.attachments = state.attachments.filter((a) => a !== doomed);
+        onPage!.attachments = onPage!.attachments.filter((a) => a.id !== doomed.id);
+        delete state.attachmentVersions[doomed.id];
+      },
     },
     users: {
       list: async () => (requireSystemAdministrator(), [...state.users]),
