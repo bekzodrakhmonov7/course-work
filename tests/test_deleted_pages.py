@@ -2,7 +2,8 @@
 
 Deleting a page makes it and every page under it that is not already deleted point at one new
 deletion; nothing is erased. A deleted page answers as an unknown page does, until a hub
-administrator restores it, which is possible for 30 days by the server's clock.
+administrator restores it, which is possible for 30 days by the server's clock. After that it
+is erased for good, in passing, by the next deletion or list of deleted pages in the wiki.
 """
 
 import uuid
@@ -10,7 +11,9 @@ from datetime import datetime, timedelta
 from unittest.mock import patch
 
 from httpx import AsyncClient, Response
+from sqlalchemy import func, select
 
+from course_work.models import Attachment, Page, PageChunk, PageVersion
 from tests.api import WikiClient, add_first_system_administrator, add_user, auth_header, login
 from tests.hubs import add_member, create_hub
 from tests.test_chat import sse_events, start_session
@@ -359,3 +362,96 @@ async def test_a_deletion_whose_time_passed_while_the_hub_was_archived_cannot_be
 
     assert (await _restore(client, admin, hub_id, page)).status_code == 404
     assert (await _deleted_pages(client, admin, hub_id)).json() == []
+
+
+# ---------- erasing in passing ----------
+
+
+async def _stored(client: WikiClient, page_ids: list[str]) -> dict[str, int]:
+    """What the database still holds of these pages: the pages, their versions, attachments and passages."""
+    ids = [uuid.UUID(page_id) for page_id in page_ids]
+    rows = {
+        "pages": Page.id,
+        "versions": PageVersion.page_id,
+        "attachments": Attachment.page_id,
+        "passages": PageChunk.page_id,
+    }
+    async with client.sessions() as session:
+        return {name: await session.scalar(select(func.count()).where(column.in_(ids))) for name, column in rows.items()}
+
+
+ERASED = {"pages": 0, "versions": 0, "attachments": 0, "passages": 0}
+
+
+async def test_after_the_time_has_passed_the_next_deletion_in_the_wiki_erases_the_pages_with_everything_of_theirs(
+    client: WikiClient,
+):
+    ctx = await _hub(client)
+    hub_id, admin, ann = ctx["hub_id"], ctx["tokens"]["admin"], ctx["tokens"]["ann"]
+    top = await _create(client, ann, hub_id, "Top", content="tea ceremony")
+    child = await _create(client, ann, hub_id, "Child", parent_id=top, content="green leaves")
+    attachment = await _attach(client, ann, hub_id, child)
+    bytes_path = f"{hub_id}/{child}/{attachment}"
+    await _delete(client, ann, hub_id, top)
+    stored = await _stored(client, [top, child])
+    assert all(stored.values()), stored
+
+    # A deletion just before the time has passed erases nothing.
+    client.clock.pass_(days=30, seconds=-1)
+    recent = await _create(client, ann, hub_id, "Recent")
+    await _delete(client, ann, hub_id, recent)
+    assert await _stored(client, [top, child]) == stored
+
+    client.clock.pass_(seconds=1)
+    elsewhere = (await create_hub(client, admin, "Elsewhere"))["id"]
+    await _delete(client, admin, elsewhere, await _create(client, admin, elsewhere, "Anything"))
+
+    assert await _stored(client, [top, child]) == ERASED
+    assert not client.storage.has(bytes_path)
+    # A deletion with time left is untouched.
+    assert [e["title"] for e in (await _deleted_pages(client, admin, hub_id)).json()] == ["Recent"]
+    assert (await _restore(client, admin, hub_id, recent)).status_code == 200
+
+
+async def test_asking_for_a_list_of_deleted_pages_erases_a_deletion_past_its_time_in_an_archived_hub_as_any_other(
+    client: WikiClient,
+):
+    ctx = await _hub(client)
+    hub_id, admin = ctx["hub_id"], ctx["tokens"]["admin"]
+    page = await _create(client, admin, hub_id, "Archived with the hub", content="tea ceremony")
+    attachment = await _attach(client, admin, hub_id, page)
+    await _delete(client, admin, hub_id, page)
+    await _archive(client, admin, hub_id)
+    elsewhere = (await create_hub(client, admin, "Elsewhere"))["id"]
+    client.clock.pass_(days=30)
+
+    assert (await _deleted_pages(client, admin, elsewhere)).json() == []
+
+    assert await _stored(client, [page]) == ERASED
+    assert not client.storage.has(f"{hub_id}/{page}/{attachment}")
+
+
+async def test_a_page_under_an_erased_page_whose_deletion_has_time_left_survives_at_the_top_of_the_hub(
+    client: WikiClient,
+):
+    ctx = await _hub(client)
+    hub_id, admin, ann = ctx["hub_id"], ctx["tokens"]["admin"], ctx["tokens"]["ann"]
+    parent = await _create(client, ann, hub_id, "Parent")
+    child = await _create(client, ann, hub_id, "Child", parent_id=parent)
+    grandchild = await _create(client, ann, hub_id, "Grandchild", parent_id=child)
+    await _delete(client, ann, hub_id, child)
+    # The period is shortened to one day before the parent is deleted.
+    period = await client.put("/admin/period-of-restoring", json={"restorable_days": 1}, headers=auth_header(admin))
+    assert period.status_code == 200, period.text
+    await _delete(client, ann, hub_id, parent)
+    client.clock.pass_(days=1)
+
+    listed = (await _deleted_pages(client, admin, hub_id)).json()
+
+    assert await _stored(client, [parent]) == ERASED
+    assert [(e["title"], e["pages_under"], e["parent_is_deleted"]) for e in listed] == [("Child", 1, False)]
+    restored = await _restore(client, admin, hub_id, child)
+    assert (restored.status_code, restored.json()["parent_id"]) == (200, None)
+    assert await _titles(client, ann, hub_id) == {"Child", "Grandchild"}
+    grandchild_now = await client.get(f"/hubs/{hub_id}/pages/{grandchild}", headers=auth_header(ann))
+    assert grandchild_now.json()["parent_id"] == child
