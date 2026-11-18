@@ -9,7 +9,7 @@ from datetime import timedelta
 
 import pytest
 
-from tests.api import WikiClient, add_user, auth_header, login
+from tests.api import WikiClient, auth_header
 from tests.hubs import add_member
 from tests.test_deleted_pages import _as_json, _create, _delete, _deleted_pages, _hub, _restore
 
@@ -23,9 +23,9 @@ async def _set_period(client: WikiClient, token: str, days):
 async def test_the_period_is_30_days_until_set_and_only_a_system_administrator_reads_and_sets_it(client: WikiClient):
     ctx = await _hub(client)
     hub_id, root, ann = ctx["hub_id"], ctx["tokens"]["admin"], ctx["tokens"]["ann"]
-    hilda = await add_user(client, "hilda@example.com", full_name="Hilda")
-    await add_member(client, root, hub_id, hilda["id"], "admin")
-    hub_administrator = await login(client, "hilda@example.com")
+    # Boris, an editor of _hub, is made a hub administrator: sign-in is limited to 5 a test.
+    await add_member(client, root, hub_id, ctx["ids"]["boris"], "admin")
+    hub_administrator = ctx["tokens"]["boris"]
 
     assert (await client.get(PERIOD, headers=auth_header(root))).json() == {"restorable_days": 30}
     for token in (hub_administrator, ann):

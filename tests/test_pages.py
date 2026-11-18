@@ -372,7 +372,7 @@ async def test_a_deletion_stands_even_when_storage_cannot_erase_the_bytes_of_a_p
     await delete(wiki, page.id)
     await wiki.deferred.run()
 
-    assert [entry.page.id for entry in await wiki.pages.deleted(wiki.hub_id)] == [page.id]
+    assert [entry.page.id for entry in await wiki.pages.deleted(wiki.hub_id, lambda _: True)] == [page.id]
     # The bytes left behind are named in a warning, so they can be erased by hand.
     assert wiki.storage.has(path)
     assert len(warnings_naming(caplog, path)) == 1
@@ -396,7 +396,7 @@ async def test_the_bytes_of_an_erased_page_are_erased_even_when_the_search_index
         now=wiki.clock,
     )
 
-    await pages.deleted(wiki.hub_id)
+    await pages.deleted(wiki.hub_id, lambda _: True)
     # Deferred work stops at the first error, as FastAPI's background tasks do.
     with pytest.raises(RuntimeError):
         await wiki.deferred.run()
