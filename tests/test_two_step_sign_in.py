@@ -10,6 +10,7 @@ import asyncio
 from urllib.parse import parse_qs, unquote, urlsplit
 
 import pyotp
+from cryptography.fernet import Fernet
 from sqlalchemy import text
 
 from tests.api import LOCKED_OUT, PASSWORD, WRONG_PASSWORD, WikiClient, add_user, auth_header, from_elsewhere, signed_in
@@ -182,6 +183,24 @@ async def test_the_database_holds_no_secret_in_the_clear(client):
         [row] = (await session.execute(text("SELECT * FROM authenticators"))).all()
 
     assert all(secret not in str(value) for value in row)
+
+
+async def test_a_secret_kept_under_another_key_is_refused_with_what_to_do_and_is_not_a_failed_sign_in(client):
+    secret = await add_user_with_authenticator(client, "nina@example.com")
+    # As after a change of the wiki's secret key: what is stored was encrypted with a key the wiki no longer has.
+    under_another_key = Fernet(Fernet.generate_key()).encrypt(secret.encode()).decode()
+    async with client.sessions() as session:
+        await session.execute(text("UPDATE authenticators SET secret_encrypted = :secret"), {"secret": under_another_key})
+        await session.commit()
+
+    for _ in range(6):
+        response = await sign_in(client, "nina@example.com", code=code_of(client, secret))
+
+    assert response.status_code == 409
+    assert response.json() == {
+        "detail": "Your authenticator can no longer be read by this wiki. Ask a system administrator to reset it.",
+        "code": "authenticator_unreadable",
+    }
 
 
 # Signing in

@@ -17,7 +17,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 import pyotp
-from cryptography.fernet import Fernet
+from cryptography.fernet import Fernet, InvalidToken
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -72,6 +72,15 @@ class NoAuthenticator(Exception):
 
     def __init__(self, message: str = "No authenticator is set up.") -> None:
         super().__init__(message)
+
+
+class AuthenticatorUnreadable(Exception):
+    """The stored secret was encrypted with a key the wiki no longer has: no code can be judged until a reset."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "Your authenticator can no longer be read by this wiki. Ask a system administrator to reset it."
+        )
 
 
 class SetUpRefused(Exception):
@@ -454,7 +463,13 @@ class TwoStepSignIn:
     def _step_of(self, secret_encrypted: str, code: str, *, after: int | None) -> int | None:
         """The time step near now, later than `after`, for which the secret gives this code; None if there is none."""
         code = "".join(code.split())
-        codes = self._codes(self._fernet.decrypt(secret_encrypted.encode()).decode())
+        try:
+            secret = self._fernet.decrypt(secret_encrypted.encode()).decode()
+        except InvalidToken:
+            # The wiki's secret key was changed; the README says what that does and the way out.
+            logger.error("An authenticator's secret cannot be decrypted with the wiki's key")
+            raise AuthenticatorUnreadable() from None
+        codes = self._codes(secret)
         current_step = codes.timecode(self._now())
         for step in range(current_step - CODE_STEP_TOLERANCE, current_step + CODE_STEP_TOLERANCE + 1):
             if after is not None and step <= after:

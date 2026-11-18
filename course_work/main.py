@@ -20,6 +20,7 @@ from course_work.services.password_resets import ResetLinkNotValid
 from course_work.services.search_index import DoclingExtractor, SearchIndex
 from course_work.services.storage import get_storage_service
 from course_work.services.two_step_sign_in import (
+    AuthenticatorUnreadable,
     CodeNeeded,
     NoAuthenticator,
     RequiredOfEveryone,
@@ -170,6 +171,10 @@ def create_app() -> FastAPI:
     @app.exception_handler(NoAuthenticator)
     async def no_authenticator_handler(request: Request, exc: NoAuthenticator):
         return JSONResponse(status_code=409, content={"detail": str(exc), "code": "no_authenticator"})
+
+    @app.exception_handler(AuthenticatorUnreadable)
+    async def authenticator_unreadable_handler(request: Request, exc: AuthenticatorUnreadable):
+        return JSONResponse(status_code=409, content={"detail": str(exc), "code": "authenticator_unreadable"})
 
     @app.exception_handler(SetUpRefused)
     async def set_up_refused_handler(request: Request, exc: SetUpRefused):
