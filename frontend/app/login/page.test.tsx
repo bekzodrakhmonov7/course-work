@@ -4,13 +4,17 @@ import { createFakeApi, fakeUser } from "@/lib/api/fake";
 import { renderWithApi } from "@/test/render-with-api";
 import LoginPage from "./page";
 
+const navigation = vi.hoisted(() => ({ query: "" }));
+
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn() }),
+  useSearchParams: () => new URLSearchParams(navigation.query),
 }));
 
 afterEach(() => {
   cleanup();
   localStorage.clear();
+  navigation.query = "";
 });
 
 const LOCKED_OUT =
@@ -30,6 +34,17 @@ describe("LoginPage", () => {
     renderWithApi(<LoginPage />, createFakeApi());
 
     expect(screen.getByRole("link", { name: "Forgot password?" }).getAttribute("href")).toBe("/forgot-password");
+  });
+
+  it("tells a person who comes from an unlock link that they can sign in again, and nobody else", () => {
+    const { unmount } = renderWithApi(<LoginPage />, createFakeApi());
+    expect(screen.queryByText("You can sign in again.")).toBeNull();
+    unmount();
+
+    navigation.query = "unlocked=1";
+    renderWithApi(<LoginPage />, createFakeApi());
+
+    expect(screen.getByRole("status").textContent).toBe("You can sign in again.");
   });
 
   it("shows the usual error on a failed sign-in, and the lockout message once the address is locked out", async () => {

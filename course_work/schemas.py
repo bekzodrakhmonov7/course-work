@@ -34,6 +34,12 @@ class UnlockLinkRequest(BaseModel):
     email: str
 
 
+class UnlockLinkUse(BaseModel):
+    """What the page an unlock link opens sends: the token from the link."""
+
+    token: str
+
+
 class PasswordResetConfirm(BaseModel):
     """What the person who opened a reset link sends: the token from the link and the password they chose."""
 

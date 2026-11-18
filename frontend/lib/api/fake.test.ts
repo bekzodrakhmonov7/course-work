@@ -208,6 +208,32 @@ describe("createFakeApi decides a lockout as the server does", () => {
     expect((await api.auth.signIn("active@example.com", "password")).user.email).toBe("active@example.com");
   });
 
+  it("ends the lockout with its count on the use of an unlock link, once, without a session or a new password", async () => {
+    const nina = fakeUser({ email: "Nina@example.com" });
+    const api = createFakeApi({ users: [nina], unlockTokens: { "good-token": nina.id } });
+    const NOT_VALID = { status: 410, kind: "gone", message: "This link is no longer valid." };
+    await expect(api.auth.unlock("no-such-token")).rejects.toMatchObject(NOT_VALID);
+    await fail(api, "nina@example.com", 5);
+
+    await api.auth.unlock("good-token");
+
+    expect(api.state.currentUser).toBeNull();
+    await fail(api, "nina@example.com", 4);
+    expect((await api.auth.signIn("nina@example.com", "password")).user).toEqual(nina);
+    await expect(api.auth.unlock("good-token")).rejects.toMatchObject(NOT_VALID);
+  });
+
+  it("refuses the unlock link of a user deactivated since, and the lockout stays", async () => {
+    const nina = fakeUser({ email: "nina@example.com" });
+    const api = createFakeApi({ users: [nina], unlockTokens: { "good-token": nina.id } });
+    await fail(api, "nina@example.com", 5);
+    nina.is_active = false;
+
+    await expect(api.auth.unlock("good-token")).rejects.toMatchObject({ status: 410 });
+
+    await expect(api.auth.signIn("nina@example.com", "password")).rejects.toMatchObject(LOCKED_OUT);
+  });
+
   it("ends the lockout with its count on a password reset, and not on one the password rule refuses", async () => {
     const nina = fakeUser({ email: "Nina@example.com" });
     const api = createFakeApi({ users: [nina], resetTokens: { "good-token": nina.id } });

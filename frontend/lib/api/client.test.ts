@@ -340,6 +340,19 @@ describe("createApiClient: auth", () => {
     expect((call[1]?.headers as Record<string, string>).Authorization).toBeUndefined();
   });
 
+  it("using an unlock link sends its token and no session, even when one exists, and resolves on the empty answer", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 204 }));
+    const { client } = makeClient(fetchMock, { getToken: () => "someone-elses" });
+
+    await expect(client.auth.unlock("link-token")).resolves.toBeUndefined();
+
+    const [call] = fetchMock.mock.calls;
+    expect(String(call[0])).toBe("/api/auth/unlock");
+    expect(call[1]?.method).toBe("POST");
+    expect(call[1]?.body).toBe(JSON.stringify({ token: "link-token" }));
+    expect((call[1]?.headers as Record<string, string>).Authorization).toBeUndefined();
+  });
+
   it("using a reset link sends no session, even when one exists, then loads the user with the token it got", async () => {
     const fetchMock = vi
       .fn<typeof fetch>()
