@@ -85,7 +85,9 @@ class Pages:
       - a deleted page is out of view: every operation but those on deleted pages
         answers for it as for a page that does not exist;
       - restoring a deleted page brings it back with every page under it of the same
-        deletion; a page whose parent is still deleted comes back at the top of the hub.
+        deletion; a page whose parent is still deleted comes back at the top of the hub;
+      - a deleted page whose time to be restored has passed is erased for good, in
+        passing, whenever a page is deleted and whenever the deleted pages are listed.
 
     Every operation takes the hub and finds the page inside it, raising
     `PageNotFound` otherwise. Refusals are `PageError`s (a `NotFound` one, or
@@ -93,13 +95,15 @@ class Pages:
 
     Each writing operation commits the session it was given, which also commits
     whatever else the caller had pending in it, and then defers the follow-up
-    work: syncing the search index. Deleting and restoring a page defer nothing:
-    the passages of a deleted page stay in the index and searching leaves them out.
+    work: syncing the search index. Deleting and restoring a page defer nothing for
+    that page: the passages of a deleted page stay in the index and searching leaves
+    them out. Erasing defers erasing the bytes, then syncing the index.
 
     Dependencies, handed in once:
       session       the request's database session
-      search_index  told about every page whose text changed
-      attachments   the attachments, over the same session
+      search_index  told about every page whose text changed or that was erased
+      attachments   erases the bytes of the attachments on erased pages;
+                    must work over the same session
       defer         `defer(func, *args)` runs `await func(*args)` after the
                     response is sent (FastAPI's `background_tasks.add_task`)
       now           the clock deletions are dated and restoring is refused by
@@ -258,7 +262,8 @@ class Pages:
         They all point at one new deletion, which records who deleted, whether that
         person was a hub administrator of the hub, when, and until when the pages can
         be restored. A page under it deleted earlier keeps its own deletion. Versions,
-        attachments, their bytes and passages stay as they are.
+        attachments, their bytes and passages stay as they are. Deleting then erases
+        every deleted page of the wiki whose time has passed.
         """
         await self._require(hub_id, page_id)
         at = self._now()
@@ -278,6 +283,7 @@ class Pages:
             .values(deletion_id=deletion.id, updated_at=Page.updated_at)
         )
         await self._session.commit()
+        await self._erase_past_their_time()
 
     # ----- deleted pages -----
 
@@ -285,7 +291,9 @@ class Pages:
         """The deleted pages of the hub that can still be restored, most recently deleted first.
 
         One entry per deletion: the page that was deleted, not the pages that went with it.
+        Asking erases every deleted page of the wiki whose time has passed.
         """
+        await self._erase_past_their_time()
         return await self._deleted(hub_id)
 
     async def deleted_page(self, hub_id: UUID, page_id: UUID) -> DeletedPage:
@@ -337,6 +345,36 @@ class Pages:
         ]
 
     # ----- implementation -----
+
+    async def _erase_past_their_time(self) -> None:
+        """Erase for good every deleted page of the wiki whose time to be restored has passed, archived hubs included.
+
+        A page under an erased page that is not erased with it, one of a deletion with
+        time left, is made a top-level page first, still deleted: this happens only
+        after the period was shortened between two deletions. The rows are deleted and committed
+        first, the foreign keys' ON DELETE CASCADE taking versions, attachments and
+        passages along; the attachments' bytes are erased afterwards, as deferred work.
+        Storage failing does not undo or fail anything: bytes that could not be erased
+        are logged and stay behind in storage, where nothing refers to them.
+        """
+        past_their_time = select(Deletion.id).where(Deletion.restorable_until <= self._now())
+        erased = list(await self._session.scalars(select(Page.id).where(Page.deletion_id.in_(past_their_time))))
+        if erased:
+            await self._session.execute(
+                update(Page)
+                .where(Page.parent_id.in_(erased), Page.id.not_in(erased))
+                .values(parent_id=None, updated_at=Page.updated_at)
+            )
+        erased_bytes = await self._attachments.bytes_under(erased)
+        await self._session.execute(delete(Page).where(Page.id.in_(erased)))
+        await self._session.execute(delete(Deletion).where(Deletion.id.in_(past_their_time)))
+        await self._session.commit()
+
+        # Erasing goes first: deferred work stops at the first error, and
+        # erasing never raises, while a sync can.
+        self._attachments.erase_later(erased_bytes)
+        for gone in erased:
+            self._defer(self._search_index.sync_page, gone)
 
     async def _tree(self, hub_id: UUID) -> dict[UUID, tuple[UUID | None, UUID | None]]:
         """Every page of the hub, deleted or not: its parent and its deletion, by its id."""

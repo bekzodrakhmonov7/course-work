@@ -15,10 +15,11 @@ from course_work.services.pages import (
     AlreadyLatest,
     InvalidMove,
     PageNotFound,
+    Pages,
     ParentNotFound,
     VersionNotFound,
 )
-from tests.wiki import Wiki, add_hub, add_user
+from tests.wiki import Wiki, add_hub, add_user, warnings_naming
 
 
 async def attach(wiki: Wiki, page_id: uuid.UUID, data: bytes = b"bytes", filename: str = "notes.txt") -> str:
@@ -355,6 +356,52 @@ async def test_deleting_a_missing_or_deleted_page_is_refused(wiki: Wiki):
         with pytest.raises(PageNotFound):
             await delete(wiki, missing)
     assert (await wiki.pages.get(wiki.hub_id, page.id)).title == "Here"
+
+
+# ---------- erasing a page past its time ----------
+
+
+async def test_a_deletion_stands_even_when_storage_cannot_erase_the_bytes_of_a_page_it_erased(wiki: Wiki, caplog):
+    past_its_time = await wiki.pages.create(wiki.hub_id, wiki.author, "Past its time")
+    path = await attach(wiki, past_its_time.id)
+    await delete(wiki, past_its_time.id)
+    wiki.clock.pass_(days=30)
+    page = await wiki.pages.create(wiki.hub_id, wiki.author, "Deleted now")
+    wiki.storage.fail_deletes = True
+
+    await delete(wiki, page.id)
+    await wiki.deferred.run()
+
+    assert [entry.page.id for entry in await wiki.pages.deleted(wiki.hub_id)] == [page.id]
+    # The bytes left behind are named in a warning, so they can be erased by hand.
+    assert wiki.storage.has(path)
+    assert len(warnings_naming(caplog, path)) == 1
+
+
+async def test_the_bytes_of_an_erased_page_are_erased_even_when_the_search_index_breaks(wiki: Wiki):
+    class BrokenSearchIndex:
+        async def sync_page(self, page_id):
+            raise RuntimeError("the database went away")
+
+    past_its_time = await wiki.pages.create(wiki.hub_id, wiki.author, "Past its time")
+    path = await attach(wiki, past_its_time.id)
+    await delete(wiki, past_its_time.id)
+    await wiki.deferred.run()
+    wiki.clock.pass_(days=30)
+    pages = Pages(
+        wiki.session,
+        search_index=BrokenSearchIndex(),
+        attachments=wiki.attachments,
+        defer=wiki.deferred,
+        now=wiki.clock,
+    )
+
+    await pages.deleted(wiki.hub_id)
+    # Deferred work stops at the first error, as FastAPI's background tasks do.
+    with pytest.raises(RuntimeError):
+        await wiki.deferred.run()
+
+    assert not wiki.storage.has(path)
 
 
 # ---------- the starter page ----------
