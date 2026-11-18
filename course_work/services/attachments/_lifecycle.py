@@ -21,7 +21,7 @@ from sqlalchemy.orm import aliased
 
 from course_work.models import Attachment, AttachmentVersion, Page, User
 
-from ._names import folded, with_version
+from ._names import LONGEST_NAME, folded, with_version
 from ._types import ACCEPTED_EXTENSIONS, AttachmentLimits, AttachmentType, attachment_type, extension_of
 
 logger = logging.getLogger(__name__)
@@ -149,9 +149,9 @@ class Attachments:
         accepted attachment type; it is no larger than the largest attachment,
         whatever its type, and its bytes are what the extension says. The Content-Type an upload
         declares plays no part. The attachment types (`ATTACHMENT_TYPES`) are
-        the one table of what may be an attachment. Which of them have text
-        to search is not kept there: the search index's extractor knows what
-        it can read, and an attachment it cannot read simply has no passages;
+        the one table of what may be an attachment, and of which of them are
+        searchable: the search index asks it (`is_searchable`), and an
+        attachment of a type that is not searchable has no passages;
       - an attachment never exists without its bytes: adding stores the bytes
         before the row, deleting removes the row before the bytes. Bytes may
         outlive their row (they are logged, and nothing refers to them);
@@ -546,13 +546,13 @@ def _valid_name(raw: str | None) -> str:
     The name is shown to readers and sent in the Content-Disposition header.
     It is never part of a path in storage. A name that is not valid is
     refused (`FileNameNotValid`): one that, trimmed, is empty, has no
-    extension, is longer than 255 characters, or holds a path separator or a
+    extension, is longer than `LONGEST_NAME` characters, or holds a path separator or a
     control character.
     """
     name = (raw or "").strip()
     if (
         not extension_of(name)
-        or len(name) > 255
+        or len(name) > LONGEST_NAME
         or any(c in "/\\" or unicodedata.category(c) == "Cc" for c in name)
     ):
         raise FileNameNotValid()

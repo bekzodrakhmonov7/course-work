@@ -123,8 +123,7 @@ def get_password_resets(
 
 def attachment_limits() -> AttachmentLimits:
     """The sizes no attachment may exceed, as the installation's configuration sets them."""
-    settings = get_settings()
-    return AttachmentLimits(settings.largest_attachment_mb, settings.largest_unpacked_attachment_mb)
+    return AttachmentLimits.from_settings(get_settings())
 
 
 def get_attachments(

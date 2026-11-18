@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from course_work.config import Settings
+
 MB = 1024 * 1024
 
 
@@ -20,6 +22,11 @@ class AttachmentLimits:
     """The largest attachment."""
     largest_unpacked_mb: int
     """The largest a Word, Excel or PowerPoint file may unpack to, by the sizes its archive declares."""
+
+    @classmethod
+    def from_settings(cls, settings: Settings) -> AttachmentLimits:
+        """The limits the installation's configuration sets."""
+        return cls(settings.largest_attachment_mb, settings.largest_unpacked_attachment_mb)
 
     @property
     def largest_bytes(self) -> int:
@@ -109,11 +116,16 @@ def attachment_type(filename: str) -> AttachmentType | None:
 
 def is_image(content_type: str | None) -> bool:
     """Whether an attachment stored with this content type is shown as an image."""
-    kind = _BY_CONTENT_TYPE.get((content_type or "").lower())
+    kind = _stored_as(content_type)
     return kind is not None and kind.is_image
 
 
 def is_searchable(content_type: str | None) -> bool:
     """Whether the search index takes passages from an attachment stored with this content type."""
-    kind = _BY_CONTENT_TYPE.get((content_type or "").lower())
+    kind = _stored_as(content_type)
     return kind is not None and kind.searchable
+
+
+def _stored_as(content_type: str | None) -> AttachmentType | None:
+    """The attachment type an attachment stored with this content type is of; None for one the table lacks."""
+    return _BY_CONTENT_TYPE.get((content_type or "").lower())
