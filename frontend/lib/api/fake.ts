@@ -789,6 +789,13 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         ];
         return created;
       },
+      list: async (hubId, pageId) => {
+        requireMember(hubId);
+        page(hubId, pageId);
+        return state.attachments
+          .filter((a) => a.page_id === pageId)
+          .sort((a, b) => b.created_at.localeCompare(a.created_at));
+      },
       download: async (hubId, pageId, attachmentId) => {
         // As the backend does: the bytes are for the hub's current members, image or not.
         const att = attachmentToRead(hubId, pageId, attachmentId);

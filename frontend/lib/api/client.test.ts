@@ -74,6 +74,17 @@ describe("createApiClient: requests", () => {
     expect(blob.size).toBe("png bytes".length);
   });
 
+  it("lists a page's attachments with the session", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(jsonResponse([]));
+    const { client } = makeClient(fetchMock);
+
+    expect(await client.attachments.list("h1", "p1")).toEqual([]);
+
+    const { url, init } = lastRequest(fetchMock);
+    expect(url).toBe("/api/hubs/h1/pages/p1/attachments");
+    expect(init.headers).toMatchObject({ Authorization: "Bearer tok-1" });
+  });
+
   it("lists an attachment's versions with the session", async () => {
     const versions = [{ version_number: 1, file_size: 3, uploaded_by_name: "Ed", created_at: "", is_current: true }];
     const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(jsonResponse(versions));
