@@ -33,6 +33,8 @@ export interface FakeApiState {
   resetTokens: Record<string, string>;
   /** Every address a reset link was asked for, whether or not it belongs to a user. */
   passwordResetRequests: string[];
+  /** Every address an unlock link was asked for, as it was typed, whether or not it is locked out or a user's. */
+  unlockLinkRequests: string[];
   /**
    * The failed sign-ins in a row of each lowercased address, whether or not it belongs to a user:
    * how many, when the first happened, and until when the address is locked out (times in ms).
@@ -137,6 +139,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     invitationTokens: {},
     resetTokens: {},
     passwordResetRequests: [],
+    unlockLinkRequests: [],
     failedSignIns: {},
     hubs: [],
     pages: [],
@@ -238,6 +241,10 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
       // No session is needed, and the answer says nothing about the address.
       requestPasswordReset: async (email) => {
         state.passwordResetRequests.push(email);
+      },
+      // No session is needed, and the answer says nothing about the address.
+      requestUnlockLink: async (email) => {
+        state.unlockLinkRequests.push(email);
       },
       // No session is needed.
       resetPassword: async ({ token, password }) => {

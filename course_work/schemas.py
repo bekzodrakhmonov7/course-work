@@ -28,6 +28,12 @@ class PasswordResetRequest(BaseModel):
     email: EmailStr
 
 
+class UnlockLinkRequest(BaseModel):
+    """What the "Email me a link" button sends: the address as it was typed to sign in, whatever it is."""
+
+    email: str
+
+
 class PasswordResetConfirm(BaseModel):
     """What the person who opened a reset link sends: the token from the link and the password they chose."""
 

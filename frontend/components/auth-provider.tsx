@@ -29,6 +29,8 @@ interface AuthContextValue {
   acceptInvitation: (payload: InvitationAcceptPayload) => Promise<UserPublic>;
   /** Asks for a reset link to be emailed to the address. Works signed out; says nothing about the address. */
   requestPasswordReset: (email: string) => Promise<void>;
+  /** Asks for an unlock link to be emailed to the address typed to sign in. Says nothing about the address. */
+  requestUnlockLink: (email: string) => Promise<void>;
   /**
    * Sets a new password with the token of a reset link and signs the user in.
    * Works signed out, and replaces the session of whoever was signed in in this browser.
@@ -124,6 +126,8 @@ export function AuthProvider({ children, client }: { children: ReactNode; client
 
   const requestPasswordReset = useCallback((email: string) => api.auth.requestPasswordReset(email), [api]);
 
+  const requestUnlockLink = useCallback((email: string) => api.auth.requestUnlockLink(email), [api]);
+
   const resetPassword = useCallback(
     async (payload: PasswordResetPayload) => {
       const result = await api.auth.resetPassword(payload);
@@ -140,10 +144,11 @@ export function AuthProvider({ children, client }: { children: ReactNode; client
       signIn,
       acceptInvitation,
       requestPasswordReset,
+      requestUnlockLink,
       resetPassword,
       signOut: clearSession,
     }),
-    [user, isLoading, signIn, acceptInvitation, requestPasswordReset, resetPassword, clearSession]
+    [user, isLoading, signIn, acceptInvitation, requestPasswordReset, requestUnlockLink, resetPassword, clearSession]
   );
 
   return (

@@ -8,7 +8,14 @@ from course_work.deps import get_current_user, get_db, get_lockouts, get_passwor
 from course_work.models import User
 from course_work.password_rule import check_password
 from course_work.rate_limit import limiter
-from course_work.schemas import PasswordChange, PasswordResetConfirm, PasswordResetRequest, Token, UserPublic
+from course_work.schemas import (
+    PasswordChange,
+    PasswordResetConfirm,
+    PasswordResetRequest,
+    Token,
+    UnlockLinkRequest,
+    UserPublic,
+)
 from course_work.security import create_access_token, hash_password, verify_password
 from course_work.services.lockouts import LockedOut, Lockouts
 from course_work.services.password_resets import PasswordResets
@@ -61,6 +68,18 @@ async def login(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="User is disabled")
     await lockouts.record_successful_sign_in(email)
     return Token(access_token=create_access_token(user.id))
+
+
+@router.post("/unlock-link", status_code=status.HTTP_204_NO_CONTENT)
+@limiter.limit("5/minute")
+async def request_unlock_link(
+    request: Request,
+    payload: UnlockLinkRequest,
+    lockouts: Lockouts = Depends(get_lockouts),
+) -> Response:
+    """Emails an unlock link if the address is locked out and an active user's. The answer is always the same."""
+    await lockouts.request_unlock_link(payload.email)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.get("/me", response_model=UserPublic)

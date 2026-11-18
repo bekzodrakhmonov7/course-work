@@ -104,6 +104,21 @@ class FailedSignIns(Base):
     locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class UnlockLink(Base):
+    """The unlock link a user was last emailed. One per user: a later email replaces it, using it removes it."""
+
+    __tablename__ = "unlock_links"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    # The SHA-256 of the token in the emailed link. The token itself is never stored.
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    # The end of the lockout the link belongs to.
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    sent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # How many unlock links the user was emailed in that lockout, this one included.
+    emails_in_lockout: Mapped[int] = mapped_column(Integer)
+
+
 class Hub(TimestampMixin, Base):
     __tablename__ = "hubs"
 

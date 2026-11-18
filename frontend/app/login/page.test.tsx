@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { createFakeApi, fakeUser } from "@/lib/api/fake";
 import { renderWithApi } from "@/test/render-with-api";
 import LoginPage from "./page";
@@ -48,5 +48,75 @@ describe("LoginPage", () => {
     expect(screen.getByText(LOCKED_OUT)).toBeTruthy();
     expect(screen.queryByText("Incorrect email or password")).toBeNull();
     expect(api.state.currentUser).toBeNull();
+  });
+
+  describe("the button that asks for an unlock link", () => {
+    const CONFIRMATION = "If this address has an account, we've sent a link to it.";
+    const emailMeALink = () => screen.getByRole("button", { name: "Email me a link" }) as HTMLButtonElement;
+    const wiki = () =>
+      createFakeApi({
+        users: [
+          fakeUser({ email: "active@example.com" }),
+          fakeUser({ email: "deactivated@example.com", is_active: false }),
+        ],
+      });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("is shown on the lockout answer and not on an ordinary failed sign-in", async () => {
+      renderWithApi(<LoginPage />, wiki());
+
+      for (let attempt = 1; attempt <= 5; attempt++) {
+        await signIn("active@example.com", "a wrong password");
+        expect(screen.queryByRole("button", { name: "Email me a link" })).toBeNull();
+      }
+      await signIn("active@example.com", "a wrong password");
+
+      expect(screen.getByText(LOCKED_OUT)).toBeTruthy();
+      expect(emailMeALink().disabled).toBe(false);
+      expect(screen.queryByText(CONFIRMATION)).toBeNull();
+    });
+
+    it.each(["active@example.com", "deactivated@example.com", "nobody@example.com"])(
+      "sends the address typed, %s, shows the same confirmation whatever it is, and rests for a minute",
+      async (address) => {
+        // Only the minute the button rests is faked; the rest of the page keeps real time.
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        const api = wiki();
+        renderWithApi(<LoginPage />, api);
+        for (let attempt = 1; attempt <= 6; attempt++) await signIn(address, "a wrong password");
+
+        fireEvent.click(emailMeALink());
+
+        expect(await screen.findByText(CONFIRMATION)).toBeTruthy();
+        expect(api.state.unlockLinkRequests).toEqual([address]);
+        expect(emailMeALink().disabled).toBe(true);
+        // The lockout message stays where it was.
+        expect(screen.getByText(LOCKED_OUT)).toBeTruthy();
+
+        act(() => {
+          vi.advanceTimersByTime(59_000);
+        });
+        expect(emailMeALink().disabled).toBe(true);
+        act(() => {
+          vi.advanceTimersByTime(1_000);
+        });
+        expect(emailMeALink().disabled).toBe(false);
+      }
+    );
+
+    it("goes away once a sign-in is answered otherwise", async () => {
+      const api = wiki();
+      renderWithApi(<LoginPage />, api);
+      for (let attempt = 1; attempt <= 6; attempt++) await signIn("active@example.com", "a wrong password");
+      expect(emailMeALink()).toBeTruthy();
+
+      await signIn("someone-else@example.com", "a wrong password");
+
+      expect(screen.getByText("Incorrect email or password")).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Email me a link" })).toBeNull();
+    });
   });
 });
