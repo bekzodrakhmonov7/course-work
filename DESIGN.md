@@ -202,6 +202,20 @@ Editor uses a **minimal full-width** layout:
 - HTML rendered content: `max-w-5xl`, 13px body, compact heading scale
 - Auto-generated TOC sidebar (right, `w-48`) on large screens
 - Footer: minimal — just copyright or nothing (no likes/share/views — no backend support)
+- Beside Edit, a `delete` icon button (red on hover), for a hub administrator and for the editor who created the page. It opens an inline confirmation in the top bar: a note saying how many child pages go with it and until which date it can be restored, from the period of restoring in force as the confirmation opens; a red "Confirm" and a "Cancel". Deleting lands on the hub
+
+### Deleted pages (`/hubs/[hubId]/deleted-pages`)
+- Hub administrators and editors only, from "Deleted pages" (`restore_from_trash` icon) under the active hub in the sidebar; breadcrumbs Home / {hub} / Deleted pages
+- Heading "Deleted pages" with one line under it: "A deleted page comes back with the pages that went with it.", or, in an archived hub, "Pages are not restored while the hub is archived."
+- One bordered list (`divide-y`): per entry the title, a link to the deleted page, and a `text-[12px]` line "Deleted [with “{page}”] by {name} on {date} · {n} pages under it · {n} days left, until {date}"; a secondary small "Restore" button on the right, absent in an archived hub. With nothing to show: "No deleted pages."
+- Each sees the deleted pages they may restore: a hub administrator every one, an editor those they created that no hub administrator deleted
+- "Restore" opens the modal "Restore page": "Restore “{title}” [and the {n} pages under it]?", adding "Its parent page is still deleted, so it will stand at the top of the hub." when so; restoring lands on the restored page, a refusal shows in the modal's banner
+
+### Deleted page (`/hubs/[hubId]/deleted-pages/[pageId]`)
+- Read-only, for those who may restore the page; breadcrumbs Home / {hub} / Deleted pages / {title}; no Edit, no version history
+- A bar on top (`bg-[#DBE1FF]`, `text-[13px]`): "This page was deleted [with “{page}”] by {name} on {date} · {n} days left, until {date}." and a small primary "Restore" button, which opens the same modal as the list; in an archived hub no button and "Pages are not restored while the hub is archived."
+- Then the page as in the reader: title, its attachments by name as chips (no download), the text with its images and table of contents. A link in the text to a document shows as unavailable: a document of a deleted page is refused to everyone
+- Beside it (`w-56`, left border), "Pages under it": the tree of the pages that would come back with it, each the reader may restore a link opening the same way, the others named in grey
 
 ### Wiki Editor (`/hubs/[hubId]/pages/[pageId]/edit`)
 - Minimal top bar: `h-12`, back arrow, hub name, Cancel/Save/Close buttons
@@ -227,6 +241,13 @@ Editor uses a **minimal full-width** layout:
 - One card (`max-w-md`, `p-6`) with a form: the select "Two-step sign-in requirement" ("Optional: each user decides", "Required of every user") with a hint under it; the checkbox "Let users have a browser remembered"; while it is ticked, the number field "Days a browser is remembered" (1 to 30) with a hint; a "Save" primary button
 - After a save, one line per setting that changed, for example "Two-step sign-in is now required of every user." and "A browser is now remembered for 14 days."
 - Errors in the banner above the form: "Enter a whole number of days from 1 to 30.", and, for a system administrator without an authenticator who chose Required, "Set up your own authenticator before requiring two-step sign-in of everyone."
+
+### Admin: Period of restoring (`/admin/period-of-restoring`)
+- System administrators only, from "Period of restoring" (`restore_from_trash` icon) in the Admin group of the sidebar; breadcrumbs Home / Admin / Period of restoring
+- Heading "Period of restoring" with the line "For how many days a deleted page can be restored before it is gone for good."
+- One card (`max-w-md`, `p-6`) with a form: the number field "Days a deleted page can be restored" (1 to 365) with the hint "From 1 to 365. A page deleted before a change keeps the date it was given."; a "Save" primary button. The period cannot be switched off
+- After a save: "A page deleted from now on can be restored for {n} days."
+- Errors in the banner above the form: "Enter a whole number of days from 1 to 365."
 
 ### Admin: Users (`/admin/users`)
 - The table of users has a column "Authenticator", reading "Set up" or "Not set up"
