@@ -125,6 +125,13 @@ describe("an archived hub", () => {
     }
   );
 
+  it.each<HubRole>(["editor", "admin"])("offers a member with hub role %s no Add child page", async (role) => {
+    renderInHub(role, onThePage(<PageReaderPage />));
+
+    expect(await screen.findByRole("heading", { name: "Doc" })).toBeTruthy();
+    expect(screen.queryByTitle("Add child page")).toBeNull();
+  });
+
   it("still offers an editor to edit, delete and restore in a hub that is not archived", async () => {
     renderInHub("editor", onThePage(<PageReaderPage />), { archived: false });
 

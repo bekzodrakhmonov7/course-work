@@ -7,18 +7,20 @@ import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
 import { WikiSidebar } from "./sidebar";
 import { WikiProviders } from "./wiki-providers";
 
-// The sidebar derives everything from the route; nothing here navigates.
+// The sidebar derives everything from the route; New Page navigates through the router.
 const params: { hubId?: string; pageId?: string } = {};
+const push = vi.fn();
 vi.mock("next/navigation", () => ({
   useParams: () => params,
   usePathname: () => (params.hubId ? `/hubs/${params.hubId}` : "/dashboard"),
-  useRouter: () => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn() }),
+  useRouter: () => ({ push, replace: vi.fn(), back: vi.fn() }),
   useSearchParams: () => new URLSearchParams(),
 }));
 
 afterEach(() => {
   cleanup();
   localStorage.clear();
+  push.mockClear();
   delete params.hubId;
   delete params.pageId;
 });
@@ -66,10 +68,11 @@ describe("WikiSidebar", () => {
     expect(screen.queryByTitle("Users")).toBeNull();
   });
 
-  it("shows New Page to an editor", async () => {
+  it("shows New Page to an editor, leading to the new-page route with no parent page, so the page goes to the top of the hub", async () => {
     renderSidebar("editor");
 
-    expect(await screen.findByTitle("New Page")).toBeTruthy();
+    fireEvent.click(await screen.findByTitle("New Page"));
+    expect(push).toHaveBeenCalledWith(`/hubs/${params.hubId}/pages/new`);
     expect(screen.queryByTitle("Users")).toBeNull();
   });
 

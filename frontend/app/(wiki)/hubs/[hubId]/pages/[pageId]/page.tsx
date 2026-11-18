@@ -53,6 +53,13 @@ export default function PageReaderPage() {
               >
                 <Icon name="edit" />
               </button>
+              <button
+                onClick={() => router.push(`/hubs/${hub.id}/pages/new?parent=${page.id}`)}
+                className="p-2 text-[#737686] hover:bg-[#EAEDFF] rounded-full transition-all scale-95 active:opacity-80"
+                title="Add child page"
+              >
+                <Icon name="add" />
+              </button>
               <DeletePageButton onConfirm={deletePage} />
             </div>
           ) : undefined
