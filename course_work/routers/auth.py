@@ -73,7 +73,10 @@ async def login(
     A remembered browser sends its token and is not asked for a code; the
     password is asked always (ADR-0011). A browser is remembered when the
     sign-in asks for it and the code is from the authenticator: the answer
-    then carries the token for the browser to keep.
+    then carries the token for the browser to keep. The answer that asks for
+    a code says for how many days a browser is remembered. While a system
+    administrator has remembering switched off, no token is accepted and none
+    is given.
 
     While two-step sign-in is required, the session of a user who has no
     authenticator is a set-up session: good for setting one up and nothing else.

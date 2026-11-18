@@ -168,6 +168,8 @@ class TwoStepSignInSettings(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
     # The two-step sign-in requirement: "required" or "optional".
     requirement: Mapped[str] = mapped_column(String(16))
+    # For how many days a browser is remembered; empty while remembering is switched off.
+    remembered_browser_days: Mapped[int | None] = mapped_column(Integer, server_default="7")
 
 
 # Whether the user has an authenticator, read in the same SELECT as the user.

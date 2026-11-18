@@ -63,6 +63,77 @@ describe("TwoStepSignInSettingsPage", () => {
     expect(api.state.requirement).toBe("optional");
   });
 
+  describe("the period of remembered browsers", () => {
+    const REMEMBER = "Let users have a browser remembered";
+    const DAYS = "Days a browser is remembered";
+    const remember = async () => (await screen.findByLabelText(REMEMBER)) as HTMLInputElement;
+    const days = () => screen.getByLabelText(DAYS) as HTMLInputElement;
+
+    it("shows the period as it is, and no period while remembering is switched off", async () => {
+      const { api } = signedInFakeApi({ currentUser: systemAdministrator(true), rememberedBrowserDays: 14 });
+      const { unmount } = renderWithApi(<TwoStepSignInSettingsPage />, api);
+
+      expect((await remember()).checked).toBe(true);
+      expect(days().value).toBe("14");
+
+      unmount();
+      api.state.rememberedBrowserDays = null;
+      renderWithApi(<TwoStepSignInSettingsPage />, api);
+
+      expect((await remember()).checked).toBe(false);
+      expect(screen.queryByLabelText(DAYS)).toBeNull();
+    });
+
+    it("changes the period, and leaves the requirement as it is", async () => {
+      // One without an authenticator: sending the requirement along would be refused.
+      const { api } = signedInFakeApi({ currentUser: systemAdministrator(false), requirement: "required" });
+      renderWithApi(<TwoStepSignInSettingsPage />, api);
+
+      await remember();
+      expect(days().value).toBe("7");
+      fireEvent.change(days(), { target: { value: "3" } });
+      save();
+
+      expect(await screen.findByText("A browser is now remembered for 3 days.")).toBeTruthy();
+      expect(api.state.rememberedBrowserDays).toBe(3);
+      expect(api.state.requirement).toBe("required");
+      expect(screen.queryByText(/Two-step sign-in is now/)).toBeNull();
+    });
+
+    it("switches remembering off and on again", async () => {
+      const { api } = signedInFakeApi({ currentUser: systemAdministrator(true) });
+      renderWithApi(<TwoStepSignInSettingsPage />, api);
+
+      fireEvent.click(await remember());
+      expect(screen.queryByLabelText(DAYS)).toBeNull();
+      save();
+
+      expect(await screen.findByText("Browsers are no longer remembered: a code is asked at every sign-in.")).toBeTruthy();
+      expect(api.state.rememberedBrowserDays).toBeNull();
+
+      fireEvent.click(await remember());
+      fireEvent.change(days(), { target: { value: "1" } });
+      save();
+
+      expect(await screen.findByText("A browser is now remembered for 1 day.")).toBeTruthy();
+      expect(api.state.rememberedBrowserDays).toBe(1);
+    });
+
+    it.each(["0", "31", "2.5", ""])("refuses %j days before anything is sent", async (typed) => {
+      const { api } = signedInFakeApi({ currentUser: systemAdministrator(true) });
+      const changeSettings = vi.spyOn(api.twoStepSignIn, "changeSettings");
+      renderWithApi(<TwoStepSignInSettingsPage />, api);
+
+      await remember();
+      fireEvent.change(days(), { target: { value: typed } });
+      save();
+
+      expect(await screen.findByText("Enter a whole number of days from 1 to 30.")).toBeTruthy();
+      expect(changeSettings).not.toHaveBeenCalled();
+      expect(api.state.rememberedBrowserDays).toBe(7);
+    });
+  });
+
   it("sends anyone but a system administrator away and loads nothing", async () => {
     const { api } = signedInFakeApi({ currentUser: fakeUser({ email: "nina@example.com" }) });
     const settings = vi.spyOn(api.twoStepSignIn, "settings");

@@ -15,7 +15,7 @@ from sqlalchemy import text
 from tests.api import LOCKED_OUT, PASSWORD, WRONG_PASSWORD, WikiClient, add_user, auth_header, from_elsewhere, signed_in
 from tests.wiki import warnings_naming
 
-CODE_NEEDED = {"detail": "Enter the code from your authenticator.", "code": "code_needed"}
+CODE_NEEDED = {"detail": "Enter the code from your authenticator.", "code": "code_needed", "remembered_browser_days": 7}
 WRONG_CODE = {"detail": "That code is not correct.", "code": "wrong_code"}
 
 

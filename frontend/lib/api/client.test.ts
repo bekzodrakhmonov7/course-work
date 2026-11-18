@@ -341,16 +341,34 @@ describe("createApiClient: auth", () => {
   });
 
   it("reads and changes the two-step sign-in settings", async () => {
-    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => jsonResponse({ requirement: "required" }));
+    const settings = { requirement: "required", remembered_browser_days: 7 };
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => jsonResponse(settings));
     const { client } = makeClient(fetchMock);
 
-    expect(await client.twoStepSignIn.settings()).toEqual({ requirement: "required" });
+    expect(await client.twoStepSignIn.settings()).toEqual(settings);
     expect(lastRequest(fetchMock)).toMatchObject({ url: "/api/admin/two-step-sign-in", init: { method: "GET" } });
 
-    expect(await client.twoStepSignIn.changeSettings({ requirement: "required" })).toEqual({ requirement: "required" });
+    expect(await client.twoStepSignIn.changeSettings({ requirement: "required" })).toEqual(settings);
     const { url, init } = lastRequest(fetchMock);
     expect([url, init.method]).toEqual(["/api/admin/two-step-sign-in", "PUT"]);
     expect(JSON.parse(init.body as string)).toEqual({ requirement: "required" });
+
+    // Remembering is switched off with null, which is sent and not left out.
+    await client.twoStepSignIn.changeSettings({ remembered_browser_days: null });
+    expect(JSON.parse(lastRequest(fetchMock).init.body as string)).toEqual({ remembered_browser_days: null });
+  });
+
+  it("signIn that needs a code says for how many days a browser is remembered, or null while remembering is off", async () => {
+    const codeNeeded = (remembered_browser_days: number | null) =>
+      jsonResponse(
+        { detail: "Enter the code from your authenticator.", code: "code_needed", remembered_browser_days },
+        { status: 401 }
+      );
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(codeNeeded(14)).mockResolvedValueOnce(codeNeeded(null));
+    const { client } = makeClient(fetchMock);
+
+    await expect(client.auth.signIn("a@b.c", "secret")).rejects.toMatchObject({ rememberedBrowserDays: 14 });
+    await expect(client.auth.signIn("a@b.c", "secret")).rejects.toMatchObject({ rememberedBrowserDays: null });
   });
 
   it("begins and completes the set-up of an authenticator with the session's token", async () => {

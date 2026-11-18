@@ -37,8 +37,10 @@ _SECRET_LENGTH = 32
 RECOVERY_CODES_IN_A_SET = 10
 # 80 random bits: too many to guess, even for whoever holds the hashes.
 _RECOVERY_CODE_BYTES = 10
-# How long a remembered browser is not asked for a code, from the code it was remembered with.
+# How long a remembered browser is not asked for a code, from the code it was remembered with,
+# until a system administrator sets another period.
 REMEMBERED_BROWSER_DAYS = 7
+REMEMBERED_BROWSER_DAYS_AT_LEAST = 1
 # The longest that period can be; a record older than this counts under no period.
 REMEMBERED_BROWSER_DAYS_AT_MOST = 30
 # The two-step sign-in requirement is one of these two; `OPTIONAL` until a system administrator changes it.
@@ -50,8 +52,10 @@ _SETTINGS_ID = 1
 class CodeNeeded(Exception):
     """The password was right and the user has an authenticator: sign-in needs a code from it."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, remembered_browser_days: int | None) -> None:
         super().__init__("Enter the code from your authenticator.")
+        # For how many days the browser may be remembered with the code; None while remembering is switched off.
+        self.remembered_browser_days = remembered_browser_days
 
 
 class WrongCode(Exception):
@@ -127,14 +131,37 @@ class TwoStepSignIn:
         if requirement == REQUIRED and not await self._has_authenticator(by):
             raise NoAuthenticator("Set up your own authenticator before requiring two-step sign-in of everyone.")
         email = by.email
-        await self._session.execute(
-            insert(TwoStepSignInSettings)
-            .values(id=_SETTINGS_ID, requirement=requirement)
-            .on_conflict_do_update(index_elements=[TwoStepSignInSettings.id], set_={"requirement": requirement})
-        )
-        await self._session.commit()
+        await self._change_settings(requirement=requirement)
         # A warning, as every change to two-step sign-in is logged.
         logger.warning("Two-step sign-in requirement set to %r by %r", requirement, email)
+
+    async def remembered_browser_days(self) -> int | None:
+        """For how many days a browser is remembered; None while remembering is switched off."""
+        settings = (await self._session.execute(select(TwoStepSignInSettings.remembered_browser_days))).first()
+        return settings[0] if settings else REMEMBERED_BROWSER_DAYS
+
+    async def set_remembered_browser_days(self, days: int | None, *, by: User) -> None:
+        """Set for how many days a browser is remembered, or with None switch remembering off. Commits.
+
+        It holds from now for browsers already remembered too: whether one
+        counts is worked out from when it was remembered. The caller has checked
+        that `by` is a system administrator and that `days` is within its bounds.
+        """
+        email = by.email
+        await self._change_settings(remembered_browser_days=days)
+        if days is None:
+            logger.warning("Remembered browsers switched off by %r", email)
+        else:
+            logger.warning("Period of remembered browsers set to %d days by %r", days, email)
+
+    async def _change_settings(self, **changed: Any) -> None:
+        """Change the wiki-wide settings named; the others stay, or start as they are on a fresh database. Commits."""
+        await self._session.execute(
+            insert(TwoStepSignInSettings)
+            .values(id=_SETTINGS_ID, **{"requirement": OPTIONAL, **changed})
+            .on_conflict_do_update(index_elements=[TwoStepSignInSettings.id], set_=changed)
+        )
+        await self._session.commit()
 
     async def set_up_is_due(self, user: User) -> bool:
         """Whether the user, password proved, gets a set-up session: required of everyone, and no authenticator."""
@@ -302,7 +329,7 @@ class TwoStepSignIn:
         if authenticator is None or authenticator.confirmed_at is None:
             return None
         if not code:
-            raise CodeNeeded()
+            raise CodeNeeded(remembered_browser_days=await self.remembered_browser_days())
         if self._accept(authenticator, code):
             return None
         # Whoever holds the authenticator's row is the only one spending this user's recovery codes.
@@ -338,8 +365,14 @@ class TwoStepSignIn:
         return left
 
     async def is_remembered_browser(self, user: User, *, token: str) -> bool:
-        """Whether the token is that of a remembered browser of this user, remembered within the period."""
-        since = self._now() - timedelta(days=REMEMBERED_BROWSER_DAYS)
+        """Whether the token is that of a remembered browser of this user, remembered within the period in force now.
+
+        No browser is one while remembering is switched off.
+        """
+        days = await self.remembered_browser_days()
+        if days is None:
+            return False
+        since = self._now() - timedelta(days=days)
         return bool(
             await self._session.scalar(
                 select(RememberedBrowser.token_hash).where(
@@ -350,12 +383,15 @@ class TwoStepSignIn:
             )
         )
 
-    async def remember_browser(self, user: User) -> str:
+    async def remember_browser(self, user: User) -> str | None:
         """Remember a browser of the user from now: the token it keeps, which is not stored. The caller commits.
 
         The caller has just accepted a code from the user's authenticator.
         Records too old to count under any period are deleted in passing.
+        While remembering is switched off nothing is remembered and the answer is None.
         """
+        if await self.remembered_browser_days() is None:
+            return None
         now = self._now()
         await self._session.execute(
             delete(RememberedBrowser).where(

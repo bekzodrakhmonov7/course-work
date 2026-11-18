@@ -55,6 +55,7 @@ export interface ApiClient {
     /**
      * `code` is the code from the user's authenticator. Without it, a user who has an authenticator
      * is refused with the code "code_needed": send the address and the password again with the code.
+     * That refusal says for how many days a browser is remembered, or null while remembering is off.
      * A recovery code goes in the place of `code`; the result then says how many are left.
      * A remembered browser sends its token and is not asked for a code. When the browser asks to be
      * remembered and the code is from the authenticator, the result carries a token for it to keep.
@@ -162,10 +163,11 @@ export interface ApiClient {
     /** The wiki-wide settings of two-step sign-in, for system administrators only. */
     settings(): Promise<TwoStepSignInSettings>;
     /**
-     * Sets the two-step sign-in requirement for every user. `required` is refused with the code
-     * "no_authenticator" unless the caller has an authenticator. Resolves with the settings as they are now.
+     * Changes the settings named; what is left out stays as it is. `required` is refused with the code
+     * "no_authenticator" unless the caller has an authenticator. The period of remembered browsers is
+     * 1 to 30 days, or null to switch remembering off. Resolves with the settings as they are now.
      */
-    changeSettings(settings: TwoStepSignInSettings): Promise<TwoStepSignInSettings>;
+    changeSettings(settings: Partial<TwoStepSignInSettings>): Promise<TwoStepSignInSettings>;
   };
   invitations: {
     /** Emails the address an invitation. Fails, creating nothing, when the email cannot be sent. */
@@ -458,7 +460,13 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
  * body names them.
  */
 async function errorFromResponse(res: Response): Promise<ApiError> {
-  let body: { detail?: unknown; code?: unknown; requirement?: unknown; user?: unknown } = {};
+  let body: {
+    detail?: unknown;
+    code?: unknown;
+    requirement?: unknown;
+    user?: unknown;
+    remembered_browser_days?: unknown;
+  } = {};
   try {
     const parsed: unknown = await res.json();
     if (parsed && typeof parsed === "object") body = parsed;
@@ -469,6 +477,10 @@ async function errorFromResponse(res: Response): Promise<ApiError> {
     code: typeof body.code === "string" ? body.code : undefined,
     requirement: typeof body.requirement === "string" ? body.requirement : undefined,
     user: namedUser(body.user),
+    rememberedBrowserDays:
+      typeof body.remembered_browser_days === "number" || body.remembered_browser_days === null
+        ? body.remembered_browser_days
+        : undefined,
   };
   const message = detailMessage(body.detail) ?? defaultMessageForStatus(res.status);
   return new ApiError(message, res.status, undefined, refusal);

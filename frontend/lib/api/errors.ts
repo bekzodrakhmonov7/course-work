@@ -36,6 +36,8 @@ export interface ApiRefusal {
   requirement?: string;
   /** For `"user_deactivated"`: the deactivated user who has the invited address. */
   user?: DeactivatedUser;
+  /** For `"code_needed"`: for how many days a browser is remembered; null while remembering is switched off. */
+  rememberedBrowserDays?: number | null;
 }
 
 /**
@@ -50,6 +52,7 @@ export class ApiError extends Error {
   readonly code?: string;
   readonly requirement?: string;
   readonly user?: DeactivatedUser;
+  readonly rememberedBrowserDays?: number | null;
 
   constructor(
     message: string,
@@ -64,6 +67,7 @@ export class ApiError extends Error {
     this.code = refusal.code;
     this.requirement = refusal.requirement;
     this.user = refusal.user;
+    this.rememberedBrowserDays = refusal.rememberedBrowserDays;
   }
 
   static network(): ApiError {

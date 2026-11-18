@@ -149,8 +149,16 @@ def create_app() -> FastAPI:
 
     @app.exception_handler(CodeNeeded)
     async def code_needed_handler(request: Request, exc: CodeNeeded):
-        # The status of a failed sign-in; `code` tells the sign-in page to ask for the code.
-        return JSONResponse(status_code=401, content={"detail": str(exc), "code": "code_needed"})
+        # The status of a failed sign-in; `code` tells the sign-in page to ask for the code,
+        # and the period whether to offer that the browser be remembered, and for how long.
+        return JSONResponse(
+            status_code=401,
+            content={
+                "detail": str(exc),
+                "code": "code_needed",
+                "remembered_browser_days": exc.remembered_browser_days,
+            },
+        )
 
     @app.exception_handler(WrongCode)
     async def wrong_code_handler(request: Request, exc: WrongCode):

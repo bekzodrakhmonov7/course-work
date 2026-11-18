@@ -55,13 +55,13 @@ async def test_the_requirement_is_optional_on_a_fresh_database_and_only_a_system
     root, _ = await add_system_administrator_with_authenticator(client, "root@example.com")
     nina = signed_in(await add_user(client, "nina@example.com"))
 
-    assert (await client.get(SETTINGS, headers=root)).json() == {"requirement": "optional"}
+    assert (await client.get(SETTINGS, headers=root)).json() == {"requirement": "optional", "remembered_browser_days": 7}
     assert (await client.get(SETTINGS, headers=nina)).status_code == 403
     assert (await set_requirement(client, nina, "required")).status_code == 403
     assert (await client.get(SETTINGS)).status_code == 401
     assert (await client.put(SETTINGS, json={"requirement": "required"})).status_code == 401
     assert (await set_requirement(client, root, "sometimes")).status_code == 422
-    assert (await client.get(SETTINGS, headers=root)).json() == {"requirement": "optional"}
+    assert (await client.get(SETTINGS, headers=root)).json() == {"requirement": "optional", "remembered_browser_days": 7}
 
 
 async def test_a_system_administrator_with_an_authenticator_sets_required_and_one_without_cannot(client, caplog):
@@ -75,17 +75,17 @@ async def test_a_system_administrator_with_an_authenticator_sets_required_and_on
         "detail": "Set up your own authenticator before requiring two-step sign-in of everyone.",
         "code": "no_authenticator",
     }
-    assert (await client.get(SETTINGS, headers=root)).json() == {"requirement": "optional"}
+    assert (await client.get(SETTINGS, headers=root)).json() == {"requirement": "optional", "remembered_browser_days": 7}
 
     changed = await set_requirement(client, root, "required")
 
     assert changed.status_code == 200, changed.text
-    assert changed.json() == {"requirement": "required"}
-    assert (await client.get(SETTINGS, headers=other)).json() == {"requirement": "required"}
+    assert changed.json() == {"requirement": "required", "remembered_browser_days": 7}
+    assert (await client.get(SETTINGS, headers=other)).json() == {"requirement": "required", "remembered_browser_days": 7}
     [logged] = warnings_naming(caplog, "requirement")
     assert "required" in logged and "root@example.com" in logged
     # Any system administrator may relax it, with or without an authenticator.
-    assert (await set_requirement(client, other, "optional")).json() == {"requirement": "optional"}
+    assert (await set_requirement(client, other, "optional")).json() == {"requirement": "optional", "remembered_browser_days": 7}
     assert "other@example.com" in warnings_naming(caplog, "requirement")[-1]
 
 

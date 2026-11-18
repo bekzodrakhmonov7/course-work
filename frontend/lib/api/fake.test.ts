@@ -787,9 +787,9 @@ describe("createFakeApi decides the two-step sign-in requirement as the server d
   it("is optional until changed, and only a system administrator reads and changes it", async () => {
     const { api, nina } = wiki();
 
-    expect(await api.twoStepSignIn.settings()).toEqual({ requirement: "optional" });
-    expect(await api.twoStepSignIn.changeSettings({ requirement: "required" })).toEqual({ requirement: "required" });
-    expect(await api.twoStepSignIn.settings()).toEqual({ requirement: "required" });
+    expect(await api.twoStepSignIn.settings()).toMatchObject({ requirement: "optional" });
+    expect(await api.twoStepSignIn.changeSettings({ requirement: "required" })).toMatchObject({ requirement: "required" });
+    expect(await api.twoStepSignIn.settings()).toMatchObject({ requirement: "required" });
 
     api.state.currentUser = nina;
     await expect(api.twoStepSignIn.settings()).rejects.toMatchObject({ status: 403 });
@@ -809,7 +809,55 @@ describe("createFakeApi decides the two-step sign-in requirement as the server d
     expect(api.state.requirement).toBe("optional");
 
     api.state.requirement = "required";
-    expect(await api.twoStepSignIn.changeSettings({ requirement: "optional" })).toEqual({ requirement: "optional" });
+    expect(await api.twoStepSignIn.changeSettings({ requirement: "optional" })).toMatchObject({ requirement: "optional" });
+  });
+
+  it("keeps the period of remembered browsers at 7 days until a system administrator sets 1 to 30 whole days", async () => {
+    const { api, nina } = wiki();
+
+    expect(await api.twoStepSignIn.settings()).toEqual({ requirement: "optional", remembered_browser_days: 7 });
+    expect(await api.twoStepSignIn.changeSettings({ remembered_browser_days: 3 })).toEqual({
+      requirement: "optional",
+      remembered_browser_days: 3,
+    });
+    // What a change leaves out stays as it is.
+    expect(await api.twoStepSignIn.changeSettings({ requirement: "required" })).toEqual({
+      requirement: "required",
+      remembered_browser_days: 3,
+    });
+
+    for (const days of [0, 31, 1.5]) {
+      await expect(api.twoStepSignIn.changeSettings({ remembered_browser_days: days })).rejects.toMatchObject({
+        status: 422,
+      });
+    }
+    api.state.currentUser = nina;
+    await expect(api.twoStepSignIn.changeSettings({ remembered_browser_days: 5 })).rejects.toMatchObject({ status: 403 });
+    expect(api.state.rememberedBrowserDays).toBe(3);
+  });
+
+  it("says the period when it asks for a code, and with remembering off accepts no token and returns none", async () => {
+    const { api, root } = wiki();
+    const code = api.state.authenticatorCode;
+    const token = (await api.auth.signIn("root@example.com", "password", code, { remember: true }))
+      .rememberedBrowserToken as string;
+    await api.twoStepSignIn.changeSettings({ remembered_browser_days: 3 });
+    await expect(api.auth.signIn("root@example.com", "password")).rejects.toMatchObject({
+      code: "code_needed",
+      rememberedBrowserDays: 3,
+    });
+
+    api.state.currentUser = root;
+    expect(await api.twoStepSignIn.changeSettings({ remembered_browser_days: null })).toMatchObject({
+      remembered_browser_days: null,
+    });
+
+    await expect(api.auth.signIn("root@example.com", "password", undefined, { token })).rejects.toMatchObject({
+      code: "code_needed",
+      rememberedBrowserDays: null,
+    });
+    const signedIn = await api.auth.signIn("root@example.com", "password", code, { remember: true, token });
+    expect(signedIn.rememberedBrowserToken).toBeUndefined();
   });
 
   it("gives a user without an authenticator a set-up session: who am I says so, and nothing else answers", async () => {

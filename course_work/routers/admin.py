@@ -22,6 +22,7 @@ from course_work.schemas import (
     ReindexResponse,
     ReindexResult,
     TwoStepSignInSettings,
+    TwoStepSignInSettingsChange,
 )
 from course_work.services.search_index import SearchIndex
 from course_work.services.two_step_sign_in import TwoStepSignIn
@@ -98,19 +99,34 @@ async def read_two_step_sign_in_settings(
     two_step_sign_in: TwoStepSignIn = Depends(get_two_step_sign_in),
 ) -> TwoStepSignInSettings:
     """The wiki-wide settings of two-step sign-in."""
-    return TwoStepSignInSettings(requirement=await two_step_sign_in.requirement())
+    return await _settings(two_step_sign_in)
 
 
 @router.put("/admin/two-step-sign-in", response_model=TwoStepSignInSettings)
 async def change_two_step_sign_in_settings(
-    payload: TwoStepSignInSettings,
+    payload: TwoStepSignInSettingsChange,
     current_user: User = Depends(require_admin),
     two_step_sign_in: TwoStepSignIn = Depends(get_two_step_sign_in),
 ) -> TwoStepSignInSettings:
-    """Sets the two-step sign-in requirement for every user. Sessions already open keep working.
+    """Sets the two-step sign-in requirement for every user, the period of remembered browsers, or both.
+
+    What the request leaves out stays as it is. Sessions already open keep working.
 
     `required` is refused unless the system administrator has an authenticator
     of their own, so that they are not the first person the rule stops.
+
+    The period is 1 to 30 days, or null to switch remembering off. It holds
+    from now for browsers already remembered too.
     """
-    await two_step_sign_in.set_requirement(payload.requirement, by=current_user)
-    return TwoStepSignInSettings(requirement=await two_step_sign_in.requirement())
+    if payload.requirement is not None:
+        await two_step_sign_in.set_requirement(payload.requirement, by=current_user)
+    if "remembered_browser_days" in payload.model_fields_set:
+        await two_step_sign_in.set_remembered_browser_days(payload.remembered_browser_days, by=current_user)
+    return await _settings(two_step_sign_in)
+
+
+async def _settings(two_step_sign_in: TwoStepSignIn) -> TwoStepSignInSettings:
+    return TwoStepSignInSettings(
+        requirement=await two_step_sign_in.requirement(),
+        remembered_browser_days=await two_step_sign_in.remembered_browser_days(),
+    )
