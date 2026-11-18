@@ -78,6 +78,18 @@ describe("uploading to the fake API, as to the server", () => {
     expect(api.state.attachments).toEqual([]);
   });
 
+  it("accepts a Markdown file that opens with HTML, which the other text types are refused for", async () => {
+    const { api, upload } = editorOfAPage();
+
+    for (const opening of ['<p align="center">\n  <img src="logo.png">\n</p>', "<div>\n\n# Tea\n</div>", "<!-- generated -->"]) {
+      expect(await upload("README.md", `${opening}\n# Tea`)).toMatchObject({ content_type: "text/markdown" });
+    }
+    for (const name of ["tea.csv", "tea.json", "tea.yaml"]) {
+      await expect(upload(name, "<html><body>tea</body></html>"), name).rejects.toMatchObject(DOES_NOT_MATCH);
+    }
+    expect(api.state.attachments.map((a) => a.filename)).toEqual(["README.md"]);
+  });
+
   it("refuses a file name that is not valid, before its type, and keeps a valid one trimmed", async () => {
     const { api, upload } = editorOfAPage();
 

@@ -14,19 +14,22 @@ export interface AttachmentType {
   searchable: boolean;
   isImage: boolean;
   isText: boolean;
+  /** For text: whether it may open as HTML does, as Markdown may. The other text types are refused when they do. */
+  mayOpenWithMarkup: boolean;
 }
 
 const type = (
   contentType: string,
   extensions: string[],
-  kind: "document" | "text" | "image" = "document",
+  kind: "document" | "text" | "markdown" | "image" = "document",
   searchable = kind !== "image"
 ) => ({
   contentType,
   extensions,
   searchable,
   isImage: kind === "image",
-  isText: kind === "text",
+  isText: kind === "text" || kind === "markdown",
+  mayOpenWithMarkup: kind === "markdown",
 });
 
 export const ATTACHMENT_TYPES: readonly AttachmentType[] = [
@@ -36,7 +39,8 @@ export const ATTACHMENT_TYPES: readonly AttachmentType[] = [
   type("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", ["xlsx"]),
   type("application/vnd.openxmlformats-officedocument.presentationml.presentation", ["pptx"]),
   type("application/rtf", ["rtf"], "document", false),
-  type("text/markdown", ["md"], "text"),
+  // Markdown may hold HTML, and a README often opens with it.
+  type("text/markdown", ["md"], "markdown"),
   type("text/plain", ["txt"], "text"),
   type("text/csv", ["csv"], "text"),
   type("application/json", ["json"], "text"),

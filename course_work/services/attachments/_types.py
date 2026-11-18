@@ -42,6 +42,8 @@ class AttachmentType:
     is_image: bool = False
     is_text: bool = False
     """Whether it is text, checked as UTF-8; the others are checked against a signature."""
+    may_open_with_markup: bool = False
+    """For text: whether it may open as HTML does, as Markdown may. The other text types are refused when they do."""
     archive_folder: str | None = None
     """For Word, Excel and PowerPoint, which share the ZIP signature: the folder
     of the archive that tells them apart ("word/")."""
@@ -59,8 +61,10 @@ def _office(content_type: str, extension: str, archive_folder: str) -> Attachmen
     return AttachmentType(content_type, (extension,), searchable=True, archive_folder=archive_folder)
 
 
-def _text(content_type: str, *extensions: str) -> AttachmentType:
-    return AttachmentType(content_type, extensions, searchable=True, is_text=True)
+def _text(content_type: str, *extensions: str, may_open_with_markup: bool = False) -> AttachmentType:
+    return AttachmentType(
+        content_type, extensions, searchable=True, is_text=True, may_open_with_markup=may_open_with_markup
+    )
 
 
 # SVG, HTML and XML are left out on purpose: a browser runs what they carry.
@@ -72,7 +76,8 @@ ATTACHMENT_TYPES: tuple[AttachmentType, ...] = (
     _office("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "xlsx", "xl/"),
     _office("application/vnd.openxmlformats-officedocument.presentationml.presentation", "pptx", "ppt/"),
     _document("application/rtf", "rtf", searchable=False),
-    _text("text/markdown", "md"),
+    # Markdown may hold HTML, and a README often opens with it.
+    _text("text/markdown", "md", may_open_with_markup=True),
     _text("text/plain", "txt"),
     _text("text/csv", "csv"),
     _text("application/json", "json"),

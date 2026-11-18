@@ -477,7 +477,7 @@ def _accepted(filename: str, data: bytes, limits: AttachmentLimits) -> Attachmen
 def _holds(kind: AttachmentType, data: bytes) -> bool:
     """Whether `data` is content of the attachment type `kind`."""
     if kind.is_text:
-        return _is_plain_text(data)
+        return _is_text(data, may_open_with_markup=kind.may_open_with_markup)
     if kind.archive_folder is not None:
         return _is_office_file(data, kind.archive_folder)
     seen = filetype.guess(data[:4096])
@@ -494,8 +494,9 @@ _MARKUP_OPENINGS = (
 _AFTER_A_TAG = (" ", "\t", "\n", "\r", "\f", ">", "/")
 
 
-def _is_plain_text(data: bytes) -> bool:
-    """Whether `data` is text as the text types hold it: UTF-8, no NUL byte, not markup.
+def _is_text(data: bytes, *, may_open_with_markup: bool) -> bool:
+    """Whether `data` is text as the text types hold it: UTF-8, no NUL byte and, unless it
+    `may_open_with_markup` as Markdown may, not opening as markup.
 
     A leading byte-order mark is allowed. Nothing else is parsed: JSON or YAML
     that is not well-formed is still text.
@@ -506,7 +507,9 @@ def _is_plain_text(data: bytes) -> bool:
         text = data.decode("utf-8-sig")
     except UnicodeDecodeError:
         return False
-    start = text.lstrip(" \t\n\r\f")[:32].lower()
+    if may_open_with_markup:
+        return True
+    start =text.lstrip(" \t\n\r\f")[:32].lower()
     if start.startswith("<?xml"):
         return False
     return not any(

@@ -8,8 +8,8 @@
  *
  * The content is judged by the same rules, a little more loosely: a binary
  * type by the first bytes of its signature, Word, Excel and PowerPoint by the
- * folder their archive holds, text as UTF-8 with no NUL byte that does not
- * open as markup.
+ * folder their archive holds, text as UTF-8 with no NUL byte that, Markdown
+ * apart, does not open as markup.
  */
 
 import {
@@ -71,13 +71,13 @@ export async function judgeUpload(file: File): Promise<{ filename: string; kind:
 }
 
 function holds(kind: AttachmentType, bytes: Uint8Array): boolean {
-  if (kind.isText) return isPlainText(bytes);
+  if (kind.isText) return isText(bytes, kind.mayOpenWithMarkup);
   const folder = ARCHIVE_FOLDERS[kind.contentType];
   if (folder) return opensWith(bytes, ascii("PK\u0003\u0004")) && includes(bytes, ascii(folder));
   return opensWith(bytes, SIGNATURES[kind.contentType]);
 }
 
-function isPlainText(bytes: Uint8Array): boolean {
+function isText(bytes: Uint8Array, mayOpenWithMarkup: boolean): boolean {
   if (bytes.includes(0)) return false;
   let text: string;
   try {
@@ -85,6 +85,7 @@ function isPlainText(bytes: Uint8Array): boolean {
   } catch {
     return false;
   }
+  if (mayOpenWithMarkup) return true;
   // TextDecoder drops a leading byte-order mark.
   const start = text.replace(/^[ \t\n\r\f]+/, "").slice(0, 32).toLowerCase();
   if (start.startsWith("<?xml")) return false;
