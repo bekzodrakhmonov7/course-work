@@ -126,6 +126,11 @@ export interface ApiClient {
     listMembers(hubId: string): Promise<HubMemberPublic[]>;
     /** Give a hub role: to a new member by exact email address, or to anyone by user id. */
     assignMember(hubId: string, payload: HubMembershipAssignPayload): Promise<HubMemberPublic>;
+    /**
+     * Remove a member from the hub, the caller themselves included: the access ends, nothing is erased.
+     * Refused for the hub's last active hub administrator.
+     */
+    removeMember(hubId: string, userId: string): Promise<void>;
     /** The hub directory: every hub, for system administrators only. */
     directory(): Promise<HubDirectoryEntry[]>;
     /**
@@ -366,6 +371,8 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
       listMembers: (hubId) => request<HubMemberPublic[]>(`/hubs/${hubId}/members`),
       assignMember: (hubId, payload) =>
         request<HubMemberPublic>(`/hubs/${hubId}/members`, { method: "POST", body: json(payload) }),
+      removeMember: (hubId, userId) =>
+        request<void>(`/hubs/${hubId}/members/${userId}`, { method: "DELETE" }),
       directory: () => request<HubDirectoryEntry[]>("/admin/hubs"),
       nameHubAdministrator: (hubId, userId) =>
         request<HubMembershipPublic>(`/admin/hubs/${hubId}/hub-administrator`, {

@@ -10,15 +10,17 @@ import HubSettingsPage from "./page";
 
 // WikiProviders and the page read the hub id from the route; nothing here navigates.
 const params: { hubId?: string } = {};
+const push = vi.fn();
 vi.mock("next/navigation", () => ({
   useParams: () => params,
   usePathname: () => `/hubs/${params.hubId}/settings`,
-  useRouter: () => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn() }),
+  useRouter: () => ({ push, replace: vi.fn(), back: vi.fn() }),
   useSearchParams: () => new URLSearchParams(),
 }));
 
 afterEach(() => {
   cleanup();
+  push.mockClear();
   localStorage.clear();
 });
 
@@ -66,6 +68,12 @@ function addMember(email: string, role: HubRole) {
   fireEvent.change(screen.getByLabelText("Email address"), { target: { value: email } });
   fireEvent.change(screen.getByLabelText("Role"), { target: { value: role } });
   fireEvent.click(screen.getByRole("button", { name: "Add" }));
+}
+
+/** Press Remove in the member's row and confirm in the dialog that opens. */
+function removeMember(name: string) {
+  fireEvent.click(screen.getByRole("button", { name: `Remove ${name}` }));
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Remove" }));
 }
 
 /** The table row of the member with this email address. */
@@ -132,6 +140,49 @@ describe("HubSettingsPage", () => {
       expect(listUsers).not.toHaveBeenCalled();
     }
   );
+
+  it("removes a member only after the confirmation", async () => {
+    const { api, user } = renderAsHubAdministrator("user");
+    await screen.findByText("ann@example.com");
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove Ann" }));
+    expect(screen.getByText(/Remove Ann from Docs\?/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(api.state.members).toHaveLength(2);
+
+    removeMember("Ann");
+
+    await waitFor(() => expect(within(screen.getByRole("table")).queryByText("ann@example.com")).toBeNull());
+    expect(api.state.members.map((m) => m.user_id)).toEqual([user.id]);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(push).not.toHaveBeenCalled();
+  });
+
+  it("shows the refusal to the last hub administrator who tries to remove themselves", async () => {
+    const { api } = renderAsHubAdministrator("user");
+    await screen.findByText("me@example.com");
+
+    removeMember("Me");
+
+    expect(await screen.findByText(LAST_HUB_ADMINISTRATOR)).toBeTruthy();
+    expect(within(memberRow("me@example.com")).getByText("Hub admin")).toBeTruthy();
+    expect(api.state.members).toHaveLength(2);
+    expect(push).not.toHaveBeenCalled();
+  });
+
+  it("takes a hub administrator who removed themselves to the dashboard", async () => {
+    const { api, user, ann } = renderAsHubAdministrator("user");
+    api.state.members.find((m) => m.user_id === ann.id)!.role = "admin";
+    await screen.findByText("me@example.com");
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove Me" }));
+    expect(screen.getByText(/Remove yourself from Docs\?/)).toBeTruthy();
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Remove" }));
+
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/dashboard"));
+    expect(api.state.members.map((m) => m.user_id)).toEqual([ann.id]);
+    expect(user.id).not.toBe(ann.id);
+  });
 
   it("shows the refusal for an address that belongs to no user, and adds nobody", async () => {
     const { api } = renderAsHubAdministrator("user");

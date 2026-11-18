@@ -2,14 +2,14 @@ import json
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import delete, select
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from unittest.mock import AsyncMock, patch
 from uuid import UUID
 
-from course_work.models import ChatMessage, ChatMessageRole, ChatSession, HubMembership
+from course_work.models import ChatMessage, ChatMessageRole, ChatSession
 from tests.api import add_first_system_administrator, add_user, auth_header, login
-from tests.hubs import add_member, create_hub
+from tests.hubs import add_member, create_hub, remove_member
 
 
 async def starter_hub_id(client: AsyncClient, token: str) -> str:
@@ -324,7 +324,7 @@ async def test_a_member_of_any_hub_role_starts_a_session_and_gets_an_answer(clie
     assert events[1]["content"] == "Answer"
 
 
-async def test_a_chat_session_follows_its_owners_membership_of_the_hub(client: AsyncClient, sessions):
+async def test_a_chat_session_follows_its_owners_membership_of_the_hub(client: AsyncClient):
     await add_first_system_administrator(client, "chat-follow-owner@test.com")
     owner_token = await login(client, "chat-follow-owner@test.com")
     hub_id, _ = await add_indexed_page(client, owner_token, "Handbook", "handbook text")
@@ -349,14 +349,7 @@ async def test_a_chat_session_follows_its_owners_membership_of_the_hub(client: A
     assert await listed() == [session_id]
     assert await messages() == before
 
-    # No request ends a membership yet, so the row is removed directly.
-    async with sessions() as db:
-        await db.execute(
-            delete(HubMembership).where(
-                HubMembership.hub_id == UUID(hub_id), HubMembership.user_id == UUID(member["id"])
-            )
-        )
-        await db.commit()
+    assert (await remove_member(client, owner_token, hub_id, member["id"])).status_code == 204
 
     assert await listed() == []
     assert (await client.get(f"/chat/sessions/{session_id}", headers=auth_header(token))).status_code == 404

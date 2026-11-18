@@ -7,7 +7,7 @@ A Confluence-like knowledge base: people organise pages into hubs, keep every ed
 ### Content
 
 **Hub**:
-A named space that owns a set of pages and a list of members. The unit of access control.
+A named space that owns a set of pages and a list of members. The unit of access control. A system administrator creates it and names its first hub administrator in the same act; a hub is never created without one.
 _Avoid_: project, space, workspace
 
 **Archived hub**:
@@ -91,7 +91,7 @@ The assistant's message in reply to a user message. It may still be arriving.
 _Avoid_: response, completion, reply
 
 **Chat Session**:
-A conversation with the assistant inside exactly one hub, visible only to the person who started it and only while they are a member of that hub. Holds an ordered list of messages and the sources each answer cited.
+A conversation with the assistant inside exactly one hub, visible only to the person who started it and only while they are a member of that hub. Its answers come from that hub alone. Holds an ordered list of messages and the sources each answer cited.
 _Avoid_: thread, conversation, chat
 
 **Exchange**:
@@ -121,7 +121,7 @@ A user's standing across the whole wiki: `user` or `admin`. A system administrat
 _Avoid_: role (unqualified), system role, permission
 
 **System administrator**:
-A user whose global role is `admin`. May create hubs, send invitations and manage users. System administrators are peers: any of them may deactivate another or take the role away, and none may do either to themselves.
+A user whose global role is `admin`. May create hubs, send invitations and manage users. The global role gives nothing inside a hub: a system administrator reads, changes and asks only in the hubs they are a member of, by their hub role there. System administrators are peers: any of them may deactivate another or take the role away, and none may do either to themselves.
 _Avoid_: admin (unqualified), administrator (unqualified), global admin, superadmin, owner
 
 **Invitation**:
@@ -132,16 +132,24 @@ _Avoid_: invite, registration, sign-up, activation
 A user who may no longer sign in. Keeps the account, the global role and every hub membership, so reactivating restores all of them.
 _Avoid_: disabled user, blocked user, banned user, deleted user
 
+**Lockout**:
+The temporary closing of sign-in for an email address after several failed sign-ins in a row, a wrong code in two-step sign-in counting the same as a wrong password, whether or not the address belongs to a user. It ends on its own after a short time, or sooner through an unlock link. It touches nothing else: the account, the global role, the hub memberships and the sessions already open stay as they were.
+_Avoid_: blocked user, locked account, locked user, suspension, ban
+
+**Unlock link**:
+A single-use link emailed to a user at their own request during a lockout of their address. Opening it ends the lockout and nothing more: it does not sign the person in and does not change the password.
+_Avoid_: reset link (that one sets a new password), activation link, magic link
+
 **Member**:
-A user who has been given a hub role in a specific hub.
-_Avoid_: participant, collaborator
+A user who has been given a hub role in a specific hub. A hub administrator of that hub may remove a member, themselves included. Removing takes the access away and erases nothing: the versions the person saved keep their name, and their chat sessions there come back if they are made a member again, with whatever hub role they are given then.
+_Avoid_: participant, collaborator; for removing: kick, delete member, revoke access, leave
 
 **Hub role**:
-What a member may do inside one hub: `viewer`, `editor`, or `hub administrator`. System administrators act as hub administrator everywhere without being members.
+What a member may do inside one hub: `viewer`, `editor`, or `hub administrator`. Every member, whatever their hub role, may read the hub and ask questions in it; someone who is not a member may do neither, whatever their global role.
 _Avoid_: role (unqualified), membership level, permission
 
 **Hub administrator**:
-The hub role that may change membership and settings of that hub. Always say "hub administrator" or "system administrator"; bare "administrator" or "admin" is ambiguous.
+The hub role that may change membership and settings of that hub. A hub's last active hub administrator keeps the role, and stays a member, until another is named. If a hub is left with none, because its only one was deactivated, a system administrator may name a new one, themselves included, and in no other case. Always say "hub administrator" or "system administrator"; bare "administrator" or "admin" is ambiguous.
 _Avoid_: admin, administrator (unqualified), hub admin, owner
 
 **Hub directory**:
@@ -151,3 +159,23 @@ _Avoid_: hub list (that is what a member sees), hub admin panel
 **Session**:
 A signed-in user's authenticated state in the browser, backed by a token. Ends on sign-out or when the server stops accepting the token.
 _Avoid_: login, auth state, token (when you mean the whole signed-in state)
+
+**Two-step sign-in**:
+Signing in with the password and then a code from the user's authenticator. A user who has an authenticator always signs in this way. Nothing sent by email is ever the second step.
+_Avoid_: 2FA, MFA, OTP, TOTP (as the name of the feature), two-factor authentication
+
+**Two-step sign-in requirement**:
+The one wiki-wide choice, made by any system administrator, of whether two-step sign-in is `required` of every user or `optional`. While it is required, a user without an authenticator can do nothing after the password but set one up, and nobody may turn their own off. While it is optional, each user decides for themselves.
+_Avoid_: 2FA policy, MFA policy, enforcement
+
+**Authenticator**:
+The app on a user's own device that gives the codes for two-step sign-in, once the user has tied it to their account by entering a first code. A user has at most one. The user may move it to another device or, where two-step sign-in is optional, turn it off, proving both the password and a code; a system administrator may reset another user's, never their own.
+_Avoid_: device, token, second factor, Google Authenticator (it is one such app among many)
+
+**Recovery code**:
+One of a set of single-use codes a user receives when setting up their authenticator, each accepted once in place of a code from it. Using one leaves the authenticator as it was. The user may ask for a new set, which voids the old one; resetting the authenticator voids them too.
+_Avoid_: backup code, emergency code, one-time password
+
+**Remembered browser**:
+A browser in which a user, having just entered a code from their authenticator, chose not to be asked for a code again for a limited time. It spares the code only, never the password. The time is set by a system administrator, who may also switch remembering off, and it is not extended by signing in. All of a user's remembered browsers are forgotten when their password is changed or reset, when their authenticator is moved, turned off or reset, when they are deactivated, or when they ask.
+_Avoid_: trusted device, trusted browser, remembered device

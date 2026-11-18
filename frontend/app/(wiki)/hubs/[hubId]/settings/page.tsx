@@ -2,7 +2,15 @@
 
 import { useState } from "react";
 import { useRouter, useParams } from "next/navigation";
-import { useActiveHub, useApiClient, useHubPermissions, useRequireAccess, WikiTopbar } from "@/components/shell";
+import { useAuth } from "@/components/auth-provider";
+import {
+  useActiveHub,
+  useApiClient,
+  useHubPermissions,
+  useHubs,
+  useRequireAccess,
+  WikiTopbar,
+} from "@/components/shell";
 import { Button } from "@/components/ui/button";
 import { FormModal } from "@/components/ui/form-modal";
 import { Input } from "@/components/ui/input";
@@ -28,6 +36,8 @@ export default function HubSettingsPage() {
   const hubId = params.hubId as string;
   const api = useApiClient();
   const { hub } = useActiveHub();
+  const { user } = useAuth();
+  const { refresh: refreshHubs } = useHubs();
   const { canManageHub } = useHubPermissions();
   const allowed = useRequireAccess(canManageHub, `/hubs/${hubId}`);
 
@@ -40,11 +50,23 @@ export default function HubSettingsPage() {
     { fallback: "Failed to load hub settings", enabled: allowed }
   );
   const [dialog, setDialog] = useState<"add" | "change" | null>(null);
+  const [removing, setRemoving] = useState<HubMemberPublic | null>(null);
 
   /** Rejections surface in the open dialog's banner; it closes itself on success. */
   async function giveHubRole(payload: HubMembershipAssignPayload) {
     const given = await api.hubs.assignMember(hubId, payload);
     members.setData((current) => [...current.filter((m) => m.user_id !== given.user_id), given]);
+  }
+
+  /** A refusal surfaces in the confirmation's banner. Having removed themselves, the caller leaves the hub. */
+  async function removeMember(member: HubMemberPublic) {
+    await api.hubs.removeMember(hubId, member.user_id);
+    if (member.user_id === user?.id) {
+      await refreshHubs();
+      router.push("/dashboard");
+      return;
+    }
+    members.setData((current) => current.filter((m) => m.user_id !== member.user_id));
   }
 
   if (!allowed) return null;
@@ -121,6 +143,9 @@ export default function HubSettingsPage() {
                         <Th>User</Th>
                         <Th>Role</Th>
                         <Th>Assigned</Th>
+                        <Th>
+                          <span className="sr-only">Actions</span>
+                        </Th>
                       </Tr>
                     </Thead>
                     <Tbody>
@@ -137,6 +162,16 @@ export default function HubSettingsPage() {
                           </Td>
                           <Td className="text-[#737686]">
                             {formatDate(member.updated_at)}
+                          </Td>
+                          <Td className="text-right">
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => setRemoving(member)}
+                              aria-label={`Remove ${member.full_name || member.email}`}
+                            >
+                              Remove
+                            </Button>
                           </Td>
                         </Tr>
                       ))}
@@ -161,6 +196,23 @@ export default function HubSettingsPage() {
           onChange={(userId, role) => giveHubRole({ user_id: userId, role })}
           options={(members.data ?? []).map(memberOption)}
         />
+      )}
+      {removing && (
+        <FormModal
+          title="Remove member"
+          isOpen
+          onClose={() => setRemoving(null)}
+          onSubmit={() => removeMember(removing)}
+          submitLabel="Remove"
+          pendingLabel="Removing..."
+          errorFallback="Failed to remove member"
+        >
+          <p className="text-sm text-[#434655]">
+            {removing.user_id === user?.id
+              ? `Remove yourself from ${hub.name}? You will lose access to this hub at once, and only one of its hub administrators can add you back.`
+              : `Remove ${removing.full_name || removing.email} from ${hub.name}? They lose access to this hub at once. Nothing they wrote is deleted, and they can be added again later.`}
+          </p>
+        </FormModal>
       )}
     </>
   );

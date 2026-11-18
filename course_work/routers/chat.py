@@ -7,7 +7,7 @@ from typing import AsyncGenerator
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
-from sqlalchemy import select
+from sqlalchemy import exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -27,6 +27,10 @@ from course_work.services.search_index import SearchIndex
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/chat", tags=["chat"])
+
+
+# Ends an answer whose asker was removed from the hub while it was arriving.
+NO_LONGER_A_MEMBER = f"data: {json.dumps({'type': 'error', 'content': 'You no longer have access to this hub'})}\n\n"
 
 
 def _chat_sessions_of(user: User):
@@ -59,6 +63,15 @@ async def _stream_chat_response(
     user_message: ChatMessage,
 ) -> AsyncGenerator[str, None]:
     # Flow: load history → retrieve context → stream LLM answer (or canned no-results)
+    hub_id, user_id = chat_session.hub_id, chat_session.user_id
+    is_member_now = select(
+        exists().where(HubMembership.hub_id == hub_id, HubMembership.user_id == user_id)
+    )
+
+    async def may_go_on() -> bool:
+        """Whether the asker is still a member of the hub; asked before each part of the answer is sent or kept."""
+        return bool(await session.scalar(is_member_now))
+
     try:
         result = await session.scalars(
             select(ChatMessage)
@@ -74,7 +87,10 @@ async def _stream_chat_response(
             hub_id=chat_session.hub_id,
         )
 
-        yield f"data: {json.dumps({'type': 'sources', 'sources': [s.model_dump(mode='json') for s in sources]})}\n\n"
+        if not await may_go_on():
+            yield NO_LONGER_A_MEMBER
+            return
+        yield f"data: {json.dumps({'type': 'sources','sources': [s.model_dump(mode='json') for s in sources]})}\n\n"
 
         if not passages:
             full_response = NO_RESULTS_MESSAGE
@@ -98,6 +114,9 @@ async def _stream_chat_response(
         full_response = ""
         try:
             async for token in stream_answer(passages, history):
+                if not await may_go_on():
+                    yield NO_LONGER_A_MEMBER
+                    return
                 full_response += token
                 event = ChatStreamEvent(type="token", content=token)
                 yield f"data: {event.model_dump_json()}\n\n"
@@ -106,6 +125,10 @@ async def _stream_chat_response(
             yield f"data: {json.dumps({'type': 'error', 'content': 'The AI provider returned an error. Please try again.'})}\n\n"
             return
 
+        # The unfinished answer of someone removed meanwhile is not kept.
+        if not await may_go_on():
+            yield NO_LONGER_A_MEMBER
+            return
         assistant_msg = ChatMessage(
             session_id=chat_session.id,
             role=ChatMessageRole.assistant,
