@@ -325,29 +325,56 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     }
     return found;
   };
+  const deletionOf = (p: PagePublic): FakeDeletion => state.deletions.find((d) => d.id === state.deletedPages[p.id])!;
+  /** The pages above the deleted page that are of its deletion, nearest first; the last is the page that was deleted. */
+  const aboveInItsDeletion = (p: PagePublic): PagePublic[] => {
+    const above: PagePublic[] = [];
+    for (let parent = state.pages.find((q) => q.id === p.parent_id); parent; ) {
+      if (state.deletedPages[parent.id] !== state.deletedPages[p.id] || above.includes(parent)) break;
+      above.push(parent);
+      const grandparentId = parent.parent_id;
+      parent = state.pages.find((q) => q.id === grandparentId);
+    }
+    return above;
+  };
   /**
-   * The hub's deleted pages that can still be restored, as the server lists them: one entry per deletion, the page
-   * that was deleted, most recently deleted first.
+   * Whether the member, with the hub role they have now, may list and restore the deleted page, as the server decides:
+   * a hub administrator any; an editor a page they created, unless a hub administrator deleted it.
    */
-  const deletedEntries = (hubId: string): DeletedPagePublic[] =>
-    state.pages
-      .filter((p) => p.hub_id === hubId && isDeleted(p))
-      .flatMap((p) => {
-        const deletion = state.deletions.find((d) => d.id === state.deletedPages[p.id])!;
-        const parentDeletion = p.parent_id ? state.deletedPages[p.parent_id] : undefined;
-        if (parentDeletion === deletion.id || Date.parse(deletion.restorable_until) <= Date.now()) return [];
-        return [
-          {
-            id: p.id,
-            title: p.title,
-            pages_under: comesBackWith(p.id).length - 1,
-            deleted_by: deletion.deleted_by,
-            deleted_at: deletion.deleted_at,
-            restorable_until: deletion.restorable_until,
-            parent_is_deleted: parentDeletion !== undefined,
-          },
-        ];
-      })
+  const mayRestore = (membership: HubMembershipPublic, p: PagePublic): boolean =>
+    membership.role === "admin" ||
+    (membership.role === "editor" && p.created_by_id === membership.user_id && !deletionOf(p).by_hub_administrator);
+  /** The hub's deleted pages that can still be restored and that the member may restore. */
+  const restorable = (hubId: string, membership: HubMembershipPublic): PagePublic[] =>
+    state.pages.filter(
+      (p) =>
+        p.hub_id === hubId &&
+        isDeleted(p) &&
+        Date.parse(deletionOf(p).restorable_until) > Date.now() &&
+        mayRestore(membership, p)
+    );
+  const entryOf = (p: PagePublic): DeletedPagePublic => {
+    const deletion = deletionOf(p);
+    const above = aboveInItsDeletion(p);
+    return {
+      id: p.id,
+      title: p.title,
+      pages_under: comesBackWith(p.id).length - 1,
+      deleted_by: deletion.deleted_by,
+      deleted_at: deletion.deleted_at,
+      restorable_until: deletion.restorable_until,
+      parent_is_deleted: p.parent_id !== null && p.parent_id in state.deletedPages,
+      deleted_with: above.at(-1)?.title ?? null,
+    };
+  };
+  /**
+   * The hub's deleted pages as the server lists them to the member, most recently deleted first: one entry per top
+   * of what they may restore inside each deletion, a page with no page above it in its deletion they may restore.
+   */
+  const deletedEntries = (hubId: string, membership: HubMembershipPublic): DeletedPagePublic[] =>
+    restorable(hubId, membership)
+      .filter((p) => !aboveInItsDeletion(p).some((above) => mayRestore(membership, above)))
+      .map(entryOf)
       .sort((a, b) => Date.parse(b.deleted_at) - Date.parse(a.deleted_at));
   /**
    * Refuse a change of a page or an attachment in an archived hub, as the server does: the hub role first, so
@@ -833,14 +860,16 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     },
     deletedPages: {
       list: async (hubId) => {
-        requireHubAdministrator(hubId);
-        return deletedEntries(hubId);
+        const membership = requireMember(hubId);
+        if (membership.role === "viewer") throw new ApiError("Insufficient hub role", 403);
+        return deletedEntries(hubId, membership);
       },
       restore: async (hubId, pageId) => {
-        // As the server: membership, then a listed page the caller may restore (else "not found"), then the hub.
+        // As the server: membership, then a deleted page the caller may restore (else "not found"), then the hub.
         const membership = requireMember(hubId);
-        const entry = deletedEntries(hubId).find((e) => e.id === pageId);
-        if (!entry || membership.role !== "admin") throw notFound("Page");
+        const target = restorable(hubId, membership).find((p) => p.id === pageId);
+        if (!target) throw notFound("Page");
+        const entry = entryOf(target);
         if (isArchived(hubId)) throw new ApiError("Hub is read-only", 403);
         const deletionId = state.deletedPages[pageId];
         for (const id of comesBackWith(pageId)) delete state.deletedPages[id];

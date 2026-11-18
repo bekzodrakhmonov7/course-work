@@ -1,10 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { createFakeApi, fakeHub, fakeMembership, fakePage, fakeUser } from "./fake";
 
-/** The hub "Docs" with a hub administrator, the editor Ann, a viewer and an outsider; "Top" over "Child", "Kept" beside. */
+/**
+ * The hub "Docs" with a hub administrator, the editors Ann and Boris, a viewer and an outsider; Ann's "Top" over
+ * "Child", "Kept" beside.
+ */
 function hubWithPages() {
   const hubAdministrator = fakeUser({ email: "lead@example.com", full_name: "Lead" });
   const ann = fakeUser({ email: "ann@example.com", full_name: "Ann" });
+  const boris = fakeUser({ email: "boris@example.com", full_name: "Boris" });
   const viewer = fakeUser({ email: "viewer@example.com" });
   const outsider = fakeUser({ email: "out@example.com" });
   const hub = fakeHub({ name: "Docs" });
@@ -12,12 +16,13 @@ function hubWithPages() {
   const child = fakePage({ hub_id: hub.id, title: "Child", parent_id: top.id, created_by_id: ann.id });
   const kept = fakePage({ hub_id: hub.id, title: "Kept", created_by_id: ann.id });
   const api = createFakeApi({
-    users: [hubAdministrator, ann, viewer, outsider],
+    users: [hubAdministrator, ann, boris, viewer, outsider],
     hubs: [hub],
     pages: [top, child, kept],
     members: [
       fakeMembership(hub.id, hubAdministrator.id, "admin"),
       fakeMembership(hub.id, ann.id, "editor"),
+      fakeMembership(hub.id, boris.id, "editor"),
       fakeMembership(hub.id, viewer.id, "viewer"),
     ],
   });
@@ -25,7 +30,7 @@ function hubWithPages() {
     api.state.currentUser = user;
     return api;
   };
-  return { api, as, hub, top, child, hubAdministrator, ann, viewer, outsider };
+  return { api, as, hub, top, child, hubAdministrator, ann, boris, viewer, outsider };
 }
 
 const titles = async (api: ReturnType<typeof createFakeApi>, hubId: string) =>
@@ -48,7 +53,7 @@ describe("the fake API keeps deleted pages and restores them as the server does"
     });
   });
 
-  it("lists the deletion to a hub administrator with its facts, and refuses everyone else", async () => {
+  it("lists the deletion to a hub administrator with its facts, and refuses a viewer and an outsider", async () => {
     const { api, as, hub, top, ann, viewer, outsider, hubAdministrator } = hubWithPages();
     const before = Date.now();
     await as(ann).pages.remove(hub.id, top.id);
@@ -56,13 +61,12 @@ describe("the fake API keeps deleted pages and restores them as the server does"
     const [entry, ...others] = await as(hubAdministrator).deletedPages.list(hub.id);
 
     expect(others).toEqual([]);
-    expect(entry).toMatchObject({ id: top.id, title: "Top", pages_under: 1, parent_is_deleted: false });
+    expect(entry).toMatchObject({ id: top.id, title: "Top", pages_under: 1, parent_is_deleted: false, deleted_with: null });
     expect(entry.deleted_by?.full_name).toBe("Ann");
     const days = (Date.parse(entry.restorable_until) - Date.parse(entry.deleted_at)) / 86_400_000;
     expect(days).toBe(30);
     expect(Date.parse(entry.deleted_at)).toBeGreaterThanOrEqual(before);
     for (const [user, message] of [
-      [ann, "Insufficient hub role"],
       [viewer, "Insufficient hub role"],
       [outsider, "Hub access required"],
     ] as const) {
@@ -90,16 +94,51 @@ describe("the fake API keeps deleted pages and restores them as the server does"
     expect(await api.deletedPages.list(hub.id)).toEqual([]);
   });
 
-  it("refuses an editor who restores, and a hub administrator in an archived hub", async () => {
-    const { api, as, hub, top, ann, hubAdministrator } = hubWithPages();
+  it("refuses another editor who restores, and a hub administrator in an archived hub", async () => {
+    const { api, as, hub, top, ann, boris, hubAdministrator } = hubWithPages();
     await as(ann).pages.remove(hub.id, top.id);
 
-    await expect(api.deletedPages.restore(hub.id, top.id)).rejects.toMatchObject({ status: 404 });
+    await expect(as(boris).deletedPages.restore(hub.id, top.id)).rejects.toMatchObject({ status: 404 });
     hub.archived_at = new Date().toISOString();
     await expect(as(hubAdministrator).deletedPages.restore(hub.id, top.id)).rejects.toMatchObject({
       status: 403,
       message: "Hub is read-only",
     });
     expect(await api.deletedPages.list(hub.id)).toHaveLength(1);
+  });
+
+  it("lists and restores an editor's own deleted page to them, and nothing of it to another editor", async () => {
+    const { api, as, hub, top, ann, boris } = hubWithPages();
+    await as(ann).pages.remove(hub.id, top.id);
+
+    expect(await as(boris).deletedPages.list(hub.id)).toEqual([]);
+    expect((await as(ann).deletedPages.list(hub.id)).map((e) => e.title)).toEqual(["Top"]);
+    await api.deletedPages.restore(hub.id, top.id);
+    expect(await titles(api, hub.id)).toEqual(["Child", "Kept", "Top"]);
+  });
+
+  it("gives each editor their topmost page inside a deletion, and restores it alone to the top of the hub", async () => {
+    const { api, as, hub, top, ann, boris, hubAdministrator } = hubWithPages();
+    const budget = await as(boris).pages.create(hub.id, { title: "Budget", parent_id: top.id });
+    await as(ann).pages.create(hub.id, { title: "Estimate", parent_id: budget.id });
+    await api.pages.remove(hub.id, top.id);
+
+    expect((await as(ann).deletedPages.list(hub.id)).map((e) => [e.title, e.deleted_with])).toEqual([["Top", null]]);
+    const [entry, ...others] = await as(boris).deletedPages.list(hub.id);
+    expect(others).toEqual([]);
+    expect(entry).toMatchObject({ title: "Budget", deleted_with: "Top", pages_under: 1, parent_is_deleted: true });
+    expect(entry.deleted_by?.full_name).toBe("Ann");
+
+    expect((await api.deletedPages.restore(hub.id, budget.id)).parent_id).toBeNull();
+    expect(await titles(api, hub.id)).toEqual(["Budget", "Estimate", "Kept"]);
+    expect((await as(hubAdministrator).deletedPages.list(hub.id)).map((e) => [e.title, e.pages_under])).toEqual([["Top", 1]]);
+  });
+
+  it("lists and restores a page a hub administrator deleted to no editor, its creator included", async () => {
+    const { as, hub, top, ann, hubAdministrator } = hubWithPages();
+    await as(hubAdministrator).pages.remove(hub.id, top.id);
+
+    expect(await as(ann).deletedPages.list(hub.id)).toEqual([]);
+    await expect(as(ann).deletedPages.restore(hub.id, top.id)).rejects.toMatchObject({ status: 404 });
   });
 });

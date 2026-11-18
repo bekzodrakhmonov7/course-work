@@ -311,6 +311,8 @@ class DeletedPagePublic(BaseModel):
     restorable_until: datetime
     # Whether its parent is deleted too: restoring it then puts it at the top of the hub.
     parent_is_deleted: bool
+    # The title of the page it was deleted with, when it went with a page above it.
+    deleted_with: str | None
 
     @classmethod
     def of(cls, deleted: DeletedPage) -> Self:
@@ -323,6 +325,7 @@ class DeletedPagePublic(BaseModel):
             deleted_at=deletion.deleted_at,
             restorable_until=deletion.restorable_until,
             parent_is_deleted=deleted.parent_is_deleted,
+            deleted_with=deleted.deleted_with.title if deleted.deleted_with else None,
         )
 
 
