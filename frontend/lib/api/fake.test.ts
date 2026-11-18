@@ -330,6 +330,51 @@ describe("createFakeApi: who may do what, as the server decides it", () => {
     }
   });
 
+  it("deletes an attachment with every version for an editor and a hub administrator, and refuses everyone else as the server does", async () => {
+    const { hub, hubAdministrator, systemAdministrator, outsider, as } = hubWithItsHubAdministrator();
+    const editor = fakeUser({ email: "editor@example.com" });
+    as(hubAdministrator).state.users.push(editor);
+    await as(hubAdministrator).hubs.assignMember(hub.id, { user_id: editor.id, role: "editor" });
+    await as(hubAdministrator).hubs.assignMember(hub.id, { user_id: outsider.id, role: "viewer" });
+    const page = await as(editor).pages.create(hub.id, { title: "Plan", content: "" });
+    const upload = (name: string) => as(editor).attachments.upload(hub.id, page.id, new File(["text"], name));
+    const [notes, minutes] = [await upload("notes.txt"), await upload("minutes.txt")];
+    const listed = async () => (await as(editor).attachments.list(hub.id, page.id)).map((a) => a.filename).sort();
+
+    // A viewer is refused by their hub role; someone who is not a member, a system administrator included, by
+    // membership; nobody signed in, by the session.
+    await expect(as(outsider).attachments.remove(hub.id, page.id, notes.id)).rejects.toMatchObject({
+      status: 403,
+      message: "Insufficient hub role",
+    });
+    await as(hubAdministrator).hubs.removeMember(hub.id, outsider.id);
+    for (const user of [outsider, systemAdministrator]) {
+      await expect(as(user).attachments.remove(hub.id, page.id, notes.id)).rejects.toMatchObject({
+        status: 403,
+        message: "Hub access required",
+      });
+    }
+    const signedOut = as(editor);
+    signedOut.state.currentUser = null;
+    await expect(signedOut.attachments.remove(hub.id, page.id, notes.id)).rejects.toMatchObject({ status: 401 });
+    expect(await listed()).toEqual(["minutes.txt", "notes.txt"]);
+
+    await as(editor).attachments.remove(hub.id, page.id, notes.id);
+    await as(hubAdministrator).attachments.remove(hub.id, page.id, minutes.id);
+
+    expect(await listed()).toEqual([]);
+    expect((await as(editor).pages.get(hub.id, page.id)).attachments).toEqual([]);
+    await expect(as(editor).attachments.versions(hub.id, page.id, notes.id)).rejects.toMatchObject({
+      status: 404,
+      message: "Attachment not found",
+    });
+    // Gone is gone.
+    await expect(as(editor).attachments.remove(hub.id, page.id, notes.id)).rejects.toMatchObject({
+      status: 404,
+      message: "Attachment not found",
+    });
+  });
+
   it("refuses to remove the hub's last active hub administrator, and removes a deactivated one", async () => {
     const { hub, hubAdministrator, outsider, as } = hubWithItsHubAdministrator();
     const api = as(hubAdministrator);

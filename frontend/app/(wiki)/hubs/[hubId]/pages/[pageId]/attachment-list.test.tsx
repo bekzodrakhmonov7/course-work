@@ -74,10 +74,14 @@ const REPORT_VERSIONS: AttachmentVersionPublic[] = [
  */
 function renderThePage(
   role: HubRole,
-  { attachments = [REPORT, PICTURE], archived = false }: { attachments?: AttachmentPublic[]; archived?: boolean } = {}
+  {
+    attachments = [REPORT, PICTURE],
+    archived = false,
+    content = "<p>Body</p>",
+  }: { attachments?: AttachmentPublic[]; archived?: boolean; content?: string } = {}
 ) {
   const hub = fakeHub({ name: "Docs", archived_at: archived ? "2026-11-17T09:30:00Z" : null });
-  const page = fakePage({ id: PAGE, hub_id: hub.id, title: "Doc", content: "<p>Body</p>", attachments });
+  const page = fakePage({ id: PAGE, hub_id: hub.id, title: "Doc", content, attachments });
   params.hubId = hub.id;
   params.pageId = page.id;
   const { api, user } = signedInFakeApi({
@@ -242,6 +246,125 @@ describe("the page's list of attachments", () => {
     fireEvent.click(screen.getByRole("button", { name: "Download diagram.png" }));
     await waitFor(() => expect(screen.getAllByText("Hub access required")).toHaveLength(2));
     expect(saved).toEqual([]);
+  });
+});
+
+/** The page's content showing diagram.png as an image and linking report.pdf. */
+const SHOWING_BOTH = '<p><img src="attachment:att-picture"></p><p><a href="attachment:att-report">report.pdf</a></p>';
+
+/** The confirmation of a deletion, once asked for. */
+const confirmation = () => screen.findByRole("dialog", { name: "Delete attachment" });
+
+async function askToDelete(filename: string) {
+  fireEvent.click(within(await attachmentList()).getByRole("button", { name: `Delete ${filename}` }));
+  return confirmation();
+}
+
+/** The body of the page, where its attachment references are. */
+const pageBody = () => document.querySelector<HTMLElement>(".prose-content")!;
+
+describe("deleting an attachment from the page", () => {
+  it.each<HubRole>(["editor", "admin"])("offers a member with hub role %s a delete control on each attachment", async (role) => {
+    renderThePage(role);
+
+    const list = await attachmentList();
+    expect(within(list).getByRole("button", { name: "Delete report.pdf" })).toBeTruthy();
+    expect(within(list).getByRole("button", { name: "Delete diagram.png" })).toBeTruthy();
+  });
+
+  it.each<[string, HubRole, boolean]>([
+    ["a viewer", "viewer", false],
+    ["an editor in an archived hub", "editor", true],
+    ["a hub administrator in an archived hub", "admin", true],
+  ])("offers no delete control to %s", async (_who, role, archived) => {
+    renderThePage(role, { archived });
+
+    const list = await attachmentList();
+    expect(within(list).getAllByRole("listitem")).toHaveLength(2);
+    expect(within(list).queryByRole("button", { name: /delete/i })).toBeNull();
+  });
+
+  it("offers no control that deletes one version", async () => {
+    renderThePage("admin");
+    await attachmentList();
+
+    fireEvent.click(screen.getByRole("button", { name: "report.pdf" }));
+
+    const versions = await screen.findByRole("list", { name: "Versions of report.pdf" });
+    expect(within(versions).getAllByRole("listitem")).toHaveLength(3);
+    expect(within(versions).queryByRole("button", { name: /delete/i })).toBeNull();
+  });
+
+  it("says the deletion is final, how many versions go, and that this page shows the attachment", async () => {
+    renderThePage("editor", { content: SHOWING_BOTH });
+
+    const dialog = await askToDelete("report.pdf");
+
+    expect(dialog.textContent).toContain("Deleting report.pdf is final");
+    expect(dialog.textContent).toContain("its 3 versions");
+    expect(dialog.textContent).toContain("This page shows this attachment; it will be shown as unavailable.");
+  });
+
+  it("says that this page does not show an attachment its content holds no reference to", async () => {
+    renderThePage("editor", { content: '<p><a href="attachment:att-report">report.pdf</a></p>' });
+
+    const dialog = await askToDelete("diagram.png");
+
+    expect(dialog.textContent).toContain("Deleting diagram.png is final");
+    expect(dialog.textContent).toContain("its 1 version");
+    expect(dialog.textContent).toContain("This page does not show this attachment.");
+    expect(dialog.textContent).not.toContain("it will be shown as unavailable");
+  });
+
+  it("changes nothing when cancelled", async () => {
+    const { api } = renderThePage("editor");
+    const remove = vi.spyOn(api.attachments, "remove");
+
+    const dialog = await askToDelete("report.pdf");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(remove).not.toHaveBeenCalled();
+    expect(within(await attachmentList()).getAllByRole("listitem")).toHaveLength(2);
+    expect(api.state.attachments).toHaveLength(2);
+  });
+
+  it("takes the attachment off the list and shows an image and a link of it in the page as unavailable, without reloading", async () => {
+    const { api, hub } = renderThePage("admin", { content: SHOWING_BOTH });
+    savedFiles();
+    await waitFor(() => expect(pageBody().querySelector("img")?.getAttribute("src")).toBe("blob:test/file"));
+    await attachmentList();
+    const remove = vi.spyOn(api.attachments, "remove");
+    const fetchedAgain = [vi.spyOn(api.pages, "get"), vi.spyOn(api.attachments, "list")];
+
+    fireEvent.click(within(await askToDelete("diagram.png")).getByRole("button", { name: "Delete" }));
+
+    await waitFor(() => expect(within(screen.getByRole("list", { name: "Attachments" })).getAllByRole("listitem")).toHaveLength(1));
+    expect(remove).toHaveBeenCalledWith(hub.id, PAGE, PICTURE.id);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await waitFor(() => expect(pageBody().querySelector("img")?.getAttribute("data-unavailable")).toBe("true"));
+    expect(pageBody().querySelector("img")?.getAttribute("src")).toBe("attachment:att-picture");
+    expect(pageBody().querySelector("a")?.hasAttribute("data-unavailable")).toBe(false);
+
+    fireEvent.click(within(await askToDelete("report.pdf")).getByRole("button", { name: "Delete" }));
+
+    expect(await screen.findByText("This page has no attachments.")).toBeTruthy();
+    await waitFor(() => expect(pageBody().querySelector("a")?.getAttribute("data-unavailable")).toBe("true"));
+    // Neither the page nor the list was asked for again.
+    for (const spy of fetchedAgain) expect(spy).not.toHaveBeenCalled();
+  });
+
+  it("shows the server's refusal of a hub archived meanwhile, and leaves the list as it was", async () => {
+    const { api, hub } = renderThePage("editor", { content: SHOWING_BOTH });
+    const dialog = await askToDelete("report.pdf");
+    api.state.hubs.find((h) => h.id === hub.id)!.archived_at = "2026-11-19T09:00:00Z";
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+
+    expect(await within(dialog).findByText("Hub is read-only")).toBeTruthy();
+    expect(within(screen.getByRole("list", { name: "Attachments" })).getAllByRole("listitem")).toHaveLength(2);
+    expect(pageBody().querySelector("a")?.hasAttribute("data-unavailable")).toBe(false);
+    expect(api.state.attachments).toHaveLength(2);
   });
 });
 

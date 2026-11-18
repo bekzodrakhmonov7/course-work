@@ -172,6 +172,8 @@ export interface ApiClient {
      * an image included, under a name that carries the version's number.
      */
     downloadVersion(hubId: string, pageId: string, attachmentId: string, versionNumber: number): Promise<Blob>;
+    /** Deletes the attachment with every version, for an editor or a hub administrator. No call deletes one version. */
+    remove(hubId: string, pageId: string, attachmentId: string): Promise<void>;
   };
   users: {
     list(): Promise<UserPublic[]>;
@@ -436,6 +438,8 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
         );
         return res.blob();
       },
+      remove: (hubId, pageId, attachmentId) =>
+        request<void>(`/hubs/${hubId}/pages/${pageId}/attachments/${attachmentId}`, { method: "DELETE" }),
     },
     users: {
       list: () => request<UserPublic[]>("/users"),
