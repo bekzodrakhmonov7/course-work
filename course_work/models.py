@@ -198,6 +198,10 @@ class Hub(TimestampMixin, Base):
     id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
     name: Mapped[str] = mapped_column(String(200))
     description: Mapped[str | None] = mapped_column(Text)
+    # When the hub was archived; empty for a hub that is not archived.
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # The system administrator who archived it. The hub stays archived if that user is deleted.
+    archived_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
 
 
 class HubMembership(TimestampMixin, Base):

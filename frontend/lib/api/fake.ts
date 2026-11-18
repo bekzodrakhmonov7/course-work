@@ -1,4 +1,5 @@
 import { PASSWORD_REFUSALS, refusedRequirement, type PasswordOwner } from "../password-rule";
+import { displayName } from "../utils";
 import { ApiError, CODE_NEEDED, LOCKOUT, SET_UP_DUE, USER_DEACTIVATED } from "./errors";
 import type { ApiClient } from "./client";
 import type {
@@ -7,6 +8,7 @@ import type {
   ChatMessagePublic,
   ChatSessionPublic,
   ChatStreamEvent,
+  HubDirectoryEntry,
   HubMemberPublic,
   HubMembershipPublic,
   HubPublic,
@@ -50,6 +52,8 @@ export interface FakeApiState {
   pages: PagePublic[];
   versions: PageVersionPublic[];
   members: HubMembershipPublic[];
+  /** The id of the user who archived each archived hub, by the hub's id. */
+  archivedBy: Record<string, string>;
   attachments: AttachmentPublic[];
   sessions: ChatSessionPublic[];
   messages: ChatMessagePublic[];
@@ -124,7 +128,15 @@ export function fakeInvitation(overrides: Partial<FakeInvitation> = {}): FakeInv
 }
 
 export function fakeHub(overrides: Partial<HubPublic> = {}): HubPublic {
-  return { id: nextId("hub"), name: "Hub", description: null, created_at: now(), updated_at: now(), ...overrides };
+  return {
+    id: nextId("hub"),
+    name: "Hub",
+    description: null,
+    archived_at: null,
+    created_at: now(),
+    updated_at: now(),
+    ...overrides,
+  };
 }
 
 /** A membership to seed `state.members` with: the user has this hub role in the hub. */
@@ -181,6 +193,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     pages: [],
     versions: [],
     members: [],
+    archivedBy: {},
     attachments: [],
     sessions: [],
     messages: [],
@@ -268,6 +281,18 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         m.user_id !== otherThan &&
         state.users.some((u) => u.id === m.user_id && u.is_active)
     );
+  /** The hub as the hub directory shows it. */
+  const directoryEntry = (h: HubPublic): HubDirectoryEntry => {
+    const archivedBy = state.users.find((u) => u.id === state.archivedBy[h.id]);
+    return {
+      id: h.id,
+      name: h.name,
+      description: h.description,
+      has_active_hub_administrator: hasActiveHubAdministrator(h.id),
+      archived_at: h.archived_at,
+      archived_by_name: archivedBy ? displayName(archivedBy) : null,
+    };
+  };
   /** The user about to be named hub administrator: known and not deactivated. */
   const userToNameHubAdministrator = (userId: string): UserPublic => {
     const named = state.users.find((u) => u.id === userId) ?? raise(notFound("User"));
@@ -595,12 +620,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
       removeMember: async (hubId, userId) => (requireHubAdministrator(hubId), removeMember(hubId, userId)),
       directory: async () => {
         requireSystemAdministrator();
-        return state.hubs.map((h) => ({
-          id: h.id,
-          name: h.name,
-          description: h.description,
-          has_active_hub_administrator: hasActiveHubAdministrator(h.id),
-        }));
+        return state.hubs.map(directoryEntry);
       },
       nameHubAdministrator: async (hubId, userId) => {
         requireSystemAdministrator();
@@ -612,6 +632,22 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
           );
         }
         return setHubRole(hubId, userToNameHubAdministrator(userId).id, "admin");
+      },
+      archive: async (hubId) => {
+        const user = requireSystemAdministrator();
+        const archived = hub(hubId);
+        if (archived.archived_at !== null) throw new ApiError("This hub is already archived.", 409);
+        archived.archived_at = now();
+        state.archivedBy[hubId] = user.id;
+        return directoryEntry(archived);
+      },
+      bringBack: async (hubId) => {
+        requireSystemAdministrator();
+        const broughtBack = hub(hubId);
+        if (broughtBack.archived_at === null) throw new ApiError("This hub is not archived.", 409);
+        broughtBack.archived_at = null;
+        delete state.archivedBy[hubId];
+        return directoryEntry(broughtBack);
       },
     },
     pages: {
