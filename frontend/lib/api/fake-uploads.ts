@@ -45,13 +45,6 @@ const SIGNATURES: Record<string, (number | null)[]> = {
   "image/webp": [...ascii("RIFF"), null, null, null, null, ...ascii("WEBP")],
 };
 
-/** The folder of the archive that tells Word, Excel and PowerPoint apart. */
-const ARCHIVE_FOLDERS: Record<string, string> = {
-  "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "word/",
-  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "xl/",
-  "application/vnd.openxmlformats-officedocument.presentationml.presentation": "ppt/",
-};
-
 const MARKUP_OPENINGS = [
   "<!doctype html", "<html", "<head", "<script", "<iframe", "<h1", "<div", "<font",
   "<table", "<a", "<style", "<title", "<b", "<body", "<br", "<p", "<!--", "<svg",
@@ -74,7 +67,7 @@ export async function judgeUpload(file: File): Promise<{ filename: string; kind:
   if (file.size > LARGEST_ATTACHMENT_MB * MB) throw new ApiError(tooLarge(LARGEST_ATTACHMENT_MB), 413);
   const bytes = await bytesOf(file);
   if (!holds(kind, bytes)) throw new ApiError(DOES_NOT_MATCH, 415);
-  if (ARCHIVE_FOLDERS[kind.contentType] && unpackedSize(bytes) > LARGEST_UNPACKED_MB * MB) {
+  if (kind.archiveFolder && unpackedSize(bytes) > LARGEST_UNPACKED_MB * MB) {
     throw new ApiError(tooLarge(LARGEST_UNPACKED_MB, { whenUnpacked: true }), 413);
   }
   return { filename, kind };
@@ -82,8 +75,9 @@ export async function judgeUpload(file: File): Promise<{ filename: string; kind:
 
 function holds(kind: AttachmentType, bytes: Uint8Array): boolean {
   if (kind.isText) return isText(bytes, kind.mayOpenWithMarkup);
-  const folder = ARCHIVE_FOLDERS[kind.contentType];
-  if (folder) return opensWith(bytes, ascii("PK\u0003\u0004")) && includes(bytes, ascii(folder));
+  if (kind.archiveFolder) {
+    return opensWith(bytes, ascii("PK\u0003\u0004")) && includes(bytes, ascii(kind.archiveFolder));
+  }
   return opensWith(bytes, SIGNATURES[kind.contentType]);
 }
 

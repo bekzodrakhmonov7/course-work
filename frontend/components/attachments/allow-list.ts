@@ -10,7 +10,6 @@ import { NOT_ACCEPTED, attachmentTypeOf } from "@/lib/attachment-types";
 /** The subset of `File` the allow-list needs, so plain objects work in tests. */
 export interface FileLike {
   name: string;
-  size: number;
 }
 
 export type FileCheck = { ok: true; isImage: boolean } | { ok: false; reason: string };

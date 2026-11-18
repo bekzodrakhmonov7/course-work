@@ -4,7 +4,8 @@ import { useState } from "react";
 import { useApi } from "@/components/auth-provider";
 import { FormModal } from "@/components/ui/form-modal";
 import { Icon } from "@/components/ui/icon";
-import { ApiError, type AttachmentPublic } from "@/lib/api";
+import type { AttachmentPublic } from "@/lib/api";
+import { signedIn } from "./signed-in";
 
 export interface DeleteAttachmentProps {
   hubId: string;
@@ -29,8 +30,7 @@ export function DeleteAttachment({ hubId, pageId, attachment, shownByThePage, on
   const versions = attachment.version_count;
 
   async function remove() {
-    if (!api) throw new ApiError("Authentication required", 401);
-    await api.attachments.remove(hubId, pageId, attachment.id);
+    await signedIn(api).attachments.remove(hubId, pageId, attachment.id);
     onDeleted();
   }
 

@@ -16,6 +16,11 @@ export interface AttachmentType {
   isText: boolean;
   /** For text: whether it may open as HTML does, as Markdown may. The other text types are refused when they do. */
   mayOpenWithMarkup: boolean;
+  /**
+   * For Word, Excel and PowerPoint, which share the ZIP signature: the folder of the archive that tells them
+   * apart ("word/"); null for the others.
+   */
+  archiveFolder: string | null;
 }
 
 const type = (
@@ -23,21 +28,27 @@ const type = (
   extensions: string[],
   kind: "document" | "text" | "markdown" | "image" = "document",
   searchable = kind !== "image"
-) => ({
+): AttachmentType => ({
   contentType,
   extensions,
   searchable,
   isImage: kind === "image",
   isText: kind === "text" || kind === "markdown",
   mayOpenWithMarkup: kind === "markdown",
+  archiveFolder: null,
+});
+
+const office = (contentType: string, extension: string, archiveFolder: string): AttachmentType => ({
+  ...type(contentType, [extension]),
+  archiveFolder,
 });
 
 export const ATTACHMENT_TYPES: readonly AttachmentType[] = [
   type("application/pdf", ["pdf"]),
-  type("application/vnd.openxmlformats-officedocument.wordprocessingml.document", ["docx"]),
+  office("application/vnd.openxmlformats-officedocument.wordprocessingml.document", "docx", "word/"),
   type("application/msword", ["doc"], "document", false),
-  type("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", ["xlsx"]),
-  type("application/vnd.openxmlformats-officedocument.presentationml.presentation", ["pptx"]),
+  office("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "xlsx", "xl/"),
+  office("application/vnd.openxmlformats-officedocument.presentationml.presentation", "pptx", "ppt/"),
   type("application/rtf", ["rtf"], "document", false),
   // Markdown may hold HTML, and a README often opens with it.
   type("text/markdown", ["md"], "markdown"),

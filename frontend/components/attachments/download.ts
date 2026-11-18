@@ -2,8 +2,9 @@
 
 import { useCallback } from "react";
 import { useApi } from "@/components/auth-provider";
-import { ApiError, type ApiClient } from "@/lib/api";
+import type { ApiClient } from "@/lib/api";
 import { LONGEST_NAME, characters } from "@/lib/attachment-types";
+import { signedIn } from "./signed-in";
 
 /** Hands the browser a blob as a file download. */
 export function triggerBlobDownload(blob: Blob, filename: string): void {
@@ -73,8 +74,7 @@ export function useAttachmentDownload(): DownloadAttachment {
   const api = useApi();
   return useCallback<DownloadAttachment>(
     async (hubId, pageId, attachmentId, filename) => {
-      if (!api) throw new ApiError("Authentication required", 401);
-      await downloadAttachment(api, hubId, pageId, attachmentId, filename);
+      await downloadAttachment(signedIn(api), hubId, pageId, attachmentId, filename);
     },
     [api]
   );
