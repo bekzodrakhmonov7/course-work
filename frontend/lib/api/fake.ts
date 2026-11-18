@@ -275,6 +275,16 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
   };
   const page = (hubId: string, id: string) =>
     state.pages.find((p) => p.hub_id === hubId && p.id === id) ?? raise(notFound("Page"));
+  /**
+   * Refuse a change of a page or an attachment in an archived hub, as the server does: the hub role first, so
+   * someone who may not change pages anyway is answered as in any hub, then "Hub is read-only".
+   * shortcut: in a hub that is not archived the fake still accepts a change from anyone signed in.
+   */
+  const requireChangeable = (hubId: string): void => {
+    if (!state.hubs.find((h) => h.id === hubId)?.archived_at) return;
+    if (requireMember(hubId).role === "viewer") throw new ApiError("Insufficient hub role", 403);
+    throw new ApiError("Hub is read-only", 403);
+  };
 
   /** Whether the hub has a hub administrator who is not deactivated, optionally one besides `otherThan`. */
   const hasActiveHubAdministrator = (hubId: string, otherThan?: string) =>
@@ -660,6 +670,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
       create: async (hubId, payload) => {
         const user = requireUser();
         hub(hubId);
+        requireChangeable(hubId);
         const created = fakePage({
           hub_id: hubId,
           title: payload.title,
@@ -672,20 +683,23 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
       },
       update: async (hubId, pageId, payload) => {
         requireUser();
+        requireChangeable(hubId);
         const target = page(hubId, pageId);
         Object.assign(target, payload, { updated_at: now() });
         return target;
       },
       remove: async (hubId, pageId) => {
         requireUser();
+        requireChangeable(hubId);
         const target = page(hubId, pageId);
-        state.pages = state.pages.filter((p) => p !== target);
+        state.pages =state.pages.filter((p) => p !== target);
       },
       versions: async (hubId, pageId) => (requireUser(), page(hubId, pageId), state.versions.filter((v) => v.page_id === pageId)),
       restoreVersion: async (hubId, pageId, versionId) => {
         const user = requireUser();
+        requireChangeable(hubId);
         const target = page(hubId, pageId);
-        const version = state.versions.find((v) => v.id === versionId) ?? raise(notFound("Version"));
+        const version =state.versions.find((v) => v.id === versionId) ?? raise(notFound("Version"));
         // Restoring creates a new version rather than rewriting history.
         const pageVersions = state.versions.filter((v) => v.page_id === pageId);
         const nextNumber = Math.max(0, ...pageVersions.map((v) => v.version_number)) + 1;
@@ -713,6 +727,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     attachments: {
       upload: async (hubId, pageId, file) => {
         const user = requireUser();
+        requireChangeable(hubId);
         const target = page(hubId, pageId);
         const created: AttachmentPublic = {
           id: nextId("att"),

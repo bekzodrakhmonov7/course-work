@@ -93,7 +93,7 @@ export default function PageReaderPage() {
         {viewing && !viewing.is_latest && (
           <ViewingVersionBanner
             version={viewing}
-            onRestore={() => void history.restore()}
+            onRestore={canEditPages ? () => void history.restore() : undefined}
             onBack={() => history.view(null)}
             restoring={history.restoring}
             error={history.error}

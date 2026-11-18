@@ -20,6 +20,12 @@ def is_archived(hub: Hub) -> bool:
     return hub.archived_at is not None
 
 
+def require_changeable(hub: Hub) -> None:
+    """Refuse a change of the hub's pages or attachments when it is archived: an archived hub is read-only."""
+    if is_archived(hub):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Hub is read-only")
+
+
 async def archive_hub(session: AsyncSession, hub: Hub, *, by: User, at: datetime) -> None:
     """Archive the hub, recording who did it and when. 409 for a hub that is already archived."""
     if is_archived(hub):
