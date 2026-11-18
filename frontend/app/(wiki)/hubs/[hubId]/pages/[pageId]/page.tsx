@@ -4,6 +4,7 @@ import { useParams, useRouter } from "next/navigation";
 import { useActiveHub, useActivePage, useApiClient, useHubPermissions, WikiTopbar } from "@/components/shell";
 import { Icon } from "@/components/ui/icon";
 import { PageContent, VersionHistory, ViewingVersionBanner, useVersionHistory } from "@/components/page-content";
+import { PagePath } from "@/components/page-tree";
 import { displayName, timeAgo } from "@/lib/utils";
 import { DeletePageButton } from "./delete-page-button";
 
@@ -11,7 +12,7 @@ export default function PageReaderPage() {
   const { hubId, pageId } = useParams<{ hubId: string; pageId: string }>();
   const router = useRouter();
   const api = useApiClient();
-  const { hub, refreshPages } = useActiveHub();
+  const { hub, pages, refreshPages } = useActiveHub();
   const { canEditPages } = useHubPermissions();
   const { page, replace } = useActivePage();
 
@@ -60,6 +61,7 @@ export default function PageReaderPage() {
 
       <PageContent html={shown.content} hubId={hubId} pageId={pageId} attachments={page.attachments}>
         <header className="mb-4">
+          <PagePath hubId={hub.id} pages={pages} pageId={page.id} />
           <h1 className="text-2xl font-bold text-[#0B1C30] mb-3">{shown.title}</h1>
           <div className="flex items-center gap-3 text-sm text-[#737686]">
             <div className="flex items-center gap-1">

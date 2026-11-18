@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, screen } from "@testing-library/react";
 import type { HubRole } from "@/lib/api";
-import { fakeHub } from "@/lib/api/fake";
+import { fakeHub, fakeMembership, fakePage } from "@/lib/api/fake";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
 import { WikiProviders } from "@/components/shell";
 import HubLayout from "./layout";
@@ -58,6 +58,34 @@ describe("HubDashboardPage", () => {
     expect(await screen.findByText("No pages yet")).toBeTruthy();
     expect(screen.queryByTitle("Hub settings")).toBeNull();
     expect(screen.getAllByRole("button", { name: /new page/i })).toHaveLength(2);
+  });
+
+  it("lists the recently changed pages of every level, the latest change first, not the page tree", async () => {
+    const hub = fakeHub({ name: "Docs" });
+    params.hubId = hub.id;
+    // The server answers the list latest change first.
+    const pages = [
+      fakePage({ hub_id: hub.id, title: "Migrations", parent_id: "backend", updated_at: "2026-11-18T10:00:00Z" }),
+      fakePage({ id: "guides", hub_id: hub.id, title: "Guides", updated_at: "2026-11-17T10:00:00Z" }),
+      fakePage({ id: "backend", hub_id: hub.id, title: "Backend", parent_id: "guides", updated_at: "2026-11-16T10:00:00Z" }),
+    ];
+    const { api, user } = signedInFakeApi({ hubs: [hub], pages });
+    api.state.members.push(fakeMembership(hub.id, user.id));
+    renderWithApi(
+      <WikiProviders>
+        <HubLayout>
+          <HubDashboardPage />
+        </HubLayout>
+      </WikiProviders>,
+      api
+    );
+
+    await screen.findByText("Migrations");
+    expect(screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual([
+      "Migrations",
+      "Guides",
+      "Backend",
+    ]);
   });
 
   it("shows a hub admin both Settings and New Page", async () => {
