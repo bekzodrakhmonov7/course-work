@@ -16,9 +16,11 @@ from ._lifecycle import (
     ParentNotFound,
     VersionNotFound,
 )
-from ._period import restorable_days, set_restorable_days
+from ._period import RESTORABLE_DAYS_AT_LEAST, RESTORABLE_DAYS_AT_MOST, restorable_days, set_restorable_days
 
 __all__ = [
+    "RESTORABLE_DAYS_AT_LEAST",
+    "RESTORABLE_DAYS_AT_MOST",
     "AlreadyLatest",
     "DeletedPage",
     "DeletedTree",

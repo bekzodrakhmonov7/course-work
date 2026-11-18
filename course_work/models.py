@@ -37,12 +37,6 @@ class TwoStepSignInRequirement(str, enum.Enum):
 # For how many days a browser is remembered until a system administrator sets another period.
 REMEMBERED_BROWSER_DAYS = 7
 
-# For how many days a deleted page can be restored, counted from when it was deleted,
-# until a system administrator sets another period of restoring.
-RESTORABLE_DAYS = 30
-RESTORABLE_DAYS_AT_LEAST = 1
-RESTORABLE_DAYS_AT_MOST = 365
-
 
 class TimestampMixin:
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
