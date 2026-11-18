@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createFakeApi, fakeHub, fakeMembership, fakePage, fakeUser } from "./fake";
 
 /**
@@ -171,6 +171,29 @@ describe("the fake API keeps deleted pages and restores them as the server does"
       await expect(api.attachments.download(hub.id, top.id, document.id)).rejects.toMatchObject({ status: 404 });
     }
     await expect(as(boris).attachments.download(hub.id, top.id, image.id)).rejects.toMatchObject({ status: 404 });
+  });
+
+  it("erases in passing the deleted pages whose time has passed, so a page under one stands at the top of the hub", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date("2026-11-01T10:00:00Z"));
+      const { api, as, hub, top, child, hubAdministrator } = hubWithPages();
+      as(hubAdministrator);
+      await api.pages.remove(hub.id, child.id);
+      // The period is shortened, then the page over it is deleted too.
+      api.state.restorableDays = 1;
+      await api.pages.remove(hub.id, top.id);
+      vi.setSystemTime(new Date("2026-11-03T10:00:00Z"));
+
+      const entries = await api.deletedPages.list(hub.id);
+
+      expect(entries.map((e) => [e.title, e.parent_is_deleted])).toEqual([["Child", false]]);
+      expect(api.state.pages.map((p) => p.title)).not.toContain("Top");
+      expect(api.state.deletions).toHaveLength(1);
+      expect((await api.deletedPages.restore(hub.id, child.id)).parent_id).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("lists and restores a page a hub administrator deleted to no editor, its creator included", async () => {

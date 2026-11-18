@@ -388,6 +388,23 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
       .filter((p) => !aboveInItsDeletion(p).some((above) => mayRestore(membership, above)))
       .map(entryOf)
       .sort((a, b) => Date.parse(b.deleted_at) - Date.parse(a.deleted_at));
+  /**
+   * Erase for good every deleted page whose time to be restored has passed, as the server does in passing whenever a
+   * page is deleted and whenever the deleted pages are listed: a page under one that is not erased with it stands at
+   * the top of its hub, still deleted.
+   */
+  const erasePastTheirTime = (): void => {
+    const past = new Set(state.deletions.filter((d) => Date.parse(d.restorable_until) <= Date.now()).map((d) => d.id));
+    const erased = new Set(Object.keys(state.deletedPages).filter((id) => past.has(state.deletedPages[id])));
+    for (const p of state.pages) {
+      if (p.parent_id !== null && erased.has(p.parent_id) && !erased.has(p.id)) p.parent_id = null;
+    }
+    state.pages = state.pages.filter((p) => !erased.has(p.id));
+    state.versions = state.versions.filter((v) => !erased.has(v.page_id));
+    state.attachments = state.attachments.filter((a) => !erased.has(a.page_id));
+    for (const id of erased) delete state.deletedPages[id];
+    state.deletions = state.deletions.filter((d) => !past.has(d.id));
+  };
   /** The deleted page as the server reads it to the member: with the tree of the pages that would come back with it. */
   const readOf = (p: PagePublic, membership: HubMembershipPublic): DeletedPageRead => {
     const childPagesOf = (above: PagePublic): DeletedPageInTree[] =>
@@ -855,6 +872,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         state.deletions.push(deletion);
         // A page under it deleted earlier keeps its own deletion.
         for (const id of withPagesUnder(target.id)) state.deletedPages[id] ??= deletion.id;
+        erasePastTheirTime();
       },
       versions: async (hubId, pageId) => (requireUser(), page(hubId, pageId), state.versions.filter((v) => v.page_id === pageId)),
       restoreVersion: async (hubId, pageId, versionId) => {
@@ -890,6 +908,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
       list: async (hubId) => {
         const membership = requireMember(hubId);
         if (membership.role === "viewer") throw new ApiError("Insufficient hub role", 403);
+        erasePastTheirTime();
         return deletedEntries(hubId, membership);
       },
       get: async (hubId, pageId) => {
