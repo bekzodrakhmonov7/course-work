@@ -38,6 +38,7 @@ async function hubWithContent() {
     "restoring a version": () => api.pages.restoreVersion(hub.id, page.id, first.id),
     "uploading an attachment": () =>
       api.attachments.upload(hub.id, page.id, new File(["more"], "more.txt", { type: "text/plain" })),
+    "deleting an attachment": () => api.attachments.remove(hub.id, page.id, attachment.id),
     "deleting a page": () => api.pages.remove(hub.id, page.id),
   });
   return { api, as, hub, page, first, attachment, changes, hubAdministrator, editor, viewer, outsider, systemAdministrator };
@@ -120,6 +121,6 @@ describe("the fake API in an archived hub", () => {
 
     expect(api.state.pages.map((p) => p.title)).toEqual(["New"]);
     expect(page.content).toBe("<p>original</p>");
-    expect(api.state.attachments).toHaveLength(2);
+    expect(api.state.attachments.map((a) => a.filename)).toEqual(["more.txt"]);
   });
 });
