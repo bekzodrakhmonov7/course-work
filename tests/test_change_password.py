@@ -1,19 +1,15 @@
 """A signed-in user changes their own password."""
 
-from itertools import count
+import asyncio
 
 import pytest
-from httpx import ASGITransport, AsyncClient
+from httpx import AsyncClient
 
+from tests.api import LOCKED_OUT, WikiClient, add_system_administrator, add_user, from_elsewhere, signed_in, token_in
 from tests.api import PASSWORD as OLD_PASSWORD
-from tests.api import WikiClient, add_system_administrator, add_user, signed_in, token_in
-from tests.test_lockout import LOCKED_OUT
-from tests.test_lockout import sign_in as sign_in_afresh
+from tests.api import sign_in_from_elsewhere as sign_in_afresh
 
 NEW_PASSWORD = "copper-window-harvest"
-
-_client_addresses = count(1)
-
 
 async def sign_in(client: AsyncClient, email: str, password: str):
     return await client.post("/auth/token", data={"username": email, "password": password})
@@ -161,8 +157,7 @@ WRONG_PASSWORD = "not-the-current-one"
 
 async def change_password(client: WikiClient, header: dict, current_password: str, new_password: str = NEW_PASSWORD):
     """Change the password from a client address nobody used before: one client address may try five times a minute."""
-    transport = ASGITransport(app=client.app, client=(f"10.1.{next(_client_addresses)}.1", 50000))
-    async with AsyncClient(transport=transport, base_url="http://test") as someone:
+    async with from_elsewhere(client) as someone:
         return await someone.post(
             "/auth/password",
             json={"current_password": current_password, "new_password": new_password},
@@ -180,6 +175,14 @@ async def test_five_wrong_current_passwords_in_a_row_close_sign_in_for_the_users
     locked_out = await sign_in_afresh(client, "maria@example.com", OLD_PASSWORD)
     assert locked_out.status_code == 429
     assert locked_out.json() == LOCKED_OUT
+
+
+async def test_of_many_wrong_current_passwords_sent_at_the_same_moment_only_five_are_judged(client: WikiClient):
+    header = signed_in(await add_user(client, "maria@example.com"))
+
+    answers = await asyncio.gather(*(change_password(client, header, WRONG_PASSWORD) for _ in range(12)))
+
+    assert sorted(answer.status_code for answer in answers) == [400] * 5 + [429] * 7
 
 
 async def test_failed_sign_ins_and_wrong_current_passwords_add_up_in_one_count(client: WikiClient):

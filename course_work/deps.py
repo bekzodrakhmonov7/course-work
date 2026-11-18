@@ -64,24 +64,6 @@ def get_invitations(
     )
 
 
-def get_password_resets(
-    background_tasks: BackgroundTasks,
-    session: AsyncSession = Depends(get_db),
-    mailer: Mailer = Depends(get_mailer),
-    now: Callable[[], datetime] = Depends(get_now),
-) -> PasswordResets:
-    """The password resets, for this request: its session, and its background tasks for sending the email."""
-    settings = get_settings()
-    return PasswordResets(
-        session,
-        mailer=mailer,
-        public_url=settings.public_url,
-        wiki_name=settings.app_name,
-        now=now,
-        defer=background_tasks.add_task,
-    )
-
-
 def get_lockouts(
     background_tasks: BackgroundTasks,
     session: AsyncSession = Depends(get_db),
@@ -92,6 +74,26 @@ def get_lockouts(
     settings = get_settings()
     return Lockouts(
         session,
+        mailer=mailer,
+        public_url=settings.public_url,
+        wiki_name=settings.app_name,
+        now=now,
+        defer=background_tasks.add_task,
+    )
+
+
+def get_password_resets(
+    background_tasks: BackgroundTasks,
+    session: AsyncSession = Depends(get_db),
+    mailer: Mailer = Depends(get_mailer),
+    now: Callable[[], datetime] = Depends(get_now),
+    lockouts: Lockouts = Depends(get_lockouts),
+) -> PasswordResets:
+    """The password resets, for this request: its session, and its background tasks for sending the email."""
+    settings = get_settings()
+    return PasswordResets(
+        session,
+        lockouts=lockouts,
         mailer=mailer,
         public_url=settings.public_url,
         wiki_name=settings.app_name,

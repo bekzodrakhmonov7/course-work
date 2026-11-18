@@ -6,26 +6,16 @@ ends at 09:45.
 """
 
 import hashlib
-from itertools import count
 
-from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select
 
 from course_work.config import get_settings
 from course_work.models import UnlockLink
 from course_work.services.lockouts import Lockouts
 from tests.api import WikiClient, add_user, token_in
+from tests.api import ask_for_unlock_link as ask
+from tests.api import fail_to_sign_in as fail
 from tests.fakes import Clock, Deferred, RecordingMailer
-from tests.test_lockout import fail
-
-_client_addresses = count(1)
-
-
-async def ask(client: WikiClient, email: str):
-    """Ask for an unlock link from a client address nobody asked from before."""
-    transport = ASGITransport(app=client.app, client=(f"10.1.{next(_client_addresses)}.1", 50000))
-    async with AsyncClient(transport=transport, base_url="http://test") as someone:
-        return await someone.post("/auth/unlock-link", json={"email": email})
 
 
 async def stored_links(client: WikiClient) -> list[UnlockLink]:
@@ -154,7 +144,7 @@ async def test_the_caller_is_answered_before_anything_is_stored_or_sent(client, 
             now=Clock(),
             defer=after_the_answer,
         )
-        await lockouts.request_unlock_link("nina@example.com")
+        await lockouts.request_unlock_link(email="nina@example.com")
 
         assert after_the_answer.pending == 1
         assert mailer.sent == []

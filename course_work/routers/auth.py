@@ -44,7 +44,7 @@ async def login(
 ) -> Token:
     """Five failed sign-ins in a row close sign-in for the address typed, whoever's it is (ADR-0009)."""
     email = form_data.username
-    if await lockouts.is_locked_out(email):
+    if await lockouts.is_locked_out(email=email):
         # Refused before the user or the password is looked at; a check still
         # runs, so the answer takes about as long as any other.
         verify_password(form_data.password, _NOBODYS_PASSWORD_HASH)
@@ -57,7 +57,7 @@ async def login(
         form_data.password, user.password_hash if user else _NOBODYS_PASSWORD_HASH
     )
     if user is None or not password_is_right:
-        await lockouts.record_failed_sign_in(email)
+        await lockouts.record_failed_sign_in(email=email)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect email or password",
@@ -65,9 +65,9 @@ async def login(
         )
     if not user.is_active:
         # Counted, so that a deactivated user's address locks out like any other.
-        await lockouts.record_failed_sign_in(email)
+        await lockouts.record_failed_sign_in(email=email)
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="User is disabled")
-    await lockouts.record_successful_sign_in(email)
+    await lockouts.record_successful_sign_in(email=email)
     return Token(access_token=create_access_token(user.id))
 
 
@@ -79,7 +79,7 @@ async def request_unlock_link(
     lockouts: Lockouts = Depends(get_lockouts),
 ) -> Response:
     """Emails an unlock link if the address is locked out and an active user's. The answer is always the same."""
-    await lockouts.request_unlock_link(payload.email)
+    await lockouts.request_unlock_link(email=payload.email)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -91,7 +91,7 @@ async def use_unlock_link(
     lockouts: Lockouts = Depends(get_lockouts),
 ) -> Response:
     """Open to whoever holds the token of the link. Ends the lockout and gives no session."""
-    await lockouts.use_unlock_link(payload.token)
+    await lockouts.use_unlock_link(token=payload.token)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -119,10 +119,10 @@ async def change_own_password(
     so that whoever holds an open session cannot guess the password here.
     While the address is locked out the change is refused as sign-in is.
     """
-    if await lockouts.is_locked_out(current_user.email):
+    if await lockouts.is_locked_out(email=current_user.email):
         raise LockedOut()
     if not verify_password(payload.current_password, current_user.password_hash):
-        await lockouts.record_failed_sign_in(current_user.email)
+        await lockouts.record_failed_sign_in(email=current_user.email)
         raise WrongCurrentPassword()
     check_password(payload.new_password, email=current_user.email, name=current_user.full_name)
 
@@ -152,12 +152,11 @@ async def reset_password(
     request: Request,
     payload: PasswordResetConfirm,
     password_resets: PasswordResets = Depends(get_password_resets),
-    lockouts: Lockouts = Depends(get_lockouts),
 ) -> Token:
     """Open to whoever holds the token of the link. The answer is a session, as sign-in gives.
 
     Sessions already open keep working until they end on their own. A lockout
     of the user's address ends: sign-in is open again at once.
     """
-    user = await password_resets.reset(token=payload.token, password=payload.password, lockouts=lockouts)
+    user = await password_resets.reset(token=payload.token, password=payload.password)
     return Token(access_token=create_access_token(user.id))

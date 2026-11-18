@@ -2,12 +2,12 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useRouter } from "next/navigation";
 import { useAuth } from "@/components/auth-provider";
-import { EmailedLinkPage } from "@/components/emailed-link";
+import { EmailedLinkPage, useLinkToken } from "@/components/emailed-link";
 import { SignedOutCard } from "@/components/signed-out-card";
 import { ErrorBanner } from "@/components/ui/error-banner";
-import { describeError, isApiError } from "@/lib/api";
+import { describeError } from "@/lib/api";
 
 /**
  * Where an unlock link leads: <public address>/unlock?token=<token>.
@@ -26,9 +26,7 @@ export default function UnlockPage() {
 function Unlock() {
   const router = useRouter();
   const { unlock } = useAuth();
-  const token = useSearchParams().get("token") ?? "";
-  // One state for every reason the link cannot be used: the page never learns which it was.
-  const [notValid, setNotValid] = useState(!token);
+  const { token, notValid, isNotValid } = useLinkToken();
   const [error, setError] = useState("");
   // The link works once, and in development React runs an effect twice.
   const used = useRef(false);
@@ -39,11 +37,10 @@ function Unlock() {
     unlock(token).then(
       () => router.replace("/login?unlocked=1"),
       (err) => {
-        if (isApiError(err, "gone")) setNotValid(true);
-        else setError(describeError(err, "The link could not be used"));
+        if (!isNotValid(err)) setError(describeError(err, "The link could not be used"));
       }
     );
-  }, [token, unlock, router]);
+  }, [token, unlock, router, isNotValid]);
 
   if (!notValid && !error) return null;
 

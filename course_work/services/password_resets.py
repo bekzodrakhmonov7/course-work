@@ -45,6 +45,7 @@ class PasswordResets:
         self,
         session: AsyncSession,
         *,
+        lockouts: Lockouts,
         mailer: Mailer,
         public_url: str,
         wiki_name: str,
@@ -52,6 +53,7 @@ class PasswordResets:
         defer: Callable[..., Any],
     ):
         self._session = session
+        self._lockouts = lockouts
         self._mailer = mailer
         self._public_url = public_url
         self._wiki_name = wiki_name
@@ -117,7 +119,7 @@ class PasswordResets:
         """Make the reset link `user` was emailed, if any, stop working. The caller commits."""
         await self._session.execute(delete(PasswordReset).where(PasswordReset.user_id == user.id))
 
-    async def reset(self, *, token: str, password: str, lockouts: Lockouts) -> User:
+    async def reset(self, *, token: str, password: str) -> User:
         """Set the password of the user the link was sent to. The link then stops working.
 
         A lockout of the user's address ends with it: they proved the mailbox is theirs.
@@ -140,7 +142,7 @@ class PasswordResets:
 
         user.password_hash = hash_password(password)
         await self._session.delete(password_reset)
-        await lockouts.end_lockout_of(user)
+        await self._lockouts.end_lockout_of(user)
         await self._session.commit()
         await self._session.refresh(user)
         return user

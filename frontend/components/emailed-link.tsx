@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useState, type FormEvent, type ReactNode } from "react";
+import { Suspense, useCallback, useState, type FormEvent, type ReactNode } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { isApiError } from "@/lib/api";
 import { useAsyncAction } from "@/components/ui/use-async-action";
@@ -8,7 +8,7 @@ import { usePasswordRefusal } from "@/components/ui/use-password-refusal";
 
 /**
  * Wraps a page opened from an emailed link, <public address>/<page>?token=<token>.
- * Inside it, `useEmailedLink` reads the token.
+ * Inside it, `useLinkToken` reads the token.
  */
 export function EmailedLinkPage({ children }: { children: ReactNode }) {
   // useSearchParams needs a Suspense boundary.
@@ -16,15 +16,31 @@ export function EmailedLinkPage({ children }: { children: ReactNode }) {
 }
 
 /**
- * What the pages opened from an emailed link share: the form that uses the
- * link to set a password and so opens a session.
+ * The token of the emailed link the page was opened from. `notValid` is true
+ * when the link has no token or the API answered that it cannot be used: one
+ * state for every reason, the page never learns which it was.
+ * `isNotValid(err)` notes that answer, and is false for any other error.
+ */
+export function useLinkToken() {
+  const token = useSearchParams().get("token") ?? "";
+  const [notValid, setNotValid] = useState(!token);
+  const isNotValid = useCallback((err: unknown) => {
+    if (!isApiError(err, "gone")) return false;
+    setNotValid(true);
+    return true;
+  }, []);
+  return { token, notValid, isNotValid };
+}
+
+/**
+ * What the pages that set a password from an emailed link share: the form
+ * that uses the link and so opens a session.
  *
  * `use(token)` checks the fields and makes the API call; what it throws is
  * shown through `submit.error` (`fallback` when it carries no text). On
- * success the person lands on the dashboard. `notValid` is true when the
- * link has no token or the API answered that it cannot be used: one state for
- * every reason, the page never learns which it was. `refused` is for
- * `PasswordRequirements`, while `password` is still the one the API refused.
+ * success the person lands on the dashboard. `notValid` is that of
+ * `useLinkToken`. `refused` is for `PasswordRequirements`, while `password`
+ * is still the one the API refused.
  */
 export function useEmailedLink({
   use,
@@ -36,8 +52,7 @@ export function useEmailedLink({
   fallback: string;
 }) {
   const router = useRouter();
-  const token = useSearchParams().get("token") ?? "";
-  const [notValid, setNotValid] = useState(!token);
+  const { token, notValid, isNotValid } = useLinkToken();
   const refusal = usePasswordRefusal();
 
   const submit = useAsyncAction(
@@ -45,10 +60,7 @@ export function useEmailedLink({
       try {
         await use(token);
       } catch (err) {
-        if (isApiError(err, "gone")) {
-          setNotValid(true);
-          return;
-        }
+        if (isNotValid(err)) return;
         refusal.note(err, password);
         throw err;
       }

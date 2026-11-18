@@ -13,6 +13,9 @@ import { Spinner } from "@/components/ui/spinner";
 import { ErrorBanner } from "@/components/ui/error-banner";
 import { useAsyncAction } from "@/components/ui/use-async-action";
 
+// The wiki emails a user at most one unlock link a minute.
+const UNLOCK_LINK_INTERVAL_MS = 60_000;
+
 export default function LoginPage() {
   // useSearchParams needs a Suspense boundary.
   return (
@@ -33,7 +36,7 @@ function Login() {
   // The address the last sign-in was refused for because it is locked out, as it was typed.
   const [lockedOutAddress, setLockedOutAddress] = useState<string | null>(null);
   const [linkAsked, setLinkAsked] = useState(false);
-  // The button rests for a minute after a press: the wiki emails a user at most one link a minute.
+  // The button rests after a press until the wiki would email another link.
   const [linkButtonResting, setLinkButtonResting] = useState(false);
 
   useEffect(() => {
@@ -42,7 +45,7 @@ function Login() {
 
   useEffect(() => {
     if (!linkButtonResting) return;
-    const timer = setTimeout(() => setLinkButtonResting(false), 60_000);
+    const timer = setTimeout(() => setLinkButtonResting(false), UNLOCK_LINK_INTERVAL_MS);
     return () => clearTimeout(timer);
   }, [linkButtonResting]);
 

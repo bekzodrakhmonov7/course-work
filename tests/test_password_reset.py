@@ -10,13 +10,11 @@ from sqlalchemy import select
 
 from course_work.models import PasswordReset, User
 from tests.api import PASSWORD as OLD_PASSWORD
-from tests.api import add_user, token_in
+from tests.api import add_user, sign_in_from_elsewhere, token_in
+from tests.api import fail_to_sign_in as fail
+from course_work.services.lockouts import Lockouts
 from course_work.services.password_resets import PasswordResets
 from tests.fakes import Clock, Deferred, RecordingMailer
-
-# Sign-ins that each come from a client address of their own: one client address may sign in five times a minute.
-from tests.test_lockout import fail
-from tests.test_lockout import sign_in as sign_in_from_elsewhere
 
 NEW_PASSWORD = "a-newly-chosen-password"
 
@@ -96,14 +94,14 @@ async def test_every_address_is_answered_before_anything_is_stored_or_sent(clien
     mailer, after_the_answer = RecordingMailer(), Deferred()
 
     async with sessions() as session:
-        password_resets = PasswordResets(
-            session,
+        built_on = dict(
             mailer=mailer,
             public_url="https://wiki.example.test",
             wiki_name="Wiki",
             now=Clock(),
             defer=after_the_answer,
         )
+        password_resets = PasswordResets(session, lockouts=Lockouts(session, **built_on), **built_on)
         await password_resets.request(email=address)
 
         # Whatever the address, the caller is answered with the same work left to do.
