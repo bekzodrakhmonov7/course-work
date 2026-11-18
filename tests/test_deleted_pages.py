@@ -13,7 +13,6 @@ from unittest.mock import patch
 
 from httpx import AsyncClient, Response
 from sqlalchemy import func, select
-from sqlalchemy.orm import selectinload
 
 from course_work.models import Attachment, Page, PageChunk, PageVersion
 from tests.api import WikiClient, add_first_system_administrator, add_user, auth_header, login
@@ -439,14 +438,6 @@ async def test_asking_for_a_list_of_deleted_pages_erases_a_deletion_past_its_tim
     assert not client.storage.has(f"{hub_id}/{page}/{attachment}")
 
 
-async def _as_though_the_period_was(client: WikiClient, page_id: str, period: timedelta) -> None:
-    """Date the page's deletion as though the period in force when it was made had been `period`."""
-    async with client.sessions() as session:
-        deletion = (await session.get(Page, uuid.UUID(page_id), options=[selectinload(Page.deletion)])).deletion
-        deletion.restorable_until = deletion.deleted_at + period
-        await session.commit()
-
-
 async def test_a_page_under_an_erased_page_whose_deletion_has_time_left_survives_at_the_top_of_the_hub(
     client: WikiClient,
 ):
@@ -456,9 +447,10 @@ async def test_a_page_under_an_erased_page_whose_deletion_has_time_left_survives
     child = await _create(client, ann, hub_id, "Child", parent_id=parent)
     grandchild = await _create(client, ann, hub_id, "Grandchild", parent_id=child)
     await _delete(client, ann, hub_id, child)
-    # The period was shortened to one day before the parent was deleted.
+    # The period is shortened to one day before the parent is deleted.
+    period = await client.put("/admin/period-of-restoring", json={"restorable_days": 1}, headers=auth_header(admin))
+    assert period.status_code == 200, period.text
     await _delete(client, ann, hub_id, parent)
-    await _as_though_the_period_was(client, parent, timedelta(days=1))
     client.clock.pass_(days=1)
 
     listed = (await _deleted_pages(client, admin, hub_id)).json()

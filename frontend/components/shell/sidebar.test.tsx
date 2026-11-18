@@ -107,6 +107,25 @@ describe("WikiSidebar", () => {
     expect(screen.queryByTitle("Hub directory")).toBeNull();
   });
 
+  it("links a system administrator to the period of restoring, and a hub administrator to nothing of the kind", async () => {
+    const { api } = signedInFakeApi({ currentUser: fakeUser({ role: "admin" }) });
+    renderWithApi(
+      <WikiProviders>
+        <WikiSidebar />
+      </WikiProviders>,
+      api
+    );
+
+    expect((await screen.findByTitle("Period of restoring")).getAttribute("href")).toBe("/admin/period-of-restoring");
+
+    cleanup();
+    localStorage.clear();
+    renderSidebar("admin");
+
+    expect(await screen.findByTitle("Docs")).toBeTruthy();
+    expect(screen.queryByTitle("Period of restoring")).toBeNull();
+  });
+
   it("offers the chat of the hub one is in, and no chat outside a hub", async () => {
     renderSidebar("viewer");
 

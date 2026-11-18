@@ -2,14 +2,14 @@
 
 import type { PagePublic } from "@/lib/api";
 
-/** For how many days a deleted page can be restored, counted from when it was deleted, as the backend has it. */
+/** The period of restoring until a system administrator sets another, as the backend has it. */
 export const RESTORABLE_DAYS = 30;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** Until when a page deleted at `deletedAt` can be restored, as an ISO timestamp. */
-export function restorableUntil(deletedAt: Date = new Date()): string {
-  return new Date(deletedAt.getTime() + RESTORABLE_DAYS * DAY_MS).toISOString();
+/** Until when a page deleted at `deletedAt` can be restored under a period of `restorableDays`, as an ISO timestamp. */
+export function restorableUntil(restorableDays: number, deletedAt: Date = new Date()): string {
+  return new Date(deletedAt.getTime() + restorableDays * DAY_MS).toISOString();
 }
 
 /** How many whole or started days are left until `until`; 0 once it has passed. */

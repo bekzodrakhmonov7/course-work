@@ -11,11 +11,12 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from course_work.models import RESTORABLE_DAYS, Deletion, Page, PageVersion, User
+from course_work.models import Deletion, Page, PageVersion, User
 from course_work.services.attachments import Attachments
 from course_work.services.search_index import SearchIndex
 
 from ._content import sanitize_html
+from ._period import restorable_days
 
 
 class PageError(Exception):
@@ -83,7 +84,7 @@ class Pages:
         neither title nor content writes nothing, and moving never writes a version;
       - pages of a hub form a tree: a page cannot go under itself or its child pages;
       - deleting a page makes it and every page under it that is not deleted yet
-        point at one new deletion, restorable for `RESTORABLE_DAYS`; nothing is erased;
+        point at one new deletion, restorable for the period of restoring in force then; nothing is erased;
       - a deleted page is out of view: every operation but those on deleted pages
         answers for it as for a page that does not exist;
       - restoring a deleted page brings it back with every page under it of the same
@@ -263,9 +264,10 @@ class Pages:
 
         They all point at one new deletion, which records who deleted, whether that
         person was a hub administrator of the hub, when, and until when the pages can
-        be restored. A page under it deleted earlier keeps its own deletion. Versions,
-        attachments, their bytes and passages stay as they are. Deleting then erases
-        every deleted page of the wiki whose time has passed.
+        be restored, by the period of restoring in force now. A page under it deleted
+        earlier keeps its own deletion. Versions, attachments, their bytes and passages
+        stay as they are. Deleting then erases every deleted page of the wiki whose
+        time has passed.
         """
         await self._require(hub_id, page_id)
         at = self._now()
@@ -274,7 +276,7 @@ class Pages:
             deleted_by_id=by.id,
             deleted_at=at,
             by_hub_administrator=by_hub_administrator,
-            restorable_until=at + timedelta(days=RESTORABLE_DAYS),
+            restorable_until=at + timedelta(days=await restorable_days(self._session)),
         )
         self._session.add(deletion)
         await self._session.flush()
