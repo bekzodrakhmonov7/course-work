@@ -5,7 +5,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, StringConstraints, computed_field, model_validator
 
 from course_work.models import GlobalRole, HubMembership, HubRole, InvitationStatus, TwoStepSignInRequirement, User
-from course_work.services.attachments import is_image
+from course_work.services.attachments import is_image, is_searchable
 from course_work.services.two_step_sign_in import REMEMBERED_BROWSER_DAYS_AT_LEAST, REMEMBERED_BROWSER_DAYS_AT_MOST
 
 
@@ -329,6 +329,12 @@ class AttachmentPublic(BaseModel):
     @property
     def is_image(self) -> bool:
         return is_image(self.content_type)
+
+    # Whether its attachment type gives passages; follows from the type, nothing is stored for it.
+    @computed_field  # type: ignore[misc]
+    @property
+    def is_searchable(self) -> bool:
+        return is_searchable(self.content_type)
 
 
 class AttachmentVersionPublic(BaseModel):

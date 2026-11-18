@@ -289,19 +289,34 @@ async def test_a_passage_of_an_attachment_names_the_attachment_version_it_came_f
     assert from_page.attachment_version_id is None
 
 
-async def test_an_attachment_with_no_text_holds_no_passages(sessions):
+@pytest.mark.parametrize(
+    "content_type, filename",
+    [
+        ("application/rtf", "letter.rtf"),
+        ("application/msword", "letter.doc"),
+        ("image/png", "scan.png"),
+        ("image/jpeg", "scan.jpg"),
+        ("image/gif", "scan.gif"),
+        ("image/webp", "scan.webp"),
+    ],
+)
+async def test_an_attachment_of_a_type_that_is_not_searchable_gives_no_passages_whatever_it_holds(
+    sessions, content_type: str, filename: str
+):
     storage = FakeStorageService()
     index = make_search_index(sessions, storage=storage)
     hub_id = await add_hub(sessions)
-    page_id = await add_page(sessions, hub_id, "")
+    page_id = await add_page(sessions, hub_id, "page text")
+    await index.sync_page(page_id)
+    # Text the extractor would read, were it asked.
     attachment_id = await add_attachment(
-        sessions, storage, page_id, b"\x89PNG", content_type="image/png", filename="logo.png"
+        sessions, storage, page_id, b"kiwi is green", content_type=content_type, filename=filename
     )
 
     outcome = await index.sync_attachment(attachment_id)
 
-    assert outcome.status == "cleared"
-    assert await indexed_texts(index, hub_id) == []
+    assert (outcome.status, outcome.passages) == ("cleared", 0)
+    assert await indexed_texts(index, hub_id) == ["page text"]
 
 
 async def test_a_failed_download_keeps_the_old_passages(sessions):
@@ -660,18 +675,20 @@ def test_pad_vector_accepts_what_providers_return():
     assert pad_vector(None) == [0.0] * MAX_EMBEDDING_DIM
 
 
-def test_the_extractor_reads_text_from_documents_and_from_no_other_attachment_type():
+def test_the_extractor_has_a_reading_for_every_searchable_attachment_type_and_none_for_the_others(monkeypatch):
     from course_work.services.attachments import ATTACHMENT_TYPES
-    from course_work.services.search_index import DoclingExtractor
+    from course_work.services.search_index import DoclingExtractor, ExtractionError
+    from course_work.services.search_index import _extractor
 
-    accepted = {kind.content_type for kind in ATTACHMENT_TYPES}
-    images = {kind.content_type for kind in ATTACHMENT_TYPES if kind.is_image}
-    without_text = images | {"application/rtf", "application/msword"}
-
-    # What may be an attachment is decided by the attachment types; the
-    # extractor only knows which of them it can read.
-    assert DoclingExtractor.READS == accepted - without_text
-
+    # Docling stands aside: every file it is handed reads as one passage.
+    monkeypatch.setattr(_extractor, "_convert_and_chunk", lambda content, suffix, what: ["read"])
     extractor = DoclingExtractor()
-    for content_type in sorted(without_text) + ["image/svg+xml", "application/x-msdownload"]:
-        assert extractor.file(b"bytes", content_type, "thing") == []
+
+    for kind in ATTACHMENT_TYPES:
+        if kind.searchable:
+            assert extractor.file(b"bytes", kind.content_type, "thing") == ["read"], kind.content_type
+        else:
+            with pytest.raises(ExtractionError):
+                extractor.file(b"bytes", kind.content_type, "thing")
+    with pytest.raises(ExtractionError):
+        extractor.file(b"<svg/>", "image/svg+xml", "thing")
