@@ -261,7 +261,8 @@ class Attachments:
         filename: str | None,
         data: bytes,
     ) -> Attachment:
-        """Attach `data` to the page under `filename`, trimmed, and return the attachment as it now is.
+        """Attach `data` to the page under `filename`, trimmed, and return the attachment as this upload left
+        it: its current version is the one this upload created, whatever upload commits after it.
 
         The name must be valid (`FileNameNotValid`), its extension must tell an
         accepted attachment type (`UnsupportedType`), the file must be no larger
@@ -311,6 +312,9 @@ class Attachments:
                             created_by_id=author_id,
                         ),
                     )
+                    # Read while the attachment is still locked: the answer names the version this upload
+                    # created, though another upload may make a newer one current once this one commits.
+                    await self._session.refresh(attachment)
                     await self._session.commit()
                     break
                 except IntegrityError:
@@ -322,7 +326,6 @@ class Attachments:
             await self._session.rollback()
             await _erase_bytes(self._storage, [path])
             raise
-        await self._session.refresh(attachment)
         self._defer(self._search_index.sync_attachment, attachment.id)
         return attachment
 
