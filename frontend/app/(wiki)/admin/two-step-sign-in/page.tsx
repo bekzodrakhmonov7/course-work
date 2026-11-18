@@ -5,7 +5,9 @@ import { useAuth } from "@/components/auth-provider";
 import { useRequireAccess, WikiTopbar } from "@/components/shell";
 import { useApiClient } from "@/components/shell/use-api-client";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { ErrorBanner } from "@/components/ui/error-banner";
+import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import { useAsyncAction } from "@/components/ui/use-async-action";
@@ -21,7 +23,8 @@ const REQUIREMENTS: { value: Requirement; label: string }[] = [
 ];
 
 /**
- * The wiki-wide settings of two-step sign-in, for system administrators: the two-step sign-in requirement.
+ * The wiki-wide settings of two-step sign-in, for system administrators: the two-step sign-in requirement,
+ * and for how many days a browser is remembered, if at all.
  * Requiring it is refused by the server unless the system administrator has an authenticator of their own.
  */
 export default function TwoStepSignInSettingsPage() {
@@ -71,14 +74,29 @@ export default function TwoStepSignInSettingsPage() {
 function SettingsForm({ settings }: { settings: TwoStepSignInSettings }) {
   const api = useApiClient();
   const { refreshUser } = useAuth();
+  // The settings as the server has them.
+  const [current, setCurrent] = useState(settings);
   const [requirement, setRequirement] = useState<Requirement>(settings.requirement);
-  // What the last save set, to say so.
-  const [saved, setSaved] = useState<Requirement | null>(null);
+  const [remembering, setRemembering] = useState(settings.remembered_browser_days !== null);
+  // As typed. Seven days is what the wiki starts with, offered when remembering is switched on again.
+  const [daysTyped, setDaysTyped] = useState(String(settings.remembered_browser_days ?? 7));
+  // What the last save changed, to say so.
+  const [saved, setSaved] = useState<Partial<TwoStepSignInSettings>>({});
 
   const save = useAsyncAction(
     async () => {
-      setSaved(null);
-      setSaved((await api.twoStepSignIn.changeSettings({ requirement })).requirement);
+      setSaved({});
+      const days = remembering ? Number(daysTyped) : null;
+      if (days !== null && !(Number.isInteger(days) && days >= 1 && days <= 30)) {
+        throw new Error("Enter a whole number of days from 1 to 30.");
+      }
+      // Only what was changed is sent: the requirement, sent as it is, is refused to one without an authenticator.
+      const changed: Partial<TwoStepSignInSettings> = {};
+      if (requirement !== current.requirement) changed.requirement = requirement;
+      if (days !== current.remembered_browser_days) changed.remembered_browser_days = days;
+      if (Object.keys(changed).length === 0) return;
+      setCurrent(await api.twoStepSignIn.changeSettings(changed));
+      setSaved(changed);
       // Account settings offer turning off by what "who am I" says of the requirement.
       await refreshUser().catch(() => {});
     },
@@ -100,11 +118,36 @@ function SettingsForm({ settings }: { settings: TwoStepSignInSettings }) {
         onChange={(e) => setRequirement(e.target.value as Requirement)}
         hint="While it is required, a user without an authenticator can do nothing after the password but set one up, and nobody may turn their own off. Sessions already open keep working until they end."
       />
-      {saved !== null && (
+      <Checkbox
+        label="Let users have a browser remembered"
+        checked={remembering}
+        onChange={(e) => setRemembering(e.target.checked)}
+      />
+      {remembering && (
+        <Input
+          label="Days a browser is remembered"
+          type="number"
+          min={1}
+          max={30}
+          value={daysTyped}
+          onChange={(e) => setDaysTyped(e.target.value)}
+          hint="From 1 to 30. A remembered browser is asked for the password and not for a code, counting from the code it was remembered with. A shorter period holds for browsers already remembered too."
+        />
+      )}
+      {saved.requirement !== undefined && (
         <p role="status" className="text-sm text-[#0B1C30]">
-          {saved === "required"
+          {saved.requirement === "required"
             ? "Two-step sign-in is now required of every user."
             : "Two-step sign-in is now optional."}
+        </p>
+      )}
+      {saved.remembered_browser_days !== undefined && (
+        <p role="status" className="text-sm text-[#0B1C30]">
+          {saved.remembered_browser_days === null
+            ? "Browsers are no longer remembered: a code is asked at every sign-in."
+            : `A browser is now remembered for ${
+                saved.remembered_browser_days === 1 ? "1 day" : `${saved.remembered_browser_days} days`
+              }.`}
         </p>
       )}
       <Button type="submit" disabled={save.pending}>

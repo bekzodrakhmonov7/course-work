@@ -46,6 +46,8 @@ function Login() {
   const [usingRecoveryCode, setUsingRecoveryCode] = useState(false);
   // The box on the second step. Unticked every time the step is shown, so that no browser is remembered by accident.
   const [rememberBrowser, setRememberBrowser] = useState(false);
+  // For how many days a browser is remembered, as the "code needed" answer said; null while remembering is off.
+  const [rememberedBrowserDays, setRememberedBrowserDays] = useState<number | null>(null);
   // How many recovery codes are left, once one has signed the person in.
   const [recoveryCodesLeft, setRecoveryCodesLeft] = useState<number | null>(null);
   // The address the last sign-in was refused for because it is locked out, as it was typed.
@@ -83,6 +85,7 @@ function Login() {
       } catch (err) {
         if (err instanceof ApiError && err.code === CODE_NEEDED) {
           // Not a failure: the next step.
+          setRememberedBrowserDays(err.rememberedBrowserDays ?? null);
           setCodeNeeded(true);
           return;
         }
@@ -202,11 +205,15 @@ function Login() {
                   autoComplete="one-time-code"
                   autoFocus
                 />
-                <Checkbox
-                  label="Don't ask for a code in this browser for 7 days"
-                  checked={rememberBrowser}
-                  onChange={(e) => setRememberBrowser(e.target.checked)}
-                />
+                {rememberedBrowserDays !== null && (
+                  <Checkbox
+                    label={`Don't ask for a code in this browser for ${
+                      rememberedBrowserDays === 1 ? "1 day" : `${rememberedBrowserDays} days`
+                    }`}
+                    checked={rememberBrowser}
+                    onChange={(e) => setRememberBrowser(e.target.checked)}
+                  />
+                )}
               </>
             )}
             <div className="flex justify-between">

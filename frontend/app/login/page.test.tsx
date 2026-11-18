@@ -320,6 +320,40 @@ describe("LoginPage", () => {
         expect(box().checked).toBe(false);
       });
 
+      it("says the period a system administrator set", async () => {
+        const api = wiki();
+        api.state.rememberedBrowserDays = 14;
+        renderWithApi(<LoginPage />, api);
+        await signIn("nina@example.com", api.state.signInPassword);
+
+        expect(screen.getByLabelText("Don't ask for a code in this browser for 14 days")).toBeTruthy();
+        expect(screen.queryByLabelText(BOX)).toBeNull();
+
+        // The period is asked again with each sign-in.
+        api.state.rememberedBrowserDays = 1;
+        fireEvent.click(screen.getByRole("button", { name: "Back" }));
+        await signIn("nina@example.com", api.state.signInPassword);
+
+        expect(screen.getByLabelText("Don't ask for a code in this browser for 1 day")).toBeTruthy();
+      });
+
+      it("is absent while remembering is switched off, and nothing is asked to be remembered", async () => {
+        const api = wiki();
+        api.state.rememberedBrowserDays = null;
+        const sent = vi.spyOn(api.auth, "signIn");
+        renderWithApi(<LoginPage />, api);
+        await signIn("nina@example.com", api.state.signInPassword);
+
+        expect(screen.getByLabelText("Code")).toBeTruthy();
+        expect(screen.queryByLabelText(/Don't ask for a code/)).toBeNull();
+
+        await enterCode(api.state.authenticatorCode);
+
+        await waitFor(() => expect(api.state.currentUser?.email).toBe("nina@example.com"));
+        expect(sent.mock.calls.at(-1)?.[3]).toEqual({ remember: false });
+        expect(localStorage.getItem(KEY)).toBeNull();
+      });
+
       it("left unticked, has nothing remembered", async () => {
         const api = wiki();
         renderWithApi(<LoginPage />, api);

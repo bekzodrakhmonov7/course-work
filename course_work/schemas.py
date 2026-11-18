@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field, StringConstraints, 
 
 from course_work.models import GlobalRole, HubMembership, HubRole, InvitationStatus, User
 from course_work.services.attachments import is_image
+from course_work.services.two_step_sign_in import REMEMBERED_BROWSER_DAYS_AT_LEAST, REMEMBERED_BROWSER_DAYS_AT_MOST
 
 
 class Token(BaseModel):
@@ -117,6 +118,18 @@ class TwoStepSignInSettings(BaseModel):
     """The wiki-wide settings of two-step sign-in, as system administrators read and change them."""
 
     requirement: Literal["required", "optional"]
+    # For how many days a browser is remembered; null while remembering is switched off.
+    remembered_browser_days: int | None
+
+
+class TwoStepSignInSettingsChange(BaseModel):
+    """What a system administrator changes of the settings of two-step sign-in. What is left out stays as it is."""
+
+    requirement: Literal["required", "optional"] | None = None
+    # 1 to 30 whole days, or null to switch remembering off.
+    remembered_browser_days: int | None = Field(
+        None, strict=True, ge=REMEMBERED_BROWSER_DAYS_AT_LEAST, le=REMEMBERED_BROWSER_DAYS_AT_MOST
+    )
 
 
 class InvitationCreate(BaseModel):

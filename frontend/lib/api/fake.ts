@@ -68,9 +68,11 @@ export interface FakeApiState {
   recoveryCodes: Record<string, string[]>;
   /**
    * The tokens of each user's remembered browsers, by the user's id.
-   * shortcut: the fake has no period, a browser stays remembered until forgotten; give it one when a page shows the period ending.
+   * shortcut: the fake has no clock, a browser stays remembered until forgotten or remembering is switched off; give it one when a page shows the period ending.
    */
   rememberedBrowsers: Record<string, string[]>;
+  /** For how many days a browser is remembered; null while remembering is switched off. */
+  rememberedBrowserDays: number | null;
   /** The two-step sign-in requirement. */
   requirement: "required" | "optional";
   /** Whether the session of `currentUser` is a set-up session: good for setting up an authenticator and nothing else. */
@@ -187,6 +189,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     authenticatorSetUpsBegun: [],
     recoveryCodes: {},
     rememberedBrowsers: {},
+    rememberedBrowserDays: 7,
     requirement: "optional",
     setUpSession: false,
     ...seed,
@@ -377,6 +380,10 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
   };
 
   let browsersRemembered = 0;
+  const settings = () => ({
+    requirement: state.requirement,
+    remembered_browser_days: state.rememberedBrowserDays,
+  });
 
   /** Completes the caller's pending set-up or move with a first code; their new recovery codes. */
   const completeSetUp = (code: string): { user: UserPublic; recoveryCodes: string[] } => {
@@ -412,12 +419,17 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         }
         let recoveryCodesLeft: number | undefined;
         let rememberedBrowserToken: string | undefined;
-        const remembered = (state.rememberedBrowsers[user.id] ?? []).includes(browser?.token ?? "");
+        const remembering = state.rememberedBrowserDays !== null;
+        const remembered =
+          remembering && (state.rememberedBrowsers[user.id] ?? []).includes(browser?.token ?? "");
         // A remembered browser is spared the code, never the password.
         if (user.has_authenticator && !remembered) {
           // Neither a failed sign-in nor a successful one: the count stays as it is.
           if (!code) {
-            throw new ApiError("Enter the code from your authenticator.", 401, undefined, { code: CODE_NEEDED });
+            throw new ApiError("Enter the code from your authenticator.", 401, undefined, {
+              code: CODE_NEEDED,
+              rememberedBrowserDays: state.rememberedBrowserDays,
+            });
           }
           if (code !== state.authenticatorCode) {
             // A recovery code is taken in its place, once.
@@ -428,7 +440,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
             }
             state.recoveryCodes[user.id] = left;
             recoveryCodesLeft = left.length;
-          } else if (browser?.remember) {
+          } else if (browser?.remember && remembering) {
             // Only after a code from the authenticator: a recovery code remembers nothing.
             rememberedBrowserToken = `fake-browser-token-${++browsersRemembered}`;
             (state.rememberedBrowsers[user.id] ??= []).push(rememberedBrowserToken);
@@ -690,9 +702,12 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
       },
     },
     twoStepSignIn: {
-      settings: async () => (requireSystemAdministrator(), { requirement: state.requirement }),
-      changeSettings: async ({ requirement }) => {
+      settings: async () => (requireSystemAdministrator(), settings()),
+      changeSettings: async ({ requirement, remembered_browser_days: days }) => {
         const user = requireSystemAdministrator();
+        if (days != null && !(Number.isInteger(days) && days >= 1 && days <= 30)) {
+          throw new ApiError("Input should be a whole number of days from 1 to 30", 422);
+        }
         if (requirement === "required" && !user.has_authenticator) {
           throw new ApiError(
             "Set up your own authenticator before requiring two-step sign-in of everyone.",
@@ -701,8 +716,10 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
             { code: "no_authenticator" }
           );
         }
-        state.requirement = requirement;
-        return { requirement };
+        // What is left out stays as it is; for the period, null switches remembering off.
+        if (requirement !== undefined) state.requirement = requirement;
+        if (days !== undefined) state.rememberedBrowserDays = days;
+        return settings();
       },
     },
     invitations: {

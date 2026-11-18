@@ -29,6 +29,8 @@ export interface UserPublic {
 export interface TwoStepSignInSettings {
   /** The two-step sign-in requirement. */
   requirement: "required" | "optional";
+  /** For how many days a browser is remembered, 1 to 30; null while remembering is switched off. */
+  remembered_browser_days: number | null;
 }
 
 /** What a user's authenticator app needs to be set up: the secret, and the same as the address a QR code carries. */
