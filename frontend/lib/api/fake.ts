@@ -318,6 +318,13 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     return target;
   };
 
+  /** Refuse a parent page that is not a page of the hub, as the server does on creating and on moving a page. */
+  const requireParentPage = (hubId: string, parentId: string) => {
+    if (!state.pages.some((p) => p.hub_id === hubId && p.id === parentId)) {
+      throw new ApiError("Parent page not found in this hub", 404);
+    }
+  };
+
   /** Whether the hub has a hub administrator who is not deactivated, optionally one besides `otherThan`. */
   const hasActiveHubAdministrator = (hubId: string, otherThan?: string) =>
     state.members.some(
@@ -702,9 +709,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
       create: async (hubId, payload) => {
         const user = requireUser();
         requireToChange(hubId);
-        if (payload.parent_id && !state.pages.some((p) => p.hub_id === hubId && p.id === payload.parent_id)) {
-          throw new ApiError("Parent page not found in this hub", 404);
-        }
+        if (payload.parent_id) requireParentPage(hubId, payload.parent_id);
         const created = fakePage({
           hub_id: hubId,
           title: payload.title,
@@ -722,9 +727,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         const parentId = payload.parent_id;
         if (parentId != null && parentId !== target.parent_id) {
           if (parentId === target.id) throw new ApiError("A page cannot be its own parent", 400);
-          if (!state.pages.some((p) => p.hub_id === hubId && p.id === parentId)) {
-            throw new ApiError("Parent page not found in this hub", 404);
-          }
+          requireParentPage(hubId, parentId);
           if (pageAndPagesUnder(state.pages, target.id).has(parentId)) {
             throw new ApiError("Cannot set a descendant page as parent", 400);
           }

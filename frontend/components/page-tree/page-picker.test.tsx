@@ -1,6 +1,6 @@
 import "@/test/dialog-polyfills";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { ApiError } from "@/lib/api";
 import { fakePage } from "@/lib/api/fake";
 import { PagePicker, type PagePickerProps } from "./page-picker";
@@ -63,7 +63,8 @@ describe("PagePicker", () => {
 
     const backend = screen.getByRole("radio", { name: "Backend" }) as HTMLInputElement;
     expect(backend.disabled).toBe(true);
-    fireEvent.click(backend);
+    // A click as the browser makes it: fireEvent would dispatch one to a disabled input, which no browser does.
+    act(() => backend.click());
     expect(backend.checked).toBe(false);
 
     choose();
