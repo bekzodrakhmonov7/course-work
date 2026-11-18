@@ -80,6 +80,7 @@ describe("PageContent", () => {
       created_at: "",
       updated_at: "",
       is_image: true,
+      is_searchable: false,
       version_count: 1,
       current_version_number: 1,
     };

@@ -171,6 +171,19 @@ function VersionEntry({ hubId, pageId, attachment, version }: EntryProps & { ver
   );
 }
 
+/**
+ * The mark of an attachment whose attachment type gives no passages, for the readers who see index status.
+ * DESIGN.md: a pill in Label SM, Secondary on Surface Container High.
+ */
+export function NotSearchableMark({ attachment }: { attachment: AttachmentPublic }) {
+  if (attachment.is_searchable) return null;
+  return (
+    <span className="inline-flex shrink-0 items-center rounded-full bg-[#DCE9FF] px-2 py-0.5 text-[12px] font-semibold text-[#565E74]">
+      not searchable
+    </span>
+  );
+}
+
 /** One download: pending while it runs, the refusal in its own words when it fails. */
 function useDownload(fetchAndSave: () => Promise<void>) {
   return useAsyncAction(fetchAndSave, { fallback: "Could not download the file" });

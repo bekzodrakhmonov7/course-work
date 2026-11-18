@@ -19,7 +19,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from course_work.models import Attachment, AttachmentVersion, Page, User
-from course_work.services.search_index import SearchIndex
 
 from ._names import folded, numbered, with_version
 from ._types import ACCEPTED_EXTENSIONS, MB, AttachmentType, attachment_type, extension_of
@@ -41,6 +40,16 @@ class Storage(Protocol):
     async def download_file(self, path: str) -> bytes: ...
 
     async def delete_file(self, path: str) -> None: ...
+
+
+class SearchIndex(Protocol):
+    """The search index, as attachments tell it about a change (course_work.services.search_index).
+
+    Named by its shape and not imported: the search index reads the table of
+    attachment types from this package, so this package does not import it.
+    """
+
+    async def sync_attachment(self, attachment_id: UUID) -> object: ...
 
 
 class AttachmentError(Exception):

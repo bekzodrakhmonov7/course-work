@@ -13,6 +13,7 @@ afterEach(() => {
 
 const NOT_ACCEPTED =
   "This type of file is not accepted. Accepted: pdf, docx, doc, xlsx, pptx, rtf, md, txt, csv, json, yaml, yml, png, jpg, jpeg, gif, webp.";
+const NOT_ANSWERED = "The assistant will not answer from this file.";
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
 
 /** The dialog, once the session is restored, for an editor of a page. */
@@ -86,6 +87,40 @@ describe("AttachFileModal", () => {
     expect(await screen.findByText("The content of this file does not match its name.")).toBeTruthy();
     expect(onUploaded).not.toHaveBeenCalled();
     expect(api.state.attachments).toEqual([]);
+  });
+
+  it.each(["letter.doc", "letter.RTF", "scan.png", "scan.jpg", "scan.jpeg", "scan.gif", "scan.webp"])(
+    "says, once %s is picked and before it is sent, that the assistant will not answer from it",
+    async (name) => {
+      const { api } = await openDialog();
+      expect(screen.queryByText(NOT_ANSWERED)).toBeNull();
+
+      pick(name, "bytes");
+
+      expect(screen.getByText(NOT_ANSWERED)).toBeTruthy();
+      expect(api.state.attachments).toEqual([]);
+    }
+  );
+
+  it.each(["report.pdf", "report.docx", "sheet.xlsx", "slides.pptx", "data.csv", "notes.md", "notes.txt", "data.json", "config.yaml", "config.yml"])(
+    "says nothing about answers once %s, of a searchable type, is picked",
+    async (name) => {
+      await openDialog();
+
+      pick(name, "bytes");
+
+      expect(screen.getByText(name)).toBeTruthy();
+      expect(screen.queryByText(NOT_ANSWERED)).toBeNull();
+    }
+  );
+
+  it("says nothing about answers once the picked file that was not searchable is removed", async () => {
+    await openDialog();
+    pick("scan.png", PNG);
+
+    fireEvent.click(screen.getByTitle("Remove"));
+
+    expect(screen.queryByText(NOT_ANSWERED)).toBeNull();
   });
 
   it("uploads an image whose content is what its name says", async () => {

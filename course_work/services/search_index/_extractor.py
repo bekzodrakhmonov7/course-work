@@ -1,8 +1,9 @@
 """Docling-based text extraction + HybridChunker for all supported formats.
 
 Turns a page's HTML or an attachment's bytes into passage texts. An empty list
-means "there is no text here" (an empty page, an image); a file Docling cannot
-read raises ExtractionError, so the two are never confused.
+means "there is no text here" (an empty page); a file Docling cannot read, or
+of a type it has no reading for, raises ExtractionError, so the two are never
+confused.
 """
 
 from __future__ import annotations
@@ -117,11 +118,10 @@ def _convert_and_chunk(content: bytes | str, suffix: str, what: str) -> list[str
         _cleanup(path)
 
 
-# How Docling is handed the bytes of each attachment type it reads: the suffix
-# of the temporary file. This says how to read text, not what may be an
-# attachment (the attachments module decides that): a content type missing
-# here simply has no text for the search index, as with images (no OCR) and
-# legacy rtf and doc attachments.
+# How Docling is handed the bytes of each searchable attachment type: the
+# suffix of the temporary file. This says how to read text, not which types are
+# searchable: the table of attachment types says that, and the search index
+# hands the extractor nothing else.
 # txt and csv go in as .md because Docling's DocumentConverter does not have
 # default pipeline options for those formats (crashes on init).
 _SUFFIX_FOR_BYTES = {
@@ -141,9 +141,6 @@ _READ_AS_TEXT = {"application/json", "application/x-yaml"}
 class DoclingExtractor:
     """The production extractor: Docling conversion followed by HybridChunker."""
 
-    READS = frozenset(_SUFFIX_FOR_BYTES) | frozenset(_READ_AS_TEXT)
-    """The content types `file` reads text from; any other gives no passages."""
-
     def html(self, html: str, title: str = "") -> list[str]:
         """Passage texts for a page's Tiptap HTML; the title leads the first passage."""
         # Wrap in a minimal HTML skeleton so Docling treats it as a valid document
@@ -154,7 +151,7 @@ class DoclingExtractor:
         return chunks
 
     def file(self, content: bytes, content_type: str, filename: str = "") -> list[str]:
-        """Passage texts for an attachment's bytes; kinds with no extractable text give []."""
+        """Passage texts for an attachment's bytes, of a type there is a reading for."""
         content_type = content_type.lower().split(";")[0].strip()
         what = filename or "attachment"
 
@@ -163,5 +160,5 @@ class DoclingExtractor:
 
         suffix = _SUFFIX_FOR_BYTES.get(content_type)
         if suffix is None:
-            return []
+            raise ExtractionError(f"No reading for {what} ({content_type})")
         return _convert_and_chunk(content, suffix, what)

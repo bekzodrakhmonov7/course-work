@@ -14,6 +14,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from course_work.models import Attachment, ChunkSourceType, Hub, Page, PageChunk
+from course_work.services.attachments import is_searchable
 
 from ._extractor import ExtractionError
 from ._ranking import Passage, nearest_passages
@@ -234,12 +235,9 @@ class SearchIndex:
                 return SyncOutcome("archived")
             page_id, hub_id, version_id = page.id, page.hub_id, attachment.current_version_id
 
-        # The passages come from the attachment's current version.
-        try:
-            data = await self._storage.download_file(attachment.storage_path)
-        except Exception as exc:
-            raise _SyncFailed(f"download failed ({type(exc).__name__})") from exc
-        texts = await self._extract(self._extractor.file, data, attachment.content_type, attachment.filename)
+        # The passages come from the attachment's current version; a type that
+        # is not searchable (the table of attachment types says which) gives none.
+        texts = await self._read_attachment(attachment) if is_searchable(attachment.content_type) else []
         vectors, dimension = await self._embed(texts)
 
         async with self._sessions() as session:
@@ -265,6 +263,13 @@ class SearchIndex:
                     for position, (passage_text, vector) in enumerate(zip(texts, vectors))
                 ],
             )
+
+    async def _read_attachment(self, attachment: Attachment) -> list[str]:
+        try:
+            data = await self._storage.download_file(attachment.storage_path)
+        except Exception as exc:
+            raise _SyncFailed(f"download failed ({type(exc).__name__})") from exc
+        return await self._extract(self._extractor.file, data, attachment.content_type, attachment.filename)
 
     async def _extract(self, extract: Callable[..., list[str]], *args: Any) -> list[str]:
         # Docling is synchronous and slow to warm up; run it off the event loop
