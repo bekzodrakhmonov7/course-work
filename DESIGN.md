@@ -146,13 +146,24 @@ Editor uses a **minimal full-width** layout:
 - "Forgot password?" link under the password field, to `/forgot-password`
 - During a lockout the error banner reads "Too many sign-in attempts. Please try again in 15 minutes, or get an email with a link to sign in sooner.", with a secondary "Email me a link" button under it. The button sends the address in the form; after a press it rests for a minute and the page confirms, the same whatever the address: "If this address has an account, we've sent a link to it."
 - Reached from an unlock link, the page shows the note "You can sign in again." above the form; reached from a password reset, "Your password was changed. You can sign in now."
+- The code step: when the password was right and the user has an authenticator, the email and password fields give way to the line "Enter the code from your authenticator." and one "Code" field (numeric, placeholder `123456`); the "Sign in" button stays and sends the address, the password and the code together
+- Under the code field, the checkbox "Don't ask for a code in this browser for 7 days", unticked every time the step is shown; the number is the period a system administrator set ("1 day" for one), and the box is absent while remembering is switched off
+- Under that, two links: "Use a recovery code instead" swaps the field for "Recovery code" (placeholder `XXXX-XXXX-XXXX-XXXX`) under the line "Enter one of your recovery codes.", hides the checkbox, and reads "Use a code from your authenticator instead" to swap back; "Back" returns to the email and password fields
+- A wrong code or recovery code shows "That code is not correct." in the error banner; a lockout shows on the code step as on the first, with its "Email me a link" button
+- After a recovery code the card shows "You signed in with a recovery code. 9 recovery codes are left." ("1 recovery code is left." for one) and a "Continue" primary button to the dashboard
 - Footer links: Help Center, Contact Support, Terms
+
+### Set up two-step sign-in (no address of its own)
+- What the shell shows at every address, in place of the wiki, to a set-up session: two-step sign-in is required and the user has no authenticator. The same card as Login, titled "Set up two-step sign-in", subtitle "This wiki requires it of every user"
+- First a line saying what is asked and a "Set up an authenticator" primary button; no password is asked. A secondary "Sign out" button stays under every state but the last
+- Then the QR code (176px, centered), the same secret as monospace text under it, a "Code" field and a "Confirm" primary button; a wrong first code shows "That code is not correct." and confirms nothing
+- Last the recovery codes, shown once: ten codes in a two-column monospace list, "Copy" and "Download" links (`recovery-codes.txt`), the checkbox "I have saved these codes", and a "Done" primary button that is disabled until the box is ticked. "Done" opens the wiki
 
 ### Accept invitation (`/accept-invitation?token=...`)
 - Reached from the link in an invitation email, without a session; the same card as Login
 - Full name + password fields, password visibility toggle
 - The password requirements listed under the field and checked as the person types
-- "Accept invitation" primary button; on success the person is signed in and lands on the dashboard
+- "Accept invitation" primary button; on success the person is signed in and lands on the dashboard, or, while two-step sign-in is required, on Set up two-step sign-in
 - A link that cannot be used replaces the form with one message: "This invitation is no longer valid. Ask a system administrator for a new one."
 
 ### Forgot password (`/forgot-password`)
@@ -202,6 +213,25 @@ Editor uses a **minimal full-width** layout:
 - Title input with auto-slug generation
 - Content textarea (markdown)
 - Create / Cancel buttons
+
+### Account settings: Two-step sign-in (dialog)
+- Opened by the `phonelink_lock` icon button at the foot of the sidebar, next to "Change password"; a modal titled "Two-step sign-in" with a secondary "Close" button at the bottom
+- Without an authenticator: the line "No authenticator is set up. Signing in asks for your password only.", a "Current password" field and a "Set up an authenticator" primary button; then the QR code, the secret, the "Code" field and "Confirm", and the recovery codes, as on Set up two-step sign-in. While the recovery codes show, the dialog closes only through "Done"
+- With an authenticator: the line "An authenticator is set up. Signing in asks for a code from it after your password." and full-width buttons, one under another: "Move to another device", "New recovery codes", "Forget all browsers" (all secondary) and "Turn off" (destructive). "Turn off" is absent while two-step sign-in is required
+- "Move to another device", "New recovery codes" and "Turn off" each replace the buttons with a note on what will happen, the fields "Current password" and "Code", and one primary button ("Continue", "Get new recovery codes", "Turn off the authenticator"). Moving goes on to the QR code of the new device; moving and new recovery codes end on the recovery codes
+- "Forget all browsers" asks nothing and confirms in place: "Every browser asks for a code at your next sign-in."
+- A refusal shows in the error banner above the fields
+
+### Admin: Two-step sign-in (`/admin/two-step-sign-in`)
+- System administrators only, from "Two-step sign-in" (`security` icon) in the Admin group of the sidebar; breadcrumbs Home / Admin / Two-step sign-in
+- One card (`max-w-md`, `p-6`) with a form: the select "Two-step sign-in requirement" ("Optional: each user decides", "Required of every user") with a hint under it; the checkbox "Let users have a browser remembered"; while it is ticked, the number field "Days a browser is remembered" (1 to 30) with a hint; a "Save" primary button
+- After a save, one line per setting that changed, for example "Two-step sign-in is now required of every user." and "A browser is now remembered for 14 days."
+- Errors in the banner above the form: "Enter a whole number of days from 1 to 30.", and, for a system administrator without an authenticator who chose Required, "Set up your own authenticator before requiring two-step sign-in of everyone."
+
+### Admin: Users (`/admin/users`)
+- The table of users has a column "Authenticator", reading "Set up" or "Not set up"
+- In the "Action" column, before the edit button, an icon button "Reset authenticator" (`phonelink_erase`, red on hover), only on the row of another user who has an authenticator
+- It opens the confirmation "Reset authenticator?", which says what the user loses and that they are told by email; "Reset authenticator" confirms, Cancel changes nothing, and the row then reads "Not set up"
 
 ---
 

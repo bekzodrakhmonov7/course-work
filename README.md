@@ -97,6 +97,15 @@ A signed-in user changes their own password with **Change password** in the side
 
 Every password follows the rule described under [The first user](#the-first-user).
 
+## Two-step sign-in
+
+A user sets up an authenticator with **Two-step sign-in** at the foot of the sidebar, next to **Change password**, and from then on signs in with the password and a code from it. Two settings hold for the whole wiki. They are not in `.env`: a system administrator changes them in the wiki, on **Two-step sign-in** in the **Admin** part of the sidebar, and they are kept in the database.
+
+| Setting | What it is | Default |
+| --- | --- | --- |
+| Two-step sign-in requirement | `optional`: each user decides whether to set up an authenticator. `required`: a user without one can do nothing after the password but set one up, and nobody may turn their own off. A system administrator may choose `required` only once their own authenticator is set up. Sessions already open keep working until they end. | `optional` |
+| Days a browser is remembered | For how long a browser in which the user ticked the box on the code step is asked for the password and not for a code, from 1 to 30 days, counted from that code. Remembering can also be switched off, and a code is then asked at every sign-in. A shorter period holds for browsers already remembered too. | `7` |
+
 ## A lost authenticator
 
 A user who lost both the device with their authenticator and their recovery codes asks a system administrator, who resets the authenticator from **Users**. A system administrator cannot reset their own, so for the only one there is a command, run on the server:
