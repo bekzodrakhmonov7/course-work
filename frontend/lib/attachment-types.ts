@@ -1,0 +1,58 @@
+/**
+ * The attachment types the wiki accepts, told by the file name's extension.
+ * Mirrors course_work/services/attachments/_types.py; the server stays
+ * authoritative. SVG, HTML and XML are left out on purpose: a browser runs
+ * what they carry.
+ */
+
+export interface AttachmentType {
+  contentType: string;
+  /** The extensions of the file names it is told by, lower case. */
+  extensions: readonly string[];
+  isImage: boolean;
+  isText: boolean;
+}
+
+const type = (contentType: string, extensions: string[], kind: "document" | "text" | "image" = "document") => ({
+  contentType,
+  extensions,
+  isImage: kind === "image",
+  isText: kind === "text",
+});
+
+export const ATTACHMENT_TYPES: readonly AttachmentType[] = [
+  type("application/pdf", ["pdf"]),
+  type("application/vnd.openxmlformats-officedocument.wordprocessingml.document", ["docx"]),
+  type("application/msword", ["doc"]),
+  type("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", ["xlsx"]),
+  type("application/vnd.openxmlformats-officedocument.presentationml.presentation", ["pptx"]),
+  type("application/rtf", ["rtf"]),
+  type("text/markdown", ["md"], "text"),
+  type("text/plain", ["txt"], "text"),
+  type("text/csv", ["csv"], "text"),
+  type("application/json", ["json"], "text"),
+  type("application/x-yaml", ["yaml", "yml"], "text"),
+  type("image/png", ["png"], "image"),
+  type("image/jpeg", ["jpg", "jpeg"], "image"),
+  type("image/gif", ["gif"], "image"),
+  type("image/webp", ["webp"], "image"),
+];
+
+export const ACCEPTED_EXTENSIONS: readonly string[] = ATTACHMENT_TYPES.flatMap((t) => t.extensions);
+
+/** The reasons the server refuses a file, word for word. */
+export const NOT_ACCEPTED = `This type of file is not accepted. Accepted: ${ACCEPTED_EXTENSIONS.join(", ")}.`;
+export const DOES_NOT_MATCH = "The content of this file does not match its name.";
+export const NAME_NOT_VALID = "This file name is not valid.";
+
+/** What follows the last dot of the name, lower case; "" when there is no extension. */
+export function extensionOf(name: string): string {
+  const dot = name.lastIndexOf(".");
+  return dot > 0 ? name.slice(dot + 1).toLowerCase() : "";
+}
+
+/** The attachment type the name's extension tells, or null if the wiki does not accept it. */
+export function attachmentTypeOf(name: string): AttachmentType | null {
+  const extension = extensionOf(name);
+  return ATTACHMENT_TYPES.find((t) => t.extensions.includes(extension)) ?? null;
+}

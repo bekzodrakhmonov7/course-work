@@ -334,7 +334,7 @@ async def test_refused_attachment_operations_answer_with_a_status_and_a_reason(
 ):
     """Each refusal of `Attachments` reaches the client as its own status with a `detail`.
 
-    The rules themselves are tested in tests/test_attachments.py.
+    The rules themselves are tested in tests/test_attachments.py and tests/test_attachment_types.py.
     """
     hub_id, page_id, token = await _setup_hub_with_page(client)
     headers = auth_header(token)
@@ -353,9 +353,11 @@ async def test_refused_attachment_operations_answer_with_a_status_and_a_reason(
     attachment_url = f"{attachments_url}/{uploaded.json()['id']}"
     nowhere = "00000000-0000-0000-0000-000000000000"
 
-    # 415: not an accepted attachment type, or not the type it claims to be
-    refused(await upload("evil.exe", b"MZ" + b"\x00" * 100, "application/x-msdownload"), 415, "Unsupported file type")
-    refused(await upload("pic.png", b"%PDF-1.4\n", "image/png"), 415, "does not match declared type")
+    # 400: a file name that is not valid
+    refused(await upload("../pic.png", png, "image/png"), 400, "This file name is not valid.")
+    # 415: not an accepted attachment type, or not the type its name says
+    refused(await upload("evil.exe", b"MZ" + b"\x00" * 100, "application/x-msdownload"), 415, "This type of file is not accepted.")
+    refused(await upload("pic.png", b"%PDF-1.4\n", "image/png"), 415, "The content of this file does not match its name.")
     # 413: over the size limit of its attachment type (10 MB for an image)
     refused(await upload("big.png", png + b"\x00" * (10 * 1024 * 1024), "image/png"), 413, "File too large")
     # 404: no such attachment on the page, or no such page in the hub
@@ -554,13 +556,14 @@ async def test_an_attachment_with_a_cyrillic_filename_downloads_under_that_name(
     assert plain == "fallback______.txt"
 
 
-async def test_an_attachment_with_a_quote_and_a_backslash_in_its_filename_downloads(client: AsyncClient):
-    kept, plain, encoded = await _upload_and_download(client, 'back\\slash "quoted".txt')
+async def test_an_attachment_with_quotes_and_a_semicolon_in_its_filename_downloads_under_that_name(
+    client: AsyncClient,
+):
+    kept, plain, encoded = await _upload_and_download(client, 'tea; "quoted".txt')
 
-    # On Windows the wiki keeps only what follows the backslash, as the last part of a path.
-    assert kept in ('back\\slash "quoted".txt', 'slash "quoted".txt')
-    assert encoded == kept
-    assert plain in ("fallback_back_slash _quoted_.txt", "fallback_slash _quoted_.txt")
+    assert kept == encoded == 'tea; "quoted".txt'
+    # A double quote cannot stand in the plain filename, whose value is quoted.
+    assert plain == "fallback_tea; _quoted_.txt"
 
 
 async def test_an_ascii_filename_is_sent_in_both_forms_unchanged(client: AsyncClient):

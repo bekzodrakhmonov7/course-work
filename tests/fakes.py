@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 from langchain_core.embeddings import DeterministicFakeEmbedding
 
 from course_work.services.mail import Email, MailError
-from course_work.services.search_index import ExtractionError, SearchIndex
+from course_work.services.search_index import DoclingExtractor, ExtractionError, SearchIndex
 
 
 class FakeStorageService:
@@ -108,9 +108,11 @@ class FakeExtractor:
         return self._split(html)
 
     def file(self, content: bytes, content_type: str, filename: str = "") -> list[str]:
-        if content_type.startswith("image/"):
+        # What Docling gives no text for gives none here either (images, legacy Word, RTF).
+        if content_type not in DoclingExtractor.READS:
             return []
-        return self._split(content.decode("utf-8", errors="replace"))
+        # Docling never gives a NUL character, which a passage cannot hold; binary documents are full of them.
+        return self._split(content.decode("utf-8", errors="replace").replace("\x00", ""))
 
     def _split(self, text: str) -> list[str]:
         if self.fail:

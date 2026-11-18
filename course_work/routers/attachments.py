@@ -108,9 +108,8 @@ async def upload_attachment(
     # One byte past the largest limit is enough for `Attachments` to refuse the
     # file as too large, whatever length the request declared, or none.
     data = await file.read(LARGEST_ATTACHMENT_BYTES + 1)
-    return await attachments.add(
-        hub_id, page_id, current_user, file.filename, file.content_type, data
-    )
+    # The Content-Type the upload declares is not passed on: the file name tells what the file is.
+    return await attachments.add(hub_id, page_id, current_user, file.filename, data)
 
 
 router.include_router(_upload_router)

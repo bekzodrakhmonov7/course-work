@@ -1,0 +1,100 @@
+import "@/test/dialog-polyfills";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { useAuth } from "@/components/auth-provider";
+import { fakeHub, fakeMembership, fakePage, fakeUser } from "@/lib/api/fake";
+import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
+import { AttachFileModal } from "./attach-file-modal";
+
+afterEach(() => {
+  cleanup();
+  localStorage.clear();
+});
+
+const NOT_ACCEPTED =
+  "This type of file is not accepted. Accepted: pdf, docx, doc, xlsx, pptx, rtf, md, txt, csv, json, yaml, yml, png, jpg, jpeg, gif, webp.";
+const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
+
+/** The dialog, once the session is restored, for an editor of a page. */
+function Harness(props: Parameters<typeof AttachFileModal>[0]) {
+  const { user } = useAuth();
+  return user ? <AttachFileModal {...props} /> : null;
+}
+
+async function openDialog() {
+  const editor = fakeUser({ email: "editor@example.com" });
+  const hub = fakeHub({ name: "Tea" });
+  const page = fakePage({ hub_id: hub.id, title: "Oolong" });
+  const { api } = signedInFakeApi({
+    currentUser: editor,
+    hubs: [hub],
+    pages: [page],
+    members: [fakeMembership(hub.id, editor.id, "editor")],
+  });
+  const onUploaded = vi.fn();
+  renderWithApi(<Harness hubId={hub.id} pageId={page.id} onClose={() => {}} onUploaded={onUploaded} />, api);
+  await screen.findByText("Choose a file to upload");
+  return { api, onUploaded };
+}
+
+/** Pick a file in the dialog, as the file chooser hands it over: with no type of its own unless given. */
+function pick(name: string, bytes: BlobPart, type = "") {
+  fireEvent.change(screen.getByLabelText("File to attach"), {
+    target: { files: [new File([bytes], name, { type })] },
+  });
+}
+
+const upload = () => fireEvent.click(screen.getByRole("button", { name: /Upload & Insert$/ }));
+
+describe("AttachFileModal", () => {
+  it.each([
+    ["logo.svg", "image/svg+xml"],
+    ["page.html", "text/html"],
+    ["feed.xml", "text/xml"],
+    ["notes", ""],
+  ])("refuses %s before sending anything, with the sentence the server would say", async (name, type) => {
+    const { api } = await openDialog();
+
+    pick(name, "<svg/>", type);
+
+    expect(screen.getByText(NOT_ACCEPTED)).toBeTruthy();
+    expect((screen.getByRole("button", { name: /Upload & Insert$/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect(api.state.attachments).toEqual([]);
+  });
+
+  it.each([
+    ["letter.doc", new Uint8Array([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]), "application/msword"],
+    ["config.YML", "tea: oolong\n", "application/x-yaml"],
+    ["notes.md", "# Tea", "text/markdown"],
+    ["photo.jpg", new Uint8Array([0xff, 0xd8, 0xff, 0xe0]), "image/jpeg"],
+  ])("sends %s as it is, though the browser gives it no type, and the type is told by its name", async (name, bytes, told) => {
+    const { onUploaded } = await openDialog();
+
+    pick(name, bytes);
+    upload();
+
+    await waitFor(() => expect(onUploaded).toHaveBeenCalledTimes(1));
+    expect(onUploaded.mock.calls[0][0]).toMatchObject({ filename: name, content_type: told });
+  });
+
+  it("shows the server's refusal in the server's own words", async () => {
+    const { api, onUploaded } = await openDialog();
+
+    pick("pic.png", "<html><script>alert(1)</script></html>", "image/png");
+    upload();
+
+    expect(await screen.findByText("The content of this file does not match its name.")).toBeTruthy();
+    expect(onUploaded).not.toHaveBeenCalled();
+    expect(api.state.attachments).toEqual([]);
+  });
+
+  it("uploads an image whose content is what its name says", async () => {
+    const { onUploaded } = await openDialog();
+
+    pick("pic.png", PNG, "image/png");
+    upload();
+
+    await waitFor(() => expect(onUploaded).toHaveBeenCalledTimes(1));
+    expect(onUploaded.mock.calls[0][0]).toMatchObject({ filename: "pic.png", content_type: "image/png", is_image: true });
+  });
+});
