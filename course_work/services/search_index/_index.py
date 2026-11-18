@@ -29,8 +29,9 @@ class SyncOutcome:
     indexed     the passages were replaced with `passages` new ones
     cleared     the content has no text; its passages were removed
     removed     the page or attachment no longer exists; its passages were removed
-    superseded  the page was saved again while this sync ran; nothing was written,
-                the sync scheduled by that save will write
+    superseded  the page was saved again, or the attachment gained a newer version,
+                while this sync ran; nothing was written, the sync scheduled by
+                that save or upload will write
     failed      extraction, the embedding provider or the download failed (see
                 `reason`); the passages already in the index were kept
     archived    the hub is archived; nothing was written, the passages already
@@ -243,8 +244,11 @@ class SearchIndex:
         vectors, dimension = await self._embed(texts)
 
         async with self._sessions() as session:
-            if await session.get(Attachment, attachment_id) is None:
+            attachment = await session.get(Attachment, attachment_id)
+            if attachment is None:
                 return await self._forget(session, of_attachment)
+            if attachment.current_version_id != version_id:
+                return SyncOutcome("superseded")
             if skip_archived and await _hub_is_archived(session, hub_id):
                 return SyncOutcome("archived")
             return await self._replace(

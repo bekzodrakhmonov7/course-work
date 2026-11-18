@@ -77,6 +77,33 @@ async def add_attachment(
     return attachment_id
 
 
+async def add_version(
+    sessions,
+    storage: FakeStorageService,
+    attachment_id: uuid.UUID,
+    data: bytes,
+    content_type: str = "text/plain",
+) -> None:
+    """A new version of the attachment, which becomes its current version."""
+    version_id = uuid.uuid4()
+    path = f"{attachment_id}/{version_id}"
+    await storage.upload_file(path, data)
+    async with sessions() as session:
+        attachment = await session.get(Attachment, attachment_id)
+        session.add(
+            AttachmentVersion(
+                id=version_id,
+                attachment_id=attachment_id,
+                version_number=attachment.version_count + 1,
+                content_type=content_type,
+                file_size=len(data),
+                storage_path=path,
+            )
+        )
+        attachment.current_version_id = version_id
+        await session.commit()
+
+
 async def set_page_content(sessions, page_id: uuid.UUID, content: str) -> None:
     async with sessions() as session:
         await session.execute(update(Page).where(Page.id == page_id).values(content=content))
@@ -337,6 +364,101 @@ async def test_syncing_a_deleted_attachment_removes_only_its_passages(sessions):
     assert await indexed_texts(index, hub_id) == ["kept file", "page text"]
 
 
+# ---------- attachment versions ----------
+
+
+async def test_once_a_new_version_is_indexed_a_search_finds_passages_of_that_version_only(sessions):
+    storage = FakeStorageService()
+    hub_id = await add_hub(sessions)
+    page_id = await add_page(sessions, hub_id, "")
+    attachment_id = await add_attachment(sessions, storage, page_id, b"tea is green|kiwi is green")
+    await make_search_index(sessions, storage=storage).sync_attachment(attachment_id)
+    await add_version(sessions, storage, attachment_id, b"tea is black")
+    found_while_reading = []
+
+    class SearchedWhileEmbedding:
+        """Stands in for the provider; a search runs while the new version's passages are being made."""
+
+        inner = fake_embedding()
+
+        async def aembed_documents(self, texts):
+            found_while_reading.extend(await indexed_texts(index, hub_id))
+            return await self.inner.aembed_documents(texts)
+
+        async def aembed_query(self, query):
+            return await self.inner.aembed_query(query)
+
+    index = make_search_index(sessions, storage=storage, embedding=SearchedWhileEmbedding())
+    outcome = await index.sync_attachment(attachment_id)
+
+    assert (outcome.status, outcome.passages) == ("indexed", 1)
+    # Until the swap the earlier version answers, after it the new one alone: never both.
+    assert found_while_reading == ["kiwi is green", "tea is green"]
+    assert await indexed_texts(index, hub_id) == ["tea is black"]
+
+
+async def test_if_reading_a_new_version_fails_the_passages_of_the_previous_version_stay(sessions):
+    storage = FakeStorageService()
+    extractor = FakeExtractor()
+    index = make_search_index(sessions, storage=storage, extractor=extractor)
+    hub_id = await add_hub(sessions)
+    page_id = await add_page(sessions, hub_id, "")
+    attachment_id = await add_attachment(sessions, storage, page_id, b"tea is green")
+    await index.sync_attachment(attachment_id)
+    await add_version(sessions, storage, attachment_id, b"tea is black")
+
+    extractor.fail = True
+    outcome = await index.sync_attachment(attachment_id)
+
+    assert outcome.status == "failed"
+    assert await indexed_texts(index, hub_id) == ["tea is green"]
+
+
+async def test_a_new_version_of_a_type_that_is_not_searchable_leaves_no_passages_of_the_earlier_versions(sessions):
+    storage = FakeStorageService()
+    index = make_search_index(sessions, storage=storage)
+    hub_id = await add_hub(sessions)
+    page_id = await add_page(sessions, hub_id, "")
+    attachment_id = await add_attachment(sessions, storage, page_id, b"tea is green")
+    await index.sync_attachment(attachment_id)
+    await add_version(sessions, storage, attachment_id, b"{\\rtf1 tea is black}", content_type="application/rtf")
+
+    outcome = await index.sync_attachment(attachment_id)
+
+    assert outcome.status == "cleared"
+    assert await indexed_texts(index, hub_id) == []
+
+
+async def test_a_sync_that_ends_after_a_newer_version_became_current_writes_nothing(sessions):
+    storage = FakeStorageService()
+    hub_id = await add_hub(sessions)
+    page_id = await add_page(sessions, hub_id, "")
+    attachment_id = await add_attachment(sessions, storage, page_id, b"tea is green")
+    await make_search_index(sessions, storage=storage).sync_attachment(attachment_id)
+    await add_version(sessions, storage, attachment_id, b"tea is black")
+
+    class VersionAddedWhileEmbedding:
+        """Stands in for a slow provider: a third version is uploaded before it answers."""
+
+        inner = fake_embedding()
+
+        async def aembed_documents(self, texts):
+            await add_version(sessions, storage, attachment_id, b"tea is white")
+            return await self.inner.aembed_documents(texts)
+
+        async def aembed_query(self, query):
+            return await self.inner.aembed_query(query)
+
+    slow = make_search_index(sessions, storage=storage, embedding=VersionAddedWhileEmbedding())
+    outcome = await slow.sync_attachment(attachment_id)
+
+    # The sync scheduled by the third version writes; this one must not put the second version back.
+    assert outcome.status == "superseded"
+    assert await indexed_texts(slow, hub_id) == ["tea is green"]
+    await make_search_index(sessions, storage=storage).sync_attachment(attachment_id)
+    assert await indexed_texts(slow, hub_id) == ["tea is white"]
+
+
 # ---------- rebuild ----------
 
 
@@ -480,6 +602,22 @@ async def test_saving_and_deleting_content_over_http_keeps_the_index_in_step(ses
         deleted = await client.delete(f"{pages_url}/{page_id}", headers=headers)
         assert deleted.status_code == 204, deleted.text
         assert await indexed_texts(index, hub) == []
+
+
+async def test_uploading_a_name_the_page_has_over_http_swaps_the_passages_for_the_new_versions(sessions):
+    async with wiki_client(sessions) as client:
+        await add_first_system_administrator(client, "versions@test.com")
+        token = await login(client, "versions@test.com")
+        headers = auth_header(token)
+        hub_id = (await create_hub(client, token, "Versioned"))["id"]
+        page = await client.post(f"/hubs/{hub_id}/pages", headers=headers, json={"title": "T", "content": ""})
+        attachments_url = f"/hubs/{hub_id}/pages/{page.json()['id']}/attachments"
+
+        for name, text in (("notes.txt", b"kiwi|plum"), ("NOTES.txt", b"pear")):
+            uploaded = await client.post(attachments_url, headers=headers, files={"file": (name, text, "text/plain")})
+            assert uploaded.status_code == 201, uploaded.text
+
+        assert await indexed_texts(client.search_index, uuid.UUID(hub_id)) == ["pear"]
 
 
 # ---------- archived hubs ----------
