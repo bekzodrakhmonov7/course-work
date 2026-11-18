@@ -37,6 +37,8 @@ class AttachmentType:
     content_type: str
     extensions: tuple[str, ...]
     """The extensions of the file names it is told by, lower case: ("jpg", "jpeg")."""
+    searchable: bool = False
+    """Whether its text becomes passages of the search index; the others are only kept, downloaded or shown."""
     is_image: bool = False
     is_text: bool = False
     """Whether it is text, checked as UTF-8; the others are checked against a signature."""
@@ -49,26 +51,27 @@ def _image(content_type: str, *extensions: str) -> AttachmentType:
     return AttachmentType(content_type, extensions, is_image=True)
 
 
-def _document(content_type: str, *extensions: str) -> AttachmentType:
-    return AttachmentType(content_type, extensions)
+def _document(content_type: str, *extensions: str, searchable: bool) -> AttachmentType:
+    return AttachmentType(content_type, extensions, searchable=searchable)
 
 
 def _office(content_type: str, extension: str, archive_folder: str) -> AttachmentType:
-    return AttachmentType(content_type, (extension,), archive_folder=archive_folder)
+    return AttachmentType(content_type, (extension,), searchable=True, archive_folder=archive_folder)
 
 
 def _text(content_type: str, *extensions: str) -> AttachmentType:
-    return AttachmentType(content_type, extensions, is_text=True)
+    return AttachmentType(content_type, extensions, searchable=True, is_text=True)
 
 
 # SVG, HTML and XML are left out on purpose: a browser runs what they carry.
+# Images, legacy Word and RTF are not searchable: the wiki reads no text from them.
 ATTACHMENT_TYPES: tuple[AttachmentType, ...] = (
-    _document("application/pdf", "pdf"),
+    _document("application/pdf", "pdf", searchable=True),
     _office("application/vnd.openxmlformats-officedocument.wordprocessingml.document", "docx", "word/"),
-    _document("application/msword", "doc"),
+    _document("application/msword", "doc", searchable=False),
     _office("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "xlsx", "xl/"),
     _office("application/vnd.openxmlformats-officedocument.presentationml.presentation", "pptx", "ppt/"),
-    _document("application/rtf", "rtf"),
+    _document("application/rtf", "rtf", searchable=False),
     _text("text/markdown", "md"),
     _text("text/plain", "txt"),
     _text("text/csv", "csv"),
@@ -103,3 +106,9 @@ def is_image(content_type: str | None) -> bool:
     """Whether an attachment stored with this content type is shown as an image."""
     kind = _BY_CONTENT_TYPE.get((content_type or "").lower())
     return kind is not None and kind.is_image
+
+
+def is_searchable(content_type: str | None) -> bool:
+    """Whether the search index takes passages from an attachment stored with this content type."""
+    kind = _BY_CONTENT_TYPE.get((content_type or "").lower())
+    return kind is not None and kind.searchable

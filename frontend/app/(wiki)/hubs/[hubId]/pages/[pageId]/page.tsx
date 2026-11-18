@@ -3,7 +3,7 @@
 import { useMemo } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { useActiveHub, useActivePage, useApiClient, useHubPermissions, WikiTopbar } from "@/components/shell";
-import { AttachmentList, DeleteAttachment, attachmentsReferencedIn } from "@/components/attachments";
+import { AttachmentList, DeleteAttachment, NotSearchableMark, attachmentsReferencedIn } from "@/components/attachments";
 import { Icon } from "@/components/ui/icon";
 import { PageContent, VersionHistory, ViewingVersionBanner, useVersionHistory } from "@/components/page-content";
 import { displayName, timeAgo } from "@/lib/utils";
@@ -14,7 +14,7 @@ export default function PageReaderPage() {
   const router = useRouter();
   const api = useApiClient();
   const { hub, refreshPages } = useActiveHub();
-  const { canEditPages } = useHubPermissions();
+  const { canEditPages, canSeeIndexStatus } = useHubPermissions();
   const { page, replace } = useActivePage();
 
   const history = useVersionHistory({
@@ -71,6 +71,7 @@ export default function PageReaderPage() {
           <AttachmentList
             hubId={hubId}
             pageId={pageId}
+            mark={canSeeIndexStatus ? (attachment) => <NotSearchableMark attachment={attachment} /> : undefined}
             action={
               canEditPages
                 ? (attachment, leaveTheList) => (

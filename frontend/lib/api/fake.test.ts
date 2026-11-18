@@ -305,6 +305,27 @@ describe("createFakeApi: who may do what, as the server decides it", () => {
     }
   });
 
+  it("says of each attachment whether its attachment type is searchable, as the server does", async () => {
+    const { hub, hubAdministrator, as } = hubWithItsHubAdministrator();
+    const page = await as(hubAdministrator).pages.create(hub.id, { title: "Plan", content: "" });
+    const files = [
+      new File(["%PDF-1.4\npdf bytes"], "report.pdf"),
+      new File(["# Tea"], "notes.md"),
+      new File(["tea: oolong\n"], "config.yml"),
+      new File(["{\\rtf1\\ansi Oolong.}"], "letter.rtf"),
+      new File([new Uint8Array([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1])], "letter.doc"),
+      new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])], "scan.png"),
+    ];
+
+    const uploaded = [];
+    for (const file of files) uploaded.push(await as(hubAdministrator).attachments.upload(hub.id, page.id, file));
+
+    const searchable = { "report.pdf": true, "notes.md": true, "config.yml": true, "letter.rtf": false, "letter.doc": false, "scan.png": false };
+    expect(Object.fromEntries(uploaded.map((a) => [a.filename, a.is_searchable]))).toEqual(searchable);
+    const listed = await as(hubAdministrator).attachments.list(hub.id, page.id);
+    expect(Object.fromEntries(listed.map((a) => [a.filename, a.is_searchable]))).toEqual(searchable);
+  });
+
   it("keeps an uploaded attachment as one current version, which members list and fetch and nobody else", async () => {
     const { hub, hubAdministrator, systemAdministrator, outsider, as } = hubWithItsHubAdministrator();
     const page = await as(hubAdministrator).pages.create(hub.id, { title: "Plan", content: "" });

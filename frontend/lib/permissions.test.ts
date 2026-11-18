@@ -7,6 +7,7 @@ import {
   canEditPages,
   canManageHub,
   canSeeAdminArea,
+  canSeeIndexStatus,
 } from "./permissions";
 
 describe("questions about a user", () => {
@@ -80,5 +81,13 @@ describe("questions about the signed-in user inside a hub", () => {
     const myRole: MyHubRole = { role };
     expect(canEditPages(myRole, { archived_at: "2026-11-17T09:30:00Z" })).toBe(false);
     expect(canManageHub(myRole)).toBe(mayManageHub);
+  });
+
+  it.each<[HubRole, boolean]>([
+    ["viewer", false],
+    ["editor", true],
+    ["admin", true],
+  ])("hub role %s: canSeeIndexStatus → %s, archived hub or not", (role, maySee) => {
+    expect(canSeeIndexStatus({ role })).toBe(maySee);
   });
 });

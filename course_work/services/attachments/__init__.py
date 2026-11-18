@@ -28,6 +28,7 @@ from ._types import (
     AttachmentType,
     attachment_type,
     is_image,
+    is_searchable,
 )
 
 __all__ = [
@@ -52,4 +53,5 @@ __all__ = [
     "UnsupportedType",
     "attachment_type",
     "is_image",
+    "is_searchable",
 ]
