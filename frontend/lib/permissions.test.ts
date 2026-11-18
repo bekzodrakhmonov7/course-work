@@ -4,6 +4,7 @@ import { fakeUser } from "@/lib/api/fake";
 import {
   canChangeGlobalRoleAndActiveState,
   canCreateHub,
+  canDisposeOfPage,
   canEditPages,
   canManageHub,
   canSeeAdminArea,
@@ -70,6 +71,24 @@ describe("questions about the signed-in user inside a hub", () => {
     const myRole: MyHubRole = { role };
     expect(canEditPages(myRole, { archived_at: null })).toBe(mayEditPages);
     expect(canManageHub(myRole)).toBe(mayManageHub);
+  });
+
+  const me = fakeUser();
+  it.each<[HubRole, string | null, boolean]>([
+    ["editor", me.id, true],
+    ["editor", "someone-else", false],
+    ["editor", null, false],
+    ["admin", "someone-else", true],
+    ["admin", null, true],
+    ["viewer", me.id, false],
+  ])("hub role %s, page created by %s: canDisposeOfPage → %s", (role, createdBy, expected) => {
+    expect(canDisposeOfPage(me, { role }, { archived_at: null }, { created_by_id: createdBy })).toBe(expected);
+  });
+
+  it("nobody moves or deletes a page in an archived hub, nor when signed out", () => {
+    const archived = { archived_at: "2026-11-17T09:30:00Z" };
+    expect(canDisposeOfPage(me, { role: "admin" }, archived, { created_by_id: me.id })).toBe(false);
+    expect(canDisposeOfPage(null, { role: "admin" }, { archived_at: null }, { created_by_id: null })).toBe(false);
   });
 
   it.each<[HubRole, boolean]>([

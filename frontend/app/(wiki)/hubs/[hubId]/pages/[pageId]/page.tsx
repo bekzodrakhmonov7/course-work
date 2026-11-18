@@ -12,7 +12,7 @@ export default function PageReaderPage() {
   const router = useRouter();
   const api = useApiClient();
   const { hub, refreshPages } = useActiveHub();
-  const { canEditPages } = useHubPermissions();
+  const { canEditPages, canDisposeOf } = useHubPermissions();
   const { page, replace } = useActivePage();
 
   const history = useVersionHistory({
@@ -52,7 +52,7 @@ export default function PageReaderPage() {
               >
                 <Icon name="edit" />
               </button>
-              <DeletePageButton onConfirm={deletePage} />
+              {canDisposeOf(page) && <DeletePageButton onConfirm={deletePage} />}
             </div>
           ) : undefined
         }
