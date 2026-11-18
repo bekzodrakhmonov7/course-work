@@ -7,6 +7,7 @@ export {
   isApiError,
   kindForStatus,
   LOCKOUT,
+  SET_UP_DUE,
   toApiError,
   USER_DEACTIVATED,
 } from "./errors";

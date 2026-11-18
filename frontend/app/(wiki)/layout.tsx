@@ -3,6 +3,7 @@
 import { Suspense, useEffect, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/components/auth-provider";
+import { AuthenticatorSetUpDue } from "@/components/authenticator-set-up-due";
 import { WikiProviders, WikiSidebar, WikiSkeleton } from "@/components/shell";
 
 /**
@@ -19,6 +20,8 @@ export default function WikiShellLayout({ children }: { children: ReactNode }) {
 
   if (isLoading) return <WikiSkeleton />;
   if (!user) return null;
+  // A set-up session opens nothing of the wiki: set-up is shown at every address, and nothing else.
+  if (user.set_up_due) return <AuthenticatorSetUpDue />;
 
   return (
     <WikiProviders>

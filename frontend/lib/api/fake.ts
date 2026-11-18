@@ -1,5 +1,5 @@
 import { PASSWORD_REFUSALS, refusedRequirement, type PasswordOwner } from "../password-rule";
-import { ApiError, CODE_NEEDED, LOCKOUT, USER_DEACTIVATED } from "./errors";
+import { ApiError, CODE_NEEDED, LOCKOUT, SET_UP_DUE, USER_DEACTIVATED } from "./errors";
 import type { ApiClient } from "./client";
 import type {
   AttachmentPublic,
@@ -71,6 +71,10 @@ export interface FakeApiState {
    * shortcut: the fake has no period, a browser stays remembered until forgotten; give it one when a page shows the period ending.
    */
   rememberedBrowsers: Record<string, string[]>;
+  /** The two-step sign-in requirement. */
+  requirement: "required" | "optional";
+  /** Whether the session of `currentUser` is a set-up session: good for setting up an authenticator and nothing else. */
+  setUpSession: boolean;
 }
 
 export interface FakeApi extends ApiClient {
@@ -183,6 +187,8 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     authenticatorSetUpsBegun: [],
     recoveryCodes: {},
     rememberedBrowsers: {},
+    requirement: "optional",
+    setUpSession: false,
     ...seed,
   };
 
@@ -195,10 +201,33 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     }
   }
 
-  const requireUser = (): UserPublic => {
+  /** The caller, whatever their session: a set-up session included. */
+  const requireSignedIn = (): UserPublic => {
     if (!state.currentUser) throw new ApiError("Authentication required", 401);
     return state.currentUser;
   };
+  /** The caller. A set-up session is refused: it opens nothing until an authenticator is set up. */
+  const requireUser = (): UserPublic => {
+    const user = requireSignedIn();
+    if (state.setUpSession) {
+      throw new ApiError("Set up an authenticator to go on.", 403, undefined, { code: SET_UP_DUE });
+    }
+    return user;
+  };
+  // A set-up session has a token of its own, as the server marks its token.
+  const SET_UP_TOKEN = "fake-set-up-token-";
+  /** Opens the user's session, a set-up session where one is due, and answers as sign-in does. */
+  const sessionOf = (user: UserPublic) => {
+    state.currentUser = user;
+    state.setUpSession = state.requirement === "required" && !user.has_authenticator;
+    return { token: `${state.setUpSession ? SET_UP_TOKEN : "fake-token-"}${user.id}`, user: whoAmI(user) };
+  };
+  /** The user as "who am I" shows them: with what their session and the wiki ask of them. */
+  const whoAmI = (user: UserPublic): UserPublic => ({
+    ...user,
+    set_up_due: state.setUpSession,
+    two_step_sign_in_required: state.requirement === "required",
+  });
   /** The caller, who must be a system administrator. */
   const requireSystemAdministrator = (): UserPublic => {
     const user = requireUser();
@@ -302,21 +331,26 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
   const wrongCode = (status: number) =>
     new ApiError("That code is not correct.", status, undefined, { code: "wrong_code" });
   /** The caller, proving something about themselves: refused during a lockout of their address, which is returned. */
-  const requireUserNotLockedOut = (): { user: UserPublic; address: string } => {
-    const user = requireUser();
+  const requireUserNotLockedOut = (signedIn = requireUser): { user: UserPublic; address: string } => {
+    const user = signedIn();
     const address = user.email.toLowerCase();
     refuseDuringALockout(address);
     return { user, address };
   };
-  /** The caller, having proved their password and a code from their authenticator; a wrong one is a failed sign-in. */
-  const requireUserProving = (password: string, code: string): UserPublic => {
-    const { user, address } = requireUserNotLockedOut();
+  /** The caller, having proved their password; a wrong one is a failed sign-in. */
+  const requireUserProvingPassword = (password: string): { user: UserPublic; address: string } => {
+    const proving = requireUserNotLockedOut();
     if (password !== state.signInPassword) {
-      recordFailedSignIn(address);
+      recordFailedSignIn(proving.address);
       throw new ApiError("The current password is not correct", 400, undefined, {
         code: "wrong_current_password",
       });
     }
+    return proving;
+  };
+  /** The caller, having proved their password and a code from their authenticator; a wrong one is a failed sign-in. */
+  const requireUserProving = (password: string, code: string): UserPublic => {
+    const { user, address } = requireUserProvingPassword(password);
     if (!user.has_authenticator) {
       throw new ApiError("No authenticator is set up.", 409, undefined, { code: "no_authenticator" });
     }
@@ -343,6 +377,25 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
   };
 
   let browsersRemembered = 0;
+
+  /** Completes the caller's pending set-up or move with a first code; their new recovery codes. */
+  const completeSetUp = (code: string): { user: UserPublic; recoveryCodes: string[] } => {
+    const { user, address } = requireUserNotLockedOut(requireSignedIn);
+    if (!state.authenticatorSetUpsBegun.includes(user.id)) {
+      throw new ApiError("Begin setting up an authenticator first.", 409, undefined, {
+        code: "set_up_refused",
+      });
+    }
+    if (code !== state.authenticatorCode) {
+      recordFailedSignIn(address);
+      throw wrongCode(400);
+    }
+    state.authenticatorSetUpsBegun = state.authenticatorSetUpsBegun.filter((id) => id !== user.id);
+    user.has_authenticator = true;
+    // After a move, as the backend does.
+    delete state.rememberedBrowsers[user.id];
+    return { user, recoveryCodes: issueRecoveryCodes(user) };
+  };
 
   const api: FakeApi = {
     state,
@@ -382,14 +435,15 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
           }
         }
         delete state.failedSignIns[address];
-        state.currentUser = user;
-        return { token: `fake-token-${user.id}`, user, recoveryCodesLeft, rememberedBrowserToken };
+        return { ...sessionOf(user), recoveryCodesLeft, rememberedBrowserToken };
       },
       me: async (token) => {
-        const user = state.users.find((u) => token === `fake-token-${u.id}`);
+        const setUpSession = token.startsWith(SET_UP_TOKEN);
+        const user = state.users.find((u) => token === `${setUpSession ? SET_UP_TOKEN : "fake-token-"}${u.id}`);
         if (!user) throw new ApiError("Authentication required", 401);
         state.currentUser = user;
-        return user;
+        state.setUpSession = setUpSession;
+        return whoAmI(user);
       },
       changePassword: async ({ current_password, new_password }) => {
         const user = requireUser();
@@ -408,8 +462,9 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         delete state.rememberedBrowsers[user.id];
       },
       beginAuthenticatorSetUp: async (password) => {
-        const { user, address } = requireUserNotLockedOut();
-        if (password !== state.signInPassword) {
+        const { user, address } = requireUserNotLockedOut(requireSignedIn);
+        // A set-up session is not asked: it was opened with the password a moment ago.
+        if (!state.setUpSession && password !== state.signInPassword) {
           recordFailedSignIn(address);
           throw new ApiError("The current password is not correct", 400, undefined, {
             code: "wrong_current_password",
@@ -421,22 +476,10 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         if (!state.authenticatorSetUpsBegun.includes(user.id)) state.authenticatorSetUpsBegun.push(user.id);
         return authenticatorSetUpOf(user);
       },
-      completeAuthenticatorSetUp: async (code) => {
-        const { user, address } = requireUserNotLockedOut();
-        if (!state.authenticatorSetUpsBegun.includes(user.id)) {
-          throw new ApiError("Begin setting up an authenticator first.", 409, undefined, {
-            code: "set_up_refused",
-          });
-        }
-        if (code !== state.authenticatorCode) {
-          recordFailedSignIn(address);
-          throw wrongCode(400);
-        }
-        state.authenticatorSetUpsBegun = state.authenticatorSetUpsBegun.filter((id) => id !== user.id);
-        user.has_authenticator = true;
-        // After a move, as the backend does.
-        delete state.rememberedBrowsers[user.id];
-        return issueRecoveryCodes(user);
+      completeAuthenticatorSetUp: async (code) => completeSetUp(code).recoveryCodes,
+      completeSetUpSession: async (code) => {
+        const { user, recoveryCodes } = completeSetUp(code);
+        return { session: sessionOf(user), recoveryCodes };
       },
       newRecoveryCodes: async (password, code) => issueRecoveryCodes(requireUserProving(password, code)),
       beginAuthenticatorMove: async (password, code) => {
@@ -446,6 +489,15 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         return authenticatorSetUpOf(user);
       },
       turnOffAuthenticator: async (password, code) => {
+        requireUserProvingPassword(password);
+        if (state.requirement === "required") {
+          throw new ApiError(
+            "Two-step sign-in is required of everyone, so an authenticator cannot be turned off.",
+            409,
+            undefined,
+            { code: "two_step_sign_in_required" }
+          );
+        }
         const user = requireUserProving(password, code);
         state.authenticatorSetUpsBegun = state.authenticatorSetUpsBegun.filter((id) => id !== user.id);
         user.has_authenticator = false;
@@ -637,6 +689,22 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         return user;
       },
     },
+    twoStepSignIn: {
+      settings: async () => (requireSystemAdministrator(), { requirement: state.requirement }),
+      changeSettings: async ({ requirement }) => {
+        const user = requireSystemAdministrator();
+        if (requirement === "required" && !user.has_authenticator) {
+          throw new ApiError(
+            "Set up your own authenticator before requiring two-step sign-in of everyone.",
+            409,
+            undefined,
+            { code: "no_authenticator" }
+          );
+        }
+        state.requirement = requirement;
+        return { requirement };
+      },
+    },
     invitations: {
       create: async (payload) => {
         requireUser();
@@ -702,8 +770,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         const user = fakeUser({ email: invitation.email, full_name: payload.full_name, role: invitation.role });
         state.users.push(user);
         invitation.status = "accepted";
-        state.currentUser = user;
-        return { token: `fake-token-${user.id}`, user };
+        return sessionOf(user);
       },
     },
     chat: {

@@ -29,6 +29,8 @@ interface AuthContextValue {
    * it is kept here per address and sent with every sign-in for that address.
    */
   signIn: (email: string, password: string, code?: string, rememberBrowser?: boolean) => Promise<SignInResult>;
+  /** Replaces the session with one the API just gave: the ordinary session that follows a set-up session. */
+  startSession: (session: SignInResult) => void;
   /** Loads the signed-in user again, after something about them changed. */
   refreshUser: () => Promise<void>;
   /**
@@ -130,6 +132,11 @@ export function AuthProvider({ children, client }: { children: ReactNode; client
     [api, setSession]
   );
 
+  const startSession = useCallback(
+    (session: SignInResult) => setSession(session.token, session.user),
+    [setSession]
+  );
+
   const refreshUser = useCallback(async () => {
     if (tokenRef.current) setUser(await api.auth.me(tokenRef.current));
   }, [api]);
@@ -156,6 +163,7 @@ export function AuthProvider({ children, client }: { children: ReactNode; client
       user,
       isLoading,
       signIn,
+      startSession,
       refreshUser,
       acceptInvitation,
       requestPasswordReset,
@@ -164,7 +172,7 @@ export function AuthProvider({ children, client }: { children: ReactNode; client
       resetPassword,
       signOut: clearSession,
     }),
-    [user, isLoading, signIn, refreshUser, acceptInvitation, requestPasswordReset, requestUnlockLink, unlock, resetPassword, clearSession]
+    [user, isLoading, signIn, startSession, refreshUser, acceptInvitation, requestPasswordReset, requestUnlockLink, unlock, resetPassword, clearSession]
   );
 
   return (

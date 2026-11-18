@@ -25,9 +25,11 @@ import type {
   PageVersionPublic,
   PasswordChangePayload,
   PasswordResetPayload,
+  SetUpSessionCompleted,
   SignInResult,
   SignedUrlResponse,
   TokenResponse,
+  TwoStepSignInSettings,
   UserAdminUpdatePayload,
   UserPublic,
 } from "./types";
@@ -64,13 +66,19 @@ export interface ApiClient {
     /**
      * Begins setting up the signed-in user's authenticator, proving their password.
      * Sign-in stays as it is until a first code is confirmed; beginning again replaces the secret.
+     * A set-up session sends no password: it was opened with it a moment ago.
      */
-    beginAuthenticatorSetUp(password: string): Promise<AuthenticatorSetUp>;
+    beginAuthenticatorSetUp(password?: string): Promise<AuthenticatorSetUp>;
     /**
      * Completes set-up with a first code from the authenticator; the session stays as it is.
      * Resolves with the user's recovery codes, which no later request returns.
      */
     completeAuthenticatorSetUp(code: string): Promise<string[]>;
+    /**
+     * Completes set-up in a set-up session, with the token the client is configured with.
+     * Resolves with the ordinary session that replaces it and the user's recovery codes.
+     */
+    completeSetUpSession(code: string): Promise<SetUpSessionCompleted>;
     /**
      * A new set of recovery codes for the signed-in user, proving their password and a code
      * from the authenticator. The old set is void from that moment.
@@ -145,6 +153,15 @@ export interface ApiClient {
     list(): Promise<UserPublic[]>;
     update(userId: string, payload: UserAdminUpdatePayload): Promise<UserPublic>;
   };
+  twoStepSignIn: {
+    /** The wiki-wide settings of two-step sign-in, for system administrators only. */
+    settings(): Promise<TwoStepSignInSettings>;
+    /**
+     * Sets the two-step sign-in requirement for every user. `required` is refused with the code
+     * "no_authenticator" unless the caller has an authenticator. Resolves with the settings as they are now.
+     */
+    changeSettings(settings: TwoStepSignInSettings): Promise<TwoStepSignInSettings>;
+  };
   invitations: {
     /** Emails the address an invitation. Fails, creating nothing, when the email cannot be sent. */
     create(payload: InvitationCreatePayload): Promise<InvitationPublic>;
@@ -158,7 +175,8 @@ export interface ApiClient {
     /** Makes the invitation's link invalid at once and frees its address to be invited again. */
     revoke(invitationId: string): Promise<void>;
     /**
-     * Makes the invited person a user and returns their session, as `auth.signIn` does.
+     * Makes the invited person a user and returns their session, as `auth.signIn` does:
+     * a set-up session while two-step sign-in is required.
      * Needs no session. Rejects with kind "gone" when the link is no longer valid.
      */
     accept(payload: InvitationAcceptPayload): Promise<SignInResult>;
@@ -314,6 +332,16 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
       beginAuthenticatorSetUp: (password) =>
         request<AuthenticatorSetUp>("/auth/authenticator/set-up", { method: "POST", body: json({ password }) }),
       completeAuthenticatorSetUp: (code) => recoveryCodesFrom("/auth/authenticator/confirm", { code }),
+      completeSetUpSession: async (code) => {
+        const answer = await request<{ recovery_codes: string[]; access_token: string }>(
+          "/auth/authenticator/confirm",
+          { method: "POST", body: json({ code }) }
+        );
+        return {
+          session: { token: answer.access_token, user: await me(answer.access_token) },
+          recoveryCodes: answer.recovery_codes,
+        };
+      },
       newRecoveryCodes: (password, code) => recoveryCodesFrom("/auth/authenticator/recovery-codes", { password, code }),
       beginAuthenticatorMove: (password, code) =>
         request<AuthenticatorSetUp>("/auth/authenticator/move", { method: "POST", body: json({ password, code }) }),
@@ -382,6 +410,11 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
       list: () => request<UserPublic[]>("/users"),
       update: (userId, payload) =>
         request<UserPublic>(`/users/${userId}`, { method: "PATCH", body: json(payload) }),
+    },
+    twoStepSignIn: {
+      settings: () => request<TwoStepSignInSettings>("/admin/two-step-sign-in"),
+      changeSettings: (settings) =>
+        request<TwoStepSignInSettings>("/admin/two-step-sign-in", { method: "PUT", body: json(settings) }),
     },
     invitations: {
       create: (payload) => request<InvitationPublic>("/invitations", { method: "POST", body: json(payload) }),

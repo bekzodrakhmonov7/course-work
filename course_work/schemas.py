@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Annotated, Self
+from typing import Annotated, Literal, Self
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, StringConstraints, computed_field, model_validator
@@ -26,9 +26,9 @@ class PasswordChange(BaseModel):
 
 
 class AuthenticatorSetUpBegin(BaseModel):
-    """What begins setting up an authenticator: the signed-in user's password."""
+    """What begins setting up an authenticator: the signed-in user's password. A set-up session sends none."""
 
-    password: str
+    password: str | None = None
 
 
 class AuthenticatorSetUp(BaseModel):
@@ -48,6 +48,8 @@ class RecoveryCodes(BaseModel):
     """A user's new set of recovery codes. This answer is the only time the wiki shows them."""
 
     recovery_codes: list[str]
+    # Set when a set-up session completed set-up: the ordinary session that replaces it.
+    access_token: str | None = None
 
 
 class PasswordAndCode(BaseModel):
@@ -100,6 +102,21 @@ class UserPublic(BaseModel):
     created_at: datetime
     # Whether the user signs in with a code from an authenticator after the password.
     has_authenticator: bool
+
+
+class Me(UserPublic):
+    """The signed-in user as "who am I" shows them: the user, and what their session and the wiki ask of them."""
+
+    # The session is a set-up session: nothing but setting up an authenticator is open to it.
+    set_up_due: bool
+    # The two-step sign-in requirement is `required`: nobody may turn their authenticator off.
+    two_step_sign_in_required: bool
+
+
+class TwoStepSignInSettings(BaseModel):
+    """The wiki-wide settings of two-step sign-in, as system administrators read and change them."""
+
+    requirement: Literal["required", "optional"]
 
 
 class InvitationCreate(BaseModel):

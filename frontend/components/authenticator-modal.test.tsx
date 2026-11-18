@@ -216,6 +216,19 @@ describe("AuthenticatorModal", () => {
     expect(screen.getByRole("button", { name: "Turn off", hidden: true })).toBeTruthy();
   });
 
+  it("does not offer turning off while two-step sign-in is required, and still offers moving", async () => {
+    const { api } = signedInFakeApi({
+      currentUser: fakeUser({ email: "nina@example.com", has_authenticator: true }),
+      requirement: "required",
+    });
+    renderWithApi(<Harness />, api);
+    await screen.findByText(SET_UP);
+
+    expect(screen.queryByRole("button", { name: "Turn off", hidden: true })).toBeNull();
+    expect(screen.getByRole("button", { name: "Move to another device", hidden: true })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "New recovery codes", hidden: true })).toBeTruthy();
+  });
+
   describe("moving to another device", () => {
     it("asks for the password and a code, shows the new QR code and secret, and after a first code the new recovery codes", async () => {
       const { api, user } = await openDialog(true);

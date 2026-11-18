@@ -102,9 +102,12 @@ export function AuthenticatorModal({ onClose }: { onClose: () => void }) {
                 >
                   Forget all browsers
                 </Button>
-                <Button type="button" variant="destructive" className="w-full" onClick={() => setAction("turn-off")}>
-                  Turn off
-                </Button>
+                {/* While two-step sign-in is required of everyone, nobody turns their authenticator off. */}
+                {!user?.two_step_sign_in_required && (
+                  <Button type="button" variant="destructive" className="w-full" onClick={() => setAction("turn-off")}>
+                    Turn off
+                  </Button>
+                )}
               </>
             )}
           </>
@@ -134,9 +137,21 @@ function submit(e: FormEvent, action: { run: () => Promise<boolean> }) {
   void action.run();
 }
 
+/** What a first code does in an ordinary session: the recovery codes go to `onDone`, and the user is loaded again. */
+function useComplete(onDone: (recoveryCodes: string[]) => void) {
+  const api = useApiClient();
+  const { refreshUser } = useAuth();
+  return async (code: string) => {
+    onDone(await api.auth.completeAuthenticatorSetUp(code));
+    // Nothing is lost if this fails: the next load of the user says the same.
+    await refreshUser().catch(() => {});
+  };
+}
+
 /** Setting up an authenticator: the password, then the QR code and the secret, then a first code. */
 function SetUp({ onDone }: { onDone: (recoveryCodes: string[]) => void }) {
   const api = useApiClient();
+  const complete = useComplete(onDone);
   const [password, setPassword] = useState("");
   const [setUp, setSetUp] = useState<AuthenticatorSetUp | null>(null);
 
@@ -163,12 +178,13 @@ function SetUp({ onDone }: { onDone: (recoveryCodes: string[]) => void }) {
     );
   }
 
-  return <FirstCode setUp={setUp} onDone={onDone} />;
+  return <FirstCode setUp={setUp} complete={complete} />;
 }
 
 /** Moving the authenticator to another device: the password and a code from the device in use, then set-up again. */
 function Move({ onDone }: { onDone: (recoveryCodes: string[]) => void }) {
   const api = useApiClient();
+  const complete = useComplete(onDone);
   const [setUp, setSetUp] = useState<AuthenticatorSetUp | null>(null);
 
   if (setUp === null) {
@@ -181,23 +197,17 @@ function Move({ onDone }: { onDone: (recoveryCodes: string[]) => void }) {
       />
     );
   }
-  return <FirstCode setUp={setUp} onDone={onDone} />;
+  return <FirstCode setUp={setUp} complete={complete} />;
 }
 
-/** The QR code and the secret for a new device, and the first code from it, which makes it the user's authenticator. */
-function FirstCode({ setUp, onDone }: { setUp: AuthenticatorSetUp; onDone: (recoveryCodes: string[]) => void }) {
-  const api = useApiClient();
-  const { refreshUser } = useAuth();
+/**
+ * The QR code and the secret for a new device, and the first code from it, which `complete` is given:
+ * it makes the device the user's authenticator.
+ */
+export function FirstCode({ setUp, complete }: { setUp: AuthenticatorSetUp; complete: (code: string) => Promise<void> }) {
   const [code, setCode] = useState("");
 
-  const confirm = useAsyncAction(
-    async () => {
-      onDone(await api.auth.completeAuthenticatorSetUp(code));
-      // Nothing is lost if this fails: the next load of the user says the same.
-      await refreshUser().catch(() => {});
-    },
-    { fallback: "The code could not be confirmed" }
-  );
+  const confirm = useAsyncAction(() => complete(code), { fallback: "The code could not be confirmed" });
 
   return (
     <form onSubmit={(e) => submit(e, confirm)} noValidate className="space-y-4">
@@ -269,7 +279,7 @@ function PasswordAndCode({
 }
 
 /** A set of recovery codes, shown once: nothing leads on until the user says they have saved it. */
-function RecoveryCodes({ codes, onSaved }: { codes: string[]; onSaved: () => void }) {
+export function RecoveryCodes({ codes, onSaved }: { codes: string[]; onSaved: () => void }) {
   const [saved, setSaved] = useState(false);
   const [copied, setCopied] = useState(false);
   const asText = codes.join("\n");
