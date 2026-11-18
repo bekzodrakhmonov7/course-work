@@ -49,6 +49,22 @@ describe("createFakeApi answers no question from an archived hub, as the server 
     expect((await api.chat.getSession(session.id)).messages).toEqual([]);
   });
 
+  it("answers someone who is not a member of an archived hub as in any hub, before saying it is archived", async () => {
+    const { api, hub, archive } = hubWithAMember();
+    const session = await api.chat.createSession({ hub_id: hub.id });
+    await archive();
+    api.state.currentUser = fakeUser({ email: "outsider@example.com" });
+
+    await expect(api.chat.createSession({ hub_id: hub.id })).rejects.toMatchObject({
+      status: 403,
+      message: "Hub access required",
+    });
+    await expect(eventsOf(api.chat.sendMessage(session.id, { content: "What is a hub?" }))).rejects.toMatchObject({
+      status: 404,
+    });
+    expect(api.state.messages).toEqual([]);
+  });
+
   it("still lists, shows and deletes the chat sessions of an archived hub", async () => {
     const { api, hub, archive } = hubWithAMember();
     const kept = await api.chat.createSession({ hub_id: hub.id, title: "Kept" });
