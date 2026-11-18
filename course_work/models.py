@@ -136,6 +136,16 @@ class Authenticator(Base):
     last_accepted_step: Mapped[int | None] = mapped_column(BigInteger)
 
 
+class RecoveryCode(Base):
+    """One of the recovery codes of a user's authenticator. Only its hash is kept; a used one stays, marked."""
+
+    __tablename__ = "recovery_codes"
+
+    code_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 # Whether the user has an authenticator, read in the same SELECT as the user.
 User.has_authenticator = column_property(
     select(Authenticator.user_id)

@@ -498,4 +498,82 @@ describe("createFakeApi decides two-step sign-in as the server does", () => {
       );
     });
   });
+
+  describe("recovery codes", () => {
+    /** Omar, signed in, with an authenticator just set up; the ten recovery codes set-up answered with. */
+    const setUp = async () => {
+      const omar = fakeUser({ email: "omar@example.com" });
+      const api = createFakeApi({ users: [omar], currentUser: omar });
+      await api.auth.beginAuthenticatorSetUp("password");
+      return { api, codes: await api.auth.completeAuthenticatorSetUp(api.state.authenticatorCode) };
+    };
+
+    it("answers a completed set-up with ten recovery codes", async () => {
+      const { codes } = await setUp();
+
+      expect(new Set(codes).size).toBe(10);
+    });
+
+    it("takes a recovery code in place of the code, once, whatever its letter case and separators, and says how many are left", async () => {
+      const { api, codes } = await setUp();
+
+      const first = await api.auth.signIn("omar@example.com", "password", codes[0]);
+      const second = await api.auth.signIn("omar@example.com", "password", codes[1].toLowerCase().replaceAll("-", " "));
+
+      expect(first.recoveryCodesLeft).toBe(9);
+      expect(second.recoveryCodesLeft).toBe(8);
+      await expect(api.auth.signIn("omar@example.com", "password", codes[0])).rejects.toMatchObject(WRONG_CODE);
+      // The authenticator is as it was, and its code says nothing of recovery codes.
+      const withTheAuthenticator = await api.auth.signIn("omar@example.com", "password", api.state.authenticatorCode);
+      expect(withTheAuthenticator.recoveryCodesLeft).toBeUndefined();
+    });
+
+    it("counts a wrong recovery code as a failed sign-in", async () => {
+      const { api, codes } = await setUp();
+      for (let i = 0; i < 5; i++) {
+        await expect(api.auth.signIn("omar@example.com", "password", "AAAA-AAAA-AAAA-AAAA")).rejects.toMatchObject(
+          WRONG_CODE
+        );
+      }
+
+      await expect(api.auth.signIn("omar@example.com", "password", codes[0])).rejects.toMatchObject(LOCKED_OUT);
+    });
+
+    it("gives a new set for the password and a code from the authenticator, and voids the old one", async () => {
+      const { api, codes: old } = await setUp();
+
+      const fresh = await api.auth.newRecoveryCodes("password", api.state.authenticatorCode);
+
+      expect(new Set(fresh).size).toBe(10);
+      expect(fresh.filter((code) => old.includes(code))).toEqual([]);
+      await expect(api.auth.signIn("omar@example.com", "password", old[0])).rejects.toMatchObject(WRONG_CODE);
+      expect((await api.auth.signIn("omar@example.com", "password", fresh[0])).recoveryCodesLeft).toBe(9);
+    });
+
+    it("refuses a new set on a wrong password or code, counting each, and to a user without an authenticator", async () => {
+      const { api, codes } = await setUp();
+
+      await expect(api.auth.newRecoveryCodes("wrong", api.state.authenticatorCode)).rejects.toMatchObject({
+        status: 400,
+        code: "wrong_current_password",
+      });
+      // A recovery code is not a code from the authenticator.
+      for (const wrong of ["000000", codes[0], codes[0], codes[0]]) {
+        await expect(api.auth.newRecoveryCodes("password", wrong)).rejects.toMatchObject({
+          status: 400,
+          code: "wrong_code",
+        });
+      }
+      await expect(api.auth.newRecoveryCodes("password", api.state.authenticatorCode)).rejects.toMatchObject(
+        LOCKED_OUT
+      );
+
+      const nina = fakeUser({ email: "nina@example.com" });
+      const other = createFakeApi({ users: [nina], currentUser: nina });
+      await expect(other.auth.newRecoveryCodes("password", other.state.authenticatorCode)).rejects.toMatchObject({
+        status: 409,
+        code: "no_authenticator",
+      });
+    });
+  });
 });

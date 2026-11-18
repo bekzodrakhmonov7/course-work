@@ -9,16 +9,27 @@ import { AuthenticatorModal } from "./authenticator-modal";
 afterEach(() => {
   cleanup();
   localStorage.clear();
+  vi.clearAllMocks();
 });
 
 const NOT_SET_UP = "No authenticator is set up. Signing in asks for your password only.";
 const SET_UP = "An authenticator is set up. Signing in asks for a code from it after your password.";
 
+const onClose = vi.fn();
+
 /** The dialog once the session is restored. */
 function Harness() {
   const { user } = useAuth();
-  return user ? <AuthenticatorModal onClose={vi.fn()} /> : null;
+  return user ? <AuthenticatorModal onClose={onClose} /> : null;
 }
+
+/** The recovery codes the dialog shows, once it shows them. */
+async function shownCodes(): Promise<string[]> {
+  const list = await screen.findByRole("list", { name: "Recovery codes", hidden: true });
+  return Array.from(list.querySelectorAll("li"), (item) => item.textContent ?? "");
+}
+
+const done = () => screen.getByRole("button", { name: "Done", hidden: true }) as HTMLButtonElement;
 
 async function openDialog(has_authenticator = false) {
   const { api, user } = signedInFakeApi({ currentUser: fakeUser({ email: "nina@example.com", has_authenticator }) });
@@ -79,18 +90,96 @@ describe("AuthenticatorModal", () => {
     expect(screen.getByText(api.state.authenticatorSecret)).toBeTruthy();
   });
 
-  it("sets the authenticator up on a right first code, and says so, here and when opened again", async () => {
+  it("sets the authenticator up on a right first code, then shows the recovery codes once and goes on only after the box is ticked", async () => {
     const { api, user } = await openDialog();
     await beginWith(api.state.signInPassword);
 
     await confirmWith(api.state.authenticatorCode);
 
-    expect(await screen.findByText(SET_UP)).toBeTruthy();
+    const codes = await shownCodes();
+    expect(codes).toEqual(api.state.recoveryCodes[user.id]);
+    expect(codes).toHaveLength(10);
     expect(user.has_authenticator).toBe(true);
     expect(screen.queryByText(api.state.authenticatorSecret)).toBeNull();
+    // Nothing leads on until the box is ticked: not the button, and not closing the dialog.
+    const box = screen.getByLabelText("I have saved these codes") as HTMLInputElement;
+    expect(box.checked).toBe(false);
+    expect(done().disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Close", hidden: true }));
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByRole("list", { name: "Recovery codes", hidden: true })).toBeTruthy();
+
+    fireEvent.click(box);
+    fireEvent.click(done());
+
+    expect(await screen.findByText(SET_UP)).toBeTruthy();
+    expect(screen.queryByRole("list", { name: "Recovery codes", hidden: true })).toBeNull();
 
     cleanup();
     renderWithApi(<Harness />, api);
     expect(await screen.findByText(SET_UP)).toBeTruthy();
+    expect(screen.queryByRole("list", { name: "Recovery codes", hidden: true })).toBeNull();
+  });
+
+  it("offers the recovery codes to copy and to download", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    const { api } = await openDialog();
+    await beginWith(api.state.signInPassword);
+    await confirmWith(api.state.authenticatorCode);
+    const codes = await shownCodes();
+
+    fireEvent.click(screen.getByRole("button", { name: "Copy", hidden: true }));
+
+    expect(writeText).toHaveBeenCalledWith(codes.join("\n"));
+    const download = screen.getByRole("link", { name: "Download", hidden: true });
+    expect(download.getAttribute("download")).toBe("recovery-codes.txt");
+    expect(decodeURIComponent(download.getAttribute("href") ?? "")).toBe(
+      `data:text/plain;charset=utf-8,${codes.join("\n")}\n`
+    );
+  });
+
+  describe("a new set of recovery codes", () => {
+    async function askWith(password: string, code: string) {
+      fireEvent.click(screen.getByRole("button", { name: "New recovery codes", hidden: true }));
+      fireEvent.change(screen.getByLabelText("Current password"), { target: { value: password } });
+      fireEvent.change(screen.getByLabelText("Code"), { target: { value: code } });
+      fireEvent.click(screen.getByRole("button", { name: "Get new recovery codes", hidden: true }));
+    }
+
+    it("is not offered to a user without an authenticator", async () => {
+      await openDialog();
+
+      expect(screen.queryByRole("button", { name: "New recovery codes", hidden: true })).toBeNull();
+    });
+
+    it("is given for the password and a code, shown once, and gone after the box is ticked", async () => {
+      const { api, user } = await openDialog(true);
+
+      await askWith(api.state.signInPassword, api.state.authenticatorCode);
+
+      const codes = await shownCodes();
+      expect(codes).toHaveLength(10);
+      expect(codes).toEqual(api.state.recoveryCodes[user.id]);
+      expect(done().disabled).toBe(true);
+
+      fireEvent.click(screen.getByLabelText("I have saved these codes"));
+      fireEvent.click(done());
+
+      expect(screen.getByText(SET_UP)).toBeTruthy();
+      expect(screen.queryByRole("list", { name: "Recovery codes", hidden: true })).toBeNull();
+      expect(screen.getByRole("button", { name: "New recovery codes", hidden: true })).toBeTruthy();
+    });
+
+    it("is refused on a wrong code, which is said, and the old set stays", async () => {
+      const { api, user } = await openDialog(true);
+      api.state.recoveryCodes[user.id] = ["AAAA-BBBB-CCCC-DDDD"];
+
+      await askWith(api.state.signInPassword, "000000");
+
+      expect(await screen.findByText("That code is not correct.")).toBeTruthy();
+      expect(screen.queryByRole("list", { name: "Recovery codes", hidden: true })).toBeNull();
+      expect(api.state.recoveryCodes[user.id]).toEqual(["AAAA-BBBB-CCCC-DDDD"]);
+    });
   });
 });

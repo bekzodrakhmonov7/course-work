@@ -15,6 +15,8 @@ from course_work.schemas import (
     PasswordChange,
     PasswordResetConfirm,
     PasswordResetRequest,
+    RecoveryCodes,
+    RecoveryCodesRenewal,
     Token,
     UnlockLinkRequest,
     UnlockLinkUse,
@@ -54,6 +56,8 @@ async def login(
     the password (ADR-0010). The password is judged first: only who typed the
     right one learns that a code is asked. Being asked for a code is neither a
     failed sign-in nor a successful one; a wrong code is a failed sign-in.
+    A recovery code is taken in place of the code, once, and the answer then
+    says how many are left.
     """
     email = form_data.username
     if await lockouts.is_locked_out(email=email):
@@ -80,12 +84,12 @@ async def login(
         await lockouts.record_failed_sign_in(email=email)
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="User is disabled")
     try:
-        await two_step_sign_in.check_at_sign_in(user, code=code)
+        recovery_codes_left = await two_step_sign_in.check_at_sign_in(user, code=code)
     except WrongCode:
         await lockouts.record_failed_sign_in(email=email)
         raise
     await lockouts.record_successful_sign_in(email=email)
-    return Token(access_token=create_access_token(user.id))
+    return Token(access_token=create_access_token(user.id), recovery_codes_left=recovery_codes_left)
 
 
 @router.post("/unlock-link", status_code=status.HTTP_204_NO_CONTENT)
@@ -175,7 +179,7 @@ async def begin_authenticator_set_up(
     return AuthenticatorSetUp(secret=secret, otpauth_uri=otpauth_uri)
 
 
-@router.post("/authenticator/confirm", status_code=status.HTTP_204_NO_CONTENT)
+@router.post("/authenticator/confirm", response_model=RecoveryCodes)
 @limiter.limit("5/minute")
 async def complete_authenticator_set_up(
     request: Request,
@@ -183,19 +187,48 @@ async def complete_authenticator_set_up(
     current_user: User = Depends(get_current_user),
     lockouts: Lockouts = Depends(get_lockouts),
     two_step_sign_in: TwoStepSignIn = Depends(get_two_step_sign_in),
-) -> Response:
+) -> RecoveryCodes:
     """Completes set-up with a first code from the authenticator. Sessions already open keep working.
 
-    A wrong code counts as a failed sign-in for the user's address.
+    The answer is the user's recovery codes, shown this once. A wrong code
+    counts as a failed sign-in for the user's address.
     """
     if await lockouts.is_locked_out(email=current_user.email):
         raise LockedOut()
     try:
-        await two_step_sign_in.complete_set_up(current_user, code=payload.code)
+        recovery_codes = await two_step_sign_in.complete_set_up(current_user, code=payload.code)
     except WrongCode:
         await lockouts.record_failed_sign_in(email=current_user.email)
         raise
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
+    return RecoveryCodes(recovery_codes=recovery_codes)
+
+
+@router.post("/authenticator/recovery-codes", response_model=RecoveryCodes)
+@limiter.limit("5/minute")
+async def new_recovery_codes(
+    request: Request,
+    payload: RecoveryCodesRenewal,
+    current_user: User = Depends(get_current_user),
+    lockouts: Lockouts = Depends(get_lockouts),
+    two_step_sign_in: TwoStepSignIn = Depends(get_two_step_sign_in),
+) -> RecoveryCodes:
+    """Gives the signed-in user a new set of recovery codes, shown this once. The old set is void from that moment.
+
+    The password and a code from the authenticator are asked. A wrong one
+    counts as a failed sign-in for the user's address, and during a lockout
+    the request is refused, as changing the password is.
+    """
+    if await lockouts.is_locked_out(email=current_user.email):
+        raise LockedOut()
+    if not verify_password(payload.password, current_user.password_hash):
+        await lockouts.record_failed_sign_in(email=current_user.email)
+        raise WrongCurrentPassword()
+    try:
+        recovery_codes = await two_step_sign_in.new_recovery_codes(current_user, code=payload.code)
+    except WrongCode:
+        await lockouts.record_failed_sign_in(email=current_user.email)
+        raise
+    return RecoveryCodes(recovery_codes=recovery_codes)
 
 
 @router.post("/password-reset", status_code=status.HTTP_204_NO_CONTENT)

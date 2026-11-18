@@ -310,11 +310,12 @@ describe("createApiClient: auth", () => {
     const fetchMock = vi
       .fn<typeof fetch>()
       .mockResolvedValueOnce(jsonResponse(setUp))
-      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+      .mockResolvedValueOnce(jsonResponse({ recovery_codes: ["AAAA-BBBB-CCCC-DDDD", "EEEE-FFFF-GGGG-HHHH"] }));
     const { client } = makeClient(fetchMock);
 
     expect(await client.auth.beginAuthenticatorSetUp("the-password")).toEqual(setUp);
-    await client.auth.completeAuthenticatorSetUp("123456");
+    // Completing answers with the recovery codes.
+    expect(await client.auth.completeAuthenticatorSetUp("123456")).toEqual(["AAAA-BBBB-CCCC-DDDD", "EEEE-FFFF-GGGG-HHHH"]);
 
     const [begin, complete] = fetchMock.mock.calls;
     expect(String(begin[0])).toBe("/api/auth/authenticator/set-up");
@@ -325,6 +326,33 @@ describe("createApiClient: auth", () => {
       expect(init?.method).toBe("POST");
       expect(init?.headers).toMatchObject({ Authorization: "Bearer tok-1" });
     }
+  });
+
+  it("signIn says how many recovery codes are left when the server says so, and otherwise nothing", async () => {
+    const user = { id: "u1", email: "a@b.c", role: "user" };
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(jsonResponse({ access_token: "fresh", token_type: "bearer", recovery_codes_left: 0 }))
+      .mockResolvedValueOnce(jsonResponse(user))
+      .mockResolvedValueOnce(jsonResponse({ access_token: "fresh", token_type: "bearer", recovery_codes_left: null }))
+      .mockResolvedValueOnce(jsonResponse(user));
+    const { client } = makeClient(fetchMock, { getToken: () => null });
+
+    expect((await client.auth.signIn("a@b.c", "secret", "AAAA-BBBB-CCCC-DDDD")).recoveryCodesLeft).toBe(0);
+    expect((await client.auth.signIn("a@b.c", "secret", "123456")).recoveryCodesLeft).toBeUndefined();
+  });
+
+  it("asks for a new set of recovery codes with the password, a code and the session's token", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(jsonResponse({ recovery_codes: ["AAAA-BBBB-CCCC-DDDD"] }));
+    const { client } = makeClient(fetchMock);
+
+    expect(await client.auth.newRecoveryCodes("the-password", "123456")).toEqual(["AAAA-BBBB-CCCC-DDDD"]);
+
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(String(url)).toBe("/api/auth/authenticator/recovery-codes");
+    expect(init?.method).toBe("POST");
+    expect(JSON.parse(init?.body as string)).toEqual({ password: "the-password", code: "123456" });
+    expect(init?.headers).toMatchObject({ Authorization: "Bearer tok-1" });
   });
 
   it("accepting an invitation sends no session, even when one exists, then loads the new user with the token it got", async () => {

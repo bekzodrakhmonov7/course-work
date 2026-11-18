@@ -41,6 +41,10 @@ function Login() {
   // The second step: the password was accepted and the user has an authenticator.
   const [codeNeeded, setCodeNeeded] = useState(false);
   const [code, setCode] = useState("");
+  // On the second step, a recovery code is typed in place of the code from the authenticator.
+  const [usingRecoveryCode, setUsingRecoveryCode] = useState(false);
+  // How many recovery codes are left, once one has signed the person in.
+  const [recoveryCodesLeft, setRecoveryCodesLeft] = useState<number | null>(null);
   // The address the last sign-in was refused for because it is locked out, as it was typed.
   const [lockedOutAddress, setLockedOutAddress] = useState<string | null>(null);
   const [linkAsked, setLinkAsked] = useState(false);
@@ -48,8 +52,9 @@ function Login() {
   const [linkButtonResting, setLinkButtonResting] = useState(false);
 
   useEffect(() => {
-    if (user) router.push("/dashboard");
-  }, [user, router]);
+    // Not from the code step: it goes on by itself, and after a recovery code only once it has said how many are left.
+    if (user && !codeNeeded) router.push("/dashboard");
+  }, [user, codeNeeded, router]);
 
   useEffect(() => {
     if (!linkButtonResting) return;
@@ -64,10 +69,13 @@ function Login() {
       setLinkAsked(false);
       if (!email.trim()) throw new Error("Email is required");
       if (!password) throw new Error("Password is required");
-      if (codeNeeded && !code.trim()) throw new Error("Code is required");
+      if (codeNeeded && !code.trim()) {
+        throw new Error(usingRecoveryCode ? "Recovery code is required" : "Code is required");
+      }
+      let left: number | undefined;
       try {
         // The address and the password go again with the code: the server keeps nothing between the steps.
-        await signIn(email, password, codeNeeded ? code : undefined);
+        left = (await signIn(email, password, codeNeeded ? code : undefined)).recoveryCodesLeft;
       } catch (err) {
         if (err instanceof ApiError && err.code === CODE_NEEDED) {
           // Not a failure: the next step.
@@ -77,7 +85,8 @@ function Login() {
         if (err instanceof ApiError && err.code === LOCKOUT) setLockedOutAddress(email);
         throw err;
       }
-      router.push("/dashboard");
+      if (left === undefined) router.push("/dashboard");
+      else setRecoveryCodesLeft(left);
     },
     { fallback: "Login failed" }
   );
@@ -95,6 +104,33 @@ function Login() {
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
     void submit.run();
+  }
+
+  function swapCodeField() {
+    setUsingRecoveryCode(!usingRecoveryCode);
+    setCode("");
+    submit.reset();
+  }
+
+  if (recoveryCodesLeft !== null) {
+    return (
+      <SignedOutCard title="Sign in to Course Work" subtitle="Continue your knowledge journey">
+        <div className="w-full space-y-4">
+          <p role="status" className="text-center text-sm text-[#0F172A]">
+            You signed in with a recovery code.{" "}
+            {recoveryCodesLeft === 1 ? "1 recovery code is left." : `${recoveryCodesLeft} recovery codes are left.`}
+          </p>
+          <Button
+            type="button"
+            size="lg"
+            className="w-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white shadow-sm active:scale-[0.98]"
+            onClick={() => router.push("/dashboard")}
+          >
+            Continue
+          </Button>
+        </div>
+      </SignedOutCard>
+    );
   }
 
   return (
@@ -130,23 +166,49 @@ function Login() {
 
         {codeNeeded ? (
           <>
-            <p className="text-center text-sm text-[#0F172A]">Enter the code from your authenticator.</p>
-            <Input
-              id="code"
-              label="Code"
-              inputMode="numeric"
-              placeholder="123456"
-              value={code}
-              onChange={(e) => setCode(e.target.value)}
-              autoComplete="one-time-code"
-              autoFocus
-            />
-            <div className="text-right">
+            {usingRecoveryCode ? (
+              <>
+                <p className="text-center text-sm text-[#0F172A]">Enter one of your recovery codes.</p>
+                <Input
+                  // A field of its own, not the code field relabelled: the browser must not offer a code here.
+                  key="recovery-code"
+                  id="recovery-code"
+                  label="Recovery code"
+                  placeholder="XXXX-XXXX-XXXX-XXXX"
+                  value={code}
+                  onChange={(e) => setCode(e.target.value)}
+                  autoComplete="off"
+                  autoCapitalize="characters"
+                  spellCheck={false}
+                  autoFocus
+                />
+              </>
+            ) : (
+              <>
+                <p className="text-center text-sm text-[#0F172A]">Enter the code from your authenticator.</p>
+                <Input
+                  key="code"
+                  id="code"
+                  label="Code"
+                  inputMode="numeric"
+                  placeholder="123456"
+                  value={code}
+                  onChange={(e) => setCode(e.target.value)}
+                  autoComplete="one-time-code"
+                  autoFocus
+                />
+              </>
+            )}
+            <div className="flex justify-between">
+              <button type="button" className="text-sm text-[#2563EB] hover:underline" onClick={swapCodeField}>
+                {usingRecoveryCode ? "Use a code from your authenticator instead" : "Use a recovery code instead"}
+              </button>
               <button
                 type="button"
                 className="text-sm text-[#2563EB] hover:underline"
                 onClick={() => {
                   setCodeNeeded(false);
+                  setUsingRecoveryCode(false);
                   setCode("");
                   submit.reset();
                 }}

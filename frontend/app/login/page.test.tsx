@@ -4,10 +4,10 @@ import { createFakeApi, fakeUser } from "@/lib/api/fake";
 import { renderWithApi } from "@/test/render-with-api";
 import LoginPage from "./page";
 
-const navigation = vi.hoisted(() => ({ query: "" }));
+const navigation = vi.hoisted(() => ({ query: "", push: vi.fn() }));
 
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn() }),
+  useRouter: () => ({ push: navigation.push, replace: vi.fn(), back: vi.fn() }),
   useSearchParams: () => new URLSearchParams(navigation.query),
 }));
 
@@ -15,6 +15,7 @@ afterEach(() => {
   cleanup();
   localStorage.clear();
   navigation.query = "";
+  navigation.push.mockClear();
 });
 
 const LOCKED_OUT =
@@ -209,6 +210,81 @@ describe("LoginPage", () => {
       expect(screen.queryByText(WRONG_CODE)).toBeNull();
       expect(screen.getByRole("button", { name: "Email me a link" })).toBeTruthy();
       expect(api.state.currentUser).toBeNull();
+    });
+
+    describe("with a recovery code", () => {
+      const RECOVERY_CODES = ["AAAA-BBBB-CCCC-DDDD", "EEEE-FFFF-GGGG-HHHH"];
+      const USE_A_RECOVERY_CODE = "Use a recovery code instead";
+
+      /** The wiki with Nina's recovery codes, and the page on the code step. */
+      async function onTheCodeStep() {
+        const nina = fakeUser({ email: "nina@example.com", has_authenticator: true });
+        const api = createFakeApi({ users: [nina], recoveryCodes: { [nina.id]: [...RECOVERY_CODES] } });
+        renderWithApi(<LoginPage />, api);
+        await signIn("nina@example.com", api.state.signInPassword);
+        return api;
+      }
+
+      async function enterRecoveryCode(code: string) {
+        fireEvent.change(screen.getByLabelText("Recovery code"), { target: { value: code } });
+        fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+      }
+
+      it("swaps to the recovery-code field and back, emptying the field on the way", async () => {
+        await onTheCodeStep();
+        fireEvent.change(screen.getByLabelText("Code"), { target: { value: "123" } });
+
+        fireEvent.click(screen.getByRole("button", { name: USE_A_RECOVERY_CODE }));
+
+        expect((screen.getByLabelText("Recovery code") as HTMLInputElement).value).toBe("");
+        expect(screen.queryByLabelText("Code")).toBeNull();
+        expect(screen.queryByText("Enter the code from your authenticator.")).toBeNull();
+        expect(screen.queryByRole("button", { name: USE_A_RECOVERY_CODE })).toBeNull();
+
+        fireEvent.click(screen.getByRole("button", { name: "Use a code from your authenticator instead" }));
+
+        expect(screen.getByLabelText("Code")).toBeTruthy();
+        expect(screen.queryByLabelText("Recovery code")).toBeNull();
+        expect(screen.getByRole("button", { name: USE_A_RECOVERY_CODE })).toBeTruthy();
+      });
+
+      it("signs in, says how many recovery codes are left, and goes on when the person says so", async () => {
+        const api = await onTheCodeStep();
+        const sent = vi.spyOn(api.auth, "signIn");
+        fireEvent.click(screen.getByRole("button", { name: USE_A_RECOVERY_CODE }));
+
+        await enterRecoveryCode("aaaa bbbb cccc dddd");
+
+        expect(await screen.findByText("You signed in with a recovery code. 1 recovery code is left.")).toBeTruthy();
+        expect(sent.mock.calls.at(-1)).toEqual(["nina@example.com", api.state.signInPassword, "aaaa bbbb cccc dddd"]);
+        expect(api.state.currentUser?.email).toBe("nina@example.com");
+        // The person reads the number before the page moves on.
+        expect(navigation.push).not.toHaveBeenCalled();
+
+        fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+
+        expect(navigation.push).toHaveBeenCalledWith("/dashboard");
+      });
+
+      it("says how many are left also when the recovery code was typed into the field for the authenticator's code", async () => {
+        await onTheCodeStep();
+
+        await enterCode(RECOVERY_CODES[1]);
+
+        expect(await screen.findByText("You signed in with a recovery code. 1 recovery code is left.")).toBeTruthy();
+        expect(navigation.push).not.toHaveBeenCalled();
+      });
+
+      it("shows 'That code is not correct.' on a wrong recovery code and stays on the recovery-code field", async () => {
+        const api = await onTheCodeStep();
+        fireEvent.click(screen.getByRole("button", { name: USE_A_RECOVERY_CODE }));
+
+        await enterRecoveryCode("ZZZZ-ZZZZ-ZZZZ-ZZZZ");
+
+        expect(await screen.findByText(WRONG_CODE)).toBeTruthy();
+        expect(screen.getByLabelText("Recovery code")).toBeTruthy();
+        expect(api.state.currentUser).toBeNull();
+      });
     });
 
     it("goes back to the address and the password", async () => {

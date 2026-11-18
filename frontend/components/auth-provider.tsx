@@ -15,14 +15,18 @@ import {
   type ApiClient,
   type InvitationAcceptPayload,
   type PasswordResetPayload,
+  type SignInResult,
   type UserPublic,
 } from "@/lib/api";
 
 interface AuthContextValue {
   user: UserPublic | null;
   isLoading: boolean;
-  /** `code` is the code from the user's authenticator, sent once sign-in has asked for it. */
-  signIn: (email: string, password: string, code?: string) => Promise<UserPublic>;
+  /**
+   * `code` is the code from the user's authenticator, or a recovery code in its place, sent once
+   * sign-in has asked for it. After a recovery code the result says how many are left.
+   */
+  signIn: (email: string, password: string, code?: string) => Promise<SignInResult>;
   /** Loads the signed-in user again, after something about them changed. */
   refreshUser: () => Promise<void>;
   /**
@@ -112,7 +116,7 @@ export function AuthProvider({ children, client }: { children: ReactNode; client
     async (email: string, password: string, code?: string) => {
       const result = await api.auth.signIn(email, password, code);
       setSession(result.token, result.user);
-      return result.user;
+      return result;
     },
     [api, setSession]
   );

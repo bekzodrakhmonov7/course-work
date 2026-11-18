@@ -52,7 +52,7 @@ async def add_user_with_authenticator(client: WikiClient, email: str) -> str:
     """Store a user and set up their authenticator over HTTP; its secret. The clock then moves one step on."""
     header = signed_in(await add_user(client, email))
     secret = (await begin_set_up(client, header)).json()["secret"]
-    assert (await complete_set_up(client, header, code_of(client, secret))).status_code == 204
+    assert (await complete_set_up(client, header, code_of(client, secret))).status_code == 200
     # The first code is spent; the next step has a fresh one.
     client.clock.pass_(seconds=30)
     return secret
@@ -120,7 +120,7 @@ async def test_a_wrong_first_code_confirms_nothing_and_a_right_one_does(client, 
 
     confirmed = await complete_set_up(client, header, code_of(client, secret))
 
-    assert confirmed.status_code == 204, confirmed.text
+    assert confirmed.status_code == 200, confirmed.text
     me = await client.get("/auth/me", headers=header)
     # The session that was open keeps working.
     assert me.status_code == 200
@@ -153,7 +153,7 @@ async def test_beginning_again_replaces_the_pending_set_up(client):
     assert first != second
 
     assert (await complete_set_up(client, header, code_of(client, first))).json() == WRONG_CODE
-    assert (await complete_set_up(client, header, code_of(client, second))).status_code == 204
+    assert (await complete_set_up(client, header, code_of(client, second))).status_code == 200
 
 
 async def test_a_code_cannot_be_confirmed_before_set_up_began_nor_set_up_begun_over_an_authenticator(client):

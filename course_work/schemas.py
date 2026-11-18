@@ -11,6 +11,8 @@ from course_work.services.attachments import is_image
 class Token(BaseModel):
     access_token: str
     token_type: str = "bearer"
+    # Set when the sign-in used a recovery code: how many of the user's are left.
+    recovery_codes_left: int | None = None
 
 
 class PasswordChange(BaseModel):
@@ -37,6 +39,19 @@ class AuthenticatorSetUp(BaseModel):
 class AuthenticatorCode(BaseModel):
     """The first code from the authenticator, which completes its set-up."""
 
+    code: str
+
+
+class RecoveryCodes(BaseModel):
+    """A user's new set of recovery codes. This answer is the only time the wiki shows them."""
+
+    recovery_codes: list[str]
+
+
+class RecoveryCodesRenewal(BaseModel):
+    """What asks for a new set of recovery codes: the signed-in user's password and a code from their authenticator."""
+
+    password: str
     code: str
 
 

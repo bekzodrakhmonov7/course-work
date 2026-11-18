@@ -19,7 +19,7 @@ from course_work.services.pages import NotFound, PageError
 from course_work.services.password_resets import ResetLinkNotValid
 from course_work.services.search_index import DoclingExtractor, SearchIndex
 from course_work.services.storage import get_storage_service
-from course_work.services.two_step_sign_in import CodeNeeded, SetUpRefused, WrongCode
+from course_work.services.two_step_sign_in import CodeNeeded, NoAuthenticator, SetUpRefused, WrongCode
 
 # The HTTP status that tells the client about each refused attachment operation.
 _ATTACHMENT_REFUSALS = (
@@ -151,6 +151,10 @@ def create_app() -> FastAPI:
         return JSONResponse(
             status_code=401 if exc.at_sign_in else 400, content={"detail": str(exc), "code": "wrong_code"}
         )
+
+    @app.exception_handler(NoAuthenticator)
+    async def no_authenticator_handler(request: Request, exc: NoAuthenticator):
+        return JSONResponse(status_code=409, content={"detail": str(exc), "code": "no_authenticator"})
 
     @app.exception_handler(SetUpRefused)
     async def set_up_refused_handler(request: Request, exc: SetUpRefused):

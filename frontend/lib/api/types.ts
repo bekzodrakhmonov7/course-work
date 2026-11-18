@@ -6,6 +6,7 @@ export type HubRole = "viewer" | "editor" | "admin";
 export interface TokenResponse {
   access_token: string;
   token_type: string;
+  recovery_codes_left?: number | null;
 }
 
 export interface UserPublic {
@@ -46,6 +47,8 @@ export interface PasswordResetPayload {
 export interface SignInResult {
   token: string;
   user: UserPublic;
+  /** Set when the sign-in used a recovery code: how many of the user's are left. */
+  recoveryCodesLeft?: number;
 }
 
 export interface HubPublic {

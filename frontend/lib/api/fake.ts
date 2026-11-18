@@ -63,6 +63,8 @@ export interface FakeApiState {
   authenticatorSecret: string;
   /** The ids of the users whose set-up of an authenticator is pending. */
   authenticatorSetUpsBegun: string[];
+  /** The recovery codes each user has left, by the user's id. */
+  recoveryCodes: Record<string, string[]>;
 }
 
 export interface FakeApi extends ApiClient {
@@ -173,6 +175,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     authenticatorCode: "123456",
     authenticatorSecret: "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP",
     authenticatorSetUpsBegun: [],
+    recoveryCodes: {},
     ...seed,
   };
 
@@ -298,6 +301,16 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     refuseDuringALockout(address);
     return { user, address };
   };
+  // As the backend does: letter case and separators, as typed, do not matter.
+  const asStored = (recoveryCode: string) => recoveryCode.toUpperCase().replace(/[^A-Z0-9]/g, "");
+  let recoveryCodeSets = 0;
+  /** Gives the user a new set of ten recovery codes, voiding the set they had. */
+  const issueRecoveryCodes = (user: UserPublic): string[] => {
+    const set = String(++recoveryCodeSets).padStart(4, "0");
+    const codes = Array.from({ length: 10 }, (_, i) => `FAKE-${set}-CODE-${String(i).padStart(4, "0")}`);
+    state.recoveryCodes[user.id] = [...codes];
+    return codes;
+  };
 
   const api: FakeApi = {
     state,
@@ -312,19 +325,26 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
           if (user && passwordIsRight) throw new ApiError("User is disabled", 403);
           throw new ApiError("Incorrect email or password", 401);
         }
+        let recoveryCodesLeft: number | undefined;
         if (user.has_authenticator) {
           // Neither a failed sign-in nor a successful one: the count stays as it is.
           if (!code) {
             throw new ApiError("Enter the code from your authenticator.", 401, undefined, { code: CODE_NEEDED });
           }
           if (code !== state.authenticatorCode) {
-            recordFailedSignIn(address);
-            throw wrongCode(401);
+            // A recovery code is taken in its place, once.
+            const left = (state.recoveryCodes[user.id] ?? []).filter((c) => asStored(c) !== asStored(code));
+            if (left.length === (state.recoveryCodes[user.id] ?? []).length) {
+              recordFailedSignIn(address);
+              throw wrongCode(401);
+            }
+            state.recoveryCodes[user.id] = left;
+            recoveryCodesLeft = left.length;
           }
         }
         delete state.failedSignIns[address];
         state.currentUser = user;
-        return { token: `fake-token-${user.id}`, user };
+        return { token: `fake-token-${user.id}`, user, recoveryCodesLeft };
       },
       me: async (token) => {
         const user = state.users.find((u) => token === `fake-token-${u.id}`);
@@ -379,6 +399,24 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         }
         state.authenticatorSetUpsBegun = state.authenticatorSetUpsBegun.filter((id) => id !== user.id);
         user.has_authenticator = true;
+        return issueRecoveryCodes(user);
+      },
+      newRecoveryCodes: async (password, code) => {
+        const { user, address } = requireUserNotLockedOut();
+        if (password !== state.signInPassword) {
+          recordFailedSignIn(address);
+          throw new ApiError("The current password is not correct", 400, undefined, {
+            code: "wrong_current_password",
+          });
+        }
+        if (!user.has_authenticator) {
+          throw new ApiError("No authenticator is set up.", 409, undefined, { code: "no_authenticator" });
+        }
+        if (code !== state.authenticatorCode) {
+          recordFailedSignIn(address);
+          throw wrongCode(400);
+        }
+        return issueRecoveryCodes(user);
       },
       // No session is needed, and the answer says nothing about the address.
       requestPasswordReset: async (email) => {

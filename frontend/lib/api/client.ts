@@ -52,6 +52,7 @@ export interface ApiClient {
     /**
      * `code` is the code from the user's authenticator. Without it, a user who has an authenticator
      * is refused with the code "code_needed": send the address and the password again with the code.
+     * A recovery code goes in the place of `code`; the result then says how many are left.
      */
     signIn(email: string, password: string, code?: string): Promise<SignInResult>;
     me(token: string): Promise<UserPublic>;
@@ -62,8 +63,16 @@ export interface ApiClient {
      * Sign-in stays as it is until a first code is confirmed; beginning again replaces the secret.
      */
     beginAuthenticatorSetUp(password: string): Promise<AuthenticatorSetUp>;
-    /** Completes set-up with a first code from the authenticator; the session stays as it is. */
-    completeAuthenticatorSetUp(code: string): Promise<void>;
+    /**
+     * Completes set-up with a first code from the authenticator; the session stays as it is.
+     * Resolves with the user's recovery codes, which no later request returns.
+     */
+    completeAuthenticatorSetUp(code: string): Promise<string[]>;
+    /**
+     * A new set of recovery codes for the signed-in user, proving their password and a code
+     * from the authenticator. The old set is void from that moment.
+     */
+    newRecoveryCodes(password: string, code: string): Promise<string[]>;
     /**
      * Asks for a reset link to be emailed to the address. Needs no session.
      * Resolves the same way whether or not the address belongs to a user.
@@ -230,6 +239,12 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
     return { token: tokenRes.access_token, user: await me(tokenRes.access_token) };
   }
 
+  /** Posts JSON with the session to an endpoint that answers with a new set of recovery codes. */
+  async function recoveryCodesFrom(path: string, payload: unknown): Promise<string[]> {
+    const answer = await request<{ recovery_codes: string[] }>(path, { method: "POST", body: json(payload) });
+    return answer.recovery_codes;
+  }
+
   async function* streamEvents(res: Response): AsyncGenerator<ChatStreamEvent> {
     const reader = res.body?.getReader();
     if (!reader) throw new ApiError("No response body", res.status, "unknown");
@@ -265,14 +280,14 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
           auth: { kind: "none" },
         });
         const user = await me(tokenRes.access_token);
-        return { token: tokenRes.access_token, user };
+        return { token: tokenRes.access_token, user, recoveryCodesLeft: tokenRes.recovery_codes_left ?? undefined };
       },
       me,
       changePassword: (payload) => request<void>("/auth/password", { method: "POST", body: json(payload) }),
       beginAuthenticatorSetUp: (password) =>
         request<AuthenticatorSetUp>("/auth/authenticator/set-up", { method: "POST", body: json({ password }) }),
-      completeAuthenticatorSetUp: (code) =>
-        request<void>("/auth/authenticator/confirm", { method: "POST", body: json({ code }) }),
+      completeAuthenticatorSetUp: (code) => recoveryCodesFrom("/auth/authenticator/confirm", { code }),
+      newRecoveryCodes: (password, code) => recoveryCodesFrom("/auth/authenticator/recovery-codes", { password, code }),
       requestPasswordReset: (email) =>
         request<void>("/auth/password-reset", { method: "POST", body: json({ email }), auth: { kind: "none" } }),
       requestUnlockLink: (email) =>

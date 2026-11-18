@@ -1,22 +1,27 @@
 """Two-step sign-in: a user's authenticator, and the code it gives after the password (ADR-0010).
 
 The codes follow RFC 6238. The secret they are worked out from is kept
-encrypted, so a copy of the database gives nobody a second step.
+encrypted, so a copy of the database gives nobody a second step. A recovery
+code is accepted once in place of a code, and only its hash is kept.
 """
 
+import base64
+import hashlib
 import hmac
 import logging
+import re
+import secrets
 from collections.abc import Callable
 from datetime import datetime
 from typing import Any
 
 import pyotp
 from cryptography.fernet import Fernet
-from sqlalchemy import select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from course_work.models import Authenticator, User
+from course_work.models import Authenticator, RecoveryCode, User
 from course_work.services.mail import Email, Mailer, MailError, notice_email
 
 logger = logging.getLogger(__name__)
@@ -27,6 +32,9 @@ CODE_STEP_SECONDS = 30
 CODE_STEP_TOLERANCE = 1
 # 160 bits, in base32.
 _SECRET_LENGTH = 32
+RECOVERY_CODES_IN_A_SET = 10
+# 80 random bits: too many to guess, even for whoever holds the hashes.
+_RECOVERY_CODE_BYTES = 10
 
 
 class CodeNeeded(Exception):
@@ -45,6 +53,13 @@ class WrongCode(Exception):
         self.at_sign_in = at_sign_in
 
 
+class NoAuthenticator(Exception):
+    """What was asked is done with an authenticator, and the user has none."""
+
+    def __init__(self) -> None:
+        super().__init__("No authenticator is set up.")
+
+
 class SetUpRefused(Exception):
     """Set-up cannot go on from where the user's authenticator stands. `str()` of it says why."""
 
@@ -53,7 +68,7 @@ class TwoStepSignIn:
     """The wiki's two-step sign-in, for one request.
 
     `check_at_sign_in` is a part of the sign-in attempt, and whoever records
-    the attempt's outcome commits. `begin_set_up` and `complete_set_up` commit.
+    the attempt's outcome commits. The others commit.
     """
 
     def __init__(
@@ -98,10 +113,11 @@ class TwoStepSignIn:
         await self._session.commit()
         return secret, address
 
-    async def complete_set_up(self, user: User, *, code: str) -> None:
+    async def complete_set_up(self, user: User, *, code: str) -> list[str]:
         """Confirm the pending set-up with a first code. From now on the user signs in with a code.
 
-        The user is emailed that it happened. Commits.
+        Returns the user's recovery codes, which are shown this once. The user
+        is emailed that it happened. Commits.
 
         Raises `SetUpRefused` when no set-up is pending and `WrongCode` when the code is not right.
         """
@@ -112,6 +128,7 @@ class TwoStepSignIn:
             raise WrongCode()
         authenticator.confirmed_at = self._now()
         email = user.email
+        recovery_codes = await self._issue_recovery_codes(user)
         await self._session.commit()
         # A warning: the application sets up no logging, so INFO is never written.
         logger.warning("Authenticator set up for %r", email)
@@ -126,20 +143,81 @@ class TwoStepSignIn:
                 ),
             ),
         )
+        return recovery_codes
 
-    async def check_at_sign_in(self, user: User, *, code: str | None) -> None:
+    async def check_at_sign_in(self, user: User, *, code: str | None) -> int | None:
         """Judge the second step of a sign-in whose password was right. The caller commits.
 
-        A user without an authenticator passes. Raises `CodeNeeded` when the
-        user has one and no code came, and `WrongCode` when the code is not right.
+        A user without an authenticator passes. `code` is a code from the
+        authenticator or, in its place, a recovery code. A recovery code is
+        spent by this, the user is emailed, and the answer is how many they
+        have left; otherwise the answer is None.
+
+        Raises `CodeNeeded` when the user has an authenticator and no code
+        came, and `WrongCode` when the code is not right.
         """
         authenticator = await self._locked_authenticator_of(user)
         if authenticator is None or authenticator.confirmed_at is None:
-            return
+            return None
         if not code:
             raise CodeNeeded()
-        if not self._accept(authenticator, code):
+        if self._accept(authenticator, code):
+            return None
+        # Whoever holds the authenticator's row is the only one spending this user's recovery codes.
+        spent = await self._session.scalar(
+            update(RecoveryCode)
+            .where(
+                RecoveryCode.user_id == user.id,
+                RecoveryCode.code_hash == _recovery_code_hash(code),
+                RecoveryCode.used_at.is_(None),
+            )
+            .values(used_at=self._now())
+            .returning(RecoveryCode.code_hash)
+        )
+        if spent is None:
             raise WrongCode(at_sign_in=True)
+        left = await self._session.scalar(
+            select(func.count())
+            .select_from(RecoveryCode)
+            .where(RecoveryCode.user_id == user.id, RecoveryCode.used_at.is_(None))
+        )
+        logger.warning("Recovery code used to sign in as %r, %d left", user.email, left)
+        are_left = "1 recovery code is left" if left == 1 else f"{left} recovery codes are left"
+        self._defer(
+            self._send,
+            notice_email(
+                to=user.email,
+                subject=f"A recovery code was used to sign in to your account at {self._wiki_name}",
+                what_happened=(
+                    f"A recovery code was used to sign in to your account at {self._wiki_name}. {are_left}."
+                ),
+            ),
+        )
+        return left
+
+    async def new_recovery_codes(self, user: User, *, code: str) -> list[str]:
+        """Give the user a new set of recovery codes, shown this once. The old set is void from now. Commits.
+
+        The caller has checked the password. `code` is a code from the
+        authenticator; a recovery code does not do.
+
+        Raises `NoAuthenticator` when the user has none and `WrongCode` when the code is not right.
+        """
+        authenticator = await self._locked_authenticator_of(user)
+        if authenticator is None or authenticator.confirmed_at is None:
+            raise NoAuthenticator()
+        if not self._accept(authenticator, code):
+            raise WrongCode()
+        recovery_codes = await self._issue_recovery_codes(user)
+        await self._session.commit()
+        return recovery_codes
+
+    async def _issue_recovery_codes(self, user: User) -> list[str]:
+        """Give the user a new set of recovery codes, voiding the set they had. The caller commits."""
+        await self._session.execute(delete(RecoveryCode).where(RecoveryCode.user_id == user.id))
+        codes = [_new_recovery_code() for _ in range(RECOVERY_CODES_IN_A_SET)]
+        self._session.add_all(RecoveryCode(user_id=user.id, code_hash=_recovery_code_hash(code)) for code in codes)
+        return codes
 
     async def _locked_authenticator_of(self, user: User) -> Authenticator | None:
         # The row is locked so that the same code sent twice at once is accepted once.
@@ -172,3 +250,14 @@ class TwoStepSignIn:
         except MailError:
             # The person was already answered; the notice is lost, the change stands.
             logger.exception("An email about an authenticator could not be sent")
+
+
+def _new_recovery_code() -> str:
+    """A random recovery code, in groups of four for reading."""
+    code = base64.b32encode(secrets.token_bytes(_RECOVERY_CODE_BYTES)).decode()
+    return "-".join(code[start : start + 4] for start in range(0, len(code), 4))
+
+
+def _recovery_code_hash(code: str) -> str:
+    """What the database keeps of a recovery code. Letter case and separators, as typed, do not matter."""
+    return hashlib.sha256(re.sub(r"[^A-Z0-9]", "", code.upper()).encode()).hexdigest()
