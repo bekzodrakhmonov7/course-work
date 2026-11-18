@@ -95,18 +95,28 @@ async def change_own_password(
     current_user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),
     password_resets: PasswordResets = Depends(get_password_resets),
+    lockouts: Lockouts = Depends(get_lockouts),
 ) -> Response:
     """Sets the signed-in user's password. Sessions already open, this one included, keep working.
 
     A reset link the user was emailed stops working: whoever holds it can no
     longer undo the change.
+
+    A wrong current password counts as a failed sign-in for the user's address,
+    so that whoever holds an open session cannot guess the password here.
+    While the address is locked out the change is refused as sign-in is.
     """
+    if await lockouts.is_locked_out(current_user.email):
+        raise LockedOut()
     if not verify_password(payload.current_password, current_user.password_hash):
+        await lockouts.record_failed_sign_in(current_user.email)
         raise WrongCurrentPassword()
     check_password(payload.new_password, email=current_user.email, name=current_user.full_name)
 
     current_user.password_hash = hash_password(payload.new_password)
     await password_resets.void_link_of(current_user)
+    # The count of failed sign-ins goes with it, as on a successful sign-in.
+    await lockouts.end_lockout_of(current_user)
     await session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
