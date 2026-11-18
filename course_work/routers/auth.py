@@ -74,6 +74,7 @@ async def change_own_password(
     request: Request,
     payload: PasswordChange,
     current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
     password_resets: PasswordResets = Depends(get_password_resets),
     lockouts: Lockouts = Depends(get_lockouts),
 ) -> Response:
@@ -95,8 +96,9 @@ async def change_own_password(
 
     current_user.password_hash = hash_password(payload.new_password)
     await password_resets.void_link_of(current_user)
-    # Commits the new password with it: the request has one database session.
-    await lockouts.record_successful_sign_in(current_user.email)
+    # The count of failed sign-ins goes with it, as on a successful sign-in.
+    await lockouts.end_lockout_of(current_user)
+    await session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
