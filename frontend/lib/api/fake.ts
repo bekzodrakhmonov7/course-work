@@ -680,6 +680,9 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         const user = requireUser();
         hub(hubId);
         requireChangeable(hubId);
+        if (payload.parent_id && !state.pages.some((p) => p.hub_id === hubId && p.id === payload.parent_id)) {
+          throw new ApiError("Parent page not found in this hub", 404);
+        }
         const created = fakePage({
           hub_id: hubId,
           title: payload.title,

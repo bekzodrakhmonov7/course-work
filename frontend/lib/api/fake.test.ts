@@ -17,6 +17,25 @@ describe("createFakeApi", () => {
     await expect(api.pages.get(hub.id, page.id)).rejects.toMatchObject({ kind: "not_found" });
   });
 
+  it("puts a new page under the parent page it was given, and refuses a parent page that is not a page of the hub", async () => {
+    const user = fakeUser();
+    const hub = fakeHub({ name: "Docs" });
+    const other = fakeHub({ name: "Other" });
+    const guides = fakePage({ hub_id: hub.id, title: "Guides" });
+    const elsewhere = fakePage({ hub_id: other.id, title: "Elsewhere" });
+    const api = createFakeApi({ users: [user], hubs: [hub, other], pages: [guides, elsewhere], currentUser: user });
+
+    const child = await api.pages.create(hub.id, { title: "Setup", content: "", parent_id: guides.id });
+    expect((await api.pages.get(hub.id, child.id)).parent_id).toBe(guides.id);
+
+    await expect(api.pages.create(hub.id, { title: "Lost", parent_id: elsewhere.id })).rejects.toMatchObject({
+      status: 404,
+      message: "Parent page not found in this hub",
+    });
+    await expect(api.pages.create(hub.id, { title: "Lost", parent_id: "no-such-page" })).rejects.toMatchObject({ status: 404 });
+    expect((await api.pages.list(hub.id)).map((p) => p.title)).toEqual(["Guides", "Setup"]);
+  });
+
   it("rejects everything but auth when signed out, and signs in with the seeded password", async () => {
     const user = fakeUser({ email: "a@b.c" });
     const api = createFakeApi({ users: [user], hubs: [fakeHub()] });
