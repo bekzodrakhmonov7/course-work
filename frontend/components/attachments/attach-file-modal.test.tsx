@@ -37,7 +37,10 @@ async function openDialog(attached: [name: string, bytes: BlobPart][] = []) {
   for (const [name, bytes] of attached) await api.attachments.upload(hub.id, page.id, new File([bytes], name));
   const onUploaded = vi.fn();
   const onClose = vi.fn();
-  renderWithApi(<Harness hubId={hub.id} pageId={page.id} onClose={onClose} onUploaded={onUploaded} />, api);
+  renderWithApi(
+    <Harness hubId={hub.id} pageId={page.id} shownOrLinked={new Set()} onClose={onClose} onUploaded={onUploaded} />,
+    api
+  );
   await screen.findByText("Choose a file to upload");
   return { api, onUploaded, onClose };
 }

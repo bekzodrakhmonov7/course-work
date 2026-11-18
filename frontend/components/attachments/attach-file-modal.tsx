@@ -15,6 +15,8 @@ interface AttachFileModalProps {
   onClose: () => void;
   hubId: string;
   pageId: string;
+  /** The attachments the content being edited already shows or links: a new version of one is not inserted. */
+  shownOrLinked: ReadonlySet<string>;
   onUploaded: (attachment: AttachmentPublic) => void;
 }
 
@@ -28,12 +30,15 @@ interface ChosenFile {
  *
  * A file whose name the page already has becomes the next attachment version
  * of that attachment: the dialog says so once the file is picked, and after
- * the upload it stays open to say which version was created.
+ * the upload it stays open to say which version was created. When the content
+ * already shows or links that attachment, the button says "Upload": the
+ * reference there shows the new version, and nothing is inserted.
  */
 export function AttachFileModal({
   onClose,
   hubId,
   pageId,
+  shownOrLinked,
   onUploaded,
 }: AttachFileModalProps) {
   const api = useApi();
@@ -120,7 +125,7 @@ export function AttachFileModal({
       isOpen
       onClose={closeOrSayWhichVersion}
       onSubmit={upload}
-      submitLabel="Upload & Insert"
+      submitLabel={sameName && shownOrLinked.has(sameName.id) ? "Upload" : "Upload & Insert"}
       pendingLabel="Uploading..."
       submitIcon="upload"
       disabled={!api || !chosen}
