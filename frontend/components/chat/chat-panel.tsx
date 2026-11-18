@@ -18,6 +18,8 @@ export interface ChatPanelProps {
   streamingId: string | null;
   error: string | null;
   onSend: (content: string) => void;
+  /** The hub is archived: the messages are shown, and in place of the question box it says so. */
+  archived?: boolean;
 }
 
 function AssistantAvatar() {
@@ -57,6 +59,18 @@ function EmptyState() {
   );
 }
 
+/** What an archived hub shows where no chat session is open: nothing invites a question. */
+function ArchivedEmptyState() {
+  return (
+    <div className="flex flex-col items-center justify-center h-full text-center">
+      <div className="w-16 h-16 bg-[#F1F5F9] rounded-2xl flex items-center justify-center mb-4">
+        <Icon name="inventory_2" className="text-[28px] text-[#64748B]" />
+      </div>
+      <p className="text-sm text-[#64748B] max-w-md">Your earlier chats in this hub are still here to read.</p>
+    </div>
+  );
+}
+
 /** An answer's bubble: typing dots until the first token, a cursor while it streams, markdown once done. */
 function AnswerBody({ message, streaming }: { message: ChatMessagePublic; streaming: boolean }) {
   if (!streaming) return <MarkdownRenderer content={message.content} />;
@@ -73,7 +87,7 @@ function AnswerBody({ message, streaming }: { message: ChatMessagePublic; stream
  * The messages of one chat session, the sources each answer cited, the error banner
  * and the input. Presentational: the state comes from `useChatSession`.
  */
-export function ChatPanel({ messages, status, streamingId, error, onSend }: ChatPanelProps) {
+export function ChatPanel({ messages, status, streamingId, error, onSend, archived = false }: ChatPanelProps) {
   const { user } = useAuth();
   const [input, setInput] = useState("");
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -107,7 +121,7 @@ export function ChatPanel({ messages, status, streamingId, error, onSend }: Chat
             <Spinner className="h-8 w-8" />
           </div>
         )}
-        {status !== "loading" && messages.length === 0 && <EmptyState />}
+        {status !== "loading" && messages.length === 0 && (archived ? <ArchivedEmptyState /> : <EmptyState />)}
 
         <div className="max-w-3xl mx-auto space-y-6">
           {messages.map((msg) => (
@@ -145,29 +159,35 @@ export function ChatPanel({ messages, status, streamingId, error, onSend }: Chat
       )}
 
       <div className="bg-white border-t border-[#E2E8F0] px-6 py-4 shrink-0">
-        <form onSubmit={handleSubmit} className="max-w-3xl mx-auto">
-          <div className="relative">
-            <textarea
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyDown={handleKeyDown}
-              placeholder="Ask anything..."
-              rows={1}
-              className="w-full bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl px-4 py-3 pr-12 text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20 focus:border-[#2563EB] resize-none"
-              style={{ minHeight: "48px", maxHeight: "200px" }}
-            />
-            <button
-              type="submit"
-              disabled={!input.trim() || busy}
-              className="absolute right-2 bottom-2 p-2 bg-[#2563EB] text-white rounded-lg hover:bg-[#1D4ED8] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-            >
-              <Icon name="arrow_upward" className="text-[16px]" />
-            </button>
-          </div>
-          <p className="text-[11px] text-[#94A3B8] mt-2 text-center">
-            AI responses are generated based on your knowledge base. Always verify important information.
+        {archived ? (
+          <p role="status" className="max-w-3xl mx-auto text-sm text-[#64748B] text-center">
+            This hub is archived. No new question can be asked in it.
           </p>
-        </form>
+        ) : (
+          <form onSubmit={handleSubmit} className="max-w-3xl mx-auto">
+            <div className="relative">
+              <textarea
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                onKeyDown={handleKeyDown}
+                placeholder="Ask anything..."
+                rows={1}
+                className="w-full bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl px-4 py-3 pr-12 text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20 focus:border-[#2563EB] resize-none"
+                style={{ minHeight: "48px", maxHeight: "200px" }}
+              />
+              <button
+                type="submit"
+                disabled={!input.trim() || busy}
+                className="absolute right-2 bottom-2 p-2 bg-[#2563EB] text-white rounded-lg hover:bg-[#1D4ED8] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+              >
+                <Icon name="arrow_upward" className="text-[16px]" />
+              </button>
+            </div>
+            <p className="text-[11px] text-[#94A3B8] mt-2 text-center">
+              AI responses are generated based on your knowledge base. Always verify important information.
+            </p>
+          </form>
+        )}
       </div>
     </div>
   );

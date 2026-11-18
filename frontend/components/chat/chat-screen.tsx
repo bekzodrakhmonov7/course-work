@@ -38,6 +38,7 @@ export function ChatScreen() {
           streamingId={chat.streamingId}
           error={chat.error}
           onSend={(content) => void chat.send(content)}
+          archived={hub.archived_at !== null}
         />
       </div>
     </>
