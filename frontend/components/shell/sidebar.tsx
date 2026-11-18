@@ -13,7 +13,7 @@ import { Icon } from "@/components/ui/icon";
 import { cn } from "@/lib/utils";
 import { canEditPages, canSeeAdminArea, isArchived } from "@/lib/permissions";
 import { pagePath, pageTree } from "@/lib/page-tree";
-import { PageTree } from "@/components/page-tree";
+import { PageTree, useOpenBranches } from "@/components/page-tree";
 import { useHubs } from "./hub-list-provider";
 import { useHub } from "./hub-provider";
 import { useChatSessions } from "./chat-sessions-provider";
@@ -44,8 +44,8 @@ export function WikiSidebar() {
   const loading = hubsStatus === "loading" && hubs.length === 0;
   // Hubs start expanded; this holds the ones the user folded.
   const [collapsedHubs, setCollapsedHubs] = useState<Set<string>>(new Set());
-  // Branches of the page tree start closed; this holds the open ones, in memory only.
-  const [openBranches, setOpenBranches] = useState<Set<string>>(new Set());
+  // Branches of the page tree start closed.
+  const branches = useOpenBranches();
   const [collapsed, setCollapsed] = useState(false);
   const [changingPassword, setChangingPassword] = useState(false);
   const [showingAuthenticator, setShowingAuthenticator] = useState(false);
@@ -71,21 +71,13 @@ export function WikiSidebar() {
     });
   }
 
-  // Whenever the page changes, the path to it opens. Keyed by the ids on the path, so a reloaded
-  // page list leaves alone a branch of the path the person has closed since.
+  // Whenever the page changes, the path to it opens. Keyed by the ids on the path, so loading the
+  // hub's pages again leaves alone a branch of the path the person has closed since.
   const pathKey = pages && currentPageId ? pagePath(pages, currentPageId).map((p) => p.id).join("/") : "";
+  const openBranches = branches.open;
   useEffect(() => {
-    if (!pathKey) return;
-    setOpenBranches((prev) => new Set([...prev, ...pathKey.split("/")]));
-  }, [currentPageId, pathKey]);
-
-  function toggleBranch(pageId: string) {
-    setOpenBranches((prev) => {
-      const next = new Set(prev);
-      next.has(pageId) ? next.delete(pageId) : next.add(pageId);
-      return next;
-    });
-  }
+    if (pathKey) openBranches(pathKey.split("/"));
+  }, [currentPageId, pathKey, openBranches]);
 
   async function handleDeleteChatSession(sessionId: string, e: React.MouseEvent) {
     e.preventDefault();
@@ -268,18 +260,20 @@ export function WikiSidebar() {
                           {tree.length > 0 ? (
                             <PageTree
                               nodes={tree}
-                              isOpen={(id) => openBranches.has(id)}
-                              onToggle={toggleBranch}
+                              isOpen={branches.isOpen}
+                              onToggle={branches.toggle}
                               renderPage={(page) => (
                                 <Link
                                   href={`/hubs/${hub.id}/pages/${page.id}`}
                                   title={page.title}
                                   aria-current={page.id === currentPageId ? "page" : undefined}
+                                  // DESIGN.md's px-3 would leave a deep title too little of the 220px
+                                  // sidebar beside the toggle and the indentation, so the row keeps px-1.5.
                                   className={cn(
-                                    "flex items-center px-1.5 py-1 text-[13px] transition-all",
+                                    "flex items-center px-1.5 py-1.5 text-[13px] transition-all",
                                     page.id === currentPageId
                                       ? "text-[#2563EB] font-bold border-l-4 border-[#2563EB] bg-[#2563EB]/10"
-                                      : "text-[#737686] hover:bg-[#EAEDFF]"
+                                      : "text-[#737686] hover:bg-[#EAEDFF] rounded-md"
                                   )}
                                 >
                                   <span className="truncate">{page.title}</span>

@@ -5,6 +5,7 @@ import { FormModal } from "@/components/ui/form-modal";
 import { cn } from "@/lib/utils";
 import { pagePath, pageTree, type TreePage } from "@/lib/page-tree";
 import { PageTree } from "./page-tree";
+import { useOpenBranches } from "./use-open-branches";
 
 export interface PagePickerProps {
   /** The dialog's title, e.g. "Choose where the page stands". */
@@ -46,19 +47,10 @@ export function PagePicker({
   const tree = useMemo(() => pageTree(pages), [pages]);
   const [chosen, setChosen] = useState(current);
   // The path to the current place starts open, the place itself too, so it shows where the page stands.
-  const [openBranches, setOpenBranches] = useState(
-    () => new Set(current ? [...pagePath(pages, current).map((p) => p.id), current] : [])
-  );
+  const branches = useOpenBranches(() => (current ? [...pagePath(pages, current).map((p) => p.id), current] : []));
 
-  function toggleBranch(pageId: string) {
-    setOpenBranches((prev) => {
-      const next = new Set(prev);
-      next.has(pageId) ? next.delete(pageId) : next.add(pageId);
-      return next;
-    });
-  }
-
-  function place(id: string | null, label: string, isDisabled = false) {
+  /** The radio button of one place: `id` is a parent page's id, or null for the top of the hub. */
+  function placeRadio(id: string | null, label: string, isDisabled = false) {
     return (
       <label
         className={cn(
@@ -72,12 +64,17 @@ export function PagePicker({
           name={group}
           checked={chosen === id}
           disabled={isDisabled}
-          onChange={() => isDisabled || setChosen(id)}
+          onChange={() => setChosen(id)}
           className="accent-[#2563EB] shrink-0"
         />
         <span className="truncate">{label}</span>
-        {id === current && " "}
-        {id === current && <span className="shrink-0 text-[11px] text-[#737686]">(current place)</span>}
+        {/* The space makes the radio's name "<title> (current place)"; on screen the flex gap sets the two apart. */}
+        {id === current && (
+          <>
+            {" "}
+            <span className="shrink-0 text-[11px] text-[#737686]">(current place)</span>
+          </>
+        )}
       </label>
     );
   }
@@ -93,12 +90,12 @@ export function PagePicker({
     >
       {note}
       <div className="max-h-[50vh] overflow-y-auto">
-        <div className="pl-[18px]">{place(null, "Top of the hub")}</div>
+        <div className="pl-[18px]">{placeRadio(null, "Top of the hub")}</div>
         <PageTree
           nodes={tree}
-          isOpen={(id) => openBranches.has(id)}
-          onToggle={toggleBranch}
-          renderPage={(page) => place(page.id, page.title, disabled?.has(page.id))}
+          isOpen={branches.isOpen}
+          onToggle={branches.toggle}
+          renderPage={(page) => placeRadio(page.id, page.title, disabled?.has(page.id))}
         />
       </div>
     </FormModal>
