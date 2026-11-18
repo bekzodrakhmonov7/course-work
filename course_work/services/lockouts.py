@@ -12,7 +12,7 @@ from sqlalchemy import case, delete, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from course_work.models import FailedSignIns
+from course_work.models import FailedSignIns, User
 
 logger = logging.getLogger(__name__)
 
@@ -94,3 +94,7 @@ class Lockouts:
         """Forget the failed sign-ins of the address: the next failure is the first again. Commits."""
         await self._session.execute(delete(FailedSignIns).where(FailedSignIns.email == email.lower()))
         await self._session.commit()
+
+    async def end_lockout_of(self, user: User) -> None:
+        """Open sign-in for the user's address and forget its failed sign-ins. The caller commits."""
+        await self._session.execute(delete(FailedSignIns).where(FailedSignIns.email == user.email.lower()))
