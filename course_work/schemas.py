@@ -201,6 +201,8 @@ class HubPublic(BaseModel):
     id: UUID
     name: str
     description: str | None
+    # When the hub was archived; null for a hub that is not archived.
+    archived_at: datetime | None
     created_at: datetime
     updated_at: datetime
 
@@ -212,6 +214,11 @@ class HubDirectoryEntry(BaseModel):
     name: str
     description: str | None
     has_active_hub_administrator: bool
+    # When the hub was archived; null for a hub that is not archived.
+    archived_at: datetime | None
+    # The name of the system administrator who archived it, their email address when they have no name;
+    # null for a hub that is not archived, or when that user is gone.
+    archived_by_name: str | None
 
 
 class HubAdministratorNomination(BaseModel):

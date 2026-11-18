@@ -226,7 +226,8 @@ export function WikiSidebar() {
                         )}
                         <Link
                           href={`/hubs/${hub.id}`}
-                          title={hub.name}
+                          // The collapsed sidebar shows only the icon, so the title says it too.
+                          title={hub.archived_at ? `${hub.name} (archived)` : hub.name}
                           className={cn(
                             "flex flex-1 items-center gap-2 text-left text-[13px] transition-colors min-w-0",
                             collapsed ? "justify-center px-1 py-1.5" : "px-2 py-1.5",
@@ -237,6 +238,11 @@ export function WikiSidebar() {
                         >
                           <Icon name="folder" className="text-[16px] shrink-0" />
                           {!collapsed && <span className="truncate">{hub.name}</span>}
+                          {!collapsed && hub.archived_at && (
+                            <span className="ml-auto shrink-0 rounded-full bg-[#E2E7FF] px-1.5 py-0.5 text-[10px] font-semibold text-[#434655]">
+                              Archived
+                            </span>
+                          )}
                         </Link>
                       </div>
                       {!collapsed && isExpanded && hub.id === hubId && (

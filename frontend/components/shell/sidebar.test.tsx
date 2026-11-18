@@ -107,6 +107,27 @@ describe("WikiSidebar", () => {
     expect(screen.queryByTitle("Chat")).toBeNull();
   });
 
+  it("marks an archived hub Archived in the list of hubs, and no other hub", async () => {
+    const archived = fakeHub({ name: "Old projects", archived_at: "2026-11-17T09:30:00Z" });
+    const live = fakeHub({ name: "Docs" });
+    const { api, user } = signedInFakeApi({ hubs: [archived, live] });
+    api.state.members.push(fakeMembership(archived.id, user.id), fakeMembership(live.id, user.id));
+    renderWithApi(
+      <WikiProviders>
+        <WikiSidebar />
+      </WikiProviders>,
+      api
+    );
+
+    // The archived hub is still listed and still opens.
+    const archivedLink = await screen.findByTitle("Old projects (archived)");
+    expect(archivedLink.getAttribute("href")).toBe(`/hubs/${archived.id}`);
+    expect(archivedLink.textContent).toContain("Old projects");
+    expect(archivedLink.textContent).toContain("Archived");
+    expect((await screen.findByTitle("Docs")).textContent).not.toContain("Archived");
+    expect(screen.getAllByText("Archived")).toHaveLength(1);
+  });
+
   it("has no New Page outside a hub", async () => {
     renderSidebar(null);
 

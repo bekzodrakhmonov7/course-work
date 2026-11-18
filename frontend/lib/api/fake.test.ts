@@ -123,6 +123,55 @@ describe("createFakeApi: who may do what, as the server decides it", () => {
     expect((await as(hubAdministrator).hubs.list()).map((h) => h.id)).toEqual([hub.id, created.id]);
   });
 
+  it("lets a system administrator who is not a member archive a hub and bring it back, and tells who archived it and when", async () => {
+    const { hub, hubAdministrator, systemAdministrator, as } = hubWithItsHubAdministrator();
+    const notArchived = {
+      id: hub.id,
+      name: "Docs",
+      description: null,
+      has_active_hub_administrator: true,
+      archived_at: null,
+      archived_by_name: null,
+    };
+    expect(await as(systemAdministrator).hubs.directory()).toEqual([notArchived]);
+
+    const archived = await as(systemAdministrator).hubs.archive(hub.id);
+
+    expect(archived).toEqual({ ...notArchived, archived_at: expect.any(String), archived_by_name: "Someone" });
+    expect(await as(systemAdministrator).hubs.directory()).toEqual([archived]);
+    // The member's list of hubs and the hub itself say since when, and not who.
+    expect(await as(hubAdministrator).hubs.list()).toEqual([{ ...hub, archived_at: archived.archived_at }]);
+    expect(await as(hubAdministrator).hubs.get(hub.id)).toEqual({ ...hub, archived_at: archived.archived_at });
+
+    expect(await as(systemAdministrator).hubs.bringBack(hub.id)).toEqual(notArchived);
+    expect(await as(systemAdministrator).hubs.directory()).toEqual([notArchived]);
+    expect((await as(hubAdministrator).hubs.get(hub.id)).archived_at).toBeNull();
+  });
+
+  it("refuses archiving and bringing back to a hub administrator and to a user with no hub role", async () => {
+    const { hub, hubAdministrator, systemAdministrator, outsider, as } = hubWithItsHubAdministrator();
+
+    for (const user of [hubAdministrator, outsider]) {
+      await expect(as(user).hubs.archive(hub.id)).rejects.toMatchObject(FORBIDDEN);
+    }
+    await as(systemAdministrator).hubs.archive(hub.id);
+    for (const user of [hubAdministrator, outsider]) {
+      await expect(as(user).hubs.bringBack(hub.id)).rejects.toMatchObject(FORBIDDEN);
+    }
+    expect((await as(systemAdministrator).hubs.directory())[0].archived_at).not.toBeNull();
+  });
+
+  it("refuses archiving an archived hub, bringing back one that is not archived, and either for an unknown hub", async () => {
+    const { hub, systemAdministrator, as } = hubWithItsHubAdministrator();
+    const api = as(systemAdministrator);
+
+    await expect(api.hubs.bringBack(hub.id)).rejects.toMatchObject({ status: 409, message: "This hub is not archived." });
+    await api.hubs.archive(hub.id);
+    await expect(api.hubs.archive(hub.id)).rejects.toMatchObject({ status: 409, message: "This hub is already archived." });
+    await expect(api.hubs.archive("no-such-hub")).rejects.toMatchObject({ kind: "not_found" });
+    await expect(api.hubs.bringBack("no-such-hub")).rejects.toMatchObject({ kind: "not_found" });
+  });
+
   it("lets only a hub administrator see the members and give hub roles", async () => {
     const { hub, hubAdministrator, systemAdministrator, outsider, as } = hubWithItsHubAdministrator();
 

@@ -54,7 +54,7 @@ async function rowOf(name: string) {
 describe("HubDirectoryPage", () => {
   it("lists every hub with its name, description and hub administrator, and marks the hubs without an active one", async () => {
     const led = fakeHub({ name: "Research", description: "Lab notes" });
-    const abandoned = fakeHub({ name: "Archive", description: "Old projects" });
+    const abandoned = fakeHub({ name: "Legacy", description: "Old projects" });
     const empty = fakeHub({ name: "Sandbox", description: null });
     const ann = fakeUser({ email: "ann@example.com", full_name: "Ann" });
     const gone = fakeUser({ email: "gone@example.com", full_name: "Gone", is_active: false });
@@ -71,14 +71,14 @@ describe("HubDirectoryPage", () => {
     renderPage(api);
 
     const header = (await screen.findAllByRole("columnheader")).map((th) => th.textContent);
-    expect(header).toEqual(["Name", "Description", "Hub administrator"]);
+    expect(header).toEqual(["Name", "Description", "Hub administrator", "Archived"]);
 
     const ledRow = await rowOf("Research");
     expect(within(ledRow).getByText("Lab notes")).toBeTruthy();
     expect(within(ledRow).getByText("Active")).toBeTruthy();
     expect(within(ledRow).queryByText(NO_ADMINISTRATOR)).toBeNull();
 
-    const abandonedRow = await rowOf("Archive");
+    const abandonedRow = await rowOf("Legacy");
     expect(within(abandonedRow).getByText("Old projects")).toBeTruthy();
     expect(within(abandonedRow).getByText(NO_ADMINISTRATOR)).toBeTruthy();
 
@@ -125,7 +125,7 @@ describe("HubDirectoryPage", () => {
 
   it("offers naming a hub administrator only for a hub without an active one", async () => {
     const led = fakeHub({ name: "Research" });
-    const abandoned = fakeHub({ name: "Archive" });
+    const abandoned = fakeHub({ name: "Legacy" });
     const ann = fakeUser({ email: "ann@example.com", full_name: "Ann" });
     const gone = fakeUser({ email: "gone@example.com", full_name: "Gone", is_active: false });
     const { api } = signedInFakeApi({
@@ -138,13 +138,13 @@ describe("HubDirectoryPage", () => {
 
     renderPage(api);
 
-    expect(within(await rowOf("Archive")).getByRole("button", { name: NAME_ACTION })).toBeTruthy();
+    expect(within(await rowOf("Legacy")).getByRole("button", { name: NAME_ACTION })).toBeTruthy();
     expect(within(await rowOf("Research")).queryByRole("button", { name: NAME_ACTION })).toBeNull();
     expect(screen.getAllByRole("button", { name: NAME_ACTION })).toHaveLength(1);
   });
 
   it("names the chosen user hub administrator; the hub then has one and the action is gone", async () => {
-    const abandoned = fakeHub({ name: "Archive" });
+    const abandoned = fakeHub({ name: "Legacy" });
     const ann = fakeUser({ email: "ann@example.com", full_name: "Ann" });
     const gone = fakeUser({ email: "gone@example.com", full_name: "Gone", is_active: false });
     const { api } = signedInFakeApi({ currentUser: systemAdministrator(), users: [ann, gone], hubs: [abandoned] });
@@ -153,9 +153,9 @@ describe("HubDirectoryPage", () => {
     addMember(api, abandoned.id, ann, "viewer");
     renderPage(api);
 
-    await nameHubAdministrator("Archive", ann);
+    await nameHubAdministrator("Legacy", ann);
 
-    await waitFor(async () => expect(within(await rowOf("Archive")).getByText("Active")).toBeTruthy());
+    await waitFor(async () => expect(within(await rowOf("Legacy")).getByText("Active")).toBeTruthy());
     expect(screen.queryByText(NO_ADMINISTRATOR)).toBeNull();
     expect(screen.queryByRole("button", { name: NAME_ACTION })).toBeNull();
     expect(screen.queryByLabelText("User")).toBeNull();
@@ -166,13 +166,13 @@ describe("HubDirectoryPage", () => {
   });
 
   it("offers every active user, the system administrator included, and no deactivated one", async () => {
-    const abandoned = fakeHub({ name: "Archive" });
+    const abandoned = fakeHub({ name: "Legacy" });
     const ann = fakeUser({ email: "ann@example.com", full_name: "Ann" });
     const gone = fakeUser({ email: "gone@example.com", full_name: "Gone", is_active: false });
     const { api } = signedInFakeApi({ currentUser: systemAdministrator(), users: [ann, gone], hubs: [abandoned] });
     renderPage(api);
 
-    fireEvent.click(within(await rowOf("Archive")).getByRole("button", { name: NAME_ACTION }));
+    fireEvent.click(within(await rowOf("Legacy")).getByRole("button", { name: NAME_ACTION }));
 
     const picker = await screen.findByLabelText("User");
     await waitFor(() =>
@@ -187,49 +187,176 @@ describe("HubDirectoryPage", () => {
   });
 
   it("reloads the system administrator's own list of hubs when they name themselves", async () => {
-    const abandoned = fakeHub({ name: "Archive" });
+    const abandoned = fakeHub({ name: "Legacy" });
     const ann = fakeUser({ email: "ann@example.com", full_name: "Ann" });
     const { api, user } = signedInFakeApi({ currentUser: systemAdministrator(), users: [ann], hubs: [abandoned] });
     const myHubs = vi.spyOn(api.hubs, "list");
     renderPage(api);
-    await rowOf("Archive");
+    await rowOf("Legacy");
     await waitFor(() => expect(myHubs).toHaveBeenCalledTimes(1));
 
-    await nameHubAdministrator("Archive", user);
+    await nameHubAdministrator("Legacy", user);
 
-    await waitFor(async () => expect(within(await rowOf("Archive")).getByText("Active")).toBeTruthy());
+    await waitFor(async () => expect(within(await rowOf("Legacy")).getByText("Active")).toBeTruthy());
     expect(myHubs).toHaveBeenCalledTimes(2);
     expect(api.state.members.filter((m) => m.hub_id === abandoned.id)).toMatchObject([{ user_id: user.id, role: "admin" }]);
   });
 
   it("leaves the list of the system administrator's hubs alone when they name someone else", async () => {
-    const abandoned = fakeHub({ name: "Archive" });
+    const abandoned = fakeHub({ name: "Legacy" });
     const ann = fakeUser({ email: "ann@example.com", full_name: "Ann" });
     const { api } = signedInFakeApi({ currentUser: systemAdministrator(), users: [ann], hubs: [abandoned] });
     const myHubs = vi.spyOn(api.hubs, "list");
     renderPage(api);
 
-    await nameHubAdministrator("Archive", ann);
+    await nameHubAdministrator("Legacy", ann);
 
-    await waitFor(async () => expect(within(await rowOf("Archive")).getByText("Active")).toBeTruthy());
+    await waitFor(async () => expect(within(await rowOf("Legacy")).getByText("Active")).toBeTruthy());
     expect(myHubs).toHaveBeenCalledTimes(1);
   });
 
   it("shows the refusal in the dialog when the hub got a hub administrator in the meantime, and then the hub as it is", async () => {
-    const abandoned = fakeHub({ name: "Archive" });
+    const abandoned = fakeHub({ name: "Legacy" });
     const ann = fakeUser({ email: "ann@example.com", full_name: "Ann" });
     const bob = fakeUser({ email: "bob@example.com", full_name: "Bob" });
     const { api } = signedInFakeApi({ currentUser: systemAdministrator(), users: [ann, bob], hubs: [abandoned] });
     renderPage(api);
-    await rowOf("Archive");
+    await rowOf("Legacy");
     // Another system administrator names Bob after this page was loaded.
     addMember(api, abandoned.id, bob, "admin");
 
-    await nameHubAdministrator("Archive", ann);
+    await nameHubAdministrator("Legacy", ann);
 
     expect(await screen.findByText(/already has an active hub administrator/i)).toBeTruthy();
     expect(screen.getByLabelText("User")).toBeTruthy();
     expect(api.state.members.filter((m) => m.hub_id === abandoned.id)).toMatchObject([{ user_id: bob.id, role: "admin" }]);
-    await waitFor(async () => expect(within(await rowOf("Archive")).getByText("Active")).toBeTruthy());
+    await waitFor(async () => expect(within(await rowOf("Legacy")).getByText("Active")).toBeTruthy());
+  });
+});
+
+describe("HubDirectoryPage: archiving a hub and bringing it back", () => {
+  const ARCHIVE = "Archive";
+  const BRING_BACK = "Bring back";
+
+  /** The hub "Research", which Ann administers and the signed-in system administrator is not a member of. */
+  function seeded({ archived = false } = {}) {
+    const hub = fakeHub({ name: "Research", archived_at: archived ? "2026-11-17T09:30:00Z" : null });
+    const ann = fakeUser({ email: "ann@example.com", full_name: "Ann" });
+    const other = fakeUser({ email: "other@example.com", full_name: "Olga", role: "admin" });
+    const { api } = signedInFakeApi({ currentUser: systemAdministrator(), users: [ann, other], hubs: [hub] });
+    addMember(api, hub.id, ann, "admin");
+    if (archived) api.state.archivedBy[hub.id] = other.id;
+    return { api, hub };
+  }
+
+  /** Press the action in the hub's row; the confirmation opens. */
+  async function press(action: string, hubName: string) {
+    fireEvent.click(within(await rowOf(hubName)).getByRole("button", { name: action }));
+    return screen.getByRole("dialog");
+  }
+
+  it("says for every hub whether it is archived, with who archived it and when, and offers the one act that fits", async () => {
+    const { api } = seeded({ archived: true });
+    api.state.hubs.push(fakeHub({ name: "Sandbox" }));
+
+    renderPage(api);
+
+    const archivedRow = await rowOf("Research");
+    expect(within(archivedRow).getByText("Archived")).toBeTruthy();
+    expect(archivedRow.textContent).toMatch(/by Olga on .*2026/);
+    expect(within(archivedRow).getByRole("button", { name: BRING_BACK })).toBeTruthy();
+    expect(within(archivedRow).queryByRole("button", { name: ARCHIVE })).toBeNull();
+
+    const row = await rowOf("Sandbox");
+    expect(within(row).getByText("Not archived")).toBeTruthy();
+    expect(row.textContent).not.toMatch(/ by /);
+    expect(within(row).getByRole("button", { name: ARCHIVE })).toBeTruthy();
+    expect(within(row).queryByRole("button", { name: BRING_BACK })).toBeNull();
+  });
+
+  it("says when a hub was archived even if who archived it is no longer known", async () => {
+    const { api, hub } = seeded({ archived: true });
+    delete api.state.archivedBy[hub.id];
+
+    renderPage(api);
+
+    const row = await rowOf("Research");
+    expect(row.textContent).toMatch(/Archived on .*2026/);
+    expect(row.textContent).not.toMatch(/ by /);
+  });
+
+  it("archives a hub only after a confirmation that asks for no typing", async () => {
+    const { api, hub } = seeded();
+    renderPage(api);
+
+    const dialog = await press(ARCHIVE, "Research");
+
+    expect(within(dialog).getByText(/Archive Research\?/)).toBeTruthy();
+    expect(within(dialog).queryByRole("textbox")).toBeNull();
+    expect(hub.archived_at).toBeNull();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: ARCHIVE }));
+
+    await waitFor(async () => expect(within(await rowOf("Research")).getByText("Archived")).toBeTruthy());
+    expect((await rowOf("Research")).textContent).toContain("by Root on");
+    expect(within(await rowOf("Research")).getByRole("button", { name: BRING_BACK })).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(hub.archived_at).not.toBeNull();
+  });
+
+  it("leaves the hub as it is when the confirmation is cancelled", async () => {
+    const { api, hub } = seeded();
+    renderPage(api);
+
+    const dialog = await press(ARCHIVE, "Research");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(within(await rowOf("Research")).getByText("Not archived")).toBeTruthy();
+    expect(hub.archived_at).toBeNull();
+  });
+
+  it("brings back a hub another system administrator archived, after a confirmation", async () => {
+    const { api, hub } = seeded({ archived: true });
+    renderPage(api);
+
+    const dialog = await press(BRING_BACK, "Research");
+
+    expect(within(dialog).getByText(/Bring Research back\?/)).toBeTruthy();
+    expect(within(dialog).queryByRole("textbox")).toBeNull();
+    expect(hub.archived_at).not.toBeNull();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: BRING_BACK }));
+
+    await waitFor(async () => expect(within(await rowOf("Research")).getByText("Not archived")).toBeTruthy());
+    expect(within(await rowOf("Research")).getByRole("button", { name: ARCHIVE })).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(hub.archived_at).toBeNull();
+  });
+
+  it("shows the refusal in the dialog when the hub was archived in the meantime, and then the hub as it is", async () => {
+    const { api, hub } = seeded();
+    renderPage(api);
+    const dialog = await press(ARCHIVE, "Research");
+    // Another system administrator archives the hub after this page was loaded.
+    hub.archived_at = "2026-11-17T09:30:00Z";
+
+    fireEvent.click(within(dialog).getByRole("button", { name: ARCHIVE }));
+
+    expect(await screen.findByText("This hub is already archived.")).toBeTruthy();
+    await waitFor(async () => expect(within(await rowOf("Research")).getByText("Archived")).toBeTruthy());
+  });
+
+  it("reloads the system administrator's own list of hubs, which marks an archived hub", async () => {
+    const { api } = seeded();
+    const myHubs = vi.spyOn(api.hubs, "list");
+    renderPage(api);
+    await rowOf("Research");
+    await waitFor(() => expect(myHubs).toHaveBeenCalledTimes(1));
+
+    fireEvent.click(within(await press(ARCHIVE, "Research")).getByRole("button", { name: ARCHIVE }));
+
+    await waitFor(async () => expect(within(await rowOf("Research")).getByText("Archived")).toBeTruthy());
+    expect(myHubs).toHaveBeenCalledTimes(2);
   });
 });

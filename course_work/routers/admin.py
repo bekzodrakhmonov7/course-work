@@ -1,12 +1,16 @@
 """Admin router — admin-only operations."""
 
+from collections.abc import Callable
+from datetime import datetime
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
-from course_work.deps import get_db, get_hub_or_404, get_search_index, get_two_step_sign_in, require_admin
+from course_work.archived_hubs import archive_hub, bring_hub_back
+from course_work.deps import get_db, get_hub_or_404, get_now, get_search_index, get_two_step_sign_in, require_admin
 from course_work.hub_administrators import (
     active_hub_administrator_exists,
     get_user_to_name_hub_administrator,
@@ -59,17 +63,65 @@ async def hub_directory(
     session: AsyncSession = Depends(get_db),
 ) -> list[HubDirectoryEntry]:
     """The hub directory: every hub, with nothing of its content and nothing of who its members are."""
-    rows = await session.execute(
-        select(Hub.id, Hub.name, Hub.description, active_hub_administrator_exists(Hub.id)).order_by(
-            Hub.name, Hub.id
+    return await _hub_directory_entries(session)
+
+
+@router.post("/admin/hubs/{hub_id}/archive", response_model=HubDirectoryEntry)
+async def archive(
+    hub_id: UUID,
+    current_user: User = Depends(require_admin),
+    session: AsyncSession = Depends(get_db),
+    now: Callable[[], datetime] = Depends(get_now),
+) -> HubDirectoryEntry:
+    """Archive a hub. Its membership is not needed: the act is on the hub as a whole, as creating is (ADR 0008)."""
+    await archive_hub(session, await get_hub_or_404(session, hub_id), by=current_user, at=now())
+    return await _hub_directory_entry(session, hub_id)
+
+
+@router.post("/admin/hubs/{hub_id}/bring-back", response_model=HubDirectoryEntry)
+async def bring_back(
+    hub_id: UUID,
+    _: User = Depends(require_admin),
+    session: AsyncSession = Depends(get_db),
+) -> HubDirectoryEntry:
+    """Bring an archived hub back, whoever archived it."""
+    await bring_hub_back(session, await get_hub_or_404(session, hub_id))
+    return await _hub_directory_entry(session, hub_id)
+
+
+async def _hub_directory_entries(session: AsyncSession, hub_id: UUID | None = None) -> list[HubDirectoryEntry]:
+    """The entries of the hub directory in its order, or the one entry of the hub `hub_id`."""
+    archived_by = aliased(User)
+    query = (
+        select(
+            Hub.id,
+            Hub.name,
+            Hub.description,
+            active_hub_administrator_exists(Hub.id),
+            Hub.archived_at,
+            func.coalesce(archived_by.full_name, archived_by.email),
         )
+        .outerjoin(archived_by, archived_by.id == Hub.archived_by_id)
+        .order_by(Hub.name, Hub.id)
     )
+    if hub_id is not None:
+        query = query.where(Hub.id == hub_id)
     return [
         HubDirectoryEntry(
-            id=hub_id, name=name, description=description, has_active_hub_administrator=has_administrator
+            id=id_,
+            name=name,
+            description=description,
+            has_active_hub_administrator=has_administrator,
+            archived_at=archived_at,
+            archived_by_name=archived_by_name,
         )
-        for hub_id, name, description, has_administrator in rows
+        for id_, name, description, has_administrator, archived_at, archived_by_name in await session.execute(query)
     ]
+
+
+async def _hub_directory_entry(session: AsyncSession, hub_id: UUID) -> HubDirectoryEntry:
+    (entry,) = await _hub_directory_entries(session, hub_id)
+    return entry
 
 
 @router.post("/admin/hubs/{hub_id}/hub-administrator", response_model=HubMembershipPublic)

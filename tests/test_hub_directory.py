@@ -39,6 +39,8 @@ async def test_a_system_administrator_gets_every_hub_the_ones_they_are_not_a_mem
         "name": "Research",
         "description": "Lab notes",
         "has_active_hub_administrator": True,
+        "archived_at": None,
+        "archived_by_name": None,
     }
     assert directory[STARTER_HUB]["has_active_hub_administrator"] is True
 
@@ -82,7 +84,7 @@ async def test_the_hub_directory_carries_no_page_no_attachment_no_member_and_no_
 
     assert resp.status_code == 200, resp.text
     assert [set(entry) for entry in resp.json()] == [
-        {"id", "name", "description", "has_active_hub_administrator"}
+        {"id", "name", "description", "has_active_hub_administrator", "archived_at", "archived_by_name"}
     ]
 
 

@@ -99,6 +99,8 @@ export interface HubPublic {
   id: string;
   name: string;
   description: string | null;
+  /** When the hub was archived; null for a hub that is not archived. */
+  archived_at: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -117,6 +119,10 @@ export interface HubDirectoryEntry {
   description: string | null;
   /** Whether a member with the hub role `admin` is not deactivated. */
   has_active_hub_administrator: boolean;
+  /** When the hub was archived; null for a hub that is not archived. */
+  archived_at: string | null;
+  /** The name of the system administrator who archived it; null when the hub is not archived or that user is gone. */
+  archived_by_name: string | null;
 }
 
 /** The caller's hub role in a hub they are a member of; a non-member is refused instead. */
