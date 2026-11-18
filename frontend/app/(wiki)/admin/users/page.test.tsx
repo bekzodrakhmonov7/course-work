@@ -137,6 +137,77 @@ describe("AdminUsersPage", () => {
     expect(screen.queryByText(SELF_HINT)).toBeNull();
     expectPlainRolePicker();
   });
+  describe("authenticators", () => {
+    const RESET = "Reset authenticator";
+    /** Root and Nina have an authenticator, Omar has none. */
+    const wiki = () =>
+      signedInFakeApi({
+        currentUser: { ...systemAdministrator(), has_authenticator: true },
+        users: [
+          fakeUser({ email: "nina@example.com", full_name: "Nina", has_authenticator: true }),
+          fakeUser({ email: "omar@example.com", full_name: "Omar" }),
+        ],
+      });
+    const rowOf = async (email: string) => (await screen.findByText(email)).closest("tr")!;
+
+    it("says who has an authenticator, and offers the reset for those who do, never on one's own row", async () => {
+      const { api } = wiki();
+
+      renderWithApi(<AdminUsersPage />, api);
+
+      const nina = await rowOf("nina@example.com");
+      expect(within(nina).getByText("Set up")).toBeTruthy();
+      expect(within(nina).getByTitle(RESET)).toBeTruthy();
+      const omar = await rowOf("omar@example.com");
+      expect(within(omar).getByText("Not set up")).toBeTruthy();
+      expect(within(omar).queryByTitle(RESET)).toBeNull();
+      const own = await rowOf("root@example.com");
+      expect(within(own).getByText("Set up")).toBeTruthy();
+      expect(within(own).queryByTitle(RESET)).toBeNull();
+      // Nothing else about a user's two-step sign-in is shown.
+      expect(document.body.textContent).not.toMatch(/recovery code|remembered/i);
+    });
+
+    it("resets only after the confirmation, and the row then says that no authenticator is set up", async () => {
+      const { api } = wiki();
+      const reset = vi.spyOn(api.users, "resetAuthenticator");
+      const ninasId = api.state.users.find((u) => u.email === "nina@example.com")!.id;
+
+      renderWithApi(<AdminUsersPage />, api);
+      fireEvent.click(within(await rowOf("nina@example.com")).getByTitle(RESET));
+      const prompt = await screen.findByRole("dialog", { name: "Reset authenticator?" });
+      expect(within(prompt).getByText(/Nina \(nina@example\.com\)/)).toBeTruthy();
+      fireEvent.click(within(prompt).getByRole("button", { name: "Cancel" }));
+
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(reset).not.toHaveBeenCalled();
+
+      fireEvent.click(within(await rowOf("nina@example.com")).getByTitle(RESET));
+      fireEvent.click(
+        within(await screen.findByRole("dialog", { name: "Reset authenticator?" })).getByRole("button", { name: RESET })
+      );
+
+      await waitFor(async () => expect(within(await rowOf("nina@example.com")).getByText("Not set up")).toBeTruthy());
+      expect(reset.mock.calls).toEqual([[ninasId]]);
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(within(await rowOf("nina@example.com")).queryByTitle(RESET)).toBeNull();
+    });
+
+    it("shows why the reset was refused and keeps the prompt open", async () => {
+      const { api } = wiki();
+      // Nina turned her authenticator off after the list was loaded.
+      const nina = api.state.users.find((u) => u.email === "nina@example.com")!;
+
+      renderWithApi(<AdminUsersPage />, api);
+      fireEvent.click(within(await rowOf("nina@example.com")).getByTitle(RESET));
+      nina.has_authenticator = false;
+      const prompt = await screen.findByRole("dialog", { name: "Reset authenticator?" });
+      fireEvent.click(within(prompt).getByRole("button", { name: RESET }));
+
+      expect(await within(prompt).findByText("This user has no authenticator set up.")).toBeTruthy();
+    });
+  });
+
   describe("inviting", () => {
     async function openInviteDialog() {
       await screen.findByText("root@example.com");

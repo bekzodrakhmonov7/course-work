@@ -425,6 +425,19 @@ describe("createApiClient: auth", () => {
     }
   });
 
+  it("resets another user's authenticator with the session's token and no body", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(new Response(null, { status: 204 }));
+    const { client } = makeClient(fetchMock);
+
+    expect(await client.users.resetAuthenticator("u2")).toBeUndefined();
+
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(String(url)).toBe("/api/users/u2/authenticator/reset");
+    expect(init?.method).toBe("POST");
+    expect(init?.body).toBeUndefined();
+    expect(init?.headers).toMatchObject({ Authorization: "Bearer tok-1" });
+  });
+
   it("signIn asks to remember the browser and sends the browser's token, and returns the token the server gives", async () => {
     const fetchMock = vi
       .fn<typeof fetch>()

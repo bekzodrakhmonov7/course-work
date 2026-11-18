@@ -247,9 +247,7 @@ class TwoStepSignIn:
             raise RequiredOfEveryone()
         authenticator = await self._authenticator_proved_by(user, code)
         email = user.email
-        await self._session.delete(authenticator)
-        await self._session.execute(delete(RecoveryCode).where(RecoveryCode.user_id == user.id))
-        await forget_remembered_browsers(self._session, user)
+        await self._remove(authenticator, user)
         await self._session.commit()
         logger.warning("Authenticator turned off for %r", email)
         self._notify(
@@ -257,6 +255,37 @@ class TwoStepSignIn:
             f"The authenticator of your account at {self._wiki_name} was turned off",
             "From now on, signing in asks for your password only.",
         )
+
+    async def reset(self, user: User, *, by: str) -> None:
+        """Remove the user's authenticator, recovery codes and remembered browsers on a system administrator's word.
+
+        For a user who lost their device and their recovery codes: nothing is
+        proved. `by` names who did it, for the application log. The user is
+        emailed that it happened; a session of theirs that is open keeps
+        working. Commits.
+
+        The caller has checked that the user is not the system administrator who asks.
+
+        Raises `NoAuthenticator` when the user has none; nothing changes then.
+        """
+        authenticator = await self._locked_authenticator_of(user)
+        if authenticator is None or authenticator.confirmed_at is None:
+            raise NoAuthenticator("This user has no authenticator set up.")
+        email = user.email
+        await self._remove(authenticator, user)
+        await self._session.commit()
+        logger.warning("Authenticator of %r reset by %r", email, by)
+        self._notify(
+            email,
+            f"A system administrator reset the authenticator of your account at {self._wiki_name}",
+            "The authenticator and the recovery codes you had no longer work.",
+        )
+
+    async def _remove(self, authenticator: Authenticator, user: User) -> None:
+        """Remove the user's authenticator, recovery codes and remembered browsers. The caller commits."""
+        await self._session.delete(authenticator)
+        await self._session.execute(delete(RecoveryCode).where(RecoveryCode.user_id == user.id))
+        await forget_remembered_browsers(self._session, user)
 
     async def check_at_sign_in(self, user: User, *, code: str | None) -> int | None:
         """Judge the second step of a sign-in whose password was right. The caller commits.

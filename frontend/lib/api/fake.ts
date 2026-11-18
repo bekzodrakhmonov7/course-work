@@ -688,6 +688,19 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         if (!user.is_active) delete state.rememberedBrowsers[user.id];
         return user;
       },
+      resetAuthenticator: async (userId) => {
+        const administrator = requireSystemAdministrator();
+        const user = state.users.find((u) => u.id === userId) ?? raise(notFound("User"));
+        if (user.id === administrator.id) {
+          throw new ApiError("System administrators cannot reset their own authenticator", 400);
+        }
+        if (!user.has_authenticator) {
+          throw new ApiError("This user has no authenticator set up.", 409, undefined, { code: "no_authenticator" });
+        }
+        user.has_authenticator = false;
+        delete state.recoveryCodes[user.id];
+        delete state.rememberedBrowsers[user.id];
+      },
     },
     twoStepSignIn: {
       settings: async () => (requireSystemAdministrator(), { requirement: state.requirement }),

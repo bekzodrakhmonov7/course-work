@@ -152,6 +152,11 @@ export interface ApiClient {
   users: {
     list(): Promise<UserPublic[]>;
     update(userId: string, payload: UserAdminUpdatePayload): Promise<UserPublic>;
+    /**
+     * Resets another user's authenticator: it, their recovery codes and their remembered browsers are removed.
+     * Refused for oneself, and with the code `no_authenticator` for a user who has none.
+     */
+    resetAuthenticator(userId: string): Promise<void>;
   };
   twoStepSignIn: {
     /** The wiki-wide settings of two-step sign-in, for system administrators only. */
@@ -410,6 +415,7 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
       list: () => request<UserPublic[]>("/users"),
       update: (userId, payload) =>
         request<UserPublic>(`/users/${userId}`, { method: "PATCH", body: json(payload) }),
+      resetAuthenticator: (userId) => request<void>(`/users/${userId}/authenticator/reset`, { method: "POST" }),
     },
     twoStepSignIn: {
       settings: () => request<TwoStepSignInSettings>("/admin/two-step-sign-in"),
