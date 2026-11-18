@@ -3,7 +3,7 @@ import { createFakeApi, fakeHub, fakeMembership, fakePage, fakeUser, fakeVersion
 
 /**
  * The hub "Docs" with a hub administrator, an editor, a viewer, an outsider and a system administrator
- * who is not a member. It holds a page in two versions with an attachment.
+ * who is not a member. It holds a page the editor created, in two versions with an attachment.
  */
 async function hubWithContent() {
   const hubAdministrator = fakeUser({ email: "lead@example.com" });
@@ -12,7 +12,13 @@ async function hubWithContent() {
   const outsider = fakeUser({ email: "out@example.com" });
   const systemAdministrator = fakeUser({ email: "root@example.com", role: "admin" });
   const hub = fakeHub({ name: "Docs" });
-  const page = fakePage({ hub_id: hub.id, title: "Doc", content: "<p>second</p>", latest_version_number: 2 });
+  const page = fakePage({
+    hub_id: hub.id,
+    title: "Doc",
+    content: "<p>second</p>",
+    latest_version_number: 2,
+    created_by_id: editor.id,
+  });
   const first = fakeVersion({ page_id: page.id, version_number: 1, content: "<p>original</p>", is_latest: false });
   const second = fakeVersion({ page_id: page.id, version_number: 2, content: "<p>second</p>" });
   const api = createFakeApi({

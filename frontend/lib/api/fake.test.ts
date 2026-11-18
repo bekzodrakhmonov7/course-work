@@ -1,11 +1,16 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createFakeApi, fakeHub, fakeInvitation, fakePage, fakeUser } from "./fake";
+import { createFakeApi, fakeHub, fakeInvitation, fakeMembership, fakePage, fakeUser } from "./fake";
 
 describe("createFakeApi", () => {
   it("behaves like the real client for the common page flow", async () => {
     const user = fakeUser({ email: "a@b.c" });
     const hub = fakeHub({ name: "Docs" });
-    const api = createFakeApi({ users: [user], hubs: [hub], currentUser: user });
+    const api = createFakeApi({
+      users: [user],
+      hubs: [hub],
+      members: [fakeMembership(hub.id, user.id, "editor")],
+      currentUser: user,
+    });
 
     const page = await api.pages.create(hub.id, { title: "Intro", content: "<p>hi</p>" });
     expect(await api.pages.list(hub.id)).toEqual([page]);
@@ -23,7 +28,13 @@ describe("createFakeApi", () => {
     const other = fakeHub({ name: "Other" });
     const guides = fakePage({ hub_id: hub.id, title: "Guides" });
     const elsewhere = fakePage({ hub_id: other.id, title: "Elsewhere" });
-    const api = createFakeApi({ users: [user], hubs: [hub, other], pages: [guides, elsewhere], currentUser: user });
+    const api = createFakeApi({
+      users: [user],
+      hubs: [hub, other],
+      pages: [guides, elsewhere],
+      members: [fakeMembership(hub.id, user.id, "editor")],
+      currentUser: user,
+    });
 
     const child = await api.pages.create(hub.id, { title: "Setup", content: "", parent_id: guides.id });
     expect((await api.pages.get(hub.id, child.id)).parent_id).toBe(guides.id);

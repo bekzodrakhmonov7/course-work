@@ -140,7 +140,7 @@ describe("HubProvider", () => {
   it("refreshPages picks up a page created elsewhere without leaving ready", async () => {
     const hub = fakeHub();
     const { api, user } = signedInFakeApi({ hubs: [hub], pages: [fakePage({ hub_id: hub.id, title: "First" })] });
-    api.state.members.push(fakeMembership(hub.id, user.id));
+    api.state.members.push(fakeMembership(hub.id, user.id, "editor"));
 
     renderWithApi(
       <HubProvider hubId={hub.id}>

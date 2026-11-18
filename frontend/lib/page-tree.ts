@@ -48,3 +48,19 @@ export function pagePath<P extends TreePage>(pages: readonly P[], pageId: string
   }
   return path;
 }
+
+/**
+ * The ids of a page and of every page under it, at any depth: what moves
+ * with the page, and where it cannot be put.
+ */
+export function pageAndPagesUnder(pages: readonly TreePage[], pageId: string): Set<string> {
+  const found = new Set([pageId]);
+  let layer = [pageId];
+  while (layer.length) {
+    const below = new Set(layer);
+    // A page already found is not taken again, so bad data that loops ends.
+    layer = pages.filter((p) => p.parent_id && below.has(p.parent_id) && !found.has(p.id)).map((p) => p.id);
+    layer.forEach((id) => found.add(id));
+  }
+  return found;
+}

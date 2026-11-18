@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { fakePage } from "@/lib/api/fake";
-import { pagePath, pageTree, type PageTreeNode } from "./page-tree";
+import { pageAndPagesUnder, pagePath, pageTree, type PageTreeNode } from "./page-tree";
 
 /** The tree as nested titles, so a test reads like the sidebar. */
 function titles(nodes: PageTreeNode[]): unknown[] {
@@ -47,5 +47,29 @@ describe("pagePath", () => {
     expect(pagePath(pages, top.id)).toEqual([]);
     expect(pagePath([...pages, orphan], orphan.id)).toEqual([]);
     expect(pagePath(pages, "unknown")).toEqual([]);
+  });
+});
+
+describe("pageAndPagesUnder", () => {
+  const guides = fakePage({ id: "guides", title: "Guides" });
+  const backend = fakePage({ id: "backend", title: "Backend", parent_id: "guides" });
+  const migrations = fakePage({ id: "migrations", title: "Migrations", parent_id: "backend" });
+  const frontend = fakePage({ id: "frontend", title: "Frontend", parent_id: "guides" });
+  const roadmap = fakePage({ id: "roadmap", title: "Roadmap" });
+  const pages = [migrations, roadmap, frontend, guides, backend];
+
+  it("is the page and every page under it, at any depth", () => {
+    expect([...pageAndPagesUnder(pages, "guides")].sort()).toEqual(["backend", "frontend", "guides", "migrations"]);
+    expect([...pageAndPagesUnder(pages, "backend")].sort()).toEqual(["backend", "migrations"]);
+  });
+
+  it("is the page alone when no page stands under it", () => {
+    expect([...pageAndPagesUnder(pages, "roadmap")]).toEqual(["roadmap"]);
+  });
+
+  it("ends on bad data that loops instead of hanging", () => {
+    const a = fakePage({ id: "a", title: "A", parent_id: "b" });
+    const b = fakePage({ id: "b", title: "B", parent_id: "a" });
+    expect([...pageAndPagesUnder([a, b], "a")].sort()).toEqual(["a", "b"]);
   });
 });

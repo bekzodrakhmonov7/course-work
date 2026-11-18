@@ -1,4 +1,5 @@
 import { PASSWORD_REFUSALS, refusedRequirement, type PasswordOwner } from "../password-rule";
+import { pageAndPagesUnder } from "../page-tree";
 import { displayName } from "../utils";
 import { ApiError, CODE_NEEDED, LOCKOUT, SET_UP_DUE, USER_DEACTIVATED } from "./errors";
 import type { ApiClient } from "./client";
@@ -293,6 +294,28 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     if (!isArchived(hubId)) return;
     if (requireMember(hubId).role === "viewer") throw new ApiError("Insufficient hub role", 403);
     throw new ApiError("Hub is read-only", 403);
+  };
+  /**
+   * Refuse a change of a page as the server does: a member who is not a viewer, in a hub that is not archived.
+   * Returns the caller's membership.
+   */
+  const requireToChange = (hubId: string): HubMembershipPublic => {
+    const membership = requireMember(hubId);
+    if (membership.role === "viewer") throw new ApiError("Insufficient hub role", 403);
+    if (isArchived(hubId)) throw new ApiError("Hub is read-only", 403);
+    return membership;
+  };
+  /**
+   * Refuse moving or deleting the page as the server does (docs/adr/0012): after `requireToChange` and finding the
+   * page, a hub administrator may, for any page, and an editor for a page they created. Returns the page.
+   */
+  const requireToDisposeOf = (hubId: string, pageId: string): PagePublic => {
+    const membership = requireToChange(hubId);
+    const target = page(hubId, pageId);
+    if (membership.role !== "admin" && target.created_by_id !== membership.user_id) {
+      throw new ApiError("Only the page's creator or a hub administrator may move or delete it", 403);
+    }
+    return target;
   };
 
   /** Whether the hub has a hub administrator who is not deactivated, optionally one besides `otherThan`. */
@@ -678,8 +701,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
       get: async (hubId, pageId) => (requireUser(), page(hubId, pageId)),
       create: async (hubId, payload) => {
         const user = requireUser();
-        hub(hubId);
-        requireChangeable(hubId);
+        requireToChange(hubId);
         if (payload.parent_id && !state.pages.some((p) => p.hub_id === hubId && p.id === payload.parent_id)) {
           throw new ApiError("Parent page not found in this hub", 404);
         }
@@ -694,16 +716,24 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         return created;
       },
       update: async (hubId, pageId, payload) => {
-        requireUser();
-        requireChangeable(hubId);
-        const target = page(hubId, pageId);
+        // A parent_id that was sent, null included, is a move, which not every editor may make.
+        const target = "parent_id" in payload ? requireToDisposeOf(hubId, pageId) : (requireToChange(hubId), page(hubId, pageId));
+        // The move goes first, as on the server: if it is refused, nothing is saved.
+        const parentId = payload.parent_id;
+        if (parentId != null && parentId !== target.parent_id) {
+          if (parentId === target.id) throw new ApiError("A page cannot be its own parent", 400);
+          if (!state.pages.some((p) => p.hub_id === hubId && p.id === parentId)) {
+            throw new ApiError("Parent page not found in this hub", 404);
+          }
+          if (pageAndPagesUnder(state.pages, target.id).has(parentId)) {
+            throw new ApiError("Cannot set a descendant page as parent", 400);
+          }
+        }
         Object.assign(target, payload, { updated_at: now() });
         return target;
       },
       remove: async (hubId, pageId) => {
-        requireUser();
-        requireChangeable(hubId);
-        const target = page(hubId, pageId);
+        const target = requireToDisposeOf(hubId, pageId);
         state.pages = state.pages.filter((p) => p !== target);
       },
       versions: async (hubId, pageId) => (requireUser(), page(hubId, pageId), state.versions.filter((v) => v.page_id === pageId)),

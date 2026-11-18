@@ -39,7 +39,7 @@ const NOTICE = `This hub was archived on ${formatDate(ARCHIVED_AT)} and is read-
 
 /**
  * A screen of the hub "Docs" as a member with `role` sees it, below the providers and the hub gate, as in the app.
- * The hub holds the page "Doc" in two versions; it is archived unless `archived` says otherwise.
+ * The hub holds the page "Doc", which the member created, in two versions; it is archived unless `archived` says otherwise.
  */
 function renderInHub(role: HubRole, screenOfTheHub: ReactNode, { archived = true }: { archived?: boolean } = {}) {
   const hub = fakeHub({ name: "Docs", archived_at: archived ? ARCHIVED_AT : null });
@@ -51,6 +51,7 @@ function renderInHub(role: HubRole, screenOfTheHub: ReactNode, { archived = true
   params.hubId = hub.id;
   params.pageId = page.id;
   const { api, user } = signedInFakeApi({ hubs: [hub], pages: [page], versions });
+  page.created_by_id = user.id;
   api.state.members.push(fakeMembership(hub.id, user.id, role));
   renderWithApi(
     <WikiProviders>
@@ -125,18 +126,20 @@ describe("an archived hub", () => {
     }
   );
 
-  it.each<HubRole>(["editor", "admin"])("offers a member with hub role %s no Add child page", async (role) => {
+  it.each<HubRole>(["editor", "admin"])("offers a member with hub role %s no Add child page and no Move", async (role) => {
     renderInHub(role, onThePage(<PageReaderPage />));
 
     expect(await screen.findByRole("heading", { name: "Doc" })).toBeTruthy();
     expect(screen.queryByTitle("Add child page")).toBeNull();
+    expect(screen.queryByTitle("Move page")).toBeNull();
   });
 
-  it("still offers an editor to edit, delete and restore in a hub that is not archived", async () => {
+  it("still offers an editor to edit, delete, move and restore in a hub that is not archived", async () => {
     renderInHub("editor", onThePage(<PageReaderPage />), { archived: false });
 
     expect(await screen.findByTitle("Edit page")).toBeTruthy();
     expect(screen.getByTitle("Delete page")).toBeTruthy();
+    expect(screen.getByTitle("Move page")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /v2/ }));
     fireEvent.click(await screen.findByRole("option", { name: /v1/ }));
     expect(await screen.findByRole("button", { name: "Restore this version" })).toBeTruthy();

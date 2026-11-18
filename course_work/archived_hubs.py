@@ -13,7 +13,7 @@ from sqlalchemy import exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from course_work.deps import HUB_WRITE_ROLES, get_hub_or_404, require_hub_role
-from course_work.models import Attachment, Hub, Page, User
+from course_work.models import Attachment, Hub, HubMembership, Page, User
 from course_work.services.search_index import SearchIndex
 
 
@@ -35,14 +35,15 @@ def require_changeable(hub: Hub) -> None:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Hub is read-only")
 
 
-async def require_to_change(session: AsyncSession, hub_id: UUID, user: User) -> None:
-    """Require a hub role that changes pages and attachments, in a hub that can be changed.
+async def require_to_change(session: AsyncSession, hub_id: UUID, user: User) -> HubMembership:
+    """Require a hub role that changes pages and attachments, in a hub that can be changed; returns the membership.
 
     The hub role is checked first.
     """
     hub = await get_hub_or_404(session, hub_id)
-    await require_hub_role(session, hub_id, user, HUB_WRITE_ROLES)
+    membership = await require_hub_role(session, hub_id, user, HUB_WRITE_ROLES)
     require_changeable(hub)
+    return membership
 
 
 def require_takes_questions(hub: Hub) -> None:
