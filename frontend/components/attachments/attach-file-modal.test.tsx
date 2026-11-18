@@ -2,7 +2,8 @@ import "@/test/dialog-polyfills";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { useAuth } from "@/components/auth-provider";
-import { fakeHub, fakeMembership, fakePage, fakeUser } from "@/lib/api/fake";
+import { ApiError } from "@/lib/api";
+import { fakeHub, fakeMembership, fakePage, fakeUser, type FakeApi } from "@/lib/api/fake";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
 import { AttachFileModal } from "./attach-file-modal";
 
@@ -23,8 +24,8 @@ function Harness(props: Parameters<typeof AttachFileModal>[0]) {
   return user ? <AttachFileModal {...props} /> : null;
 }
 
-/** The dialog open on a page that already holds `attached`, each uploaded once. */
-async function openDialog(attached: [name: string, bytes: BlobPart][] = []) {
+/** The dialog open on a page that already holds `attached`, each uploaded once; `beforeOpening` sets up the API. */
+async function openDialog(attached: [name: string, bytes: BlobPart][] = [], beforeOpening?: (api: FakeApi) => void) {
   const editor = fakeUser({ email: "editor@example.com" });
   const hub = fakeHub({ name: "Tea" });
   const page = fakePage({ hub_id: hub.id, title: "Oolong" });
@@ -35,6 +36,7 @@ async function openDialog(attached: [name: string, bytes: BlobPart][] = []) {
     members: [fakeMembership(hub.id, editor.id, "editor")],
   });
   for (const [name, bytes] of attached) await api.attachments.upload(hub.id, page.id, new File([bytes], name));
+  beforeOpening?.(api);
   const onUploaded = vi.fn();
   const onClose = vi.fn();
   renderWithApi(
@@ -203,6 +205,19 @@ describe("AttachFileModal", () => {
     expect(onClose).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("says when it could not load the page's attachments, and uploads all the same", async () => {
+    const { onUploaded } = await openDialog([["report.pdf", PDF]], (api) => {
+      vi.spyOn(api.attachments, "list").mockRejectedValue(new ApiError("Service unavailable", 503));
+    });
+
+    expect(await screen.findByText("Service unavailable")).toBeTruthy();
+    pick("Report.PDF", PDF);
+    upload();
+
+    await waitFor(() => expect(onUploaded).toHaveBeenCalledTimes(1));
+    expect(onUploaded.mock.calls[0][0]).toMatchObject({ current_version_number: 2 });
   });
 
   it("closes at once after a first upload of a name", async () => {
