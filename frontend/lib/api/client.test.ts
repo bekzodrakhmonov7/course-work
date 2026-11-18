@@ -251,7 +251,7 @@ describe("createApiClient: errors", () => {
       .mockResolvedValue(jsonResponse({ detail: "Incorrect email or password" }, { status: 401 }));
     const { client, onUnauthorized } = makeClient(fetchMock);
 
-    await expect(client.auth.signIn("a@b.c", "nope")).rejects.toMatchObject({
+    await expect(client.auth.signIn({ email: "a@b.c", password: "nope" })).rejects.toMatchObject({
       kind: "unauthorized",
       message: "Incorrect email or password",
     });
@@ -269,7 +269,7 @@ describe("createApiClient: auth", () => {
       .mockResolvedValueOnce(jsonResponse({ id: "u1", email: "a@b.c", role: "user" }));
     const { client } = makeClient(fetchMock, { getToken: () => null });
 
-    const result = await client.auth.signIn("a@b.c", "secret");
+    const result = await client.auth.signIn({ email: "a@b.c", password: "secret" });
 
     expect(result.token).toBe("fresh");
     expect(result.user).toMatchObject({ id: "u1" });
@@ -288,7 +288,7 @@ describe("createApiClient: auth", () => {
       .mockResolvedValueOnce(jsonResponse({ id: "u1", email: "a@b.c", role: "user" }));
     const { client } = makeClient(fetchMock, { getToken: () => null });
 
-    await client.auth.signIn("a@b.c", "secret", "123456");
+    await client.auth.signIn({ email: "a@b.c", password: "secret", code: "123456" });
 
     expect(String(fetchMock.mock.calls[0][1]?.body)).toBe("username=a%40b.c&password=secret&code=123456");
   });
@@ -301,33 +301,29 @@ describe("createApiClient: auth", () => {
       );
     const { client, onUnauthorized } = makeClient(fetchMock);
 
-    await expect(client.auth.signIn("a@b.c", "secret")).rejects.toMatchObject({ status: 401, code: "code_needed" });
+    await expect(client.auth.signIn({ email: "a@b.c", password: "secret" })).rejects.toMatchObject({ status: 401, code: "code_needed" });
     expect(onUnauthorized).not.toHaveBeenCalled();
   });
 
-  it("in a set-up session begins set-up without a password, and completing gives the ordinary session and its user", async () => {
+  it("in a set-up session begins set-up without a password, and completing gives the token of the ordinary session", async () => {
     const setUp = { secret: "JBSWY3DP", otpauth_uri: "otpauth://totp/Wiki:a%40b.c?secret=JBSWY3DP&issuer=Wiki" };
-    const user = { id: "u1", email: "a@b.c", set_up_due: false };
     const fetchMock = vi
       .fn<typeof fetch>()
       .mockResolvedValueOnce(jsonResponse(setUp))
-      .mockResolvedValueOnce(jsonResponse({ recovery_codes: ["AAAA-BBBB-CCCC-DDDD"], access_token: "ordinary" }))
-      .mockResolvedValueOnce(jsonResponse(user));
+      .mockResolvedValueOnce(jsonResponse({ recovery_codes: ["AAAA-BBBB-CCCC-DDDD"], access_token: "ordinary" }));
     const { client } = makeClient(fetchMock);
 
     expect(await client.auth.beginAuthenticatorSetUp()).toEqual(setUp);
-    expect(await client.auth.completeSetUpSession("123456")).toEqual({
-      session: { token: "ordinary", user },
+    expect(await client.auth.completeAuthenticatorSetUp("123456")).toEqual({
       recoveryCodes: ["AAAA-BBBB-CCCC-DDDD"],
+      token: "ordinary",
     });
 
-    const [begin, complete, me] = fetchMock.mock.calls;
+    const [begin, complete] = fetchMock.mock.calls;
     expect(JSON.parse(begin[1]?.body as string)).toEqual({});
     expect(String(complete[0])).toBe("/api/auth/authenticator/confirm");
     expect(JSON.parse(complete[1]?.body as string)).toEqual({ code: "123456" });
     expect((complete[1]?.headers as Record<string, string>).Authorization).toBe("Bearer tok-1");
-    expect(String(me[0])).toBe("/api/auth/me");
-    expect((me[1]?.headers as Record<string, string>).Authorization).toBe("Bearer ordinary");
   });
 
   it("a refusal of a set-up session keeps its code and ends no session", async () => {
@@ -367,8 +363,8 @@ describe("createApiClient: auth", () => {
     const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(codeNeeded(14)).mockResolvedValueOnce(codeNeeded(null));
     const { client } = makeClient(fetchMock);
 
-    await expect(client.auth.signIn("a@b.c", "secret")).rejects.toMatchObject({ rememberedBrowserDays: 14 });
-    await expect(client.auth.signIn("a@b.c", "secret")).rejects.toMatchObject({ rememberedBrowserDays: null });
+    await expect(client.auth.signIn({ email: "a@b.c", password: "secret" })).rejects.toMatchObject({ rememberedBrowserDays: 14 });
+    await expect(client.auth.signIn({ email: "a@b.c", password: "secret" })).rejects.toMatchObject({ rememberedBrowserDays: null });
   });
 
   it("begins and completes the set-up of an authenticator with the session's token", async () => {
@@ -381,7 +377,9 @@ describe("createApiClient: auth", () => {
 
     expect(await client.auth.beginAuthenticatorSetUp("the-password")).toEqual(setUp);
     // Completing answers with the recovery codes.
-    expect(await client.auth.completeAuthenticatorSetUp("123456")).toEqual(["AAAA-BBBB-CCCC-DDDD", "EEEE-FFFF-GGGG-HHHH"]);
+    expect(await client.auth.completeAuthenticatorSetUp("123456")).toEqual({
+      recoveryCodes: ["AAAA-BBBB-CCCC-DDDD", "EEEE-FFFF-GGGG-HHHH"],
+    });
 
     const [begin, complete] = fetchMock.mock.calls;
     expect(String(begin[0])).toBe("/api/auth/authenticator/set-up");
@@ -404,15 +402,15 @@ describe("createApiClient: auth", () => {
       .mockResolvedValueOnce(jsonResponse(user));
     const { client } = makeClient(fetchMock, { getToken: () => null });
 
-    expect((await client.auth.signIn("a@b.c", "secret", "AAAA-BBBB-CCCC-DDDD")).recoveryCodesLeft).toBe(0);
-    expect((await client.auth.signIn("a@b.c", "secret", "123456")).recoveryCodesLeft).toBeUndefined();
+    expect((await client.auth.signIn({ email: "a@b.c", password: "secret", code: "AAAA-BBBB-CCCC-DDDD" })).recoveryCodesLeft).toBe(0);
+    expect((await client.auth.signIn({ email: "a@b.c", password: "secret", code: "123456" })).recoveryCodesLeft).toBeUndefined();
   });
 
   it("asks for a new set of recovery codes with the password, a code and the session's token", async () => {
     const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(jsonResponse({ recovery_codes: ["AAAA-BBBB-CCCC-DDDD"] }));
     const { client } = makeClient(fetchMock);
 
-    expect(await client.auth.newRecoveryCodes("the-password", "123456")).toEqual(["AAAA-BBBB-CCCC-DDDD"]);
+    expect(await client.auth.newRecoveryCodes({ password: "the-password", code: "123456" })).toEqual(["AAAA-BBBB-CCCC-DDDD"]);
 
     const [url, init] = fetchMock.mock.calls[0];
     expect(String(url)).toBe("/api/auth/authenticator/recovery-codes");
@@ -429,8 +427,8 @@ describe("createApiClient: auth", () => {
       .mockResolvedValueOnce(new Response(null, { status: 204 }));
     const { client } = makeClient(fetchMock);
 
-    expect(await client.auth.beginAuthenticatorMove("the-password", "123456")).toEqual(setUp);
-    expect(await client.auth.turnOffAuthenticator("the-password", "654321")).toBeUndefined();
+    expect(await client.auth.beginAuthenticatorMove({ password: "the-password", code: "123456" })).toEqual(setUp);
+    expect(await client.auth.turnOffAuthenticator({ password: "the-password", code: "654321" })).toBeUndefined();
 
     const [move, turnOff] = fetchMock.mock.calls;
     expect(String(move[0])).toBe("/api/auth/authenticator/move");
@@ -469,8 +467,8 @@ describe("createApiClient: auth", () => {
       .mockResolvedValueOnce(jsonResponse({ id: "u1", email: "a@b.c", role: "user" }));
     const { client } = makeClient(fetchMock, { getToken: () => null });
 
-    const remembered = await client.auth.signIn("a@b.c", "secret", "123456", { remember: true });
-    const later = await client.auth.signIn("a@b.c", "secret", undefined, { token: "new-browser" });
+    const remembered = await client.auth.signIn({ email: "a@b.c", password: "secret", code: "123456", remember_browser: true });
+    const later = await client.auth.signIn({ email: "a@b.c", password: "secret", remembered_browser_token: "new-browser" });
 
     expect(String(fetchMock.mock.calls[0][1]?.body)).toBe(
       "username=a%40b.c&password=secret&code=123456&remember_browser=true"

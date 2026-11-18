@@ -2,7 +2,7 @@ import { ApiError, defaultMessageForStatus, type ApiRefusal, type DeactivatedUse
 import type {
   AttachmentPublic,
   AuthenticatorSetUp,
-  SignInBrowser,
+  AuthenticatorSetUpCompleted,
   ChatMessageCreatePayload,
   ChatSessionCreatePayload,
   ChatSessionDetailPublic,
@@ -18,14 +18,16 @@ import type {
   InvitationCreatePayload,
   InvitationListed,
   InvitationPublic,
+  Me,
   MyHubRole,
   PageCreatePayload,
   PagePublic,
   PageUpdatePayload,
   PageVersionPublic,
+  PasswordAndCodePayload,
   PasswordChangePayload,
   PasswordResetPayload,
-  SetUpSessionCompleted,
+  SignInPayload,
   SignInResult,
   SignedUrlResponse,
   TokenResponse,
@@ -60,8 +62,8 @@ export interface ApiClient {
      * A remembered browser sends its token and is not asked for a code. When the browser asks to be
      * remembered and the code is from the authenticator, the result carries a token for it to keep.
      */
-    signIn(email: string, password: string, code?: string, browser?: SignInBrowser): Promise<SignInResult>;
-    me(token: string): Promise<UserPublic>;
+    signIn(payload: SignInPayload): Promise<SignInResult>;
+    me(token: string): Promise<Me>;
     /** Sets the signed-in user's own password; the session stays as it is. */
     changePassword(payload: PasswordChangePayload): Promise<void>;
     /**
@@ -71,31 +73,27 @@ export interface ApiClient {
      */
     beginAuthenticatorSetUp(password?: string): Promise<AuthenticatorSetUp>;
     /**
-     * Completes set-up with a first code from the authenticator; the session stays as it is.
-     * Resolves with the user's recovery codes, which no later request returns.
+     * Completes set-up with a first code from the authenticator. Resolves with the user's recovery codes,
+     * which no later request returns. An ordinary session stays as it is; a set-up session
+     * is given the token of the ordinary session that replaces it.
      */
-    completeAuthenticatorSetUp(code: string): Promise<string[]>;
-    /**
-     * Completes set-up in a set-up session, with the token the client is configured with.
-     * Resolves with the ordinary session that replaces it and the user's recovery codes.
-     */
-    completeSetUpSession(code: string): Promise<SetUpSessionCompleted>;
+    completeAuthenticatorSetUp(code: string): Promise<AuthenticatorSetUpCompleted>;
     /**
      * A new set of recovery codes for the signed-in user, proving their password and a code
      * from the authenticator. The old set is void from that moment.
      */
-    newRecoveryCodes(password: string, code: string): Promise<string[]>;
+    newRecoveryCodes(payload: PasswordAndCodePayload): Promise<string[]>;
     /**
      * Begins moving the signed-in user's authenticator to another device, proving their password and
      * a code from the authenticator they have. That one keeps working until a first code from the new
      * device is given to `completeAuthenticatorSetUp`, which then resolves with a new set of recovery codes.
      */
-    beginAuthenticatorMove(password: string, code: string): Promise<AuthenticatorSetUp>;
+    beginAuthenticatorMove(payload: PasswordAndCodePayload): Promise<AuthenticatorSetUp>;
     /**
      * Turns the signed-in user's authenticator off, proving their password and a code from it.
      * The recovery codes go with it; sign-in is the password alone again.
      */
-    turnOffAuthenticator(password: string, code: string): Promise<void>;
+    turnOffAuthenticator(payload: PasswordAndCodePayload): Promise<void>;
     /** Forgets all remembered browsers of the signed-in user: each is asked for a code at its next sign-in. */
     forgetRememberedBrowsers(): Promise<void>;
     /**
@@ -266,8 +264,8 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
 
   const json = (value: unknown): BodyInit => JSON.stringify(value);
 
-  async function me(token: string): Promise<UserPublic> {
-    return request<UserPublic>("/auth/me", { auth: { kind: "explicit", token } });
+  async function me(token: string): Promise<Me> {
+    return request<Me>("/auth/me", { auth: { kind: "explicit", token } });
   }
 
   /** Posts JSON without a session to an endpoint that answers with a token, and loads the user it belongs to. */
@@ -278,12 +276,6 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
       auth: { kind: "none" },
     });
     return { token: tokenRes.access_token, user: await me(tokenRes.access_token) };
-  }
-
-  /** Posts JSON with the session to an endpoint that answers with a new set of recovery codes. */
-  async function recoveryCodesFrom(path: string, payload: unknown): Promise<string[]> {
-    const answer = await request<{ recovery_codes: string[] }>(path, { method: "POST", body: json(payload) });
-    return answer.recovery_codes;
   }
 
   async function* streamEvents(res: Response): AsyncGenerator<ChatStreamEvent> {
@@ -312,13 +304,13 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
 
   return {
     auth: {
-      signIn: async (email, password, code, browser) => {
+      signIn: async ({ email, password, code, remember_browser, remembered_browser_token }) => {
         const form = new URLSearchParams({
           username: email,
           password,
           ...(code ? { code } : {}),
-          ...(browser?.remember ? { remember_browser: "true" } : {}),
-          ...(browser?.token ? { remembered_browser_token: browser.token } : {}),
+          ...(remember_browser ? { remember_browser: "true" } : {}),
+          ...(remembered_browser_token ? { remembered_browser_token } : {}),
         });
         const tokenRes = await request<TokenResponse>("/auth/token", {
           method: "POST",
@@ -338,22 +330,24 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
       changePassword: (payload) => request<void>("/auth/password", { method: "POST", body: json(payload) }),
       beginAuthenticatorSetUp: (password) =>
         request<AuthenticatorSetUp>("/auth/authenticator/set-up", { method: "POST", body: json({ password }) }),
-      completeAuthenticatorSetUp: (code) => recoveryCodesFrom("/auth/authenticator/confirm", { code }),
-      completeSetUpSession: async (code) => {
-        const answer = await request<{ recovery_codes: string[]; access_token: string }>(
+      completeAuthenticatorSetUp: async (code) => {
+        const answer = await request<{ recovery_codes: string[]; access_token?: string | null }>(
           "/auth/authenticator/confirm",
           { method: "POST", body: json({ code }) }
         );
-        return {
-          session: { token: answer.access_token, user: await me(answer.access_token) },
-          recoveryCodes: answer.recovery_codes,
-        };
+        return { recoveryCodes: answer.recovery_codes, token: answer.access_token ?? undefined };
       },
-      newRecoveryCodes: (password, code) => recoveryCodesFrom("/auth/authenticator/recovery-codes", { password, code }),
-      beginAuthenticatorMove: (password, code) =>
-        request<AuthenticatorSetUp>("/auth/authenticator/move", { method: "POST", body: json({ password, code }) }),
-      turnOffAuthenticator: (password, code) =>
-        request<void>("/auth/authenticator/turn-off", { method: "POST", body: json({ password, code }) }),
+      newRecoveryCodes: async (payload) =>
+        (
+          await request<{ recovery_codes: string[] }>("/auth/authenticator/recovery-codes", {
+            method: "POST",
+            body: json(payload),
+          })
+        ).recovery_codes,
+      beginAuthenticatorMove: (payload) =>
+        request<AuthenticatorSetUp>("/auth/authenticator/move", { method: "POST", body: json(payload) }),
+      turnOffAuthenticator: (payload) =>
+        request<void>("/auth/authenticator/turn-off", { method: "POST", body: json(payload) }),
       forgetRememberedBrowsers: () => request<void>("/auth/remembered-browsers", { method: "DELETE" }),
       requestPasswordReset: (email) =>
         request<void>("/auth/password-reset", { method: "POST", body: json({ email }), auth: { kind: "none" } }),

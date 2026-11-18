@@ -184,10 +184,12 @@ describe("LoginPage", () => {
       await enterCode(api.state.authenticatorCode);
 
       expect(sent.mock.calls.at(-1)).toEqual([
-        "nina@example.com",
-        api.state.signInPassword,
-        api.state.authenticatorCode,
-        { remember: false },
+        {
+          email: "nina@example.com",
+          password: api.state.signInPassword,
+          code: api.state.authenticatorCode,
+          remember_browser: false,
+        },
       ]);
       await waitFor(() => expect(api.state.currentUser?.email).toBe("nina@example.com"));
     });
@@ -262,7 +264,14 @@ describe("LoginPage", () => {
         await enterRecoveryCode("aaaa bbbb cccc dddd");
 
         expect(await screen.findByText("You signed in with a recovery code. 1 recovery code is left.")).toBeTruthy();
-        expect(sent.mock.calls.at(-1)).toEqual(["nina@example.com", api.state.signInPassword, "aaaa bbbb cccc dddd", { remember: false }]);
+        expect(sent.mock.calls.at(-1)).toEqual([
+          {
+            email: "nina@example.com",
+            password: api.state.signInPassword,
+            code: "aaaa bbbb cccc dddd",
+            remember_browser: false,
+          },
+        ]);
         expect(api.state.currentUser?.email).toBe("nina@example.com");
         // The person reads the number before the page moves on.
         expect(navigation.push).not.toHaveBeenCalled();
@@ -350,7 +359,7 @@ describe("LoginPage", () => {
         await enterCode(api.state.authenticatorCode);
 
         await waitFor(() => expect(api.state.currentUser?.email).toBe("nina@example.com"));
-        expect(sent.mock.calls.at(-1)?.[3]).toEqual({ remember: false });
+        expect(sent.mock.calls.at(-1)?.[0]).toMatchObject({ remember_browser: false, remembered_browser_token: undefined });
         expect(localStorage.getItem(KEY)).toBeNull();
       });
 
@@ -378,7 +387,7 @@ describe("LoginPage", () => {
         );
         await signIn("nina@example.com", api.state.signInPassword);
         // No token yet: none is sent.
-        expect(sent.mock.calls.at(-1)?.[3]).toEqual({ remember: false });
+        expect(sent.mock.calls.at(-1)?.[0]).toMatchObject({ remember_browser: false, remembered_browser_token: undefined });
 
         fireEvent.click(box());
         await enterCode(api.state.authenticatorCode);
@@ -386,7 +395,7 @@ describe("LoginPage", () => {
         await waitFor(() => expect(api.state.currentUser?.email).toBe("nina@example.com"));
         const token = localStorage.getItem(KEY);
         expect(token).toBeTruthy();
-        expect(sent.mock.calls.at(-1)?.[3]).toEqual({ remember: true });
+        expect(sent.mock.calls.at(-1)?.[0]).toMatchObject({ remember_browser: true, remembered_browser_token: undefined });
 
         fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
         expect(localStorage.getItem("course_work_token")).toBeNull();
@@ -397,10 +406,12 @@ describe("LoginPage", () => {
         await signIn("Nina@Example.com", api.state.signInPassword);
 
         expect(sent.mock.calls.at(-1)).toEqual([
-          "Nina@Example.com",
-          api.state.signInPassword,
-          undefined,
-          { remember: false, token },
+          {
+            email: "Nina@Example.com",
+            password: api.state.signInPassword,
+            remember_browser: false,
+            remembered_browser_token: token,
+          },
         ]);
         expect(screen.queryByLabelText("Code")).toBeNull();
         await expect(sent.mock.results.at(-1)?.value).resolves.toMatchObject({ user: { email: "nina@example.com" } });

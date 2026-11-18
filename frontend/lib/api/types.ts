@@ -19,10 +19,14 @@ export interface UserPublic {
   created_at: string;
   /** Whether the user signs in with a code from an authenticator after the password. */
   has_authenticator: boolean;
-  /** Said by "who am I" only: the session is a set-up session, good for setting up an authenticator and nothing else. */
-  set_up_due?: boolean;
-  /** Said by "who am I" only: the two-step sign-in requirement is `required`, so nobody may turn their authenticator off. */
-  two_step_sign_in_required?: boolean;
+}
+
+/** The signed-in user as "who am I" shows them: the user, and what their session and the wiki ask of them. */
+export interface Me extends UserPublic {
+  /** The session is a set-up session, good for setting up an authenticator and nothing else. */
+  set_up_due: boolean;
+  /** The two-step sign-in requirement is `required`, so nobody may turn their authenticator off. */
+  two_step_sign_in_required: boolean;
 }
 
 /** The wiki-wide settings of two-step sign-in, as system administrators read and change them. */
@@ -57,27 +61,38 @@ export interface PasswordResetPayload {
   password: string;
 }
 
+/** What signs a person in. The address and the password go again with the code: the server keeps nothing between the steps. */
+export interface SignInPayload {
+  email: string;
+  password: string;
+  /** The code from the user's authenticator, or a recovery code in its place. */
+  code?: string;
+  /** Asks that the browser be remembered, once a code from the authenticator is accepted. */
+  remember_browser?: boolean;
+  /** The token the browser kept when it was remembered for this address. */
+  remembered_browser_token?: string;
+}
+
+/** What an action on one's own authenticator asks: the signed-in user's password and a code from the authenticator. */
+export interface PasswordAndCodePayload {
+  password: string;
+  code: string;
+}
+
 export interface SignInResult {
   token: string;
-  user: UserPublic;
+  user: Me;
   /** Set when the sign-in used a recovery code: how many of the user's are left. */
   recoveryCodesLeft?: number;
   /** Set when the sign-in had the browser remembered: what the browser keeps and sends at later sign-ins. */
   rememberedBrowserToken?: string;
 }
 
-/** What a sign-in says of the browser it comes from. */
-export interface SignInBrowser {
-  /** Asks that the browser be remembered, once a code from the authenticator is accepted. */
-  remember?: boolean;
-  /** The token the browser kept when it was remembered for this address. */
-  token?: string;
-}
-
-/** What completing set-up in a set-up session gives: the ordinary session that replaces it, and the recovery codes. */
-export interface SetUpSessionCompleted {
-  session: SignInResult;
+/** What completing set-up gives: the user's recovery codes, which no later request returns. */
+export interface AuthenticatorSetUpCompleted {
   recoveryCodes: string[];
+  /** Set for a set-up session: the token of the ordinary session that replaces it. */
+  token?: string;
 }
 
 export interface HubPublic {

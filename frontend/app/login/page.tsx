@@ -80,8 +80,9 @@ function Login() {
       let left: number | undefined;
       try {
         // The address and the password go again with the code: the server keeps nothing between the steps.
-        const remember = codeNeeded && !usingRecoveryCode && rememberBrowser;
-        left = (await signIn(email, password, codeNeeded ? code : undefined, remember)).recoveryCodesLeft;
+        const remember_browser = codeNeeded && !usingRecoveryCode && rememberBrowser;
+        left = (await signIn({ email, password, code: codeNeeded ? code : undefined, remember_browser }))
+          .recoveryCodesLeft;
       } catch (err) {
         if (err instanceof ApiError && err.code === CODE_NEEDED) {
           // Not a failure: the next step.

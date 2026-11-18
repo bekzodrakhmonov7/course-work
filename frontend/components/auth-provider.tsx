@@ -14,21 +14,22 @@ import {
   createApiClient,
   type ApiClient,
   type InvitationAcceptPayload,
+  type Me,
   type PasswordResetPayload,
+  type SignInPayload,
   type SignInResult,
-  type UserPublic,
 } from "@/lib/api";
 
 interface AuthContextValue {
-  user: UserPublic | null;
+  user: Me | null;
   isLoading: boolean;
   /**
    * `code` is the code from the user's authenticator, or a recovery code in its place, sent once
    * sign-in has asked for it. After a recovery code the result says how many are left.
-   * `rememberBrowser` asks that this browser not be asked for a code for a time; the token that marks
+   * `remember_browser` asks that this browser not be asked for a code for a time; the token that marks
    * it is kept here per address and sent with every sign-in for that address.
    */
-  signIn: (email: string, password: string, code?: string, rememberBrowser?: boolean) => Promise<SignInResult>;
+  signIn: (payload: Omit<SignInPayload, "remembered_browser_token">) => Promise<SignInResult>;
   /**
    * Replaces the session with the one whose token the API just gave: the ordinary session that follows
    * a set-up session. A reload opens it from then on; the user shown here stays until `refreshUser`.
@@ -40,7 +41,7 @@ interface AuthContextValue {
    * Accepts an invitation and signs the new user in. Works signed out, and
    * replaces the session of whoever was signed in in this browser.
    */
-  acceptInvitation: (payload: InvitationAcceptPayload) => Promise<UserPublic>;
+  acceptInvitation: (payload: InvitationAcceptPayload) => Promise<Me>;
   /** Asks for a reset link to be emailed to the address. Works signed out; says nothing about the address. */
   requestPasswordReset: (email: string) => Promise<void>;
   /** Asks for an unlock link to be emailed to the address typed to sign in. Says nothing about the address. */
@@ -79,7 +80,7 @@ function writeStoredToken(token: string | null, key = TOKEN_KEY): void {
 export function AuthProvider({ children, client }: { children: ReactNode; client?: ApiClient }) {
   const tokenRef = useRef<string | null>(null);
   const [token, setToken] = useState<string | null>(null);
-  const [user, setUser] = useState<UserPublic | null>(null);
+  const [user, setUser] = useState<Me | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
   const clearSession = useCallback(() => {
@@ -108,7 +109,7 @@ export function AuthProvider({ children, client }: { children: ReactNode; client
   }, []);
 
   const setSession = useCallback(
-    (newToken: string, newUser: UserPublic) => {
+    (newToken: string, newUser: Me) => {
       startSession(newToken);
       setUser(newUser);
     },
@@ -129,11 +130,11 @@ export function AuthProvider({ children, client }: { children: ReactNode; client
   }, [api, setSession, clearSession]);
 
   const signIn = useCallback(
-    async (email: string, password: string, code?: string, rememberBrowser = false) => {
-      const key = rememberedBrowserKey(email);
-      const result = await api.auth.signIn(email, password, code, {
-        remember: rememberBrowser,
-        token: readStoredToken(key) ?? undefined,
+    async (payload: Omit<SignInPayload, "remembered_browser_token">) => {
+      const key = rememberedBrowserKey(payload.email);
+      const result = await api.auth.signIn({
+        ...payload,
+        remembered_browser_token: readStoredToken(key) ?? undefined,
       });
       if (result.rememberedBrowserToken) writeStoredToken(result.rememberedBrowserToken, key);
       setSession(result.token, result.user);

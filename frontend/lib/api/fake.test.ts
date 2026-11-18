@@ -22,9 +22,9 @@ describe("createFakeApi", () => {
     const api = createFakeApi({ users: [user], hubs: [fakeHub()] });
 
     await expect(api.hubs.list()).rejects.toMatchObject({ kind: "unauthorized" });
-    await expect(api.auth.signIn("a@b.c", "wrong")).rejects.toMatchObject({ kind: "unauthorized" });
+    await expect(api.auth.signIn({ email: "a@b.c", password: "wrong" })).rejects.toMatchObject({ kind: "unauthorized" });
 
-    const result = await api.auth.signIn("a@b.c", "password");
+    const result = await api.auth.signIn({ email: "a@b.c", password: "password" });
     expect(result.user).toMatchObject(user);
     expect(await api.auth.me(result.token)).toMatchObject(user);
     expect(await api.hubs.list()).toEqual([]);
@@ -46,8 +46,8 @@ describe("createFakeApi", () => {
 
     await api.auth.changePassword({ current_password: "password", new_password: "copper-window-harvest" });
 
-    await expect(api.auth.signIn("zed@b.c", "password")).rejects.toMatchObject({ kind: "unauthorized" });
-    expect((await api.auth.signIn("zed@b.c", "copper-window-harvest")).user).toMatchObject(user);
+    await expect(api.auth.signIn({ email: "zed@b.c", password: "password" })).rejects.toMatchObject({ kind: "unauthorized" });
+    expect((await api.auth.signIn({ email: "zed@b.c", password: "copper-window-harvest" })).user).toMatchObject(user);
   });
 
   it("streams the scripted chat reply", async () => {
@@ -221,7 +221,7 @@ describe("createFakeApi decides a lockout as the server does", () => {
     });
   const fail = async (api: ReturnType<typeof wiki>, email: string, times: number) => {
     for (let i = 0; i < times; i++) {
-      await expect(api.auth.signIn(email, "wrong")).rejects.toMatchObject({ status: 401 });
+      await expect(api.auth.signIn({ email, password: "wrong" })).rejects.toMatchObject({ status: 401 });
     }
   };
 
@@ -237,35 +237,35 @@ describe("createFakeApi decides a lockout as the server does", () => {
       await fail(api, address, 4);
       await fail(api, address.toUpperCase(), 1);
 
-      await expect(api.auth.signIn(address, "password")).rejects.toMatchObject(LOCKED_OUT);
-      await expect(api.auth.signIn(address, "wrong")).rejects.toMatchObject(LOCKED_OUT);
+      await expect(api.auth.signIn({ email: address, password: "password" })).rejects.toMatchObject(LOCKED_OUT);
+      await expect(api.auth.signIn({ email: address, password: "wrong" })).rejects.toMatchObject(LOCKED_OUT);
     }
   );
 
   it("clears the count on a successful sign-in", async () => {
     const api = wiki();
     await fail(api, "active@example.com", 4);
-    await api.auth.signIn("active@example.com", "password");
+    await api.auth.signIn({ email: "active@example.com", password: "password" });
 
     await fail(api, "active@example.com", 4);
 
-    expect((await api.auth.signIn("active@example.com", "password")).user.email).toBe("active@example.com");
+    expect((await api.auth.signIn({ email: "active@example.com", password: "password" })).user.email).toBe("active@example.com");
   });
 
   it("counts a deactivated user's right password as a failed sign-in", async () => {
     const api = wiki();
 
     for (let i = 0; i < 5; i++) {
-      await expect(api.auth.signIn("deactivated@example.com", "password")).rejects.toMatchObject({ status: 403 });
+      await expect(api.auth.signIn({ email: "deactivated@example.com", password: "password" })).rejects.toMatchObject({ status: 403 });
     }
 
-    await expect(api.auth.signIn("deactivated@example.com", "password")).rejects.toMatchObject(LOCKED_OUT);
+    await expect(api.auth.signIn({ email: "deactivated@example.com", password: "password" })).rejects.toMatchObject(LOCKED_OUT);
   });
 
   describe("on the change of one's own password", () => {
     const signedIn = async () => {
       const api = wiki();
-      await api.auth.signIn("active@example.com", "password");
+      await api.auth.signIn({ email: "active@example.com", password: "password" });
       return api;
     };
     const change = (api: ReturnType<typeof wiki>, current_password: string) =>
@@ -283,7 +283,7 @@ describe("createFakeApi decides a lockout as the server does", () => {
       await fail(api, "Active@example.com", 2);
       await failToChange(api, 1);
 
-      await expect(api.auth.signIn("active@example.com", "password")).rejects.toMatchObject(LOCKED_OUT);
+      await expect(api.auth.signIn({ email: "active@example.com", password: "password" })).rejects.toMatchObject(LOCKED_OUT);
     });
 
     it("refuses the change during a lockout, even with the right current password, and keeps the session", async () => {
@@ -304,7 +304,7 @@ describe("createFakeApi decides a lockout as the server does", () => {
 
       await failToChange(api, 4);
 
-      expect((await api.auth.signIn("active@example.com", "copper-window-harvest")).user.email).toBe(
+      expect((await api.auth.signIn({ email: "active@example.com", password: "copper-window-harvest" })).user.email).toBe(
         "active@example.com"
       );
     });
@@ -319,7 +319,7 @@ describe("createFakeApi decides a lockout as the server does", () => {
       vi.advanceTimersByTime(4 * MINUTE);
     }
 
-    expect((await api.auth.signIn("active@example.com", "password")).user.email).toBe("active@example.com");
+    expect((await api.auth.signIn({ email: "active@example.com", password: "password" })).user.email).toBe("active@example.com");
   });
 
   it("ends the lockout after 15 minutes, and attempts during it do not move its end", async () => {
@@ -328,10 +328,10 @@ describe("createFakeApi decides a lockout as the server does", () => {
     await fail(api, "active@example.com", 5);
 
     vi.advanceTimersByTime(15 * MINUTE - 1000);
-    await expect(api.auth.signIn("active@example.com", "wrong")).rejects.toMatchObject(LOCKED_OUT);
+    await expect(api.auth.signIn({ email: "active@example.com", password: "wrong" })).rejects.toMatchObject(LOCKED_OUT);
     vi.advanceTimersByTime(1000);
 
-    expect((await api.auth.signIn("active@example.com", "password")).user.email).toBe("active@example.com");
+    expect((await api.auth.signIn({ email: "active@example.com", password: "password" })).user.email).toBe("active@example.com");
   });
 
   it("ends the lockout with its count on the use of an unlock link, once, without a session or a new password", async () => {
@@ -345,7 +345,7 @@ describe("createFakeApi decides a lockout as the server does", () => {
 
     expect(api.state.currentUser).toBeNull();
     await fail(api, "nina@example.com", 4);
-    expect((await api.auth.signIn("nina@example.com", "password")).user).toMatchObject(nina);
+    expect((await api.auth.signIn({ email: "nina@example.com", password: "password" })).user).toMatchObject(nina);
     await expect(api.auth.unlock("good-token")).rejects.toMatchObject(NOT_VALID);
   });
 
@@ -357,7 +357,7 @@ describe("createFakeApi decides a lockout as the server does", () => {
 
     await expect(api.auth.unlock("good-token")).rejects.toMatchObject({ status: 410 });
 
-    await expect(api.auth.signIn("nina@example.com", "password")).rejects.toMatchObject(LOCKED_OUT);
+    await expect(api.auth.signIn({ email: "nina@example.com", password: "password" })).rejects.toMatchObject(LOCKED_OUT);
   });
 
   it("ends the lockout with its count on a password reset, and not on one the password rule refuses", async () => {
@@ -368,15 +368,15 @@ describe("createFakeApi decides a lockout as the server does", () => {
     await expect(api.auth.resetPassword({ token: "good-token", password: "short-one" })).rejects.toMatchObject({
       status: 422,
     });
-    await expect(api.auth.signIn("nina@example.com", "password")).rejects.toMatchObject(LOCKED_OUT);
+    await expect(api.auth.signIn({ email: "nina@example.com", password: "password" })).rejects.toMatchObject(LOCKED_OUT);
 
     // The reset gives no session: the answer is empty and nobody is signed in by it.
     expect(await api.auth.resetPassword({ token: "good-token", password: "a-newly-chosen-password" })).toBeUndefined();
     expect(api.state.currentUser).toBeNull();
 
-    expect((await api.auth.signIn("nina@example.com", "a-newly-chosen-password")).user).toMatchObject(nina);
+    expect((await api.auth.signIn({ email: "nina@example.com", password: "a-newly-chosen-password" })).user).toMatchObject(nina);
     await fail(api, "nina@example.com", 4);
-    expect((await api.auth.signIn("nina@example.com", "a-newly-chosen-password")).user).toMatchObject(nina);
+    expect((await api.auth.signIn({ email: "nina@example.com", password: "a-newly-chosen-password" })).user).toMatchObject(nina);
   });
 });
 
@@ -392,16 +392,16 @@ describe("createFakeApi decides two-step sign-in as the server does", () => {
   it("asks a user with an authenticator for a code after the right password, and nobody else", async () => {
     const { api, nina } = wiki();
 
-    await expect(api.auth.signIn("nina@example.com", "password")).rejects.toMatchObject(CODE_NEEDED);
+    await expect(api.auth.signIn({ email: "nina@example.com", password: "password" })).rejects.toMatchObject(CODE_NEEDED);
     expect(api.state.currentUser).toBeNull();
-    expect((await api.auth.signIn("omar@example.com", "password")).user.email).toBe("omar@example.com");
-    expect((await api.auth.signIn("nina@example.com", "password", api.state.authenticatorCode)).user).toMatchObject(nina);
+    expect((await api.auth.signIn({ email: "omar@example.com", password: "password" })).user.email).toBe("omar@example.com");
+    expect((await api.auth.signIn({ email: "nina@example.com", password: "password", code: api.state.authenticatorCode })).user).toMatchObject(nina);
   });
 
   it("says nothing about codes on a wrong password, even with the right code", async () => {
     const { api } = wiki();
 
-    const refused = await api.auth.signIn("nina@example.com", "wrong", api.state.authenticatorCode).catch((e) => e);
+    const refused = await api.auth.signIn({ email: "nina@example.com", password: "wrong", code: api.state.authenticatorCode }).catch((e) => e);
 
     expect(refused).toMatchObject({ status: 401, message: "Incorrect email or password" });
     expect(refused.code).toBeUndefined();
@@ -409,28 +409,28 @@ describe("createFakeApi decides two-step sign-in as the server does", () => {
 
   it("neither counts nor clears the count when it asks for a code", async () => {
     const { api } = wiki();
-    for (let i = 0; i < 4; i++) await api.auth.signIn("nina@example.com", "wrong").catch(() => {});
+    for (let i = 0; i < 4; i++) await api.auth.signIn({ email: "nina@example.com", password: "wrong" }).catch(() => {});
 
     for (let i = 0; i < 3; i++) {
-      await expect(api.auth.signIn("nina@example.com", "password")).rejects.toMatchObject(CODE_NEEDED);
+      await expect(api.auth.signIn({ email: "nina@example.com", password: "password" })).rejects.toMatchObject(CODE_NEEDED);
     }
-    await expect(api.auth.signIn("nina@example.com", "wrong")).rejects.toMatchObject({ status: 401 });
+    await expect(api.auth.signIn({ email: "nina@example.com", password: "wrong" })).rejects.toMatchObject({ status: 401 });
 
-    await expect(api.auth.signIn("nina@example.com", "password")).rejects.toMatchObject(LOCKED_OUT);
+    await expect(api.auth.signIn({ email: "nina@example.com", password: "password" })).rejects.toMatchObject(LOCKED_OUT);
   });
 
   it("counts a wrong code as a failed sign-in: five close the address, and a right one clears the count", async () => {
     const { api } = wiki();
     for (let i = 0; i < 4; i++) {
-      await expect(api.auth.signIn("nina@example.com", "password", "000000")).rejects.toMatchObject(WRONG_CODE);
+      await expect(api.auth.signIn({ email: "nina@example.com", password: "password", code: "000000" })).rejects.toMatchObject(WRONG_CODE);
     }
-    await api.auth.signIn("nina@example.com", "password", api.state.authenticatorCode);
+    await api.auth.signIn({ email: "nina@example.com", password: "password", code: api.state.authenticatorCode });
 
     for (let i = 0; i < 5; i++) {
-      await expect(api.auth.signIn("nina@example.com", "password", "000000")).rejects.toMatchObject(WRONG_CODE);
+      await expect(api.auth.signIn({ email: "nina@example.com", password: "password", code: "000000" })).rejects.toMatchObject(WRONG_CODE);
     }
     await expect(
-      api.auth.signIn("nina@example.com", "password", api.state.authenticatorCode)
+      api.auth.signIn({ email: "nina@example.com", password: "password", code: api.state.authenticatorCode })
     ).rejects.toMatchObject(LOCKED_OUT);
   });
 
@@ -439,7 +439,7 @@ describe("createFakeApi decides two-step sign-in as the server does", () => {
       users: [fakeUser({ email: "gone@example.com", is_active: false, has_authenticator: true })],
     });
 
-    await expect(api.auth.signIn("gone@example.com", "password")).rejects.toMatchObject({ status: 403 });
+    await expect(api.auth.signIn({ email: "gone@example.com", password: "password" })).rejects.toMatchObject({ status: 403 });
   });
 
   describe("setting up an authenticator", () => {
@@ -460,7 +460,7 @@ describe("createFakeApi decides two-step sign-in as the server does", () => {
       expect(setUp.otpauth_uri).toContain(`secret=${setUp.secret}`);
       expect(setUp.otpauth_uri).toContain("omar%40example.com");
       expect(omar.has_authenticator).toBe(false);
-      expect((await api.auth.signIn("omar@example.com", "password")).user).toMatchObject(omar);
+      expect((await api.auth.signIn({ email: "omar@example.com", password: "password" })).user).toMatchObject(omar);
 
       await expect(api.auth.completeAuthenticatorSetUp("000000")).rejects.toMatchObject({
         status: 400,
@@ -471,7 +471,7 @@ describe("createFakeApi decides two-step sign-in as the server does", () => {
       await api.auth.completeAuthenticatorSetUp(api.state.authenticatorCode);
 
       expect(omar.has_authenticator).toBe(true);
-      await expect(api.auth.signIn("omar@example.com", "password")).rejects.toMatchObject(CODE_NEEDED);
+      await expect(api.auth.signIn({ email: "omar@example.com", password: "password" })).rejects.toMatchObject(CODE_NEEDED);
     });
 
     it("refuses a code before set-up began, and set-up over an authenticator", async () => {
@@ -505,7 +505,7 @@ describe("createFakeApi decides two-step sign-in as the server does", () => {
       const omar = fakeUser({ email: "omar@example.com" });
       const api = createFakeApi({ users: [omar], currentUser: omar });
       await api.auth.beginAuthenticatorSetUp("password");
-      return { api, codes: await api.auth.completeAuthenticatorSetUp(api.state.authenticatorCode) };
+      return { api, codes: (await api.auth.completeAuthenticatorSetUp(api.state.authenticatorCode)).recoveryCodes };
     };
 
     it("answers a completed set-up with ten recovery codes", async () => {
@@ -517,60 +517,60 @@ describe("createFakeApi decides two-step sign-in as the server does", () => {
     it("takes a recovery code in place of the code, once, whatever its letter case and separators, and says how many are left", async () => {
       const { api, codes } = await setUp();
 
-      const first = await api.auth.signIn("omar@example.com", "password", codes[0]);
-      const second = await api.auth.signIn("omar@example.com", "password", codes[1].toLowerCase().replaceAll("-", " "));
+      const first = await api.auth.signIn({ email: "omar@example.com", password: "password", code: codes[0] });
+      const second = await api.auth.signIn({ email: "omar@example.com", password: "password", code: codes[1].toLowerCase().replaceAll("-", " ") });
 
       expect(first.recoveryCodesLeft).toBe(9);
       expect(second.recoveryCodesLeft).toBe(8);
-      await expect(api.auth.signIn("omar@example.com", "password", codes[0])).rejects.toMatchObject(WRONG_CODE);
+      await expect(api.auth.signIn({ email: "omar@example.com", password: "password", code: codes[0] })).rejects.toMatchObject(WRONG_CODE);
       // The authenticator is as it was, and its code says nothing of recovery codes.
-      const withTheAuthenticator = await api.auth.signIn("omar@example.com", "password", api.state.authenticatorCode);
+      const withTheAuthenticator = await api.auth.signIn({ email: "omar@example.com", password: "password", code: api.state.authenticatorCode });
       expect(withTheAuthenticator.recoveryCodesLeft).toBeUndefined();
     });
 
     it("counts a wrong recovery code as a failed sign-in", async () => {
       const { api, codes } = await setUp();
       for (let i = 0; i < 5; i++) {
-        await expect(api.auth.signIn("omar@example.com", "password", "AAAA-AAAA-AAAA-AAAA")).rejects.toMatchObject(
+        await expect(api.auth.signIn({ email: "omar@example.com", password: "password", code: "AAAA-AAAA-AAAA-AAAA" })).rejects.toMatchObject(
           WRONG_CODE
         );
       }
 
-      await expect(api.auth.signIn("omar@example.com", "password", codes[0])).rejects.toMatchObject(LOCKED_OUT);
+      await expect(api.auth.signIn({ email: "omar@example.com", password: "password", code: codes[0] })).rejects.toMatchObject(LOCKED_OUT);
     });
 
     it("gives a new set for the password and a code from the authenticator, and voids the old one", async () => {
       const { api, codes: old } = await setUp();
 
-      const fresh = await api.auth.newRecoveryCodes("password", api.state.authenticatorCode);
+      const fresh = await api.auth.newRecoveryCodes({ password: "password", code: api.state.authenticatorCode });
 
       expect(new Set(fresh).size).toBe(10);
       expect(fresh.filter((code) => old.includes(code))).toEqual([]);
-      await expect(api.auth.signIn("omar@example.com", "password", old[0])).rejects.toMatchObject(WRONG_CODE);
-      expect((await api.auth.signIn("omar@example.com", "password", fresh[0])).recoveryCodesLeft).toBe(9);
+      await expect(api.auth.signIn({ email: "omar@example.com", password: "password", code: old[0] })).rejects.toMatchObject(WRONG_CODE);
+      expect((await api.auth.signIn({ email: "omar@example.com", password: "password", code: fresh[0] })).recoveryCodesLeft).toBe(9);
     });
 
     it("refuses a new set on a wrong password or code, counting each, and to a user without an authenticator", async () => {
       const { api, codes } = await setUp();
 
-      await expect(api.auth.newRecoveryCodes("wrong", api.state.authenticatorCode)).rejects.toMatchObject({
+      await expect(api.auth.newRecoveryCodes({ password: "wrong", code: api.state.authenticatorCode })).rejects.toMatchObject({
         status: 400,
         code: "wrong_current_password",
       });
       // A recovery code is not a code from the authenticator.
       for (const wrong of ["000000", codes[0], codes[0], codes[0]]) {
-        await expect(api.auth.newRecoveryCodes("password", wrong)).rejects.toMatchObject({
+        await expect(api.auth.newRecoveryCodes({ password: "password", code: wrong })).rejects.toMatchObject({
           status: 400,
           code: "wrong_code",
         });
       }
-      await expect(api.auth.newRecoveryCodes("password", api.state.authenticatorCode)).rejects.toMatchObject(
+      await expect(api.auth.newRecoveryCodes({ password: "password", code: api.state.authenticatorCode })).rejects.toMatchObject(
         LOCKED_OUT
       );
 
       const nina = fakeUser({ email: "nina@example.com" });
       const other = createFakeApi({ users: [nina], currentUser: nina });
-      await expect(other.auth.newRecoveryCodes("password", other.state.authenticatorCode)).rejects.toMatchObject({
+      await expect(other.auth.newRecoveryCodes({ password: "password", code: other.state.authenticatorCode })).rejects.toMatchObject({
         status: 409,
         code: "no_authenticator",
       });
@@ -583,24 +583,25 @@ describe("createFakeApi decides two-step sign-in as the server does", () => {
       const omar = fakeUser({ email: "omar@example.com" });
       const api = createFakeApi({ users: [omar], currentUser: omar });
       await api.auth.beginAuthenticatorSetUp("password");
-      return { api, omar, codes: await api.auth.completeAuthenticatorSetUp(api.state.authenticatorCode) };
+      const { recoveryCodes } = await api.auth.completeAuthenticatorSetUp(api.state.authenticatorCode);
+      return { api, omar, codes: recoveryCodes };
     };
 
     it("moves for the password and a code, then a first code: the old recovery codes stay until then and a new set follows", async () => {
       const { api, omar, codes: old } = await setUp();
 
-      const begun = await api.auth.beginAuthenticatorMove("password", api.state.authenticatorCode);
+      const begun = await api.auth.beginAuthenticatorMove({ password: "password", code: api.state.authenticatorCode });
 
       expect(begun.secret).toBe(api.state.authenticatorSecret);
       expect(omar.has_authenticator).toBe(true);
       expect(api.state.recoveryCodes[omar.id]).toEqual(old);
 
-      const fresh = await api.auth.completeAuthenticatorSetUp(api.state.authenticatorCode);
+      const fresh = (await api.auth.completeAuthenticatorSetUp(api.state.authenticatorCode)).recoveryCodes;
 
       expect(new Set(fresh).size).toBe(10);
       expect(fresh.filter((code) => old.includes(code))).toEqual([]);
       expect(omar.has_authenticator).toBe(true);
-      await expect(api.auth.signIn("omar@example.com", "password", old[0])).rejects.toMatchObject(WRONG_CODE);
+      await expect(api.auth.signIn({ email: "omar@example.com", password: "password", code: old[0] })).rejects.toMatchObject(WRONG_CODE);
       // The move is over.
       await expect(api.auth.completeAuthenticatorSetUp(api.state.authenticatorCode)).rejects.toMatchObject({
         status: 409,
@@ -610,38 +611,38 @@ describe("createFakeApi decides two-step sign-in as the server does", () => {
     it("turns off for the password and a code: the password alone signs in and the recovery codes are gone", async () => {
       const { api, omar } = await setUp();
 
-      await api.auth.turnOffAuthenticator("password", api.state.authenticatorCode);
+      await api.auth.turnOffAuthenticator({ password: "password", code: api.state.authenticatorCode });
 
       expect(omar.has_authenticator).toBe(false);
       expect(api.state.recoveryCodes[omar.id]).toBeUndefined();
-      expect((await api.auth.signIn("omar@example.com", "password")).user).toMatchObject(omar);
+      expect((await api.auth.signIn({ email: "omar@example.com", password: "password" })).user).toMatchObject(omar);
     });
 
     it("refuses both on a wrong password or code, counting each, and to a user without an authenticator", async () => {
       const { api, omar, codes } = await setUp();
 
-      await expect(api.auth.beginAuthenticatorMove("wrong", api.state.authenticatorCode)).rejects.toMatchObject({
+      await expect(api.auth.beginAuthenticatorMove({ password: "wrong", code: api.state.authenticatorCode })).rejects.toMatchObject({
         status: 400,
         code: "wrong_current_password",
       });
-      await expect(api.auth.turnOffAuthenticator("wrong", api.state.authenticatorCode)).rejects.toMatchObject({
+      await expect(api.auth.turnOffAuthenticator({ password: "wrong", code: api.state.authenticatorCode })).rejects.toMatchObject({
         status: 400,
         code: "wrong_current_password",
       });
-      await expect(api.auth.beginAuthenticatorMove("password", "000000")).rejects.toMatchObject(
+      await expect(api.auth.beginAuthenticatorMove({ password: "password", code: "000000" })).rejects.toMatchObject(
         { status: 400, code: "wrong_code" }
       );
       // A recovery code is not a code from the authenticator.
       for (const wrong of ["000000", codes[0]]) {
-        await expect(api.auth.turnOffAuthenticator("password", wrong)).rejects.toMatchObject({
+        await expect(api.auth.turnOffAuthenticator({ password: "password", code: wrong })).rejects.toMatchObject({
           status: 400,
           code: "wrong_code",
         });
       }
-      await expect(api.auth.beginAuthenticatorMove("password", api.state.authenticatorCode)).rejects.toMatchObject(
+      await expect(api.auth.beginAuthenticatorMove({ password: "password", code: api.state.authenticatorCode })).rejects.toMatchObject(
         LOCKED_OUT
       );
-      await expect(api.auth.turnOffAuthenticator("password", api.state.authenticatorCode)).rejects.toMatchObject(
+      await expect(api.auth.turnOffAuthenticator({ password: "password", code: api.state.authenticatorCode })).rejects.toMatchObject(
         LOCKED_OUT
       );
       expect(omar.has_authenticator).toBe(true);
@@ -649,7 +650,7 @@ describe("createFakeApi decides two-step sign-in as the server does", () => {
       const nina = fakeUser({ email: "nina@example.com" });
       const other = createFakeApi({ users: [nina], currentUser: nina });
       for (const refused of [other.auth.beginAuthenticatorMove, other.auth.turnOffAuthenticator]) {
-        await expect(refused("password", other.state.authenticatorCode)).rejects.toMatchObject({
+        await expect(refused({ password: "password", code: other.state.authenticatorCode })).rejects.toMatchObject({
           status: 409,
           code: "no_authenticator",
         });
@@ -668,7 +669,7 @@ describe("createFakeApi: remembered browsers", () => {
     const ada = fakeUser({ email: "ada@example.com", role: "admin" });
     const api = createFakeApi({ users: [nina, omar, ada] });
     const code = api.state.authenticatorCode;
-    const signedIn = await api.auth.signIn("nina@example.com", "password", code, { remember: true });
+    const signedIn = await api.auth.signIn({ email: "nina@example.com", password: "password", code, remember_browser: true });
     return { api, nina, ada, code, token: signedIn.rememberedBrowserToken as string };
   };
 
@@ -676,32 +677,30 @@ describe("createFakeApi: remembered browsers", () => {
     const { api, code, token } = await wiki();
     expect(token).toBeTruthy();
 
-    expect((await api.auth.signIn("nina@example.com", "password", code)).rememberedBrowserToken).toBeUndefined();
+    expect((await api.auth.signIn({ email: "nina@example.com", password: "password", code })).rememberedBrowserToken).toBeUndefined();
     // A recovery code remembers nothing, and neither does a user without an authenticator.
     api.state.recoveryCodes[api.state.users[0].id] = ["AAAA-BBBB-CCCC-DDDD"];
-    const afterARecoveryCode = await api.auth.signIn("nina@example.com", "password", "AAAA-BBBB-CCCC-DDDD", {
-      remember: true,
-    });
+    const afterARecoveryCode = await api.auth.signIn({ email: "nina@example.com", password: "password", code: "AAAA-BBBB-CCCC-DDDD", remember_browser: true });
     expect(afterARecoveryCode.rememberedBrowserToken).toBeUndefined();
     api.state.users[2].has_authenticator = false;
-    const withoutAnAuthenticator = await api.auth.signIn("ada@example.com", "password", undefined, { remember: true });
+    const withoutAnAuthenticator = await api.auth.signIn({ email: "ada@example.com", password: "password", remember_browser: true });
     expect(withoutAnAuthenticator.rememberedBrowserToken).toBeUndefined();
   });
 
   it("signs in without a code for the right password and the token, its own user only", async () => {
     const { api, nina, token } = await wiki();
 
-    const signedIn = await api.auth.signIn("nina@example.com", "password", undefined, { token });
+    const signedIn = await api.auth.signIn({ email: "nina@example.com", password: "password", remembered_browser_token: token });
     expect(signedIn.user.id).toBe(nina.id);
     expect(signedIn.rememberedBrowserToken).toBeUndefined();
 
-    await expect(api.auth.signIn("nina@example.com", "wrong", undefined, { token })).rejects.toMatchObject({
+    await expect(api.auth.signIn({ email: "nina@example.com", password: "wrong", remembered_browser_token: token })).rejects.toMatchObject({
       status: 401,
       message: "Incorrect email or password",
     });
-    await expect(api.auth.signIn("omar@example.com", "password", undefined, { token })).rejects.toMatchObject(CODE_NEEDED);
+    await expect(api.auth.signIn({ email: "omar@example.com", password: "password", remembered_browser_token: token })).rejects.toMatchObject(CODE_NEEDED);
     await expect(
-      api.auth.signIn("nina@example.com", "password", undefined, { token: "made-up" })
+      api.auth.signIn({ email: "nina@example.com", password: "password", remembered_browser_token: "made-up" })
     ).rejects.toMatchObject(CODE_NEEDED);
   });
 
@@ -725,7 +724,7 @@ describe("createFakeApi: remembered browsers", () => {
     [
       "the authenticator is moved",
       async ({ api, code }) => {
-        await api.auth.beginAuthenticatorMove("password", code);
+        await api.auth.beginAuthenticatorMove({ password: "password", code });
         await api.auth.completeAuthenticatorSetUp(code);
         return "password";
       },
@@ -733,7 +732,7 @@ describe("createFakeApi: remembered browsers", () => {
     [
       "the authenticator is turned off, and set up again",
       async ({ api, code }) => {
-        await api.auth.turnOffAuthenticator("password", code);
+        await api.auth.turnOffAuthenticator({ password: "password", code });
         await api.auth.beginAuthenticatorSetUp("password");
         await api.auth.completeAuthenticatorSetUp(code);
         return "password";
@@ -752,21 +751,21 @@ describe("createFakeApi: remembered browsers", () => {
 
   it.each(events)("asks for a code again once %s", async (_, event) => {
     const seeded = await wiki();
-    await seeded.api.auth.signIn("nina@example.com", "password", undefined, { token: seeded.token });
+    await seeded.api.auth.signIn({ email: "nina@example.com", password: "password", remembered_browser_token: seeded.token });
 
     const password = await event(seeded);
 
     await expect(
-      seeded.api.auth.signIn("nina@example.com", password, undefined, { token: seeded.token })
+      seeded.api.auth.signIn({ email: "nina@example.com", password, remembered_browser_token: seeded.token })
     ).rejects.toMatchObject(CODE_NEEDED);
   });
 
   it("forgets nobody else's browsers, and needs a session", async () => {
     const { api, code, token } = await wiki();
-    await api.auth.signIn("omar@example.com", "password", code);
+    await api.auth.signIn({ email: "omar@example.com", password: "password", code });
     await api.auth.forgetRememberedBrowsers();
 
-    expect((await api.auth.signIn("nina@example.com", "password", undefined, { token })).user.email).toBe(
+    expect((await api.auth.signIn({ email: "nina@example.com", password: "password", remembered_browser_token: token })).user.email).toBe(
       "nina@example.com"
     );
 
@@ -839,10 +838,10 @@ describe("createFakeApi decides the two-step sign-in requirement as the server d
   it("says the period when it asks for a code, and with remembering off accepts no token and returns none", async () => {
     const { api, root } = wiki();
     const code = api.state.authenticatorCode;
-    const token = (await api.auth.signIn("root@example.com", "password", code, { remember: true }))
+    const token = (await api.auth.signIn({ email: "root@example.com", password: "password", code, remember_browser: true }))
       .rememberedBrowserToken as string;
     await api.twoStepSignIn.changeSettings({ remembered_browser_days: 3 });
-    await expect(api.auth.signIn("root@example.com", "password")).rejects.toMatchObject({
+    await expect(api.auth.signIn({ email: "root@example.com", password: "password" })).rejects.toMatchObject({
       code: "code_needed",
       rememberedBrowserDays: 3,
     });
@@ -852,18 +851,18 @@ describe("createFakeApi decides the two-step sign-in requirement as the server d
       remembered_browser_days: null,
     });
 
-    await expect(api.auth.signIn("root@example.com", "password", undefined, { token })).rejects.toMatchObject({
+    await expect(api.auth.signIn({ email: "root@example.com", password: "password", remembered_browser_token: token })).rejects.toMatchObject({
       code: "code_needed",
       rememberedBrowserDays: null,
     });
-    const signedIn = await api.auth.signIn("root@example.com", "password", code, { remember: true, token });
+    const signedIn = await api.auth.signIn({ email: "root@example.com", password: "password", code, remember_browser: true, remembered_browser_token: token });
     expect(signedIn.rememberedBrowserToken).toBeUndefined();
   });
 
   it("gives a user without an authenticator a set-up session: who am I says so, and nothing else answers", async () => {
     const { api } = wiki("required");
 
-    const { token, user } = await api.auth.signIn("nina@example.com", "password");
+    const { token, user } = await api.auth.signIn({ email: "nina@example.com", password: "password" });
 
     expect(user).toMatchObject({ set_up_due: true, two_step_sign_in_required: true });
     expect(await api.auth.me(token)).toMatchObject({ email: "nina@example.com", set_up_due: true });
@@ -875,16 +874,15 @@ describe("createFakeApi decides the two-step sign-in requirement as the server d
 
   it("sets up in a set-up session without the password, and completing gives an ordinary session and the codes", async () => {
     const { api, nina } = wiki("required");
-    await api.auth.signIn("nina@example.com", "password");
+    await api.auth.signIn({ email: "nina@example.com", password: "password" });
 
     await api.auth.beginAuthenticatorSetUp();
-    await expect(api.auth.completeSetUpSession("000000")).rejects.toMatchObject({ status: 400, code: "wrong_code" });
-    const { session, recoveryCodes } = await api.auth.completeSetUpSession(api.state.authenticatorCode);
+    await expect(api.auth.completeAuthenticatorSetUp("000000")).rejects.toMatchObject({ status: 400, code: "wrong_code" });
+    const { token, recoveryCodes } = await api.auth.completeAuthenticatorSetUp(api.state.authenticatorCode);
 
     expect(new Set(recoveryCodes).size).toBe(10);
     expect(nina.has_authenticator).toBe(true);
-    expect(session.user).toMatchObject({ has_authenticator: true, set_up_due: false });
-    expect(await api.auth.me(session.token)).toMatchObject({ set_up_due: false });
+    expect(await api.auth.me(token!)).toMatchObject({ has_authenticator: true, set_up_due: false });
     expect(await api.hubs.list()).toEqual([]);
   });
 
@@ -897,19 +895,19 @@ describe("createFakeApi decides the two-step sign-in requirement as the server d
 
   it("leaves a session opened before the change as it was, and signs in a user with an authenticator as before", async () => {
     const { api, nina } = wiki();
-    const before = await api.auth.signIn("nina@example.com", "password");
+    const before = await api.auth.signIn({ email: "nina@example.com", password: "password" });
     api.state.requirement = "required";
 
     expect(await api.auth.me(before.token)).toMatchObject({ set_up_due: false, two_step_sign_in_required: true });
     expect(await api.hubs.list()).toEqual([]);
 
     nina.has_authenticator = true;
-    await expect(api.auth.signIn("nina@example.com", "password")).rejects.toMatchObject({ code: "code_needed" });
-    const withCode = await api.auth.signIn("nina@example.com", "password", api.state.authenticatorCode);
+    await expect(api.auth.signIn({ email: "nina@example.com", password: "password" })).rejects.toMatchObject({ code: "code_needed" });
+    const withCode = await api.auth.signIn({ email: "nina@example.com", password: "password", code: api.state.authenticatorCode });
     expect(withCode.user.set_up_due).toBe(false);
     // Setting optional changes nobody's authenticator.
     api.state.requirement = "optional";
-    await expect(api.auth.signIn("nina@example.com", "password")).rejects.toMatchObject({ code: "code_needed" });
+    await expect(api.auth.signIn({ email: "nina@example.com", password: "password" })).rejects.toMatchObject({ code: "code_needed" });
   });
 
   it("answers an accepted invitation with a set-up session while required, and an ordinary one while optional", async () => {
@@ -933,19 +931,19 @@ describe("createFakeApi decides the two-step sign-in requirement as the server d
     const { api, root } = wiki("required");
     const code = api.state.authenticatorCode;
 
-    await expect(api.auth.turnOffAuthenticator("password", code)).rejects.toMatchObject({
+    await expect(api.auth.turnOffAuthenticator({ password: "password", code })).rejects.toMatchObject({
       status: 409,
       code: "two_step_sign_in_required",
       message: "Two-step sign-in is required of everyone, so an authenticator cannot be turned off.",
     });
     expect(root.has_authenticator).toBe(true);
     expect(api.state.failedSignIns).toEqual({});
-    await api.auth.beginAuthenticatorMove("password", code);
-    expect(await api.auth.completeAuthenticatorSetUp(code)).toHaveLength(10);
+    await api.auth.beginAuthenticatorMove({ password: "password", code });
+    expect((await api.auth.completeAuthenticatorSetUp(code)).recoveryCodes).toHaveLength(10);
 
     api.state.requirement = "optional";
-    await api.auth.beginAuthenticatorMove("password", code);
-    await api.auth.turnOffAuthenticator("password", code);
+    await api.auth.beginAuthenticatorMove({ password: "password", code });
+    await api.auth.turnOffAuthenticator({ password: "password", code });
     expect(root.has_authenticator).toBe(false);
   });
 });
@@ -969,13 +967,13 @@ describe("createFakeApi resets an authenticator as the server does", () => {
     expect(api.state.recoveryCodes[nina.id]).toBeUndefined();
     expect(api.state.rememberedBrowsers[nina.id]).toBeUndefined();
     expect(root.has_authenticator).toBe(true);
-    expect((await api.auth.signIn("nina@example.com", "password")).user.set_up_due).toBe(false);
+    expect((await api.auth.signIn({ email: "nina@example.com", password: "password" })).user.set_up_due).toBe(false);
   });
 
   it("drops a move the user had begun: a first code confirms nothing afterwards", async () => {
     const { api, root, nina } = wiki();
     api.state.currentUser = nina;
-    await api.auth.beginAuthenticatorMove("password", api.state.authenticatorCode);
+    await api.auth.beginAuthenticatorMove({ password: "password", code: api.state.authenticatorCode });
     api.state.currentUser = root;
 
     await api.users.resetAuthenticator(nina.id);
@@ -993,7 +991,7 @@ describe("createFakeApi resets an authenticator as the server does", () => {
 
     await api.users.resetAuthenticator(nina.id);
 
-    expect((await api.auth.signIn("nina@example.com", "password")).user.set_up_due).toBe(true);
+    expect((await api.auth.signIn({ email: "nina@example.com", password: "password" })).user.set_up_due).toBe(true);
   });
 
   it("refuses one's own, a user without an authenticator, and anyone who is not a system administrator", async () => {

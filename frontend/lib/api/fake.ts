@@ -12,6 +12,7 @@ import type {
   HubPublic,
   HubRole,
   InvitationPublic,
+  Me,
   MyHubRole,
   UserBrief,
   PagePublic,
@@ -226,7 +227,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     return { token: `${state.setUpSession ? SET_UP_TOKEN : "fake-token-"}${user.id}`, user: whoAmI(user) };
   };
   /** The user as "who am I" shows them: with what their session and the wiki ask of them. */
-  const whoAmI = (user: UserPublic): UserPublic => ({
+  const whoAmI = (user: UserPublic): Me => ({
     ...user,
     set_up_due: state.setUpSession,
     two_step_sign_in_required: state.requirement === "required",
@@ -393,29 +394,10 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     remembered_browser_days: state.rememberedBrowserDays,
   });
 
-  /** Completes the caller's pending set-up or move with a first code; their new recovery codes. */
-  const completeSetUp = (code: string): { user: UserPublic; recoveryCodes: string[] } => {
-    const { user, address } = requireUserNotLockedOut(requireSignedIn);
-    if (!state.authenticatorSetUpsBegun.includes(user.id)) {
-      throw new ApiError("Begin setting up an authenticator first.", 409, undefined, {
-        code: "set_up_refused",
-      });
-    }
-    if (code !== state.authenticatorCode) {
-      recordFailedSignIn(address);
-      throw wrongCode(400);
-    }
-    state.authenticatorSetUpsBegun = state.authenticatorSetUpsBegun.filter((id) => id !== user.id);
-    user.has_authenticator = true;
-    // After a move, as the backend does.
-    delete state.rememberedBrowsers[user.id];
-    return { user, recoveryCodes: issueRecoveryCodes(user) };
-  };
-
   const api: FakeApi = {
     state,
     auth: {
-      signIn: async (email, password, code, browser) => {
+      signIn: async ({ email, password, code, remember_browser, remembered_browser_token }) => {
         const address = email.toLowerCase();
         refuseDuringALockout(address);
         const user = state.users.find((u) => u.email.toLowerCase() === address);
@@ -429,7 +411,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         let rememberedBrowserToken: string | undefined;
         const remembering = state.rememberedBrowserDays !== null;
         const remembered =
-          remembering && (state.rememberedBrowsers[user.id] ?? []).includes(browser?.token ?? "");
+          remembering && (state.rememberedBrowsers[user.id] ?? []).includes(remembered_browser_token ?? "");
         // A remembered browser is spared the code, never the password.
         if (user.has_authenticator && !remembered) {
           // Neither a failed sign-in nor a successful one: the count stays as it is.
@@ -448,7 +430,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
             }
             state.recoveryCodes[user.id] = left;
             recoveryCodesLeft = left.length;
-          } else if (browser?.remember && remembering) {
+          } else if (remember_browser && remembering) {
             // Only after a code from the authenticator: a recovery code remembers nothing.
             rememberedBrowserToken = `fake-browser-token-${++browsersRemembered}`;
             (state.rememberedBrowsers[user.id] ??= []).push(rememberedBrowserToken);
@@ -496,19 +478,33 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         if (!state.authenticatorSetUpsBegun.includes(user.id)) state.authenticatorSetUpsBegun.push(user.id);
         return authenticatorSetUpOf(user);
       },
-      completeAuthenticatorSetUp: async (code) => completeSetUp(code).recoveryCodes,
-      completeSetUpSession: async (code) => {
-        const { user, recoveryCodes } = completeSetUp(code);
-        return { session: sessionOf(user), recoveryCodes };
+      completeAuthenticatorSetUp: async (code) => {
+        const { user, address } = requireUserNotLockedOut(requireSignedIn);
+        if (!state.authenticatorSetUpsBegun.includes(user.id)) {
+          throw new ApiError("Begin setting up an authenticator first.", 409, undefined, {
+            code: "set_up_refused",
+          });
+        }
+        if (code !== state.authenticatorCode) {
+          recordFailedSignIn(address);
+          throw wrongCode(400);
+        }
+        state.authenticatorSetUpsBegun = state.authenticatorSetUpsBegun.filter((id) => id !== user.id);
+        user.has_authenticator = true;
+        // After a move, as the backend does.
+        delete state.rememberedBrowsers[user.id];
+        const recoveryCodes = issueRecoveryCodes(user);
+        // A set-up session gets the ordinary session with them: what it was opened for is done.
+        return { recoveryCodes, token: state.setUpSession ? sessionOf(user).token : undefined };
       },
-      newRecoveryCodes: async (password, code) => issueRecoveryCodes(requireUserProving(password, code)),
-      beginAuthenticatorMove: async (password, code) => {
+      newRecoveryCodes: async ({ password, code }) => issueRecoveryCodes(requireUserProving(password, code)),
+      beginAuthenticatorMove: async ({ password, code }) => {
         const user = requireUserProving(password, code);
         // What the user has stays until the first code from the new device, as in set-up.
         if (!state.authenticatorSetUpsBegun.includes(user.id)) state.authenticatorSetUpsBegun.push(user.id);
         return authenticatorSetUpOf(user);
       },
-      turnOffAuthenticator: async (password, code) => {
+      turnOffAuthenticator: async ({ password, code }) => {
         requireUserProvingPassword(password);
         if (state.requirement === "required") {
           throw new ApiError(

@@ -33,8 +33,8 @@ async function ninaIsLockedOut(seed: Parameters<typeof createFakeApi>[0] = {}): 
     users: [nina, ...(seed.users ?? [])],
     unlockTokens: { "good-token": nina.id },
   });
-  for (let attempt = 1; attempt <= 5; attempt++) await api.auth.signIn("nina@example.com", "wrong").catch(() => {});
-  await expect(api.auth.signIn("nina@example.com", "password")).rejects.toMatchObject({ code: "lockout" });
+  for (let attempt = 1; attempt <= 5; attempt++) await api.auth.signIn({ email: "nina@example.com", password: "wrong" }).catch(() => {});
+  await expect(api.auth.signIn({ email: "nina@example.com", password: "password" })).rejects.toMatchObject({ code: "lockout" });
   return api;
 }
 
@@ -51,7 +51,7 @@ describe("UnlockPage", () => {
     expect(localStorage.getItem("course_work_token")).toBeNull();
     expect(api.state.currentUser).toBeNull();
     // Sign-in is open again, with the password as it was.
-    expect((await api.auth.signIn("nina@example.com", "password")).user.email).toBe("nina@example.com");
+    expect((await api.auth.signIn({ email: "nina@example.com", password: "password" })).user.email).toBe("nina@example.com");
   });
 
   it("uses the link once when React runs the page's effects twice", async () => {

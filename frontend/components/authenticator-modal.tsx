@@ -56,7 +56,7 @@ export function AuthenticatorModal({ onClose }: { onClose: () => void }) {
                 note="The recovery codes you have now stop working once you get new ones."
                 submitLabel="Get new recovery codes"
                 fallback="New recovery codes could not be given"
-                onSubmit={async (password, code) => showCodes(await api.auth.newRecoveryCodes(password, code))}
+                onSubmit={async (password, code) => showCodes(await api.auth.newRecoveryCodes({ password, code }))}
               />
             )}
             {action === "move" && <Move onDone={showCodes} />}
@@ -66,7 +66,7 @@ export function AuthenticatorModal({ onClose }: { onClose: () => void }) {
                 submitLabel="Turn off the authenticator"
                 fallback="The authenticator could not be turned off"
                 onSubmit={async (password, code) => {
-                  await api.auth.turnOffAuthenticator(password, code);
+                  await api.auth.turnOffAuthenticator({ password, code });
                   setAction(null);
                   setChangedTo(false);
                   // Nothing is lost if this fails: the next load of the user says the same.
@@ -142,7 +142,7 @@ function useComplete(onDone: (recoveryCodes: string[]) => void) {
   const api = useApiClient();
   const { refreshUser } = useAuth();
   return async (code: string) => {
-    onDone(await api.auth.completeAuthenticatorSetUp(code));
+    onDone((await api.auth.completeAuthenticatorSetUp(code)).recoveryCodes);
     // Nothing is lost if this fails: the next load of the user says the same.
     await refreshUser().catch(() => {});
   };
@@ -193,7 +193,7 @@ function Move({ onDone }: { onDone: (recoveryCodes: string[]) => void }) {
         note="Enter a code from the authenticator you have now. It keeps working until you have entered a first code from the new one."
         submitLabel="Continue"
         fallback="The move could not begin"
-        onSubmit={async (password, code) => setSetUp(await api.auth.beginAuthenticatorMove(password, code))}
+        onSubmit={async (password, code) => setSetUp(await api.auth.beginAuthenticatorMove({ password, code }))}
       />
     );
   }

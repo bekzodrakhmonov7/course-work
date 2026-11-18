@@ -50,8 +50,8 @@ export function AuthenticatorSetUpDue() {
               <FirstCode
                 setUp={setUp}
                 complete={async (code) => {
-                  const completed = await api.auth.completeSetUpSession(code);
-                  startSession(completed.session.token);
+                  const completed = await api.auth.completeAuthenticatorSetUp(code);
+                  if (completed.token) startSession(completed.token);
                   setRecoveryCodes(completed.recoveryCodes);
                 }}
               />
