@@ -310,6 +310,12 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
   const isDeleted = (p: PagePublic): boolean => p.id in state.deletedPages;
   const page = (hubId: string, id: string) =>
     state.pages.find((p) => p.hub_id === hubId && p.id === id && !isDeleted(p)) ?? raise(notFound("Page"));
+  /** Refuse a parent that is not a page of the hub in view, deleted or missing, as the server does. */
+  const requireParent = (hubId: string, parentId: string): void => {
+    if (!state.pages.some((p) => p.hub_id === hubId && p.id === parentId && !isDeleted(p))) {
+      throw new ApiError("Parent page not found in this hub", 404);
+    }
+  };
   /** The page's id and the ids of every page below it, deleted or not. */
   const withPagesUnder = (pageId: string): string[] => {
     const found = [pageId];
@@ -808,9 +814,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
       create: async (hubId, payload) => {
         const user = requireUser();
         requireToChange(hubId);
-        if (payload.parent_id && !state.pages.some((p) => p.hub_id === hubId && p.id === payload.parent_id && !isDeleted(p))) {
-          throw new ApiError("Parent page not found in this hub", 404);
-        }
+        if (payload.parent_id) requireParent(hubId, payload.parent_id);
         const created = fakePage({
           hub_id: hubId,
           title: payload.title,
@@ -824,6 +828,15 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
       update: async (hubId, pageId, payload) => {
         // A parent_id that was sent, null included, is a move, which not every editor may make.
         const target = "parent_id" in payload ? requireToDisposeOf(hubId, pageId) : (requireToChange(hubId), page(hubId, pageId));
+        const parentId = payload.parent_id;
+        // As the server moves a page: the move goes first, and if it is refused nothing is saved.
+        if (parentId != null && parentId !== target.parent_id) {
+          if (parentId === target.id) throw new ApiError("A page cannot be its own parent", 400);
+          requireParent(hubId, parentId);
+          if (withPagesUnder(target.id).includes(parentId)) {
+            throw new ApiError("Cannot set a descendant page as parent", 400);
+          }
+        }
         Object.assign(target, payload, { updated_at: now() });
         return target;
       },

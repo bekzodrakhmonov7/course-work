@@ -181,3 +181,34 @@ describe("the fake API keeps deleted pages and restores them as the server does"
     await expect(as(ann).deletedPages.restore(hub.id, top.id)).rejects.toMatchObject({ status: 404 });
   });
 });
+
+describe("the fake API refuses a move as the server does", () => {
+  it("refuses a parent that is deleted or missing, and leaves the page where it was", async () => {
+    const { api, as, hub, top, ann } = hubWithPages();
+    const kept = api.state.pages.find((p) => p.title === "Kept")!;
+    await as(ann).pages.remove(hub.id, top.id);
+
+    for (const parentId of [top.id, "page-nowhere"]) {
+      await expect(api.pages.update(hub.id, kept.id, { parent_id: parentId })).rejects.toMatchObject({
+        status: 404,
+        message: "Parent page not found in this hub",
+      });
+    }
+    expect((await api.pages.get(hub.id, kept.id)).parent_id).toBeNull();
+  });
+
+  it("refuses putting a page under itself or under a page below it", async () => {
+    const { api, as, hub, top, child, ann } = hubWithPages();
+    as(ann);
+
+    await expect(api.pages.update(hub.id, top.id, { parent_id: top.id })).rejects.toMatchObject({
+      status: 400,
+      message: "A page cannot be its own parent",
+    });
+    await expect(api.pages.update(hub.id, top.id, { parent_id: child.id })).rejects.toMatchObject({
+      status: 400,
+      message: "Cannot set a descendant page as parent",
+    });
+    expect((await api.pages.get(hub.id, top.id)).parent_id).toBeNull();
+  });
+});
