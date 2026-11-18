@@ -1,6 +1,16 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createFakeApi, fakeHub, fakeInvitation, fakePage, fakeUser } from "./fake";
 
+/** A blob's bytes as text. FileReader, since jsdom's Blob has no `text()`. */
+function textOf(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as string);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsText(blob);
+  });
+}
+
 describe("createFakeApi", () => {
   it("behaves like the real client for the common page flow", async () => {
     const user = fakeUser({ email: "a@b.c" });
@@ -349,6 +359,45 @@ describe("createFakeApi: who may do what, as the server decides it", () => {
       await expect(as(user).attachments.versions(hub.id, page.id, report.id)).rejects.toMatchObject(FORBIDDEN);
       await expect(as(user).attachments.downloadVersion(hub.id, page.id, report.id, 1)).rejects.toMatchObject(FORBIDDEN);
     }
+  });
+
+  it("refuses an upload, and so a new version, to a viewer and to someone who is not a member, as the server does", async () => {
+    const { hub, hubAdministrator, systemAdministrator, outsider, as } = hubWithItsHubAdministrator();
+    const page = await as(hubAdministrator).pages.create(hub.id, { title: "Plan", content: "" });
+    let who = hubAdministrator;
+    const upload = (name: string) => as(who).attachments.upload(hub.id, page.id, new File(["text"], name));
+    await upload("notes.txt");
+
+    // Someone who is not a member, a system administrator included, is refused by membership.
+    for (const user of [outsider, systemAdministrator]) {
+      who = user;
+      await expect(upload("notes.txt")).rejects.toMatchObject({ status: 403, message: "Hub access required" });
+    }
+    // A viewer is refused by their hub role: a new name and a name the page has alike.
+    await as(hubAdministrator).hubs.assignMember(hub.id, { user_id: outsider.id, role: "viewer" });
+    who = outsider;
+    for (const name of ["minutes.txt", "notes.txt"]) {
+      await expect(upload(name)).rejects.toMatchObject({ status: 403, message: "Insufficient hub role" });
+    }
+
+    const [notes, ...others] = await as(hubAdministrator).attachments.list(hub.id, page.id);
+    expect(others).toEqual([]);
+    expect(notes).toMatchObject({ filename: "notes.txt", version_count: 1 });
+  });
+
+  it("keeps the bytes of each attachment version: the attachment's own route gives the current one's", async () => {
+    const { hub, hubAdministrator, as } = hubWithItsHubAdministrator();
+    const api = as(hubAdministrator);
+    const page = await api.pages.create(hub.id, { title: "Plan", content: "" });
+    const first = await api.attachments.upload(hub.id, page.id, new File(["%PDF-1.4\nfirst"], "report.pdf"));
+    await api.attachments.upload(hub.id, page.id, new File(["%PDF-1.4\nsecond"], "Report.PDF"));
+
+    expect(await textOf(await api.attachments.downloadVersion(hub.id, page.id, first.id, 1))).toBe("%PDF-1.4\nfirst");
+    expect(await textOf(await api.attachments.downloadVersion(hub.id, page.id, first.id, 2))).toBe("%PDF-1.4\nsecond");
+    const current = await api.attachments.download(hub.id, page.id, first.id);
+    expect(await textOf(current)).toBe("%PDF-1.4\nsecond");
+    // As the server stores it: the type its name tells, whatever the browser gave the file.
+    expect(current.type).toBe("application/pdf");
   });
 
   it("deletes an attachment with every version for an editor and a hub administrator, and refuses everyone else as the server does", async () => {
