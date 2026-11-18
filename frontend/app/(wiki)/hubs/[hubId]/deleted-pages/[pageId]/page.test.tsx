@@ -42,7 +42,8 @@ async function readingAs(role: HubRole, opened: "Dept" | "Budget", { archived = 
   const { api, user } = signedInFakeApi({ hubs: [hub], pages: [dept, budget, estimate, notes], users: [ann] });
   api.state.members.push(fakeMembership(hub.id, user.id, role), fakeMembership(hub.id, ann.id, "editor"));
   api.state.currentUser = ann;
-  await api.attachments.upload(hub.id, dept.id, new File(["notes"], "notes.txt", { type: "text/plain" }));
+  const notesTxt = await api.attachments.upload(hub.id, dept.id, new File(["notes"], "notes.txt", { type: "text/plain" }));
+  dept.content = `<p>The department's plan</p><p><a href="attachment:${notesTxt.id}">notes.txt</a></p>`;
   await api.pages.remove(hub.id, dept.id);
   api.state.currentUser = user;
   if (archived) hub.archived_at = "2026-11-20T10:00:00Z";
@@ -78,6 +79,17 @@ describe("reading a deleted page", () => {
     expect(within(tree).getByRole("link", { name: "Estimate" }).getAttribute("href")).toBe(
       `/hubs/${hub.id}/deleted-pages/${estimate.id}`
     );
+  });
+
+  it("offers no download of a document linked in its text: the documents of a deleted page are for nobody", async () => {
+    const { api } = await readingAs("admin", "Dept");
+    const download = vi.spyOn(api.attachments, "download");
+
+    const link = (await screen.findByText("The department's plan")).closest(".prose-content")!.querySelector("a")!;
+    await waitFor(() => expect(link.getAttribute("data-unavailable")).toBe("true"));
+    fireEvent.click(link);
+
+    expect(download).not.toHaveBeenCalled();
   });
 
   it("restores the page with the pages under it and lands on it", async () => {

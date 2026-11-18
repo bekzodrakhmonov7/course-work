@@ -57,7 +57,13 @@ export default function DeletedPageReader() {
             onRestore={canRestoreDeletedPages(myRole, hub) ? () => setRestoring(true) : undefined}
           />
           <div className="flex flex-1 overflow-hidden">
-            <PageContent html={deleted.data.content} hubId={hubId} pageId={pageId} attachments={deleted.data.attachments}>
+            <PageContent
+              html={deleted.data.content}
+              hubId={hubId}
+              pageId={pageId}
+              // A document of a deleted page is refused to everyone: a link to one in the text shows as unavailable.
+              attachments={deleted.data.attachments.filter((attachment) => attachment.is_image)}
+            >
               <header className="mb-4">
                 <h1 className="text-2xl font-bold text-[#0B1C30] mb-3">{deleted.data.title}</h1>
                 {deleted.data.attachments.length > 0 && (
