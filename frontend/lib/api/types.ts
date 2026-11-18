@@ -198,6 +198,8 @@ export interface DeletedPagePublic {
   restorable_until: string;
   /** Whether its parent is deleted too: restoring it then puts it at the top of the hub. */
   parent_is_deleted: boolean;
+  /** The title of the page it was deleted with, when it went with a page above it. */
+  deleted_with: string | null;
 }
 
 export interface PageCreatePayload {

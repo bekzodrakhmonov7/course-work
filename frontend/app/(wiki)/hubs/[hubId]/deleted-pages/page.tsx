@@ -70,7 +70,8 @@ export default function DeletedPagesPage() {
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-sm font-medium text-[#0B1C30]">{entry.title}</p>
                     <p className="text-[12px] text-[#737686]">
-                      Deleted by {displayName(entry.deleted_by)} on {formatDate(entry.deleted_at)} ·{" "}
+                      Deleted {entry.deleted_with !== null && `with “${entry.deleted_with}” `}by{" "}
+                      {displayName(entry.deleted_by)} on {formatDate(entry.deleted_at)} ·{" "}
                       {pagesUnder(entry.pages_under)} · {left(daysLeft(entry.restorable_until))}, until{" "}
                       {formatDate(entry.restorable_until)}
                     </p>

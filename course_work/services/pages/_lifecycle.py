@@ -71,6 +71,8 @@ class DeletedPage:
     pages_under: int
     # Whether its parent is deleted too, so that restoring it puts it at the top of the hub.
     parent_is_deleted: bool
+    # The page that was deleted, when this one went with it; None for the page that was deleted.
+    deleted_with: Page | None
 
 
 class Pages:
@@ -289,29 +291,40 @@ class Pages:
 
     # ----- deleted pages -----
 
-    async def deleted(self, hub_id: UUID) -> list[DeletedPage]:
+    async def deleted(self, hub_id: UUID, restorable: Callable[[DeletedPage], bool]) -> list[DeletedPage]:
         """The deleted pages of the hub that can still be restored, most recently deleted first.
 
-        One entry per deletion: the page that was deleted, not the pages that went with it.
+        One entry per top of what `restorable` lets through inside each deletion: a page it
+        lets through with no page above it in the same deletion that it lets through. For
+        someone who may restore every page, that is the page that was deleted.
         Asking erases every deleted page of the wiki whose time has passed.
         """
         await self._erase_past_their_time()
-        return await self._deleted(hub_id)
+        tree = await self._tree(hub_id)
+        every = await self._deleted(hub_id, tree)
+        by_id = {entry.page.id: entry for entry in every}
+        return [
+            entry
+            for entry in every
+            if restorable(entry)
+            and not any(restorable(by_id[above]) for above in _above_in_its_deletion(entry.page.id, tree))
+        ]
 
     async def deleted_page(self, hub_id: UUID, page_id: UUID) -> DeletedPage:
-        """The entry of the deleted page among `deleted`; `PageNotFound` for a page that is not there."""
-        found = await self._deleted(hub_id, Page.id == page_id)
-        if not found:
-            raise PageNotFound()
-        return found[0]
+        """The deleted page, if it can still be restored; `PageNotFound` for any other page."""
+        for entry in await self._deleted(hub_id, await self._tree(hub_id)):
+            if entry.page.id == page_id:
+                return entry
+        raise PageNotFound()
 
     async def restore_deleted(self, hub_id: UUID, page_id: UUID) -> Page:
-        """Bring back the deleted page of an entry of `deleted`, with every page that went with it.
+        """Bring back the deleted page with every page under it of the same deletion, whoever created those.
 
-        A page under it deleted earlier, on its own, stays deleted. If the page's
-        parent is deleted, the page comes back at the top of the hub. The deletion
-        goes once no page is left in it. `PageNotFound` for a page that is not
-        among `deleted`, one whose time to be restored has passed included.
+        The rest of its deletion stays deleted, and so does a page under it deleted
+        earlier, on its own. If the page's parent is deleted, the page comes back at
+        the top of the hub. The deletion goes once no page is left in it.
+        `PageNotFound` for a page that is not a `deleted_page`, one whose time to be
+        restored has passed included.
         """
         entry = await self.deleted_page(hub_id, page_id)
         tree = await self._tree(hub_id)
@@ -325,25 +338,27 @@ class Pages:
         await self._session.commit()
         return await self.get(hub_id, page_id)
 
-    async def _deleted(self, hub_id: UUID, *where) -> list[DeletedPage]:
-        tree = await self._tree(hub_id)
+    async def _deleted(self, hub_id: UUID, tree: _Tree) -> list[DeletedPage]:
+        """Every deleted page of the hub that can still be restored, the pages that went with another included."""
         pages = await self._session.scalars(
             select(Page)
             .join(Deletion, Deletion.id == Page.deletion_id)
             .options(selectinload(Page.deletion).selectinload(Deletion.deleted_by))
-            .where(Page.hub_id == hub_id, Deletion.restorable_until > self._now(), *where)
+            .where(Page.hub_id == hub_id, Deletion.restorable_until > self._now())
             .order_by(Deletion.deleted_at.desc(), Page.title)
             .execution_options(populate_existing=True)
         )
+        # The pages above a page in its deletion are of the same deletion, so they are among these.
+        by_id = {page.id: page for page in pages}
         return [
             DeletedPage(
                 page=page,
                 deletion=page.deletion,
                 pages_under=len(_comes_back_with(page.id, tree)) - 1,
                 parent_is_deleted=_parent_is_deleted(page.id, tree),
+                deleted_with=by_id[above[-1]] if (above := _above_in_its_deletion(page.id, tree)) else None,
             )
-            for page in pages
-            if not _went_with_its_parent(page.id, tree)
+            for page in by_id.values()
         ]
 
     # ----- implementation -----
@@ -476,7 +491,12 @@ def _parent_is_deleted(page_id: UUID, tree: _Tree) -> bool:
     return parent_id is not None and tree[parent_id][1] is not None
 
 
-def _went_with_its_parent(page_id: UUID, tree: _Tree) -> bool:
-    """Whether the page was deleted along with its parent, rather than being the page that was deleted."""
-    parent_id, deletion_id = tree[page_id]
-    return parent_id is not None and tree[parent_id][1] == deletion_id
+def _above_in_its_deletion(page_id: UUID, tree: _Tree) -> list[UUID]:
+    """The pages above the deleted page that are of its deletion, nearest first; the last is the page that was deleted."""
+    deletion_id = tree[page_id][1]
+    found: list[UUID] = []
+    parent_id = tree[page_id][0]
+    while parent_id is not None and tree[parent_id][1] == deletion_id and parent_id not in found:
+        found.append(parent_id)
+        parent_id = tree[parent_id][0]
+    return found

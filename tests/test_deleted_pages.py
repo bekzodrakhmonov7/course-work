@@ -3,7 +3,8 @@
 Deleting a page makes it and every page under it that is not already deleted point at one new
 deletion; nothing is erased. A deleted page answers as an unknown page does, until a hub
 administrator restores it, which is possible for 30 days by the server's clock. After that it
-is erased for good, in passing, by the next deletion or list of deleted pages in the wiki.
+is erased for good, in passing, by the next deletion or list of deleted pages in the wiki. What
+an editor restores is in `test_an_editor_restores_a_deleted_page`.
 """
 
 import uuid
@@ -22,17 +23,18 @@ RESTORABLE_FOR = timedelta(days=30)
 
 
 async def _hub(client: AsyncClient) -> dict:
-    """A hub whose hub administrator is "admin", with the editor Ann, the viewer Vic and the outsider Otto."""
+    """A hub whose hub administrator is "admin", with the editors Ann and Boris, the viewer Vic and the outsider Otto."""
     await add_first_system_administrator(client, "admin@example.com")
     admin = await login(client, "admin@example.com")
     hub_id = (await create_hub(client, admin, "Handbook"))["id"]
-    tokens = {"admin": admin}
-    for name, role in [("ann", "editor"), ("vic", "viewer"), ("otto", None)]:
+    tokens, ids = {"admin": admin}, {}
+    for name, role in [("ann", "editor"), ("boris", "editor"), ("vic", "viewer"), ("otto", None)]:
         user = await add_user(client, f"{name}@example.com", full_name=name.capitalize())
         if role:
             await add_member(client, admin, hub_id, user["id"], role)
         tokens[name] = await login(client, f"{name}@example.com")
-    return {"hub_id": hub_id, "tokens": tokens}
+        ids[name] = user["id"]
+    return {"hub_id": hub_id, "tokens": tokens, "ids": ids}
 
 
 async def _create(client: AsyncClient, token: str, hub_id: str, title: str, parent_id: str | None = None, content: str = "") -> str:
@@ -157,12 +159,12 @@ async def test_a_hub_administrator_lists_the_deletion_with_its_facts(client: Wik
     assert entry["restorable_until"] == _as_json(deleted_at + RESTORABLE_FOR)
 
 
-async def test_an_editor_a_viewer_and_a_non_member_are_refused_the_list(client: WikiClient):
+async def test_a_viewer_and_a_non_member_are_refused_the_list(client: WikiClient):
     ctx = await _hub(client)
     hub_id, tokens = ctx["hub_id"], ctx["tokens"]
     await _delete(client, tokens["ann"], hub_id, await _create(client, tokens["ann"], hub_id, "Ann's"))
 
-    for name in ("ann", "vic", "otto"):
+    for name in ("vic", "otto"):
         assert (await _deleted_pages(client, tokens[name], hub_id)).status_code == 403, name
 
 
@@ -235,15 +237,20 @@ async def test_a_page_restored_while_its_parent_is_still_deleted_stands_at_the_t
     assert (await client.get(f"/hubs/{hub_id}/pages/{child}", headers=auth_header(ann))).json()["parent_id"] is None
 
 
-async def test_only_the_page_that_was_deleted_is_restored_not_a_page_that_went_with_it(client: WikiClient):
+async def test_a_hub_administrator_restores_a_single_page_from_inside_a_deletion(client: WikiClient):
     ctx = await _hub(client)
     hub_id, admin, ann = ctx["hub_id"], ctx["tokens"]["admin"], ctx["tokens"]["ann"]
     top = await _create(client, ann, hub_id, "Top")
     child = await _create(client, ann, hub_id, "Child", parent_id=top)
+    await _create(client, ann, hub_id, "Grandchild", parent_id=child)
     await _delete(client, ann, hub_id, top)
 
-    assert (await _restore(client, admin, hub_id, child)).status_code == 404
-    assert await _titles(client, ann, hub_id) == set()
+    restored = await _restore(client, admin, hub_id, child)
+
+    assert (restored.status_code, restored.json()["parent_id"]) == (200, None)
+    assert await _titles(client, ann, hub_id) == {"Child", "Grandchild"}
+    (entry,) = (await _deleted_pages(client, admin, hub_id)).json()
+    assert (entry["title"], entry["pages_under"]) == ("Top", 0)
 
 
 async def test_restoring_is_refused_the_moment_the_time_has_passed_and_allowed_just_before(client: WikiClient):
@@ -273,15 +280,15 @@ async def test_no_one_restores_a_page_that_is_not_deleted_or_does_not_exist(clie
     assert (await _restore(client, admin, hub_id, str(uuid.uuid4()))).status_code == 404
 
 
-async def test_an_editor_a_viewer_and_a_non_member_do_not_restore(client: WikiClient):
+async def test_a_viewer_and_a_non_member_do_not_restore(client: WikiClient):
     ctx = await _hub(client)
     hub_id, tokens = ctx["hub_id"], ctx["tokens"]
     anns = await _create(client, tokens["ann"], hub_id, "Ann's")
     await _delete(client, tokens["ann"], hub_id, anns)
 
-    statuses = {name: (await _restore(client, tokens[name], hub_id, anns)).status_code for name in ("ann", "vic", "otto")}
+    statuses = {name: (await _restore(client, tokens[name], hub_id, anns)).status_code for name in ("vic", "otto")}
 
-    assert statuses == {"ann": 404, "vic": 404, "otto": 403}
+    assert statuses == {"vic": 404, "otto": 403}
     assert [e["title"] for e in (await _deleted_pages(client, tokens["admin"], hub_id)).json()] == ["Ann's"]
 
 
