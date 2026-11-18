@@ -75,6 +75,15 @@ class DeletedPage:
     deleted_with: Page | None
 
 
+@dataclass(frozen=True)
+class DeletedTree:
+    """A deleted page as it is read before restoring it: with the pages under it that would come back with it."""
+
+    deleted: DeletedPage
+    # The child pages that would come back with it, each with those under it, by title.
+    child_pages: list[DeletedTree]
+
+
 class Pages:
     """The pages of the wiki, as one request sees them.
 
@@ -317,6 +326,28 @@ class Pages:
                 return entry
         raise PageNotFound()
 
+    async def read_deleted(self, hub_id: UUID, page_id: UUID) -> DeletedTree:
+        """The deleted page with its attachments and the tree of the pages under it that would come back with it.
+
+        `PageNotFound` for a page that is not a `deleted_page`.
+        """
+        tree = await self._tree(hub_id)
+        by_id = {entry.page.id: entry for entry in await self._deleted(hub_id, tree)}
+        if page_id not in by_id:
+            raise PageNotFound()
+
+        def grown(entry: DeletedPage) -> DeletedTree:
+            return DeletedTree(
+                deleted=entry,
+                child_pages=[
+                    grown(child)
+                    for child in sorted(by_id.values(), key=lambda child: child.page.title)
+                    if child.page.parent_id == entry.page.id and child.deletion.id == entry.deletion.id
+                ],
+            )
+
+        return grown(by_id[page_id])
+
     async def restore_deleted(self, hub_id: UUID, page_id: UUID) -> Page:
         """Bring back the deleted page with every page under it of the same deletion, whoever created those.
 
@@ -343,7 +374,7 @@ class Pages:
         pages = await self._session.scalars(
             select(Page)
             .join(Deletion, Deletion.id == Page.deletion_id)
-            .options(selectinload(Page.deletion).selectinload(Deletion.deleted_by))
+            .options(selectinload(Page.deletion).selectinload(Deletion.deleted_by), selectinload(Page.attachments))
             .where(Page.hub_id == hub_id, Deletion.restorable_until > self._now())
             .order_by(Deletion.deleted_at.desc(), Page.title)
             .execution_options(populate_existing=True)

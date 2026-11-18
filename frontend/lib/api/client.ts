@@ -9,6 +9,7 @@ import type {
   ChatSessionPublic,
   ChatStreamEvent,
   DeletedPagePublic,
+  DeletedPageRead,
   HubCreatePayload,
   HubDirectoryEntry,
   HubMemberPublic,
@@ -159,6 +160,8 @@ export interface ApiClient {
   deletedPages: {
     /** The deleted pages of the hub the caller may restore, most recently deleted first. */
     list(hubId: string): Promise<DeletedPagePublic[]>;
+    /** A deleted page the caller may restore, as it was when it was deleted, with the pages that would come back with it. */
+    get(hubId: string, pageId: string): Promise<DeletedPageRead>;
     /** Brings a listed deleted page back with the pages that went with it; answers with the page. */
     restore(hubId: string, pageId: string): Promise<PagePublic>;
   };
@@ -420,6 +423,7 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
     },
     deletedPages: {
       list: (hubId) => request<DeletedPagePublic[]>(`/hubs/${hubId}/deleted-pages`),
+      get: (hubId, pageId) => request<DeletedPageRead>(`/hubs/${hubId}/deleted-pages/${pageId}`),
       restore: (hubId, pageId) =>
         request<PagePublic>(`/hubs/${hubId}/deleted-pages/${pageId}/restore`, { method: "POST" }),
     },

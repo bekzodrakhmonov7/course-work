@@ -7,6 +7,7 @@ whose names start with an underscore are its implementation.
 from ._lifecycle import (
     AlreadyLatest,
     DeletedPage,
+    DeletedTree,
     InvalidMove,
     NotFound,
     PageError,
@@ -20,6 +21,7 @@ from ._period import restorable_days, set_restorable_days
 __all__ = [
     "AlreadyLatest",
     "DeletedPage",
+    "DeletedTree",
     "InvalidMove",
     "NotFound",
     "PageError",

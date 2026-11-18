@@ -1,24 +1,26 @@
 "use client";
 
 import { useState } from "react";
-import { useParams, useRouter } from "next/navigation";
-import { useActiveHub, useApiClient, useRequireAccess, WikiTopbar } from "@/components/shell";
+import Link from "next/link";
+import { useParams } from "next/navigation";
+import { useActiveHub, useRequireAccess, WikiTopbar } from "@/components/shell";
 import { Button } from "@/components/ui/button";
 import { ErrorBanner } from "@/components/ui/error-banner";
-import { FormModal } from "@/components/ui/form-modal";
 import { Spinner } from "@/components/ui/spinner";
 import { useResource } from "@/components/ui/use-resource";
 import type { DeletedPagePublic } from "@/lib/api";
 import { daysLeft } from "@/lib/deleted-pages";
 import { canRestoreDeletedPages, canSeeDeletedPages } from "@/lib/permissions";
 import { displayName, formatDate } from "@/lib/utils";
+import { daysLeftSays, pagesUnder, RestoreDeletedPageModal } from "./restore-deleted-page";
 
-/** The hub's deleted pages that can still be restored, each with its facts and, where it may be, a Restore button. */
+/**
+ * The hub's deleted pages that can still be restored, each with its facts and, where it may be, a Restore button.
+ * Each entry opens the deleted page to be read before restoring it.
+ */
 export default function DeletedPagesPage() {
   const { hubId } = useParams<{ hubId: string }>();
-  const router = useRouter();
-  const api = useApiClient();
-  const { hub, myRole, refreshPages } = useActiveHub();
+  const { hub, myRole } = useActiveHub();
   const allowed = useRequireAccess(canSeeDeletedPages(myRole), `/hubs/${hubId}`);
   const mayRestore = canRestoreDeletedPages(myRole, hub);
   const deleted = useResource((client) => client.deletedPages.list(hubId), [hubId], {
@@ -26,13 +28,6 @@ export default function DeletedPagesPage() {
     enabled: allowed,
   });
   const [restoring, setRestoring] = useState<DeletedPagePublic | null>(null);
-
-  /** A refusal surfaces in the confirmation's banner. */
-  async function restore(entry: DeletedPagePublic) {
-    const page = await api.deletedPages.restore(hubId, entry.id);
-    await refreshPages();
-    router.push(`/hubs/${hubId}/pages/${page.id}`);
-  }
 
   if (!allowed) return null;
 
@@ -68,11 +63,16 @@ export default function DeletedPagesPage() {
               {deleted.data.map((entry) => (
                 <li key={entry.id} aria-label={entry.title} className="flex items-center gap-4 px-5 py-3">
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-medium text-[#0B1C30]">{entry.title}</p>
+                    <Link
+                      href={`/hubs/${hubId}/deleted-pages/${entry.id}`}
+                      className="block truncate text-sm font-medium text-[#0B1C30] hover:text-[#2563EB] hover:underline"
+                    >
+                      {entry.title}
+                    </Link>
                     <p className="text-[12px] text-[#737686]">
                       Deleted {entry.deleted_with !== null && `with “${entry.deleted_with}” `}by{" "}
                       {displayName(entry.deleted_by)} on {formatDate(entry.deleted_at)} ·{" "}
-                      {pagesUnder(entry.pages_under)} · {left(daysLeft(entry.restorable_until))}, until{" "}
+                      {pagesUnder(entry.pages_under)} · {daysLeftSays(daysLeft(entry.restorable_until))}, until{" "}
                       {formatDate(entry.restorable_until)}
                     </p>
                   </div>
@@ -88,32 +88,7 @@ export default function DeletedPagesPage() {
         </div>
       </main>
 
-      {restoring && (
-        <FormModal
-          title="Restore page"
-          isOpen
-          onClose={() => setRestoring(null)}
-          onSubmit={() => restore(restoring)}
-          submitLabel="Restore"
-          pendingLabel="Restoring..."
-          errorFallback="Failed to restore page"
-        >
-          <p className="text-sm text-[#434655]">
-            Restore “{restoring.title}”
-            {restoring.pages_under > 0 && ` and the ${pagesUnder(restoring.pages_under).toLowerCase()}`}?
-            {restoring.parent_is_deleted && " Its parent page is still deleted, so it will stand at the top of the hub."}
-          </p>
-        </FormModal>
-      )}
+      {restoring && <RestoreDeletedPageModal deleted={restoring} onClose={() => setRestoring(null)} />}
     </>
   );
-}
-
-function left(days: number): string {
-  return `${days} day${days === 1 ? "" : "s"} left`;
-}
-
-function pagesUnder(count: number): string {
-  if (count === 0) return "No pages under it";
-  return `${count} page${count === 1 ? "" : "s"} under it`;
 }

@@ -202,6 +202,23 @@ export interface DeletedPagePublic {
   deleted_with: string | null;
 }
 
+/** A page under a deleted page that would come back with it, as reading the deleted page shows it. */
+export interface DeletedPageInTree {
+  id: string;
+  title: string;
+  /** Whether the caller may restore it, and so open it; it comes back with the page above it either way. */
+  may_restore: boolean;
+  child_pages: DeletedPageInTree[];
+}
+
+/** A deleted page as it is read before restoring it: as it was when it was deleted. No version history. */
+export interface DeletedPageRead extends DeletedPagePublic {
+  content: string;
+  attachments: AttachmentPublic[];
+  /** The pages under it that would come back with it, as a tree. */
+  child_pages: DeletedPageInTree[];
+}
+
 export interface PageCreatePayload {
   title: string;
   content?: string;

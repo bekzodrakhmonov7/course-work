@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from course_work.models import Attachment, Page, User
 from course_work.services.search_index import SearchIndex
 
-from ._types import MB, AttachmentType, accepted_types, attachment_type, normalized
+from ._types import MB, AttachmentType, accepted_types, attachment_type, is_image, normalized
 
 logger = logging.getLogger(__name__)
 
@@ -148,6 +148,16 @@ class Attachments:
         """The attachment's bytes, whole."""
         return await self._download(await self._find(hub_id, page_id, attachment_id))
 
+    async def read_image_of_deleted_page(self, hub_id: UUID, page_id: UUID, attachment_id: UUID) -> Download:
+        """The bytes of an image on a deleted page, whole; who may have them is the caller's business.
+
+        A document on a deleted page is refused as on a page that does not exist.
+        """
+        attachment = await self._find(hub_id, page_id, attachment_id, deleted=True)
+        if not is_image(attachment.content_type):
+            raise PageNotFound()
+        return await self._download(attachment)
+
     # ----- writing -----
 
     async def add(
@@ -267,16 +277,17 @@ class Attachments:
             )
             raise StorageFailed(refusal) from error
 
-    async def _require_page(self, hub_id: UUID, page_id: UUID) -> None:
-        # A deleted page is found as little as a page that does not exist.
+    async def _require_page(self, hub_id: UUID, page_id: UUID, *, deleted: bool = False) -> None:
+        # A deleted page is found as little as a page that does not exist, unless a deleted page is asked for.
+        is_deleted = Page.deletion_id.is_not(None) if deleted else Page.deletion_id.is_(None)
         found = await self._session.scalar(
-            select(Page.id).where(Page.id == page_id, Page.hub_id == hub_id, Page.deletion_id.is_(None))
+            select(Page.id).where(Page.id == page_id, Page.hub_id == hub_id, is_deleted)
         )
         if found is None:
             raise PageNotFound()
 
-    async def _find(self, hub_id: UUID, page_id: UUID, attachment_id: UUID) -> Attachment:
-        await self._require_page(hub_id, page_id)
+    async def _find(self, hub_id: UUID, page_id: UUID, attachment_id: UUID, *, deleted: bool = False) -> Attachment:
+        await self._require_page(hub_id, page_id, deleted=deleted)
         attachment = await self._session.scalar(
             select(Attachment).where(
                 Attachment.id == attachment_id, Attachment.page_id == page_id
