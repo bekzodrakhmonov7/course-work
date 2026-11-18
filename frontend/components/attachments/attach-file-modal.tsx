@@ -78,6 +78,7 @@ export function AttachFileModal({
       <input
         ref={inputRef}
         type="file"
+        aria-label="File to attach"
         className="hidden"
         onChange={handleFileChosen}
       />

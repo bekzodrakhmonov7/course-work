@@ -272,7 +272,8 @@ describe("createFakeApi: who may do what, as the server decides it", () => {
   it("gives an attachment's bytes to a member of the hub only, and to a removed one no more", async () => {
     const { hub, hubAdministrator, systemAdministrator, outsider, as } = hubWithItsHubAdministrator();
     const page = await as(hubAdministrator).pages.create(hub.id, { title: "Plan", content: "" });
-    const file = new File(["png bytes"], "pic.png", { type: "image/png" });
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const file = new File([png], "pic.png", { type: "image/png" });
     const image = await as(hubAdministrator).attachments.upload(hub.id, page.id, file);
     await as(hubAdministrator).hubs.assignMember(hub.id, { user_id: outsider.id, role: "viewer" });
 

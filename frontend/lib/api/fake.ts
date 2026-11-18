@@ -2,6 +2,7 @@ import { PASSWORD_REFUSALS, refusedRequirement, type PasswordOwner } from "../pa
 import { displayName } from "../utils";
 import { ApiError, CODE_NEEDED, LOCKOUT, SET_UP_DUE, USER_DEACTIVATED } from "./errors";
 import type { ApiClient } from "./client";
+import { judgeUpload } from "./fake-uploads";
 import type {
   AttachmentPublic,
   AuthenticatorSetUp,
@@ -738,16 +739,18 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         const user = requireUser();
         requireChangeable(hubId);
         const target = page(hubId, pageId);
+        // As the server does: the name's extension tells the type, whatever type the browser gave the file.
+        const { filename, kind } = await judgeUpload(file);
         const created: AttachmentPublic = {
           id: nextId("att"),
           page_id: target.id,
-          filename: file.name,
-          content_type: file.type,
+          filename,
+          content_type: kind.contentType,
           file_size: file.size,
           created_by_id: user.id,
           created_at: now(),
           updated_at: now(),
-          is_image: file.type.startsWith("image/"),
+          is_image: kind.isImage,
         };
         state.attachments.push(created);
         target.attachments.push(created);
