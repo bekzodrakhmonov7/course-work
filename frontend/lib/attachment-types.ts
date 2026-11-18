@@ -51,6 +51,12 @@ export const ATTACHMENT_TYPES: readonly AttachmentType[] = [
   type("image/webp", ["webp"], "image"),
 ];
 
+/** The longest name an attachment may have, in characters (Unicode code points), as the server counts them. */
+export const LONGEST_NAME = 255;
+
+/** The characters of `text` as the server counts them: code points, not UTF-16 units. */
+export const characters = (text: string): string[] => Array.from(text);
+
 export const ACCEPTED_EXTENSIONS: readonly string[] = ATTACHMENT_TYPES.flatMap((t) => t.extensions);
 
 /** The reasons the server refuses a file, word for word. */

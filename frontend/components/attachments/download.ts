@@ -3,6 +3,7 @@
 import { useCallback } from "react";
 import { useApi } from "@/components/auth-provider";
 import { ApiError, type ApiClient } from "@/lib/api";
+import { LONGEST_NAME, characters } from "@/lib/attachment-types";
 
 /** Hands the browser a blob as a file download. */
 export function triggerBlobDownload(blob: Blob, filename: string): void {
@@ -32,8 +33,8 @@ export async function downloadAttachment(
 }
 
 /**
- * Downloads one attachment version through the backend and saves it under the name the server gives it,
- * which carries the version's number: "report (version 2).pdf".
+ * Downloads one attachment version through the backend and saves it under the name the server gives it
+ * (`withVersion`), which carries the version's number: "report (version 2).pdf".
  */
 export async function downloadAttachmentVersion(
   api: ApiClient,
@@ -46,12 +47,18 @@ export async function downloadAttachmentVersion(
   triggerBlobDownload(blob, withVersion(attachment.filename, versionNumber));
 }
 
-/** The name a version is downloaded under, as the server names it: "report (version 2).pdf". */
+/**
+ * The name a version is downloaded under, built as the server builds it (`with_version` of
+ * course_work/services/attachments/_names.py): "report (version 2).pdf", the stem shortened if need be
+ * so that the name stays within the longest name.
+ */
 export function withVersion(filename: string, versionNumber: number): string {
   const dot = filename.lastIndexOf(".");
   const suffix = ` (version ${versionNumber})`;
   // A name with nothing before its last dot has no extension.
-  return dot > 0 ? `${filename.slice(0, dot)}${suffix}${filename.slice(dot)}` : `${filename}${suffix}`;
+  const [stem, extension] = dot > 0 ? [filename.slice(0, dot), filename.slice(dot)] : [filename, ""];
+  const room = Math.max(0, LONGEST_NAME - characters(suffix).length - characters(extension).length);
+  return `${characters(stem).slice(0, room).join("")}${suffix}${extension}`;
 }
 
 export type DownloadAttachment = (

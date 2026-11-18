@@ -100,6 +100,15 @@ describe("uploading to the fake API, as to the server", () => {
 
     expect(await upload("  notes.txt ", "tea")).toMatchObject({ filename: "notes.txt" });
   });
+
+  it("counts a name's length in characters, as the server does, not in UTF-16 units", async () => {
+    const { upload } = editorOfAPage();
+    // 255 characters, of which 251 take two UTF-16 units each.
+    const longest = "🍵".repeat(251) + ".txt";
+
+    expect(await upload(longest, "tea")).toMatchObject({ filename: longest });
+    await expect(upload("🍵" + longest, "tea")).rejects.toMatchObject(NAME_NOT_VALID);
+  });
 });
 
 describe("uploading a name the page has to the fake API, as to the server", () => {

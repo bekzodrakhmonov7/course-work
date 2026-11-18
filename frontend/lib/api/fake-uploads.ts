@@ -15,8 +15,10 @@
 
 import {
   DOES_NOT_MATCH,
+  LONGEST_NAME,
   NAME_NOT_VALID,
   NOT_ACCEPTED,
+  characters,
   attachmentTypeOf,
   tooLarge,
   extensionOf,
@@ -61,7 +63,7 @@ export async function judgeUpload(file: File): Promise<{ filename: string; kind:
   const filename = file.name.trim();
   if (
     !extensionOf(filename) ||
-    filename.length > 255 ||
+    characters(filename).length > LONGEST_NAME ||
     // A path separator or a control character (Unicode's Cc: C0, DEL and C1).
     /[/\\\u0000-\u001f\u007f-\u009f]/.test(filename)
   ) {
