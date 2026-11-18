@@ -78,8 +78,10 @@ export function fakeUser(overrides: Partial<UserPublic> = {}): UserPublic {
 }
 
 const INVITATION_LIFETIME_MS = 72 * 60 * 60 * 1000;
-/** The window failed sign-ins are counted in, and the length of a lockout. */
-const FIFTEEN_MINUTES_MS = 15 * 60 * 1000;
+// The lockout's numbers, as the backend has them.
+const FAILED_SIGN_INS_FOR_A_LOCKOUT = 5;
+const FAILED_SIGN_IN_WINDOW_MS = 15 * 60 * 1000;
+const LOCKOUT_LENGTH_MS = 15 * 60 * 1000;
 const briefOf = (user: UserPublic): UserBrief => ({ id: user.id, email: user.email, full_name: user.full_name });
 
 export function fakeInvitation(overrides: Partial<FakeInvitation> = {}): FakeInvitation {
@@ -183,7 +185,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     const lockedUntil = state.failedSignIns[address]?.lockedUntil;
     if (lockedUntil && lockedUntil > Date.now()) {
       throw new ApiError(
-        "Too many sign-in attempts. Please try again in 15 minutes, or get an email with a link to sign in sooner.",
+        `Too many sign-in attempts. Please try again in ${LOCKOUT_LENGTH_MS / 60_000} minutes, or get an email with a link to sign in sooner.`,
         429,
         undefined,
         { code: LOCKOUT }
@@ -195,11 +197,11 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     const at = Date.now();
     let record = state.failedSignIns[address];
     // A record whose window is over counts for nothing; so does one whose lockout is over.
-    if (!record || record.firstFailedAt <= at - FIFTEEN_MINUTES_MS) {
+    if (!record || record.firstFailedAt <= at - FAILED_SIGN_IN_WINDOW_MS) {
       record = { failures: 0, firstFailedAt: at, lockedUntil: null };
     }
     record.failures += 1;
-    if (record.failures >= 5) record.lockedUntil = at + FIFTEEN_MINUTES_MS;
+    if (record.failures >= FAILED_SIGN_INS_FOR_A_LOCKOUT) record.lockedUntil = at + LOCKOUT_LENGTH_MS;
     state.failedSignIns[address] = record;
   }
 
