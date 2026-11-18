@@ -39,7 +39,7 @@ const NOTICE = `This hub was archived on ${formatDate(ARCHIVED_AT)} and is read-
 
 /**
  * A screen of the hub "Docs" as a member with `role` sees it, below the providers and the hub gate, as in the app.
- * The hub holds the page "Doc" in two versions; it is archived unless `archived` says otherwise.
+ * The hub holds the page "Doc", which the member created, in two versions; it is archived unless `archived` says otherwise.
  */
 function renderInHub(role: HubRole, screenOfTheHub: ReactNode, { archived = true }: { archived?: boolean } = {}) {
   const hub = fakeHub({ name: "Docs", archived_at: archived ? ARCHIVED_AT : null });
@@ -51,6 +51,7 @@ function renderInHub(role: HubRole, screenOfTheHub: ReactNode, { archived = true
   params.hubId = hub.id;
   params.pageId = page.id;
   const { api, user } = signedInFakeApi({ hubs: [hub], pages: [page], versions });
+  page.created_by_id = user.id;
   api.state.members.push(fakeMembership(hub.id, user.id, role));
   renderWithApi(
     <WikiProviders>

@@ -1,11 +1,16 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createFakeApi, fakeHub, fakeInvitation, fakePage, fakeUser } from "./fake";
+import { createFakeApi, fakeHub, fakeInvitation, fakeMembership, fakePage, fakeUser } from "./fake";
 
 describe("createFakeApi", () => {
   it("behaves like the real client for the common page flow", async () => {
     const user = fakeUser({ email: "a@b.c" });
     const hub = fakeHub({ name: "Docs" });
-    const api = createFakeApi({ users: [user], hubs: [hub], currentUser: user });
+    const api = createFakeApi({
+      users: [user],
+      hubs: [hub],
+      members: [fakeMembership(hub.id, user.id, "editor")],
+      currentUser: user,
+    });
 
     const page = await api.pages.create(hub.id, { title: "Intro", content: "<p>hi</p>" });
     expect(await api.pages.list(hub.id)).toEqual([page]);
