@@ -23,8 +23,8 @@ from ._lifecycle import (
 )
 from ._types import (
     ATTACHMENT_TYPES,
-    LARGEST_ATTACHMENT_BYTES,
     MB,
+    AttachmentLimits,
     AttachmentType,
     attachment_type,
     is_image,
@@ -33,6 +33,7 @@ from ._types import (
 __all__ = [
     "ATTACHMENT_TYPES",
     "AttachmentError",
+    "AttachmentLimits",
     "AttachmentNotFound",
     "AttachmentType",
     "Attachments",
@@ -42,7 +43,6 @@ __all__ = [
     "Download",
     "FileNameNotValid",
     "ListedVersion",
-    "LARGEST_ATTACHMENT_BYTES",
     "MB",
     "NotFound",
     "PageNotFound",

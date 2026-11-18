@@ -42,6 +42,11 @@ class Settings(BaseSettings):
     # Where the bytes of attachments are kept on disk. A relative path is taken
     # from the project root.
     attachments_dir: str = "var/attachments"
+    # The largest attachment, in MB, whatever its attachment type.
+    largest_attachment_mb: int = Field(default=25, gt=0)
+    # The largest a Word, Excel or PowerPoint file may unpack to, in MB, by the
+    # sizes its archive declares for its members; it is not unpacked to find out.
+    largest_unpacked_attachment_mb: int = Field(default=100, gt=0)
 
     # AI Configuration (env-only — no DB settings tables)
     ai_llm_provider: str | None = None

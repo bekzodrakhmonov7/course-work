@@ -22,7 +22,7 @@ from course_work.models import Attachment, AttachmentVersion, Page, User
 from course_work.services.search_index import SearchIndex
 
 from ._names import folded, numbered, with_version
-from ._types import ACCEPTED_EXTENSIONS, MB, AttachmentType, attachment_type, extension_of
+from ._types import ACCEPTED_EXTENSIONS, AttachmentLimits, AttachmentType, attachment_type, extension_of
 
 logger = logging.getLogger(__name__)
 
@@ -88,8 +88,12 @@ class ContentMismatch(UnsupportedType):
 
 
 class TooLarge(AttachmentError):
-    """The bytes exceed the size limit of their attachment type, or the request
-    declares more than any attachment could need."""
+    """The file is larger than the largest attachment, `megabytes`, or the request declares more than it could need;
+    or, `when_unpacked`, a Word, Excel or PowerPoint file's archive declares members larger than `megabytes` in all."""
+
+    def __init__(self, megabytes: int, *, when_unpacked: bool = False):
+        too_large = "too large when unpacked" if when_unpacked else "too large"
+        super().__init__(f"This file is {too_large}. The limit is {megabytes} MB.")
 
 
 class StorageFailed(AttachmentError):
@@ -129,8 +133,8 @@ class Attachments:
 
     Rules kept here, and nowhere else:
       - an attachment has a valid file name, whose extension tells an
-        accepted attachment type; it is within that type's size limit, and
-        its bytes are what the extension says. The Content-Type an upload
+        accepted attachment type; it is no larger than the largest attachment,
+        whatever its type, and its bytes are what the extension says. The Content-Type an upload
         declares plays no part. The attachment types (`ATTACHMENT_TYPES`) are
         the one table of what may be an attachment. Which of them have text
         to search is not kept there: the search index's extractor knows what
@@ -164,6 +168,7 @@ class Attachments:
       storage       the attachment storage (a `Storage`)
       defer         `defer(func, *args)` runs `await func(*args)` after the
                     response is sent (FastAPI's `background_tasks.add_task`)
+      limits        the sizes no attachment may exceed (`AttachmentLimits`)
     """
 
     def __init__(
@@ -173,8 +178,10 @@ class Attachments:
         search_index: SearchIndex,
         storage: Storage,
         defer: Callable[..., None],
+        limits: AttachmentLimits,
     ):
         self._session = session
+        self._limits = limits
         self._search_index = search_index
         self._storage = storage
         self._defer = defer
@@ -244,9 +251,11 @@ class Attachments:
         """Attach `data` to the page under `filename`, trimmed.
 
         The name must be valid (`FileNameNotValid`), its extension must tell an
-        accepted attachment type (`UnsupportedType`), and the bytes must be what
-        the extension says (`ContentMismatch`), checked in that order so that
-        one file gets one reason. The name is never cleaned or replaced, only
+        accepted attachment type (`UnsupportedType`), the file must be no larger
+        than the largest attachment (`TooLarge`), the bytes must be what the
+        extension says (`ContentMismatch`), and a Word, Excel or PowerPoint file
+        must not unpack to more than the limit on unpacked size (`TooLarge`),
+        checked in that order so that one file gets one reason. The name is never cleaned or replaced, only
         numbered when the page already has an attachment of that name (see
         `_free_name`). The attachment has one version, which is current and
         stores the type the extension tells.
@@ -257,7 +266,7 @@ class Attachments:
         """
         await self._require_page(hub_id, page_id)
         filename = _valid_name(filename)
-        kind = _accepted(filename, data)
+        kind = _accepted(filename, data, self._limits)
 
         filename = await self._free_name(page_id, filename)
 
@@ -412,18 +421,17 @@ class Attachments:
         return attachment
 
 
-def _accepted(filename: str, data: bytes) -> AttachmentType:
+def _accepted(filename: str, data: bytes, limits: AttachmentLimits) -> AttachmentType:
     """The attachment type of a file named `filename` holding `data`; refuses what the wiki does not accept."""
     kind = attachment_type(filename)
     if kind is None:
         raise UnsupportedType()
-    if len(data) > kind.max_bytes:
-        raise TooLarge(
-            f"File too large ({len(data)} bytes). "
-            f"Maximum size for this file type is {kind.max_bytes // MB} MB."
-        )
+    if len(data) > limits.largest_bytes:
+        raise TooLarge(limits.largest_mb)
     if not _holds(kind, data):
         raise ContentMismatch()
+    if kind.archive_folder is not None and _unpacked_size(data) > limits.largest_unpacked_bytes:
+        raise TooLarge(limits.largest_unpacked_mb, when_unpacked=True)
     return kind
 
 
@@ -479,6 +487,12 @@ def _is_office_file(data: bytes, folder: str) -> bool:
     except (zipfile.BadZipFile, EOFError, OSError, ValueError):
         # Whatever a broken archive makes the reader raise, it is not the file its name says.
         return False
+
+
+def _unpacked_size(archive_bytes: bytes) -> int:
+    """What the members of a ZIP archive add up to, by the sizes its directory declares; nothing is unpacked."""
+    with zipfile.ZipFile(io.BytesIO(archive_bytes)) as archive:
+        return sum(member.file_size for member in archive.infolist())
 
 
 def _valid_name(raw: str | None) -> str:

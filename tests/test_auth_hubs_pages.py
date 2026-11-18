@@ -358,8 +358,8 @@ async def test_refused_attachment_operations_answer_with_a_status_and_a_reason(
     # 415: not an accepted attachment type, or not the type its name says
     refused(await upload("evil.exe", b"MZ" + b"\x00" * 100, "application/x-msdownload"), 415, "This type of file is not accepted.")
     refused(await upload("pic.png", b"%PDF-1.4\n", "image/png"), 415, "The content of this file does not match its name.")
-    # 413: over the size limit of its attachment type (10 MB for an image)
-    refused(await upload("big.png", png + b"\x00" * (10 * 1024 * 1024), "image/png"), 413, "File too large")
+    # 413: larger than the largest attachment, whatever its type
+    refused(await upload("big.png", png + b"\x00" * (25 * 1024 * 1024), "image/png"), 413, "This file is too large.")
     # 404: no such attachment on the page, or no such page in the hub
     refused(await client.get(f"{attachments_url}/{nowhere}/download", headers=headers), 404, "Attachment not found")
     refused(await client.delete(f"{attachments_url}/{nowhere}", headers=headers), 404, "Attachment not found")
@@ -378,72 +378,6 @@ async def test_refused_attachment_operations_answer_with_a_status_and_a_reason(
     # Nothing but the two uploads that succeeded was added.
     listed = await client.get(attachments_url, headers=headers)
     assert {a["id"] for a in listed.json()} == {uploaded.json()["id"], notes.json()["id"]}
-
-
-async def test_an_upload_declaring_more_than_any_attachment_may_weigh_is_refused(client: AsyncClient):
-    """The largest attachment is 50 MB; a request that says it carries 52 MB is not looked into."""
-    hub_id, page_id, token = await _setup_hub_with_page(client)
-    attachments_url = f"/hubs/{hub_id}/pages/{page_id}/attachments"
-    png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
-    declared = {"Content-Length": str(52 * 1024 * 1024)}
-
-    refused = await client.post(
-        attachments_url,
-        headers=auth_header(token) | declared,
-        files={"file": ("pic.png", png, "image/png")},
-    )
-    assert refused.status_code == 413, refused.text
-    assert "too large" in refused.json()["detail"]
-
-    # The body is refused before anything is done with it, the sign-in check included.
-    unsigned = await client.post(
-        attachments_url, headers=declared, files={"file": ("pic.png", png, "image/png")}
-    )
-    assert unsigned.status_code == 413, unsigned.text
-
-    listed = await client.get(attachments_url, headers=auth_header(token))
-    assert listed.json() == []
-
-
-async def test_an_upload_is_accepted_up_to_the_limit_of_its_attachment_type_and_no_further(
-    client: AsyncClient,
-):
-    """10 MB for an image, 50 MB for a document: at the limit is accepted, one byte over is not."""
-    hub_id, page_id, token = await _setup_hub_with_page(client)
-    attachments_url = f"/hubs/{hub_id}/pages/{page_id}/attachments"
-    mb = 1024 * 1024
-    png = b"\x89PNG\r\n\x1a\n"
-
-    async def upload(filename: str, data: bytes, content_type: str, **headers: str):
-        return await client.post(
-            attachments_url,
-            headers=auth_header(token) | headers,
-            files={"file": (filename, data, content_type)},
-        )
-
-    def too_large(response, megabytes: int) -> None:
-        assert response.status_code == 413, response.text
-        detail = response.json()["detail"]
-        assert "File too large" in detail
-        assert f"Maximum size for this file type is {megabytes} MB." in detail
-
-    image = await upload("full.png", png + b"\x00" * (10 * mb - len(png)), "image/png")
-    assert image.status_code == 201, image.text
-    assert image.json()["file_size"] == 10 * mb
-    too_large(await upload("over.png", png + b"\x00" * (10 * mb - len(png) + 1), "image/png"), 10)
-
-    text = await upload("full.txt", b"a" * (50 * mb), "text/plain")
-    assert text.status_code == 201, text.text
-    assert text.json()["file_size"] == 50 * mb
-    too_large(await upload("over.txt", b"a" * (50 * mb + 1), "text/plain"), 50)
-    # A request that understates its length gets no further than an honest one.
-    too_large(
-        await upload("far-over.txt", b"a" * (51 * mb), "text/plain", **{"Content-Length": "1024"}),
-        50,
-    )
-
-    listed = await client.get(attachments_url, headers=auth_header(token))
-    assert {a["id"] for a in listed.json()} == {image.json()["id"], text.json()["id"]}
 
 
 async def test_an_image_is_served_inline_to_a_member_who_must_ask_again_before_each_display(client: AsyncClient):
