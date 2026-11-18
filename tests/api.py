@@ -133,7 +133,9 @@ async def add_first_system_administrator(client: WikiClient, email: str) -> dict
             storage=client.storage,
             defer=deferred,
         )
-        pages = Pages(session, search_index=client.search_index, attachments=attachments, defer=deferred)
+        pages = Pages(
+            session, search_index=client.search_index, attachments=attachments, defer=deferred, now=client.clock
+        )
         user = _new_user(email, GlobalRole.admin)
         session.add(user)
         await session.flush()

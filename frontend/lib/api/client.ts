@@ -8,6 +8,7 @@ import type {
   ChatSessionDetailPublic,
   ChatSessionPublic,
   ChatStreamEvent,
+  DeletedPagePublic,
   HubCreatePayload,
   HubDirectoryEntry,
   HubMemberPublic,
@@ -153,6 +154,12 @@ export interface ApiClient {
     remove(hubId: string, pageId: string): Promise<void>;
     versions(hubId: string, pageId: string): Promise<PageVersionPublic[]>;
     restoreVersion(hubId: string, pageId: string, versionId: string): Promise<PagePublic>;
+  };
+  deletedPages: {
+    /** The deleted pages of the hub the caller may restore, most recently deleted first. */
+    list(hubId: string): Promise<DeletedPagePublic[]>;
+    /** Brings a listed deleted page back with the pages that went with it; answers with the page. */
+    restore(hubId: string, pageId: string): Promise<PagePublic>;
   };
   attachments: {
     upload(hubId: string, pageId: string, file: File): Promise<AttachmentPublic>;
@@ -403,6 +410,11 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
       versions: (hubId, pageId) => request<PageVersionPublic[]>(`/hubs/${hubId}/pages/${pageId}/versions`),
       restoreVersion: (hubId, pageId, versionId) =>
         request<PagePublic>(`/hubs/${hubId}/pages/${pageId}/versions/${versionId}/restore`, { method: "POST" }),
+    },
+    deletedPages: {
+      list: (hubId) => request<DeletedPagePublic[]>(`/hubs/${hubId}/deleted-pages`),
+      restore: (hubId, pageId) =>
+        request<PagePublic>(`/hubs/${hubId}/deleted-pages/${pageId}/restore`, { method: "POST" }),
     },
     attachments: {
       upload: (hubId, pageId, file) => {

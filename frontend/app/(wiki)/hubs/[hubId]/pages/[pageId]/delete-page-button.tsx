@@ -1,15 +1,22 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Icon } from "@/components/ui/icon";
 import { useAsyncAction } from "@/components/ui/use-async-action";
 
 /**
- * Two-step delete: the icon asks for a confirmation before `onConfirm` runs.
+ * Two-step delete: the icon asks for a confirmation, saying `consequence`, before `onConfirm` runs.
  * On success the reader navigates away; a rejection is shown beside the icon
  * until the next attempt.
  */
-export function DeletePageButton({ onConfirm }: { onConfirm: () => Promise<void> }) {
+export function DeletePageButton({
+  onConfirm,
+  consequence,
+}: {
+  onConfirm: () => Promise<void>;
+  /** What deleting does, shown beside the confirmation. */
+  consequence?: ReactNode;
+}) {
   const [confirming, setConfirming] = useState(false);
   const remove = useAsyncAction(onConfirm, { fallback: "Failed to delete page" });
 
@@ -42,6 +49,11 @@ export function DeletePageButton({ onConfirm }: { onConfirm: () => Promise<void>
 
   return (
     <div className="flex items-center gap-1">
+      {consequence && (
+        <p role="note" className="mr-2 max-w-[360px] text-xs text-[#434655]">
+          {consequence}
+        </p>
+      )}
       <button
         onClick={() => void handleConfirm()}
         disabled={remove.pending}

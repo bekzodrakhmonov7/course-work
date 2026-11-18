@@ -141,10 +141,11 @@ def get_pages(
     session: AsyncSession = Depends(get_db),
     search_index: SearchIndex = Depends(get_search_index),
     attachments: Attachments = Depends(get_attachments),
+    now: Callable[[], datetime] = Depends(get_now),
 ) -> Pages:
-    """The pages, for this request: its session, and its background tasks for follow-up work."""
+    """The pages, for this request: its session, its background tasks for follow-up work, and the clock."""
     return Pages(
-        session, search_index=search_index, attachments=attachments, defer=background_tasks.add_task
+        session, search_index=search_index, attachments=attachments, defer=background_tasks.add_task, now=now
     )
 
 

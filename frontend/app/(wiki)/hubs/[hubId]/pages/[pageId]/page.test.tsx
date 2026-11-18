@@ -1,7 +1,7 @@
 import "@/test/dialog-polyfills";
 import "@/test/tiptap-polyfills";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, screen } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import type { HubRole } from "@/lib/api";
 import { fakeHub, fakeMembership, fakePage, fakeUser } from "@/lib/api/fake";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
@@ -9,12 +9,14 @@ import { WikiProviders } from "@/components/shell";
 import HubLayout from "../../layout";
 import PageLayout from "./layout";
 import PageReaderPage from "./page";
+import { formatDate } from "@/lib/utils";
 
 const params: { hubId?: string; pageId?: string } = {};
+const push = vi.fn();
 vi.mock("next/navigation", () => ({
   useParams: () => params,
   usePathname: () => `/hubs/${params.hubId}/pages/${params.pageId}`,
-  useRouter: () => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn() }),
+  useRouter: () => ({ push, replace: vi.fn(), back: vi.fn() }),
   useSearchParams: () => new URLSearchParams(),
 }));
 
@@ -76,5 +78,42 @@ describe("the Delete button of a page", () => {
     expect(await screen.findByRole("heading", { name: "Doc" })).toBeTruthy();
     expect(screen.queryByTitle("Edit page")).toBeNull();
     expect(screen.queryByTitle("Delete page")).toBeNull();
+  });
+});
+
+describe("deleting a page", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("names the child pages that go with it and the date until which it can be restored, then lands on the hub", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-18T10:00:00Z"));
+    const hub = fakeHub({ name: "Docs" });
+    const page = fakePage({ hub_id: hub.id, title: "Doc" });
+    const child = fakePage({ hub_id: hub.id, title: "Child", parent_id: page.id });
+    const grandchild = fakePage({ hub_id: hub.id, title: "Grandchild", parent_id: child.id });
+    const beside = fakePage({ hub_id: hub.id, title: "Beside" });
+    params.hubId = hub.id;
+    params.pageId = page.id;
+    const { api, user } = signedInFakeApi({ hubs: [hub], pages: [page, child, grandchild, beside] });
+    api.state.members.push(fakeMembership(hub.id, user.id, "admin"));
+    renderWithApi(
+      <WikiProviders>
+        <HubLayout>
+          <PageLayout>
+            <PageReaderPage />
+          </PageLayout>
+        </HubLayout>
+      </WikiProviders>,
+      api
+    );
+
+    fireEvent.click(await screen.findByTitle("Delete page"));
+
+    const consequence = screen.getByRole("note").textContent;
+    expect(consequence).toContain("2 child pages go with it");
+    expect(consequence).toContain(`It can be restored until ${formatDate("2026-12-18T10:00:00Z")}`);
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    await waitFor(() => expect(push).toHaveBeenCalledWith(`/hubs/${hub.id}`));
+    expect((await api.pages.list(hub.id)).map((p) => p.title)).toEqual(["Beside"]);
   });
 });
