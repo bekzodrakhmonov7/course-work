@@ -1,29 +1,54 @@
-"""Archived hubs: whether a hub is archived, and the two acts of a system administrator on it."""
+"""Archived hubs: whether a hub is archived, what that refuses, and the two acts of a system administrator on it.
 
-from __future__ import annotations
+Routes ask here. The search index does not: it reads `Hub.archived_at` itself,
+so that it stays free of request-level helpers (docs/adr/0002).
+"""
 
 from collections.abc import Callable
 from datetime import datetime
-from typing import TYPE_CHECKING
+from uuid import UUID
 
 from fastapi import HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from course_work.deps import HUB_WRITE_ROLES, get_hub_or_404, require_hub_role
 from course_work.models import Attachment, Hub, Page, User
-
-if TYPE_CHECKING:  # the search index asks this module whether a hub is archived
-    from course_work.services.search_index import SearchIndex
+from course_work.services.search_index import SearchIndex
 
 
 def is_archived(hub: Hub) -> bool:
     return hub.archived_at is not None
 
 
+async def is_archived_now(session: AsyncSession, hub_id: UUID) -> bool:
+    """Whether the hub is archived at this moment, read from the database rather than from a hub loaded earlier.
+
+    For work that outlasts the request's first checks, such as an answer that is still arriving.
+    """
+    return bool(await session.scalar(select(exists().where(Hub.id == hub_id, Hub.archived_at.is_not(None)))))
+
+
 def require_changeable(hub: Hub) -> None:
     """Refuse a change of the hub's pages or attachments when it is archived: an archived hub is read-only."""
     if is_archived(hub):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Hub is read-only")
+
+
+async def require_to_change(session: AsyncSession, hub_id: UUID, user: User) -> None:
+    """Require a hub role that changes pages and attachments, in a hub that can be changed.
+
+    The hub role is checked first.
+    """
+    hub = await get_hub_or_404(session, hub_id)
+    await require_hub_role(session, hub_id, user, HUB_WRITE_ROLES)
+    require_changeable(hub)
+
+
+def require_takes_questions(hub: Hub) -> None:
+    """403 for an archived hub: no chat session is started in it and no question asked."""
+    if is_archived(hub):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Hub is archived")
 
 
 async def archive_hub(session: AsyncSession, hub: Hub, *, by: User, at: datetime) -> None:

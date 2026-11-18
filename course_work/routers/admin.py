@@ -9,7 +9,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from course_work.archived_hubs import archive_hub, bring_hub_back
+from course_work import archived_hubs
 from course_work.deps import get_db, get_hub_or_404, get_now, get_search_index, get_two_step_sign_in, require_admin
 from course_work.hub_administrators import (
     active_hub_administrator_exists,
@@ -67,19 +67,19 @@ async def hub_directory(
 
 
 @router.post("/admin/hubs/{hub_id}/archive", response_model=HubDirectoryEntry)
-async def archive(
+async def archive_hub(
     hub_id: UUID,
     current_user: User = Depends(require_admin),
     session: AsyncSession = Depends(get_db),
     now: Callable[[], datetime] = Depends(get_now),
 ) -> HubDirectoryEntry:
     """Archive a hub. Its membership is not needed: the act is on the hub as a whole, as creating is (ADR 0008)."""
-    await archive_hub(session, await get_hub_or_404(session, hub_id), by=current_user, at=now())
+    await archived_hubs.archive_hub(session, await get_hub_or_404(session, hub_id), by=current_user, at=now())
     return await _hub_directory_entry(session, hub_id)
 
 
 @router.post("/admin/hubs/{hub_id}/bring-back", response_model=HubDirectoryEntry)
-async def bring_back(
+async def bring_hub_back(
     hub_id: UUID,
     background_tasks: BackgroundTasks,
     _: User = Depends(require_admin),
@@ -87,7 +87,7 @@ async def bring_back(
     search_index: SearchIndex = Depends(get_search_index),
 ) -> HubDirectoryEntry:
     """Bring an archived hub back, whoever archived it. Its pages and attachments are indexed again afterwards."""
-    await bring_hub_back(
+    await archived_hubs.bring_hub_back(
         session, await get_hub_or_404(session, hub_id), search_index=search_index, defer=background_tasks.add_task
     )
     return await _hub_directory_entry(session, hub_id)

@@ -5,11 +5,12 @@ import Link from "next/link";
 import { useAuth } from "@/components/auth-provider";
 import { Spinner } from "@/components/ui/spinner";
 import { Icon } from "@/components/ui/icon";
+import { ArchivedBadge } from "@/components/ui/archived-badge";
 import { ErrorBanner } from "@/components/ui/error-banner";
 import { CreateHubModal } from "@/components/create-hub-modal";
 import { useHubs, WikiTopbar } from "@/components/shell";
 import type { HubPublic } from "@/lib/api";
-import { canCreateHub } from "@/lib/permissions";
+import { canCreateHub, isArchived } from "@/lib/permissions";
 
 export default function DashboardPage() {
   const { user } = useAuth();
@@ -98,11 +99,7 @@ function HubCard({ hub }: { hub: HubPublic }) {
         <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-primary/10">
           <Icon name="hub" className="text-primary text-xl" />
         </div>
-        {hub.archived_at && (
-          <span className="rounded-full bg-[#E2E7FF] px-2.5 py-0.5 text-[12px] font-semibold text-[#434655]">
-            Archived
-          </span>
-        )}
+        {isArchived(hub) && <ArchivedBadge />}
       </div>
       <div className="flex-grow">
         <h2 className="mb-1 text-base font-semibold text-foreground group-hover:text-primary transition-colors">

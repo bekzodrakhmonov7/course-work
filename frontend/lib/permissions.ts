@@ -46,6 +46,13 @@ export function canResetAuthenticator(actor: Actor, target: Pick<UserPublic, "id
   return target.has_authenticator && canChangeGlobalRoleAndActiveState(actor, target);
 }
 
+// ---- Questions about a hub ----
+
+/** Is the hub archived? An archived hub is read-only and takes no question. */
+export function isArchived<H extends { archived_at: string | null }>(hub: H): hub is H & { archived_at: string } {
+  return hub.archived_at !== null;
+}
+
 // ---- Questions about the signed-in user inside the active hub ----
 
 /**
@@ -53,7 +60,7 @@ export function canResetAuthenticator(actor: Actor, target: Pick<UserPublic, "id
  * unless the hub is archived: an archived hub is read-only for everyone.
  */
 export function canEditPages(myRole: MyHubRole, hub: Pick<HubPublic, "archived_at">): boolean {
-  return !hub.archived_at && (myRole.role === "editor" || myRole.role === "admin");
+  return !isArchived(hub) && (myRole.role === "editor" || myRole.role === "admin");
 }
 
 /** Hub administrators may change the membership and settings of their hub, archived or not. */

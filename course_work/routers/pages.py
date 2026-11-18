@@ -9,10 +9,9 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from course_work.archived_hubs import require_changeable
+from course_work.archived_hubs import require_to_change
 from course_work.deps import (
     HUB_READ_ROLES,
-    HUB_WRITE_ROLES,
     get_current_user,
     get_db,
     get_hub_or_404,
@@ -31,13 +30,6 @@ async def _require(session: AsyncSession, hub_id: UUID, user: User, roles: set[H
     await require_hub_role(session, hub_id, user, roles)
 
 
-async def _require_to_change(session: AsyncSession, hub_id: UUID, user: User) -> None:
-    """Require a hub role that changes pages, in a hub that can be changed. The hub role is checked first."""
-    hub = await get_hub_or_404(session, hub_id)
-    await require_hub_role(session, hub_id, user, HUB_WRITE_ROLES)
-    require_changeable(hub)
-
-
 @router.post("", response_model=PagePublic, status_code=status.HTTP_201_CREATED)
 async def create_page(
     hub_id: UUID,
@@ -46,7 +38,7 @@ async def create_page(
     pages: Pages = Depends(get_pages),
     current_user: User = Depends(get_current_user),
 ) -> Page:
-    await _require_to_change(session, hub_id, current_user)
+    await require_to_change(session, hub_id, current_user)
     return await pages.create(hub_id, current_user, payload.title, payload.content, payload.parent_id)
 
 
@@ -82,7 +74,7 @@ async def update_page(
     pages: Pages = Depends(get_pages),
     current_user: User = Depends(get_current_user),
 ) -> Page:
-    await _require_to_change(session, hub_id, current_user)
+    await require_to_change(session, hub_id, current_user)
     # A parent_id that was sent, null included, is a move (null: to the top of
     # the hub). The move goes first: if it is refused, nothing is saved.
     if "parent_id" in payload.model_fields_set:
@@ -111,7 +103,7 @@ async def restore_page_version(
     pages: Pages = Depends(get_pages),
     current_user: User = Depends(get_current_user),
 ) -> Page:
-    await _require_to_change(session, hub_id, current_user)
+    await require_to_change(session, hub_id, current_user)
     return await pages.restore(hub_id, page_id, version_id, current_user)
 
 
@@ -123,5 +115,5 @@ async def delete_page(
     pages: Pages = Depends(get_pages),
     current_user: User = Depends(get_current_user),
 ) -> None:
-    await _require_to_change(session, hub_id, current_user)
+    await require_to_change(session, hub_id, current_user)
     await pages.delete(hub_id, page_id)

@@ -8,11 +8,12 @@ import { FormModal } from "@/components/ui/form-modal";
 import { Select } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import { Icon } from "@/components/ui/icon";
+import { ArchivedBadge } from "@/components/ui/archived-badge";
 import { ErrorBanner } from "@/components/ui/error-banner";
 import { Table, Thead, Tbody, Tr, Th, Td } from "@/components/ui/table";
 import { useResource } from "@/components/ui/use-resource";
 import type { ApiClient, HubDirectoryEntry } from "@/lib/api";
-import { canSeeAdminArea } from "@/lib/permissions";
+import { canSeeAdminArea, isArchived } from "@/lib/permissions";
 import { formatDate } from "@/lib/utils";
 import { activeUserOptions } from "@/lib/user-options";
 
@@ -113,12 +114,10 @@ export default function HubDirectoryPage() {
                     </Td>
                     <Td>
                       <div className="flex flex-wrap items-center gap-3">
-                        {hub.archived_at ? (
+                        {isArchived(hub) ? (
                           <>
                             <span className="text-[13px] text-[#434655]">
-                              <span className="mr-1 inline-flex items-center rounded-full bg-[#E2E7FF] px-2.5 py-0.5 text-[12px] font-semibold text-[#434655]">
-                                Archived
-                              </span>{" "}
+                              <ArchivedBadge className="mr-1" />{" "}
                               {hub.archived_by_name ? `by ${hub.archived_by_name} ` : ""}on {formatDate(hub.archived_at)}
                             </span>
                             <Button variant="secondary" size="sm" onClick={() => setBringingBack(hub)}>
