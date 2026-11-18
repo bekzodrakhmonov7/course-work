@@ -116,4 +116,33 @@ describe("deleting a page", () => {
     await waitFor(() => expect(push).toHaveBeenCalledWith(`/hubs/${hub.id}`));
     expect((await api.pages.list(hub.id)).map((p) => p.title)).toEqual(["Beside"]);
   });
+
+  it("names the date that follows from the period of restoring a system administrator set", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-18T10:00:00Z"));
+    const hub = fakeHub({ name: "Docs" });
+    const page = fakePage({ hub_id: hub.id, title: "Doc" });
+    params.hubId = hub.id;
+    params.pageId = page.id;
+    const { api, user } = signedInFakeApi({ hubs: [hub], pages: [page], restorableDays: 7 });
+    api.state.members.push(fakeMembership(hub.id, user.id, "admin"));
+    renderWithApi(
+      <WikiProviders>
+        <HubLayout>
+          <PageLayout>
+            <PageReaderPage />
+          </PageLayout>
+        </HubLayout>
+      </WikiProviders>,
+      api
+    );
+
+    fireEvent.click(await screen.findByTitle("Delete page"));
+
+    expect(screen.getByRole("note").textContent).toContain(`It can be restored until ${formatDate("2026-11-25T10:00:00Z")}`);
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    await waitFor(() => expect(push).toHaveBeenCalledWith(`/hubs/${hub.id}`));
+    const [entry] = await api.deletedPages.list(hub.id);
+    expect(entry.restorable_until).toBe("2026-11-25T10:00:00.000Z");
+  });
 });

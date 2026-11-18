@@ -333,6 +333,17 @@ export function WikiSidebar() {
                   <Icon name="security" className="text-[18px]" />
                   {!collapsed && <span className="text-[13px] font-medium">Two-step sign-in</span>}
                 </Link>
+                <Link
+                  href="/admin/period-of-restoring"
+                  title="Period of restoring"
+                  className={cn(
+                    "flex items-center gap-3 text-[#737686] hover:bg-[#EAEDFF] transition-all px-3 py-1.5 rounded-lg",
+                    collapsed && "justify-center px-2"
+                  )}
+                >
+                  <Icon name="restore_from_trash" className="text-[18px]" />
+                  {!collapsed && <span className="text-[13px] font-medium">Period of restoring</span>}
+                </Link>
               </div>
             </div>
           )}

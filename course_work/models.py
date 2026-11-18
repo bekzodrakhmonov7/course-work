@@ -37,8 +37,11 @@ class TwoStepSignInRequirement(str, enum.Enum):
 # For how many days a browser is remembered until a system administrator sets another period.
 REMEMBERED_BROWSER_DAYS = 7
 
-# For how many days a deleted page can be restored, counted from when it was deleted.
+# For how many days a deleted page can be restored, counted from when it was deleted,
+# until a system administrator sets another period of restoring.
 RESTORABLE_DAYS = 30
+RESTORABLE_DAYS_AT_LEAST = 1
+RESTORABLE_DAYS_AT_MOST = 365
 
 
 class TimestampMixin:
@@ -215,6 +218,15 @@ class HubMembership(TimestampMixin, Base):
     role: Mapped[HubRole] = mapped_column(
         Enum(HubRole, name="hub_role"), default=HubRole.viewer, server_default=HubRole.viewer.value
     )
+
+
+class PeriodOfRestoring(Base):
+    """For how many days a deleted page can be restored, wiki-wide. One row at most, with id 1; none means it was never set."""
+
+    __tablename__ = "period_of_restoring"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    days: Mapped[int] = mapped_column(Integer)
 
 
 class Deletion(Base):

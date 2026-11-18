@@ -1,0 +1,103 @@
+"""A system administrator sets the period of restoring: for how many days a deleted page can be restored.
+
+One whole number of days for the whole wiki, from 1 to 365, 30 until it is set. A deletion's date is
+worked out once, from the period in force when the page is deleted, and a change of the period applies
+to deletions made after it. Over the HTTP API, with the helpers of tests/test_deleted_pages.py.
+"""
+
+from datetime import timedelta
+
+import pytest
+
+from tests.api import WikiClient, add_user, auth_header, login
+from tests.hubs import add_member
+from tests.test_deleted_pages import _as_json, _create, _delete, _deleted_pages, _hub, _restore
+
+PERIOD = "/admin/period-of-restoring"
+
+
+async def _set_period(client: WikiClient, token: str, days):
+    return await client.put(PERIOD, json={"restorable_days": days}, headers=auth_header(token))
+
+
+async def test_the_period_is_30_days_until_set_and_only_a_system_administrator_reads_and_sets_it(client: WikiClient):
+    ctx = await _hub(client)
+    hub_id, root, ann = ctx["hub_id"], ctx["tokens"]["admin"], ctx["tokens"]["ann"]
+    hilda = await add_user(client, "hilda@example.com", full_name="Hilda")
+    await add_member(client, root, hub_id, hilda["id"], "admin")
+    hub_administrator = await login(client, "hilda@example.com")
+
+    assert (await client.get(PERIOD, headers=auth_header(root))).json() == {"restorable_days": 30}
+    for token in (hub_administrator, ann):
+        assert (await client.get(PERIOD, headers=auth_header(token))).status_code == 403
+        assert (await _set_period(client, token, 7)).status_code == 403
+    assert (await client.put(PERIOD, json={"restorable_days": 7})).status_code == 401
+
+    changed = await _set_period(client, root, 7)
+
+    assert (changed.status_code, changed.json()) == (200, {"restorable_days": 7})
+    assert (await client.get(PERIOD, headers=auth_header(root))).json() == {"restorable_days": 7}
+
+
+@pytest.mark.parametrize("days", [1, 365])
+async def test_1_and_365_days_are_accepted(client: WikiClient, days):
+    ctx = await _hub(client)
+
+    assert (await _set_period(client, ctx["tokens"]["admin"], days)).json() == {"restorable_days": days}
+
+
+@pytest.mark.parametrize("days", [0, 366, None, "", 1.5])
+async def test_a_period_outside_1_to_365_whole_days_or_an_empty_one_is_refused(client: WikiClient, days):
+    ctx = await _hub(client)
+    root = ctx["tokens"]["admin"]
+
+    assert (await _set_period(client, root, days)).status_code == 422
+    assert (await client.get(PERIOD, headers=auth_header(root))).json() == {"restorable_days": 30}
+
+
+async def test_after_the_period_is_shortened_a_page_deleted_before_keeps_its_date(client: WikiClient):
+    ctx = await _hub(client)
+    hub_id, root, ann = ctx["hub_id"], ctx["tokens"]["admin"], ctx["tokens"]["ann"]
+    page = await _create(client, ann, hub_id, "Before")
+    deleted_at = client.clock()
+    await _delete(client, ann, hub_id, page)
+
+    await _set_period(client, root, 1)
+    client.clock.pass_(days=29)
+
+    (entry,) = (await _deleted_pages(client, root, hub_id)).json()
+    assert entry["restorable_until"] == _as_json(deleted_at + timedelta(days=30))
+    assert (await _restore(client, root, hub_id, page)).status_code == 200
+
+
+async def test_after_the_period_is_lengthened_a_page_deleted_before_is_refused_once_its_own_date_has_passed(
+    client: WikiClient,
+):
+    ctx = await _hub(client)
+    hub_id, root, ann = ctx["hub_id"], ctx["tokens"]["admin"], ctx["tokens"]["ann"]
+    page = await _create(client, ann, hub_id, "Before")
+    await _delete(client, ann, hub_id, page)
+
+    await _set_period(client, root, 365)
+    client.clock.pass_(days=30)
+
+    assert (await _deleted_pages(client, root, hub_id)).json() == []
+    assert (await _restore(client, root, hub_id, page)).status_code == 404
+
+
+async def test_a_page_deleted_after_the_change_gets_the_new_period_which_every_member_is_told(client: WikiClient):
+    ctx = await _hub(client)
+    hub_id, root, ann = ctx["hub_id"], ctx["tokens"]["admin"], ctx["tokens"]["ann"]
+    assert (await client.get("/auth/me", headers=auth_header(ann))).json()["restorable_days"] == 30
+    await _set_period(client, root, 7)
+    page = await _create(client, ann, hub_id, "After")
+    deleted_at = client.clock()
+
+    await _delete(client, ann, hub_id, page)
+
+    # The confirmation of deleting works out its date from what "who am I" says.
+    assert (await client.get("/auth/me", headers=auth_header(ann))).json()["restorable_days"] == 7
+    (entry,) = (await _deleted_pages(client, root, hub_id)).json()
+    assert entry["restorable_until"] == _as_json(deleted_at + timedelta(days=7))
+    client.clock.pass_(days=7)
+    assert (await _restore(client, root, hub_id, page)).status_code == 404

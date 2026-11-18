@@ -1,4 +1,4 @@
-import { restorableUntil } from "../deleted-pages";
+import { RESTORABLE_DAYS, restorableUntil } from "../deleted-pages";
 import { PASSWORD_REFUSALS, refusedRequirement, type PasswordOwner } from "../password-rule";
 import { displayName } from "../utils";
 import { ApiError, CODE_NEEDED, LOCKOUT, SET_UP_DUE, USER_DEACTIVATED } from "./errors";
@@ -96,6 +96,8 @@ export interface FakeApiState {
   rememberedBrowserDays: number | null;
   /** The two-step sign-in requirement. */
   requirement: "required" | "optional";
+  /** The period of restoring: for how many days a page deleted now can be restored. */
+  restorableDays: number;
   /** Whether the session of `currentUser` is a set-up session: good for setting up an authenticator and nothing else. */
   setUpSession: boolean;
 }
@@ -225,6 +227,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     rememberedBrowsers: {},
     rememberedBrowserDays: 7,
     requirement: "optional",
+    restorableDays: RESTORABLE_DAYS,
     setUpSession: false,
     ...seed,
   };
@@ -264,6 +267,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     ...user,
     set_up_due: state.setUpSession,
     two_step_sign_in_required: state.requirement === "required",
+    restorable_days: state.restorableDays,
   });
   /** The caller, who must be a system administrator. */
   const requireSystemAdministrator = (): UserPublic => {
@@ -795,7 +799,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
           deleted_by: briefOf(user),
           deleted_at: deletedAt.toISOString(),
           by_hub_administrator: requireMember(hubId).role === "admin",
-          restorable_until: restorableUntil(deletedAt),
+          restorable_until: restorableUntil(state.restorableDays, deletedAt),
         };
         state.deletions.push(deletion);
         // A page under it deleted earlier keeps its own deletion.
@@ -920,6 +924,17 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         if (requirement !== undefined) state.requirement = requirement;
         if (days !== undefined) state.rememberedBrowserDays = days;
         return settings();
+      },
+    },
+    periodOfRestoring: {
+      get: async () => (requireSystemAdministrator(), { restorable_days: state.restorableDays }),
+      set: async (days) => {
+        requireSystemAdministrator();
+        if (!(Number.isInteger(days) && days >= 1 && days <= 365)) {
+          throw new ApiError("Input should be a whole number of days from 1 to 365", 422);
+        }
+        state.restorableDays = days;
+        return { restorable_days: days };
       },
     },
     invitations: {
