@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 import pytest
 from sqlalchemy import delete, update
 
-from course_work.models import Attachment, Hub, Page
+from course_work.models import Attachment, AttachmentVersion, Hub, Page
 from tests.api import add_first_system_administrator, auth_header, login, wiki_client
 from tests.fakes import (
     FailingEmbedding,
@@ -48,8 +48,9 @@ async def add_attachment(
     content_type: str = "text/plain",
     filename: str = "notes.txt",
 ) -> uuid.UUID:
-    attachment_id = uuid.uuid4()
-    path = f"{page_id}/{attachment_id}/{filename}"
+    """An attachment with one version, which is current."""
+    attachment_id, version_id = uuid.uuid4(), uuid.uuid4()
+    path = f"{page_id}/{version_id}"
     await storage.upload_file(path, data)
     async with sessions() as session:
         session.add(
@@ -57,6 +58,16 @@ async def add_attachment(
                 id=attachment_id,
                 page_id=page_id,
                 filename=filename,
+                folded_name=filename.casefold(),
+                current_version_id=version_id,
+            )
+        )
+        await session.flush()
+        session.add(
+            AttachmentVersion(
+                id=version_id,
+                attachment_id=attachment_id,
+                version_number=1,
                 content_type=content_type,
                 file_size=len(data),
                 storage_path=path,
@@ -258,6 +269,24 @@ async def test_a_synced_attachment_is_found_by_its_text(sessions):
     assert (nearest.source_type, nearest.attachment_id) == ("attachment", attachment_id)
     assert (nearest.page_id, nearest.hub_id) == (page_id, hub_id)
     assert await indexed_texts(index, hub_id) == ["kiwi is green", "page text", "plum is purple"]
+
+
+async def test_a_passage_of_an_attachment_names_the_attachment_version_it_came_from(sessions):
+    storage = FakeStorageService()
+    index = make_search_index(sessions, storage=storage)
+    hub_id = await add_hub(sessions)
+    page_id = await add_page(sessions, hub_id, "page text")
+    await index.sync_page(page_id)
+    attachment_id = await add_attachment(sessions, storage, page_id, b"kiwi is green")
+    async with sessions() as session:
+        current_version_id = (await session.get(Attachment, attachment_id)).current_version_id
+
+    await index.sync_attachment(attachment_id)
+
+    from_attachment = (await index.search("kiwi is green", [hub_id]))[0]
+    from_page = (await index.search("page text", [hub_id]))[0]
+    assert from_attachment.attachment_version_id == current_version_id
+    assert from_page.attachment_version_id is None
 
 
 async def test_an_attachment_with_no_text_holds_no_passages(sessions):

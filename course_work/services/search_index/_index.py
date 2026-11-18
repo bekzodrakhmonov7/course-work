@@ -232,8 +232,9 @@ class SearchIndex:
                 return await self._forget(session, of_attachment)
             if skip_archived and await _hub_is_archived(session, page.hub_id):
                 return SyncOutcome("archived")
-            page_id, hub_id = page.id, page.hub_id
+            page_id, hub_id, version_id = page.id, page.hub_id, attachment.current_version_id
 
+        # The passages come from the attachment's current version.
         try:
             data = await self._storage.download_file(attachment.storage_path)
         except Exception as exc:
@@ -257,6 +258,7 @@ class SearchIndex:
                         content=passage_text,
                         source_type=ChunkSourceType.attachment,
                         attachment_id=attachment_id,
+                        attachment_version_id=version_id,
                         embedding=vector,
                         dimension=dimension,
                     )

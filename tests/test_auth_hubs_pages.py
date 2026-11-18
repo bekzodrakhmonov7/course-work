@@ -862,14 +862,13 @@ async def test_deleting_a_page_with_an_attachment_erases_its_bytes(
         files={"file": ("notes.txt", b"some notes", "text/plain")},
     )
     assert upload.status_code == 201, upload.text
-    path = f"{hub_id}/{page_id}/{upload.json()['id']}"
-    assert fake_storage.has(path)
+    assert fake_storage.paths != []
 
     resp = await client.delete(f"/hubs/{hub_id}/pages/{page_id}", headers=headers)
 
     assert resp.status_code == 204
     assert (await client.get(f"/hubs/{hub_id}/pages/{page_id}", headers=headers)).status_code == 404
-    assert not fake_storage.has(path)
+    assert fake_storage.paths == []
 
 
 async def test_viewer_cannot_delete_page(client: AsyncClient):

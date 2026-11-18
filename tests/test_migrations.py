@@ -5,6 +5,8 @@ would notice a model changed without a migration, or a migration that builds
 something the models do not describe.
 """
 
+from datetime import datetime
+
 from alembic import command
 from alembic.autogenerate import compare_metadata
 from alembic.config import Config
@@ -104,3 +106,76 @@ async def test_a_hub_that_existed_before_hubs_could_be_archived_is_not_archived(
         hubs = await connection.run_sync(migrate)
 
     assert [tuple(hub) for hub in hubs] == [("Research", None, None)]
+
+
+async def test_every_attachment_becomes_an_attachment_with_one_current_version_and_equal_names_on_a_page_are_numbered(
+    empty_schema,
+):
+    def migrate(connection):
+        config = _alembic(connection)
+        command.upgrade(config, "0014")
+        run = lambda sql, **values: connection.execute(text(sql), values)  # noqa: E731
+        run("INSERT INTO users (id, email, password_hash, full_name) VALUES (gen_random_uuid(), 'ed@example.com', 'x', 'Ed')")
+        run("INSERT INTO hubs (id, name) VALUES (gen_random_uuid(), 'Research')")
+        for title in ("Plans", "Other"):
+            run("INSERT INTO pages (id, hub_id, title) SELECT gen_random_uuid(), id, :title FROM hubs", title=title)
+        attachments = [
+            # page, name, uploaded at; the oldest of equal names keeps its name
+            ("Plans", "report.pdf", "2026-01-01"),
+            ("Plans", "REPORT.PDF", "2026-01-03"),
+            ("Plans", "report (2).pdf", "2026-01-02"),
+            ("Plans", "Report.pdf", "2026-01-04"),
+            ("Plans", "notes", "2026-01-05"),
+            ("Plans", "NOTES", "2026-01-06"),
+            ("Other", "report.pdf", "2026-01-07"),
+        ]
+        for position, (title, name, uploaded_at) in enumerate(attachments):
+            run(
+                "INSERT INTO attachments (id, page_id, filename, content_type, file_size, storage_path, created_by_id, created_at) "
+                "SELECT gen_random_uuid(), pages.id, :name, 'application/pdf', :size, :path, users.id, :uploaded_at "
+                "FROM pages, users WHERE pages.title = :title",
+                name=name, size=100 + position, path=f"hub/page/{position}", uploaded_at=datetime.fromisoformat(f"{uploaded_at}T09:00+00:00"), title=title,
+            )
+        run(
+            "INSERT INTO page_chunks (id, page_id, hub_id, chunk_index, content, source_type, attachment_id) "
+            "SELECT gen_random_uuid(), page_id, (SELECT id FROM hubs), 0, 'a passage', 'attachment', id "
+            "FROM attachments WHERE storage_path = 'hub/page/0'"
+        )
+        ids_before = dict(run("SELECT storage_path, id FROM attachments").all())
+
+        command.upgrade(config, "head")
+        upgraded = run(
+            "SELECT a.id, p.title, a.filename, a.folded_name, v.version_number, v.content_type, v.file_size, "
+            "v.storage_path, u.full_name, v.created_at = a.created_at, "
+            "(SELECT count(*) FROM attachment_versions WHERE attachment_id = a.id) "
+            "FROM attachments a JOIN pages p ON p.id = a.page_id "
+            "JOIN attachment_versions v ON v.id = a.current_version_id JOIN users u ON u.id = v.created_by_id "
+            "ORDER BY v.storage_path"
+        ).all()
+        passages = run(
+            "SELECT c.attachment_version_id = a.current_version_id FROM page_chunks c JOIN attachments a ON a.id = c.attachment_id"
+        ).all()
+
+        command.downgrade(config, "0014")
+        downgraded = run("SELECT id, filename, content_type, file_size, storage_path FROM attachments ORDER BY storage_path").all()
+        return ids_before, upgraded, passages, downgraded
+
+    async with empty_schema.begin() as connection:
+        ids_before, upgraded, passages, downgraded = await connection.run_sync(migrate)
+
+    # Each kept its id, so every attachment reference still resolves, and its bytes: none moved.
+    assert [(row[0], row[7]) for row in upgraded] == [(ids_before[row[7]], row[7]) for row in upgraded]
+    assert [tuple(row[1:5]) + tuple(row[5:7]) + tuple(row[8:]) for row in upgraded] == [
+        ("Plans", "report.pdf", "report.pdf", 1, "application/pdf", 100, "Ed", True, 1),
+        ("Plans", "REPORT (3).PDF", "report (3).pdf", 1, "application/pdf", 101, "Ed", True, 1),
+        ("Plans", "report (2).pdf", "report (2).pdf", 1, "application/pdf", 102, "Ed", True, 1),
+        ("Plans", "Report (4).pdf", "report (4).pdf", 1, "application/pdf", 103, "Ed", True, 1),
+        ("Plans", "notes", "notes", 1, "application/pdf", 104, "Ed", True, 1),
+        ("Plans", "NOTES (2)", "notes (2)", 1, "application/pdf", 105, "Ed", True, 1),
+        ("Other", "report.pdf", "report.pdf", 1, "application/pdf", 106, "Ed", True, 1),
+    ]
+    assert passages == [(True,)]
+    # Undone, the attachment holds its current version's type, size and bytes again, under the name it has now.
+    assert [tuple(row[1:]) for row in downgraded] == [
+        (row[2], row[5], row[6], row[7]) for row in upgraded
+    ]

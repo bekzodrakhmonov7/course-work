@@ -27,11 +27,13 @@ from course_work.deps import (
 )
 from course_work.models import Attachment, HubRole, User
 from course_work.rate_limit import limiter
-from course_work.schemas import AttachmentPublic
+from course_work.schemas import AttachmentPublic, AttachmentVersionPublic
 from course_work.services.attachments import (
     LARGEST_ATTACHMENT_BYTES,
     MB,
     Attachments,
+    Download,
+    ListedVersion,
     TooLarge,
     is_image,
 )
@@ -129,6 +131,27 @@ async def list_attachments(
     return await attachments.of_page(hub_id, page_id)
 
 
+@router.get(
+    "/hubs/{hub_id}/pages/{page_id}/attachments/{attachment_id}/versions",
+    response_model=list[AttachmentVersionPublic],
+)
+async def list_attachment_versions(
+    hub_id: UUID,
+    page_id: UUID,
+    attachment_id: UUID,
+    session: AsyncSession = Depends(get_db),
+    attachments: Attachments = Depends(get_attachments),
+    current_user: User = Depends(get_current_user),
+) -> list[ListedVersion]:
+    """The attachment's versions, newest first, for every member who reads the page.
+
+    Until a version can be newer than the current one (FR-08), every version has been current, so
+    viewers list them all (docs/adr/0005).
+    """
+    await _require_role(session, hub_id, current_user, HUB_READ_ROLES)
+    return await attachments.versions(hub_id, page_id, attachment_id)
+
+
 # What every response carrying an attachment's bytes says, whatever the global
 # middleware adds: opened directly in a tab, the bytes run no script and load nothing.
 _BYTES_HEADERS = {
@@ -168,15 +191,7 @@ async def download_attachment(
     await _require_role(session, hub_id, current_user, HUB_READ_ROLES)
     download = await attachments.read(hub_id, page_id, attachment_id)
     if not is_image(download.content_type):
-        return Response(
-            content=download.data,
-            media_type=download.content_type,
-            headers={
-                **_BYTES_HEADERS,
-                "Content-Disposition": encode_content_disposition(download.filename),
-                "Cache-Control": "private, no-store",
-            },
-        )
+        return _as_a_download(download)
     etag = f'"{hashlib.sha256(download.data).hexdigest()}"'
     headers = {
         **_BYTES_HEADERS,
@@ -187,6 +202,40 @@ async def download_attachment(
     if _is_among(etag, request.headers.get("if-none-match")):
         return Response(status_code=status.HTTP_304_NOT_MODIFIED, headers=headers)
     return Response(content=download.data, media_type=download.content_type, headers=headers)
+
+
+@router.get(
+    "/hubs/{hub_id}/pages/{page_id}/attachments/{attachment_id}/versions/{version_number}/download",
+)
+async def download_attachment_version(
+    hub_id: UUID,
+    page_id: UUID,
+    attachment_id: UUID,
+    version_number: int,
+    session: AsyncSession = Depends(get_db),
+    attachments: Attachments = Depends(get_attachments),
+    current_user: User = Depends(get_current_user),
+) -> Response:
+    """The bytes of one attachment version, checked as the attachment's own route checks them.
+
+    Always a download, an image included, under a name that carries the version's number:
+    an image is shown in a page through the attachment's own route only.
+    """
+    await _require_role(session, hub_id, current_user, HUB_READ_ROLES)
+    return _as_a_download(await attachments.read_version(hub_id, page_id, attachment_id, version_number))
+
+
+def _as_a_download(download: Download) -> Response:
+    """The bytes as a download that is never kept (docs/adr/0004)."""
+    return Response(
+        content=download.data,
+        media_type=download.content_type,
+        headers={
+            **_BYTES_HEADERS,
+            "Content-Disposition": encode_content_disposition(download.filename),
+            "Cache-Control": "private, no-store",
+        },
+    )
 
 
 @router.delete(

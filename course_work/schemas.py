@@ -321,11 +321,28 @@ class AttachmentPublic(BaseModel):
     created_by_id: UUID | None
     created_at: datetime
     updated_at: datetime
+    # How many attachment versions it has, and the number of the one answers come from.
+    version_count: int
+    current_version_number: int
 
     @computed_field  # type: ignore[misc]
     @property
     def is_image(self) -> bool:
         return is_image(self.content_type)
+
+
+class AttachmentVersionPublic(BaseModel):
+    """One attachment version, as the list of an attachment's versions shows it."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    version_number: int
+    file_size: int
+    # The uploader's name, their email address when they have no name; null when that user is gone.
+    uploaded_by_name: str | None
+    created_at: datetime
+    # Whether it is the version answers come from.
+    is_current: bool
 
 
 class MyHubRoleResponse(BaseModel):

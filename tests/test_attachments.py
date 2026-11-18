@@ -13,7 +13,7 @@ import pytest
 from sqlalchemy import delete
 from sqlalchemy.exc import IntegrityError
 
-from course_work.models import Page
+from course_work.models import Attachment, AttachmentVersion, Page
 from course_work.schemas import AttachmentPublic
 from course_work.services.attachments import (
     AttachmentNotFound,
@@ -25,7 +25,7 @@ from course_work.services.attachments import (
     UnsupportedType,
 )
 from tests.fakes import FakeStorageService
-from tests.wiki import Wiki, add_hub, warnings_naming
+from tests.wiki import Wiki, add_hub, add_user, warnings_naming
 
 MB = 1024 * 1024
 
@@ -147,7 +147,10 @@ async def test_the_bytes_are_kept_under_a_path_of_ids_whatever_the_filename(wiki
         wiki.hub_id, page.id, wiki.author, 'CON: what? "tea" <1>.txt', "text/plain", b"x"
     )
 
-    assert added.storage_path == f"{wiki.hub_id}/{page.id}/{added.id}"
+    # The hub, the page and the attachment version.
+    hub_part, page_part, version_part = added.storage_path.split("/")
+    assert (hub_part, page_part) == (str(wiki.hub_id), str(page.id))
+    assert str(uuid.UUID(version_part)) == version_part
     assert wiki.storage.paths == [added.storage_path]
 
 
@@ -231,6 +234,8 @@ def test_an_attachment_is_presented_as_an_image_by_its_attachment_type(content_t
         created_by_id=None,
         created_at=now,
         updated_at=now,
+        version_count=1,
+        current_version_number=1,
     )
 
     assert public.is_image is shown_as_image
@@ -336,3 +341,77 @@ async def test_an_attachment_is_deleted_even_when_storage_cannot_erase_its_bytes
     assert await wiki.attachments.of_page(wiki.hub_id, page.id) == []
     # The bytes left behind are named in a warning, so they can be erased by hand.
     assert len(warnings_naming(caplog, path)) == 1
+
+
+# ---------- attachment versions ----------
+
+
+async def add_version(wiki: Wiki, attachment_id: uuid.UUID, data: bytes, uploader) -> None:
+    """Give the attachment a further version, current, as uploading its name again will.
+
+    Written straight to the database: no operation adds a version yet.
+    """
+    async with wiki.sessions() as session:
+        attachment = await session.get(Attachment, attachment_id)
+        page = await session.get(Page, attachment.page_id)
+        version = AttachmentVersion(
+            attachment_id=attachment_id,
+            version_number=attachment.version_count + 1,
+            content_type=attachment.content_type,
+            file_size=len(data),
+            storage_path=f"{page.hub_id}/{page.id}/{uuid.uuid4()}",
+            created_by_id=uploader.id,
+        )
+        await wiki.storage.upload_file(version.storage_path, data)
+        session.add(version)
+        await session.flush()
+        attachment.current_version_id = version.id
+        await session.commit()
+
+
+async def test_the_versions_of_an_attachment_are_listed_newest_first_and_each_is_read_with_its_own_bytes(wiki: Wiki):
+    page = await wiki.pages.create(wiki.hub_id, wiki.author, "Tea")
+    added = await wiki.attachments.add(wiki.hub_id, page.id, wiki.author, "notes.txt", "text/plain", b"oolong")
+    reviser = await add_user(wiki, "reviser@example.com")
+    await add_version(wiki, added.id, b"sencha!", reviser)
+
+    listed = await wiki.attachments.versions(wiki.hub_id, page.id, added.id)
+    [attachment] = await wiki.attachments.of_page(wiki.hub_id, page.id)
+
+    assert [(v.version_number, v.file_size, v.uploaded_by_name, v.is_current) for v in listed] == [
+        (2, 7, "reviser", True),
+        (1, 6, "Author", False),
+    ]
+    assert (attachment.version_count, attachment.current_version_number, attachment.file_size) == (2, 2, 7)
+    assert (await wiki.attachments.read(wiki.hub_id, page.id, added.id)).data == b"sencha!"
+    first = await wiki.attachments.read_version(wiki.hub_id, page.id, added.id, 1)
+    assert (first.filename, first.data) == ("notes (version 1).txt", b"oolong")
+    assert (await wiki.attachments.read_version(wiki.hub_id, page.id, added.id, 2)).data == b"sencha!"
+
+
+async def test_deleting_an_attachment_takes_every_version_with_its_bytes_and_passages(wiki: Wiki):
+    page = await wiki.pages.create(wiki.hub_id, wiki.author, "Tea")
+    added = await wiki.attachments.add(wiki.hub_id, page.id, wiki.author, "notes.txt", "text/plain", b"oolong")
+    await add_version(wiki, added.id, b"sencha", wiki.author)
+    await wiki.search_index.sync_attachment(added.id)
+    assert await wiki.found("sencha") == ["sencha"]
+
+    await wiki.attachments.delete(wiki.hub_id, page.id, added.id)
+
+    # The passages go with the rows, before the deferred work runs.
+    assert await wiki.search_index.search("sencha", [wiki.hub_id]) == []
+    with pytest.raises(AttachmentNotFound):
+        await wiki.attachments.read_version(wiki.hub_id, page.id, added.id, 1)
+    await wiki.deferred.run()
+    assert wiki.storage.paths == []
+
+
+async def test_deleting_a_page_erases_the_bytes_of_every_version_of_its_attachments(wiki: Wiki):
+    page = await wiki.pages.create(wiki.hub_id, wiki.author, "Tea")
+    added = await wiki.attachments.add(wiki.hub_id, page.id, wiki.author, "notes.txt", "text/plain", b"oolong")
+    await add_version(wiki, added.id, b"sencha", wiki.author)
+
+    await wiki.pages.delete(wiki.hub_id, page.id)
+    await wiki.deferred.run()
+
+    assert wiki.storage.paths == []
