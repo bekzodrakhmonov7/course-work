@@ -123,8 +123,11 @@ export function PageEditor({
   const handleUploaded = (attachment: AttachmentPublic) => {
     if (!editor) return;
     insertAttachment(editor, attachment);
+    // A new version of an attachment the page has replaces it as it was.
     setAttachments((prev) =>
-      prev.some((a) => a.id === attachment.id) ? prev : [...prev, attachment]
+      prev.some((a) => a.id === attachment.id)
+        ? prev.map((a) => (a.id === attachment.id ? attachment : a))
+        : [...prev, attachment]
     );
   };
 

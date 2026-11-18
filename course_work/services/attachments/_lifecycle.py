@@ -15,12 +15,13 @@ from uuid import UUID
 
 import filetype
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from course_work.models import Attachment, AttachmentVersion, Page, User
 
-from ._names import folded, numbered, with_version
+from ._names import folded, with_version
 from ._types import ACCEPTED_EXTENSIONS, MB, AttachmentType, attachment_type, extension_of
 
 logger = logging.getLogger(__name__)
@@ -31,6 +32,9 @@ DOES_NOT_MATCH = "The content of this file does not match its name."
 NAME_NOT_VALID = "This file name is not valid."
 
 _T = TypeVar("_T")
+
+# How often an upload is tried when another upload of its name keeps being written first.
+_ATTEMPTS = 5
 
 class Storage(Protocol):
     """Where the bytes of attachments are kept, each under a path. Any method may raise."""
@@ -250,59 +254,60 @@ class Attachments:
         filename: str | None,
         data: bytes,
     ) -> Attachment:
-        """Attach `data` to the page under `filename`, trimmed.
+        """Attach `data` to the page under `filename`, trimmed, and return the attachment as it now is.
 
         The name must be valid (`FileNameNotValid`), its extension must tell an
         accepted attachment type (`UnsupportedType`), and the bytes must be what
         the extension says (`ContentMismatch`), checked in that order so that
-        one file gets one reason. The name is never cleaned or replaced, only
-        numbered when the page already has an attachment of that name (see
-        `_free_name`). The attachment has one version, which is current and
-        stores the type the extension tells.
+        one file gets one reason. The name is never cleaned or replaced.
 
-        The bytes are stored first. If storage fails, `StorageFailed` is raised
-        and nothing was added; if the row then cannot be written, the bytes
-        are erased again and the database's error is raised as it is.
+        When the page has an attachment of that name, compared trimmed and
+        folded (`folded`), the file becomes its next version, current at once,
+        and the attachment takes the name as uploaded. Otherwise it is a new
+        attachment with version 1. Two uploads of one name arriving together
+        are told apart by the unique constraints: the one that loses is tried
+        again, and so becomes the next version.
+
+        The bytes are stored first, under a path of their own. If storage
+        fails, `StorageFailed` is raised and nothing was added; if the rows
+        then cannot be written, the bytes are erased again and the database's
+        error is raised as it is.
         """
         await self._require_page(hub_id, page_id)
         filename = _valid_name(filename)
         kind = _accepted(filename, data)
+        # Read now: a rollback before a retry expires `author`, and an expired object cannot load here.
+        author_id = author.id
 
-        filename = await self._free_name(page_id, filename)
-
-        attachment_id, version_id = uuid.uuid4(), uuid.uuid4()
+        version_id = uuid.uuid4()
         path = f"{hub_id}/{page_id}/{version_id}"
         await self._from_storage(
             lambda storage: storage.upload_file(path, data),
             "Failed to store file in storage",
-            attachment_id,
+            version_id,
         )
 
         try:
-            # The attachment first: its version names it. The attachment's pointer
-            # to the version is checked at commit.
-            attachment = Attachment(
-                id=attachment_id,
-                page_id=page_id,
-                filename=filename,
-                folded_name=folded(filename),
-                current_version_id=version_id,
-                created_by_id=author.id,
-            )
-            self._session.add(attachment)
-            await self._session.flush()
-            self._session.add(
-                AttachmentVersion(
-                    id=version_id,
-                    attachment_id=attachment_id,
-                    version_number=1,
-                    content_type=kind.content_type,
-                    file_size=len(data),
-                    storage_path=path,
-                    created_by_id=author.id,
-                )
-            )
-            await self._session.commit()
+            for attempt in range(1, _ATTEMPTS + 1):
+                try:
+                    attachment = await self._write_version(
+                        page_id,
+                        filename,
+                        AttachmentVersion(
+                            id=version_id,
+                            content_type=kind.content_type,
+                            file_size=len(data),
+                            storage_path=path,
+                            created_by_id=author_id,
+                        ),
+                    )
+                    await self._session.commit()
+                    break
+                except IntegrityError:
+                    # Another upload of this name was written first; try again as a version of it.
+                    await self._session.rollback()
+                    if attempt == _ATTEMPTS:
+                        raise
         except Exception:
             await self._session.rollback()
             await _erase_bytes(self._storage, [path])
@@ -369,21 +374,45 @@ class Attachments:
             data=data,
         )
 
-    async def _free_name(self, page_id: UUID, filename: str) -> str:
-        """`filename`, or, when the page already has an attachment of that name in any letter case,
-        the first of "name (2).ext", "name (3).ext", ... that it has not.
+    async def _write_version(self, page_id: UUID, filename: str, version: AttachmentVersion) -> Attachment:
+        """Write `version` as the current version of the page's attachment named `filename`, or of a new
+        attachment of that name, numbering it; uncommitted.
 
-        shortcut: until uploading the same name adds an attachment version, an upload of a name the
-        page has becomes an attachment of its own under a numbered name, as the migration that
-        brought attachment versions numbered the attachments of one name it found; two such uploads
-        arriving together may still both pick one name, and the second is refused by the database.
+        The attachment found is locked until the commit, so two versions of it are numbered one after
+        the other. Two new attachments of one name are left to the unique constraint on the folded name,
+        and so is the attachment's version number: either raises `IntegrityError`.
         """
-        taken = set(await self._session.scalars(select(Attachment.folded_name).where(Attachment.page_id == page_id)))
-        name, number = filename, 1
-        while folded(name) in taken:
-            number += 1
-            name = numbered(filename, number)
-        return name
+        attachment = await self._session.scalar(
+            select(Attachment)
+            .where(Attachment.page_id == page_id, Attachment.folded_name == folded(filename))
+            .with_for_update(of=Attachment)
+            .execution_options(populate_existing=True)
+        )
+        if attachment is None:
+            # The attachment first: its version names it. Its pointer to the version is checked at commit.
+            attachment = Attachment(
+                page_id=page_id,
+                filename=filename,
+                folded_name=folded(filename),
+                current_version_id=version.id,
+                created_by_id=version.created_by_id,
+            )
+            self._session.add(attachment)
+            await self._session.flush()
+            version.version_number = 1
+        else:
+            newest = await self._session.scalar(
+                select(func.max(AttachmentVersion.version_number)).where(
+                    AttachmentVersion.attachment_id == attachment.id
+                )
+            )
+            version.version_number = (newest or 0) + 1
+            attachment.filename = filename
+            attachment.current_version_id = version.id
+        version.attachment_id = attachment.id
+        self._session.add(version)
+        await self._session.flush()
+        return attachment
 
     async def _from_storage(
         self,
