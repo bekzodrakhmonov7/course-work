@@ -21,3 +21,11 @@ export function parseAttachmentRef(value: string | null | undefined): string | n
   const id = value.slice(ATTACHMENT_REF_PREFIX.length);
   return id.length > 0 ? id : null;
 }
+
+/** The ids of the attachments that page content shows as an image or links to. */
+export function attachmentsReferencedIn(html: string): Set<string> {
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  const refs = doc.querySelectorAll(`img[src^="${ATTACHMENT_REF_PREFIX}"], a[href^="${ATTACHMENT_REF_PREFIX}"]`);
+  const ids = Array.from(refs, (el) => parseAttachmentRef(el.getAttribute(el.tagName === "IMG" ? "src" : "href")));
+  return new Set(ids.filter((id): id is string => id !== null));
+}

@@ -97,6 +97,18 @@ describe("createApiClient: requests", () => {
     expect(init.headers).toMatchObject({ Authorization: "Bearer tok-1" });
   });
 
+  it("deletes an attachment with the session", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 204 }));
+    const { client } = makeClient(fetchMock);
+
+    await client.attachments.remove("h1", "p1", "a1");
+
+    const { url, init } = lastRequest(fetchMock);
+    expect(url).toBe("/api/hubs/h1/pages/p1/attachments/a1");
+    expect(init.method).toBe("DELETE");
+    expect(init.headers).toMatchObject({ Authorization: "Bearer tok-1" });
+  });
+
   it("fetches the bytes of one attachment version with the session, as a blob", async () => {
     const fetchMock = vi
       .fn<typeof fetch>()

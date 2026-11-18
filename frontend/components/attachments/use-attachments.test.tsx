@@ -249,6 +249,23 @@ describe("useAttachments", () => {
     expect(download).not.toHaveBeenCalled();
   });
 
+  it("shows an image and a file link as unavailable once their attachment leaves the page's list", async () => {
+    const api = setup([IMAGE, DOC]);
+    const html = '<img src="attachment:img-1"><a href="attachment:doc-1">report.pdf</a>';
+    const { container, rerenderWithApi } = renderWithApi(<Content html={html} attachments={[IMAGE, DOC]} />, api);
+    await waitFor(() => expect(shownSrc(container)).toBe("blob:test/1"));
+
+    rerenderWithApi(<Content html={html} attachments={[]} />);
+
+    await waitFor(() => {
+      const img = content(container).querySelector("img")!;
+      expect(img.getAttribute("data-unavailable")).toBe("true");
+      // The deleted image is no longer shown: the element points at the reference again.
+      expect(img.getAttribute("src")).toBe("attachment:img-1");
+      expect(content(container).querySelector("a")?.getAttribute("data-unavailable")).toBe("true");
+    });
+  });
+
   it("recovers an image once its attachment joins the page's list", async () => {
     const api = setup([IMAGE, DOC]);
     const { container, rerenderWithApi } = renderWithApi(

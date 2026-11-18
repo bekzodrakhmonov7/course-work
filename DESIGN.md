@@ -202,6 +202,7 @@ Editor uses a **minimal full-width** layout:
 - HTML rendered content: `max-w-5xl`, 13px body, compact heading scale
 - Under the content, the page's attachments, for every member: the heading "Attachments" (Label SM, Secondary, uppercase), then a card with one row per attachment: the name (Body XS, On Surface), the size and, for more than one, "N versions" (Body XS, Secondary), and a download icon button. A row opens to its attachment versions on Surface Container Low, newest first: "Version N", a Tertiary "Current" badge on the current one, uploader, time, size and a download. A page without attachments says "This page has no attachments."; a refused request shows its message in the error banner
 - Beside the name of an attachment whose attachment type is not searchable, editors and hub administrators (not viewers) see a "not searchable" pill: Label SM, Secondary on Surface Container High
+- Editors and hub administrators, in a hub that is not archived, have a delete icon button after each attachment's download (Secondary, Error on Error Container when hovered). It opens the "Delete attachment" modal form: that the deletion is final and how many versions go, and whether this page shows the attachment (Body SM, On Surface Variant); a refusal shows in the form's error banner. No attachment version has a delete control
 - Auto-generated TOC sidebar (right, `w-48`) on large screens
 - Footer: minimal — just copyright or nothing (no likes/share/views — no backend support)
 
