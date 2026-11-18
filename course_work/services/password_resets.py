@@ -119,7 +119,7 @@ class PasswordResets:
         """Make the reset link `user` was emailed, if any, stop working. The caller commits."""
         await self._session.execute(delete(PasswordReset).where(PasswordReset.user_id == user.id))
 
-    async def reset(self, *, token: str, password: str) -> User:
+    async def reset(self, *, token: str, password: str) -> None:
         """Set the password of the user the link was sent to. The link then stops working.
 
         A lockout of the user's address ends with it: they proved the mailbox is theirs.
@@ -144,5 +144,3 @@ class PasswordResets:
         await self._session.delete(password_reset)
         await self._lockouts.end_lockout_of(user)
         await self._session.commit()
-        await self._session.refresh(user)
-        return user

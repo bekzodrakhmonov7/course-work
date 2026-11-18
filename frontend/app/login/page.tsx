@@ -27,8 +27,13 @@ export default function LoginPage() {
 
 function Login() {
   const router = useRouter();
-  // The page an unlock link opens sends the person here once the lockout has ended.
-  const unlocked = useSearchParams().get("unlocked") !== null;
+  // The pages an unlock link and a reset link open send the person here once the link is used.
+  const query = useSearchParams();
+  const note = query.has("reset")
+    ? "Your password was changed. You can sign in now."
+    : query.has("unlocked")
+      ? "You can sign in again."
+      : null;
   const { signIn, requestUnlockLink, user } = useAuth();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -95,9 +100,9 @@ function Login() {
   return (
     <SignedOutCard title="Sign in to Course Work" subtitle="Continue your knowledge journey">
       <form onSubmit={handleSubmit} noValidate className="w-full space-y-4">
-        {unlocked && !submit.error && (
+        {note && !submit.error && (
           <p role="status" className="text-center text-sm text-[#0F172A]">
-            You can sign in again.
+            {note}
           </p>
         )}
         <ErrorBanner message={submit.error} />

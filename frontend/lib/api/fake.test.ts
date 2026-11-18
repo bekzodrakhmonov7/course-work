@@ -370,7 +370,9 @@ describe("createFakeApi decides a lockout as the server does", () => {
     });
     await expect(api.auth.signIn("nina@example.com", "password")).rejects.toMatchObject(LOCKED_OUT);
 
-    await api.auth.resetPassword({ token: "good-token", password: "a-newly-chosen-password" });
+    // The reset gives no session: the answer is empty and nobody is signed in by it.
+    expect(await api.auth.resetPassword({ token: "good-token", password: "a-newly-chosen-password" })).toBeUndefined();
+    expect(api.state.currentUser).toBeNull();
 
     expect((await api.auth.signIn("nina@example.com", "a-newly-chosen-password")).user).toEqual(nina);
     await fail(api, "nina@example.com", 4);

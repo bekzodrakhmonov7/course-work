@@ -145,7 +145,7 @@ Editor uses a **minimal full-width** layout:
 - "Sign in" primary button with arrow_forward icon
 - "Forgot password?" link under the password field, to `/forgot-password`
 - During a lockout the error banner reads "Too many sign-in attempts. Please try again in 15 minutes, or get an email with a link to sign in sooner.", with a secondary "Email me a link" button under it. The button sends the address in the form; after a press it rests for a minute and the page confirms, the same whatever the address: "If this address has an account, we've sent a link to it."
-- Reached from an unlock link, the page shows the note "You can sign in again." above the form
+- Reached from an unlock link, the page shows the note "You can sign in again." above the form; reached from a password reset, "Your password was changed. You can sign in now."
 - Footer links: Help Center, Contact Support, Terms
 
 ### Accept invitation (`/accept-invitation?token=...`)
@@ -164,7 +164,7 @@ Editor uses a **minimal full-width** layout:
 ### Reset password (`/reset-password?token=...`)
 - Reached from the link in a password reset email, without a session; the same card as Login
 - New password field with visibility toggle, the password requirements listed under it
-- "Set new password" primary button; on success the person is signed in and lands on the dashboard
+- "Set new password" primary button; on success the person lands on Login with the note "Your password was changed. You can sign in now."; nobody is signed in and an existing session is left alone
 - A link that cannot be used replaces the form with one message, "This reset link is no longer valid.", and an "Ask for a new link" link to `/forgot-password`
 
 ### Unlock (`/unlock?token=...`)

@@ -91,7 +91,7 @@ In development the email is in Mailpit at http://127.0.0.1:8025: open it there a
 
 ## Passwords
 
-A user who forgot their password chooses **Forgot password?** on the sign-in page and enters their email address. The wiki answers the same whatever the address, and emails an active user a link that works once, for one hour; asking again a minute or more later voids the link sent before, and asking sooner sends nothing. Whoever opens the link chooses a new password and is signed in. No system administrator sets or sees another person's password.
+A user who forgot their password chooses **Forgot password?** on the sign-in page and enters their email address. The wiki answers the same whatever the address, and emails an active user a link that works once, for one hour; asking again a minute or more later voids the link sent before, and asking sooner sends nothing. Whoever opens the link chooses a new password and then signs in with it: the link itself signs nobody in. No system administrator sets or sees another person's password.
 
 A signed-in user changes their own password with **Change password** in the sidebar, by entering the current password and a new one. Changing it voids a reset link emailed earlier.
 

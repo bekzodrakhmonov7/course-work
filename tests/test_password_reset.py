@@ -116,24 +116,32 @@ async def test_every_address_is_answered_before_anything_is_stored_or_sent(clien
         assert len((await session.scalars(select(PasswordReset))).all()) == len(mailer.sent)
 
 
-async def test_using_the_link_sets_the_new_password_and_signs_the_person_in(client, sessions, mailer):
+async def test_using_the_link_sets_the_new_password_and_gives_no_session(client, sessions, mailer):
     await add_user(client, "nina@example.com")
     token = await asked(client, mailer, "nina@example.com")
 
     response = await reset(client, token)
 
-    assert response.status_code == 200, response.text
-    assert response.json()["token_type"] == "bearer"
-    session = {"Authorization": f"Bearer {response.json()['access_token']}"}
-    assert (await client.get("/auth/me", headers=session)).json()["email"] == "nina@example.com"
+    assert response.status_code == 204, response.text
+    assert response.content == b""
     assert (await sign_in(client, "nina@example.com", NEW_PASSWORD)).status_code == 200
     assert (await sign_in(client, "nina@example.com", OLD_PASSWORD)).status_code == 401
+
+
+async def test_a_session_opened_before_the_reset_keeps_working(client, sessions, mailer):
+    await add_user(client, "nina@example.com")
+    opened = await sign_in(client, "nina@example.com", OLD_PASSWORD)
+    session = {"Authorization": f"Bearer {opened.json()['access_token']}"}
+
+    assert (await reset(client, await asked(client, mailer, "nina@example.com"))).status_code == 204
+
+    assert (await client.get("/auth/me", headers=session)).json()["email"] == "nina@example.com"
 
 
 async def test_a_link_works_once(client, sessions, mailer):
     await add_user(client, "nina@example.com")
     token = await asked(client, mailer, "nina@example.com")
-    assert (await reset(client, token)).status_code == 200
+    assert (await reset(client, token)).status_code == 204
 
     again = await reset(client, token, "another-long-password")
 
@@ -150,7 +158,7 @@ async def test_a_link_works_for_one_hour_and_no_longer(client, sessions, mailer,
     too_late = await asked(client, mailer, "late@example.com")
 
     clock.pass_(minutes=59)
-    assert (await reset(client, in_time)).status_code == 200
+    assert (await reset(client, in_time)).status_code == 204
     clock.pass_(minutes=1)
     refused = await reset(client, too_late)
 
@@ -169,7 +177,7 @@ async def test_asking_again_makes_the_earlier_link_invalid(client, sessions, mai
 
     assert refused.status_code == 410
     assert refused.json() == NOT_VALID
-    assert (await reset(client, second)).status_code == 200
+    assert (await reset(client, second)).status_code == 204
 
 
 async def test_asking_again_within_a_minute_sends_nothing_and_the_link_already_sent_still_works(
@@ -185,7 +193,7 @@ async def test_asking_again_within_a_minute_sends_nothing_and_the_link_already_s
     assert again.status_code == 204
     assert again.content == b""
     assert len(mailer.sent) == 1
-    assert (await reset(client, first)).status_code == 200
+    assert (await reset(client, first)).status_code == 204
 
 
 async def test_an_unknown_a_used_and_an_expired_link_get_the_same_answer(client, sessions, mailer, clock):
@@ -225,7 +233,7 @@ async def test_a_password_the_rule_refuses_is_refused_with_the_reason_and_the_li
     assert refused.status_code == 422
     assert refused.json() == {"detail": sentence, "code": "password_refused", "requirement": requirement}
     assert (await sign_in(client, "nina@example.com", OLD_PASSWORD)).status_code == 200
-    assert (await reset(client, token)).status_code == 200
+    assert (await reset(client, token)).status_code == 204
 
 
 async def test_a_user_deactivated_after_the_email_was_sent_cannot_use_the_link(client, sessions, mailer):
@@ -247,7 +255,7 @@ async def test_a_user_deactivated_after_the_email_was_sent_cannot_use_the_link(c
     assert (await sign_in(client, "nina@example.com", OLD_PASSWORD)).status_code == 200
 
 
-async def test_a_reset_during_a_lockout_signs_the_person_in_and_ends_the_lockout_with_its_count(
+async def test_a_reset_during_a_lockout_ends_the_lockout_with_its_count_and_gives_no_session(
     client, sessions, mailer
 ):
     await add_user(client, "nina@example.com")
@@ -258,9 +266,8 @@ async def test_a_reset_during_a_lockout_signs_the_person_in_and_ends_the_lockout
     token = await asked(client, mailer, "Nina@Example.com")
     response = await reset(client, token)
 
-    assert response.status_code == 200
-    session = {"Authorization": f"Bearer {response.json()['access_token']}"}
-    assert (await client.get("/auth/me", headers=session)).json()["email"] == "nina@example.com"
+    assert response.status_code == 204
+    assert response.content == b""
     # No clock moved: the 15 minutes are not over. The count starts from nothing.
     assert (await sign_in_from_elsewhere(client, "nina@example.com", NEW_PASSWORD)).status_code == 200
     assert await fail(client, "nina@example.com", 4) == [401, 401, 401, 401]

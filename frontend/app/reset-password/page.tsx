@@ -15,8 +15,9 @@ import { PASSWORD_REFUSALS, refusedRequirement } from "@/lib/password-rule";
 
 /**
  * Where a reset link leads: <public address>/reset-password?token=<token>.
- * Like the page that accepts an invitation, it is outside the session gate,
- * never redirects on an existing session, and replaces that session on success.
+ * Like the page that accepts an invitation, it is outside the session gate
+ * and never redirects on an existing session. Unlike it, it opens no session
+ * (ADR-0010): the person lands on the sign-in page, and an existing session is left alone.
  */
 export default function ResetPasswordPage() {
   return (
@@ -40,6 +41,7 @@ function ResetPassword() {
     },
     password,
     fallback: "The password could not be set",
+    landsOn: "/login?reset=1",
   });
 
   if (notValid) {

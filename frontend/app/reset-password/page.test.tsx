@@ -58,18 +58,18 @@ describe("ResetPasswordPage", () => {
     expect(requirement("Does not contain your name (checked when you submit)")).toBe("pending");
   });
 
-  it("sets the new password, signs the person in and opens the wiki", async () => {
+  it("sets the new password, stores no session and sends the person to the sign-in page", async () => {
     const api = ninaForgot();
     renderWithApi(<ResetPasswordPage />, api);
 
     type(PASSWORD);
     submit();
 
-    await waitFor(() => expect(navigation.replace).toHaveBeenCalledWith("/dashboard"));
-    const nina = api.state.users[0];
+    // The sign-in page shows the note for this address.
+    await waitFor(() => expect(navigation.replace).toHaveBeenCalledWith("/login?reset=1"));
     expect(api.state.signInPassword).toBe(PASSWORD);
-    expect(localStorage.getItem("course_work_token")).toBe(`fake-token-${nina.id}`);
-    expect(api.state.currentUser).toBe(nina);
+    expect(localStorage.getItem("course_work_token")).toBeNull();
+    expect(api.state.currentUser).toBeNull();
   });
 
   it("does not send a password that is too short", async () => {
@@ -98,7 +98,7 @@ describe("ResetPasswordPage", () => {
     type(PASSWORD);
     expect(requirement(/not on the list of unsafe passwords/i)).toBe("pending");
     submit();
-    await waitFor(() => expect(navigation.replace).toHaveBeenCalledWith("/dashboard"));
+    await waitFor(() => expect(navigation.replace).toHaveBeenCalledWith("/login?reset=1"));
   });
 
   it("marks the requirement about the email address once the server, which knows whose link it is, refuses", async () => {
@@ -139,7 +139,7 @@ describe("ResetPasswordPage", () => {
     expect(screen.queryByLabelText("New password")).toBeNull();
   });
 
-  it("works while someone else is signed in, and the new session replaces theirs", async () => {
+  it("works while someone else is signed in, and leaves their session alone", async () => {
     const other = fakeUser({ email: "other@example.com", full_name: "Other" });
     signedInFakeApi({ currentUser: other });
     const api = ninaForgot({ users: [other], currentUser: other });
@@ -153,9 +153,9 @@ describe("ResetPasswordPage", () => {
     type(PASSWORD);
     submit();
 
-    await waitFor(() => expect(navigation.replace).toHaveBeenCalledWith("/dashboard"));
-    const nina = api.state.users[0];
-    expect(localStorage.getItem("course_work_token")).toBe(`fake-token-${nina.id}`);
-    expect(api.state.currentUser).toBe(nina);
+    await waitFor(() => expect(navigation.replace).toHaveBeenCalledWith("/login?reset=1"));
+    expect(api.state.signInPassword).toBe(PASSWORD);
+    expect(localStorage.getItem("course_work_token")).toBe(`fake-token-${other.id}`);
+    expect(api.state.currentUser).toBe(other);
   });
 });
