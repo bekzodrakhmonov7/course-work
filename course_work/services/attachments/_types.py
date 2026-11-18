@@ -1,4 +1,9 @@
-"""The attachment types the wiki accepts: the one table that says what may be an attachment."""
+"""The attachment types the wiki accepts: the one table that says what may be an attachment.
+
+An attachment type is told by the extension of the file name alone; the
+Content-Type an upload declares plays no part. The content type stored with an
+attachment is the one this table gives.
+"""
 
 from __future__ import annotations
 
@@ -12,70 +17,75 @@ class AttachmentType:
     """One kind of content an attachment may hold."""
 
     content_type: str
-    name: str
-    """What people call it, as shown in messages: "pdf"."""
+    extensions: tuple[str, ...]
+    """The extensions of the file names it is told by, lower case: ("jpg", "jpeg")."""
     max_bytes: int
     is_image: bool = False
-    has_signature: bool = True
-    """Whether its bytes open with a signature the declared type can be checked against.
-    Plain-text types have none."""
+    is_text: bool = False
+    """Whether it is text, checked as UTF-8; the others are checked against a signature."""
+    archive_folder: str | None = None
+    """For Word, Excel and PowerPoint, which share the ZIP signature: the folder
+    of the archive that tells them apart ("word/")."""
 
 
-def _image(content_type: str, name: str) -> AttachmentType:
-    return AttachmentType(content_type, name, max_bytes=10 * MB, is_image=True)
+def _image(content_type: str, *extensions: str) -> AttachmentType:
+    return AttachmentType(content_type, extensions, max_bytes=10 * MB, is_image=True)
 
 
-def _document(content_type: str, name: str) -> AttachmentType:
-    return AttachmentType(content_type, name, max_bytes=50 * MB)
+def _document(content_type: str, *extensions: str) -> AttachmentType:
+    return AttachmentType(content_type, extensions, max_bytes=50 * MB)
 
 
-def _text(content_type: str, name: str) -> AttachmentType:
-    return AttachmentType(content_type, name, max_bytes=50 * MB, has_signature=False)
+def _office(content_type: str, extension: str, archive_folder: str) -> AttachmentType:
+    return AttachmentType(content_type, (extension,), max_bytes=50 * MB, archive_folder=archive_folder)
 
 
-# SVG and HTML are left out on purpose: both can carry scripts.
+def _text(content_type: str, *extensions: str) -> AttachmentType:
+    return AttachmentType(content_type, extensions, max_bytes=50 * MB, is_text=True)
+
+
+# SVG, HTML and XML are left out on purpose: a browser runs what they carry.
 ATTACHMENT_TYPES: tuple[AttachmentType, ...] = (
-    _image("image/png", "png"),
-    _image("image/jpeg", "jpeg"),
-    _image("image/gif", "gif"),
-    _image("image/webp", "webp"),
     _document("application/pdf", "pdf"),
+    _office("application/vnd.openxmlformats-officedocument.wordprocessingml.document", "docx", "word/"),
     _document("application/msword", "doc"),
-    _document("application/vnd.openxmlformats-officedocument.wordprocessingml.document", "docx"),
-    _document("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "xlsx"),
-    _document("application/vnd.openxmlformats-officedocument.presentationml.presentation", "pptx"),
-    _text("text/plain", "txt"),
+    _office("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "xlsx", "xl/"),
+    _office("application/vnd.openxmlformats-officedocument.presentationml.presentation", "pptx", "ppt/"),
+    _document("application/rtf", "rtf"),
     _text("text/markdown", "md"),
+    _text("text/plain", "txt"),
     _text("text/csv", "csv"),
     _text("application/json", "json"),
-    _text("application/x-yaml", "yaml"),
-    _document("application/rtf", "rtf"),
+    _text("application/x-yaml", "yaml", "yml"),
+    _image("image/png", "png"),
+    _image("image/jpeg", "jpg", "jpeg"),
+    _image("image/gif", "gif"),
+    _image("image/webp", "webp"),
 )
 
 LARGEST_ATTACHMENT_BYTES = max(kind.max_bytes for kind in ATTACHMENT_TYPES)
 """The size no attachment of any type may exceed."""
 
+ACCEPTED_EXTENSIONS: tuple[str, ...] = tuple(
+    extension for kind in ATTACHMENT_TYPES for extension in kind.extensions
+)
+
+_BY_EXTENSION = {extension: kind for kind in ATTACHMENT_TYPES for extension in kind.extensions}
 _BY_CONTENT_TYPE = {kind.content_type: kind for kind in ATTACHMENT_TYPES}
 
 
-def normalized(content_type: str | None) -> str:
-    """A Content-Type header value reduced to its bare, lower-case type; "" when there is none."""
-    return (content_type or "").split(";")[0].strip().lower()
+def extension_of(filename: str) -> str:
+    """What follows the last dot of the name, lower case; "" when there is no extension."""
+    stem, dot, extension = filename.rpartition(".")
+    return extension.lower() if dot and stem else ""
 
 
-def attachment_type(content_type: str | None) -> AttachmentType | None:
-    """The attachment type a content type names, or None if the wiki does not accept it."""
-    return _BY_CONTENT_TYPE.get(normalized(content_type))
+def attachment_type(filename: str) -> AttachmentType | None:
+    """The attachment type the name's extension tells, or None if the wiki does not accept it."""
+    return _BY_EXTENSION.get(extension_of(filename))
 
 
 def is_image(content_type: str | None) -> bool:
-    """Whether an attachment of this content type is shown as an image."""
-    kind = attachment_type(content_type)
+    """Whether an attachment stored with this content type is shown as an image."""
+    kind = _BY_CONTENT_TYPE.get((content_type or "").lower())
     return kind is not None and kind.is_image
-
-
-def accepted_types() -> str:
-    """The accepted attachment types, worded for a message to the user."""
-    images = ", ".join(kind.name for kind in ATTACHMENT_TYPES if kind.is_image)
-    documents = ", ".join(kind.name for kind in ATTACHMENT_TYPES if not kind.is_image)
-    return f"images ({images}) and common document formats ({documents})"

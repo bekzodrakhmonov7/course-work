@@ -19,6 +19,7 @@ from course_work.services.attachments import (
     AttachmentNotFound,
     Attachments,
     ContentMismatch,
+    FileNameNotValid,
     PageNotFound,
     StorageFailed,
     TooLarge,
@@ -41,7 +42,7 @@ async def test_an_added_attachment_belongs_to_the_page_and_its_bytes_can_be_read
     page = await wiki.pages.create(wiki.hub_id, wiki.author, "Tea")
 
     added = await wiki.attachments.add(
-        wiki.hub_id, page.id, wiki.author, "notes.txt", "text/plain", b"oolong|sencha"
+        wiki.hub_id, page.id, wiki.author, "notes.txt", b"oolong|sencha"
     )
 
     assert (added.filename, added.content_type, added.file_size) == ("notes.txt", "text/plain", 13)
@@ -58,41 +59,25 @@ async def test_an_added_attachment_belongs_to_the_page_and_its_bytes_can_be_read
 async def test_the_text_of_an_added_attachment_is_found_by_search(wiki: Wiki):
     page = await wiki.pages.create(wiki.hub_id, wiki.author, "Tea")
 
-    await wiki.attachments.add(wiki.hub_id, page.id, wiki.author, "notes.txt", "text/plain", b"oolong")
+    await wiki.attachments.add(wiki.hub_id, page.id, wiki.author, "notes.txt", b"oolong")
 
     assert "oolong" in await wiki.found("oolong")
 
 
-async def test_the_content_type_is_stored_bare_and_lower_case(wiki: Wiki):
-    page = await wiki.pages.create(wiki.hub_id, wiki.author, "Tea")
-
-    added = await wiki.attachments.add(
-        wiki.hub_id, page.id, wiki.author, "notes.txt", "Text/Plain; charset=utf-8", b"oolong"
-    )
-
-    assert added.content_type == "text/plain"
-
-
 @pytest.mark.parametrize(
-    "content_type", ["application/x-msdownload", "image/svg+xml", "text/html", "", None]
+    "filename, data, refusal",
+    [
+        ("../notes.txt", b"oolong", FileNameNotValid),
+        ("logo.svg", b"<svg/>", UnsupportedType),
+        ("pic.png", PDF, ContentMismatch),
+    ],
 )
-async def test_an_attachment_type_the_wiki_does_not_accept_is_refused(wiki: Wiki, content_type):
+async def test_a_refused_file_leaves_nothing_behind(wiki: Wiki, filename, data, refusal):
+    """Which file is refused for which reason is tested over HTTP, in tests/test_attachment_types.py."""
     page = await wiki.pages.create(wiki.hub_id, wiki.author, "Tea")
 
-    with pytest.raises(UnsupportedType) as refusal:
-        await wiki.attachments.add(wiki.hub_id, page.id, wiki.author, "thing", content_type, b"bytes")
-
-    assert "Allowed types: images (png, jpeg, gif, webp)" in str(refusal.value)
-    assert await wiki.attachments.of_page(wiki.hub_id, page.id) == []
-    assert wiki.storage.paths == []
-
-
-@pytest.mark.parametrize("data", [PDF, b"plain text, no signature at all"])
-async def test_bytes_that_are_not_of_the_declared_attachment_type_are_refused(wiki: Wiki, data):
-    page = await wiki.pages.create(wiki.hub_id, wiki.author, "Tea")
-
-    with pytest.raises(ContentMismatch):
-        await wiki.attachments.add(wiki.hub_id, page.id, wiki.author, "pic.png", "image/png", data)
+    with pytest.raises(refusal):
+        await wiki.attachments.add(wiki.hub_id, page.id, wiki.author, filename, data)
 
     assert await wiki.attachments.of_page(wiki.hub_id, page.id) == []
     assert wiki.storage.paths == []
@@ -101,50 +86,28 @@ async def test_bytes_that_are_not_of_the_declared_attachment_type_are_refused(wi
 async def test_an_image_may_hold_10_mb_and_a_document_50(wiki: Wiki):
     page = await wiki.pages.create(wiki.hub_id, wiki.author, "Tea")
 
-    async def add(filename: str, content_type: str, signature: bytes, size: int):
+    async def add(filename: str, signature: bytes, size: int):
         data = signature + b"\x00" * (size - len(signature))
-        return await wiki.attachments.add(wiki.hub_id, page.id, wiki.author, filename, content_type, data)
+        return await wiki.attachments.add(wiki.hub_id, page.id, wiki.author, filename, data)
 
-    assert (await add("pic.png", "image/png", PNG, 10 * MB)).file_size == 10 * MB
+    assert (await add("pic.png", PNG, 10 * MB)).file_size == 10 * MB
     with pytest.raises(TooLarge) as refusal:
-        await add("pic.png", "image/png", PNG, 10 * MB + 1)
+        await add("pic.png", PNG, 10 * MB + 1)
     assert "Maximum size for this file type is 10 MB" in str(refusal.value)
 
-    assert (await add("scan.pdf", "application/pdf", PDF, 10 * MB + 1)).file_size == 10 * MB + 1
+    assert (await add("scan.pdf", PDF, 10 * MB + 1)).file_size == 10 * MB + 1
     with pytest.raises(TooLarge) as refusal:
-        await add("scan.pdf", "application/pdf", PDF, 50 * MB + 1)
+        await add("scan.pdf", PDF, 50 * MB + 1)
     assert "Maximum size for this file type is 50 MB" in str(refusal.value)
 
     assert len(await wiki.attachments.of_page(wiki.hub_id, page.id)) == 2
-
-
-@pytest.mark.parametrize(
-    "given, kept",
-    [
-        ("../../etc/passwd", "passwd"),
-        ("50%2Foff.txt", "50%2Foff.txt"),  # the name is never part of a path, so nothing in it is decoded
-        ("tab\there\x00.txt", "tabhere.txt"),
-        ("x" * 300 + ".txt", "x" * 255),
-        ("..", "unnamed_file"),
-        ("", "unnamed_file"),
-        (None, "unnamed_file"),
-    ],
-)
-async def test_a_filename_is_kept_without_directories_or_control_characters(
-    wiki: Wiki, given, kept
-):
-    page = await wiki.pages.create(wiki.hub_id, wiki.author, "Tea")
-
-    added = await wiki.attachments.add(wiki.hub_id, page.id, wiki.author, given, "text/plain", b"x")
-
-    assert added.filename == kept
 
 
 async def test_the_bytes_are_kept_under_a_path_of_ids_whatever_the_filename(wiki: Wiki):
     page = await wiki.pages.create(wiki.hub_id, wiki.author, "Tea")
 
     added = await wiki.attachments.add(
-        wiki.hub_id, page.id, wiki.author, 'CON: what? "tea" <1>.txt', "text/plain", b"x"
+        wiki.hub_id, page.id, wiki.author, 'CON: what? "tea" <1>.txt', b"x"
     )
 
     assert added.storage_path == f"{wiki.hub_id}/{page.id}/{added.id}"
@@ -156,9 +119,9 @@ async def test_adding_to_a_page_that_is_not_in_the_hub_is_refused(wiki: Wiki):
     page = await wiki.pages.create(wiki.hub_id, wiki.author, "Tea")
 
     with pytest.raises(PageNotFound):
-        await wiki.attachments.add(other_hub, page.id, wiki.author, "a.txt", "text/plain", b"x")
+        await wiki.attachments.add(other_hub, page.id, wiki.author, "a.txt", b"x")
     with pytest.raises(PageNotFound):
-        await wiki.attachments.add(wiki.hub_id, uuid.uuid4(), wiki.author, "a.txt", "text/plain", b"x")
+        await wiki.attachments.add(wiki.hub_id, uuid.uuid4(), wiki.author, "a.txt", b"x")
 
     assert wiki.storage.paths == []
 
@@ -169,7 +132,7 @@ async def test_nothing_is_added_when_storage_cannot_take_the_bytes(wiki: Wiki):
     wiki.storage.fail_uploads = True
 
     with pytest.raises(StorageFailed):
-        await wiki.attachments.add(wiki.hub_id, page.id, wiki.author, "a.txt", "text/plain", b"x")
+        await wiki.attachments.add(wiki.hub_id, page.id, wiki.author, "a.txt", b"x")
 
     assert await wiki.attachments.of_page(wiki.hub_id, page.id) == []
     assert wiki.deferred.pending == 0
@@ -198,7 +161,7 @@ async def test_no_bytes_stay_behind_when_the_page_is_deleted_while_they_upload(w
 
     # The row cannot be written, which is a failure rather than a refusal.
     with pytest.raises(IntegrityError):
-        await attachments.add(hub_id, page_id, wiki.author, "a.txt", "text/plain", b"x")
+        await attachments.add(hub_id, page_id, wiki.author, "a.txt", b"x")
 
     assert storage.paths == []
     assert wiki.deferred.pending == 0
@@ -242,9 +205,9 @@ def test_an_attachment_is_presented_as_an_image_by_its_attachment_type(content_t
 async def test_a_page_lists_its_own_attachments_only(wiki: Wiki):
     tea = await wiki.pages.create(wiki.hub_id, wiki.author, "Tea")
     coffee = await wiki.pages.create(wiki.hub_id, wiki.author, "Coffee")
-    oolong = await wiki.attachments.add(wiki.hub_id, tea.id, wiki.author, "oolong.txt", "text/plain", b"x")
-    sencha = await wiki.attachments.add(wiki.hub_id, tea.id, wiki.author, "sencha.txt", "text/plain", b"x")
-    await wiki.attachments.add(wiki.hub_id, coffee.id, wiki.author, "arabica.txt", "text/plain", b"x")
+    oolong = await wiki.attachments.add(wiki.hub_id, tea.id, wiki.author, "oolong.txt", b"x")
+    sencha = await wiki.attachments.add(wiki.hub_id, tea.id, wiki.author, "sencha.txt", b"x")
+    await wiki.attachments.add(wiki.hub_id, coffee.id, wiki.author, "arabica.txt", b"x")
 
     listed = await wiki.attachments.of_page(wiki.hub_id, tea.id)
 
@@ -257,7 +220,7 @@ async def test_a_page_lists_its_own_attachments_only(wiki: Wiki):
 
 
 async def add_image(wiki: Wiki, page_id: uuid.UUID):
-    return await wiki.attachments.add(wiki.hub_id, page_id, wiki.author, "pic.png", "image/png", PNG)
+    return await wiki.attachments.add(wiki.hub_id, page_id, wiki.author, "pic.png", PNG)
 
 
 async def test_reading_gives_the_bytes_with_the_name_and_type_to_hand_them_over_under(wiki: Wiki):
@@ -271,7 +234,7 @@ async def test_reading_gives_the_bytes_with_the_name_and_type_to_hand_them_over_
 
 async def test_reading_is_refused_when_storage_cannot_give_the_bytes(wiki: Wiki):
     page = await wiki.pages.create(wiki.hub_id, wiki.author, "Tea")
-    added = await wiki.attachments.add(wiki.hub_id, page.id, wiki.author, "a.txt", "text/plain", b"x")
+    added = await wiki.attachments.add(wiki.hub_id, page.id, wiki.author, "a.txt", b"x")
     wiki.storage.fail_downloads = True
 
     with pytest.raises(StorageFailed) as refusal:
@@ -306,8 +269,8 @@ async def test_an_attachment_is_found_only_on_its_own_page_in_its_own_hub(wiki: 
 
 async def test_a_deleted_attachment_is_gone_at_once_and_its_bytes_and_passages_soon_after(wiki: Wiki):
     page = await wiki.pages.create(wiki.hub_id, wiki.author, "Tea")
-    doomed = await wiki.attachments.add(wiki.hub_id, page.id, wiki.author, "a.txt", "text/plain", b"oolong")
-    kept = await wiki.attachments.add(wiki.hub_id, page.id, wiki.author, "b.txt", "text/plain", b"sencha")
+    doomed = await wiki.attachments.add(wiki.hub_id, page.id, wiki.author, "a.txt", b"oolong")
+    kept = await wiki.attachments.add(wiki.hub_id, page.id, wiki.author, "b.txt", b"sencha")
     doomed_path, kept_path = doomed.storage_path, kept.storage_path
     assert "oolong" in await wiki.found("oolong")
 
@@ -325,7 +288,7 @@ async def test_a_deleted_attachment_is_gone_at_once_and_its_bytes_and_passages_s
 
 async def test_an_attachment_is_deleted_even_when_storage_cannot_erase_its_bytes(wiki: Wiki, caplog):
     page = await wiki.pages.create(wiki.hub_id, wiki.author, "Tea")
-    added = await wiki.attachments.add(wiki.hub_id, page.id, wiki.author, "a.txt", "text/plain", b"oolong")
+    added = await wiki.attachments.add(wiki.hub_id, page.id, wiki.author, "a.txt", b"oolong")
     path = added.storage_path
     await wiki.deferred.run()
     wiki.storage.fail_deletes = True

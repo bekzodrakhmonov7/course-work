@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import io
 import logging
-import re
+import unicodedata
 import uuid
+import zipfile
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Protocol, TypeVar
 from uuid import UUID
 
@@ -18,9 +19,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from course_work.models import Attachment, Page, User
 from course_work.services.search_index import SearchIndex
 
-from ._types import MB, AttachmentType, accepted_types, attachment_type, normalized
+from ._types import ACCEPTED_EXTENSIONS, MB, AttachmentType, attachment_type, extension_of
 
 logger = logging.getLogger(__name__)
+
+# The reasons a file is refused, in words an editor can act on.
+NOT_ACCEPTED = f"This type of file is not accepted. Accepted: {', '.join(ACCEPTED_EXTENSIONS)}."
+DOES_NOT_MATCH = "The content of this file does not match its name."
+NAME_NOT_VALID = "This file name is not valid."
 
 _T = TypeVar("_T")
 
@@ -52,12 +58,25 @@ class AttachmentNotFound(NotFound):
         super().__init__("Attachment not found")
 
 
+class FileNameNotValid(AttachmentError):
+    """The file name cannot be an attachment's name. It is refused, never cleaned."""
+
+    def __init__(self):
+        super().__init__(NAME_NOT_VALID)
+
+
 class UnsupportedType(AttachmentError):
-    """The bytes are not of an attachment type the wiki accepts."""
+    """The file name's extension tells no attachment type the wiki accepts."""
+
+    def __init__(self, reason: str = NOT_ACCEPTED):
+        super().__init__(reason)
 
 
 class ContentMismatch(UnsupportedType):
-    """The bytes are not of the attachment type they were declared to be."""
+    """The bytes are not of the attachment type the file name tells."""
+
+    def __init__(self):
+        super().__init__(DOES_NOT_MATCH)
 
 
 class TooLarge(AttachmentError):
@@ -89,12 +108,13 @@ class Attachments:
     """The attachments of the wiki's pages, as one request sees them.
 
     Rules kept here, and nowhere else:
-      - an attachment is of an accepted attachment type, within that type's
-        size limit, and its bytes are what their declared type says. The
-        attachment types (`ATTACHMENT_TYPES`) are the one table of what may
-        be an attachment. Which of them have text to search is not kept
-        there: the search index's extractor knows what it can read, and an
-        attachment it cannot read simply has no passages;
+      - an attachment has a valid file name, whose extension tells an
+        accepted attachment type; it is within that type's size limit, and
+        its bytes are what the extension says. The Content-Type an upload
+        declares plays no part. The attachment types (`ATTACHMENT_TYPES`) are
+        the one table of what may be an attachment. Which of them have text
+        to search is not kept there: the search index's extractor knows what
+        it can read, and an attachment it cannot read simply has no passages;
       - an attachment never exists without its bytes: adding stores the bytes
         before the row, deleting removes the row before the bytes. Bytes may
         outlive their row (they are logged, and nothing refers to them);
@@ -156,23 +176,22 @@ class Attachments:
         page_id: UUID,
         author: User,
         filename: str | None,
-        content_type: str | None,
         data: bytes,
     ) -> Attachment:
-        """Attach `data` to the page.
+        """Attach `data` to the page under `filename`, trimmed.
 
-        `content_type` is what the bytes are declared to be; it must name an
-        accepted attachment type, and for types with a signature the bytes
-        must bear it. `filename` is kept without directories or control
-        characters ("unnamed_file" if nothing is left).
+        The name must be valid (`FileNameNotValid`), its extension must tell an
+        accepted attachment type (`UnsupportedType`), and the bytes must be what
+        the extension says (`ContentMismatch`), checked in that order so that
+        one file gets one reason. The name is never cleaned or replaced.
 
         The bytes are stored first. If storage fails, `StorageFailed` is raised
         and nothing was added; if the row then cannot be written, the bytes
         are erased again and the database's error is raised as it is.
         """
         await self._require_page(hub_id, page_id)
-        kind = _accepted(content_type, data)
-        filename = _safe_filename(filename)
+        filename = _valid_name(filename)
+        kind = _accepted(filename, data)
 
         attachment_id = uuid.uuid4()
         path = f"{hub_id}/{page_id}/{attachment_id}"
@@ -246,7 +265,7 @@ class Attachments:
             attachment.id,
         )
         return Download(
-            filename=_safe_filename(attachment.filename),
+            filename=attachment.filename,
             content_type=attachment.content_type or "application/octet-stream",
             data=data,
         )
@@ -286,41 +305,92 @@ class Attachments:
         return attachment
 
 
-def _accepted(content_type: str | None, data: bytes) -> AttachmentType:
-    """The attachment type of `data`, declared as `content_type`; refuses what the wiki does not accept."""
-    kind = attachment_type(content_type)
+def _accepted(filename: str, data: bytes) -> AttachmentType:
+    """The attachment type of a file named `filename` holding `data`; refuses what the wiki does not accept."""
+    kind = attachment_type(filename)
     if kind is None:
-        declared = normalized(content_type) or "application/octet-stream"
-        raise UnsupportedType(f"Unsupported file type: {declared}. Allowed types: {accepted_types()}.")
+        raise UnsupportedType()
     if len(data) > kind.max_bytes:
         raise TooLarge(
             f"File too large ({len(data)} bytes). "
             f"Maximum size for this file type is {kind.max_bytes // MB} MB."
         )
-    if kind.has_signature:
-        # A declared type is only a claim; the first bytes show what the content is.
-        seen = filetype.guess(data[:4096])
-        if seen is None or seen.mime != kind.content_type:
-            raise ContentMismatch(
-                f"File content does not match declared type '{kind.content_type}'. "
-                "The file may be corrupted, mislabeled, or the Content-Type header was spoofed."
-            )
+    if not _holds(kind, data):
+        raise ContentMismatch()
     return kind
 
 
-def _safe_filename(raw: str | None) -> str:
-    """The name to keep an attachment under: no directories and no control characters.
+def _holds(kind: AttachmentType, data: bytes) -> bool:
+    """Whether `data` is content of the attachment type `kind`."""
+    if kind.is_text:
+        return _is_plain_text(data)
+    if kind.archive_folder is not None:
+        return _is_office_file(data, kind.archive_folder)
+    seen = filetype.guess(data[:4096])
+    return seen is not None and seen.mime == kind.content_type
+
+
+# How HTML, XML and SVG open, by the patterns a browser sniffs markup by (WHATWG
+# MIME Sniffing, "rules for identifying an unknown MIME type"), with SVG added.
+# Each but "<?xml" counts only when a space, a line break, ">" or "/" follows.
+_MARKUP_OPENINGS = (
+    "<!doctype html", "<html", "<head", "<script", "<iframe", "<h1", "<div", "<font",
+    "<table", "<a", "<style", "<title", "<b", "<body", "<br", "<p", "<!--", "<svg",
+)
+_AFTER_A_TAG = (" ", "\t", "\n", "\r", "\f", ">", "/")
+
+
+def _is_plain_text(data: bytes) -> bool:
+    """Whether `data` is text as the text types hold it: UTF-8, no NUL byte, not markup.
+
+    A leading byte-order mark is allowed. Nothing else is parsed: JSON or YAML
+    that is not well-formed is still text.
+    """
+    if b"\x00" in data:
+        return False
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return False
+    start = text.lstrip(" \t\n\r\f")[:32].lower()
+    if start.startswith("<?xml"):
+        return False
+    return not any(
+        start.startswith(opening) and start[len(opening):len(opening) + 1] in _AFTER_A_TAG
+        for opening in _MARKUP_OPENINGS
+    )
+
+
+def _is_office_file(data: bytes, folder: str) -> bool:
+    """Whether `data` is a ZIP archive holding `folder`, as a Word, Excel or PowerPoint file of that kind does.
+
+    Only the archive's directory is read; nothing is unpacked.
+    """
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            return any(name.startswith(folder) for name in archive.namelist())
+    except (zipfile.BadZipFile, EOFError, OSError, ValueError):
+        # Whatever a broken archive makes the reader raise, it is not the file its name says.
+        return False
+
+
+def _valid_name(raw: str | None) -> str:
+    """The name an attachment is kept under: `raw` trimmed, if it is a valid file name.
 
     The name is shown to readers and sent in the Content-Disposition header.
-    It is never part of a path in storage.
+    It is never part of a path in storage. A name that is not valid is
+    refused (`FileNameNotValid`): one that, trimmed, is empty, has no
+    extension, is longer than 255 characters, or holds a path separator or a
+    control character.
     """
-    if not raw:
-        return "unnamed_file"
-    name = Path(raw).name
-    name = re.sub(r"[\x00-\x1f\x7f]", "", name)
-    if not name or name in (".", ".."):
-        return "unnamed_file"
-    return name[:255]
+    name = (raw or "").strip()
+    if (
+        not extension_of(name)
+        or len(name) > 255
+        or any(c in "/\\" or unicodedata.category(c) == "Cc" for c in name)
+    ):
+        raise FileNameNotValid()
+    return name
 
 
 async def _erase_bytes(storage: Storage, paths: list[str]) -> None:
