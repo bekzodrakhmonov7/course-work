@@ -28,6 +28,20 @@ afterEach(() => {
   delete params.pageId;
 });
 
+/** The reader of the page in the route, inside the shell and the hub and page layouts, served by `api`. */
+function renderReader(api: ReturnType<typeof signedInFakeApi>["api"]) {
+  renderWithApi(
+    <WikiProviders>
+      <HubLayout>
+        <PageLayout>
+          <PageReaderPage />
+        </PageLayout>
+      </HubLayout>
+    </WikiProviders>,
+    api
+  );
+}
+
 /**
  * The page `pageId` of the hub "Docs", which holds Guides > Backend > Migrations written by another editor, as a
  * member with `role` reads it.
@@ -44,16 +58,7 @@ function readPage(role: HubRole, pageId: string) {
   params.pageId = pageId;
   const { api, user } = signedInFakeApi({ hubs: [hub], pages, users: [author] });
   api.state.members.push(fakeMembership(hub.id, user.id, role), fakeMembership(hub.id, author.id, "editor"));
-  renderWithApi(
-    <WikiProviders>
-      <HubLayout>
-        <PageLayout>
-          <PageReaderPage />
-        </PageLayout>
-      </HubLayout>
-    </WikiProviders>,
-    api
-  );
+  renderReader(api);
   return hub;
 }
 
@@ -95,5 +100,50 @@ describe("PageReaderPage", () => {
 
     await screen.findByRole("heading", { level: 1 });
     expect(screen.queryByTitle("Add child page")).toBeNull();
+  });
+});
+
+const colleague = fakeUser({ email: "colleague@example.com" });
+
+/** The page "Doc" as a member with `role` reads it; `mine` says whether they created it, or a colleague did. */
+function readDoc(role: HubRole, { mine }: { mine: boolean }) {
+  const hub = fakeHub({ name: "Docs" });
+  const page = fakePage({ hub_id: hub.id, title: "Doc" });
+  params.hubId = hub.id;
+  params.pageId = page.id;
+  const { api, user } = signedInFakeApi({ hubs: [hub], pages: [page], users: [colleague] });
+  page.created_by_id = mine ? user.id : colleague.id;
+  api.state.members.push(fakeMembership(hub.id, user.id, role), fakeMembership(hub.id, colleague.id, "editor"));
+  renderReader(api);
+}
+
+describe("the Delete button of a page", () => {
+  it("shows for the editor who created the page", async () => {
+    readDoc("editor", { mine: true });
+
+    expect(await screen.findByTitle("Edit page")).toBeTruthy();
+    expect(screen.getByTitle("Delete page")).toBeTruthy();
+  });
+
+  it("shows for a hub administrator on a page someone else created", async () => {
+    readDoc("admin", { mine: false });
+
+    expect(await screen.findByTitle("Edit page")).toBeTruthy();
+    expect(screen.getByTitle("Delete page")).toBeTruthy();
+  });
+
+  it("does not show for another editor, who still edits the page", async () => {
+    readDoc("editor", { mine: false });
+
+    expect(await screen.findByTitle("Edit page")).toBeTruthy();
+    expect(screen.queryByTitle("Delete page")).toBeNull();
+  });
+
+  it("does not show for a viewer, not even on a page they once created", async () => {
+    readDoc("viewer", { mine: true });
+
+    expect(await screen.findByRole("heading", { name: "Doc" })).toBeTruthy();
+    expect(screen.queryByTitle("Edit page")).toBeNull();
+    expect(screen.queryByTitle("Delete page")).toBeNull();
   });
 });
