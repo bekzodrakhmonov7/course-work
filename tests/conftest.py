@@ -132,9 +132,7 @@ async def wiki(sessions):
             session,
             search_index=search_index,
             storage=storage,
-            signing_key=b"a signing key for tests",
             defer=deferred,
-            now=clock.timestamp,
         )
         yield Wiki(
             pages=Pages(session, search_index=search_index, attachments=attachments, defer=deferred),

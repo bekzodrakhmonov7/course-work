@@ -32,21 +32,10 @@ def create_access_token(user_id: UUID, *, for_set_up_only: bool = False) -> str:
     return jwt.encode(payload, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)
 
 
-def signed_link_key() -> bytes:
-    """The key the wiki signs attachment links with.
-
-    Derived from the JWT secret under a label of its own: one secret is
-    configured, yet a signed link can never pass for a session token, nor a
-    session token for a signed link.
-    """
-    secret = get_settings().jwt_secret_key.encode()
-    return hmac.new(secret, b"attachment signed link", hashlib.sha256).digest()
-
-
 def authenticator_secret_key() -> bytes:
     """The key the wiki encrypts authenticator secrets with, in the form Fernet takes.
 
-    Derived from the JWT secret under a label of its own, as the key for signed links is.
+    Derived from the JWT secret under a label of its own, so only one secret is configured.
     """
     secret = get_settings().jwt_secret_key.encode()
     return base64.urlsafe_b64encode(hmac.new(secret, b"authenticator secret", hashlib.sha256).digest())

@@ -59,16 +59,19 @@ describe("createApiClient: requests", () => {
     expect((init.headers as Record<string, string>)["Content-Type"]).toBeUndefined();
   });
 
-  it("turns the signed link's path from the API root into a URL the browser can load", async () => {
+  it("fetches an attachment's bytes with the session, as a blob of the attachment's content type", async () => {
     const fetchMock = vi
       .fn<typeof fetch>()
-      .mockResolvedValue(jsonResponse({ url: "/attachments/a1/signed?expires=9&signature=abc", expires_in: 60 }));
+      .mockResolvedValue(new Response("png bytes", { status: 200, headers: { "Content-Type": "image/png" } }));
     const { client } = makeClient(fetchMock);
 
-    const signed = await client.attachments.signedUrl("h1", "p1", "a1", 60);
+    const blob = await client.attachments.download("h1", "p1", "a1");
 
-    expect(lastRequest(fetchMock).url).toBe("/api/hubs/h1/pages/p1/attachments/a1/signed-url?expires_in=60");
-    expect(signed).toEqual({ url: "/api/attachments/a1/signed?expires=9&signature=abc", expires_in: 60 });
+    const { url, init } = lastRequest(fetchMock);
+    expect(url).toBe("/api/hubs/h1/pages/p1/attachments/a1/download");
+    expect(init.headers).toMatchObject({ Authorization: "Bearer tok-1" });
+    expect(blob.type).toBe("image/png");
+    expect(blob.size).toBe("png bytes".length);
   });
 
   it("returns undefined for 204 responses", async () => {

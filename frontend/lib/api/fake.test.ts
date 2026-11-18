@@ -220,6 +220,22 @@ describe("createFakeApi: who may do what, as the server decides it", () => {
     await expect(as(hubAdministrator).hubs.removeMember(hub.id, outsider.id)).rejects.toMatchObject({ status: 404 });
   });
 
+  it("gives an attachment's bytes to a member of the hub only, and to a removed one no more", async () => {
+    const { hub, hubAdministrator, systemAdministrator, outsider, as } = hubWithItsHubAdministrator();
+    const page = await as(hubAdministrator).pages.create(hub.id, { title: "Plan", content: "" });
+    const file = new File(["png bytes"], "pic.png", { type: "image/png" });
+    const image = await as(hubAdministrator).attachments.upload(hub.id, page.id, file);
+    await as(hubAdministrator).hubs.assignMember(hub.id, { user_id: outsider.id, role: "viewer" });
+
+    // An image comes as a blob of its own type, fetched with the session like any other attachment.
+    expect((await as(outsider).attachments.download(hub.id, page.id, image.id)).type).toBe("image/png");
+    await expect(as(systemAdministrator).attachments.download(hub.id, page.id, image.id)).rejects.toMatchObject(FORBIDDEN);
+
+    await as(hubAdministrator).hubs.removeMember(hub.id, outsider.id);
+
+    await expect(as(outsider).attachments.download(hub.id, page.id, image.id)).rejects.toMatchObject(FORBIDDEN);
+  });
+
   it("refuses to remove the hub's last active hub administrator, and removes a deactivated one", async () => {
     const { hub, hubAdministrator, outsider, as } = hubWithItsHubAdministrator();
     const api = as(hubAdministrator);

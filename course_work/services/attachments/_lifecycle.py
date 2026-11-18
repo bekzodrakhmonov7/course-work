@@ -2,11 +2,8 @@
 
 from __future__ import annotations
 
-import hashlib
-import hmac
 import logging
 import re
-import time
 import uuid
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
@@ -21,15 +18,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from course_work.models import Attachment, Page, User
 from course_work.services.search_index import SearchIndex
 
-from ._types import MB, AttachmentType, accepted_types, attachment_type, is_image, normalized
+from ._types import MB, AttachmentType, accepted_types, attachment_type, normalized
 
 logger = logging.getLogger(__name__)
 
 _T = TypeVar("_T")
-
-SHORTEST_SIGNED_LINK_SECONDS = 60
-LONGEST_SIGNED_LINK_SECONDS = 3600
-
 
 class Storage(Protocol):
     """Where the bytes of attachments are kept, each under a path. Any method may raise."""
@@ -72,46 +65,8 @@ class TooLarge(AttachmentError):
     declares more than any attachment could need."""
 
 
-class InvalidExpiry(AttachmentError):
-    """A signed link was asked to last less than a minute or more than an hour."""
-
-    def __init__(self):
-        super().__init__(
-            f"expires_in must be between {SHORTEST_SIGNED_LINK_SECONDS} "
-            f"and {LONGEST_SIGNED_LINK_SECONDS} seconds"
-        )
-
-
-class NotAnImage(AttachmentError):
-    """A signed link was asked for an attachment that is not an image."""
-
-    def __init__(self):
-        super().__init__("A signed link is made for images only; other attachments are downloaded")
-
-
-class SignedLinkRefused(AttachmentError):
-    """A signed link has expired, or was not signed by this wiki."""
-
-    def __init__(self):
-        super().__init__("This link has expired or is not valid")
-
-
 class StorageFailed(AttachmentError):
     """Storage did not do what the operation needed. Nothing was changed."""
-
-
-@dataclass(frozen=True)
-class SignedLink:
-    """Leave to fetch the bytes of one image attachment, with no session, until it expires.
-
-    The three values together are the link. How they are written into a URL is
-    up to whoever serves it; `Attachments.read_signed` takes them back.
-    """
-
-    attachment_id: UUID
-    expires_at: int
-    """Seconds since the epoch."""
-    signature: str
 
 
 @dataclass(frozen=True)
@@ -145,13 +100,9 @@ class Attachments:
         outlive their row (they are logged, and nothing refers to them);
         a row never outlives its bytes;
       - where the bytes of an attachment are kept in storage: under a path
-        made of ids, never of the filename;
-      - a signed link is the wiki's own: made for an image only, to last
-        between a minute and an hour, signed here and checked here. It names
-        the attachment, so it stops working the moment the attachment is
-        deleted (docs/adr/0003).
+        made of ids, never of the filename.
 
-    Every operation but `read_signed` takes the hub and the page and finds the
+    Every operation takes the hub and the page and finds the
     page inside the hub, and the attachment on the page, raising `PageNotFound`
     or `AttachmentNotFound` otherwise. Refusals are `AttachmentError`s; who may
     do what is the caller's business.
@@ -164,10 +115,8 @@ class Attachments:
       session       the request's database session
       search_index  told about every attachment added or deleted
       storage       the attachment storage (a `Storage`)
-      signing_key   the secret signed links are signed with
       defer         `defer(func, *args)` runs `await func(*args)` after the
                     response is sent (FastAPI's `background_tasks.add_task`)
-      now           the time in seconds since the epoch; tests move it
     """
 
     def __init__(
@@ -176,16 +125,12 @@ class Attachments:
         *,
         search_index: SearchIndex,
         storage: Storage,
-        signing_key: bytes,
         defer: Callable[..., None],
-        now: Callable[[], float] = time.time,
     ):
         self._session = session
         self._search_index = search_index
         self._storage = storage
-        self._signing_key = signing_key
         self._defer = defer
-        self._now = now
 
     # ----- reading -----
 
@@ -198,41 +143,6 @@ class Attachments:
             .order_by(Attachment.created_at.desc())
         )
         return list(result)
-
-    async def signed_link(
-        self, hub_id: UUID, page_id: UUID, attachment_id: UUID, expires_in: int = 900
-    ) -> SignedLink:
-        """A signed link to the image's bytes that stops working after `expires_in` seconds.
-
-        Refused with `NotAnImage` for any other attachment: a signed link is
-        opened by the browser as it is, and only an image is safe to open so.
-        """
-        if not SHORTEST_SIGNED_LINK_SECONDS <= expires_in <= LONGEST_SIGNED_LINK_SECONDS:
-            raise InvalidExpiry()
-        attachment = await self._find(hub_id, page_id, attachment_id)
-        if not is_image(attachment.content_type):
-            raise NotAnImage()
-        expires_at = int(self._now()) + expires_in
-        return SignedLink(attachment.id, expires_at, self._signature(attachment.id, expires_at))
-
-    async def read_signed(self, link: SignedLink) -> Download:
-        """The bytes a signed link gives leave to fetch. The link is all that is asked for.
-
-        Refused with `SignedLinkRefused` if the link has expired or any part of
-        it is not what `signed_link` made, and with `AttachmentNotFound` if the
-        attachment has been deleted since.
-        """
-        expected = self._signature(link.attachment_id, link.expires_at)
-        if not hmac.compare_digest(link.signature.encode(), expected.encode()):
-            raise SignedLinkRefused()
-        if self._now() >= link.expires_at:
-            raise SignedLinkRefused()
-        attachment = await self._session.get(Attachment, link.attachment_id)
-        if attachment is None:
-            raise AttachmentNotFound()
-        if not is_image(attachment.content_type):
-            raise NotAnImage()
-        return await self._download(attachment)
 
     async def read(self, hub_id: UUID, page_id: UUID, attachment_id: UUID) -> Download:
         """The attachment's bytes, whole."""
@@ -328,10 +238,6 @@ class Attachments:
             self._defer(_erase_bytes, self._storage, list(doomed._paths))
 
     # ----- implementation -----
-
-    def _signature(self, attachment_id: UUID, expires_at: int) -> str:
-        message = f"{attachment_id}:{expires_at}".encode()
-        return hmac.new(self._signing_key, message, hashlib.sha256).hexdigest()
 
     async def _download(self, attachment: Attachment) -> Download:
         data = await self._from_storage(

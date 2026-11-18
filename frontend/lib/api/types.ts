@@ -156,12 +156,6 @@ export interface AttachmentPublic {
   is_image: boolean;
 }
 
-export interface SignedUrlResponse {
-  /** As the API client returns it: a URL the browser can load as it is. */
-  url: string;
-  expires_in: number;
-}
-
 export interface PagePublic {
   id: string;
   hub_id: string;

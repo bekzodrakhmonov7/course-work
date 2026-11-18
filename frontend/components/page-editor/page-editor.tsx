@@ -69,7 +69,7 @@ export function PageEditor({
     autofocus: "end",
   });
 
-  // Attachment references in the editor DOM: signed links, downloads, unavailable marks.
+  // Attachment references in the editor DOM: images, downloads, unavailable marks.
   const editorContainerRef = useAttachments({ hubId, pageId, attachments });
 
   // Set editor content when entering edit mode.

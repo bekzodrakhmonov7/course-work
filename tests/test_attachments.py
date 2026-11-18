@@ -1,4 +1,4 @@
-"""Attachments, tested through the interface: add, of_page, signed_link, read, delete.
+"""Attachments, tested through the interface: add, of_page, read, delete.
 
 Each test gets one `Attachments` over one database session, as a request does,
 with a real search index (fake extractor, embeddings and storage) and a
@@ -19,11 +19,7 @@ from course_work.services.attachments import (
     AttachmentNotFound,
     Attachments,
     ContentMismatch,
-    InvalidExpiry,
-    NotAnImage,
     PageNotFound,
-    SignedLink,
-    SignedLinkRefused,
     StorageFailed,
     TooLarge,
     UnsupportedType,
@@ -197,7 +193,6 @@ async def test_no_bytes_stay_behind_when_the_page_is_deleted_while_they_upload(w
         wiki.session,
         search_index=wiki.search_index,
         storage=storage,
-        signing_key=b"a signing key for tests",
         defer=wiki.deferred,
     )
 
@@ -258,126 +253,20 @@ async def test_a_page_lists_its_own_attachments_only(wiki: Wiki):
         await wiki.attachments.of_page(await add_hub(wiki), tea.id)
 
 
-# ---------- signed_link, read_signed ----------
+# ---------- read ----------
 
 
 async def add_image(wiki: Wiki, page_id: uuid.UUID):
     return await wiki.attachments.add(wiki.hub_id, page_id, wiki.author, "pic.png", "image/png", PNG)
 
 
-async def test_a_signed_link_fetches_the_image_until_it_expires(wiki: Wiki):
+async def test_reading_gives_the_bytes_with_the_name_and_type_to_hand_them_over_under(wiki: Wiki):
     page = await wiki.pages.create(wiki.hub_id, wiki.author, "Tea")
     image = await add_image(wiki, page.id)
 
-    link = await wiki.attachments.signed_link(wiki.hub_id, page.id, image.id, expires_in=60)
+    download = await wiki.attachments.read(wiki.hub_id, page.id, image.id)
 
-    assert (link.attachment_id, link.expires_at) == (image.id, int(wiki.clock.timestamp()) + 60)
-    download = await wiki.attachments.read_signed(link)
     assert (download.filename, download.content_type, download.data) == ("pic.png", "image/png", PNG)
-
-    wiki.clock.pass_(seconds=59)
-    assert (await wiki.attachments.read_signed(link)).data == PNG
-    wiki.clock.pass_(seconds=1)
-    with pytest.raises(SignedLinkRefused):
-        await wiki.attachments.read_signed(link)
-
-
-async def test_a_signed_link_lasts_15_minutes_unless_asked_otherwise(wiki: Wiki):
-    page = await wiki.pages.create(wiki.hub_id, wiki.author, "Tea")
-    image = await add_image(wiki, page.id)
-
-    by_default = await wiki.attachments.signed_link(wiki.hub_id, page.id, image.id)
-    for_an_hour = await wiki.attachments.signed_link(wiki.hub_id, page.id, image.id, expires_in=3600)
-
-    assert by_default.expires_at == int(wiki.clock.timestamp()) + 900
-    assert for_an_hour.expires_at == int(wiki.clock.timestamp()) + 3600
-    assert by_default.signature != for_an_hour.signature
-
-
-@pytest.mark.parametrize("expires_in", [59, 3601, 0, -900])
-async def test_a_signed_link_lasts_no_less_than_a_minute_and_no_more_than_an_hour(wiki: Wiki, expires_in):
-    page = await wiki.pages.create(wiki.hub_id, wiki.author, "Tea")
-    image = await add_image(wiki, page.id)
-
-    with pytest.raises(InvalidExpiry) as refusal:
-        await wiki.attachments.signed_link(wiki.hub_id, page.id, image.id, expires_in=expires_in)
-
-    assert str(refusal.value) == "expires_in must be between 60 and 3600 seconds"
-
-
-@pytest.mark.parametrize("content_type, data", [("application/pdf", PDF), ("text/plain", b"x")])
-async def test_a_signed_link_is_made_for_an_image_only(wiki: Wiki, content_type, data):
-    page = await wiki.pages.create(wiki.hub_id, wiki.author, "Tea")
-    added = await wiki.attachments.add(wiki.hub_id, page.id, wiki.author, "thing", content_type, data)
-
-    with pytest.raises(NotAnImage):
-        await wiki.attachments.signed_link(wiki.hub_id, page.id, added.id)
-
-    # The bytes are still to be had by reading the attachment as a member of the hub.
-    assert (await wiki.attachments.read(wiki.hub_id, page.id, added.id)).data == data
-
-
-async def test_a_signed_link_fetches_nothing_once_any_part_of_it_is_changed(wiki: Wiki):
-    page = await wiki.pages.create(wiki.hub_id, wiki.author, "Tea")
-    image = await add_image(wiki, page.id)
-    other = await add_image(wiki, page.id)
-    link = await wiki.attachments.signed_link(wiki.hub_id, page.id, image.id, expires_in=60)
-
-    forged = [
-        SignedLink(other.id, link.expires_at, link.signature),  # another attachment
-        SignedLink(link.attachment_id, link.expires_at + 3600, link.signature),  # a later expiry
-        SignedLink(link.attachment_id, link.expires_at, "0" * len(link.signature)),
-        SignedLink(link.attachment_id, link.expires_at, ""),
-        SignedLink(link.attachment_id, link.expires_at, "not hex, not ASCII: \u043f\u043e\u0434\u043f\u0438\u0441\u044c"),
-    ]
-
-    for forgery in forged:
-        with pytest.raises(SignedLinkRefused):
-            await wiki.attachments.read_signed(forgery)
-
-
-async def test_a_signed_link_is_signed_with_the_key_the_attachments_were_given(wiki: Wiki):
-    page = await wiki.pages.create(wiki.hub_id, wiki.author, "Tea")
-    image = await add_image(wiki, page.id)
-    link = await wiki.attachments.signed_link(wiki.hub_id, page.id, image.id)
-    with_another_key = Attachments(
-        wiki.session,
-        search_index=wiki.search_index,
-        storage=wiki.storage,
-        signing_key=b"another key",
-        defer=wiki.deferred,
-        now=wiki.clock.timestamp,
-    )
-
-    with pytest.raises(SignedLinkRefused):
-        await with_another_key.read_signed(link)
-
-
-async def test_a_signed_link_stops_working_the_moment_its_attachment_is_deleted(wiki: Wiki):
-    page = await wiki.pages.create(wiki.hub_id, wiki.author, "Tea")
-    image = await add_image(wiki, page.id)
-    path = image.storage_path
-    link = await wiki.attachments.signed_link(wiki.hub_id, page.id, image.id)
-
-    await wiki.attachments.delete(wiki.hub_id, page.id, image.id)
-
-    # The bytes are still in storage, waiting to be erased; the link names the attachment, not them.
-    assert wiki.storage.has(path)
-    with pytest.raises(AttachmentNotFound):
-        await wiki.attachments.read_signed(link)
-
-
-async def test_reading_through_a_signed_link_is_refused_when_storage_cannot_give_the_bytes(wiki: Wiki):
-    page = await wiki.pages.create(wiki.hub_id, wiki.author, "Tea")
-    image = await add_image(wiki, page.id)
-    link = await wiki.attachments.signed_link(wiki.hub_id, page.id, image.id)
-    wiki.storage.fail_downloads = True
-
-    with pytest.raises(StorageFailed):
-        await wiki.attachments.read_signed(link)
-
-
-# ---------- read ----------
 
 
 async def test_reading_is_refused_when_storage_cannot_give_the_bytes(wiki: Wiki):
@@ -394,7 +283,7 @@ async def test_reading_is_refused_when_storage_cannot_give_the_bytes(wiki: Wiki)
 # ---------- an attachment belongs to one page ----------
 
 
-@pytest.mark.parametrize("operation", ["signed_link", "read", "delete"])
+@pytest.mark.parametrize("operation", ["read", "delete"])
 async def test_an_attachment_is_found_only_on_its_own_page_in_its_own_hub(wiki: Wiki, operation):
     tea = await wiki.pages.create(wiki.hub_id, wiki.author, "Tea")
     coffee = await wiki.pages.create(wiki.hub_id, wiki.author, "Coffee")

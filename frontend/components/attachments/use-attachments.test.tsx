@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, waitFor } from "@testing-library/react";
 import { useEffect, useState } from "react";
 import type { AttachmentPublic } from "@/lib/api";
-import { fakeHub, fakePage, type FakeApi } from "@/lib/api/fake";
+import { fakeHub, fakeMembership, fakePage, fakeUser, type FakeApi } from "@/lib/api/fake";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
 import { useAttachments } from "./use-attachments";
 
@@ -51,8 +51,25 @@ function Content({
 function setup(seedAttachments: AttachmentPublic[] = [IMAGE, DOC]): FakeApi {
   const hub = fakeHub({ id: HUB });
   const page = fakePage({ id: PAGE, hub_id: HUB, attachments: seedAttachments });
-  const { api } = signedInFakeApi({ hubs: [hub], pages: [page], attachments: seedAttachments });
+  // The bytes are for members of the hub only, so the reader is one.
+  const reader = fakeUser({ email: "me@example.com" });
+  const { api } = signedInFakeApi({
+    currentUser: reader,
+    hubs: [hub],
+    members: [fakeMembership(HUB, reader.id)],
+    pages: [page],
+    attachments: seedAttachments,
+  });
   return api;
+}
+
+/** The object URLs made so far, in order: jsdom makes none of its own. */
+let objectUrls: { url: string; blob: Blob }[] = [];
+let revokedUrls: string[] = [];
+
+/** The `src` an image reference is given once its bytes have been fetched. */
+function shownSrc(container: HTMLElement): string | null {
+  return content(container)?.querySelector("img")?.getAttribute("src") ?? null;
 }
 
 function content(container: HTMLElement) {
@@ -61,6 +78,16 @@ function content(container: HTMLElement) {
 
 beforeEach(() => {
   vi.spyOn(console, "error").mockImplementation(() => {});
+  objectUrls = [];
+  revokedUrls = [];
+  Object.assign(URL, {
+    createObjectURL: (blob: Blob) => {
+      const url = `blob:test/${objectUrls.length + 1}`;
+      objectUrls.push({ url, blob });
+      return url;
+    },
+    revokeObjectURL: (url: string) => void revokedUrls.push(url),
+  });
 });
 
 afterEach(() => {
@@ -70,18 +97,48 @@ afterEach(() => {
 });
 
 describe("useAttachments", () => {
-  it("resolves an image reference to the signed link the adapter returns", async () => {
+  it("fetches an image's bytes with the session and shows them from an object URL", async () => {
     const api = setup();
+    const download = vi.spyOn(api.attachments, "download");
+    const { container } = renderWithApi(
+      <Content html='<img src="attachment:img-1"><img src="attachment:img-1">' attachments={[IMAGE, DOC]} />,
+      api
+    );
+    await waitFor(() => expect(shownSrc(container)).toBe("blob:test/1"));
+    const img = content(container).querySelector("img")!;
+    expect(img.getAttribute("alt")).toBe("pic.png");
+    expect(img.hasAttribute("data-unavailable")).toBe(false);
+    // One request for the bytes, through the route that checks the session and membership.
+    expect(download).toHaveBeenCalledTimes(1);
+    expect(download).toHaveBeenCalledWith(HUB, PAGE, "img-1");
+    expect(objectUrls[0].blob.type).toBe("image/png");
+  });
+
+  it("shows no image to someone who is no longer a member of the hub", async () => {
+    const api = setup();
+    api.state.members = [];
     const { container } = renderWithApi(
       <Content html='<img src="attachment:img-1">' attachments={[IMAGE, DOC]} />,
       api
     );
     await waitFor(() => {
-      expect(content(container).querySelector("img")?.getAttribute("src")).toBe("blob:fake/img-1");
+      expect(content(container).querySelector("img")?.getAttribute("data-unavailable")).toBe("true");
     });
-    const img = content(container).querySelector("img")!;
-    expect(img.getAttribute("alt")).toBe("pic.png");
-    expect(img.hasAttribute("data-unavailable")).toBe(false);
+    expect(shownSrc(container)).toBe("attachment:img-1");
+    expect(objectUrls).toEqual([]);
+  });
+
+  it("lets go of the images it fetched once the content is no longer shown", async () => {
+    const api = setup();
+    const { container, unmount } = renderWithApi(
+      <Content html='<img src="attachment:img-1">' attachments={[IMAGE, DOC]} />,
+      api
+    );
+    await waitFor(() => expect(shownSrc(container)).toBe("blob:test/1"));
+
+    unmount();
+
+    expect(revokedUrls).toEqual(["blob:test/1"]);
   });
 
   it("attaches to a container that mounts after the first render, with no change in inputs", async () => {
@@ -92,9 +149,7 @@ describe("useAttachments", () => {
     );
     // Let the signed-in api arrive while only the skeleton is on screen.
     await waitFor(() => expect(container.querySelector('[data-testid="skeleton"]')).not.toBeNull());
-    await waitFor(() => {
-      expect(content(container)?.querySelector("img")?.getAttribute("src")).toBe("blob:fake/img-1");
-    });
+    await waitFor(() => expect(shownSrc(container)).toBe("blob:test/1"));
   });
 
   it("resolves an image that appears in the container later, without any revision bump", async () => {
@@ -105,14 +160,12 @@ describe("useAttachments", () => {
     act(() => {
       content(container).insertAdjacentHTML("beforeend", '<img src="attachment:img-1">');
     });
-    await waitFor(() => {
-      expect(content(container).querySelector("img")?.getAttribute("src")).toBe("blob:fake/img-1");
-    });
+    await waitFor(() => expect(shownSrc(container)).toBe("blob:test/1"));
   });
 
   it("marks an image reference to a file attachment unavailable, and leaves a file link to it alone", async () => {
     const api = setup();
-    const signedUrl = vi.spyOn(api.attachments, "signedUrl");
+    const download = vi.spyOn(api.attachments, "download");
     const { container } = renderWithApi(
       <Content
         html='<img src="attachment:doc-1"><a href="attachment:doc-1">report.pdf</a>'
@@ -123,16 +176,17 @@ describe("useAttachments", () => {
     await waitFor(() => {
       expect(content(container).querySelector("img")?.getAttribute("data-unavailable")).toBe("true");
     });
-    // The reference stays as it is, and the refusal is not asked for again.
+    // The reference stays as it is, a document is given no URL, and it is not asked for again.
     expect(content(container).querySelector("img")?.getAttribute("src")).toBe("attachment:doc-1");
     await new Promise((r) => setTimeout(r, 120));
-    expect(signedUrl).toHaveBeenCalledTimes(1);
+    expect(download).toHaveBeenCalledTimes(1);
+    expect(objectUrls).toEqual([]);
     expect(content(container).querySelector("a")?.hasAttribute("data-unavailable")).toBe(false);
   });
 
   it("leaves a file link's href as the attachment reference and adds no handshake attributes", async () => {
     const api = setup();
-    const signedUrl = vi.spyOn(api.attachments, "signedUrl");
+    const download = vi.spyOn(api.attachments, "download");
     const { container } = renderWithApi(
       <Content html='<a href="attachment:doc-1">report.pdf</a>' attachments={[IMAGE, DOC]} />,
       api
@@ -144,15 +198,13 @@ describe("useAttachments", () => {
     expect(anchor.getAttribute("href")).toBe("attachment:doc-1");
     expect(anchor.hasAttribute("data-attachment-id")).toBe(false);
     expect(anchor.hasAttribute("download")).toBe(false);
-    expect(signedUrl).not.toHaveBeenCalled();
+    // A file link's bytes are not fetched until it is clicked.
+    expect(download).not.toHaveBeenCalled();
   });
 
   it("downloads a file attachment on click, through the api and a blob download", async () => {
     const api = setup();
     const download = vi.spyOn(api.attachments, "download");
-    const createObjectURL = vi.fn(() => "blob:local");
-    const revokeObjectURL = vi.fn();
-    Object.assign(URL, { createObjectURL, revokeObjectURL });
     const anchorClick = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
 
     const { container } = renderWithApi(
@@ -169,14 +221,12 @@ describe("useAttachments", () => {
 
     await waitFor(() => expect(download).toHaveBeenCalledWith(HUB, PAGE, "doc-1"));
     await waitFor(() => expect(anchorClick).toHaveBeenCalled());
-    const [blob] = createObjectURL.mock.calls[0] as unknown as [Blob];
-    expect(blob).toBeInstanceOf(Blob);
-    expect(revokeObjectURL).toHaveBeenCalledWith("blob:local");
+    expect(objectUrls[0].blob).toBeInstanceOf(Blob);
+    expect(revokedUrls).toEqual([objectUrls[0].url]);
   });
 
   it("marks references the page does not own as unavailable without calling the api", async () => {
     const api = setup();
-    const signedUrl = vi.spyOn(api.attachments, "signedUrl");
     const download = vi.spyOn(api.attachments, "download");
     const { container } = renderWithApi(
       <Content
@@ -194,7 +244,6 @@ describe("useAttachments", () => {
     fireEvent.click(anchor);
     await new Promise((r) => setTimeout(r, 50));
     expect(download).not.toHaveBeenCalled();
-    expect(signedUrl).not.toHaveBeenCalled();
   });
 
   it("recovers an image once its attachment joins the page's list", async () => {
@@ -209,7 +258,7 @@ describe("useAttachments", () => {
     rerenderWithApi(<Content html='<img src="attachment:img-1">' attachments={[IMAGE, DOC]} />);
     await waitFor(() => {
       const img = content(container).querySelector("img")!;
-      expect(img.getAttribute("src")).toBe("blob:fake/img-1");
+      expect(img.getAttribute("src")).toBe("blob:test/1");
       expect(img.hasAttribute("data-unavailable")).toBe(false);
     });
   });

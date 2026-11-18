@@ -3,7 +3,7 @@
  * page content lives behind this index.
  *
  * - `useAttachments` brings references inside a container to life
- *   (signed links for images, downloads for file links, unavailable marks).
+ *   (images fetched with the session, downloads for file links, unavailable marks).
  * - `insertAttachment` puts an uploaded attachment into a Tiptap editor.
  * - `AttachFileModal` picks, checks and uploads a file.
  * - `useAttachmentDownload` is the download path for places outside page

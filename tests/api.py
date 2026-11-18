@@ -21,7 +21,7 @@ from course_work.deps import get_db, get_mailer, get_now, get_search_index, get_
 from course_work.main import create_app
 from course_work.models import GlobalRole, User
 from course_work.schemas import UserPublic
-from course_work.security import create_access_token, hash_password, signed_link_key
+from course_work.security import create_access_token, hash_password
 from course_work.services.attachments import Attachments
 from course_work.services.mail import Email
 from course_work.services.pages import Pages
@@ -131,7 +131,6 @@ async def add_first_system_administrator(client: WikiClient, email: str) -> dict
             session,
             search_index=client.search_index,
             storage=client.storage,
-            signing_key=signed_link_key(),
             defer=deferred,
         )
         pages = Pages(session, search_index=client.search_index, attachments=attachments, defer=deferred)

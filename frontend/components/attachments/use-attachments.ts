@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useLayoutEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { useApi } from "@/components/auth-provider";
 import type { AttachmentPublic } from "@/lib/api";
 import { downloadAttachment } from "./download";
@@ -19,10 +19,10 @@ const SCAN_DELAY_MS = 50;
 
 /**
  * Brings attachment references inside a container to life: image
- * references get a signed link as `src`, file links download through the
- * backend when clicked, and references the page does not own are marked
- * `data-unavailable`. Watches the container itself, so callers never
- * schedule a rescan.
+ * references are fetched with the session and shown from an object URL, file
+ * links download through the backend when clicked, and references the page
+ * does not own are marked `data-unavailable`. Watches the container itself,
+ * so callers never schedule a rescan.
  *
  * Returns a callback ref to put on the container. A callback ref, not a
  * RefObject, because the container often mounts after the first render
@@ -43,8 +43,14 @@ export function useAttachments({
 
   const resolver = useMemo(() => {
     if (!api || !hubId || !pageId) return null;
-    return createAttachmentResolver((id) => api.attachments.signedUrl(hubId, pageId, id));
+    return createAttachmentResolver((id) => api.attachments.download(hubId, pageId, id));
   }, [api, hubId, pageId]);
+
+  // The images are held as object URLs; let go of them when the page is left.
+  useEffect(() => {
+    if (!resolver) return;
+    return () => resolver.dispose();
+  }, [resolver]);
 
   const attachmentsKey = attachments.map((a) => a.id).join("\n");
 
@@ -144,7 +150,7 @@ function applyPlan(
 ) {
   const urlById = new Map(plan.setSrc.map((s) => [s.id, s.url]));
   // By kind as well as id: an image reference can be unavailable while a file
-  // link to the same attachment is not (no signed link is made for a non-image).
+  // link to the same attachment is not (an attachment that is not an image).
   const unavailable = new Set(plan.unavailable.map((u) => `${u.kind}:${u.id}`));
 
   for (const { el, id, kind } of found) {
@@ -157,12 +163,12 @@ function applyPlan(
 
     if (kind === "image") {
       const url = urlById.get(id);
-      if (url) applySignedLink(el, url, byId.get(id));
+      if (url) showImage(el, url, byId.get(id));
     }
   }
 }
 
-function applySignedLink(img: HTMLElement, url: string, meta: AttachmentPublic | undefined) {
+function showImage(img: HTMLElement, url: string, meta: AttachmentPublic | undefined) {
   img.setAttribute("src", url);
   img.setAttribute("loading", "lazy");
   if (meta) {

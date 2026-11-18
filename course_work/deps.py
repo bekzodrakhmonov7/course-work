@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from course_work.config import get_settings
 from course_work.database import get_session
 from course_work.models import GlobalRole, Hub, HubMembership, HubRole, User
-from course_work.security import authenticator_secret_key, decode_access_token, signed_link_key
+from course_work.security import authenticator_secret_key, decode_access_token
 from course_work.services.attachments import Attachments, Storage
 from course_work.services.invitations import Invitations
 from course_work.services.lockouts import Lockouts
@@ -132,7 +132,6 @@ def get_attachments(
         session,
         search_index=search_index,
         storage=storage,
-        signing_key=signed_link_key(),
         defer=background_tasks.add_task,
     )
 

@@ -272,14 +272,7 @@ async def test_attachments_feature(client: AsyncClient):
     assert len(list_resp.json()) == 1
     assert list_resp.json()[0]["filename"] == "notes.pdf"
     
-    # 5. Signed link: made for images only, so the viewer is refused one for a PDF
-    signed_resp = await client.get(
-        f"/hubs/{hub_id}/pages/{page_id}/attachments/{attachment_id}/signed-url",
-        headers=auth_header(viewer_token),
-    )
-    assert signed_resp.status_code == 400
-
-    # 6. Download proxy: viewer succeeds
+    # 5. Download: viewer succeeds
     download_resp = await client.get(
         f"/hubs/{hub_id}/pages/{page_id}/attachments/{attachment_id}/download",
         headers=auth_header(viewer_token),
@@ -291,8 +284,14 @@ async def test_attachments_feature(client: AsyncClient):
     # RFC 6266: filename* (percent-encoded) + ASCII fallback filename
     assert "filename*=UTF-8''notes.pdf" in cd
     assert "fallback_notes.pdf" in cd
+    # A document is always a download, never kept by the browser, and runs nothing if opened in a tab.
+    assert cd.startswith("attachment;")
+    assert download_resp.headers["cache-control"] == "private, no-store"
+    assert "etag" not in download_resp.headers
+    assert download_resp.headers["content-security-policy"] == "sandbox; default-src 'none'"
+    assert download_resp.headers["x-content-type-options"] == "nosniff"
 
-    # 7. Delete attachment: viewer fails
+    # 6. Delete attachment: viewer fails
     del_viewer = await client.delete(
         f"/hubs/{hub_id}/pages/{page_id}/attachments/{attachment_id}",
         headers=auth_header(viewer_token),
@@ -359,12 +358,6 @@ async def test_refused_attachment_operations_answer_with_a_status_and_a_reason(
     refused(await upload("pic.png", b"%PDF-1.4\n", "image/png"), 415, "does not match declared type")
     # 413: over the size limit of its attachment type (10 MB for an image)
     refused(await upload("big.png", png + b"\x00" * (10 * 1024 * 1024), "image/png"), 413, "File too large")
-    # 400: a signed link outside one minute to one hour
-    refused(
-        await client.get(f"{attachment_url}/signed-url?expires_in=59", headers=headers),
-        400,
-        "expires_in must be between 60 and 3600 seconds",
-    )
     # 404: no such attachment on the page, or no such page in the hub
     refused(await client.get(f"{attachments_url}/{nowhere}/download", headers=headers), 404, "Attachment not found")
     refused(await client.delete(f"{attachments_url}/{nowhere}", headers=headers), 404, "Attachment not found")
@@ -373,22 +366,12 @@ async def test_refused_attachment_operations_answer_with_a_status_and_a_reason(
         404,
         "Page not found",
     )
-    # 400: a signed link to an attachment that is not an image
     notes = await upload("notes.txt", b"plain text", "text/plain")
     assert notes.status_code == 201, notes.text
-    refused(
-        await client.get(f"{attachments_url}/{notes.json()['id']}/signed-url", headers=headers),
-        400,
-        "A signed link is made for images only",
-    )
-    # 403: a signed link that the wiki did not sign
-    signed = (await client.get(f"{attachment_url}/signed-url", headers=headers)).json()["url"]
-    refused(await client.get(signed[:-1] + ("0" if signed[-1] != "0" else "1")), 403, "expired or is not valid")
     # 502: storage did not do its part
     fake_storage.fail_uploads = fake_storage.fail_downloads = True
     refused(await upload("pic.png", png, "image/png"), 502, "Failed to store file in storage")
     refused(await client.get(f"{attachment_url}/download", headers=headers), 502, "Failed to retrieve file from storage")
-    refused(await client.get(signed), 502, "Failed to retrieve file from storage")
 
     # Nothing but the two uploads that succeeded was added.
     listed = await client.get(attachments_url, headers=headers)
@@ -461,7 +444,7 @@ async def test_an_upload_is_accepted_up_to_the_limit_of_its_attachment_type_and_
     assert {a["id"] for a in listed.json()} == {image.json()["id"], text.json()["id"]}
 
 
-async def test_a_signed_link_fetches_an_image_with_no_session(client: AsyncClient):
+async def test_an_image_is_served_inline_to_a_member_who_must_ask_again_before_each_display(client: AsyncClient):
     hub_id, page_id, token = await _setup_hub_with_page(client)
     png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
     uploaded = await client.post(
@@ -472,27 +455,54 @@ async def test_a_signed_link_fetches_an_image_with_no_session(client: AsyncClien
     assert uploaded.status_code == 201, uploaded.text
     attachment_url = f"/hubs/{hub_id}/pages/{page_id}/attachments/{uploaded.json()['id']}"
 
-    # Asking for the link takes a session...
-    assert (await client.get(f"{attachment_url}/signed-url")).status_code == 401
-    signed = await client.get(f"{attachment_url}/signed-url?expires_in=60", headers=auth_header(token))
-    assert signed.status_code == 200, signed.text
-    assert signed.json()["expires_in"] == 60
-    link = signed.json()["url"]
-    # ...and the link is a path from the API root, for the client to put its base URL before.
-    assert link.startswith(f"/attachments/{uploaded.json()['id']}/signed?")
-
-    # Following it takes none: an <img> sends no token.
-    fetched = await client.get(link)
+    fetched = await client.get(f"{attachment_url}/download", headers=auth_header(token))
 
     assert fetched.status_code == 200, fetched.text
     assert fetched.content == png
     assert fetched.headers["content-type"] == "image/png"
-    # The bytes are served from the wiki's own origin, so the browser must not guess at their type.
+    assert fetched.headers["content-disposition"].startswith("inline;")
+    # The browser may keep the image, but asks the wiki before showing it again.
+    assert fetched.headers["cache-control"] == "private, no-cache"
+    # Opened directly in a tab, the bytes run no script, load nothing, and are not guessed at.
+    assert fetched.headers["content-security-policy"] == "sandbox; default-src 'none'"
     assert fetched.headers["x-content-type-options"] == "nosniff"
 
-    # Once the attachment is deleted, the link fetches nothing.
-    assert (await client.delete(attachment_url, headers=auth_header(token))).status_code == 204
-    assert (await client.get(link)).status_code == 404
+    # A member whose copy is still good is told so and sent no bytes.
+    etag = fetched.headers["etag"]
+    again = await client.get(
+        f"{attachment_url}/download", headers={**auth_header(token), "If-None-Match": etag}
+    )
+    assert again.status_code == 304
+    assert again.content == b""
+    assert again.headers["etag"] == etag
+    stale = await client.get(
+        f"{attachment_url}/download", headers={**auth_header(token), "If-None-Match": '"another"'}
+    )
+    assert stale.status_code == 200 and stale.content == png
+
+    # Without a session there are no bytes, whatever copy the browser says it holds.
+    assert (await client.get(f"{attachment_url}/download")).status_code == 401
+    assert (await client.get(f"{attachment_url}/download", headers={"If-None-Match": etag})).status_code == 401
+
+
+async def test_no_route_serves_an_attachment_without_a_session(client: AsyncClient):
+    """The signed links of ADR 0003 are gone (ADR 0004): neither asking for one nor following one is a route."""
+    hub_id, page_id, token = await _setup_hub_with_page(client)
+    uploaded = await client.post(
+        f"/hubs/{hub_id}/pages/{page_id}/attachments",
+        headers=auth_header(token),
+        files={"file": ("pic.png", b"\x89PNG\r\n\x1a\n" + b"\x00" * 16, "image/png")},
+    )
+    assert uploaded.status_code == 201, uploaded.text
+    attachment_id = uploaded.json()["id"]
+
+    asked = await client.get(
+        f"/hubs/{hub_id}/pages/{page_id}/attachments/{attachment_id}/signed-url", headers=auth_header(token)
+    )
+    followed = await client.get(f"/attachments/{attachment_id}/signed?expires=9999999999&signature=00")
+
+    assert asked.status_code == 404
+    assert followed.status_code == 404
 
 
 async def _upload_and_download(client: AsyncClient, filename: str) -> tuple[str, str, str]:
@@ -1189,7 +1199,6 @@ async def test_a_system_administrator_who_is_not_a_member_reads_nothing_of_a_hub
         f"{ctx['page_url']}/versions",
         f"{ctx['page_url']}/attachments",
         f"{ctx['attachment_url']}/download",
-        f"{ctx['attachment_url']}/signed-url",
     ):
         resp = await client.get(url, headers=headers)
         assert resp.status_code == 403, f"{url}: {resp.status_code} {resp.text}"
