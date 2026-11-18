@@ -27,7 +27,7 @@ from course_work.deps import (
     get_pages,
     require_hub_role,
 )
-from course_work.models import Attachment, HubRole, User
+from course_work.models import Attachment, HubMembership, HubRole, User
 from course_work.rate_limit import limiter
 from course_work.schemas import AttachmentPublic
 from course_work.services.attachments import (
@@ -75,9 +75,9 @@ _upload_router = APIRouter(route_class=_SizeGuardedRoute)
 
 async def _require_role(
     session: AsyncSession, hub_id: UUID, user: User, roles: set[HubRole]
-) -> None:
+) -> HubMembership:
     await get_hub_or_404(session, hub_id)
-    await require_hub_role(session, hub_id, user, roles)
+    return await require_hub_role(session, hub_id, user, roles)
 
 
 def encode_content_disposition(filename: str, disposition: str = "attachment") -> str:
@@ -171,8 +171,7 @@ async def download_attachment(
     Everything else comes back as a download and is never kept. Of a deleted
     page, an image is served to whoever may read that page, and nothing else to anyone.
     """
-    await get_hub_or_404(session, hub_id)
-    membership = await require_hub_role(session, hub_id, current_user, HUB_READ_ROLES)
+    membership = await _require_role(session, hub_id, current_user, HUB_READ_ROLES)
     try:
         download = await attachments.read(hub_id, page_id, attachment_id)
     except PageNotFound:

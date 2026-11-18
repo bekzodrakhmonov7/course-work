@@ -21,13 +21,13 @@ import getpass
 import logging
 import sys
 from collections.abc import Callable, Sequence
-from datetime import UTC, datetime
 
 from email_validator import EmailNotValidError, validate_email
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from course_work.bootstrap import bootstrap_starter_hub
+from course_work.deps import get_now
 from course_work.models import GlobalRole, User
 from course_work.password_rule import PasswordRefused, check_password
 from course_work.security import hash_password
@@ -101,7 +101,7 @@ async def create_first_system_administrator(
             defer=defer,
         )
         pages = Pages(
-            session, search_index=search_index, attachments=attachments, defer=defer, now=lambda: datetime.now(UTC)
+            session, search_index=search_index, attachments=attachments, defer=defer, now=get_now()
         )
         # Creating the starter page commits the session, the user with it.
         await bootstrap_starter_hub(session, user, pages)
