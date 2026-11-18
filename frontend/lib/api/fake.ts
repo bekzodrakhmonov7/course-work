@@ -379,6 +379,14 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     return codes;
   };
 
+  /** Removes the user's authenticator with all that hangs on it: a move begun, the recovery codes, the remembered browsers. */
+  const removeAuthenticatorOf = (user: UserPublic): void => {
+    state.authenticatorSetUpsBegun = state.authenticatorSetUpsBegun.filter((id) => id !== user.id);
+    user.has_authenticator = false;
+    delete state.recoveryCodes[user.id];
+    delete state.rememberedBrowsers[user.id];
+  };
+
   let browsersRemembered = 0;
   const settings = () => ({
     requirement: state.requirement,
@@ -510,11 +518,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
             { code: "two_step_sign_in_required" }
           );
         }
-        const user = requireUserProving(password, code);
-        state.authenticatorSetUpsBegun = state.authenticatorSetUpsBegun.filter((id) => id !== user.id);
-        user.has_authenticator = false;
-        delete state.recoveryCodes[user.id];
-        delete state.rememberedBrowsers[user.id];
+        removeAuthenticatorOf(requireUserProving(password, code));
       },
       forgetRememberedBrowsers: async () => {
         delete state.rememberedBrowsers[requireUser().id];
@@ -709,9 +713,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         if (!user.has_authenticator) {
           throw new ApiError("This user has no authenticator set up.", 409, undefined, { code: "no_authenticator" });
         }
-        user.has_authenticator = false;
-        delete state.recoveryCodes[user.id];
-        delete state.rememberedBrowsers[user.id];
+        removeAuthenticatorOf(user);
       },
     },
     twoStepSignIn: {

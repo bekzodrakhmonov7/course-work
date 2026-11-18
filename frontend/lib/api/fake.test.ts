@@ -972,6 +972,22 @@ describe("createFakeApi resets an authenticator as the server does", () => {
     expect((await api.auth.signIn("nina@example.com", "password")).user.set_up_due).toBe(false);
   });
 
+  it("drops a move the user had begun: a first code confirms nothing afterwards", async () => {
+    const { api, root, nina } = wiki();
+    api.state.currentUser = nina;
+    await api.auth.beginAuthenticatorMove("password", api.state.authenticatorCode);
+    api.state.currentUser = root;
+
+    await api.users.resetAuthenticator(nina.id);
+
+    api.state.currentUser = nina;
+    await expect(api.auth.completeAuthenticatorSetUp(api.state.authenticatorCode)).rejects.toMatchObject({
+      status: 409,
+      code: "set_up_refused",
+    });
+    expect(nina.has_authenticator).toBe(false);
+  });
+
   it("while required, the user reset gets a set-up session at the next sign-in", async () => {
     const { api, nina } = wiki("required");
 
