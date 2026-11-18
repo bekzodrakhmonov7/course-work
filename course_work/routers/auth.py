@@ -118,10 +118,12 @@ async def reset_password(
     request: Request,
     payload: PasswordResetConfirm,
     password_resets: PasswordResets = Depends(get_password_resets),
+    lockouts: Lockouts = Depends(get_lockouts),
 ) -> Token:
     """Open to whoever holds the token of the link. The answer is a session, as sign-in gives.
 
-    Sessions already open keep working until they end on their own.
+    Sessions already open keep working until they end on their own. A lockout
+    of the user's address ends: sign-in is open again at once.
     """
-    user = await password_resets.reset(token=payload.token, password=payload.password)
+    user = await password_resets.reset(token=payload.token, password=payload.password, lockouts=lockouts)
     return Token(access_token=create_access_token(user.id))

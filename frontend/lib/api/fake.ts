@@ -249,6 +249,8 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         // A refusal by the password rule leaves the link usable.
         refuseByThePasswordRule(password, { email: user.email, name: user.full_name });
         delete state.resetTokens[token];
+        // As the backend does: a lockout of the user's address ends, with its count.
+        delete state.failedSignIns[user.email.toLowerCase()];
         state.signInPassword = password;
         state.currentUser = user;
         return { token: `fake-token-${user.id}`, user };

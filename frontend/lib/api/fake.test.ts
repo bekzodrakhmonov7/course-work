@@ -207,4 +207,21 @@ describe("createFakeApi decides a lockout as the server does", () => {
 
     expect((await api.auth.signIn("active@example.com", "password")).user.email).toBe("active@example.com");
   });
+
+  it("ends the lockout with its count on a password reset, and not on one the password rule refuses", async () => {
+    const nina = fakeUser({ email: "Nina@example.com" });
+    const api = createFakeApi({ users: [nina], resetTokens: { "good-token": nina.id } });
+    await fail(api, "nina@example.com", 5);
+
+    await expect(api.auth.resetPassword({ token: "good-token", password: "short-one" })).rejects.toMatchObject({
+      status: 422,
+    });
+    await expect(api.auth.signIn("nina@example.com", "password")).rejects.toMatchObject(LOCKED_OUT);
+
+    await api.auth.resetPassword({ token: "good-token", password: "a-newly-chosen-password" });
+
+    expect((await api.auth.signIn("nina@example.com", "a-newly-chosen-password")).user).toEqual(nina);
+    await fail(api, "nina@example.com", 4);
+    expect((await api.auth.signIn("nina@example.com", "a-newly-chosen-password")).user).toEqual(nina);
+  });
 });
