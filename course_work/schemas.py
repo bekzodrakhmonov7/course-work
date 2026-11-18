@@ -5,7 +5,16 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, StringConstraints, computed_field, model_validator
 
-from course_work.models import GlobalRole, HubMembership, HubRole, InvitationStatus, TwoStepSignInRequirement, User
+from course_work.models import (
+    RESTORABLE_DAYS_AT_LEAST,
+    RESTORABLE_DAYS_AT_MOST,
+    GlobalRole,
+    HubMembership,
+    HubRole,
+    InvitationStatus,
+    TwoStepSignInRequirement,
+    User,
+)
 from course_work.services.attachments import is_image
 from course_work.services.pages import DeletedPage, DeletedTree
 from course_work.services.two_step_sign_in import REMEMBERED_BROWSER_DAYS_AT_LEAST, REMEMBERED_BROWSER_DAYS_AT_MOST
@@ -126,6 +135,8 @@ class Me(UserPublic):
     set_up_due: bool
     # The two-step sign-in requirement is `required`: nobody may turn their authenticator off.
     two_step_sign_in_required: bool
+    # The period of restoring in force: for how many days a page deleted now can be restored.
+    restorable_days: int
 
 
 class TwoStepSignInSettingsPublic(BaseModel):
@@ -144,6 +155,12 @@ class TwoStepSignInSettingsChange(BaseModel):
     remembered_browser_days: int | None = Field(
         None, strict=True, ge=REMEMBERED_BROWSER_DAYS_AT_LEAST, le=REMEMBERED_BROWSER_DAYS_AT_MOST
     )
+
+
+class PeriodOfRestoringPublic(BaseModel):
+    """The period of restoring, as system administrators read and set it: 1 to 365 whole days, never empty."""
+
+    restorable_days: int = Field(strict=True, ge=RESTORABLE_DAYS_AT_LEAST, le=RESTORABLE_DAYS_AT_MOST)
 
 
 class InvitationCreate(BaseModel):

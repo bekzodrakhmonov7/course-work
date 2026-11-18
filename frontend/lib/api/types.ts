@@ -27,6 +27,13 @@ export interface Me extends UserPublic {
   set_up_due: boolean;
   /** The two-step sign-in requirement is `required`, so nobody may turn their authenticator off. */
   two_step_sign_in_required: boolean;
+  /** The period of restoring in force: for how many days a page deleted now can be restored. */
+  restorable_days: number;
+}
+
+/** The period of restoring, as system administrators read and set it: 1 to 365 whole days, never switched off. */
+export interface PeriodOfRestoring {
+  restorable_days: number;
 }
 
 /** The wiki-wide settings of two-step sign-in, as system administrators read and change them. */

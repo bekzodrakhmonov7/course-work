@@ -1,28 +1,33 @@
 "use client";
 
 import { useParams, useRouter } from "next/navigation";
+import { useAuth } from "@/components/auth-provider";
 import { useActiveHub, useActivePage, useApiClient, useHubPermissions, WikiTopbar } from "@/components/shell";
 import { Icon } from "@/components/ui/icon";
 import { PageContent, VersionHistory, ViewingVersionBanner, useVersionHistory } from "@/components/page-content";
-import { countPagesUnder, restorableUntil } from "@/lib/deleted-pages";
+import { countPagesUnder, RESTORABLE_DAYS, restorableUntil } from "@/lib/deleted-pages";
 import { displayName, formatDate, timeAgo } from "@/lib/utils";
 import { DeletePageButton } from "./delete-page-button";
 
-/** What the confirmation of deleting a page says: the child pages that go with it, and until when it can be restored. */
-function deletingSays(pagesUnder: number): string {
+/**
+ * What the confirmation of deleting a page says: the child pages that go with it, and until when it can be
+ * restored under the period of restoring in force.
+ */
+function deletingSays(pagesUnder: number, restorableDays: number): string {
   const going =
     pagesUnder === 0
       ? "No child pages go with it."
       : pagesUnder === 1
         ? "1 child page goes with it."
         : `${pagesUnder} child pages go with it.`;
-  return `${going} It can be restored until ${formatDate(restorableUntil())}.`;
+  return `${going} It can be restored until ${formatDate(restorableUntil(restorableDays))}.`;
 }
 
 export default function PageReaderPage() {
   const { hubId, pageId } = useParams<{ hubId: string; pageId: string }>();
   const router = useRouter();
   const api = useApiClient();
+  const { user } = useAuth();
   const { hub, pages, refreshPages } = useActiveHub();
   const { canEditPages, canDisposeOf } = useHubPermissions();
   const { page, replace } = useActivePage();
@@ -65,7 +70,10 @@ export default function PageReaderPage() {
                 <Icon name="edit" />
               </button>
               {canDisposeOf(page) && (
-                <DeletePageButton onConfirm={deletePage} consequence={deletingSays(countPagesUnder(pages, page.id))} />
+                <DeletePageButton
+                  onConfirm={deletePage}
+                  consequence={deletingSays(countPagesUnder(pages, page.id), user?.restorable_days ?? RESTORABLE_DAYS)}
+                />
               )}
             </div>
           ) : undefined

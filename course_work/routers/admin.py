@@ -23,11 +23,13 @@ from course_work.schemas import (
     HubAdministratorNomination,
     HubDirectoryEntry,
     HubMembershipPublic,
+    PeriodOfRestoringPublic,
     ReindexResponse,
     ReindexResult,
     TwoStepSignInSettingsChange,
     TwoStepSignInSettingsPublic,
 )
+from course_work.services.pages import restorable_days, set_restorable_days
 from course_work.services.search_index import SearchIndex
 from course_work.services.two_step_sign_in import TwoStepSignIn
 
@@ -186,3 +188,26 @@ async def _settings_in_force(two_step_sign_in: TwoStepSignIn) -> TwoStepSignInSe
         requirement=await two_step_sign_in.requirement(),
         remembered_browser_days=await two_step_sign_in.remembered_browser_days(),
     )
+
+
+@router.get("/admin/period-of-restoring", response_model=PeriodOfRestoringPublic)
+async def read_period_of_restoring(
+    _: User = Depends(require_admin),
+    session: AsyncSession = Depends(get_db),
+) -> PeriodOfRestoringPublic:
+    """The period of restoring: for how many days a deleted page can be restored."""
+    return PeriodOfRestoringPublic(restorable_days=await restorable_days(session))
+
+
+@router.put("/admin/period-of-restoring", response_model=PeriodOfRestoringPublic)
+async def set_period_of_restoring(
+    payload: PeriodOfRestoringPublic,
+    current_user: User = Depends(require_admin),
+    session: AsyncSession = Depends(get_db),
+) -> PeriodOfRestoringPublic:
+    """Sets the period of restoring, 1 to 365 days; it cannot be switched off.
+
+    It applies to deletions made from now on: a page deleted before keeps the date it was given.
+    """
+    await set_restorable_days(session, payload.restorable_days, by=current_user)
+    return PeriodOfRestoringPublic(restorable_days=await restorable_days(session))

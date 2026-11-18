@@ -29,6 +29,7 @@ import type {
   PasswordAndCodePayload,
   PasswordChangePayload,
   PasswordResetPayload,
+  PeriodOfRestoring,
   SignInPayload,
   SignInResult,
   TokenResponse,
@@ -191,6 +192,12 @@ export interface ApiClient {
      * 1 to 30 days, or null to switch remembering off. Resolves with the settings as they are now.
      */
     changeSettings(settings: Partial<TwoStepSignInSettings>): Promise<TwoStepSignInSettings>;
+  };
+  periodOfRestoring: {
+    /** For how many days a deleted page can be restored, for system administrators only. */
+    get(): Promise<PeriodOfRestoring>;
+    /** Sets it, 1 to 365 days, for deletions made from now on. Resolves with the period as it is now. */
+    set(restorableDays: number): Promise<PeriodOfRestoring>;
   };
   invitations: {
     /** Emails the address an invitation. Fails, creating nothing, when the email cannot be sent. */
@@ -444,6 +451,14 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
       settings: () => request<TwoStepSignInSettings>("/admin/two-step-sign-in"),
       changeSettings: (settings) =>
         request<TwoStepSignInSettings>("/admin/two-step-sign-in", { method: "PUT", body: json(settings) }),
+    },
+    periodOfRestoring: {
+      get: () => request<PeriodOfRestoring>("/admin/period-of-restoring"),
+      set: (restorableDays) =>
+        request<PeriodOfRestoring>("/admin/period-of-restoring", {
+          method: "PUT",
+          body: json({ restorable_days: restorableDays }),
+        }),
     },
     invitations: {
       create: (payload) => request<InvitationPublic>("/invitations", { method: "POST", body: json(payload) }),
