@@ -319,6 +319,33 @@ async def test_a_save_an_upload_and_a_new_child_page_aimed_at_a_deleted_page_are
     assert await _titles(client, ann, hub_id) == {"Doomed"}
 
 
+async def test_restoring_a_version_deleting_an_attachment_and_moving_aimed_at_a_deleted_page_are_refused(
+    client: WikiClient,
+):
+    ctx = await _hub(client)
+    hub_id, admin, ann = ctx["hub_id"], ctx["tokens"]["admin"], ctx["tokens"]["ann"]
+    elsewhere = await _create(client, ann, hub_id, "Elsewhere")
+    page = await _create(client, ann, hub_id, "Doomed", content="first")
+    headers = auth_header(ann)
+    page_url = f"/hubs/{hub_id}/pages/{page}"
+    assert (await client.patch(page_url, headers=headers, json={"content": "second"})).status_code == 200
+    first_version = (await client.get(f"{page_url}/versions", headers=headers)).json()[-1]["id"]
+    attachment = await _attach(client, ann, hub_id, page)
+    await _delete(client, ann, hub_id, page)
+
+    answers = {
+        "version restore": await client.post(f"{page_url}/versions/{first_version}/restore", headers=headers),
+        "attachment delete": await client.delete(f"{page_url}/attachments/{attachment}", headers=headers),
+        "move": await client.patch(page_url, headers=headers, json={"parent_id": elsewhere}),
+    }
+
+    assert {what: resp.status_code for what, resp in answers.items()} == dict.fromkeys(answers, 404)
+    restored = (await _restore(client, admin, hub_id, page)).json()
+    assert (restored["content"], restored["parent_id"]) == ("second", None)
+    assert [a["id"] for a in restored["attachments"]] == [attachment]
+    assert client.storage.has(f"{hub_id}/{page}/{attachment}")
+
+
 async def test_a_page_cannot_be_moved_under_a_deleted_page(client: WikiClient):
     ctx = await _hub(client)
     hub_id, ann = ctx["hub_id"], ctx["tokens"]["ann"]
