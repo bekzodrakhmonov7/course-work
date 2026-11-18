@@ -3,6 +3,7 @@
 The `sessions` fixture is in tests/conftest.py.
 """
 
+import asyncio
 import uuid
 from datetime import datetime, timezone
 
@@ -472,6 +473,33 @@ async def test_a_sync_that_ends_after_a_newer_version_became_current_writes_noth
     assert await indexed_texts(slow, hub_id) == ["tea is green"]
     await make_search_index(sessions, storage=storage).sync_attachment(attachment_id)
     assert await indexed_texts(slow, hub_id) == ["tea is white"]
+
+
+async def test_a_version_being_written_while_a_sync_writes_its_passages_supersedes_the_sync(sessions):
+    storage = FakeStorageService()
+    hub_id = await add_hub(sessions)
+    page_id = await add_page(sessions, hub_id, "")
+    attachment_id = await add_attachment(sessions, storage, page_id, b"tea is green")
+    index = make_search_index(sessions, storage=storage)
+    await index.sync_attachment(attachment_id)
+    await add_version(sessions, storage, attachment_id, b"tea is black")
+
+    # An upload of a third version has locked the attachment and written the version, and not yet committed.
+    async with sessions() as upload:
+        third = AttachmentVersion(
+            attachment_id=attachment_id, version_number=3, content_type="text/plain", file_size=12, storage_path="x"
+        )
+        upload.add(third)
+        await upload.flush()
+        await upload.execute(update(Attachment).where(Attachment.id == attachment_id).values(current_version_id=third.id))
+        sync = asyncio.create_task(index.sync_attachment(attachment_id))
+        await asyncio.wait({sync}, timeout=1)
+        await upload.commit()
+    outcome = await sync
+
+    # The sync waits for the upload and leaves the passages to the third version's own sync.
+    assert outcome.status == "superseded"
+    assert await indexed_texts(index, hub_id) == ["tea is green"]
 
 
 # ---------- rebuild ----------

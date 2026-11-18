@@ -242,7 +242,9 @@ class SearchIndex:
         vectors, dimension = await self._embed(texts)
 
         async with self._sessions() as session:
-            attachment = await session.get(Attachment, attachment_id)
+            # Locked as an upload locks it, until the passages are committed: a version being written
+            # now is either committed before this check, and supersedes this sync, or waits for it.
+            attachment = await session.get(Attachment, attachment_id, with_for_update=True)
             if attachment is None:
                 return await self._forget(session, of_attachment)
             if attachment.current_version_id != version_id:
