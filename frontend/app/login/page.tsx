@@ -7,6 +7,7 @@ import { useAuth } from "@/components/auth-provider";
 import { ApiError, CODE_NEEDED, LOCKOUT } from "@/lib/api";
 import { SignedOutCard } from "@/components/signed-out-card";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { PasswordToggle } from "@/components/ui/password-toggle";
 import { Spinner } from "@/components/ui/spinner";
@@ -43,6 +44,8 @@ function Login() {
   const [code, setCode] = useState("");
   // On the second step, a recovery code is typed in place of the code from the authenticator.
   const [usingRecoveryCode, setUsingRecoveryCode] = useState(false);
+  // The box on the second step. Unticked every time the step is shown, so that no browser is remembered by accident.
+  const [rememberBrowser, setRememberBrowser] = useState(false);
   // How many recovery codes are left, once one has signed the person in.
   const [recoveryCodesLeft, setRecoveryCodesLeft] = useState<number | null>(null);
   // The address the last sign-in was refused for because it is locked out, as it was typed.
@@ -75,7 +78,8 @@ function Login() {
       let left: number | undefined;
       try {
         // The address and the password go again with the code: the server keeps nothing between the steps.
-        left = (await signIn(email, password, codeNeeded ? code : undefined)).recoveryCodesLeft;
+        const remember = codeNeeded && !usingRecoveryCode && rememberBrowser;
+        left = (await signIn(email, password, codeNeeded ? code : undefined, remember)).recoveryCodesLeft;
       } catch (err) {
         if (err instanceof ApiError && err.code === CODE_NEEDED) {
           // Not a failure: the next step.
@@ -108,6 +112,7 @@ function Login() {
 
   function swapCodeField() {
     setUsingRecoveryCode(!usingRecoveryCode);
+    setRememberBrowser(false);
     setCode("");
     submit.reset();
   }
@@ -197,6 +202,11 @@ function Login() {
                   autoComplete="one-time-code"
                   autoFocus
                 />
+                <Checkbox
+                  label="Don't ask for a code in this browser for 7 days"
+                  checked={rememberBrowser}
+                  onChange={(e) => setRememberBrowser(e.target.checked)}
+                />
               </>
             )}
             <div className="flex justify-between">
@@ -209,6 +219,7 @@ function Login() {
                 onClick={() => {
                   setCodeNeeded(false);
                   setUsingRecoveryCode(false);
+                  setRememberBrowser(false);
                   setCode("");
                   submit.reset();
                 }}

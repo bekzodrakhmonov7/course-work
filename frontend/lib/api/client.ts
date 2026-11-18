@@ -2,6 +2,7 @@ import { ApiError, defaultMessageForStatus, type ApiRefusal, type DeactivatedUse
 import type {
   AttachmentPublic,
   AuthenticatorSetUp,
+  SignInBrowser,
   ChatMessageCreatePayload,
   ChatSessionCreatePayload,
   ChatSessionDetailPublic,
@@ -53,8 +54,10 @@ export interface ApiClient {
      * `code` is the code from the user's authenticator. Without it, a user who has an authenticator
      * is refused with the code "code_needed": send the address and the password again with the code.
      * A recovery code goes in the place of `code`; the result then says how many are left.
+     * A remembered browser sends its token and is not asked for a code. When the browser asks to be
+     * remembered and the code is from the authenticator, the result carries a token for it to keep.
      */
-    signIn(email: string, password: string, code?: string): Promise<SignInResult>;
+    signIn(email: string, password: string, code?: string, browser?: SignInBrowser): Promise<SignInResult>;
     me(token: string): Promise<UserPublic>;
     /** Sets the signed-in user's own password; the session stays as it is. */
     changePassword(payload: PasswordChangePayload): Promise<void>;
@@ -84,6 +87,8 @@ export interface ApiClient {
      * The recovery codes go with it; sign-in is the password alone again.
      */
     turnOffAuthenticator(password: string, code: string): Promise<void>;
+    /** Forgets all remembered browsers of the signed-in user: each is asked for a code at its next sign-in. */
+    forgetRememberedBrowsers(): Promise<void>;
     /**
      * Asks for a reset link to be emailed to the address. Needs no session.
      * Resolves the same way whether or not the address belongs to a user.
@@ -282,8 +287,14 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
 
   return {
     auth: {
-      signIn: async (email, password, code) => {
-        const form = new URLSearchParams({ username: email, password, ...(code ? { code } : {}) });
+      signIn: async (email, password, code, browser) => {
+        const form = new URLSearchParams({
+          username: email,
+          password,
+          ...(code ? { code } : {}),
+          ...(browser?.remember ? { remember_browser: "true" } : {}),
+          ...(browser?.token ? { remembered_browser_token: browser.token } : {}),
+        });
         const tokenRes = await request<TokenResponse>("/auth/token", {
           method: "POST",
           body: form.toString(),
@@ -291,7 +302,12 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
           auth: { kind: "none" },
         });
         const user = await me(tokenRes.access_token);
-        return { token: tokenRes.access_token, user, recoveryCodesLeft: tokenRes.recovery_codes_left ?? undefined };
+        return {
+          token: tokenRes.access_token,
+          user,
+          recoveryCodesLeft: tokenRes.recovery_codes_left ?? undefined,
+          rememberedBrowserToken: tokenRes.remembered_browser_token ?? undefined,
+        };
       },
       me,
       changePassword: (payload) => request<void>("/auth/password", { method: "POST", body: json(payload) }),
@@ -303,6 +319,7 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
         request<AuthenticatorSetUp>("/auth/authenticator/move", { method: "POST", body: json({ password, code }) }),
       turnOffAuthenticator: (password, code) =>
         request<void>("/auth/authenticator/turn-off", { method: "POST", body: json({ password, code }) }),
+      forgetRememberedBrowsers: () => request<void>("/auth/remembered-browsers", { method: "DELETE" }),
       requestPasswordReset: (email) =>
         request<void>("/auth/password-reset", { method: "POST", body: json({ email }), auth: { kind: "none" } }),
       requestUnlockLink: (email) =>

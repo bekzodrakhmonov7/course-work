@@ -191,6 +191,20 @@ describe("AuthenticatorModal", () => {
     fireEvent.click(screen.getByRole("button", { name: submit, hidden: true }));
   }
 
+  it("forgets all remembered browsers at one press, for a user with an authenticator only", async () => {
+    await openDialog();
+    expect(screen.queryByRole("button", { name: "Forget all browsers", hidden: true })).toBeNull();
+
+    cleanup();
+    const { api, user } = await openDialog(true);
+    api.state.rememberedBrowsers[user.id] = ["a-browser", "another-browser"];
+
+    fireEvent.click(screen.getByRole("button", { name: "Forget all browsers", hidden: true }));
+
+    expect(await screen.findByText("Every browser asks for a code at your next sign-in.")).toBeTruthy();
+    expect(api.state.rememberedBrowsers[user.id]).toBeUndefined();
+  });
+
   it("offers moving and turning off only to a user with an authenticator", async () => {
     await openDialog();
     expect(screen.queryByRole("button", { name: "Move to another device", hidden: true })).toBeNull();

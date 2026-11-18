@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { useAuth } from "@/components/auth-provider";
 import { createFakeApi, fakeUser } from "@/lib/api/fake";
 import { renderWithApi } from "@/test/render-with-api";
 import LoginPage from "./page";
@@ -182,7 +183,12 @@ describe("LoginPage", () => {
 
       await enterCode(api.state.authenticatorCode);
 
-      expect(sent.mock.calls.at(-1)).toEqual(["nina@example.com", api.state.signInPassword, api.state.authenticatorCode]);
+      expect(sent.mock.calls.at(-1)).toEqual([
+        "nina@example.com",
+        api.state.signInPassword,
+        api.state.authenticatorCode,
+        { remember: false },
+      ]);
       await waitFor(() => expect(api.state.currentUser?.email).toBe("nina@example.com"));
     });
 
@@ -256,7 +262,7 @@ describe("LoginPage", () => {
         await enterRecoveryCode("aaaa bbbb cccc dddd");
 
         expect(await screen.findByText("You signed in with a recovery code. 1 recovery code is left.")).toBeTruthy();
-        expect(sent.mock.calls.at(-1)).toEqual(["nina@example.com", api.state.signInPassword, "aaaa bbbb cccc dddd"]);
+        expect(sent.mock.calls.at(-1)).toEqual(["nina@example.com", api.state.signInPassword, "aaaa bbbb cccc dddd", { remember: false }]);
         expect(api.state.currentUser?.email).toBe("nina@example.com");
         // The person reads the number before the page moves on.
         expect(navigation.push).not.toHaveBeenCalled();
@@ -284,6 +290,102 @@ describe("LoginPage", () => {
         expect(await screen.findByText(WRONG_CODE)).toBeTruthy();
         expect(screen.getByLabelText("Recovery code")).toBeTruthy();
         expect(api.state.currentUser).toBeNull();
+      });
+    });
+
+    describe("the box that has the browser remembered", () => {
+      const BOX = "Don't ask for a code in this browser for 7 days";
+      const KEY = "course_work_remembered_browser:nina@example.com";
+      const box = () => screen.getByLabelText(BOX) as HTMLInputElement;
+
+      function SignOut() {
+        const { signOut } = useAuth();
+        return <button onClick={signOut}>Sign out</button>;
+      }
+
+      it("is unticked on the code step, and hidden for a recovery code", async () => {
+        const api = wiki();
+        renderWithApi(<LoginPage />, api);
+        expect(screen.queryByLabelText(BOX)).toBeNull();
+
+        await signIn("nina@example.com", api.state.signInPassword);
+        expect(box().checked).toBe(false);
+
+        fireEvent.click(box());
+        fireEvent.click(screen.getByRole("button", { name: "Use a recovery code instead" }));
+        expect(screen.queryByLabelText(BOX)).toBeNull();
+
+        // Unticked every time it is shown.
+        fireEvent.click(screen.getByRole("button", { name: "Use a code from your authenticator instead" }));
+        expect(box().checked).toBe(false);
+      });
+
+      it("left unticked, has nothing remembered", async () => {
+        const api = wiki();
+        renderWithApi(<LoginPage />, api);
+        await signIn("nina@example.com", api.state.signInPassword);
+
+        await enterCode(api.state.authenticatorCode);
+
+        await waitFor(() => expect(api.state.currentUser?.email).toBe("nina@example.com"));
+        expect(localStorage.getItem(KEY)).toBeNull();
+        expect(api.state.rememberedBrowsers).toEqual({});
+      });
+
+      it("ticked, has the token kept under the address, through signing out, and sent at the next sign-in for it", async () => {
+        const api = wiki();
+        const sent = vi.spyOn(api.auth, "signIn");
+        renderWithApi(
+          <>
+            <LoginPage />
+            <SignOut />
+          </>,
+          api
+        );
+        await signIn("nina@example.com", api.state.signInPassword);
+        // No token yet: none is sent.
+        expect(sent.mock.calls.at(-1)?.[3]).toEqual({ remember: false });
+
+        fireEvent.click(box());
+        await enterCode(api.state.authenticatorCode);
+
+        await waitFor(() => expect(api.state.currentUser?.email).toBe("nina@example.com"));
+        const token = localStorage.getItem(KEY);
+        expect(token).toBeTruthy();
+        expect(sent.mock.calls.at(-1)?.[3]).toEqual({ remember: true });
+
+        fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+        expect(localStorage.getItem("course_work_token")).toBeNull();
+        expect(localStorage.getItem(KEY)).toBe(token);
+
+        // The address typed in another letter case is the same address.
+        fireEvent.click(screen.getByRole("button", { name: "Back" }));
+        await signIn("Nina@Example.com", api.state.signInPassword);
+
+        expect(sent.mock.calls.at(-1)).toEqual([
+          "Nina@Example.com",
+          api.state.signInPassword,
+          undefined,
+          { remember: false, token },
+        ]);
+        expect(screen.queryByLabelText("Code")).toBeNull();
+        await expect(sent.mock.results.at(-1)?.value).resolves.toMatchObject({ user: { email: "nina@example.com" } });
+      });
+
+      it("ticked before swapping to a recovery code, has nothing remembered", async () => {
+        const nina = fakeUser({ email: "nina@example.com", has_authenticator: true });
+        const api = createFakeApi({ users: [nina], recoveryCodes: { [nina.id]: ["AAAA-BBBB-CCCC-DDDD"] } });
+        renderWithApi(<LoginPage />, api);
+        await signIn("nina@example.com", api.state.signInPassword);
+        fireEvent.click(box());
+        fireEvent.click(screen.getByRole("button", { name: "Use a recovery code instead" }));
+
+        fireEvent.change(screen.getByLabelText("Recovery code"), { target: { value: "AAAA-BBBB-CCCC-DDDD" } });
+        fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+
+        await waitFor(() => expect(api.state.currentUser?.email).toBe("nina@example.com"));
+        expect(localStorage.getItem(KEY)).toBeNull();
+        expect(api.state.rememberedBrowsers).toEqual({});
       });
     });
 

@@ -657,3 +657,120 @@ describe("createFakeApi decides two-step sign-in as the server does", () => {
     });
   });
 });
+
+describe("createFakeApi: remembered browsers", () => {
+  const CODE_NEEDED = { status: 401, code: "code_needed" };
+
+  /** Nina and Omar have authenticators; Nina has just had a browser remembered, and `token` is what it keeps. */
+  const wiki = async () => {
+    const nina = fakeUser({ email: "nina@example.com", has_authenticator: true });
+    const omar = fakeUser({ email: "omar@example.com", has_authenticator: true });
+    const ada = fakeUser({ email: "ada@example.com", role: "admin" });
+    const api = createFakeApi({ users: [nina, omar, ada] });
+    const code = api.state.authenticatorCode;
+    const signedIn = await api.auth.signIn("nina@example.com", "password", code, { remember: true });
+    return { api, nina, ada, code, token: signedIn.rememberedBrowserToken as string };
+  };
+
+  it("returns a token for a code from the authenticator with the request to remember, and otherwise none", async () => {
+    const { api, code, token } = await wiki();
+    expect(token).toBeTruthy();
+
+    expect((await api.auth.signIn("nina@example.com", "password", code)).rememberedBrowserToken).toBeUndefined();
+    // A recovery code remembers nothing, and neither does a user without an authenticator.
+    api.state.recoveryCodes[api.state.users[0].id] = ["AAAA-BBBB-CCCC-DDDD"];
+    const afterARecoveryCode = await api.auth.signIn("nina@example.com", "password", "AAAA-BBBB-CCCC-DDDD", {
+      remember: true,
+    });
+    expect(afterARecoveryCode.rememberedBrowserToken).toBeUndefined();
+    api.state.users[2].has_authenticator = false;
+    const withoutAnAuthenticator = await api.auth.signIn("ada@example.com", "password", undefined, { remember: true });
+    expect(withoutAnAuthenticator.rememberedBrowserToken).toBeUndefined();
+  });
+
+  it("signs in without a code for the right password and the token, its own user only", async () => {
+    const { api, nina, token } = await wiki();
+
+    const signedIn = await api.auth.signIn("nina@example.com", "password", undefined, { token });
+    expect(signedIn.user).toBe(nina);
+    expect(signedIn.rememberedBrowserToken).toBeUndefined();
+
+    await expect(api.auth.signIn("nina@example.com", "wrong", undefined, { token })).rejects.toMatchObject({
+      status: 401,
+      message: "Incorrect email or password",
+    });
+    await expect(api.auth.signIn("omar@example.com", "password", undefined, { token })).rejects.toMatchObject(CODE_NEEDED);
+    await expect(
+      api.auth.signIn("nina@example.com", "password", undefined, { token: "made-up" })
+    ).rejects.toMatchObject(CODE_NEEDED);
+  });
+
+  const events: [string, (seeded: Awaited<ReturnType<typeof wiki>>) => Promise<string>][] = [
+    ["the user asks to forget all browsers", async ({ api }) => (await api.auth.forgetRememberedBrowsers(), "password")],
+    [
+      "the password is changed",
+      async ({ api }) => {
+        await api.auth.changePassword({ current_password: "password", new_password: "a-new-long-password" });
+        return "a-new-long-password";
+      },
+    ],
+    [
+      "the password is reset",
+      async ({ api, nina }) => {
+        api.state.resetTokens["reset-token"] = nina.id;
+        await api.auth.resetPassword({ token: "reset-token", password: "a-new-long-password" });
+        return "a-new-long-password";
+      },
+    ],
+    [
+      "the authenticator is moved",
+      async ({ api, code }) => {
+        await api.auth.beginAuthenticatorMove("password", code);
+        await api.auth.completeAuthenticatorSetUp(code);
+        return "password";
+      },
+    ],
+    [
+      "the authenticator is turned off, and set up again",
+      async ({ api, code }) => {
+        await api.auth.turnOffAuthenticator("password", code);
+        await api.auth.beginAuthenticatorSetUp("password");
+        await api.auth.completeAuthenticatorSetUp(code);
+        return "password";
+      },
+    ],
+    [
+      "the user is deactivated, and activated again",
+      async ({ api, nina, ada }) => {
+        api.state.currentUser = ada;
+        await api.users.update(nina.id, { is_active: false });
+        await api.users.update(nina.id, { is_active: true });
+        return "password";
+      },
+    ],
+  ];
+
+  it.each(events)("asks for a code again once %s", async (_, event) => {
+    const seeded = await wiki();
+    await seeded.api.auth.signIn("nina@example.com", "password", undefined, { token: seeded.token });
+
+    const password = await event(seeded);
+
+    await expect(
+      seeded.api.auth.signIn("nina@example.com", password, undefined, { token: seeded.token })
+    ).rejects.toMatchObject(CODE_NEEDED);
+  });
+
+  it("forgets nobody else's browsers, and needs a session", async () => {
+    const { api, code, token } = await wiki();
+    await api.auth.signIn("omar@example.com", "password", code);
+    await api.auth.forgetRememberedBrowsers();
+
+    expect((await api.auth.signIn("nina@example.com", "password", undefined, { token })).user.email).toBe(
+      "nina@example.com"
+    );
+
+    api.state.currentUser = null;
+    await expect(api.auth.forgetRememberedBrowsers()).rejects.toMatchObject({ status: 401 });
+  });
+});

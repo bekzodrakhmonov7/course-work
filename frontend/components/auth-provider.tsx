@@ -25,8 +25,10 @@ interface AuthContextValue {
   /**
    * `code` is the code from the user's authenticator, or a recovery code in its place, sent once
    * sign-in has asked for it. After a recovery code the result says how many are left.
+   * `rememberBrowser` asks that this browser not be asked for a code for a time; the token that marks
+   * it is kept here per address and sent with every sign-in for that address.
    */
-  signIn: (email: string, password: string, code?: string) => Promise<SignInResult>;
+  signIn: (email: string, password: string, code?: string, rememberBrowser?: boolean) => Promise<SignInResult>;
   /** Loads the signed-in user again, after something about them changed. */
   refreshUser: () => Promise<void>;
   /**
@@ -49,19 +51,21 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 const ApiContext = createContext<ApiClient | null>(null);
 
 const TOKEN_KEY = "course_work_token";
+// The token of a remembered browser, per user address. Signing out leaves it.
+const rememberedBrowserKey = (email: string) => `course_work_remembered_browser:${email.toLowerCase()}`;
 
-function readStoredToken(): string | null {
+function readStoredToken(key = TOKEN_KEY): string | null {
   try {
-    return localStorage.getItem(TOKEN_KEY);
+    return localStorage.getItem(key);
   } catch {
     return null;
   }
 }
 
-function writeStoredToken(token: string | null): void {
+function writeStoredToken(token: string | null, key = TOKEN_KEY): void {
   try {
-    if (token) localStorage.setItem(TOKEN_KEY, token);
-    else localStorage.removeItem(TOKEN_KEY);
+    if (token) localStorage.setItem(key, token);
+    else localStorage.removeItem(key);
   } catch {
     // Storage unavailable (private mode); the session just won't persist.
   }
@@ -113,8 +117,13 @@ export function AuthProvider({ children, client }: { children: ReactNode; client
   }, [api, setSession, clearSession]);
 
   const signIn = useCallback(
-    async (email: string, password: string, code?: string) => {
-      const result = await api.auth.signIn(email, password, code);
+    async (email: string, password: string, code?: string, rememberBrowser = false) => {
+      const key = rememberedBrowserKey(email);
+      const result = await api.auth.signIn(email, password, code, {
+        remember: rememberBrowser,
+        token: readStoredToken(key) ?? undefined,
+      });
+      if (result.rememberedBrowserToken) writeStoredToken(result.rememberedBrowserToken, key);
       setSession(result.token, result.user);
       return result;
     },

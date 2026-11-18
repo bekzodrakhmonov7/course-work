@@ -2,7 +2,8 @@
 
 The codes follow RFC 6238. The secret they are worked out from is kept
 encrypted, so a copy of the database gives nobody a second step. A recovery
-code is accepted once in place of a code, and only its hash is kept.
+code is accepted once in place of a code, and only its hash is kept. A
+remembered browser is spared the code, never the password, for a time (ADR-0011).
 """
 
 import base64
@@ -12,7 +13,7 @@ import logging
 import re
 import secrets
 from collections.abc import Callable
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 import pyotp
@@ -21,7 +22,8 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from course_work.models import Authenticator, RecoveryCode, User
+from course_work.models import Authenticator, RecoveryCode, RememberedBrowser, User
+from course_work.security import hash_link_token, new_link_token
 from course_work.services.mail import Email, Mailer, MailError, notice_email
 
 logger = logging.getLogger(__name__)
@@ -35,6 +37,10 @@ _SECRET_LENGTH = 32
 RECOVERY_CODES_IN_A_SET = 10
 # 80 random bits: too many to guess, even for whoever holds the hashes.
 _RECOVERY_CODE_BYTES = 10
+# How long a remembered browser is not asked for a code, from the code it was remembered with.
+REMEMBERED_BROWSER_DAYS = 7
+# The longest that period can be; a record older than this counts under no period.
+REMEMBERED_BROWSER_DAYS_AT_MOST = 30
 
 
 class CodeNeeded(Exception):
@@ -155,6 +161,7 @@ class TwoStepSignIn:
         authenticator.confirmed_at = self._now()
         email = user.email
         recovery_codes = await self._issue_recovery_codes(user)
+        await forget_remembered_browsers(self._session, user)
         await self._session.commit()
         # A warning: the application sets up no logging, so INFO is never written.
         if moving:
@@ -175,7 +182,9 @@ class TwoStepSignIn:
         return recovery_codes
 
     async def turn_off(self, user: User, *, code: str) -> None:
-        """Remove the user's authenticator and recovery codes. Sign-in is the password alone again. Commits.
+        """Remove the user's authenticator, recovery codes and remembered browsers. Sign-in is the password alone again.
+
+        Commits.
 
         The caller has checked the password; `code` is a code from the
         authenticator. The user is emailed that it happened.
@@ -186,6 +195,7 @@ class TwoStepSignIn:
         email = user.email
         await self._session.delete(authenticator)
         await self._session.execute(delete(RecoveryCode).where(RecoveryCode.user_id == user.id))
+        await forget_remembered_browsers(self._session, user)
         await self._session.commit()
         logger.warning("Authenticator turned off for %r", email)
         self._notify(
@@ -243,6 +253,35 @@ class TwoStepSignIn:
             ),
         )
         return left
+
+    async def is_remembered_browser(self, user: User, *, token: str) -> bool:
+        """Whether the token is that of a remembered browser of this user, remembered within the period."""
+        since = self._now() - timedelta(days=REMEMBERED_BROWSER_DAYS)
+        return bool(
+            await self._session.scalar(
+                select(RememberedBrowser.token_hash).where(
+                    RememberedBrowser.user_id == user.id,
+                    RememberedBrowser.token_hash == hash_link_token(token),
+                    RememberedBrowser.remembered_at > since,
+                )
+            )
+        )
+
+    async def remember_browser(self, user: User) -> str:
+        """Remember a browser of the user from now: the token it keeps, which is not stored. The caller commits.
+
+        The caller has just accepted a code from the user's authenticator.
+        Records too old to count under any period are deleted in passing.
+        """
+        now = self._now()
+        await self._session.execute(
+            delete(RememberedBrowser).where(
+                RememberedBrowser.remembered_at <= now - timedelta(days=REMEMBERED_BROWSER_DAYS_AT_MOST)
+            )
+        )
+        token = new_link_token()
+        self._session.add(RememberedBrowser(token_hash=hash_link_token(token), user_id=user.id, remembered_at=now))
+        return token
 
     async def new_recovery_codes(self, user: User, *, code: str) -> list[str]:
         """Give the user a new set of recovery codes, shown this once. The old set is void from now. Commits.
@@ -323,6 +362,11 @@ class TwoStepSignIn:
         except MailError:
             # The person was already answered; the notice is lost, the change stands.
             logger.exception("An email about an authenticator could not be sent")
+
+
+async def forget_remembered_browsers(session: AsyncSession, user: User) -> None:
+    """Forget all remembered browsers of the user: each is asked for a code again. The caller commits."""
+    await session.execute(delete(RememberedBrowser).where(RememberedBrowser.user_id == user.id))
 
 
 def _new_recovery_code() -> str:

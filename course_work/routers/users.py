@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from course_work.deps import get_db, require_admin
 from course_work.models import User
 from course_work.schemas import UserAdminUpdate, UserPublic
+from course_work.services.two_step_sign_in import forget_remembered_browsers
 
 router = APIRouter(prefix="/users", tags=["users"])
 
@@ -48,6 +49,8 @@ async def update_user(
         changed_fields.append("full_name")
     if payload.is_active is not None:
         user.is_active = payload.is_active
+        if not user.is_active:
+            await forget_remembered_browsers(session, user)
         changed_fields.append("is_active")
     if payload.role is not None and payload.role != user.role:
         user.role = payload.role

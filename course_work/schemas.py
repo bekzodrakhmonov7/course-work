@@ -13,6 +13,8 @@ class Token(BaseModel):
     token_type: str = "bearer"
     # Set when the sign-in used a recovery code: how many of the user's are left.
     recovery_codes_left: int | None = None
+    # Set when the sign-in asked to remember the browser and did: what the browser keeps and sends at later sign-ins.
+    remembered_browser_token: str | None = None
 
 
 class PasswordChange(BaseModel):

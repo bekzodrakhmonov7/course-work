@@ -7,6 +7,7 @@ export interface TokenResponse {
   access_token: string;
   token_type: string;
   recovery_codes_left?: number | null;
+  remembered_browser_token?: string | null;
 }
 
 export interface UserPublic {
@@ -49,6 +50,16 @@ export interface SignInResult {
   user: UserPublic;
   /** Set when the sign-in used a recovery code: how many of the user's are left. */
   recoveryCodesLeft?: number;
+  /** Set when the sign-in had the browser remembered: what the browser keeps and sends at later sign-ins. */
+  rememberedBrowserToken?: string;
+}
+
+/** What a sign-in says of the browser it comes from. */
+export interface SignInBrowser {
+  /** Asks that the browser be remembered, once a code from the authenticator is accepted. */
+  remember?: boolean;
+  /** The token the browser kept when it was remembered for this address. */
+  token?: string;
 }
 
 export interface HubPublic {

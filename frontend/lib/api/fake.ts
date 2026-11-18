@@ -66,6 +66,11 @@ export interface FakeApiState {
   authenticatorSetUpsBegun: string[];
   /** The recovery codes each user has left, by the user's id. */
   recoveryCodes: Record<string, string[]>;
+  /**
+   * The tokens of each user's remembered browsers, by the user's id.
+   * shortcut: the fake has no period, a browser stays remembered until forgotten; give it one when a page shows the period ending.
+   */
+  rememberedBrowsers: Record<string, string[]>;
 }
 
 export interface FakeApi extends ApiClient {
@@ -177,6 +182,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     authenticatorSecret: "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP",
     authenticatorSetUpsBegun: [],
     recoveryCodes: {},
+    rememberedBrowsers: {},
     ...seed,
   };
 
@@ -336,10 +342,12 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     return codes;
   };
 
+  let browsersRemembered = 0;
+
   const api: FakeApi = {
     state,
     auth: {
-      signIn: async (email, password, code) => {
+      signIn: async (email, password, code, browser) => {
         const address = email.toLowerCase();
         refuseDuringALockout(address);
         const user = state.users.find((u) => u.email.toLowerCase() === address);
@@ -350,7 +358,10 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
           throw new ApiError("Incorrect email or password", 401);
         }
         let recoveryCodesLeft: number | undefined;
-        if (user.has_authenticator) {
+        let rememberedBrowserToken: string | undefined;
+        const remembered = (state.rememberedBrowsers[user.id] ?? []).includes(browser?.token ?? "");
+        // A remembered browser is spared the code, never the password.
+        if (user.has_authenticator && !remembered) {
           // Neither a failed sign-in nor a successful one: the count stays as it is.
           if (!code) {
             throw new ApiError("Enter the code from your authenticator.", 401, undefined, { code: CODE_NEEDED });
@@ -364,11 +375,15 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
             }
             state.recoveryCodes[user.id] = left;
             recoveryCodesLeft = left.length;
+          } else if (browser?.remember) {
+            // Only after a code from the authenticator: a recovery code remembers nothing.
+            rememberedBrowserToken = `fake-browser-token-${++browsersRemembered}`;
+            (state.rememberedBrowsers[user.id] ??= []).push(rememberedBrowserToken);
           }
         }
         delete state.failedSignIns[address];
         state.currentUser = user;
-        return { token: `fake-token-${user.id}`, user, recoveryCodesLeft };
+        return { token: `fake-token-${user.id}`, user, recoveryCodesLeft, rememberedBrowserToken };
       },
       me: async (token) => {
         const user = state.users.find((u) => token === `fake-token-${u.id}`);
@@ -390,6 +405,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         refuseByThePasswordRule(new_password, { email: user.email, name: user.full_name });
         state.signInPassword = new_password;
         delete state.failedSignIns[address];
+        delete state.rememberedBrowsers[user.id];
       },
       beginAuthenticatorSetUp: async (password) => {
         const { user, address } = requireUserNotLockedOut();
@@ -418,6 +434,8 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         }
         state.authenticatorSetUpsBegun = state.authenticatorSetUpsBegun.filter((id) => id !== user.id);
         user.has_authenticator = true;
+        // After a move, as the backend does.
+        delete state.rememberedBrowsers[user.id];
         return issueRecoveryCodes(user);
       },
       newRecoveryCodes: async (password, code) => issueRecoveryCodes(requireUserProving(password, code)),
@@ -432,6 +450,10 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         state.authenticatorSetUpsBegun = state.authenticatorSetUpsBegun.filter((id) => id !== user.id);
         user.has_authenticator = false;
         delete state.recoveryCodes[user.id];
+        delete state.rememberedBrowsers[user.id];
+      },
+      forgetRememberedBrowsers: async () => {
+        delete state.rememberedBrowsers[requireUser().id];
       },
       // No session is needed, and the answer says nothing about the address.
       requestPasswordReset: async (email) => {
@@ -463,6 +485,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         delete state.resetTokens[token];
         // As the backend does: a lockout of the user's address ends, with its count.
         delete state.failedSignIns[user.email.toLowerCase()];
+        delete state.rememberedBrowsers[user.id];
         state.signInPassword = password;
       },
     },
@@ -610,6 +633,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         requireSystemAdministrator();
         const user = state.users.find((u) => u.id === userId) ?? raise(notFound("User"));
         Object.assign(user, payload);
+        if (!user.is_active) delete state.rememberedBrowsers[user.id];
         return user;
       },
     },

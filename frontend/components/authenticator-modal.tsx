@@ -15,7 +15,7 @@ import type { AuthenticatorSetUp } from "@/lib/api";
 /**
  * Two-step sign-in in account settings: whether the signed-in user has an
  * authenticator, setting one up, moving it to another device, turning it off,
- * and a new set of recovery codes. Mount only while open.
+ * a new set of recovery codes, and forgetting all remembered browsers. Mount only while open.
  */
 export function AuthenticatorModal({ onClose }: { onClose: () => void }) {
   const api = useApiClient();
@@ -26,6 +26,10 @@ export function AuthenticatorModal({ onClose }: { onClose: () => void }) {
   const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
   // What the user chose to do with the authenticator they have.
   const [action, setAction] = useState<"new-recovery-codes" | "move" | "turn-off" | null>(null);
+  const forgetBrowsers = useAsyncAction(() => api.auth.forgetRememberedBrowsers(), {
+    fallback: "The browsers could not be forgotten",
+  });
+  const [browsersForgotten, setBrowsersForgotten] = useState(false);
   const showCodes = (codes: string[]) => {
     setAction(null);
     setRecoveryCodes(codes);
@@ -82,6 +86,21 @@ export function AuthenticatorModal({ onClose }: { onClose: () => void }) {
                   onClick={() => setAction("new-recovery-codes")}
                 >
                   New recovery codes
+                </Button>
+                <ErrorBanner message={forgetBrowsers.error} />
+                {browsersForgotten && (
+                  <p role="status" className="text-sm text-foreground">
+                    Every browser asks for a code at your next sign-in.
+                  </p>
+                )}
+                <Button
+                  type="button"
+                  variant="secondary"
+                  className="w-full"
+                  disabled={forgetBrowsers.pending}
+                  onClick={() => void forgetBrowsers.run().then(setBrowsersForgotten)}
+                >
+                  Forget all browsers
                 </Button>
                 <Button type="button" variant="destructive" className="w-full" onClick={() => setAction("turn-off")}>
                   Turn off

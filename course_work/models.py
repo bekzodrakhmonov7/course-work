@@ -149,6 +149,17 @@ class RecoveryCode(Base):
     used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class RememberedBrowser(Base):
+    """A browser the user is not asked for a code in, for a time. Only the hash of the token the browser keeps is here."""
+
+    __tablename__ = "remembered_browsers"
+
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    # When the code was entered. The period runs from here and signing in does not extend it.
+    remembered_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
 # Whether the user has an authenticator, read in the same SELECT as the user.
 User.has_authenticator = column_property(
     select(Authenticator.user_id)

@@ -377,6 +377,45 @@ describe("createApiClient: auth", () => {
     }
   });
 
+  it("signIn asks to remember the browser and sends the browser's token, and returns the token the server gives", async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        jsonResponse({ access_token: "fresh", token_type: "bearer", remembered_browser_token: "new-browser" })
+      )
+      .mockResolvedValueOnce(jsonResponse({ id: "u1", email: "a@b.c", role: "user" }))
+      .mockResolvedValueOnce(
+        jsonResponse({ access_token: "fresh", token_type: "bearer", remembered_browser_token: null })
+      )
+      .mockResolvedValueOnce(jsonResponse({ id: "u1", email: "a@b.c", role: "user" }));
+    const { client } = makeClient(fetchMock, { getToken: () => null });
+
+    const remembered = await client.auth.signIn("a@b.c", "secret", "123456", { remember: true });
+    const later = await client.auth.signIn("a@b.c", "secret", undefined, { token: "new-browser" });
+
+    expect(String(fetchMock.mock.calls[0][1]?.body)).toBe(
+      "username=a%40b.c&password=secret&code=123456&remember_browser=true"
+    );
+    expect(remembered.rememberedBrowserToken).toBe("new-browser");
+    expect(String(fetchMock.mock.calls[2][1]?.body)).toBe(
+      "username=a%40b.c&password=secret&remembered_browser_token=new-browser"
+    );
+    expect(later.rememberedBrowserToken).toBeUndefined();
+  });
+
+  it("forgets the signed-in user's remembered browsers with the session's token and nothing else", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(new Response(null, { status: 204 }));
+    const { client } = makeClient(fetchMock);
+
+    expect(await client.auth.forgetRememberedBrowsers()).toBeUndefined();
+
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(String(url)).toBe("/api/auth/remembered-browsers");
+    expect(init?.method).toBe("DELETE");
+    expect(init?.body).toBeUndefined();
+    expect(init?.headers).toMatchObject({ Authorization: "Bearer tok-1" });
+  });
+
   it("accepting an invitation sends no session, even when one exists, then loads the new user with the token it got", async () => {
     const fetchMock = vi
       .fn<typeof fetch>()

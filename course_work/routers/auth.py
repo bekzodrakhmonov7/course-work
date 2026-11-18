@@ -25,7 +25,7 @@ from course_work.schemas import (
 from course_work.security import create_access_token, hash_password, verify_password
 from course_work.services.lockouts import LockedOut, Lockouts
 from course_work.services.password_resets import PasswordResets
-from course_work.services.two_step_sign_in import TwoStepSignIn, WrongCode
+from course_work.services.two_step_sign_in import TwoStepSignIn, WrongCode, forget_remembered_browsers
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -46,6 +46,8 @@ async def login(
     request: Request,
     form_data: OAuth2PasswordRequestForm = Depends(),
     code: str | None = Form(None),
+    remember_browser: bool = Form(False),
+    remembered_browser_token: str | None = Form(None),
     session: AsyncSession = Depends(get_db),
     lockouts: Lockouts = Depends(get_lockouts),
     two_step_sign_in: TwoStepSignIn = Depends(get_two_step_sign_in),
@@ -58,6 +60,11 @@ async def login(
     failed sign-in nor a successful one; a wrong code is a failed sign-in.
     A recovery code is taken in place of the code, once, and the answer then
     says how many are left.
+
+    A remembered browser sends its token and is not asked for a code; the
+    password is asked always (ADR-0011). A browser is remembered when the
+    sign-in asks for it and the code is from the authenticator: the answer
+    then carries the token for the browser to keep.
     """
     email = form_data.username
     if await lockouts.is_locked_out(email=email):
@@ -83,13 +90,25 @@ async def login(
         # Counted, so that a deactivated user's address locks out like any other.
         await lockouts.record_failed_sign_in(email=email)
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="User is disabled")
-    try:
-        recovery_codes_left = await two_step_sign_in.check_at_sign_in(user, code=code)
-    except WrongCode:
-        await lockouts.record_failed_sign_in(email=email)
-        raise
+    recovery_codes_left = new_browser_token = None
+    if not (
+        remembered_browser_token
+        and await two_step_sign_in.is_remembered_browser(user, token=remembered_browser_token)
+    ):
+        try:
+            recovery_codes_left = await two_step_sign_in.check_at_sign_in(user, code=code)
+        except WrongCode:
+            await lockouts.record_failed_sign_in(email=email)
+            raise
+        # Only after a code from the authenticator: a recovery code remembers nothing.
+        if remember_browser and user.has_authenticator and recovery_codes_left is None:
+            new_browser_token = await two_step_sign_in.remember_browser(user)
     await lockouts.record_successful_sign_in(email=email)
-    return Token(access_token=create_access_token(user.id), recovery_codes_left=recovery_codes_left)
+    return Token(
+        access_token=create_access_token(user.id),
+        recovery_codes_left=recovery_codes_left,
+        remembered_browser_token=new_browser_token,
+    )
 
 
 @router.post("/unlock-link", status_code=status.HTTP_204_NO_CONTENT)
@@ -134,7 +153,7 @@ async def change_own_password(
     """Sets the signed-in user's password. Sessions already open, this one included, keep working.
 
     A reset link the user was emailed stops working: whoever holds it can no
-    longer undo the change.
+    longer undo the change. The user's remembered browsers are forgotten.
 
     A wrong current password counts as a failed sign-in for the user's address,
     so that whoever holds an open session cannot guess the password here.
@@ -149,6 +168,7 @@ async def change_own_password(
 
     current_user.password_hash = hash_password(payload.new_password)
     await password_resets.void_link_of(current_user)
+    await forget_remembered_browsers(session, current_user)
     # The count of failed sign-ins goes with it, as on a successful sign-in.
     await lockouts.end_lockout_of(current_user)
     await session.commit()
@@ -258,6 +278,16 @@ async def turn_off_authenticator(
     of recovery codes. Sessions already open keep working.
     """
     await _proving_password_and_code(two_step_sign_in.turn_off, current_user, payload, lockouts)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.delete("/remembered-browsers", status_code=status.HTTP_204_NO_CONTENT)
+async def forget_all_browsers(
+    current_user: User = Depends(get_current_user), session: AsyncSession = Depends(get_db)
+) -> Response:
+    """Forgets all remembered browsers of the signed-in user: each is asked for a code at its next sign-in."""
+    await forget_remembered_browsers(session, current_user)
+    await session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
