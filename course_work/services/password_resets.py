@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from course_work.models import PasswordReset, User
 from course_work.password_rule import check_password
 from course_work.security import hash_link_token, hash_password, new_link_token
+from course_work.services.lockouts import Lockouts
 from course_work.services.mail import Mailer, MailError, link_email
 
 logger = logging.getLogger(__name__)
@@ -44,6 +45,7 @@ class PasswordResets:
         self,
         session: AsyncSession,
         *,
+        lockouts: Lockouts,
         mailer: Mailer,
         public_url: str,
         wiki_name: str,
@@ -51,6 +53,7 @@ class PasswordResets:
         defer: Callable[..., Any],
     ):
         self._session = session
+        self._lockouts = lockouts
         self._mailer = mailer
         self._public_url = public_url
         self._wiki_name = wiki_name
@@ -119,6 +122,8 @@ class PasswordResets:
     async def reset(self, *, token: str, password: str) -> User:
         """Set the password of the user the link was sent to. The link then stops working.
 
+        A lockout of the user's address ends with it: they proved the mailbox is theirs.
+
         Raises `ResetLinkNotValid` unless the token is that of the user's
         current, unexpired link and the user is active, and `PasswordRefused`
         when the password may not be set; the link then still works.
@@ -137,6 +142,7 @@ class PasswordResets:
 
         user.password_hash = hash_password(password)
         await self._session.delete(password_reset)
+        await self._lockouts.end_lockout_of(user)
         await self._session.commit()
         await self._session.refresh(user)
         return user

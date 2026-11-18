@@ -4,15 +4,27 @@ from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from course_work.deps import get_current_user, get_db, get_password_resets
+from course_work.deps import get_current_user, get_db, get_lockouts, get_password_resets
 from course_work.models import User
 from course_work.password_rule import check_password
 from course_work.rate_limit import limiter
-from course_work.schemas import PasswordChange, PasswordResetConfirm, PasswordResetRequest, Token, UserPublic
+from course_work.schemas import (
+    PasswordChange,
+    PasswordResetConfirm,
+    PasswordResetRequest,
+    Token,
+    UnlockLinkRequest,
+    UnlockLinkUse,
+    UserPublic,
+)
 from course_work.security import create_access_token, hash_password, verify_password
+from course_work.services.lockouts import LockedOut, Lockouts
 from course_work.services.password_resets import PasswordResets
 
 router = APIRouter(prefix="/auth", tags=["auth"])
+
+# A well-formed hash that no password matches.
+_NOBODYS_PASSWORD_HASH = "$argon2id$v=19$m=65536,t=3,p=4$" + "a" * 22 + "$" + "b" * 43
 
 
 class WrongCurrentPassword(Exception):
@@ -28,26 +40,59 @@ async def login(
     request: Request,
     form_data: OAuth2PasswordRequestForm = Depends(),
     session: AsyncSession = Depends(get_db),
+    lockouts: Lockouts = Depends(get_lockouts),
 ) -> Token:
-    user = await session.scalar(select(User).where(User.email == form_data.username.lower()))
-    if user is None:
-        # Timing-safe: run a dummy verify so response time is similar to existing-user path.
-        # Prevents user enumeration via timing attacks.
-        verify_password(form_data.password, "$argon2id$v=19$m=65536,t=3,p=4$" + "a" * 22 + "$" + "b" * 43)
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Incorrect email or password",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-    if not verify_password(form_data.password, user.password_hash):
+    """Five failed sign-ins in a row close sign-in for the address typed, whoever's it is (ADR-0009)."""
+    email = form_data.username
+    if await lockouts.is_locked_out(email=email):
+        # Refused before the user or the password is looked at; a check still
+        # runs, so the answer takes about as long as any other.
+        verify_password(form_data.password, _NOBODYS_PASSWORD_HASH)
+        raise LockedOut()
+
+    user = await session.scalar(select(User).where(User.email == email.lower()))
+    # Timing-safe: an unknown address costs a password check too, so the time
+    # the answer takes does not say whether the address has a user.
+    password_is_right = verify_password(
+        form_data.password, user.password_hash if user else _NOBODYS_PASSWORD_HASH
+    )
+    if user is None or not password_is_right:
+        await lockouts.record_failed_sign_in(email=email)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect email or password",
             headers={"WWW-Authenticate": "Bearer"},
         )
     if not user.is_active:
+        # Counted, so that a deactivated user's address locks out like any other.
+        await lockouts.record_failed_sign_in(email=email)
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="User is disabled")
+    await lockouts.record_successful_sign_in(email=email)
     return Token(access_token=create_access_token(user.id))
+
+
+@router.post("/unlock-link", status_code=status.HTTP_204_NO_CONTENT)
+@limiter.limit("5/minute")
+async def request_unlock_link(
+    request: Request,
+    payload: UnlockLinkRequest,
+    lockouts: Lockouts = Depends(get_lockouts),
+) -> Response:
+    """Emails an unlock link if the address is locked out and an active user's. The answer is always the same."""
+    await lockouts.request_unlock_link(email=payload.email)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/unlock", status_code=status.HTTP_204_NO_CONTENT)
+@limiter.limit("5/minute")
+async def use_unlock_link(
+    request: Request,
+    payload: UnlockLinkUse,
+    lockouts: Lockouts = Depends(get_lockouts),
+) -> Response:
+    """Open to whoever holds the token of the link. Ends the lockout and gives no session."""
+    await lockouts.use_unlock_link(token=payload.token)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.get("/me", response_model=UserPublic)
@@ -63,18 +108,28 @@ async def change_own_password(
     current_user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),
     password_resets: PasswordResets = Depends(get_password_resets),
+    lockouts: Lockouts = Depends(get_lockouts),
 ) -> Response:
     """Sets the signed-in user's password. Sessions already open, this one included, keep working.
 
     A reset link the user was emailed stops working: whoever holds it can no
     longer undo the change.
+
+    A wrong current password counts as a failed sign-in for the user's address,
+    so that whoever holds an open session cannot guess the password here.
+    While the address is locked out the change is refused as sign-in is.
     """
+    if await lockouts.is_locked_out(email=current_user.email):
+        raise LockedOut()
     if not verify_password(payload.current_password, current_user.password_hash):
+        await lockouts.record_failed_sign_in(email=current_user.email)
         raise WrongCurrentPassword()
     check_password(payload.new_password, email=current_user.email, name=current_user.full_name)
 
     current_user.password_hash = hash_password(payload.new_password)
     await password_resets.void_link_of(current_user)
+    # The count of failed sign-ins goes with it, as on a successful sign-in.
+    await lockouts.end_lockout_of(current_user)
     await session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
@@ -100,7 +155,8 @@ async def reset_password(
 ) -> Token:
     """Open to whoever holds the token of the link. The answer is a session, as sign-in gives.
 
-    Sessions already open keep working until they end on their own.
+    Sessions already open keep working until they end on their own. A lockout
+    of the user's address ends: sign-in is open again at once.
     """
     user = await password_resets.reset(token=payload.token, password=payload.password)
     return Token(access_token=create_access_token(user.id))

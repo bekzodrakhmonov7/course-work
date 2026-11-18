@@ -19,6 +19,9 @@ export interface DeactivatedUser {
 
 export const USER_DEACTIVATED = "user_deactivated";
 
+/** The code of the refusal (HTTP 429) that sign-in gives while the address typed is locked out. */
+export const LOCKOUT = "lockout";
+
 /** What a refusal says about itself beyond its sentence, as the backend sends it. */
 export interface ApiRefusal {
   /** Which refusal this is, e.g. `"password_refused"`. */

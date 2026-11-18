@@ -1,5 +1,5 @@
 import { PASSWORD_REFUSALS, refusedRequirement, type PasswordOwner } from "../password-rule";
-import { ApiError, USER_DEACTIVATED } from "./errors";
+import { ApiError, LOCKOUT, USER_DEACTIVATED } from "./errors";
 import type { ApiClient } from "./client";
 import type {
   AttachmentPublic,
@@ -35,6 +35,15 @@ export interface FakeApiState {
   resetTokens: Record<string, string>;
   /** Every address a reset link was asked for, whether or not it belongs to a user. */
   passwordResetRequests: string[];
+  /** The token each usable unlock link carries, to the id of its user. Seed it: the API never shows a token. */
+  unlockTokens: Record<string, string>;
+  /** Every address an unlock link was asked for, as it was typed, whether or not it is locked out or a user's. */
+  unlockLinkRequests: string[];
+  /**
+   * The failed sign-ins in a row of each lowercased address, whether or not it belongs to a user:
+   * how many, when the first happened, and until when the address is locked out (times in ms).
+   */
+  failedSignIns: Record<string, { failures: number; firstFailedAt: number; lockedUntil: number | null }>;
   hubs: HubPublic[];
   pages: PagePublic[];
   versions: PageVersionPublic[];
@@ -71,6 +80,10 @@ export function fakeUser(overrides: Partial<UserPublic> = {}): UserPublic {
 }
 
 const INVITATION_LIFETIME_MS = 72 * 60 * 60 * 1000;
+// The lockout's numbers, as the backend has them.
+const FAILED_SIGN_INS_FOR_A_LOCKOUT = 5;
+const FAILED_SIGN_IN_WINDOW_MS = 15 * 60 * 1000;
+const LOCKOUT_LENGTH_MS = 15 * 60 * 1000;
 const briefOf = (user: UserPublic): UserBrief => ({ id: user.id, email: user.email, full_name: user.full_name });
 
 export function fakeInvitation(overrides: Partial<FakeInvitation> = {}): FakeInvitation {
@@ -137,6 +150,9 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     invitationTokens: {},
     resetTokens: {},
     passwordResetRequests: [],
+    unlockTokens: {},
+    unlockLinkRequests: [],
+    failedSignIns: {},
     hubs: [],
     pages: [],
     versions: [],
@@ -237,15 +253,46 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     state.members.push(created);
     return created;
   };
+  // As the backend does: five failed sign-ins in a row inside 15 minutes close the address for 15 minutes.
+  /** Throws the lockout answer while the lowercased address is locked out. */
+  function refuseDuringALockout(address: string): void {
+    const lockedUntil = state.failedSignIns[address]?.lockedUntil;
+    if (lockedUntil && lockedUntil > Date.now()) {
+      throw new ApiError(
+        `Too many sign-in attempts. Please try again in ${LOCKOUT_LENGTH_MS / 60_000} minutes, or get an email with a link to sign in sooner.`,
+        429,
+        undefined,
+        { code: LOCKOUT }
+      );
+    }
+  }
+  /** Counts a failed sign-in for the lowercased address. Call it only when the address is not locked out. */
+  function recordFailedSignIn(address: string): void {
+    const at = Date.now();
+    let record = state.failedSignIns[address];
+    // A record whose window is over counts for nothing; so does one whose lockout is over.
+    if (!record || record.firstFailedAt <= at - FAILED_SIGN_IN_WINDOW_MS) {
+      record = { failures: 0, firstFailedAt: at, lockedUntil: null };
+    }
+    record.failures += 1;
+    if (record.failures >= FAILED_SIGN_INS_FOR_A_LOCKOUT) record.lockedUntil = at + LOCKOUT_LENGTH_MS;
+    state.failedSignIns[address] = record;
+  }
 
   const api: FakeApi = {
     state,
     auth: {
       signIn: async (email, password) => {
-        const user = state.users.find((u) => u.email === email);
-        if (!user || password !== state.signInPassword) {
+        const address = email.toLowerCase();
+        refuseDuringALockout(address);
+        const user = state.users.find((u) => u.email.toLowerCase() === address);
+        const passwordIsRight = password === state.signInPassword;
+        if (!user || !passwordIsRight || !user.is_active) {
+          recordFailedSignIn(address);
+          if (user && passwordIsRight) throw new ApiError("User is disabled", 403);
           throw new ApiError("Incorrect email or password", 401);
         }
+        delete state.failedSignIns[address];
         state.currentUser = user;
         return { token: `fake-token-${user.id}`, user };
       },
@@ -257,17 +304,36 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
       },
       changePassword: async ({ current_password, new_password }) => {
         const user = requireUser();
+        // A wrong current password counts as a failed sign-in for the user's address.
+        const address = user.email.toLowerCase();
+        refuseDuringALockout(address);
         if (current_password !== state.signInPassword) {
+          recordFailedSignIn(address);
           throw new ApiError("The current password is not correct", 400, undefined, {
             code: "wrong_current_password",
           });
         }
         refuseByThePasswordRule(new_password, { email: user.email, name: user.full_name });
         state.signInPassword = new_password;
+        delete state.failedSignIns[address];
       },
       // No session is needed, and the answer says nothing about the address.
       requestPasswordReset: async (email) => {
         state.passwordResetRequests.push(email);
+      },
+      // No session is needed, and the answer says nothing about the address.
+      requestUnlockLink: async (email) => {
+        state.unlockLinkRequests.push(email);
+      },
+      // No session is needed, and none is given.
+      unlock: async (token) => {
+        const user = state.users.find((u) => u.id === state.unlockTokens[token]);
+        if (!user || !user.is_active) {
+          // As the backend does: one answer, whatever made the link unusable.
+          throw new ApiError("This link is no longer valid.", 410);
+        }
+        delete state.unlockTokens[token];
+        delete state.failedSignIns[user.email.toLowerCase()];
       },
       // No session is needed.
       resetPassword: async ({ token, password }) => {
@@ -279,6 +345,8 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         // A refusal by the password rule leaves the link usable.
         refuseByThePasswordRule(password, { email: user.email, name: user.full_name });
         delete state.resetTokens[token];
+        // As the backend does: a lockout of the user's address ends, with its count.
+        delete state.failedSignIns[user.email.toLowerCase()];
         state.signInPassword = password;
         state.currentUser = user;
         return { token: `fake-token-${user.id}`, user };

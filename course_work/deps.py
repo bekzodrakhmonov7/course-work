@@ -14,6 +14,7 @@ from course_work.models import GlobalRole, Hub, HubMembership, HubRole, User
 from course_work.security import decode_access_token, signed_link_key
 from course_work.services.attachments import Attachments, Storage
 from course_work.services.invitations import Invitations
+from course_work.services.lockouts import Lockouts
 from course_work.services.mail import Mailer, SmtpMailer
 from course_work.services.pages import Pages
 from course_work.services.password_resets import PasswordResets
@@ -47,7 +48,7 @@ def get_mailer() -> Mailer:
 
 
 def get_now() -> Callable[[], datetime]:
-    """The clock that invitation and reset links expire by; tests override this."""
+    """The clock that links expire and lockouts end by; tests override this."""
     return lambda: datetime.now(UTC)
 
 
@@ -63,16 +64,36 @@ def get_invitations(
     )
 
 
+def get_lockouts(
+    background_tasks: BackgroundTasks,
+    session: AsyncSession = Depends(get_db),
+    mailer: Mailer = Depends(get_mailer),
+    now: Callable[[], datetime] = Depends(get_now),
+) -> Lockouts:
+    """The lockouts, for this request: its session, and its background tasks for sending the email."""
+    settings = get_settings()
+    return Lockouts(
+        session,
+        mailer=mailer,
+        public_url=settings.public_url,
+        wiki_name=settings.app_name,
+        now=now,
+        defer=background_tasks.add_task,
+    )
+
+
 def get_password_resets(
     background_tasks: BackgroundTasks,
     session: AsyncSession = Depends(get_db),
     mailer: Mailer = Depends(get_mailer),
     now: Callable[[], datetime] = Depends(get_now),
+    lockouts: Lockouts = Depends(get_lockouts),
 ) -> PasswordResets:
     """The password resets, for this request: its session, and its background tasks for sending the email."""
     settings = get_settings()
     return PasswordResets(
         session,
+        lockouts=lockouts,
         mailer=mailer,
         public_url=settings.public_url,
         wiki_name=settings.app_name,

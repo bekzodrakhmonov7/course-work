@@ -10,7 +10,9 @@ from sqlalchemy import select
 
 from course_work.models import PasswordReset, User
 from tests.api import PASSWORD as OLD_PASSWORD
-from tests.api import add_user, token_in
+from tests.api import add_user, sign_in_from_elsewhere, token_in
+from tests.api import fail_to_sign_in as fail
+from course_work.services.lockouts import Lockouts
 from course_work.services.password_resets import PasswordResets
 from tests.fakes import Clock, Deferred, RecordingMailer
 
@@ -92,14 +94,14 @@ async def test_every_address_is_answered_before_anything_is_stored_or_sent(clien
     mailer, after_the_answer = RecordingMailer(), Deferred()
 
     async with sessions() as session:
-        password_resets = PasswordResets(
-            session,
+        built_on = dict(
             mailer=mailer,
             public_url="https://wiki.example.test",
             wiki_name="Wiki",
             now=Clock(),
             defer=after_the_answer,
         )
+        password_resets = PasswordResets(session, lockouts=Lockouts(session, **built_on), **built_on)
         await password_resets.request(email=address)
 
         # Whatever the address, the caller is answered with the same work left to do.
@@ -243,6 +245,41 @@ async def test_a_user_deactivated_after_the_email_was_sent_cannot_use_the_link(c
         await session.commit()
     assert (await sign_in(client, "nina@example.com", NEW_PASSWORD)).status_code == 401
     assert (await sign_in(client, "nina@example.com", OLD_PASSWORD)).status_code == 200
+
+
+async def test_a_reset_during_a_lockout_signs_the_person_in_and_ends_the_lockout_with_its_count(
+    client, sessions, mailer
+):
+    await add_user(client, "nina@example.com")
+    await fail(client, "nina@example.com", 5)
+    assert (await sign_in_from_elsewhere(client, "nina@example.com", OLD_PASSWORD)).status_code == 429
+
+    # A lockout does not stand in the way of asking: the email goes out as on any other day.
+    token = await asked(client, mailer, "Nina@Example.com")
+    response = await reset(client, token)
+
+    assert response.status_code == 200
+    session = {"Authorization": f"Bearer {response.json()['access_token']}"}
+    assert (await client.get("/auth/me", headers=session)).json()["email"] == "nina@example.com"
+    # No clock moved: the 15 minutes are not over. The count starts from nothing.
+    assert (await sign_in_from_elsewhere(client, "nina@example.com", NEW_PASSWORD)).status_code == 200
+    assert await fail(client, "nina@example.com", 4) == [401, 401, 401, 401]
+    assert (await sign_in_from_elsewhere(client, "nina@example.com", NEW_PASSWORD)).status_code == 200
+
+
+async def test_a_reset_the_password_rule_refuses_leaves_the_lockout_as_it_was(client, sessions, mailer, clock):
+    await add_user(client, "nina@example.com")
+    await fail(client, "nina@example.com", 5)
+    token = await asked(client, mailer, "nina@example.com")
+
+    assert (await reset(client, token, "short-one")).status_code == 422
+
+    assert (await sign_in_from_elsewhere(client, "nina@example.com", OLD_PASSWORD)).status_code == 429
+    # It ends when it would have: 15 minutes after it began.
+    clock.pass_(minutes=14, seconds=59)
+    assert (await sign_in_from_elsewhere(client, "nina@example.com", OLD_PASSWORD)).status_code == 429
+    clock.pass_(seconds=1)
+    assert (await sign_in_from_elsewhere(client, "nina@example.com", OLD_PASSWORD)).status_code == 200
 
 
 async def test_asking_for_a_reset_is_rate_limited_like_sign_in(client):

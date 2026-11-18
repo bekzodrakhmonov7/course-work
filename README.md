@@ -99,7 +99,7 @@ Every password follows the rule described under [The first user](#the-first-user
 
 ## Email
 
-Invitations and password reset links reach people only by email, so without a mail server the wiki has neither: nobody can be invited, and nobody who forgot their password can reset it. An invitation is sent as part of the request, which fails if the mail server cannot be reached; a reset link is sent after the request has been answered, so a failure there shows only in the server's log. The settings, all described in `.env.example`:
+Invitations, password reset links and unlock links reach people only by email, so without a mail server the wiki has none of them: nobody can be invited, nobody who forgot their password can reset it, and a person whose address is locked out after failed sign-ins has to wait until the lockout ends on its own. An invitation is sent as part of the request, which fails if the mail server cannot be reached; a reset link and an unlock link are sent after the request has been answered, so a failure there shows only in the server's log. The settings, all described in `.env.example`:
 
 | Setting | What it is | Default |
 | --- | --- | --- |
