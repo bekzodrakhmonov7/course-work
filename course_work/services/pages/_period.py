@@ -6,10 +6,16 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from course_work.models import RESTORABLE_DAYS, PeriodOfRestoring, User
+from course_work.models import PeriodOfRestoring, User
 
 logger = logging.getLogger(__name__)
 
+# For how many days a deleted page can be restored, counted from when it was deleted,
+# until a system administrator sets another period of restoring.
+RESTORABLE_DAYS = 30
+# The bounds of the period a system administrator sets.
+RESTORABLE_DAYS_AT_LEAST = 1
+RESTORABLE_DAYS_AT_MOST = 365
 _ID = 1
 
 

@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { useAsyncAction } from "@/components/ui/use-async-action";
 import { useResource } from "@/components/ui/use-resource";
+import { howMany } from "@/lib/deleted-pages";
 import { canSeeAdminArea } from "@/lib/permissions";
 
 /**
@@ -97,7 +98,7 @@ function PeriodForm({ restorableDays }: { restorableDays: number }) {
       />
       {saved !== null && (
         <p role="status" className="text-sm text-[#0B1C30]">
-          {`A page deleted from now on can be restored for ${saved === 1 ? "1 day" : `${saved} days`}.`}
+          {`A page deleted from now on can be restored for ${howMany(saved, "day")}.`}
         </p>
       )}
       <Button type="submit" disabled={save.pending}>

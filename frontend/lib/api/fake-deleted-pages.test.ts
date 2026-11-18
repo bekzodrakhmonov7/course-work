@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createFakeApi, fakeHub, fakeMembership, fakePage, fakeUser } from "./fake";
 
 /**
@@ -173,11 +173,65 @@ describe("the fake API keeps deleted pages and restores them as the server does"
     await expect(as(boris).attachments.download(hub.id, top.id, image.id)).rejects.toMatchObject({ status: 404 });
   });
 
+  it("erases in passing the deleted pages whose time has passed, so a page under one stands at the top of the hub", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date("2026-11-01T10:00:00Z"));
+      const { api, as, hub, top, child, hubAdministrator } = hubWithPages();
+      as(hubAdministrator);
+      await api.pages.remove(hub.id, child.id);
+      // The period is shortened, then the page over it is deleted too.
+      api.state.restorableDays = 1;
+      await api.pages.remove(hub.id, top.id);
+      vi.setSystemTime(new Date("2026-11-03T10:00:00Z"));
+
+      const entries = await api.deletedPages.list(hub.id);
+
+      expect(entries.map((e) => [e.title, e.parent_is_deleted])).toEqual([["Child", false]]);
+      expect(api.state.pages.map((p) => p.title)).not.toContain("Top");
+      expect(api.state.deletions).toHaveLength(1);
+      expect((await api.deletedPages.restore(hub.id, child.id)).parent_id).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("lists and restores a page a hub administrator deleted to no editor, its creator included", async () => {
     const { as, hub, top, ann, hubAdministrator } = hubWithPages();
     await as(hubAdministrator).pages.remove(hub.id, top.id);
 
     expect(await as(ann).deletedPages.list(hub.id)).toEqual([]);
     await expect(as(ann).deletedPages.restore(hub.id, top.id)).rejects.toMatchObject({ status: 404 });
+  });
+});
+
+describe("the fake API refuses a move as the server does", () => {
+  it("refuses a parent that is deleted or missing, and leaves the page where it was", async () => {
+    const { api, as, hub, top, ann } = hubWithPages();
+    const kept = api.state.pages.find((p) => p.title === "Kept")!;
+    await as(ann).pages.remove(hub.id, top.id);
+
+    for (const parentId of [top.id, "page-nowhere"]) {
+      await expect(api.pages.update(hub.id, kept.id, { parent_id: parentId })).rejects.toMatchObject({
+        status: 404,
+        message: "Parent page not found in this hub",
+      });
+    }
+    expect((await api.pages.get(hub.id, kept.id)).parent_id).toBeNull();
+  });
+
+  it("refuses putting a page under itself or under a page below it", async () => {
+    const { api, as, hub, top, child, ann } = hubWithPages();
+    as(ann);
+
+    await expect(api.pages.update(hub.id, top.id, { parent_id: top.id })).rejects.toMatchObject({
+      status: 400,
+      message: "A page cannot be its own parent",
+    });
+    await expect(api.pages.update(hub.id, top.id, { parent_id: child.id })).rejects.toMatchObject({
+      status: 400,
+      message: "Cannot set a descendant page as parent",
+    });
+    expect((await api.pages.get(hub.id, top.id)).parent_id).toBeNull();
   });
 });

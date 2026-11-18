@@ -10,10 +10,10 @@ import { ErrorBanner } from "@/components/ui/error-banner";
 import { Spinner } from "@/components/ui/spinner";
 import { useResource } from "@/components/ui/use-resource";
 import type { DeletedPageInTree, DeletedPageRead } from "@/lib/api";
-import { daysLeft } from "@/lib/deleted-pages";
+import { daysLeft, daysLeftSays, NOT_RESTORED_WHILE_ARCHIVED } from "@/lib/deleted-pages";
 import { canRestoreDeletedPages, canSeeDeletedPages } from "@/lib/permissions";
 import { displayName, formatDate } from "@/lib/utils";
-import { daysLeftSays, RestoreDeletedPageModal } from "../restore-deleted-page";
+import { RestoreDeletedPageModal } from "../restore-deleted-page";
 
 /**
  * A deleted page read before restoring it, as it was when it was deleted: the bar saying it is deleted, with the
@@ -57,7 +57,13 @@ export default function DeletedPageReader() {
             onRestore={canRestoreDeletedPages(myRole, hub) ? () => setRestoring(true) : undefined}
           />
           <div className="flex flex-1 overflow-hidden">
-            <PageContent html={deleted.data.content} hubId={hubId} pageId={pageId} attachments={deleted.data.attachments}>
+            <PageContent
+              html={deleted.data.content}
+              hubId={hubId}
+              pageId={pageId}
+              // A document of a deleted page is refused to everyone: a link to one in the text shows as unavailable.
+              attachments={deleted.data.attachments.filter((attachment) => attachment.is_image)}
+            >
               <header className="mb-4">
                 <h1 className="text-2xl font-bold text-[#0B1C30] mb-3">{deleted.data.title}</h1>
                 {deleted.data.attachments.length > 0 && (
@@ -80,7 +86,7 @@ export default function DeletedPageReader() {
                   <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-[#737686]">
                     Pages under it
                   </h3>
-                  <Tree hubId={hubId} pages={deleted.data.child_pages} />
+                  <PagesComingBack hubId={hubId} pages={deleted.data.child_pages} />
                 </nav>
               </aside>
             )}
@@ -104,7 +110,7 @@ function DeletedBar({ deleted, onRestore }: { deleted: DeletedPageRead; onRestor
         This page was deleted {deleted.deleted_with !== null && `with “${deleted.deleted_with}” `}by{" "}
         {displayName(deleted.deleted_by)} on {formatDate(deleted.deleted_at)} ·{" "}
         {daysLeftSays(daysLeft(deleted.restorable_until))}, until {formatDate(deleted.restorable_until)}.
-        {!onRestore && " Pages are not restored while the hub is archived."}
+        {!onRestore && ` ${NOT_RESTORED_WHILE_ARCHIVED}`}
       </p>
       {onRestore && (
         <Button size="sm" onClick={onRestore}>
@@ -116,7 +122,7 @@ function DeletedBar({ deleted, onRestore }: { deleted: DeletedPageRead; onRestor
 }
 
 /** The pages that would come back, each opening the same way; one the reader may not restore is named, not linked. */
-function Tree({ hubId, pages }: { hubId: string; pages: DeletedPageInTree[] }) {
+function PagesComingBack({ hubId, pages }: { hubId: string; pages: DeletedPageInTree[] }) {
   return (
     <ul className="space-y-1 text-[13px]">
       {pages.map((page) => (
@@ -130,7 +136,7 @@ function Tree({ hubId, pages }: { hubId: string; pages: DeletedPageInTree[] }) {
           )}
           {page.child_pages.length > 0 && (
             <div className="ml-3 mt-1">
-              <Tree hubId={hubId} pages={page.child_pages} />
+              <PagesComingBack hubId={hubId} pages={page.child_pages} />
             </div>
           )}
         </li>

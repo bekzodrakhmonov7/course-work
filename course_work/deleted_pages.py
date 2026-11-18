@@ -5,11 +5,10 @@ The rules about deleted pages themselves live in `course_work.services.pages`. R
 
 from uuid import UUID
 
-from fastapi import HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from course_work.archived_hubs import require_changeable
-from course_work.deps import get_hub_or_404, require_hub_access
+from course_work.deps import HUB_WRITE_ROLES, get_hub_or_404, require_hub_access, require_hub_role
 from course_work.models import HubMembership, HubRole, User
 from course_work.services.pages import DeletedPage, PageNotFound, Pages
 
@@ -47,10 +46,7 @@ async def require_to_list(session: AsyncSession, hub_id: UUID, user: User) -> Hu
     Hub administrators and editors have it; a viewer is refused (403).
     """
     await get_hub_or_404(session, hub_id)
-    membership = await require_hub_access(session, hub_id, user)
-    if membership.role not in (HubRole.admin, HubRole.editor):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient hub role")
-    return membership
+    return await require_hub_role(session, hub_id, user, HUB_WRITE_ROLES)
 
 
 async def require_to_read(session: AsyncSession, pages: Pages, hub_id: UUID, page_id: UUID, user: User) -> HubMembership:
@@ -61,10 +57,7 @@ async def require_to_read(session: AsyncSession, pages: Pages, hub_id: UUID, pag
     a page that does not exist).
     """
     await get_hub_or_404(session, hub_id)
-    membership = await require_hub_access(session, hub_id, user)
-    if not may_restore(await pages.deleted_page(hub_id, page_id), user, membership.role):
-        raise PageNotFound()
-    return membership
+    return await _require_reader(session, pages, hub_id, page_id, user)
 
 
 async def require_to_restore(session: AsyncSession, pages: Pages, hub_id: UUID, page_id: UUID, user: User) -> None:
@@ -72,5 +65,13 @@ async def require_to_restore(session: AsyncSession, pages: Pages, hub_id: UUID, 
 
     As `require_to_read`, then that the hub is not archived (403).
     """
-    await require_to_read(session, pages, hub_id, page_id, user)
-    require_changeable(await get_hub_or_404(session, hub_id))
+    hub = await get_hub_or_404(session, hub_id)
+    await _require_reader(session, pages, hub_id, page_id, user)
+    require_changeable(hub)
+
+
+async def _require_reader(session: AsyncSession, pages: Pages, hub_id: UUID, page_id: UUID, user: User) -> HubMembership:
+    membership = await require_hub_access(session, hub_id, user)
+    if not await may_read(pages, hub_id, page_id, user, membership.role):
+        raise PageNotFound()
+    return membership

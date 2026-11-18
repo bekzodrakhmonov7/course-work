@@ -6,8 +6,6 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, StringConstraints, computed_field, model_validator
 
 from course_work.models import (
-    RESTORABLE_DAYS_AT_LEAST,
-    RESTORABLE_DAYS_AT_MOST,
     GlobalRole,
     HubMembership,
     HubRole,
@@ -16,7 +14,7 @@ from course_work.models import (
     User,
 )
 from course_work.services.attachments import is_image
-from course_work.services.pages import DeletedPage, DeletedTree
+from course_work.services.pages import RESTORABLE_DAYS_AT_LEAST, RESTORABLE_DAYS_AT_MOST, DeletedPage, DeletedTree
 from course_work.services.two_step_sign_in import REMEMBERED_BROWSER_DAYS_AT_LEAST, REMEMBERED_BROWSER_DAYS_AT_MOST
 
 

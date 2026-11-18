@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from typing import NamedTuple
 from uuid import UUID
 
 from sqlalchemy import delete, select, update
@@ -424,12 +425,12 @@ class Pages:
         for gone in erased:
             self._defer(self._search_index.sync_page, gone)
 
-    async def _tree(self, hub_id: UUID) -> dict[UUID, tuple[UUID | None, UUID | None]]:
+    async def _tree(self, hub_id: UUID) -> _Tree:
         """Every page of the hub, deleted or not: its parent and its deletion, by its id."""
         rows = await self._session.execute(
             select(Page.id, Page.parent_id, Page.deletion_id).where(Page.hub_id == hub_id)
         )
-        return {page_id: (parent_id, deletion_id) for page_id, parent_id, deletion_id in rows}
+        return {page_id: _InTree(parent_id, deletion_id) for page_id, parent_id, deletion_id in rows}
 
     async def _exists(self, hub_id: UUID, page_id: UUID) -> bool:
         found = await self._session.scalar(
@@ -498,36 +499,43 @@ class Pages:
         return await self.get(hub_id, page_id)
 
 
-# The pages of a hub as `Pages._tree` reads them: parent and deletion by page id.
-_Tree = dict[UUID, tuple[UUID | None, UUID | None]]
+class _InTree(NamedTuple):
+    """Where a page stands in its hub as `Pages._tree` reads it."""
+
+    parent_id: UUID | None
+    deletion_id: UUID | None
+
+
+# The pages of a hub, deleted or not, by page id.
+_Tree = dict[UUID, _InTree]
 
 
 def _comes_back_with(page_id: UUID, tree: _Tree) -> list[UUID]:
     """The deleted page and every page under it that it would bring back: those of the same deletion, reached through them."""
-    deletion_id = tree[page_id][1]
+    deletion_id = tree[page_id].deletion_id
     found = [page_id]
     layer = [page_id]
     while layer:
         layer = [
             child
-            for child, (parent_id, child_deletion_id) in tree.items()
-            if parent_id in layer and child_deletion_id == deletion_id and child not in found
+            for child, in_tree in tree.items()
+            if in_tree.parent_id in layer and in_tree.deletion_id == deletion_id and child not in found
         ]
         found.extend(layer)
     return found
 
 
 def _parent_is_deleted(page_id: UUID, tree: _Tree) -> bool:
-    parent_id = tree[page_id][0]
-    return parent_id is not None and tree[parent_id][1] is not None
+    parent_id = tree[page_id].parent_id
+    return parent_id is not None and tree[parent_id].deletion_id is not None
 
 
 def _above_in_its_deletion(page_id: UUID, tree: _Tree) -> list[UUID]:
     """The pages above the deleted page that are of its deletion, nearest first; the last is the page that was deleted."""
-    deletion_id = tree[page_id][1]
+    deletion_id = tree[page_id].deletion_id
     found: list[UUID] = []
-    parent_id = tree[page_id][0]
-    while parent_id is not None and tree[parent_id][1] == deletion_id and parent_id not in found:
+    parent_id = tree[page_id].parent_id
+    while parent_id is not None and tree[parent_id].deletion_id == deletion_id and parent_id not in found:
         found.append(parent_id)
-        parent_id = tree[parent_id][0]
+        parent_id = tree[parent_id].parent_id
     return found
