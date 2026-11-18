@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from course_work.archived_hubs import require_changeable
 from course_work.deps import HUB_WRITE_ROLES, get_hub_or_404, require_hub_access, require_hub_role
-from course_work.models import Hub, HubMembership, HubRole, User
+from course_work.models import HubMembership, HubRole, User
 from course_work.services.pages import DeletedPage, PageNotFound, Pages
 
 
@@ -56,7 +56,8 @@ async def require_to_read(session: AsyncSession, pages: Pages, hub_id: UUID, pag
     that the page is a deleted page the user may restore (`PageNotFound` otherwise, as for
     a page that does not exist).
     """
-    return await _require_reader(session, pages, await get_hub_or_404(session, hub_id), page_id, user)
+    await get_hub_or_404(session, hub_id)
+    return await _require_reader(session, pages, hub_id, page_id, user)
 
 
 async def require_to_restore(session: AsyncSession, pages: Pages, hub_id: UUID, page_id: UUID, user: User) -> None:
@@ -65,12 +66,12 @@ async def require_to_restore(session: AsyncSession, pages: Pages, hub_id: UUID, 
     As `require_to_read`, then that the hub is not archived (403).
     """
     hub = await get_hub_or_404(session, hub_id)
-    await _require_reader(session, pages, hub, page_id, user)
+    await _require_reader(session, pages, hub_id, page_id, user)
     require_changeable(hub)
 
 
-async def _require_reader(session: AsyncSession, pages: Pages, hub: Hub, page_id: UUID, user: User) -> HubMembership:
-    membership = await require_hub_access(session, hub.id, user)
-    if not await may_read(pages, hub.id, page_id, user, membership.role):
+async def _require_reader(session: AsyncSession, pages: Pages, hub_id: UUID, page_id: UUID, user: User) -> HubMembership:
+    membership = await require_hub_access(session, hub_id, user)
+    if not await may_read(pages, hub_id, page_id, user, membership.role):
         raise PageNotFound()
     return membership
