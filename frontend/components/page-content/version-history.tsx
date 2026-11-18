@@ -93,7 +93,8 @@ export function VersionHistory({ latestNumber, versions, loading, open, onOpenCh
 
 export interface ViewingVersionBannerProps {
   version: PageVersionPublic;
-  onRestore: () => void;
+  /** Left out for a reader who may not restore: a viewer, or anyone in an archived hub. */
+  onRestore?: () => void;
   onBack: () => void;
   restoring?: boolean;
   error?: string | null;
@@ -109,13 +110,15 @@ export function ViewingVersionBanner({ version, onRestore, onBack, restoring = f
           {timeAgo(version.created_at)} — not the latest.
         </div>
         <div className="flex items-center gap-2 shrink-0">
-          <button
-            onClick={onRestore}
-            disabled={restoring}
-            className="inline-flex items-center justify-center rounded-md bg-[#2563EB] px-3 py-1.5 text-sm font-medium text-white hover:bg-[#1D4ED8] active:scale-[0.98] transition-all disabled:opacity-60"
-          >
-            {restoring ? "Restoring..." : "Restore this version"}
-          </button>
+          {onRestore && (
+            <button
+              onClick={onRestore}
+              disabled={restoring}
+              className="inline-flex items-center justify-center rounded-md bg-[#2563EB] px-3 py-1.5 text-sm font-medium text-white hover:bg-[#1D4ED8] active:scale-[0.98] transition-all disabled:opacity-60"
+            >
+              {restoring ? "Restoring..." : "Restore this version"}
+            </button>
+          )}
           <button
             onClick={onBack}
             className="inline-flex items-center justify-center rounded-md bg-white border border-[#C3C6D7] px-3 py-1.5 text-sm font-medium text-[#0B1C30] hover:bg-[#F1F4FF] active:scale-[0.98] transition-all"

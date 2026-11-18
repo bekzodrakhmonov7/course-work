@@ -16,6 +16,7 @@ from fastapi import APIRouter, Depends, File, Request, Response, UploadFile, sta
 from fastapi.routing import APIRoute
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from course_work.archived_hubs import require_changeable
 from course_work.deps import (
     HUB_READ_ROLES,
     HUB_WRITE_ROLES,
@@ -76,6 +77,13 @@ async def _require_role(
     await require_hub_role(session, hub_id, user, roles)
 
 
+async def _require_to_change(session: AsyncSession, hub_id: UUID, user: User) -> None:
+    """Require a hub role that changes attachments, in a hub that can be changed. The hub role is checked first."""
+    hub = await get_hub_or_404(session, hub_id)
+    await require_hub_role(session, hub_id, user, HUB_WRITE_ROLES)
+    require_changeable(hub)
+
+
 def encode_content_disposition(filename: str, disposition: str = "attachment") -> str:
     """RFC 6266 compliant Content-Disposition with percent-encoded filename*.
 
@@ -102,7 +110,7 @@ async def upload_attachment(
     attachments: Attachments = Depends(get_attachments),
     current_user: User = Depends(get_current_user),
 ) -> Attachment:
-    await _require_role(session, hub_id, current_user, HUB_WRITE_ROLES)
+    await _require_to_change(session, hub_id, current_user)
     # One byte past the largest limit is enough for `Attachments` to refuse the
     # file as too large, whatever length the request declared, or none.
     data = await file.read(LARGEST_ATTACHMENT_BYTES + 1)
@@ -201,5 +209,5 @@ async def delete_attachment(
     attachments: Attachments = Depends(get_attachments),
     current_user: User = Depends(get_current_user),
 ) -> None:
-    await _require_role(session, hub_id, current_user, HUB_WRITE_ROLES)
+    await _require_to_change(session, hub_id, current_user)
     await attachments.delete(hub_id, page_id, attachment_id)

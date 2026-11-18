@@ -35,7 +35,7 @@ export function WikiSidebar() {
   const hubReady = activeHub.status === "ready" && activeHub.hubId === hubId;
   const pages = hubReady ? activeHub.pages : [];
   // Above the hub gate, so the state is checked here instead of through useHubPermissions().
-  const showNewPage = hubReady && canEditPages(activeHub.myRole);
+  const showNewPage = hubReady && canEditPages(activeHub.myRole, activeHub.hub);
   const { sessions: chatSessions, remove: removeChatSession } = useChatSessions();
   const loading = hubsStatus === "loading" && hubs.length === 0;
   // Hubs start expanded; this holds the ones the user folded.

@@ -7,7 +7,7 @@
 // hub role alone decides: the global role gives nothing there (docs/adr/0008).
 // System administrators are peers: none has more standing than another.
 
-import type { GlobalRole, MyHubRole, UserPublic } from "@/lib/api";
+import type { GlobalRole, HubPublic, MyHubRole, UserPublic } from "@/lib/api";
 
 /** The signed-in user, or nobody. Nobody may do anything. */
 type Actor = Pick<UserPublic, "id" | "role"> | null | undefined;
@@ -48,12 +48,15 @@ export function canResetAuthenticator(actor: Actor, target: Pick<UserPublic, "id
 
 // ---- Questions about the signed-in user inside the active hub ----
 
-/** Editors and hub administrators may create, edit, delete and restore pages. */
-export function canEditPages(myRole: MyHubRole): boolean {
-  return myRole.role === "editor" || myRole.role === "admin";
+/**
+ * Editors and hub administrators may create, edit, delete and restore pages and their attachments,
+ * unless the hub is archived: an archived hub is read-only for everyone.
+ */
+export function canEditPages(myRole: MyHubRole, hub: Pick<HubPublic, "archived_at">): boolean {
+  return !hub.archived_at && (myRole.role === "editor" || myRole.role === "admin");
 }
 
-/** Hub administrators may change the membership and settings of their hub. */
+/** Hub administrators may change the membership and settings of their hub, archived or not. */
 export function canManageHub(myRole: MyHubRole): boolean {
   return myRole.role === "admin";
 }
