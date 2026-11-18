@@ -9,10 +9,10 @@ import { ErrorBanner } from "@/components/ui/error-banner";
 import { Spinner } from "@/components/ui/spinner";
 import { useResource } from "@/components/ui/use-resource";
 import type { DeletedPagePublic } from "@/lib/api";
-import { daysLeft } from "@/lib/deleted-pages";
+import { daysLeft, daysLeftSays, NOT_RESTORED_WHILE_ARCHIVED, pagesUnderSays } from "@/lib/deleted-pages";
 import { canRestoreDeletedPages, canSeeDeletedPages } from "@/lib/permissions";
 import { displayName, formatDate } from "@/lib/utils";
-import { daysLeftSays, pagesUnder, RestoreDeletedPageModal } from "./restore-deleted-page";
+import { RestoreDeletedPageModal } from "./restore-deleted-page";
 
 /**
  * The hub's deleted pages that can still be restored, each with its facts and, where it may be, a Restore button.
@@ -45,9 +45,7 @@ export default function DeletedPagesPage() {
           <div>
             <h1 className="text-2xl font-semibold text-[#0B1C30]">Deleted pages</h1>
             <p className="mt-1 text-[13px] text-[#737686]">
-              {mayRestore
-                ? "A deleted page comes back with the pages that went with it."
-                : "Pages are not restored while the hub is archived."}
+              {mayRestore ? "A deleted page comes back with the pages that went with it." : NOT_RESTORED_WHILE_ARCHIVED}
             </p>
           </div>
           {deleted.status === "error" ? (
@@ -72,7 +70,7 @@ export default function DeletedPagesPage() {
                     <p className="text-[12px] text-[#737686]">
                       Deleted {entry.deleted_with !== null && `with “${entry.deleted_with}” `}by{" "}
                       {displayName(entry.deleted_by)} on {formatDate(entry.deleted_at)} ·{" "}
-                      {pagesUnder(entry.pages_under)} · {daysLeftSays(daysLeft(entry.restorable_until))}, until{" "}
+                      {pagesUnderSays(entry.pages_under)} ·{daysLeftSays(daysLeft(entry.restorable_until))}, until{" "}
                       {formatDate(entry.restorable_until)}
                     </p>
                   </div>
