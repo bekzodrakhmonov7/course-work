@@ -2,7 +2,7 @@
 
 import { useParams, useRouter } from "next/navigation";
 import { useActiveHub, useActivePage, useApiClient, useHubPermissions, WikiTopbar } from "@/components/shell";
-import { AttachmentList } from "@/components/attachments";
+import { AttachmentList, NotSearchableMark } from "@/components/attachments";
 import { Icon } from "@/components/ui/icon";
 import { PageContent, VersionHistory, ViewingVersionBanner, useVersionHistory } from "@/components/page-content";
 import { displayName, timeAgo } from "@/lib/utils";
@@ -13,7 +13,7 @@ export default function PageReaderPage() {
   const router = useRouter();
   const api = useApiClient();
   const { hub, refreshPages } = useActiveHub();
-  const { canEditPages } = useHubPermissions();
+  const { canEditPages, canSeeIndexStatus } = useHubPermissions();
   const { page, replace } = useActivePage();
 
   const history = useVersionHistory({
@@ -64,7 +64,13 @@ export default function PageReaderPage() {
         hubId={hubId}
         pageId={pageId}
         attachments={page.attachments}
-        belowBody={<AttachmentList hubId={hubId} pageId={pageId} />}
+        belowBody={
+          <AttachmentList
+            hubId={hubId}
+            pageId={pageId}
+            mark={canSeeIndexStatus ? (attachment) => <NotSearchableMark attachment={attachment} /> : undefined}
+          />
+        }
       >
         <header className="mb-4">
           <h1 className="text-2xl font-bold text-[#0B1C30] mb-3">{shown.title}</h1>

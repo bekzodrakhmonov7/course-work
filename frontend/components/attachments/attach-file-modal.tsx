@@ -6,6 +6,7 @@ import { Icon } from "@/components/ui/icon";
 import { ErrorBanner } from "@/components/ui/error-banner";
 import { useApi } from "@/components/auth-provider";
 import type { AttachmentPublic } from "@/lib/api";
+import { attachmentTypeOf } from "@/lib/attachment-types";
 import { checkFile, formatSize } from "./allow-list";
 
 interface AttachFileModalProps {
@@ -117,6 +118,17 @@ export function AttachFileModal({
           </span>
         </button>
       )}
+      {chosen && !attachmentTypeOf(chosen.file.name.trim())?.searchable && <NotSearchableNotice />}
     </FormModal>
+  );
+}
+
+/** Said before a file of a type that is not searchable is sent. DESIGN.md: Body XS, On Surface Variant. */
+function NotSearchableNotice() {
+  return (
+    <p className="flex items-center gap-1.5 text-[13px] text-[#434655]">
+      <Icon name="info" className="text-[16px] text-[#565E74] shrink-0" />
+      The assistant will not answer from this file.
+    </p>
   );
 }

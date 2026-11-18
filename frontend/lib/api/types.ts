@@ -160,6 +160,8 @@ export interface AttachmentPublic {
   created_at: string;
   updated_at: string;
   is_image: boolean;
+  /** Whether its attachment type gives passages; follows from the type, nothing is stored for it. */
+  is_searchable: boolean;
   /** How many attachment versions it has, and the number of the one answers come from. */
   version_count: number;
   current_version_number: number;

@@ -39,6 +39,7 @@ function attachment(overrides: Partial<AttachmentPublic>): AttachmentPublic {
     created_at: "2026-11-01T09:00:00Z",
     updated_at: "2026-11-01T09:00:00Z",
     is_image: false,
+    is_searchable: true,
     version_count: 1,
     current_version_number: 1,
     ...overrides,
@@ -60,6 +61,7 @@ const PICTURE = attachment({
   content_type: "image/png",
   file_size: 512,
   is_image: true,
+  is_searchable: false,
   created_at: "2026-10-30T09:00:00Z",
 });
 const REPORT_VERSIONS: AttachmentVersionPublic[] = [
@@ -74,6 +76,16 @@ const REPORT_VERSIONS: AttachmentVersionPublic[] = [
  */
 function renderThePage(
   role: HubRole,
+  options: { attachments?: AttachmentPublic[]; archived?: boolean } = {}
+) {
+  const seeded = seedThePage(role, options);
+  renderSeeded(seeded.api);
+  return seeded;
+}
+
+/** The hub "Docs" and its page "Doc" as `renderThePage` has them, not yet rendered. */
+function seedThePage(
+  role: HubRole,
   { attachments = [REPORT, PICTURE], archived = false }: { attachments?: AttachmentPublic[]; archived?: boolean } = {}
 ) {
   const hub = fakeHub({ name: "Docs", archived_at: archived ? "2026-11-17T09:30:00Z" : null });
@@ -87,6 +99,10 @@ function renderThePage(
     attachmentVersions: { [REPORT.id]: REPORT_VERSIONS },
   });
   api.state.members.push(fakeMembership(hub.id, user.id, role));
+  return { api, hub, page };
+}
+
+function renderSeeded(api: FakeApi) {
   renderWithApi(
     <WikiProviders>
       <HubLayout>
@@ -97,7 +113,6 @@ function renderThePage(
     </WikiProviders>,
     api
   );
-  return { api, hub, page };
 }
 
 /** The names of the files the browser is handed as downloads from now on, in order. */
@@ -200,6 +215,42 @@ describe("the page's list of attachments", () => {
       await waitFor(() => expect(saved).toEqual(["report (version 1).pdf", "diagram.png"]));
     }
   );
+
+  it.each<[HubRole, boolean]>([
+    ["editor", false],
+    ["admin", false],
+    ["editor", true],
+    ["admin", true],
+  ])(
+    "shows a member with hub role %s (archived hub: %s) \"not searchable\" beside an attachment of a type that gives no passages, and beside no other",
+    async (role, archived) => {
+      renderThePage(role, { archived });
+
+      const [report, picture] = within(await attachmentList()).getAllByRole("listitem");
+      expect(within(picture).getByText("not searchable")).toBeTruthy();
+      expect(within(report).queryByText("not searchable")).toBeNull();
+    }
+  );
+
+  it.each([false, true])("shows a viewer no \"not searchable\" mark (archived hub: %s)", async (archived) => {
+    renderThePage("viewer", { archived });
+
+    await attachmentList();
+    expect(screen.queryByText("not searchable")).toBeNull();
+  });
+
+  it("downloads an uploaded RTF and marks it \"not searchable\"", async () => {
+    const { api, hub, page } = seedThePage("editor", { attachments: [] });
+    await api.attachments.upload(hub.id, page.id, new File(["{\\rtf1\\ansi Oolong.}"], "letter.rtf"));
+    renderSeeded(api);
+    const saved = savedFiles();
+
+    const [letter] = within(await attachmentList()).getAllByRole("listitem");
+    expect(within(letter).getByText("not searchable")).toBeTruthy();
+    fireEvent.click(within(letter).getByRole("button", { name: "Download letter.rtf" }));
+
+    await waitFor(() => expect(saved).toEqual(["letter.rtf"]));
+  });
 
   it("says plainly that a page has no attachments, without an empty list", async () => {
     renderThePage("editor", { attachments: [] });

@@ -201,12 +201,14 @@ Editor uses a **minimal full-width** layout:
 - Metadata line: last updated time, author, version history dropdown (`text-[13px]`)
 - HTML rendered content: `max-w-5xl`, 13px body, compact heading scale
 - Under the content, the page's attachments, for every member: the heading "Attachments" (Label SM, Secondary, uppercase), then a card with one row per attachment: the name (Body XS, On Surface), the size and, for more than one, "N versions" (Body XS, Secondary), and a download icon button. A row opens to its attachment versions on Surface Container Low, newest first: "Version N", a Tertiary "Current" badge on the current one, uploader, time, size and a download. A page without attachments says "This page has no attachments."; a refused request shows its message in the error banner
+- Beside the name of an attachment whose attachment type is not searchable, editors and hub administrators (not viewers) see a "not searchable" pill: Label SM, Secondary on Surface Container High
 - Auto-generated TOC sidebar (right, `w-48`) on large screens
 - Footer: minimal — just copyright or nothing (no likes/share/views — no backend support)
 
 ### Wiki Editor (`/hubs/[hubId]/pages/[pageId]/edit`)
 - Minimal top bar: `h-12`, back arrow, hub name, Cancel/Save/Close buttons
 - Formatting toolbar: Bold, Italic, H1-H3, Lists, Blockquote, Code Block, Link, Attach (`p-1.5` icon buttons)
+- The Attach dialog, once a file of a type that is not searchable is picked, says "The assistant will not answer from this file." under it (Body XS, On Surface Variant, with an info icon in Secondary)
 - Single-pane Tiptap editor: `max-w-5xl`, 13px body, compact heading scale
 - Footer: word count (no Draft badge — no publish workflow in backend)
 

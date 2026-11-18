@@ -776,6 +776,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
           created_at: now(),
           updated_at: now(),
           is_image: kind.isImage,
+          is_searchable: kind.searchable,
           version_count: 1,
           current_version_number: 1,
         };

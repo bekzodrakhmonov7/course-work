@@ -67,3 +67,11 @@ export function canEditPages(myRole: MyHubRole, hub: Pick<HubPublic, "archived_a
 export function canManageHub(myRole: MyHubRole): boolean {
   return myRole.role === "admin";
 }
+
+/**
+ * Editors and hub administrators see the index status of attachments, such as "not searchable",
+ * archived hub or not; viewers do not.
+ */
+export function canSeeIndexStatus(myRole: MyHubRole): boolean {
+  return myRole.role === "editor" || myRole.role === "admin";
+}

@@ -2,20 +2,29 @@
  * The attachment types the wiki accepts, told by the file name's extension.
  * Mirrors course_work/services/attachments/_types.py; the server stays
  * authoritative. SVG, HTML and XML are left out on purpose: a browser runs
- * what they carry.
+ * what they carry. Images, legacy Word and RTF are not searchable: the wiki
+ * reads no text from them.
  */
 
 export interface AttachmentType {
   contentType: string;
   /** The extensions of the file names it is told by, lower case. */
   extensions: readonly string[];
+  /** Whether its text becomes passages of the search index; the others are only kept, downloaded or shown. */
+  searchable: boolean;
   isImage: boolean;
   isText: boolean;
 }
 
-const type = (contentType: string, extensions: string[], kind: "document" | "text" | "image" = "document") => ({
+const type = (
+  contentType: string,
+  extensions: string[],
+  kind: "document" | "text" | "image" = "document",
+  searchable = kind !== "image"
+) => ({
   contentType,
   extensions,
+  searchable,
   isImage: kind === "image",
   isText: kind === "text",
 });
@@ -23,10 +32,10 @@ const type = (contentType: string, extensions: string[], kind: "document" | "tex
 export const ATTACHMENT_TYPES: readonly AttachmentType[] = [
   type("application/pdf", ["pdf"]),
   type("application/vnd.openxmlformats-officedocument.wordprocessingml.document", ["docx"]),
-  type("application/msword", ["doc"]),
+  type("application/msword", ["doc"], "document", false),
   type("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", ["xlsx"]),
   type("application/vnd.openxmlformats-officedocument.presentationml.presentation", ["pptx"]),
-  type("application/rtf", ["rtf"]),
+  type("application/rtf", ["rtf"], "document", false),
   type("text/markdown", ["md"], "text"),
   type("text/plain", ["txt"], "text"),
   type("text/csv", ["csv"], "text"),
