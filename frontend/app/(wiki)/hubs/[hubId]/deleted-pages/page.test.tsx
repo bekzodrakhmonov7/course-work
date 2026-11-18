@@ -114,10 +114,40 @@ describe("the Deleted pages screen", () => {
     expect(screen.getByText("Pages are not restored while the hub is archived.")).toBeTruthy();
   });
 
-  it.each(["editor", "viewer"] as const)("sends a member with hub role %s back to the hub", async (role) => {
-    const { hub } = await deletedPagesAs(role);
+  it("sends a viewer back to the hub", async () => {
+    const { hub } = await deletedPagesAs("viewer");
 
     await waitFor(() => expect(replace).toHaveBeenCalledWith(`/hubs/${hub.id}`));
     expect(screen.queryByRole("listitem")).toBeNull();
+  });
+
+  it("shows an editor their page that went with another's page, with the page it was deleted with, and restores it", async () => {
+    const hub = fakeHub({ name: "Docs" });
+    const dept = fakePage({ hub_id: hub.id, title: "Dept", created_by_id: ann.id });
+    const budget = fakePage({ hub_id: hub.id, title: "Budget", parent_id: dept.id });
+    params.hubId = hub.id;
+    const { api, user } = signedInFakeApi({ hubs: [hub], pages: [dept, budget], users: [ann] });
+    budget.created_by_id = user.id;
+    api.state.members.push(fakeMembership(hub.id, user.id, "editor"), fakeMembership(hub.id, ann.id, "editor"));
+    api.state.currentUser = ann;
+    await api.pages.remove(hub.id, dept.id);
+    api.state.currentUser = user;
+    renderWithApi(
+      <WikiProviders>
+        <HubLayout>
+          <DeletedPagesPage />
+        </HubLayout>
+      </WikiProviders>,
+      api
+    );
+
+    const entry = await screen.findByRole("listitem", { name: "Budget" });
+    expect(screen.getAllByRole("listitem")).toHaveLength(1);
+    expect(entry.textContent).toContain("Deleted with “Dept” by Ann on");
+    fireEvent.click(within(entry).getByRole("button", { name: "Restore" }));
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Restore" }));
+
+    await waitFor(() => expect(push).toHaveBeenCalledWith(`/hubs/${hub.id}/pages/${budget.id}`));
+    expect((await api.pages.list(hub.id)).map((p) => [p.title, p.parent_id])).toEqual([["Budget", null]]);
   });
 });

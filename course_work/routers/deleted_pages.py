@@ -28,8 +28,7 @@ async def list_deleted_pages(
     membership = await require_to_list(session, hub_id, current_user)
     return [
         DeletedPagePublic.of(deleted)
-        for deleted in await pages.deleted(hub_id)
-        if may_restore(deleted, current_user, membership.role)
+        for deleted in await pages.deleted(hub_id, lambda deleted: may_restore(deleted, current_user, membership.role))
     ]
 
 

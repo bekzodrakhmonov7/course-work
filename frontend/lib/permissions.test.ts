@@ -105,7 +105,7 @@ describe("questions about the signed-in user inside a hub", () => {
 
   it.each<[HubRole, boolean]>([
     ["viewer", false],
-    ["editor", false],
+    ["editor", true],
     ["admin", true],
   ])("hub role %s: canSeeDeletedPages and canRestoreDeletedPages → %s, but nobody restores in an archived hub", (role, may) => {
     const myRole: MyHubRole = { role };
