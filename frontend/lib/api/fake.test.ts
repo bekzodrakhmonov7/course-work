@@ -949,3 +949,56 @@ describe("createFakeApi decides the two-step sign-in requirement as the server d
     expect(root.has_authenticator).toBe(false);
   });
 });
+
+describe("createFakeApi resets an authenticator as the server does", () => {
+  /** Root, a system administrator and signed in, and Nina, a user; both have authenticators. */
+  const wiki = (requirement: "required" | "optional" = "optional") => {
+    const root = fakeUser({ email: "root@example.com", role: "admin", has_authenticator: true });
+    const nina = fakeUser({ email: "nina@example.com", has_authenticator: true });
+    return { root, nina, api: createFakeApi({ users: [root, nina], currentUser: root, requirement }) };
+  };
+
+  it("removes the authenticator, the recovery codes and the remembered browsers, and the password alone signs in", async () => {
+    const { api, root, nina } = wiki();
+    api.state.recoveryCodes[nina.id] = ["AAAA-BBBB-CCCC-DDDD"];
+    api.state.rememberedBrowsers[nina.id] = ["a-token"];
+
+    await api.users.resetAuthenticator(nina.id);
+
+    expect(nina.has_authenticator).toBe(false);
+    expect(api.state.recoveryCodes[nina.id]).toBeUndefined();
+    expect(api.state.rememberedBrowsers[nina.id]).toBeUndefined();
+    expect(root.has_authenticator).toBe(true);
+    expect((await api.auth.signIn("nina@example.com", "password")).user.set_up_due).toBe(false);
+  });
+
+  it("while required, the user reset gets a set-up session at the next sign-in", async () => {
+    const { api, nina } = wiki("required");
+
+    await api.users.resetAuthenticator(nina.id);
+
+    expect((await api.auth.signIn("nina@example.com", "password")).user.set_up_due).toBe(true);
+  });
+
+  it("refuses one's own, a user without an authenticator, and anyone who is not a system administrator", async () => {
+    const { api, root, nina } = wiki();
+
+    await expect(api.users.resetAuthenticator(root.id)).rejects.toMatchObject({
+      status: 400,
+      message: "System administrators cannot reset their own authenticator",
+    });
+    expect(root.has_authenticator).toBe(true);
+
+    api.state.currentUser = nina;
+    await expect(api.users.resetAuthenticator(root.id)).rejects.toMatchObject({ status: 403 });
+    expect(root.has_authenticator).toBe(true);
+
+    api.state.currentUser = root;
+    nina.has_authenticator = false;
+    await expect(api.users.resetAuthenticator(nina.id)).rejects.toMatchObject({
+      status: 409,
+      code: "no_authenticator",
+      message: "This user has no authenticator set up.",
+    });
+  });
+});

@@ -41,6 +41,11 @@ export function canChangeGlobalRoleAndActiveState(actor: Actor, target: Pick<Use
   return !!actor && isSystemAdministrator(actor.role) && actor.id !== target.id;
 }
 
+/** May `actor` reset `target`'s authenticator? By the same rule, and only when there is one to reset. */
+export function canResetAuthenticator(actor: Actor, target: Pick<UserPublic, "id" | "has_authenticator">): boolean {
+  return target.has_authenticator && canChangeGlobalRoleAndActiveState(actor, target);
+}
+
 // ---- Questions about the signed-in user inside the active hub ----
 
 /** Editors and hub administrators may create, edit, delete and restore pages. */

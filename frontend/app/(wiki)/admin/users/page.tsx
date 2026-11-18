@@ -21,7 +21,7 @@ import {
   type GlobalRole,
 } from "@/lib/api";
 import { formatDate } from "@/lib/utils";
-import { canChangeGlobalRoleAndActiveState, canSeeAdminArea } from "@/lib/permissions";
+import { canChangeGlobalRoleAndActiveState, canResetAuthenticator, canSeeAdminArea } from "@/lib/permissions";
 import { GLOBAL_ROLE_LABELS } from "./global-role-labels";
 import { InvitationList } from "./invitation-list";
 
@@ -46,6 +46,8 @@ export default function AdminUsersPage() {
   // The deactivated user whose address was just invited: nobody was invited, the page asks about them instead.
   const [reactivating, setReactivating] = useState<DeactivatedUser | null>(null);
   const [editingUser, setEditingUser] = useState<UserPublic | null>(null);
+  // The user whose authenticator the page is asking to reset.
+  const [resetting, setResetting] = useState<UserPublic | null>(null);
   const replaceUser = (updated: UserPublic) =>
     usersRes.setData((prev) => prev.map((u) => (u.id === updated.id ? updated : u)));
 
@@ -102,8 +104,9 @@ export default function AdminUsersPage() {
                   <Th>Email</Th>
                   <Th>Role</Th>
                   <Th>Status</Th>
+                  <Th>Authenticator</Th>
                   <Th>Created</Th>
-                  <Th className="w-16 text-right">Action</Th>
+                  <Th className="w-24 text-right">Action</Th>
                 </Tr>
               </Thead>
               <Tbody>
@@ -125,10 +128,20 @@ export default function AdminUsersPage() {
                         <Badge variant="inactive">Inactive</Badge>
                       )}
                     </Td>
+                    <Td className="text-[#434655]">{u.has_authenticator ? "Set up" : "Not set up"}</Td>
                     <Td className="text-[#737686]">
                       {formatDate(u.created_at)}
                     </Td>
                     <Td className="text-right">
+                      {canResetAuthenticator(user, u) && (
+                        <button
+                          onClick={() => setResetting(u)}
+                          className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-[#737686] transition-colors hover:bg-[#F1F4FF] hover:text-[#BA1A1A]"
+                          title="Reset authenticator"
+                        >
+                          <Icon name="phonelink_erase" className="text-[18px]" />
+                        </button>
+                      )}
                       <button
                         onClick={() => setEditingUser(u)}
                         className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-[#737686] transition-colors hover:bg-[#F1F4FF] hover:text-[#2563EB]"
@@ -160,6 +173,14 @@ export default function AdminUsersPage() {
 
       {reactivating && (
         <ReactivateModal user={reactivating} onClose={() => setReactivating(null)} onReactivated={replaceUser} />
+      )}
+
+      {resetting && (
+        <ResetAuthenticatorModal
+          user={resetting}
+          onClose={() => setResetting(null)}
+          onReset={() => replaceUser({ ...resetting, has_authenticator: false })}
+        />
       )}
 
       {editingUser && (
@@ -292,6 +313,45 @@ function ReactivateModal({
       </p>
       <p className="text-[13px] text-[#737686]">
         They sign in with the password they had and get back their global role and hub memberships. No email is sent.
+      </p>
+    </FormModal>
+  );
+}
+
+/** Asks whether to reset the user's authenticator. Cancel changes nothing. */
+function ResetAuthenticatorModal({
+  user,
+  onClose,
+  onReset,
+}: {
+  user: UserPublic;
+  onClose: () => void;
+  onReset: () => void;
+}) {
+  const api = useApiClient();
+
+  async function submit() {
+    await api.users.resetAuthenticator(user.id);
+    onReset();
+  }
+
+  return (
+    <FormModal
+      title="Reset authenticator?"
+      isOpen
+      onClose={onClose}
+      onSubmit={submit}
+      submitLabel="Reset authenticator"
+      pendingLabel="Resetting..."
+      errorFallback="Failed to reset the authenticator"
+    >
+      <p className="text-sm text-[#0B1C30]">
+        {user.full_name ? `${user.full_name} (${user.email})` : user.email} will sign in with the password alone, or set
+        up an authenticator again if two-step sign-in is required.
+      </p>
+      <p className="text-[13px] text-[#737686]">
+        Their authenticator stops working, and so do their recovery codes. Every browser asks them for a code again.
+        They are told by email.
       </p>
     </FormModal>
   );
