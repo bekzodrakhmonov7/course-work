@@ -172,7 +172,8 @@ class Lockouts:
         await self.end_lockout_of(user)
         email = user.email
         await self._session.commit()
-        logger.info("Unlock link used: sign-in is open again for %r", email)
+        # A warning, as the start of a lockout is: the application sets up no logging, so INFO is never written.
+        logger.warning("Unlock link used: sign-in is open again for %r", email)
 
     async def request_unlock_link(self, *, email: str) -> None:
         """Email the active user with this address an unlock link, if the address is locked out now.

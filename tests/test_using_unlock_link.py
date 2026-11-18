@@ -183,6 +183,9 @@ async def test_the_use_of_an_unlock_link_is_written_to_the_application_log_with_
     written = [
         record.getMessage()
         for record in caplog.records
-        if "nlock link" in record.getMessage() and "nina@example.com" in record.getMessage()
+        # A warning: the application sets up no logging, so nothing below a warning reaches the operator.
+        if record.levelname == "WARNING"
+        and "nlock link" in record.getMessage()
+        and "nina@example.com" in record.getMessage()
     ]
     assert len(written) == 1
