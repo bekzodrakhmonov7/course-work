@@ -4,6 +4,7 @@ The `sessions` fixture is in tests/conftest.py.
 """
 
 import uuid
+from datetime import datetime, timezone
 
 import pytest
 from sqlalchemy import delete, update
@@ -450,6 +451,154 @@ async def test_saving_and_deleting_content_over_http_keeps_the_index_in_step(ses
         deleted = await client.delete(f"{pages_url}/{page_id}", headers=headers)
         assert deleted.status_code == 204, deleted.text
         assert await indexed_texts(index, hub) == []
+
+
+# ---------- archived hubs ----------
+
+
+async def set_archived(sessions, hub_id: uuid.UUID, archived: bool = True) -> None:
+    async with sessions() as session:
+        archived_at = datetime(2026, 11, 17, 9, 30, tzinfo=timezone.utc) if archived else None
+        await session.execute(update(Hub).where(Hub.id == hub_id).values(archived_at=archived_at))
+        await session.commit()
+
+
+async def test_syncing_a_page_of_an_archived_hub_changes_nothing_in_the_index(sessions):
+    index = make_search_index(sessions)
+    hub_id = await add_hub(sessions)
+    page_id = await add_page(sessions, hub_id, "indexed before")
+    await index.sync_page(page_id)
+    await set_page_content(sessions, page_id, "saved just before the archiving")
+    never_indexed_id = await add_page(sessions, hub_id, "created just before the archiving")
+    await set_archived(sessions, hub_id)
+
+    outcomes = [await index.sync_page(page_id), await index.sync_page(never_indexed_id)]
+
+    assert [o.status for o in outcomes] == ["archived", "archived"]
+    assert await indexed_texts(index, hub_id) == ["indexed before"]
+
+
+async def test_syncing_an_attachment_of_an_archived_hub_changes_nothing_in_the_index(sessions):
+    storage = FakeStorageService()
+    index = make_search_index(sessions, storage=storage)
+    hub_id = await add_hub(sessions)
+    page_id = await add_page(sessions, hub_id, "")
+    indexed_id = await add_attachment(sessions, storage, page_id, b"indexed before", filename="old.txt")
+    await index.sync_attachment(indexed_id)
+    late_id = await add_attachment(sessions, storage, page_id, b"uploaded just before the archiving")
+    await set_archived(sessions, hub_id)
+    downloads_before = storage.downloads
+
+    outcomes = [await index.sync_attachment(indexed_id), await index.sync_attachment(late_id)]
+
+    assert [o.status for o in outcomes] == ["archived", "archived"]
+    assert storage.downloads == downloads_before
+    assert await indexed_texts(index, hub_id) == ["indexed before"]
+
+
+async def test_a_hub_archived_while_a_sync_runs_is_left_as_it_was(sessions):
+    storage = FakeStorageService()
+    hub_id = await add_hub(sessions)
+    page_id = await add_page(sessions, hub_id, "page before")
+    attachment_id = await add_attachment(sessions, storage, page_id, b"file before")
+    index = make_search_index(sessions, storage=storage)
+    await index.sync_page(page_id)
+    await index.sync_attachment(attachment_id)
+    await set_page_content(sessions, page_id, "saved just before the archiving")
+
+    class ArchivedWhileEmbedding:
+        """Stands in for a slow provider: the hub is archived before it answers."""
+
+        inner = fake_embedding()
+
+        async def aembed_documents(self, texts):
+            await set_archived(sessions, hub_id)
+            return await self.inner.aembed_documents(texts)
+
+        async def aembed_query(self, query):
+            return await self.inner.aembed_query(query)
+
+    slow = make_search_index(sessions, storage=storage, embedding=ArchivedWhileEmbedding())
+    assert (await slow.sync_page(page_id)).status == "archived"
+    await set_archived(sessions, hub_id, False)
+    assert (await slow.sync_attachment(attachment_id)).status == "archived"
+
+    assert await indexed_texts(slow, hub_id) == ["file before", "page before"]
+
+
+async def test_rebuild_rebuilds_the_passages_of_archived_hubs_too(sessions):
+    storage = FakeStorageService()
+    index = make_search_index(sessions, storage=storage)
+    live_hub = await add_hub(sessions, "Live")
+    archived_hub = await add_hub(sessions, "Archived")
+    live_page = await add_page(sessions, live_hub, "live page")
+    archived_page = await add_page(sessions, archived_hub, "archived page|more of it")
+    await add_attachment(sessions, storage, archived_page, b"its file")
+    await set_archived(sessions, archived_hub)
+
+    outcomes = {o.page_id: o for o in await index.rebuild()}
+
+    assert set(outcomes) == {live_page, archived_page}
+    assert (outcomes[archived_page].ok, outcomes[archived_page].passages) == (True, 3)
+    assert await indexed_texts(index, live_hub) == ["live page"]
+    assert await indexed_texts(index, archived_hub) == ["archived page", "its file", "more of it"]
+
+
+async def _hub_with_indexing_cut_off(client, sessions) -> tuple[dict, uuid.UUID, uuid.UUID]:
+    """A hub whose index holds "red", "green" and "kiwi", while what is stored is by now "blue", "kiwi" and "plum".
+
+    The page was saved again and a second attachment uploaded, and the indexing
+    of both is still waiting. Returns the system administrator's headers, the
+    hub and the page.
+    """
+    await add_first_system_administrator(client, "archiving@test.com")
+    token = await login(client, "archiving@test.com")
+    headers = auth_header(token)
+    hub_id = (await create_hub(client, token, "Finished"))["id"]
+    pages_url = f"/hubs/{hub_id}/pages"
+    created = await client.post(pages_url, headers=headers, json={"title": "T", "content": "red|green"})
+    assert created.status_code == 201, created.text
+    page_id = uuid.UUID(created.json()["id"])
+    uploaded = await client.post(
+        f"{pages_url}/{page_id}/attachments", headers=headers, files={"file": ("old.txt", b"kiwi", "text/plain")}
+    )
+    assert uploaded.status_code == 201, uploaded.text
+    await set_page_content(sessions, page_id, "blue")
+    await add_attachment(sessions, client.storage, page_id, b"plum")
+    assert await indexed_texts(client.search_index, uuid.UUID(hub_id)) == ["green", "kiwi", "red"]
+    return headers, uuid.UUID(hub_id), page_id
+
+
+async def test_archiving_a_hub_removes_no_passages_and_bringing_it_back_indexes_what_was_cut_off(sessions):
+    async with wiki_client(sessions) as client:
+        index = client.search_index
+        headers, hub, page_id = await _hub_with_indexing_cut_off(client, sessions)
+
+        archived = await client.post(f"/admin/hubs/{hub}/archive", headers=headers)
+        assert archived.status_code == 200, archived.text
+        assert await indexed_texts(index, hub) == ["green", "kiwi", "red"]
+
+        # The indexing that was waiting comes to run only now.
+        await index.sync_page(page_id)
+        assert await indexed_texts(index, hub) == ["green", "kiwi", "red"]
+
+        brought_back = await client.post(f"/admin/hubs/{hub}/bring-back", headers=headers)
+        assert brought_back.status_code == 200, brought_back.text
+        assert await indexed_texts(index, hub) == ["blue", "kiwi", "plum"]
+        assert [p.text for p in await index.search("blue", [hub], limit=1)] == ["blue"]
+
+
+async def test_the_system_administrators_rebuild_covers_an_archived_hub(sessions):
+    async with wiki_client(sessions) as client:
+        index = client.search_index
+        headers, hub, _ = await _hub_with_indexing_cut_off(client, sessions)
+        assert (await client.post(f"/admin/hubs/{hub}/archive", headers=headers)).status_code == 200
+
+        reindex = await client.post("/admin/reindex", headers=headers)
+
+        assert reindex.status_code == 200, reindex.text
+        assert (reindex.json()["total_pages"], reindex.json()["failed"]) == (2, 0)
+        assert await indexed_texts(index, hub) == ["blue", "kiwi", "plum"]
 
 
 # ---------- internal seams: vector padding and file-kind routing ----------

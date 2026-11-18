@@ -4,7 +4,7 @@ from collections.abc import Callable
 from datetime import datetime
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
@@ -81,11 +81,15 @@ async def archive(
 @router.post("/admin/hubs/{hub_id}/bring-back", response_model=HubDirectoryEntry)
 async def bring_back(
     hub_id: UUID,
+    background_tasks: BackgroundTasks,
     _: User = Depends(require_admin),
     session: AsyncSession = Depends(get_db),
+    search_index: SearchIndex = Depends(get_search_index),
 ) -> HubDirectoryEntry:
-    """Bring an archived hub back, whoever archived it."""
-    await bring_hub_back(session, await get_hub_or_404(session, hub_id))
+    """Bring an archived hub back, whoever archived it. Its pages and attachments are indexed again afterwards."""
+    await bring_hub_back(
+        session, await get_hub_or_404(session, hub_id), search_index=search_index, defer=background_tasks.add_task
+    )
     return await _hub_directory_entry(session, hub_id)
 
 
