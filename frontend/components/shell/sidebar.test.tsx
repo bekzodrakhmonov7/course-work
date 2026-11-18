@@ -2,13 +2,13 @@ import "@/test/dialog-polyfills";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen } from "@testing-library/react";
 import type { HubRole } from "@/lib/api";
-import { fakeHub, fakeMembership, fakeUser } from "@/lib/api/fake";
+import { fakeHub, fakeMembership, fakePage, fakeUser } from "@/lib/api/fake";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
 import { WikiSidebar } from "./sidebar";
 import { WikiProviders } from "./wiki-providers";
 
 // The sidebar derives everything from the route; nothing here navigates.
-const params: { hubId?: string } = {};
+const params: { hubId?: string; pageId?: string } = {};
 vi.mock("next/navigation", () => ({
   useParams: () => params,
   usePathname: () => (params.hubId ? `/hubs/${params.hubId}` : "/dashboard"),
@@ -20,6 +20,7 @@ afterEach(() => {
   cleanup();
   localStorage.clear();
   delete params.hubId;
+  delete params.pageId;
 });
 
 /**
@@ -133,6 +134,84 @@ describe("WikiSidebar", () => {
 
     expect(await screen.findByTitle("Docs")).toBeTruthy();
     expect(screen.queryByTitle("New Page")).toBeNull();
+  });
+
+  describe("the page tree", () => {
+    /** "Docs" holds Guides > Backend > Migrations and a top-level API; `role` is the user's hub role. */
+    function renderTree(role: HubRole, pageId?: string) {
+      const hub = fakeHub({ name: "Docs" });
+      const guides = fakePage({ id: "guides", hub_id: hub.id, title: "Guides" });
+      const backend = fakePage({ id: "backend", hub_id: hub.id, title: "Backend", parent_id: guides.id });
+      const migrations = fakePage({ id: "migrations", hub_id: hub.id, title: "Migrations", parent_id: backend.id });
+      const apiPage = fakePage({ id: "api", hub_id: hub.id, title: "api" });
+      params.hubId = hub.id;
+      if (pageId) params.pageId = pageId;
+      const { api, user } = signedInFakeApi({ hubs: [hub], pages: [migrations, guides, backend, apiPage] });
+      api.state.members.push(fakeMembership(hub.id, user.id, role));
+      return renderWithApi(
+        <WikiProviders>
+          <WikiSidebar />
+        </WikiProviders>,
+        api
+      );
+    }
+
+    const pageLinks = () =>
+      screen.getAllByRole("link").filter((a) => a.getAttribute("href")?.includes("/pages/")).map((a) => a.textContent);
+    const toggle = (title: string) => screen.queryByRole("button", { name: `Child pages of ${title}` });
+
+    it.each(["viewer", "editor"] as const)(
+      "shows a %s the top level in alphabetical order; a branch opens and closes, a page without child pages has no toggle",
+      async (role) => {
+        renderTree(role);
+
+        expect(await screen.findByText("Guides")).toBeTruthy();
+        expect(pageLinks()).toEqual(["api", "Guides"]);
+        expect(toggle("api")).toBeNull();
+        expect(toggle("Guides")!.getAttribute("aria-expanded")).toBe("false");
+
+        fireEvent.click(toggle("Guides")!);
+        expect(pageLinks()).toEqual(["api", "Guides", "Backend"]);
+        expect(toggle("Guides")!.getAttribute("aria-expanded")).toBe("true");
+
+        fireEvent.click(toggle("Guides")!);
+        expect(pageLinks()).toEqual(["api", "Guides"]);
+      }
+    );
+
+    it("opens the path to a page opened deep in the tree and marks it; branches the person opened stay open between pages", async () => {
+      const { rerenderWithApi } = renderTree("viewer");
+      // A fresh element each time: React skips re-rendering an element it has already rendered.
+      const sidebar = () => (
+        <WikiProviders>
+          <WikiSidebar />
+        </WikiProviders>
+      );
+      const marked = () => screen.getAllByRole("link").filter((a) => a.getAttribute("aria-current") === "page");
+
+      fireEvent.click((await screen.findAllByRole("button", { name: "Child pages of Guides" }))[0]);
+      expect(pageLinks()).toEqual(["api", "Guides", "Backend"]);
+
+      // The person opens a page two levels further down, in a branch they did not open.
+      params.pageId = "migrations";
+      rerenderWithApi(sidebar());
+      expect(pageLinks()).toEqual(["api", "Guides", "Backend", "Migrations"]);
+      expect(marked().map((a) => a.textContent)).toEqual(["Migrations"]);
+
+      // Moving to another page closes nothing.
+      params.pageId = "api";
+      rerenderWithApi(sidebar());
+      expect(pageLinks()).toEqual(["api", "Guides", "Backend", "Migrations"]);
+      expect(marked().map((a) => a.textContent)).toEqual(["api"]);
+    });
+
+    it("opens the path to the page the sidebar first renders on", async () => {
+      renderTree("viewer", "migrations");
+
+      expect(await screen.findByText("Migrations")).toBeTruthy();
+      expect(pageLinks()).toEqual(["api", "Guides", "Backend", "Migrations"]);
+      expect(toggle("Backend")!.getAttribute("aria-expanded")).toBe("true");
+    });
   });
 
   it("opens two-step sign-in, which says whether an authenticator is set up", async () => {
