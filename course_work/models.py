@@ -149,6 +149,16 @@ class RecoveryCode(Base):
     used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class TwoStepSignInSettings(Base):
+    """The wiki-wide settings of two-step sign-in. One row at most, with id 1; none means nothing was changed yet."""
+
+    __tablename__ = "two_step_sign_in_settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    # The two-step sign-in requirement: "required" or "optional".
+    requirement: Mapped[str] = mapped_column(String(16))
+
+
 # Whether the user has an authenticator, read in the same SELECT as the user.
 User.has_authenticator = column_property(
     select(Authenticator.user_id)

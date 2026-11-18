@@ -21,7 +21,7 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from course_work.models import Authenticator, RecoveryCode, User
+from course_work.models import Authenticator, RecoveryCode, TwoStepSignInSettings, User
 from course_work.services.mail import Email, Mailer, MailError, notice_email
 
 logger = logging.getLogger(__name__)
@@ -35,6 +35,10 @@ _SECRET_LENGTH = 32
 RECOVERY_CODES_IN_A_SET = 10
 # 80 random bits: too many to guess, even for whoever holds the hashes.
 _RECOVERY_CODE_BYTES = 10
+# The two-step sign-in requirement is one of these two; `OPTIONAL` until a system administrator changes it.
+REQUIRED = "required"
+OPTIONAL = "optional"
+_SETTINGS_ID = 1
 
 
 class CodeNeeded(Exception):
@@ -56,12 +60,26 @@ class WrongCode(Exception):
 class NoAuthenticator(Exception):
     """What was asked is done with an authenticator, and the user has none."""
 
-    def __init__(self) -> None:
-        super().__init__("No authenticator is set up.")
+    def __init__(self, message: str = "No authenticator is set up.") -> None:
+        super().__init__(message)
 
 
 class SetUpRefused(Exception):
     """Set-up cannot go on from where the user's authenticator stands. `str()` of it says why."""
+
+
+class SetUpDue(Exception):
+    """The session is a set-up session: it opens nothing until the user has set up an authenticator."""
+
+    def __init__(self) -> None:
+        super().__init__("Set up an authenticator to go on.")
+
+
+class RequiredOfEveryone(Exception):
+    """What was asked would leave a user without an authenticator while two-step sign-in is required."""
+
+    def __init__(self) -> None:
+        super().__init__("Two-step sign-in is required of everyone, so an authenticator cannot be turned off.")
 
 
 class TwoStepSignIn:
@@ -88,6 +106,39 @@ class TwoStepSignIn:
         # Runs a call once the request has been answered.
         self._defer = defer
         self._fernet = Fernet(secret_key)
+
+    async def requirement(self) -> str:
+        """The two-step sign-in requirement: `REQUIRED` of every user, or `OPTIONAL`."""
+        return await self._session.scalar(select(TwoStepSignInSettings.requirement)) or OPTIONAL
+
+    async def set_requirement(self, requirement: str, *, by: User) -> None:
+        """Set the two-step sign-in requirement for the whole wiki. Nobody's authenticator changes. Commits.
+
+        The caller has checked that `by` is a system administrator.
+
+        Raises `NoAuthenticator` when `by` would require of everyone what they have not done themselves.
+        """
+        if requirement == REQUIRED and not await self._has_authenticator(by):
+            raise NoAuthenticator("Set up your own authenticator before requiring two-step sign-in of everyone.")
+        email = by.email
+        await self._session.execute(
+            insert(TwoStepSignInSettings)
+            .values(id=_SETTINGS_ID, requirement=requirement)
+            .on_conflict_do_update(index_elements=[TwoStepSignInSettings.id], set_={"requirement": requirement})
+        )
+        await self._session.commit()
+        # A warning, as every change to two-step sign-in is logged.
+        logger.warning("Two-step sign-in requirement set to %r by %r", requirement, email)
+
+    async def set_up_is_due(self, user: User) -> bool:
+        """Whether the user, password proved, gets a set-up session: required of everyone, and no authenticator."""
+        return await self.requirement() == REQUIRED and not await self._has_authenticator(user)
+
+    async def _has_authenticator(self, user: User) -> bool:
+        confirmed = await self._session.scalar(
+            select(Authenticator.confirmed_at.is_not(None)).where(Authenticator.user_id == user.id)
+        )
+        return confirmed is True
 
     async def begin_set_up(self, user: User) -> tuple[str, str]:
         """Start setting up an authenticator for the user: the secret, and its `otpauth://` address for a QR code.
@@ -180,8 +231,11 @@ class TwoStepSignIn:
         The caller has checked the password; `code` is a code from the
         authenticator. The user is emailed that it happened.
 
-        Raises `NoAuthenticator` when the user has none and `WrongCode` when the code is not right.
+        Raises `RequiredOfEveryone` while two-step sign-in is required, `NoAuthenticator`
+        when the user has none and `WrongCode` when the code is not right.
         """
+        if await self.requirement() == REQUIRED:
+            raise RequiredOfEveryone()
         authenticator = await self._authenticator_proved_by(user, code)
         email = user.email
         await self._session.delete(authenticator)

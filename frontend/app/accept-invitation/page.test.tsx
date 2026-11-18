@@ -80,6 +80,20 @@ describe("AcceptInvitationPage", () => {
     expect(api.state.invitations[0].status).toBe("accepted");
   });
 
+  it("while two-step sign-in is required, opens the wiki with a set-up session, which shows set-up there", async () => {
+    const api = invitedNina({ requirement: "required" });
+    renderWithApi(<AcceptInvitationPage />, api);
+
+    type(nameField(), "Nina Novak");
+    type(passwordField(), PASSWORD);
+    submit();
+
+    await waitFor(() => expect(navigation.replace).toHaveBeenCalledWith("/dashboard"));
+    const nina = api.state.users.find((u) => u.email === "nina@example.com")!;
+    expect(localStorage.getItem("course_work_token")).toBe(`fake-set-up-token-${nina.id}`);
+    expect(api.state.setUpSession).toBe(true);
+  });
+
   it("does not send a password that fails a requirement it can check itself", async () => {
     const api = invitedNina();
     const accept = vi.spyOn(api.invitations, "accept");

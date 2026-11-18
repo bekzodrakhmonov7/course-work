@@ -305,6 +305,54 @@ describe("createApiClient: auth", () => {
     expect(onUnauthorized).not.toHaveBeenCalled();
   });
 
+  it("in a set-up session begins set-up without a password, and completing gives the ordinary session and its user", async () => {
+    const setUp = { secret: "JBSWY3DP", otpauth_uri: "otpauth://totp/Wiki:a%40b.c?secret=JBSWY3DP&issuer=Wiki" };
+    const user = { id: "u1", email: "a@b.c", set_up_due: false };
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(jsonResponse(setUp))
+      .mockResolvedValueOnce(jsonResponse({ recovery_codes: ["AAAA-BBBB-CCCC-DDDD"], access_token: "ordinary" }))
+      .mockResolvedValueOnce(jsonResponse(user));
+    const { client } = makeClient(fetchMock);
+
+    expect(await client.auth.beginAuthenticatorSetUp()).toEqual(setUp);
+    expect(await client.auth.completeSetUpSession("123456")).toEqual({
+      session: { token: "ordinary", user },
+      recoveryCodes: ["AAAA-BBBB-CCCC-DDDD"],
+    });
+
+    const [begin, complete, me] = fetchMock.mock.calls;
+    expect(JSON.parse(begin[1]?.body as string)).toEqual({});
+    expect(String(complete[0])).toBe("/api/auth/authenticator/confirm");
+    expect(JSON.parse(complete[1]?.body as string)).toEqual({ code: "123456" });
+    expect((complete[1]?.headers as Record<string, string>).Authorization).toBe("Bearer tok-1");
+    expect(String(me[0])).toBe("/api/auth/me");
+    expect((me[1]?.headers as Record<string, string>).Authorization).toBe("Bearer ordinary");
+  });
+
+  it("a refusal of a set-up session keeps its code and ends no session", async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(jsonResponse({ detail: "Set up an authenticator to go on.", code: "set_up_due" }, { status: 403 }));
+    const { client, onUnauthorized } = makeClient(fetchMock);
+
+    await expect(client.hubs.list()).rejects.toMatchObject({ status: 403, code: "set_up_due" });
+    expect(onUnauthorized).not.toHaveBeenCalled();
+  });
+
+  it("reads and changes the two-step sign-in settings", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => jsonResponse({ requirement: "required" }));
+    const { client } = makeClient(fetchMock);
+
+    expect(await client.twoStepSignIn.settings()).toEqual({ requirement: "required" });
+    expect(lastRequest(fetchMock)).toMatchObject({ url: "/api/admin/two-step-sign-in", init: { method: "GET" } });
+
+    expect(await client.twoStepSignIn.changeSettings({ requirement: "required" })).toEqual({ requirement: "required" });
+    const { url, init } = lastRequest(fetchMock);
+    expect([url, init.method]).toEqual(["/api/admin/two-step-sign-in", "PUT"]);
+    expect(JSON.parse(init.body as string)).toEqual({ requirement: "required" });
+  });
+
   it("begins and completes the set-up of an authenticator with the session's token", async () => {
     const setUp = { secret: "JBSWY3DP", otpauth_uri: "otpauth://totp/Wiki:a%40b.c?secret=JBSWY3DP&issuer=Wiki" };
     const fetchMock = vi

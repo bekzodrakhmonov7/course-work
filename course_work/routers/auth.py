@@ -4,7 +4,15 @@ from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from course_work.deps import get_current_user, get_db, get_lockouts, get_password_resets, get_two_step_sign_in
+from course_work.deps import (
+    SignedIn,
+    get_current_user,
+    get_db,
+    get_lockouts,
+    get_password_resets,
+    get_signed_in,
+    get_two_step_sign_in,
+)
 from course_work.models import User
 from course_work.password_rule import check_password
 from course_work.rate_limit import limiter
@@ -12,6 +20,7 @@ from course_work.schemas import (
     AuthenticatorCode,
     AuthenticatorSetUp,
     AuthenticatorSetUpBegin,
+    Me,
     PasswordAndCode,
     PasswordChange,
     PasswordResetConfirm,
@@ -25,7 +34,7 @@ from course_work.schemas import (
 from course_work.security import create_access_token, hash_password, verify_password
 from course_work.services.lockouts import LockedOut, Lockouts
 from course_work.services.password_resets import PasswordResets
-from course_work.services.two_step_sign_in import TwoStepSignIn, WrongCode
+from course_work.services.two_step_sign_in import REQUIRED, TwoStepSignIn, WrongCode
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -58,6 +67,9 @@ async def login(
     failed sign-in nor a successful one; a wrong code is a failed sign-in.
     A recovery code is taken in place of the code, once, and the answer then
     says how many are left.
+
+    While two-step sign-in is required, the session of a user who has no
+    authenticator is a set-up session: good for setting one up and nothing else.
     """
     email = form_data.username
     if await lockouts.is_locked_out(email=email):
@@ -88,8 +100,12 @@ async def login(
     except WrongCode:
         await lockouts.record_failed_sign_in(email=email)
         raise
+    for_set_up_only = await two_step_sign_in.set_up_is_due(user)
     await lockouts.record_successful_sign_in(email=email)
-    return Token(access_token=create_access_token(user.id), recovery_codes_left=recovery_codes_left)
+    return Token(
+        access_token=create_access_token(user.id, for_set_up_only=for_set_up_only),
+        recovery_codes_left=recovery_codes_left,
+    )
 
 
 @router.post("/unlock-link", status_code=status.HTTP_204_NO_CONTENT)
@@ -116,9 +132,17 @@ async def use_unlock_link(
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-@router.get("/me", response_model=UserPublic)
-async def read_me(current_user: User = Depends(get_current_user)) -> User:
-    return current_user
+@router.get("/me", response_model=Me)
+async def read_me(
+    signed_in: SignedIn = Depends(get_signed_in),
+    two_step_sign_in: TwoStepSignIn = Depends(get_two_step_sign_in),
+) -> Me:
+    """Who am I. A set-up session is answered too, and told that set-up is due."""
+    return Me(
+        **UserPublic.model_validate(signed_in.user).model_dump(),
+        set_up_due=signed_in.for_set_up_only,
+        two_step_sign_in_required=await two_step_sign_in.requirement() == REQUIRED,
+    )
 
 
 @router.post("/password", status_code=status.HTTP_204_NO_CONTENT)
@@ -160,7 +184,7 @@ async def change_own_password(
 async def begin_authenticator_set_up(
     request: Request,
     payload: AuthenticatorSetUpBegin,
-    current_user: User = Depends(get_current_user),
+    signed_in: SignedIn = Depends(get_signed_in),
     lockouts: Lockouts = Depends(get_lockouts),
     two_step_sign_in: TwoStepSignIn = Depends(get_two_step_sign_in),
 ) -> AuthenticatorSetUp:
@@ -169,10 +193,12 @@ async def begin_authenticator_set_up(
     The password is asked so that whoever sits at an open session cannot tie
     their own device to the account. A wrong one counts as a failed sign-in,
     and during a lockout set-up is refused, as changing the password is.
+    A set-up session is not asked: it was opened with the password a moment ago.
     """
+    current_user = signed_in.user
     if await lockouts.is_locked_out(email=current_user.email):
         raise LockedOut()
-    if not verify_password(payload.password, current_user.password_hash):
+    if not signed_in.for_set_up_only and not verify_password(payload.password or "", current_user.password_hash):
         await lockouts.record_failed_sign_in(email=current_user.email)
         raise WrongCurrentPassword()
     secret, otpauth_uri = await two_step_sign_in.begin_set_up(current_user)
@@ -184,15 +210,17 @@ async def begin_authenticator_set_up(
 async def complete_authenticator_set_up(
     request: Request,
     payload: AuthenticatorCode,
-    current_user: User = Depends(get_current_user),
+    signed_in: SignedIn = Depends(get_signed_in),
     lockouts: Lockouts = Depends(get_lockouts),
     two_step_sign_in: TwoStepSignIn = Depends(get_two_step_sign_in),
 ) -> RecoveryCodes:
     """Completes set-up with a first code from the authenticator. Sessions already open keep working.
 
     The answer is the user's recovery codes, shown this once. A wrong code
-    counts as a failed sign-in for the user's address.
+    counts as a failed sign-in for the user's address. A set-up session gets
+    an ordinary session with them: what it was opened for is done.
     """
+    current_user = signed_in.user
     if await lockouts.is_locked_out(email=current_user.email):
         raise LockedOut()
     try:
@@ -200,7 +228,10 @@ async def complete_authenticator_set_up(
     except WrongCode:
         await lockouts.record_failed_sign_in(email=current_user.email)
         raise
-    return RecoveryCodes(recovery_codes=recovery_codes)
+    return RecoveryCodes(
+        recovery_codes=recovery_codes,
+        access_token=create_access_token(current_user.id) if signed_in.for_set_up_only else None,
+    )
 
 
 @router.post("/authenticator/recovery-codes", response_model=RecoveryCodes)

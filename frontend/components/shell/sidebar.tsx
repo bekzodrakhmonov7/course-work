@@ -301,6 +301,17 @@ export function WikiSidebar() {
                   <Icon name="hub" className="text-[18px]" />
                   {!collapsed && <span className="text-[13px] font-medium">Hub directory</span>}
                 </Link>
+                <Link
+                  href="/admin/two-step-sign-in"
+                  title="Two-step sign-in"
+                  className={cn(
+                    "flex items-center gap-3 text-[#737686] hover:bg-[#EAEDFF] transition-all px-3 py-1.5 rounded-lg",
+                    collapsed && "justify-center px-2"
+                  )}
+                >
+                  <Icon name="security" className="text-[18px]" />
+                  {!collapsed && <span className="text-[13px] font-medium">Two-step sign-in</span>}
+                </Link>
               </div>
             </div>
           )}

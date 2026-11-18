@@ -18,6 +18,16 @@ export interface UserPublic {
   created_at: string;
   /** Whether the user signs in with a code from an authenticator after the password. */
   has_authenticator: boolean;
+  /** Said by "who am I" only: the session is a set-up session, good for setting up an authenticator and nothing else. */
+  set_up_due?: boolean;
+  /** Said by "who am I" only: the two-step sign-in requirement is `required`, so nobody may turn their authenticator off. */
+  two_step_sign_in_required?: boolean;
+}
+
+/** The wiki-wide settings of two-step sign-in, as system administrators read and change them. */
+export interface TwoStepSignInSettings {
+  /** The two-step sign-in requirement. */
+  requirement: "required" | "optional";
 }
 
 /** What a user's authenticator app needs to be set up: the secret, and the same as the address a QR code carries. */
@@ -49,6 +59,12 @@ export interface SignInResult {
   user: UserPublic;
   /** Set when the sign-in used a recovery code: how many of the user's are left. */
   recoveryCodesLeft?: number;
+}
+
+/** What completing set-up in a set-up session gives: the ordinary session that replaces it, and the recovery codes. */
+export interface SetUpSessionCompleted {
+  session: SignInResult;
+  recoveryCodes: string[];
 }
 
 export interface HubPublic {

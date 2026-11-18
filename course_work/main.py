@@ -19,7 +19,14 @@ from course_work.services.pages import NotFound, PageError
 from course_work.services.password_resets import ResetLinkNotValid
 from course_work.services.search_index import DoclingExtractor, SearchIndex
 from course_work.services.storage import get_storage_service
-from course_work.services.two_step_sign_in import CodeNeeded, NoAuthenticator, SetUpRefused, WrongCode
+from course_work.services.two_step_sign_in import (
+    CodeNeeded,
+    NoAuthenticator,
+    RequiredOfEveryone,
+    SetUpDue,
+    SetUpRefused,
+    WrongCode,
+)
 
 # The HTTP status that tells the client about each refused attachment operation.
 _ATTACHMENT_REFUSALS = (
@@ -159,6 +166,15 @@ def create_app() -> FastAPI:
     @app.exception_handler(SetUpRefused)
     async def set_up_refused_handler(request: Request, exc: SetUpRefused):
         return JSONResponse(status_code=409, content={"detail": str(exc), "code": "set_up_refused"})
+
+    @app.exception_handler(SetUpDue)
+    async def set_up_due_handler(request: Request, exc: SetUpDue):
+        # Not 401: the session has not ended. `code` tells the client to show set-up and nothing else.
+        return JSONResponse(status_code=403, content={"detail": str(exc), "code": "set_up_due"})
+
+    @app.exception_handler(RequiredOfEveryone)
+    async def required_of_everyone_handler(request: Request, exc: RequiredOfEveryone):
+        return JSONResponse(status_code=409, content={"detail": str(exc), "code": "two_step_sign_in_required"})
 
     @app.exception_handler(PasswordRefused)
     async def password_refused_handler(request: Request, exc: PasswordRefused):

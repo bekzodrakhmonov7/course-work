@@ -1,4 +1,5 @@
 from collections.abc import AsyncIterator, Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from uuid import UUID
 
@@ -20,7 +21,7 @@ from course_work.services.pages import Pages
 from course_work.services.password_resets import PasswordResets
 from course_work.services.search_index import SearchIndex
 from course_work.services.storage import get_storage_service
-from course_work.services.two_step_sign_in import TwoStepSignIn
+from course_work.services.two_step_sign_in import SetUpDue, TwoStepSignIn
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/token")
 
@@ -148,9 +149,16 @@ def get_pages(
     )
 
 
-async def get_current_user(
-    token: str = Depends(oauth2_scheme), session: AsyncSession = Depends(get_db)
-) -> User:
+@dataclass(frozen=True)
+class SignedIn:
+    """Whose session the request carries, and whether it is a set-up session."""
+
+    user: User
+    for_set_up_only: bool
+
+
+async def get_signed_in(token: str = Depends(oauth2_scheme), session: AsyncSession = Depends(get_db)) -> SignedIn:
+    """The session of the request, a set-up session included. Only setting up an authenticator and "who am I" take one."""
     credentials_error = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Could not validate credentials",
@@ -168,7 +176,14 @@ async def get_current_user(
 
     if not user.is_active:
         raise credentials_error
-    return user
+    return SignedIn(user=user, for_set_up_only=payload.get("set_up") is True)
+
+
+async def get_current_user(signed_in: SignedIn = Depends(get_signed_in)) -> User:
+    """The signed-in user. A set-up session is refused: it opens nothing until an authenticator is set up."""
+    if signed_in.for_set_up_only:
+        raise SetUpDue()
+    return signed_in.user
 
 
 async def require_admin(current_user: User = Depends(get_current_user)) -> User:

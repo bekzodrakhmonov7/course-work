@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from course_work.deps import get_db, get_hub_or_404, get_search_index, require_admin
+from course_work.deps import get_db, get_hub_or_404, get_search_index, get_two_step_sign_in, require_admin
 from course_work.hub_administrators import (
     active_hub_administrator_exists,
     get_user_to_name_hub_administrator,
@@ -21,8 +21,10 @@ from course_work.schemas import (
     HubMembershipPublic,
     ReindexResponse,
     ReindexResult,
+    TwoStepSignInSettings,
 )
 from course_work.services.search_index import SearchIndex
+from course_work.services.two_step_sign_in import TwoStepSignIn
 
 router = APIRouter(tags=["admin"])
 
@@ -88,3 +90,27 @@ async def name_hub_administrator(
         )
     user = await get_user_to_name_hub_administrator(session, payload.user_id)
     return await give_hub_role(session, hub_id, user.id, HubRole.admin)
+
+
+@router.get("/admin/two-step-sign-in", response_model=TwoStepSignInSettings)
+async def read_two_step_sign_in_settings(
+    _: User = Depends(require_admin),
+    two_step_sign_in: TwoStepSignIn = Depends(get_two_step_sign_in),
+) -> TwoStepSignInSettings:
+    """The wiki-wide settings of two-step sign-in."""
+    return TwoStepSignInSettings(requirement=await two_step_sign_in.requirement())
+
+
+@router.put("/admin/two-step-sign-in", response_model=TwoStepSignInSettings)
+async def change_two_step_sign_in_settings(
+    payload: TwoStepSignInSettings,
+    current_user: User = Depends(require_admin),
+    two_step_sign_in: TwoStepSignIn = Depends(get_two_step_sign_in),
+) -> TwoStepSignInSettings:
+    """Sets the two-step sign-in requirement for every user. Sessions already open keep working.
+
+    `required` is refused unless the system administrator has an authenticator
+    of their own, so that they are not the first person the rule stops.
+    """
+    await two_step_sign_in.set_requirement(payload.requirement, by=current_user)
+    return TwoStepSignInSettings(requirement=await two_step_sign_in.requirement())
