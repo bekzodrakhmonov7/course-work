@@ -7,11 +7,15 @@ from slowapi.middleware import SlowAPIMiddleware
 
 from course_work.config import get_settings
 from course_work.database import AsyncSessionLocal
+from course_work.password_rule import PasswordRefused
 from course_work.rate_limit import limiter
-from course_work.routers import admin, attachments, auth, chat, pages, hubs, users
+from course_work.routers import admin, attachments, auth, chat, invitations, pages, hubs, users
+from course_work.schemas import UserBrief
 from course_work.services import attachments as attachment_rules
+from course_work.services import invitations as invitation_rules
 from course_work.services.ai.factory import get_embedding
 from course_work.services.pages import NotFound, PageError
+from course_work.services.password_resets import ResetLinkNotValid
 from course_work.services.search_index import DoclingExtractor, SearchIndex
 from course_work.services.storage import get_storage_service
 
@@ -22,6 +26,15 @@ _ATTACHMENT_REFUSALS = (
     (attachment_rules.TooLarge, 413),
     (attachment_rules.UnsupportedType, 415),
     (attachment_rules.StorageFailed, 502),
+)
+
+# The HTTP status that tells the client about each refused invitation operation,
+# and the `code` a client tells the refusal by where it has to.
+_INVITATION_REFUSALS = (
+    (invitation_rules.InvitationNotValid, 410, "invitation_not_valid"),
+    (invitation_rules.InvitationNotFound, 404, None),
+    (invitation_rules.EmailNotSent, 502, None),
+    (invitation_rules.UserDeactivated, 409, "user_deactivated"),
 )
 
 
@@ -90,8 +103,43 @@ def create_app() -> FastAPI:
         )
         return JSONResponse(status_code=status_code, content={"detail": str(exc)})
 
+    @app.exception_handler(invitation_rules.InvitationError)
+    async def invitation_error_handler(request: Request, exc: invitation_rules.InvitationError):
+        # A refused invitation operation; one that names no status above found the address taken (409).
+        status_code, code = next(
+            ((status, code) for refusal, status, code in _INVITATION_REFUSALS if isinstance(exc, refusal)),
+            (409, None),
+        )
+        content: dict = {"detail": str(exc)}
+        if code is not None:
+            content["code"] = code
+        if isinstance(exc, invitation_rules.UserDeactivated):
+            # Who the client may offer to reactivate instead.
+            content["user"] = UserBrief.model_validate(exc.user).model_dump(mode="json")
+        return JSONResponse(status_code=status_code, content=content)
+
+    @app.exception_handler(ResetLinkNotValid)
+    async def reset_link_not_valid_handler(request: Request, exc: ResetLinkNotValid):
+        # A reset link that cannot be used, answered as an invitation link that cannot be accepted is.
+        return JSONResponse(status_code=410, content={"detail": str(exc), "code": "reset_link_not_valid"})
+
+    @app.exception_handler(auth.WrongCurrentPassword)
+    async def wrong_current_password_handler(request: Request, exc: auth.WrongCurrentPassword):
+        # Not 401: that status tells the client its session has ended, and this session is fine.
+        return JSONResponse(status_code=400, content={"detail": str(exc), "code": "wrong_current_password"})
+
+    @app.exception_handler(PasswordRefused)
+    async def password_refused_handler(request: Request, exc: PasswordRefused):
+        # A password that may not be set. `detail` is the sentence for the person;
+        # `code` and `requirement` let a client tell which requirement failed.
+        return JSONResponse(
+            status_code=422,
+            content={"detail": str(exc), "code": "password_refused", "requirement": exc.requirement},
+        )
+
     app.include_router(auth.router)
     app.include_router(users.router)
+    app.include_router(invitations.router)
     app.include_router(hubs.router)
     app.include_router(pages.router)
     app.include_router(admin.router)

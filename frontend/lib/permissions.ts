@@ -25,7 +25,7 @@ export function canCreateHub(user: Actor): boolean {
 }
 
 /**
- * Only system administrators have the admin area: they list, create and edit
+ * Only system administrators have the admin area: they list, invite and edit
  * users, and see the hub directory, the list of every hub.
  */
 export function canSeeAdminArea(user: Actor): boolean {

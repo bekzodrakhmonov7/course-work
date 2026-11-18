@@ -1,4 +1,4 @@
-import { ApiError, defaultMessageForStatus } from "./errors";
+import { ApiError, defaultMessageForStatus, type ApiRefusal, type DeactivatedUser } from "./errors";
 import type {
   AttachmentPublic,
   ChatMessageCreatePayload,
@@ -12,16 +12,20 @@ import type {
   HubMembershipAssignPayload,
   HubMembershipPublic,
   HubPublic,
+  InvitationAcceptPayload,
+  InvitationCreatePayload,
+  InvitationListed,
+  InvitationPublic,
   MyHubRole,
   PageCreatePayload,
   PagePublic,
   PageUpdatePayload,
   PageVersionPublic,
-  RegisterPayload,
+  PasswordChangePayload,
+  PasswordResetPayload,
   SignInResult,
   SignedUrlResponse,
   TokenResponse,
-  UserAdminCreatePayload,
   UserAdminUpdatePayload,
   UserPublic,
 } from "./types";
@@ -44,9 +48,20 @@ export interface StreamOptions {
 
 export interface ApiClient {
   auth: {
-    register(payload: RegisterPayload): Promise<UserPublic>;
     signIn(email: string, password: string): Promise<SignInResult>;
     me(token: string): Promise<UserPublic>;
+    /** Sets the signed-in user's own password; the session stays as it is. */
+    changePassword(payload: PasswordChangePayload): Promise<void>;
+    /**
+     * Asks for a reset link to be emailed to the address. Needs no session.
+     * Resolves the same way whether or not the address belongs to a user.
+     */
+    requestPasswordReset(email: string): Promise<void>;
+    /**
+     * Sets the password of the user the reset link was sent to and returns their session,
+     * as `signIn` does. Needs no session. Rejects with kind "gone" when the link is no longer valid.
+     */
+    resetPassword(payload: PasswordResetPayload): Promise<SignInResult>;
   };
   hubs: {
     list(): Promise<HubPublic[]>;
@@ -81,8 +96,25 @@ export interface ApiClient {
   };
   users: {
     list(): Promise<UserPublic[]>;
-    create(payload: UserAdminCreatePayload): Promise<UserPublic>;
     update(userId: string, payload: UserAdminUpdatePayload): Promise<UserPublic>;
+  };
+  invitations: {
+    /** Emails the address an invitation. Fails, creating nothing, when the email cannot be sent. */
+    create(payload: InvitationCreatePayload): Promise<InvitationPublic>;
+    /** The invitations that still need attention: pending ones, expired or not. Accepted and revoked ones are absent. */
+    list(): Promise<InvitationListed[]>;
+    /**
+     * Emails a new link: the one sent before stops working and the 72 hours start anew.
+     * Fails, leaving the invitation as it was, when the email cannot be sent.
+     */
+    resend(invitationId: string): Promise<InvitationPublic>;
+    /** Makes the invitation's link invalid at once and frees its address to be invited again. */
+    revoke(invitationId: string): Promise<void>;
+    /**
+     * Makes the invited person a user and returns their session, as `auth.signIn` does.
+     * Needs no session. Rejects with kind "gone" when the link is no longer valid.
+     */
+    accept(payload: InvitationAcceptPayload): Promise<SignInResult>;
   };
   chat: {
     listSessions(hubId: string): Promise<ChatSessionPublic[]>;
@@ -145,7 +177,7 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
     }
 
     if (!res.ok) {
-      const error = new ApiError(await errorMessage(res), res.status);
+      const error = await errorFromResponse(res);
       if (res.status === 401 && auth.kind === "session") config.onUnauthorized?.();
       throw error;
     }
@@ -164,6 +196,16 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
 
   async function me(token: string): Promise<UserPublic> {
     return request<UserPublic>("/auth/me", { auth: { kind: "explicit", token } });
+  }
+
+  /** Posts JSON without a session to an endpoint that answers with a token, and loads the user it belongs to. */
+  async function sessionFrom(path: string, payload: unknown): Promise<SignInResult> {
+    const tokenRes = await request<TokenResponse>(path, {
+      method: "POST",
+      body: json(payload),
+      auth: { kind: "none" },
+    });
+    return { token: tokenRes.access_token, user: await me(tokenRes.access_token) };
   }
 
   async function* streamEvents(res: Response): AsyncGenerator<ChatStreamEvent> {
@@ -192,8 +234,6 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
 
   return {
     auth: {
-      register: (payload) =>
-        request<UserPublic>("/auth/register", { method: "POST", body: json(payload), auth: { kind: "none" } }),
       signIn: async (email, password) => {
         const form = new URLSearchParams({ username: email, password });
         const tokenRes = await request<TokenResponse>("/auth/token", {
@@ -206,6 +246,10 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
         return { token: tokenRes.access_token, user };
       },
       me,
+      changePassword: (payload) => request<void>("/auth/password", { method: "POST", body: json(payload) }),
+      requestPasswordReset: (email) =>
+        request<void>("/auth/password-reset", { method: "POST", body: json({ email }), auth: { kind: "none" } }),
+      resetPassword: (payload) => sessionFrom("/auth/password-reset/confirm", payload),
     },
     hubs: {
       list: () => request<HubPublic[]>("/hubs"),
@@ -258,9 +302,15 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
     },
     users: {
       list: () => request<UserPublic[]>("/users"),
-      create: (payload) => request<UserPublic>("/users", { method: "POST", body: json(payload) }),
       update: (userId, payload) =>
         request<UserPublic>(`/users/${userId}`, { method: "PATCH", body: json(payload) }),
+    },
+    invitations: {
+      create: (payload) => request<InvitationPublic>("/invitations", { method: "POST", body: json(payload) }),
+      list: () => request<InvitationListed[]>("/invitations"),
+      resend: (invitationId) => request<InvitationPublic>(`/invitations/${invitationId}/resend`, { method: "POST" }),
+      revoke: (invitationId) => request<void>(`/invitations/${invitationId}`, { method: "DELETE" }),
+      accept: (payload) => sessionFrom("/invitations/accept", payload),
     },
     chat: {
       listSessions: (hubId) =>
@@ -285,22 +335,45 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
   };
 }
 
-/** Reads `{detail}` from an error body; falls back to a status-based message. */
-async function errorMessage(res: Response): Promise<string> {
+/**
+ * The error for a failed response. Its message is `{detail}` from the body,
+ * or a status-based one; `code`, `requirement` and `user` are kept when the
+ * body names them.
+ */
+async function errorFromResponse(res: Response): Promise<ApiError> {
+  let body: { detail?: unknown; code?: unknown; requirement?: unknown; user?: unknown } = {};
   try {
-    const body: unknown = await res.json();
-    const detail = (body as { detail?: unknown }).detail;
-    if (typeof detail === "string" && detail) return detail;
-    if (Array.isArray(detail)) {
-      const msgs = detail
-        .map((d) => (d && typeof d === "object" && "msg" in d ? String((d as { msg: unknown }).msg) : null))
-        .filter((m): m is string => Boolean(m));
-      if (msgs.length) return msgs.join("; ");
-    }
+    const parsed: unknown = await res.json();
+    if (parsed && typeof parsed === "object") body = parsed;
   } catch {
     // Non-JSON body (proxy HTML, empty response).
   }
-  return defaultMessageForStatus(res.status);
+  const refusal: ApiRefusal = {
+    code: typeof body.code === "string" ? body.code : undefined,
+    requirement: typeof body.requirement === "string" ? body.requirement : undefined,
+    user: namedUser(body.user),
+  };
+  const message = detailMessage(body.detail) ?? defaultMessageForStatus(res.status);
+  return new ApiError(message, res.status, undefined, refusal);
+}
+
+/** The user a refusal names, when the body carries one with an id and an address. */
+function namedUser(value: unknown): DeactivatedUser | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const { id, email, full_name } = value as Record<string, unknown>;
+  if (typeof id !== "string" || typeof email !== "string") return undefined;
+  return { id, email, full_name: typeof full_name === "string" ? full_name : null };
+}
+
+function detailMessage(detail: unknown): string | null {
+  if (typeof detail === "string" && detail) return detail;
+  if (Array.isArray(detail)) {
+    const msgs = detail
+      .map((d) => (d && typeof d === "object" && "msg" in d ? String((d as { msg: unknown }).msg) : null))
+      .filter((m): m is string => Boolean(m));
+    if (msgs.length) return msgs.join("; ");
+  }
+  return null;
 }
 
 export function parseSseLine(line: string): ChatStreamEvent | null {

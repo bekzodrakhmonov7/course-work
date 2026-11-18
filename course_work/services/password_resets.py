@@ -1,0 +1,142 @@
+"""Password resets: how a user who forgot their password sets a new one.
+
+The user asks with their email address and the wiki emails them a single-use
+link that lives one hour. As with an invitation, the link reaches the person
+only by email and the database keeps only a hash of its token (ADR-0006).
+"""
+
+import logging
+from collections.abc import Callable
+from datetime import datetime, timedelta
+from typing import Any
+
+from sqlalchemy import delete, select
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from course_work.models import PasswordReset, User
+from course_work.password_rule import check_password
+from course_work.security import hash_link_token, hash_password, new_link_token
+from course_work.services.mail import Mailer, MailError, link_email
+
+logger = logging.getLogger(__name__)
+
+RESET_LINK_LIFETIME = timedelta(hours=1)
+# A user is emailed at most one link in this time. Without it, whoever knows an
+# address could void each link before its owner opens it, and fill their inbox.
+RESET_LINK_INTERVAL = timedelta(minutes=1)
+
+# The page of the frontend a reset link opens.
+RESET_PASSWORD_PATH = "/reset-password"
+
+
+class ResetLinkNotValid(Exception):
+    """The link cannot be used. One refusal for every reason, so the answer does not say which."""
+
+    def __init__(self) -> None:
+        super().__init__("This reset link is no longer valid. Ask for a new one")
+
+
+class PasswordResets:
+    """The wiki's password resets, for one request."""
+
+    def __init__(
+        self,
+        session: AsyncSession,
+        *,
+        mailer: Mailer,
+        public_url: str,
+        wiki_name: str,
+        now: Callable[[], datetime],
+        defer: Callable[..., Any],
+    ):
+        self._session = session
+        self._mailer = mailer
+        self._public_url = public_url
+        self._wiki_name = wiki_name
+        self._now = now
+        # Runs a call once the request has been answered.
+        self._defer = defer
+
+    async def request(self, *, email: str) -> None:
+        """Email the active user with this address a reset link, voiding the one sent before.
+
+        A user emailed a link less than a minute ago is not emailed another.
+
+        Nothing tells the caller whether that happened: an unknown address and
+        a deactivated user get no email and no error. All of it happens after
+        the request has been answered, so the answer takes as long for an
+        address that gets a link as for one that does not.
+        """
+        self._defer(self._email_link, email)
+
+    async def _email_link(self, email: str) -> None:
+        try:
+            user = await self._session.scalar(select(User).where(User.email == email.lower()))
+            if user is None or not user.is_active:
+                return
+            current = await self._session.get(PasswordReset, user.id)
+            if current is not None and current.expires_at - RESET_LINK_LIFETIME > self._now() - RESET_LINK_INTERVAL:
+                # They were emailed a link a moment ago, and it stays the one that works.
+                return
+            token = new_link_token()
+            expires_at = self._now() + RESET_LINK_LIFETIME
+            current_link = {"token_hash": hash_link_token(token), "expires_at": expires_at}
+            # A user has one reset link at a time: asking again replaces it.
+            await self._session.execute(
+                insert(PasswordReset)
+                .values(user_id=user.id, **current_link)
+                .on_conflict_do_update(index_elements=[PasswordReset.user_id], set_=current_link)
+            )
+            await self._session.commit()
+        finally:
+            # The request is over: whether or not it has closed its session by now, nothing stays open here.
+            await self._session.close()
+
+        message = link_email(
+            to=user.email,
+            subject=f"Reset your password at {self._wiki_name}",
+            opening=f"Someone asked to reset your password at {self._wiki_name}.",
+            purpose="choose a new password",
+            link_label="Choose a new password",
+            closing="If you did not ask for this, you can ignore this email: your password stays as it is.",
+            public_url=self._public_url,
+            path=RESET_PASSWORD_PATH,
+            token=token,
+            expires_at=expires_at,
+        )
+        try:
+            await self._mailer.send(message)
+        except MailError:
+            # The person was already answered, and the answer never says whether
+            # an email went out. They can ask again.
+            logger.exception("A password reset email could not be sent")
+
+    async def void_link_of(self, user: User) -> None:
+        """Make the reset link `user` was emailed, if any, stop working. The caller commits."""
+        await self._session.execute(delete(PasswordReset).where(PasswordReset.user_id == user.id))
+
+    async def reset(self, *, token: str, password: str) -> User:
+        """Set the password of the user the link was sent to. The link then stops working.
+
+        Raises `ResetLinkNotValid` unless the token is that of the user's
+        current, unexpired link and the user is active, and `PasswordRefused`
+        when the password may not be set; the link then still works.
+        """
+        # The row is locked so that the same link used twice at once is used once.
+        password_reset = await self._session.scalar(
+            select(PasswordReset).where(PasswordReset.token_hash == hash_link_token(token)).with_for_update()
+        )
+        if password_reset is None or password_reset.expires_at <= self._now():
+            raise ResetLinkNotValid()
+        user = await self._session.get(User, password_reset.user_id)
+        if user is None or not user.is_active:
+            raise ResetLinkNotValid()
+
+        check_password(password, email=user.email, name=user.full_name)
+
+        user.password_hash = hash_password(password)
+        await self._session.delete(password_reset)
+        await self._session.commit()
+        await self._session.refresh(user)
+        return user

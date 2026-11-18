@@ -3,13 +3,12 @@
 from httpx import AsyncClient
 
 from tests.hubs import assign_member_by_email, create_hub, hub_roles
+from tests.api import add_first_system_administrator, add_user
 from tests.test_auth_hubs_pages import (  # noqa: F401  (client and fake_storage are fixtures)
     auth_header,
     client,
-    create_user,
     fake_storage,
     login,
-    register,
 )
 
 
@@ -19,10 +18,10 @@ async def _hub_led_by_a_user(client: AsyncClient) -> dict:
     The first registrant, a system administrator, created the hub and is not a member of it.
     "newcomer" is a user who is not a member either.
     """
-    await register(client, "root@example.com")
+    await add_first_system_administrator(client, "root@example.com")
     root_token = await login(client, "root@example.com")
-    lead = await create_user(client, root_token, "lead@example.com")
-    newcomer = await create_user(client, root_token, "newcomer@example.com")
+    lead = await add_user(client, "lead@example.com")
+    newcomer = await add_user(client, "newcomer@example.com")
     hub = await create_hub(client, root_token, hub_administrator_id=lead["id"])
     lead_token = await login(client, "lead@example.com")
     return {
@@ -76,7 +75,7 @@ async def test_only_a_hub_administrator_adds_a_member_by_email_address(client: A
     ctx = await _hub_led_by_a_user(client)
     hub_id, root_token, lead_token = ctx["hub_id"], ctx["root_token"], ctx["lead_token"]
     for name, role in (("editor", "editor"), ("viewer", "viewer")):
-        await create_user(client, root_token, f"{name}@example.com")
+        await add_user(client, f"{name}@example.com")
         assert (await assign_member_by_email(client, lead_token, hub_id, f"{name}@example.com", role)).status_code == 200
     members_before = await hub_roles(client, lead_token, hub_id)
     refused_tokens = {

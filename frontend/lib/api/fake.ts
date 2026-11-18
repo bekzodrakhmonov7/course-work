@@ -1,4 +1,5 @@
-import { ApiError } from "./errors";
+import { PASSWORD_REFUSALS, refusedRequirement, type PasswordOwner } from "../password-rule";
+import { ApiError, USER_DEACTIVATED } from "./errors";
 import type { ApiClient } from "./client";
 import type {
   AttachmentPublic,
@@ -9,7 +10,9 @@ import type {
   HubMembershipPublic,
   HubPublic,
   HubRole,
+  InvitationPublic,
   MyHubRole,
+  UserBrief,
   PagePublic,
   PageVersionPublic,
   UserPublic,
@@ -19,9 +22,19 @@ import type {
  * In-memory adapter for the ApiClient seam. Pages render against it in tests
  * without a backend. State is plain arrays you can seed and inspect.
  */
+/** An invitation as the fake keeps it: with its sender. Whether it is expired follows from `expires_at`. */
+export type FakeInvitation = InvitationPublic & { invited_by: UserBrief | null };
+
 export interface FakeApiState {
   currentUser: UserPublic | null;
   users: UserPublic[];
+  invitations: FakeInvitation[];
+  /** The token each invitation link carries, to the id of its invitation. Seed it: the API never shows a token. */
+  invitationTokens: Record<string, string>;
+  /** The token each usable reset link carries, to the id of its user. Seed it: the API never shows a token. */
+  resetTokens: Record<string, string>;
+  /** Every address a reset link was asked for, whether or not it belongs to a user. */
+  passwordResetRequests: string[];
   hubs: HubPublic[];
   pages: PagePublic[];
   versions: PageVersionPublic[];
@@ -31,7 +44,10 @@ export interface FakeApiState {
   messages: ChatMessagePublic[];
   /** Events the assistant streams back for every sent message. */
   chatReplies: ChatStreamEvent[];
+  /** The one password every user signs in with; a change of password replaces it. */
   signInPassword: string;
+  /** Passwords refused as being on the list of unsafe passwords. */
+  unsafePasswords: string[];
 }
 
 export interface FakeApi extends ApiClient {
@@ -50,6 +66,22 @@ export function fakeUser(overrides: Partial<UserPublic> = {}): UserPublic {
     is_active: true,
     role: "user",
     created_at: now(),
+    ...overrides,
+  };
+}
+
+const INVITATION_LIFETIME_MS = 72 * 60 * 60 * 1000;
+const briefOf = (user: UserPublic): UserBrief => ({ id: user.id, email: user.email, full_name: user.full_name });
+
+export function fakeInvitation(overrides: Partial<FakeInvitation> = {}): FakeInvitation {
+  return {
+    id: nextId("invitation"),
+    email: "invited@example.com",
+    role: "user",
+    status: "pending",
+    expires_at: new Date(Date.now() + INVITATION_LIFETIME_MS).toISOString(),
+    created_at: now(),
+    invited_by: null,
     ...overrides,
   };
 }
@@ -101,6 +133,10 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
   const state: FakeApiState = {
     currentUser: null,
     users: [],
+    invitations: [],
+    invitationTokens: {},
+    resetTokens: {},
+    passwordResetRequests: [],
     hubs: [],
     pages: [],
     versions: [],
@@ -110,10 +146,19 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     messages: [],
     chatReplies: [{ type: "token", content: "Hello" }, { type: "done" }],
     signInPassword: "password",
+    unsafePasswords: [],
     ...seed,
   };
 
   const notFound = (what: string) => new ApiError(`${what} not found`, 404);
+  /** Throws the API's refusal of a password the rule does not let this person set. */
+  function refuseByThePasswordRule(password: string, owner: PasswordOwner): void {
+    const requirement = state.unsafePasswords.includes(password) ? "unsafe" : refusedRequirement(password, owner);
+    if (requirement) {
+      throw new ApiError(PASSWORD_REFUSALS[requirement], 422, undefined, { code: "password_refused", requirement });
+    }
+  }
+
   const requireUser = (): UserPublic => {
     if (!state.currentUser) throw new ApiError("Authentication required", 401);
     return state.currentUser;
@@ -124,6 +169,9 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     if (user.role !== "admin") throw new ApiError("Administrator access required", 403);
     return user;
   };
+  const pendingInvitation = (id: string) =>
+    state.invitations.find((i) => i.id === id && i.status === "pending") ??
+    raise(new ApiError("This invitation does not exist or is no longer pending", 404));
   const hub = (id: string) => state.hubs.find((h) => h.id === id) ?? raise(notFound("Hub"));
   /** The caller's membership of the hub. The global role gives nothing here, as on the server. */
   const requireMember = (hubId: string): HubMembershipPublic => {
@@ -193,14 +241,6 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
   const api: FakeApi = {
     state,
     auth: {
-      register: async (payload) => {
-        if (state.users.some((u) => u.email === payload.email)) {
-          throw new ApiError("Email already registered", 409);
-        }
-        const user = fakeUser({ email: payload.email, full_name: payload.full_name ?? null });
-        state.users.push(user);
-        return user;
-      },
       signIn: async (email, password) => {
         const user = state.users.find((u) => u.email === email);
         if (!user || password !== state.signInPassword) {
@@ -214,6 +254,34 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         if (!user) throw new ApiError("Authentication required", 401);
         state.currentUser = user;
         return user;
+      },
+      changePassword: async ({ current_password, new_password }) => {
+        const user = requireUser();
+        if (current_password !== state.signInPassword) {
+          throw new ApiError("The current password is not correct", 400, undefined, {
+            code: "wrong_current_password",
+          });
+        }
+        refuseByThePasswordRule(new_password, { email: user.email, name: user.full_name });
+        state.signInPassword = new_password;
+      },
+      // No session is needed, and the answer says nothing about the address.
+      requestPasswordReset: async (email) => {
+        state.passwordResetRequests.push(email);
+      },
+      // No session is needed.
+      resetPassword: async ({ token, password }) => {
+        const user = state.users.find((u) => u.id === state.resetTokens[token]);
+        if (!user || !user.is_active) {
+          // As the backend does: one answer, whatever made the link unusable.
+          throw new ApiError("This reset link is no longer valid. Ask for a new one", 410);
+        }
+        // A refusal by the password rule leaves the link usable.
+        refuseByThePasswordRule(password, { email: user.email, name: user.full_name });
+        delete state.resetTokens[token];
+        state.signInPassword = password;
+        state.currentUser = user;
+        return { token: `fake-token-${user.id}`, user };
       },
     },
     hubs: {
@@ -356,22 +424,80 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     },
     users: {
       list: async () => (requireSystemAdministrator(), [...state.users]),
-      create: async (payload) => {
-        requireSystemAdministrator();
-        const user = fakeUser({
-          email: payload.email,
-          full_name: payload.full_name ?? null,
-          role: payload.role ?? "user",
-          is_active: payload.is_active ?? true,
-        });
-        state.users.push(user);
-        return user;
-      },
       update: async (userId, payload) => {
         requireSystemAdministrator();
         const user = state.users.find((u) => u.id === userId) ?? raise(notFound("User"));
         Object.assign(user, payload);
         return user;
+      },
+    },
+    invitations: {
+      create: async (payload) => {
+        requireUser();
+        const email = payload.email.toLowerCase();
+        const existing = state.users.find((u) => u.email.toLowerCase() === email);
+        if (existing && !existing.is_active) {
+          throw new ApiError("A deactivated user has this email address", 409, undefined, {
+            code: USER_DEACTIVATED,
+            user: { id: existing.id, email: existing.email, full_name: existing.full_name },
+          });
+        }
+        if (existing) throw new ApiError("A user with this email address already exists", 409);
+        if (state.invitations.some((i) => i.email === email && i.status === "pending")) {
+          throw new ApiError(
+            "This email address already has an invitation. Send it again instead of inviting anew",
+            409
+          );
+        }
+        const invitation = fakeInvitation({
+          email,
+          role: payload.role ?? "user",
+          invited_by: briefOf(requireUser()),
+        });
+        state.invitations.push(invitation);
+        return invitation;
+      },
+      list: async () => {
+        requireUser();
+        return state.invitations
+          .filter((i) => i.status === "pending")
+          .map((i) => ({ ...i, expired: Date.parse(i.expires_at) <= Date.now() }))
+          .reverse();
+      },
+      resend: async (invitationId) => {
+        const sender = requireUser();
+        const invitation = pendingInvitation(invitationId);
+        // The link sent before stops working; the new one travels by email only, so no token is known here.
+        for (const [token, id] of Object.entries(state.invitationTokens)) {
+          if (id === invitationId) delete state.invitationTokens[token];
+        }
+        invitation.expires_at = new Date(Date.now() + INVITATION_LIFETIME_MS).toISOString();
+        invitation.invited_by = briefOf(sender);
+        return invitation;
+      },
+      revoke: async (invitationId) => {
+        requireUser();
+        pendingInvitation(invitationId).status = "revoked";
+      },
+      // No session is needed.
+      accept: async (payload) => {
+        const invitation = state.invitations.find((i) => i.id === state.invitationTokens[payload.token]);
+        if (
+          !invitation ||
+          invitation.status !== "pending" ||
+          Date.parse(invitation.expires_at) <= Date.now() ||
+          state.users.some((u) => u.email === invitation.email)
+        ) {
+          // As the backend does: one answer, whatever made the link unusable.
+          throw new ApiError("This invitation is no longer valid. Ask a system administrator for a new one", 410);
+        }
+        // The rule knows the invited address and the name just entered; a refusal leaves the invitation pending.
+        refuseByThePasswordRule(payload.password, { email: invitation.email, name: payload.full_name });
+        const user = fakeUser({ email: invitation.email, full_name: payload.full_name, role: invitation.role });
+        state.users.push(user);
+        invitation.status = "accepted";
+        state.currentUser = user;
+        return { token: `fake-token-${user.id}`, user };
       },
     },
     chat: {

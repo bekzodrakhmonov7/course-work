@@ -271,13 +271,13 @@ async def test_a_signed_link_fetches_the_image_until_it_expires(wiki: Wiki):
 
     link = await wiki.attachments.signed_link(wiki.hub_id, page.id, image.id, expires_in=60)
 
-    assert (link.attachment_id, link.expires_at) == (image.id, int(wiki.clock.now) + 60)
+    assert (link.attachment_id, link.expires_at) == (image.id, int(wiki.clock.timestamp()) + 60)
     download = await wiki.attachments.read_signed(link)
     assert (download.filename, download.content_type, download.data) == ("pic.png", "image/png", PNG)
 
-    wiki.clock.now += 59
+    wiki.clock.pass_(seconds=59)
     assert (await wiki.attachments.read_signed(link)).data == PNG
-    wiki.clock.now += 1
+    wiki.clock.pass_(seconds=1)
     with pytest.raises(SignedLinkRefused):
         await wiki.attachments.read_signed(link)
 
@@ -289,8 +289,8 @@ async def test_a_signed_link_lasts_15_minutes_unless_asked_otherwise(wiki: Wiki)
     by_default = await wiki.attachments.signed_link(wiki.hub_id, page.id, image.id)
     for_an_hour = await wiki.attachments.signed_link(wiki.hub_id, page.id, image.id, expires_in=3600)
 
-    assert by_default.expires_at == int(wiki.clock.now) + 900
-    assert for_an_hour.expires_at == int(wiki.clock.now) + 3600
+    assert by_default.expires_at == int(wiki.clock.timestamp()) + 900
+    assert for_an_hour.expires_at == int(wiki.clock.timestamp()) + 3600
     assert by_default.signature != for_an_hour.signature
 
 
@@ -346,7 +346,7 @@ async def test_a_signed_link_is_signed_with_the_key_the_attachments_were_given(w
         storage=wiki.storage,
         signing_key=b"another key",
         defer=wiki.deferred,
-        now=wiki.clock,
+        now=wiki.clock.timestamp,
     )
 
     with pytest.raises(SignedLinkRefused):

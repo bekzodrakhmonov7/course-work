@@ -8,7 +8,7 @@ A FastAPI backend, a Next.js frontend, and PostgreSQL 18 with pgvector. Everythi
 
 You need Docker, [uv](https://docs.astral.sh/uv/) and Node.js.
 
-1. Start the database:
+1. Start the database and the mail catcher:
 
    ```bash
    docker compose up -d --wait
@@ -26,7 +26,15 @@ You need Docker, [uv](https://docs.astral.sh/uv/) and Node.js.
    npm install --prefix frontend
    ```
 
-Nothing else needs configuring. The default `WIKI_DATABASE_URL` is the Compose database, and attachments go to `var/attachments`.
+4. Create the first system administrator:
+
+   ```bash
+   uv run python -m course_work.first_system_administrator
+   ```
+
+   The command asks in the terminal for an email address, a name and a password, typed twice without echo. See [The first user](#the-first-user).
+
+Nothing else needs configuring for development. The default `WIKI_DATABASE_URL` is the Compose database, and attachments go to `var/attachments`. Email goes to Mailpit, the mail catcher Compose starts: it delivers nothing, and shows every email the wiki sent at http://127.0.0.1:8025. See [Email](#email) for sending real email.
 
 The chat assistant and search need an AI provider, set through the `WIKI_AI_*` variables in `.env.example`. Without one, pages and attachments work, search finds nothing, and the assistant does not answer.
 
@@ -65,4 +73,39 @@ The backend tests need the Compose database running. They work in a database of 
 
 ## The first user
 
-The first person to register becomes a system administrator and gets a starter hub. After that registration is closed unless `WIKI_ALLOW_PUBLIC_REGISTRATION=true`; a system administrator creates the other users and the hubs, and a hub administrator decides who is a member of a hub.
+Nobody registers themselves. A user appears in two ways only: the command below creates the first system administrator, and everyone else accepts an invitation.
+
+After the migrations, the operator installing the wiki runs this once on the server:
+
+```bash
+uv run python -m course_work.first_system_administrator
+```
+
+It asks in the terminal for an email address, a name and a password (the password twice, without echo), and creates an active system administrator who owns a starter hub. It takes no arguments, so the password never lands in the shell history. The password must be 12 to 128 characters long, must not be on the list of unsafe passwords, and must not contain a word of the name or of the part of the email address before the `@` (words shorter than four characters are not looked for). Once any user exists, the command refuses and changes nothing.
+
+## Inviting people
+
+A system administrator opens **Users**, chooses **Invite**, and enters an email address and a global role. The wiki emails that address a link that works once, for 72 hours. The invited person opens it, enters their own name and password, and is signed in. The system administrator never sees the link or the password. A system administrator also creates the hubs, and a hub administrator decides who is a member of a hub.
+
+In development the email is in Mailpit at http://127.0.0.1:8025: open it there and follow the link.
+
+## Passwords
+
+A user who forgot their password chooses **Forgot password?** on the sign-in page and enters their email address. The wiki answers the same whatever the address, and emails an active user a link that works once, for one hour; asking again a minute or more later voids the link sent before, and asking sooner sends nothing. Whoever opens the link chooses a new password and is signed in. No system administrator sets or sees another person's password.
+
+A signed-in user changes their own password with **Change password** in the sidebar, by entering the current password and a new one. Changing it voids a reset link emailed earlier.
+
+Every password follows the rule described under [The first user](#the-first-user).
+
+## Email
+
+Invitations and password reset links reach people only by email, so without a mail server the wiki has neither: nobody can be invited, and nobody who forgot their password can reset it. An invitation is sent as part of the request, which fails if the mail server cannot be reached; a reset link is sent after the request has been answered, so a failure there shows only in the server's log. The settings, all described in `.env.example`:
+
+| Setting | What it is | Default |
+| --- | --- | --- |
+| `WIKI_SMTP_HOST`, `WIKI_SMTP_PORT` | The mail server. | `127.0.0.1`, `1025` (Mailpit) |
+| `WIKI_SMTP_TLS` | `none`, `starttls` (usually port 587) or `tls` (usually port 465). | `none` |
+| `WIKI_SMTP_USERNAME`, `WIKI_SMTP_PASSWORD` | Leave out for a server that takes mail without signing in. | not set |
+| `WIKI_SMTP_TIMEOUT_SECONDS` | How long the wiki waits for the mail server before the request fails. | `10` |
+| `WIKI_MAIL_FROM` | The address the wiki's emails come from. | see `.env.example` |
+| `WIKI_PUBLIC_URL` | Where people reach the wiki in a browser (the frontend). Links in emails are built on it. | `http://localhost:3000` |

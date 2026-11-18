@@ -5,6 +5,7 @@ import { useParams, usePathname, useRouter, useSearchParams } from "next/navigat
 import Link from "next/link";
 import Image from "next/image";
 import { useAuth } from "@/components/auth-provider";
+import { ChangePasswordModal } from "@/components/change-password-modal";
 import { Spinner } from "@/components/ui/spinner";
 import { Icon } from "@/components/ui/icon";
 import { cn } from "@/lib/utils";
@@ -39,6 +40,7 @@ export function WikiSidebar() {
   // Hubs start expanded; this holds the ones the user folded.
   const [collapsedHubs, setCollapsedHubs] = useState<Set<string>>(new Set());
   const [collapsed, setCollapsed] = useState(false);
+  const [changingPassword, setChangingPassword] = useState(false);
 
   useEffect(() => {
     const saved = localStorage.getItem("course_work_sidebar_collapsed");
@@ -326,6 +328,13 @@ export function WikiSidebar() {
             </div>
           )}
           <button
+            onClick={() => setChangingPassword(true)}
+            className="rounded p-1 text-[#737686] hover:bg-[#EAEDFF] transition-colors"
+            title="Change password"
+          >
+            <Icon name="key" className="text-sm" />
+          </button>
+          <button
             onClick={() => {
               signOut();
               router.push("/login");
@@ -337,6 +346,7 @@ export function WikiSidebar() {
           </button>
         </div>
       </div>
+      {changingPassword && <ChangePasswordModal onClose={() => setChangingPassword(false)} />}
     </aside>
   );
 }

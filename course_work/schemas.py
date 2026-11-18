@@ -1,10 +1,10 @@
 from datetime import datetime
-from typing import Self
+from typing import Annotated, Self
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, computed_field, model_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, StringConstraints, computed_field, model_validator
 
-from course_work.models import GlobalRole, HubMembership, HubRole, User
+from course_work.models import GlobalRole, HubMembership, HubRole, InvitationStatus, User
 from course_work.services.attachments import is_image
 
 
@@ -13,15 +13,26 @@ class Token(BaseModel):
     token_type: str = "bearer"
 
 
-class UserCreate(BaseModel):
+class PasswordChange(BaseModel):
+    """A user's change of their own password. It names no user: the session says whose it is."""
+
+    current_password: str
+    # Whether the new password may be set is the password rule's decision, made in the route.
+    new_password: str
+
+
+class PasswordResetRequest(BaseModel):
+    """What the "forgot password" form sends."""
+
     email: EmailStr
-    password: str = Field(min_length=12, max_length=128)
-    full_name: str | None = Field(default=None, max_length=200)
 
 
-class UserAdminCreate(UserCreate):
-    role: GlobalRole = GlobalRole.user
-    is_active: bool = True
+class PasswordResetConfirm(BaseModel):
+    """What the person who opened a reset link sends: the token from the link and the password they chose."""
+
+    token: str
+    # Whether the password may be set is the password rule's decision.
+    password: str
 
 
 class UserAdminUpdate(BaseModel):
@@ -39,6 +50,42 @@ class UserPublic(BaseModel):
     is_active: bool
     role: GlobalRole
     created_at: datetime
+
+
+class InvitationCreate(BaseModel):
+    email: EmailStr
+    role: GlobalRole = GlobalRole.user
+
+
+class InvitationPublic(BaseModel):
+    """An invitation as the API shows it: never the link, its token or the token's hash."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    email: EmailStr
+    role: GlobalRole
+    status: InvitationStatus
+    expires_at: datetime
+    created_at: datetime
+
+
+class InvitationListed(InvitationPublic):
+    """An invitation in the list system administrators manage: pending, and possibly expired."""
+
+    # Past its expiry. Not a status: an expired invitation is still pending and can be sent again.
+    expired: bool
+    # Whoever sent it last. They may since have been deactivated or lost the global role.
+    invited_by: "UserBrief | None"
+
+
+class InvitationAccept(BaseModel):
+    """What the invited person sends: the token from the link, their name and the password they chose."""
+
+    token: str
+    full_name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+    # Whether the password may be set is the password rule's decision.
+    password: str
 
 
 class UserBrief(BaseModel):

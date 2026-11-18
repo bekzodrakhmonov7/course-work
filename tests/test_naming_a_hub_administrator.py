@@ -5,12 +5,12 @@ This is the only way the global role reaches into a hub.
 
 from httpx import AsyncClient
 
+from tests.api import add_user
 from tests.test_auth_hubs_pages import (  # noqa: F401  (client and fake_storage are fixtures)
-    _first_registrant,
-    _system_administrator,
+    _signed_in_first_system_administrator,
+    _signed_in_system_administrator,
     auth_header,
     client,
-    create_user,
     fake_storage,
     login,
 )
@@ -20,8 +20,8 @@ from tests.test_hub_directory import STARTER_HUB, hub_directory
 
 async def _hub_without_an_active_hub_administrator(client: AsyncClient) -> dict:
     """A hub whose only hub administrator was deactivated, and a system administrator who is not a member of it."""
-    first, first_token = await _first_registrant(client)
-    former, former_token = await _system_administrator(client, first_token, "former@example.com")
+    first, first_token = await _signed_in_first_system_administrator(client)
+    former, former_token = await _signed_in_system_administrator(client, "former@example.com")
     hub = await create_hub(client, former_token, "Abandoned")
     await _set_active(client, first_token, former["id"], False)
     return {"hub_id": hub["id"], "first": first, "first_token": first_token, "former": former}
@@ -43,8 +43,8 @@ async def test_a_system_administrator_who_is_not_a_member_names_a_user_who_then_
 ):
     ctx = await _hub_without_an_active_hub_administrator(client)
     hub_id, first_token, former = ctx["hub_id"], ctx["first_token"], ctx["former"]
-    heir = await create_user(client, first_token, "heir@example.com")
-    viewer = await create_user(client, first_token, "viewer@example.com")
+    heir = await add_user(client, "heir@example.com")
+    viewer = await add_user(client, "viewer@example.com")
     assert (await hub_directory(client, first_token))["Abandoned"]["has_active_hub_administrator"] is False
 
     named = await name_hub_administrator(client, first_token, hub_id, heir["id"])
@@ -87,9 +87,9 @@ async def test_naming_is_refused_for_a_hub_that_has_an_active_hub_administrator_
     client: AsyncClient,
 ):
     # Each system administrator is the only hub administrator of one hub and not a member of the other.
-    first, first_token = await _first_registrant(client)
-    second, second_token = await _system_administrator(client, first_token, "second@example.com")
-    plain = await create_user(client, first_token, "plain@example.com")
+    first, first_token = await _signed_in_first_system_administrator(client)
+    second, second_token = await _signed_in_system_administrator(client, "second@example.com")
+    plain = await add_user(client, "plain@example.com")
     led = await create_hub(client, second_token, "Led")
 
     for user in (first, second, plain):
@@ -108,7 +108,7 @@ async def test_naming_is_refused_for_a_hub_that_has_an_active_hub_administrator_
 async def test_a_user_with_the_global_role_user_is_refused_and_nobody_is_named(client: AsyncClient):
     ctx = await _hub_without_an_active_hub_administrator(client)
     hub_id, first, first_token = ctx["hub_id"], ctx["first"], ctx["first_token"]
-    plain = await create_user(client, first_token, "plain@example.com")
+    plain = await add_user(client, "plain@example.com")
     plain_token = await login(client, "plain@example.com")
 
     resp = await name_hub_administrator(client, plain_token, hub_id, plain["id"])
@@ -123,9 +123,9 @@ async def test_a_user_with_the_global_role_user_is_refused_and_nobody_is_named(c
 
 
 async def test_a_member_with_a_lower_hub_role_has_it_raised(client: AsyncClient):
-    first, first_token = await _first_registrant(client)
-    former, former_token = await _system_administrator(client, first_token, "former@example.com")
-    editor = await create_user(client, first_token, "editor@example.com")
+    first, first_token = await _signed_in_first_system_administrator(client)
+    former, former_token = await _signed_in_system_administrator(client, "former@example.com")
+    editor = await add_user(client, "editor@example.com")
     hub = await create_hub(client, former_token, "Abandoned")
     added = await client.post(
         f"/hubs/{hub['id']}/members",
@@ -145,7 +145,7 @@ async def test_a_member_with_a_lower_hub_role_has_it_raised(client: AsyncClient)
 async def test_a_reactivated_hub_administrator_keeps_their_hub_role_so_the_hub_has_two(client: AsyncClient):
     ctx = await _hub_without_an_active_hub_administrator(client)
     hub_id, first_token, former = ctx["hub_id"], ctx["first_token"], ctx["former"]
-    heir = await create_user(client, first_token, "heir@example.com")
+    heir = await add_user(client, "heir@example.com")
     assert (await name_hub_administrator(client, first_token, hub_id, heir["id"])).status_code == 200
 
     await _set_active(client, first_token, former["id"], True)

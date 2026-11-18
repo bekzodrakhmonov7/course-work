@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { createApiClient, parseSseLine } from "./client";
-import { ApiError, describeError, isApiError } from "./errors";
+import { ApiError, deactivatedUserIn, describeError, isApiError } from "./errors";
 
 type FetchMock = ReturnType<typeof vi.fn<typeof fetch>>;
 
@@ -79,6 +79,26 @@ describe("createApiClient: requests", () => {
     expect(lastRequest(fetchMock).init.method).toBe("DELETE");
   });
 
+  it("lists, resends and revokes invitations with the session, each on its own path", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async (_url, init) =>
+      init?.method === "DELETE" ? new Response(null, { status: 204 }) : jsonResponse([])
+    );
+    const { client } = makeClient(fetchMock);
+
+    await client.invitations.list();
+    await client.invitations.resend("i1");
+    await client.invitations.revoke("i1");
+
+    expect(fetchMock.mock.calls.map(([url, init]) => [String(url), init?.method ?? "GET"])).toEqual([
+      ["/api/invitations", "GET"],
+      ["/api/invitations/i1/resend", "POST"],
+      ["/api/invitations/i1", "DELETE"],
+    ]);
+    for (const [, init] of fetchMock.mock.calls) {
+      expect(init?.headers).toMatchObject({ Authorization: "Bearer tok-1" });
+    }
+  });
+
   it("rejects with an unauthorized ApiError when there is no session token", async () => {
     const fetchMock = vi.fn<typeof fetch>();
     const { client, onUnauthorized } = makeClient(fetchMock, { getToken: () => null });
@@ -101,6 +121,36 @@ describe("createApiClient: errors", () => {
     expect(err).toMatchObject({ status: 403, kind: "forbidden", message: "Hub is read-only" });
   });
 
+  it("keeps the code and the other fields a refusal carries beside its detail", async () => {
+    const user = { id: "u1", email: "gone@example.com", full_name: "Gone Person" };
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
+      jsonResponse(
+        { detail: "A deactivated user has this email address", code: "user_deactivated", user },
+        { status: 409 }
+      )
+    );
+    const { client } = makeClient(fetchMock);
+
+    const err = await client.invitations.create({ email: "gone@example.com" }).catch((e) => e);
+    expect(err).toMatchObject({
+      kind: "conflict",
+      message: "A deactivated user has this email address",
+      code: "user_deactivated",
+    });
+    expect(deactivatedUserIn(err)).toEqual(user);
+  });
+
+  it("a refusal with only a detail has no code and names no deactivated user", async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(jsonResponse({ detail: "A user with this email address already exists" }, { status: 409 }));
+    const { client } = makeClient(fetchMock);
+
+    const err = await client.invitations.create({ email: "ann@example.com" }).catch((e) => e);
+    expect(err.code).toBeUndefined();
+    expect(deactivatedUserIn(err)).toBeNull();
+  });
+
   it("falls back to a status message when the error body is not JSON", async () => {
     const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(new Response("<html>", { status: 404 }));
     const { client } = makeClient(fetchMock);
@@ -118,6 +168,64 @@ describe("createApiClient: errors", () => {
 
     const err = await client.pages.create("h1", { title: "" }).catch((e) => e);
     expect(err).toMatchObject({ kind: "validation", message: "title required; content too long" });
+  });
+
+  it("keeps the code and the requirement a refusal names", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
+      jsonResponse(
+        { detail: "The password is on the list of unsafe passwords", code: "password_refused", requirement: "unsafe" },
+        { status: 422 }
+      )
+    );
+    const { client } = makeClient(fetchMock);
+
+    const err = await client.auth
+      .changePassword({ current_password: "the-old-password", new_password: "QwertyUiop123" })
+      .catch((e) => e);
+    expect(err).toMatchObject({
+      kind: "validation",
+      message: "The password is on the list of unsafe passwords",
+      code: "password_refused",
+      requirement: "unsafe",
+    });
+  });
+
+  it("leaves the code and the requirement undefined when the refusal names none", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(jsonResponse({ detail: "Nope" }, { status: 400 }));
+    const { client } = makeClient(fetchMock);
+
+    const err = await client.hubs.get("h1").catch((e) => e);
+    expect(err.code).toBeUndefined();
+    expect(err.requirement).toBeUndefined();
+  });
+
+  it("does not end the session when the current password is wrong", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
+      jsonResponse({ detail: "The current password is not correct", code: "wrong_current_password" }, { status: 400 })
+    );
+    const { client, onUnauthorized } = makeClient(fetchMock);
+
+    const err = await client.auth
+      .changePassword({ current_password: "wrong", new_password: "copper-window-harvest" })
+      .catch((e) => e);
+    expect(err).toMatchObject({ status: 400, code: "wrong_current_password" });
+    expect(onUnauthorized).not.toHaveBeenCalled();
+  });
+
+  it("changes the password with the session's token and names no user", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 204 }));
+    const { client } = makeClient(fetchMock);
+
+    await client.auth.changePassword({ current_password: "the-old-password", new_password: "copper-window-harvest" });
+
+    const { url, init } = lastRequest(fetchMock);
+    expect(url).toBe("/api/auth/password");
+    expect(init.method).toBe("POST");
+    expect((init.headers as Record<string, string>).Authorization).toBe("Bearer tok-1");
+    expect(JSON.parse(init.body as string)).toEqual({
+      current_password: "the-old-password",
+      new_password: "copper-window-harvest",
+    });
   });
 
   it("turns a network failure into a status-0 network ApiError", async () => {
@@ -170,6 +278,70 @@ describe("createApiClient: auth", () => {
     expect(tokenCall[1]?.headers).toMatchObject({ "Content-Type": "application/x-www-form-urlencoded" });
     expect(String(tokenCall[1]?.body)).toBe("username=a%40b.c&password=secret");
     expect(String(meCall[0])).toBe("/api/auth/me");
+    expect(meCall[1]?.headers).toMatchObject({ Authorization: "Bearer fresh" });
+  });
+
+  it("accepting an invitation sends no session, even when one exists, then loads the new user with the token it got", async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(jsonResponse({ access_token: "fresh", token_type: "bearer" }))
+      .mockResolvedValueOnce(jsonResponse({ id: "u2", email: "nina@example.com", role: "user" }));
+    const { client } = makeClient(fetchMock, { getToken: () => "someone-elses" });
+    const payload = { token: "link-token", full_name: "Nina Novak", password: "a-long-enough-password" };
+
+    const result = await client.invitations.accept(payload);
+
+    expect(result).toMatchObject({ token: "fresh", user: { id: "u2" } });
+    const [acceptCall, meCall] = fetchMock.mock.calls;
+    expect(String(acceptCall[0])).toBe("/api/invitations/accept");
+    expect(acceptCall[1]?.method).toBe("POST");
+    expect(acceptCall[1]?.body).toBe(JSON.stringify(payload));
+    expect((acceptCall[1]?.headers as Record<string, string>).Authorization).toBeUndefined();
+    expect(String(meCall[0])).toBe("/api/auth/me");
+    expect(meCall[1]?.headers).toMatchObject({ Authorization: "Bearer fresh" });
+  });
+
+  it("an invitation link that is no longer valid is the kind 'gone', with the backend's sentence", async () => {
+    const detail = "This invitation is no longer valid. Ask a system administrator for a new one";
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(jsonResponse({ detail, code: "invitation_not_valid" }, { status: 410 }));
+    const { client, onUnauthorized } = makeClient(fetchMock);
+
+    const err = await client.invitations.accept({ token: "t", full_name: "N", password: "p" }).catch((e) => e);
+
+    expect(err).toMatchObject({ status: 410, kind: "gone", message: detail });
+    expect(onUnauthorized).not.toHaveBeenCalled();
+  });
+
+  it("asking for a reset link sends the address and no session, and resolves on the empty answer", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 204 }));
+    const { client } = makeClient(fetchMock, { getToken: () => "someone-elses" });
+
+    await expect(client.auth.requestPasswordReset("nina@example.com")).resolves.toBeUndefined();
+
+    const [call] = fetchMock.mock.calls;
+    expect(String(call[0])).toBe("/api/auth/password-reset");
+    expect(call[1]?.method).toBe("POST");
+    expect(call[1]?.body).toBe(JSON.stringify({ email: "nina@example.com" }));
+    expect((call[1]?.headers as Record<string, string>).Authorization).toBeUndefined();
+  });
+
+  it("using a reset link sends no session, even when one exists, then loads the user with the token it got", async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(jsonResponse({ access_token: "fresh", token_type: "bearer" }))
+      .mockResolvedValueOnce(jsonResponse({ id: "u2", email: "nina@example.com", role: "user" }));
+    const { client } = makeClient(fetchMock, { getToken: () => "someone-elses" });
+    const payload = { token: "link-token", password: "a-long-enough-password" };
+
+    const result = await client.auth.resetPassword(payload);
+
+    expect(result).toMatchObject({ token: "fresh", user: { id: "u2" } });
+    const [resetCall, meCall] = fetchMock.mock.calls;
+    expect(String(resetCall[0])).toBe("/api/auth/password-reset/confirm");
+    expect(resetCall[1]?.body).toBe(JSON.stringify(payload));
+    expect((resetCall[1]?.headers as Record<string, string>).Authorization).toBeUndefined();
     expect(meCall[1]?.headers).toMatchObject({ Authorization: "Bearer fresh" });
   });
 });

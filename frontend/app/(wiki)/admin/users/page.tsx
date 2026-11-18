@@ -14,23 +14,21 @@ import { ErrorBanner } from "@/components/ui/error-banner";
 import { Table, Thead, Tbody, Tr, Th, Td } from "@/components/ui/table";
 import { useResource } from "@/components/ui/use-resource";
 import {
+  deactivatedUserIn,
+  type DeactivatedUser,
   type UserPublic,
-  type UserAdminCreatePayload,
   type UserAdminUpdatePayload,
   type GlobalRole,
 } from "@/lib/api";
 import { formatDate } from "@/lib/utils";
 import { canChangeGlobalRoleAndActiveState, canSeeAdminArea } from "@/lib/permissions";
-
-const ROLE_LABELS: Record<GlobalRole, string> = {
-  user: "User",
-  admin: "Admin",
-};
+import { GLOBAL_ROLE_LABELS } from "./global-role-labels";
+import { InvitationList } from "./invitation-list";
 
 /** The global role picker's options: both global roles, `user` first, both selectable. */
 const ROLE_OPTIONS: SelectOption[] = (["user", "admin"] satisfies GlobalRole[]).map((role) => ({
   value: role,
-  label: ROLE_LABELS[role],
+  label: GLOBAL_ROLE_LABELS[role],
 }));
 
 const SELF_EDIT_HINT = "You cannot deactivate your own account or change your own global role.";
@@ -40,8 +38,16 @@ export default function AdminUsersPage() {
   const allowed = useRequireAccess(canSeeAdminArea(user), "/dashboard");
   // Load nothing while the redirect is pending; a denied caller would only get 403s.
   const usersRes = useResource((api) => api.users.list(), [], { fallback: "Failed to load users", enabled: allowed });
-  const [createOpen, setCreateOpen] = useState(false);
+  const [inviteOpen, setInviteOpen] = useState(false);
+  // The address the last invitation went to. The link itself is never shown here: it travels only by email.
+  const [invitedEmail, setInvitedEmail] = useState<string | null>(null);
+  // Counts the invitations sent from the dialog, so that the invitation list loads again after each.
+  const [invitationsSent, setInvitationsSent] = useState(0);
+  // The deactivated user whose address was just invited: nobody was invited, the page asks about them instead.
+  const [reactivating, setReactivating] = useState<DeactivatedUser | null>(null);
   const [editingUser, setEditingUser] = useState<UserPublic | null>(null);
+  const replaceUser = (updated: UserPublic) =>
+    usersRes.setData((prev) => prev.map((u) => (u.id === updated.id ? updated : u)));
 
   if (!allowed || !user) return null;
 
@@ -54,14 +60,12 @@ export default function AdminUsersPage() {
           { label: "Users" },
         ]}
         actions={
-          <Button
-            onClick={() => setCreateOpen(true)}
-            className="gap-1.5"
-            size="sm"
-          >
-            <Icon name="person_add" className="text-[18px]" />
-            Create User
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button onClick={() => setInviteOpen(true)} className="gap-1.5" size="sm">
+              <Icon name="mail" className="text-[18px]" />
+              Invite
+            </Button>
+          </div>
         }
       />
       <main className="flex-1 overflow-y-auto px-6 py-6">
@@ -73,6 +77,15 @@ export default function AdminUsersPage() {
             </p>
           </div>
 
+          {invitedEmail && (
+            <p
+              role="status"
+              className="mb-4 rounded-lg border border-[#C3C6D7] bg-[#EFF4FF] px-4 py-3 text-[13px] text-[#0B1C30]"
+            >
+              Invitation sent to {invitedEmail}.
+            </p>
+          )}
+
           {usersRes.status === "loading" ? (
             <div className="flex justify-center py-12">
               <Spinner className="h-8 w-8" />
@@ -80,7 +93,7 @@ export default function AdminUsersPage() {
           ) : usersRes.status === "error" ? (
             <ErrorBanner message={usersRes.error.message} />
           ) : usersRes.data.length === 0 ? (
-            <EmptyState onCreate={() => setCreateOpen(true)} />
+            <EmptyState />
           ) : (
             <Table>
               <Thead>
@@ -103,7 +116,7 @@ export default function AdminUsersPage() {
                     </Td>
                     <Td className="text-[#434655]">{u.email}</Td>
                     <Td>
-                      <Badge variant={u.role}>{ROLE_LABELS[u.role]}</Badge>
+                      <Badge variant={u.role}>{GLOBAL_ROLE_LABELS[u.role]}</Badge>
                     </Td>
                     <Td>
                       {u.is_active ? (
@@ -129,23 +142,31 @@ export default function AdminUsersPage() {
               </Tbody>
             </Table>
           )}
+
+          <InvitationList version={invitationsSent} />
         </div>
       </main>
 
-      {createOpen && (
-        <CreateUserModal
-          onClose={() => setCreateOpen(false)}
-          onCreated={(newUser) => usersRes.setData((prev) => [newUser, ...prev])}
+      {inviteOpen && (
+        <InviteModal
+          onClose={() => setInviteOpen(false)}
+          onInvited={(email) => {
+            setInvitedEmail(email);
+            setInvitationsSent((count) => count + 1);
+          }}
+          onDeactivatedUser={setReactivating}
         />
+      )}
+
+      {reactivating && (
+        <ReactivateModal user={reactivating} onClose={() => setReactivating(null)} onReactivated={replaceUser} />
       )}
 
       {editingUser && (
         <EditUserModal
           user={editingUser}
           onClose={() => setEditingUser(null)}
-          onUpdated={(updated) =>
-            usersRes.setData((prev) => prev.map((u) => (u.id === updated.id ? updated : u)))
-          }
+          onUpdated={replaceUser}
           currentUser={user}
         />
       )}
@@ -175,7 +196,7 @@ function Badge({
   );
 }
 
-function EmptyState({ onCreate }: { onCreate: () => void }) {
+function EmptyState() {
   return (
     <div className="rounded-lg border border-[#C3C6D7] bg-white py-12 text-center">
       <Icon
@@ -183,91 +204,95 @@ function EmptyState({ onCreate }: { onCreate: () => void }) {
         className="mx-auto mb-3 text-[40px] text-[#737686]"
       />
       <p className="text-sm text-[#737686]">No users yet.</p>
-      <Button onClick={onCreate} className="mt-4" size="sm">
-        Create User
-      </Button>
     </div>
   );
 }
 
-function CreateUserModal({
+function InviteModal({
   onClose,
-  onCreated,
+  onInvited,
+  onDeactivatedUser,
 }: {
   onClose: () => void;
-  onCreated: (user: UserPublic) => void;
+  onInvited: (email: string) => void;
+  /** The address belongs to a deactivated user: nobody was invited. */
+  onDeactivatedUser: (user: DeactivatedUser) => void;
 }) {
   const api = useApiClient();
-  const [payload, setPayload] = useState<UserAdminCreatePayload>({
-    email: "",
-    password: "",
-    full_name: "",
-    role: "user",
-    is_active: true,
-  });
+  const [email, setEmail] = useState("");
+  const [role, setRole] = useState<GlobalRole>("user");
 
   async function submit() {
-    if (payload.password.length < 12) {
-      throw new Error("Password must be at least 12 characters");
+    try {
+      const invitation = await api.invitations.create({ email: email.trim(), role });
+      onInvited(invitation.email);
+    } catch (err) {
+      const deactivated = deactivatedUserIn(err);
+      if (!deactivated) throw err;
+      // Returning closes this dialog; the page asks whether to reactivate the user.
+      onDeactivatedUser(deactivated);
     }
-    const user = await api.users.create({
-      ...payload,
-      email: payload.email.trim(),
-      full_name: payload.full_name?.trim() || null,
-    });
-    onCreated(user);
   }
 
   return (
     <FormModal
-      title="Create User"
+      title="Invite"
       isOpen
       onClose={onClose}
       onSubmit={submit}
-      submitLabel="Create User"
-      pendingLabel="Creating..."
-      disabled={!payload.email.trim() || !payload.password}
-      errorFallback="Failed to create user"
+      submitLabel="Send invitation"
+      pendingLabel="Sending..."
+      disabled={!email.trim()}
+      errorFallback="Failed to send the invitation"
     >
-      <Input
-        label="Email"
-        type="email"
-        value={payload.email}
-        onChange={(e) =>
-          setPayload((p) => ({ ...p, email: e.target.value }))
-        }
-        autoFocus
-      />
-      <Input
-        label="Password"
-        type="password"
-        value={payload.password}
-        onChange={(e) =>
-          setPayload((p) => ({ ...p, password: e.target.value }))
-        }
-        hint="At least 12 characters"
-      />
-      <Input
-        label="Full name"
-        type="text"
-        value={payload.full_name || ""}
-        onChange={(e) =>
-          setPayload((p) => ({ ...p, full_name: e.target.value }))
-        }
-      />
+      <p className="text-[13px] text-[#737686]">
+        The wiki emails this address a link that works once, for 72 hours. The person chooses their own name and
+        password.
+      </p>
+      <Input label="Email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoFocus />
       <Select
-        label="Role"
+        label="Global role"
         options={ROLE_OPTIONS}
-        value={payload.role || "user"}
-        onChange={(e) => setPayload((p) => ({ ...p, role: e.target.value as GlobalRole }))}
+        value={role}
+        onChange={(e) => setRole(e.target.value as GlobalRole)}
       />
-      <Checkbox
-        label="Active"
-        checked={payload.is_active ?? true}
-        onChange={(e) =>
-          setPayload((p) => ({ ...p, is_active: e.target.checked }))
-        }
-      />
+    </FormModal>
+  );
+}
+
+/** Asks whether to reactivate the deactivated user whose address was invited. Cancel changes nothing. */
+function ReactivateModal({
+  user,
+  onClose,
+  onReactivated,
+}: {
+  user: DeactivatedUser;
+  onClose: () => void;
+  onReactivated: (user: UserPublic) => void;
+}) {
+  const api = useApiClient();
+
+  async function submit() {
+    onReactivated(await api.users.update(user.id, { is_active: true }));
+  }
+
+  return (
+    <FormModal
+      title="Reactivate user?"
+      isOpen
+      onClose={onClose}
+      onSubmit={submit}
+      submitLabel="Reactivate"
+      pendingLabel="Reactivating..."
+      errorFallback="Failed to reactivate the user"
+    >
+      <p className="text-sm text-[#0B1C30]">
+        {user.full_name ? `${user.full_name} (${user.email})` : user.email} is a deactivated user, so no invitation was
+        sent. Reactivate them instead?
+      </p>
+      <p className="text-[13px] text-[#737686]">
+        They sign in with the password they had and get back their global role and hub memberships. No email is sent.
+      </p>
     </FormModal>
   );
 }

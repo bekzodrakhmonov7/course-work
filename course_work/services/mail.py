@@ -1,0 +1,117 @@
+"""Sending email: the one way the wiki's mail leaves it.
+
+Callers build an `Email` and hand it to a `Mailer`. The application's mailer
+speaks SMTP with the settings from the environment; tests put a recorder in
+its place.
+"""
+
+import asyncio
+import smtplib
+import ssl
+from dataclasses import dataclass
+from datetime import datetime
+from email.message import EmailMessage
+from html import escape
+from typing import Protocol
+
+from course_work.config import Settings
+
+
+class MailError(Exception):
+    """The email could not be handed to the mail server."""
+
+
+@dataclass(frozen=True)
+class Email:
+    """One message to one address: plain text, with an HTML version of the same."""
+
+    to: str
+    subject: str
+    text: str
+    html: str
+
+
+def link_email(
+    *,
+    to: str,
+    subject: str,
+    opening: str,
+    purpose: str,
+    link_label: str,
+    after_link_label: str = "",
+    closing: str,
+    public_url: str,
+    path: str,
+    token: str,
+    expires_at: datetime,
+) -> Email:
+    """The email that carries a single-use link, as invitations and password resets send it.
+
+    The link opens the page of the frontend at `path` with the token in the
+    query string: <public address><path>?token=<token>. `opening` says why the
+    email came, `purpose` what the link is for ("choose a new password"),
+    `link_label` (with `after_link_label` behind it) is the link's wording in
+    the HTML version, and `closing` is for whoever did not expect the email.
+    """
+    link = f"{public_url}{path}?token={token}"
+    expires = f"{expires_at.day} {expires_at:%B %Y, %H:%M} UTC"
+    text = (
+        f"Hello,\n\n"
+        f"{opening}\n\n"
+        f"Open this link to {purpose}:\n\n"
+        f"{link}\n\n"
+        f"The link works once and expires on {expires}.\n\n"
+        f"{closing}\n"
+    )
+    html = (
+        f"<p>Hello,</p>"
+        f"<p>{escape(opening)}</p>"
+        f'<p><a href="{escape(link)}">{escape(link_label)}</a>{escape(after_link_label)}.</p>'
+        f"<p>If the link above does not open, copy this address into your browser:<br>{escape(link)}</p>"
+        f"<p>The link works once and expires on {escape(expires)}.</p>"
+        f"<p>{escape(closing)}</p>"
+    )
+    return Email(to=to, subject=subject, text=text, html=html)
+
+
+class Mailer(Protocol):
+    async def send(self, email: Email) -> None:
+        """Hand the email to the mail server, or raise `MailError`."""
+
+
+class SmtpMailer:
+    """Sends through the SMTP server named in the settings."""
+
+    def __init__(self, settings: Settings):
+        self._settings = settings
+
+    async def send(self, email: Email) -> None:
+        message = EmailMessage()
+        message["From"] = self._settings.mail_from
+        message["To"] = email.to
+        message["Subject"] = email.subject
+        message.set_content(email.text)
+        message.add_alternative(email.html, subtype="html")
+        try:
+            # smtplib blocks, so it runs off the event loop.
+            await asyncio.to_thread(self._deliver, message)
+        except (OSError, smtplib.SMTPException) as error:
+            raise MailError(str(error)) from error
+
+    def _deliver(self, message: EmailMessage) -> None:
+        settings = self._settings
+        # smtplib's own default does not check the server's certificate; this one does,
+        # so nobody between the wiki and the mail server can read the links.
+        verified = ssl.create_default_context()
+        if settings.smtp_tls == "tls":
+            smtp = smtplib.SMTP_SSL(
+                settings.smtp_host, settings.smtp_port, timeout=settings.smtp_timeout_seconds, context=verified
+            )
+        else:
+            smtp = smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=settings.smtp_timeout_seconds)
+        with smtp:
+            if settings.smtp_tls == "starttls":
+                smtp.starttls(context=verified)
+            if settings.smtp_username:
+                smtp.login(settings.smtp_username, settings.smtp_password or "")
+            smtp.send_message(message)

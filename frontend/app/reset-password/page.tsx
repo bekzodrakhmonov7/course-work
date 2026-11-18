@@ -1,0 +1,96 @@
+"use client";
+
+import { useState } from "react";
+import Link from "next/link";
+import { useAuth } from "@/components/auth-provider";
+import { EmailedLinkPage, useEmailedLink } from "@/components/emailed-link";
+import { SignedOutCard } from "@/components/signed-out-card";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Spinner } from "@/components/ui/spinner";
+import { ErrorBanner } from "@/components/ui/error-banner";
+import { PasswordToggle } from "@/components/ui/password-toggle";
+import { PasswordRequirements } from "@/components/ui/password-requirements";
+import { PASSWORD_REFUSALS, refusedRequirement } from "@/lib/password-rule";
+
+/**
+ * Where a reset link leads: <public address>/reset-password?token=<token>.
+ * Like the page that accepts an invitation, it is outside the session gate,
+ * never redirects on an existing session, and replaces that session on success.
+ */
+export default function ResetPasswordPage() {
+  return (
+    <EmailedLinkPage>
+      <ResetPassword />
+    </EmailedLinkPage>
+  );
+}
+
+function ResetPassword() {
+  const { resetPassword } = useAuth();
+  const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+
+  const { notValid, submit, refused, onSubmit } = useEmailedLink({
+    async use(token) {
+      // Whose link this is is not known here: the server judges the email and name requirements.
+      const failed = refusedRequirement(password, {});
+      if (failed) throw new Error(PASSWORD_REFUSALS[failed]);
+      await resetPassword({ token, password });
+    },
+    password,
+    fallback: "The password could not be set",
+  });
+
+  if (notValid) {
+    return (
+      <SignedOutCard title="Reset link no longer valid">
+        <p role="alert" className="w-full text-center text-sm text-[#0F172A]">
+          This reset link is no longer valid.
+        </p>
+        <footer className="mt-6 text-center">
+          <Link href="/forgot-password" className="text-sm text-[#2563EB] font-bold hover:underline">
+            Ask for a new link
+          </Link>
+        </footer>
+      </SignedOutCard>
+    );
+  }
+
+  return (
+    <SignedOutCard title="Set a new password" subtitle="Choose the password you will sign in with">
+      <form onSubmit={onSubmit} noValidate className="w-full space-y-4">
+        <ErrorBanner message={submit.error} />
+
+        <Input
+          id="new-password"
+          label="New password"
+          type={showPassword ? "text" : "password"}
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          autoComplete="new-password"
+          autoFocus
+          trailing={<PasswordToggle shown={showPassword} onToggle={() => setShowPassword(!showPassword)} />}
+        />
+
+        <PasswordRequirements password={password} refused={refused} />
+
+        <Button
+          type="submit"
+          size="lg"
+          className="w-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white shadow-sm active:scale-[0.98]"
+          disabled={submit.pending}
+        >
+          {submit.pending ? (
+            <span className="flex items-center gap-2">
+              <Spinner className="h-4 w-4 border-white" />
+              Setting...
+            </span>
+          ) : (
+            "Set new password"
+          )}
+        </Button>
+      </form>
+    </SignedOutCard>
+  );
+}

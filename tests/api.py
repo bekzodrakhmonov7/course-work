@@ -1,0 +1,166 @@
+"""The wiki's API for tests that go through HTTP: a client, and users to sign in with.
+
+`wiki_client` builds the application over the test database with fakes at its
+seams. The `add_*` helpers store users directly, the way the `wiki` fixture
+does, so a test does not depend on how a person comes to have a user in the
+wiki. Every user they store has the password `PASSWORD` and signs in with `login`.
+"""
+
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from functools import cache
+from uuid import UUID
+
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy.ext.asyncio import async_sessionmaker
+
+from course_work.bootstrap import bootstrap_starter_hub
+from course_work.deps import get_db, get_mailer, get_now, get_search_index, get_storage
+from course_work.main import create_app
+from course_work.models import GlobalRole, User
+from course_work.schemas import UserPublic
+from course_work.security import create_access_token, hash_password, signed_link_key
+from course_work.services.attachments import Attachments
+from course_work.services.mail import Email
+from course_work.services.pages import Pages
+from course_work.services.search_index import SearchIndex
+from tests.fakes import Clock, Deferred, FakeStorageService, RecordingMailer, make_search_index
+
+PASSWORD = "long-secure-password"
+
+
+class WikiClient(AsyncClient):
+    """An HTTP client for the wiki that also knows what the wiki behind it is built on."""
+
+    sessions: async_sessionmaker
+    search_index: SearchIndex
+    storage: FakeStorageService
+    mailer: RecordingMailer
+    clock: Clock
+
+
+@asynccontextmanager
+async def wiki_client(
+    sessions: async_sessionmaker, *, storage: FakeStorageService | None = None
+) -> AsyncIterator[WikiClient]:
+    """The application over the test database, with no users yet.
+
+    The search index is a real one with fakes for Docling, the embedding
+    provider and storage, so background syncs stay inside the test and a page
+    created over HTTP is searchable by the time the request returns.
+    """
+
+    async def override_get_db():
+        async with sessions() as session:
+            yield session
+
+    storage = storage or FakeStorageService()
+    search_index = make_search_index(sessions, storage=storage)
+    app = create_app()
+    app.dependency_overrides[get_db] = override_get_db
+    app.dependency_overrides[get_search_index] = lambda: search_index
+    app.dependency_overrides[get_storage] = lambda: storage
+    # Email is recorded, never sent: read it from `client.mailer.sent`.
+    mailer = RecordingMailer()
+    app.dependency_overrides[get_mailer] = lambda: mailer
+    # Invitation and reset links expire by a clock the test moves: `client.clock.pass_(hours=...)`.
+    clock = Clock()
+    app.dependency_overrides[get_now] = lambda: clock
+    # The limiter is shared by every application in the process: without this, limits accumulate across tests.
+    app.state.limiter.reset()
+    async with WikiClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        client.sessions = sessions
+        client.search_index = search_index
+        client.storage = storage
+        client.mailer = mailer
+        client.clock = clock
+        yield client
+
+
+@cache
+def _password_hash() -> str:
+    """One real hash of `PASSWORD` for every user: hashing costs tens of milliseconds."""
+    return hash_password(PASSWORD)
+
+
+def _new_user(email: str, role: GlobalRole, *, full_name: str | None = None, is_active: bool = True) -> User:
+    return User(
+        email=email,
+        password_hash=_password_hash(),
+        full_name=full_name or email.split("@")[0],
+        role=role,
+        is_active=is_active,
+    )
+
+
+async def _add(client: WikiClient, email: str, role: GlobalRole, **details) -> dict:
+    async with client.sessions() as session:
+        user = _new_user(email, role, **details)
+        session.add(user)
+        await session.commit()
+        await session.refresh(user)
+        return _as_the_api_shows(user)
+
+
+def _as_the_api_shows(user: User) -> dict:
+    return UserPublic.model_validate(user).model_dump(mode="json")
+
+
+async def add_first_system_administrator(client: WikiClient, email: str) -> dict:
+    """Store the wiki's first user: a system administrator, with the starter hub and its page.
+
+    The starter page is in the search index when this returns.
+    """
+    deferred = Deferred()
+    async with client.sessions() as session:
+        attachments = Attachments(
+            session,
+            search_index=client.search_index,
+            storage=client.storage,
+            signing_key=signed_link_key(),
+            defer=deferred,
+        )
+        pages = Pages(session, search_index=client.search_index, attachments=attachments, defer=deferred)
+        user = _new_user(email, GlobalRole.admin)
+        session.add(user)
+        await session.flush()
+        starter_page = await bootstrap_starter_hub(session, user, pages)
+        assert starter_page is not None, "the wiki already has its starter hub"
+        await session.refresh(user)
+        shown = _as_the_api_shows(user)
+    await deferred.run()
+    return shown
+
+
+async def add_system_administrator(client: WikiClient, email: str, *, full_name: str | None = None) -> dict:
+    """Store a further system administrator. Their name is the address's local part unless given."""
+    return await _add(client, email, GlobalRole.admin, full_name=full_name)
+
+
+async def add_user(client: WikiClient, email: str, *, full_name: str | None = None, is_active: bool = True) -> dict:
+    """Store an ordinary user: global role `user`, a member of no hub.
+
+    Their name is the address's local part unless given.
+    """
+    return await _add(client, email, GlobalRole.user, full_name=full_name, is_active=is_active)
+
+
+def signed_in(user: dict) -> dict[str, str]:
+    """The header of a session of `user`, without signing in over HTTP: sign-in is limited to 5 a minute."""
+    return auth_header(create_access_token(UUID(user["id"])))
+
+
+def token_in(email: Email) -> str:
+    """The token of the link an invitation or reset email carries."""
+    return email.text.split("token=")[1].split()[0]
+
+
+async def login(client: AsyncClient, email: str, password: str = PASSWORD) -> str:
+    """Sign in over HTTP and return the token. Sign-in is limited to 5 a minute, so to 5 a test."""
+    response = await client.post("/auth/token", data={"username": email, "password": password})
+    assert response.status_code == 200, response.text
+    return response.json()["access_token"]
+
+
+def auth_header(token: str) -> dict[str, str]:
+    return {"Authorization": f"Bearer {token}"}

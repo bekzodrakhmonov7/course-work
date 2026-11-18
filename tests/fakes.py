@@ -1,7 +1,10 @@
-"""Test adapters for the seams behind the search index and attachment storage."""
+"""Test adapters for the seams behind the search index, attachment storage and email."""
+
+from datetime import UTC, datetime, timedelta
 
 from langchain_core.embeddings import DeterministicFakeEmbedding
 
+from course_work.services.mail import Email, MailError
 from course_work.services.search_index import ExtractionError, SearchIndex
 
 
@@ -40,14 +43,37 @@ class FakeStorageService:
         self._files.pop(path, None)
 
 
-class Clock:
-    """The time as `Attachments` reads it. Tests move it forward by adding to `now`."""
+class RecordingMailer:
+    """Keeps every email in `sent` instead of sending it. Set `fail` to refuse them, as a dead mail server does."""
 
     def __init__(self):
-        self.now = 1_800_000_000.0
+        self.sent: list[Email] = []
+        self.fail = False
 
-    def __call__(self) -> float:
+    async def send(self, email: Email) -> None:
+        if self.fail:
+            raise MailError("The mail server is unavailable")
+        self.sent.append(email)
+
+
+class Clock:
+    """The time as the wiki reads it: 17 November 2026, 09:30 UTC until a test moves it with `pass_(hours=...)`.
+
+    Calling it gives the moment invitation and reset links expire by;
+    `timestamp` gives the same moment in seconds, as `Attachments` reads it.
+    """
+
+    def __init__(self) -> None:
+        self.now = datetime(2026, 11, 17, 9, 30, tzinfo=UTC)
+
+    def __call__(self) -> datetime:
         return self.now
+
+    def timestamp(self) -> float:
+        return self.now.timestamp()
+
+    def pass_(self, **delta) -> None:
+        self.now += timedelta(**delta)
 
 
 class Deferred:

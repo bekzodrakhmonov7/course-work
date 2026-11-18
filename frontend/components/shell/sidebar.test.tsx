@@ -1,5 +1,6 @@
+import "@/test/dialog-polyfills";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, screen } from "@testing-library/react";
+import { cleanup, fireEvent, screen } from "@testing-library/react";
 import type { HubRole } from "@/lib/api";
 import { fakeHub, fakeMembership, fakeUser } from "@/lib/api/fake";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
@@ -39,6 +40,22 @@ function renderSidebar(role: HubRole | null) {
 }
 
 describe("WikiSidebar", () => {
+  it.each(["user", "admin"] as const)("opens the change password form for a user with global role %s", async (role) => {
+    const currentUser = fakeUser({ email: "maria.petrova@example.com", role });
+    const { api } = signedInFakeApi({ currentUser, hubs: [fakeHub({ name: "Docs" })] });
+    renderWithApi(
+      <WikiProviders>
+        <WikiSidebar />
+      </WikiProviders>,
+      api
+    );
+
+    fireEvent.click(await screen.findByTitle("Change password"));
+
+    expect(screen.getByLabelText("Current password")).toBeTruthy();
+    expect(screen.getByLabelText("New password")).toBeTruthy();
+  });
+
   it("hides New Page from a viewer and Users from a plain user", async () => {
     renderSidebar("viewer");
 

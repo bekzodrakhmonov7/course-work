@@ -23,10 +23,16 @@ export interface UserBrief {
   full_name: string | null;
 }
 
-export interface RegisterPayload {
-  email: string;
+/** A user's change of their own password. It names no user: the session says whose it is. */
+export interface PasswordChangePayload {
+  current_password: string;
+  new_password: string;
+}
+
+/** What the person who opened a reset link sends: the token from the link and the password they chose. */
+export interface PasswordResetPayload {
+  token: string;
   password: string;
-  full_name?: string | null;
 }
 
 export interface SignInResult {
@@ -141,12 +147,34 @@ export interface PageVersionPublic {
   created_at: string;
 }
 
-export interface UserAdminCreatePayload {
+export interface InvitationCreatePayload {
   email: string;
-  password: string;
-  full_name?: string | null;
   role?: GlobalRole;
-  is_active?: boolean;
+}
+
+/** What the invited person sends: the token from the link, their name and the password they chose. */
+export interface InvitationAcceptPayload {
+  token: string;
+  full_name: string;
+  password: string;
+}
+
+/** An invitation as the API shows it. The link and its token are never part of it. */
+export interface InvitationPublic {
+  id: string;
+  email: string;
+  role: GlobalRole;
+  status: "pending" | "accepted" | "revoked";
+  expires_at: string;
+  created_at: string;
+}
+
+/** An invitation in the list system administrators manage: pending, and possibly expired. */
+export interface InvitationListed extends InvitationPublic {
+  /** Past its expiry. Not a status: an expired invitation is still pending and can be sent again. */
+  expired: boolean;
+  /** Whoever sent it last. They may since have been deactivated or lost the global role. */
+  invited_by: UserBrief | null;
 }
 
 export interface UserAdminUpdatePayload {

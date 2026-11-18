@@ -64,61 +64,16 @@ describe("AdminUsersPage", () => {
     expect(screen.queryByTitle("Edit user")).toBeNull();
   });
 
-  it("puts a user created through the modal at the top of the table without reloading", async () => {
-    const { api } = signedInFakeApi({
-      currentUser: systemAdministrator(),
-      users: [fakeUser({ email: "ann@example.com", full_name: "Ann" })],
-    });
-    let listCalls = 0;
-    const list = api.users.list;
-    api.users.list = async () => {
-      listCalls++;
-      return list();
-    };
-
-    renderWithApi(<AdminUsersPage />, api);
-    await screen.findByText("ann@example.com");
-
-    fireEvent.click(screen.getByRole("button", { name: /create user/i }));
-    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "new@example.com" } });
-    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "a-long-enough-password" } });
-    const submit = screen.getAllByRole("button", { name: "Create User" }).find((b) => b.getAttribute("type") === "submit");
-    fireEvent.click(submit!);
-
-    await waitFor(() => expect(screen.getByText("new@example.com")).toBeTruthy());
-    const emails = screen.getAllByRole("row").slice(1).map((row) => row.querySelectorAll("td")[1]?.textContent);
-    expect(emails[0]).toBe("new@example.com");
-    expect(listCalls).toBe(1);
-  });
-
-  it("offers both global roles without suffix or hint when creating a user", async () => {
+  it("offers Invite and no way to type a password for someone else", async () => {
     const { api } = signedInFakeApi({ currentUser: systemAdministrator() });
 
     renderWithApi(<AdminUsersPage />, api);
     await screen.findByText("root@example.com");
-    fireEvent.click(screen.getByRole("button", { name: /create user/i }));
 
-    expectPlainRolePicker();
-    expect(rolePicker().disabled).toBe(false);
-  });
-
-  it("creating a user as a system administrator sends the global role admin", async () => {
-    const { api } = signedInFakeApi({ currentUser: systemAdministrator() });
-    const create = vi.spyOn(api.users, "create");
-
-    renderWithApi(<AdminUsersPage />, api);
-    await screen.findByText("root@example.com");
-    fireEvent.click(screen.getByRole("button", { name: /create user/i }));
-    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "peer@example.com" } });
-    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "a-long-enough-password" } });
-    fireEvent.change(rolePicker(), { target: { value: "admin" } });
-    const submit = screen.getAllByRole("button", { name: "Create User" }).find((b) => b.getAttribute("type") === "submit");
-    fireEvent.click(submit!);
-
-    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
-    expect(create.mock.calls[0][0]).toMatchObject({ email: "peer@example.com", role: "admin" });
-    const row = (await screen.findByText("peer@example.com")).closest("tr")!;
-    expect(within(row).getByText("Admin")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /create user/i })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /invite$/i }));
+    expect(screen.getByLabelText("Email")).toBeTruthy();
+    expect(screen.queryByLabelText(/password/i)).toBeNull();
   });
 
   it("a system administrator editing themselves cannot touch their global role or active state", async () => {
@@ -168,7 +123,7 @@ describe("AdminUsersPage", () => {
     expect(update.mock.calls[0][1]).toMatchObject({ role: "user", is_active: false });
   });
 
-  it("the first registrant's account is edited like any other", async () => {
+  it("the first system administrator is edited like any other", async () => {
     const { api } = signedInFakeApi({
       currentUser: systemAdministrator(),
       users: [fakeUser({ email: "founder@example.com", full_name: "Founder", role: "admin" })],
@@ -181,5 +136,164 @@ describe("AdminUsersPage", () => {
     expect(activeCheckbox().disabled).toBe(false);
     expect(screen.queryByText(SELF_HINT)).toBeNull();
     expectPlainRolePicker();
+  });
+  describe("inviting", () => {
+    async function openInviteDialog() {
+      await screen.findByText("root@example.com");
+      fireEvent.click(screen.getByRole("button", { name: /invite$/i }));
+    }
+
+    const sendInvitation = () => fireEvent.click(screen.getByRole("button", { name: "Send invitation" }));
+
+    it("the invite dialog sends the address with the global role user unless another is chosen", async () => {
+      const { api } = signedInFakeApi({ currentUser: systemAdministrator() });
+      const create = vi.spyOn(api.invitations, "create");
+
+      renderWithApi(<AdminUsersPage />, api);
+      await openInviteDialog();
+      expect(screen.queryByLabelText("Password")).toBeNull();
+      fireEvent.change(screen.getByLabelText("Email"), { target: { value: " new@example.com " } });
+      sendInvitation();
+
+      await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+      expect(create.mock.calls[0][0]).toEqual({ email: "new@example.com", role: "user" });
+    });
+
+    it("a system administrator can choose the global role admin for the invited person", async () => {
+      const { api } = signedInFakeApi({ currentUser: systemAdministrator() });
+      const create = vi.spyOn(api.invitations, "create");
+
+      renderWithApi(<AdminUsersPage />, api);
+      await openInviteDialog();
+      fireEvent.change(screen.getByLabelText("Email"), { target: { value: "peer@example.com" } });
+      fireEvent.change(screen.getByLabelText("Global role"), { target: { value: "admin" } });
+      sendInvitation();
+
+      await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+      expect(create.mock.calls[0][0]).toEqual({ email: "peer@example.com", role: "admin" });
+    });
+
+    it("says the invitation was sent, shows no link, and adds nobody to the users", async () => {
+      const { api } = signedInFakeApi({ currentUser: systemAdministrator() });
+
+      renderWithApi(<AdminUsersPage />, api);
+      await openInviteDialog();
+      fireEvent.change(screen.getByLabelText("Email"), { target: { value: "new@example.com" } });
+      sendInvitation();
+
+      expect(await screen.findByText("Invitation sent to new@example.com.")).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Send invitation" })).toBeNull();
+      // Still one user: the invited address is listed as an invitation, not as a user.
+      expect(screen.getAllByTitle("Edit user")).toHaveLength(1);
+      expect(document.body.textContent).not.toMatch(/token|https?:/i);
+    });
+
+    it("shows that the email could not be sent and keeps the dialog open", async () => {
+      const { api } = signedInFakeApi({ currentUser: systemAdministrator() });
+      api.invitations.create = async () => {
+        throw new ApiError("The invitation email could not be sent, so nobody was invited", 502);
+      };
+
+      renderWithApi(<AdminUsersPage />, api);
+      await openInviteDialog();
+      fireEvent.change(screen.getByLabelText("Email"), { target: { value: "new@example.com" } });
+      sendInvitation();
+
+      expect(await screen.findByText("The invitation email could not be sent, so nobody was invited")).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Send invitation" })).toBeTruthy();
+      expect(screen.queryByText(/invitation sent/i)).toBeNull();
+    });
+
+    it("shows the refusal for an address that is already a user", async () => {
+      const { api } = signedInFakeApi({
+        currentUser: systemAdministrator(),
+        users: [fakeUser({ email: "ann@example.com", full_name: "Ann" })],
+      });
+
+      renderWithApi(<AdminUsersPage />, api);
+      await openInviteDialog();
+      fireEvent.change(screen.getByLabelText("Email"), { target: { value: "Ann@Example.com" } });
+      sendInvitation();
+
+      expect(await screen.findByText("A user with this email address already exists")).toBeTruthy();
+    });
+
+    describe("the address of a deactivated user", () => {
+      const withDeactivatedUser = () =>
+        signedInFakeApi({
+          currentUser: systemAdministrator(),
+          users: [fakeUser({ email: "gone@example.com", full_name: "Gone Person", role: "admin", is_active: false })],
+        });
+
+      async function inviteDeactivatedUser(address = "gone@example.com") {
+        await openInviteDialog();
+        fireEvent.change(screen.getByLabelText("Email"), { target: { value: address } });
+        sendInvitation();
+        return screen.findByRole("dialog", { name: "Reactivate user?" });
+      }
+
+      const rowOf = (email: string) => screen.getAllByText(email).map((el) => el.closest("tr")).find(Boolean)!;
+
+      it("asks whether to reactivate the user, naming them, instead of inviting", async () => {
+        const { api } = withDeactivatedUser();
+
+        renderWithApi(<AdminUsersPage />, api);
+        // The address matches without regard to letter case.
+        const prompt = await inviteDeactivatedUser("Gone@Example.COM");
+
+        expect(within(prompt).getByText(/Gone Person \(gone@example\.com\)/)).toBeTruthy();
+        expect(within(prompt).getByText(/reactivate them instead\?/i)).toBeTruthy();
+        expect(screen.queryByRole("button", { name: "Send invitation" })).toBeNull();
+        expect(screen.queryByText(/invitation sent/i)).toBeNull();
+        expect(api.state.invitations).toEqual([]);
+      });
+
+      it("confirming reactivates the user through the update of the active state", async () => {
+        const { api } = withDeactivatedUser();
+        const update = vi.spyOn(api.users, "update");
+        const gone = api.state.users.find((u) => u.email === "gone@example.com")!;
+
+        renderWithApi(<AdminUsersPage />, api);
+        const prompt = await inviteDeactivatedUser();
+        expect(within(rowOf("gone@example.com")).getByText("Inactive")).toBeTruthy();
+        fireEvent.click(within(prompt).getByRole("button", { name: "Reactivate" }));
+
+        await waitFor(() => expect(within(rowOf("gone@example.com")).getByText("Active")).toBeTruthy());
+        expect(update.mock.calls).toEqual([[gone.id, { is_active: true }]]);
+        expect(screen.queryByRole("dialog")).toBeNull();
+        // The global role they had is untouched, and nobody was invited.
+        expect(within(rowOf("gone@example.com")).getByText("Admin")).toBeTruthy();
+        expect(api.state.invitations).toEqual([]);
+      });
+
+      it("declining leaves the user deactivated and creates nothing", async () => {
+        const { api } = withDeactivatedUser();
+        const update = vi.spyOn(api.users, "update");
+
+        renderWithApi(<AdminUsersPage />, api);
+        const prompt = await inviteDeactivatedUser();
+        fireEvent.click(within(prompt).getByRole("button", { name: "Cancel" }));
+
+        await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+        expect(update).not.toHaveBeenCalled();
+        expect(within(rowOf("gone@example.com")).getByText("Inactive")).toBeTruthy();
+        expect(api.state.users.find((u) => u.email === "gone@example.com")!.is_active).toBe(false);
+        expect(api.state.invitations).toEqual([]);
+      });
+
+      it("shows why reactivating failed and keeps the prompt open", async () => {
+        const { api } = withDeactivatedUser();
+        api.users.update = async () => {
+          throw new ApiError("User not found", 404);
+        };
+
+        renderWithApi(<AdminUsersPage />, api);
+        const prompt = await inviteDeactivatedUser();
+        fireEvent.click(within(prompt).getByRole("button", { name: "Reactivate" }));
+
+        expect(await within(prompt).findByText("User not found")).toBeTruthy();
+        expect(within(rowOf("gone@example.com")).getByText("Inactive")).toBeTruthy();
+      });
+    });
   });
 });

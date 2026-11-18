@@ -3,19 +3,18 @@
 from httpx import AsyncClient
 
 from tests.hubs import assign_member, create_hub, hub_roles
+from tests.api import add_first_system_administrator, add_user
 from tests.test_auth_hubs_pages import (  # noqa: F401  (client and fake_storage are fixtures)
     auth_header,
     client,
-    create_user,
     fake_storage,
     login,
-    register,
 )
 
 
 async def _hub_with_its_only_hub_administrator(client: AsyncClient) -> dict:
     """The first registrant creates a hub and is its only hub administrator."""
-    creator = await register(client, "creator@example.com")
+    creator = await add_first_system_administrator(client, "creator@example.com")
     token = await login(client, "creator@example.com")
     hub = await create_hub(client, token, hub_administrator_id=creator["id"])
     return {"hub_id": hub["id"], "creator": creator, "token": token}
@@ -35,7 +34,7 @@ async def test_a_hubs_only_hub_administrator_cannot_make_themselves_an_editor_or
 async def test_with_two_active_hub_administrators_either_can_be_given_another_hub_role(client: AsyncClient):
     ctx = await _hub_with_its_only_hub_administrator(client)
     hub_id, token, creator_id = ctx["hub_id"], ctx["token"], ctx["creator"]["id"]
-    second = await create_user(client, token, "second@example.com")
+    second = await add_user(client, "second@example.com")
     assert (await assign_member(client, token, hub_id, second["id"], "admin")).status_code == 200
 
     # The second one steps down and comes back; then the first one is stepped down by the second.
@@ -53,7 +52,7 @@ async def test_with_two_active_hub_administrators_either_can_be_given_another_hu
 async def test_a_deactivated_hub_administrator_does_not_count_so_the_remaining_one_is_the_last(client: AsyncClient):
     ctx = await _hub_with_its_only_hub_administrator(client)
     hub_id, token, creator_id = ctx["hub_id"], ctx["token"], ctx["creator"]["id"]
-    second = await create_user(client, token, "second@example.com")
+    second = await add_user(client, "second@example.com")
     assert (await assign_member(client, token, hub_id, second["id"], "admin")).status_code == 200
     deactivated = await client.patch(f"/users/{second['id']}", headers=auth_header(token), json={"is_active": False})
     assert deactivated.status_code == 200, deactivated.text
@@ -78,7 +77,7 @@ async def test_deactivating_a_hubs_only_hub_administrator_succeeds(client: Async
     ctx = await _hub_with_its_only_hub_administrator(client)
     hub_id, token, creator_id = ctx["hub_id"], ctx["token"], ctx["creator"]["id"]
     # A system administrator cannot deactivate themselves, so the hub passes to another hub administrator first.
-    second = await create_user(client, token, "second@example.com")
+    second = await add_user(client, "second@example.com")
     assert (await assign_member(client, token, hub_id, second["id"], "admin")).status_code == 200
     assert (await assign_member(client, token, hub_id, creator_id, "viewer")).status_code == 200
 

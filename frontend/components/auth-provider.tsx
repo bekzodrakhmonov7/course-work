@@ -10,13 +10,30 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { createApiClient, type ApiClient, type RegisterPayload, type UserPublic } from "@/lib/api";
+import {
+  createApiClient,
+  type ApiClient,
+  type InvitationAcceptPayload,
+  type PasswordResetPayload,
+  type UserPublic,
+} from "@/lib/api";
 
 interface AuthContextValue {
   user: UserPublic | null;
   isLoading: boolean;
   signIn: (email: string, password: string) => Promise<UserPublic>;
-  register: (payload: RegisterPayload) => Promise<UserPublic>;
+  /**
+   * Accepts an invitation and signs the new user in. Works signed out, and
+   * replaces the session of whoever was signed in in this browser.
+   */
+  acceptInvitation: (payload: InvitationAcceptPayload) => Promise<UserPublic>;
+  /** Asks for a reset link to be emailed to the address. Works signed out; says nothing about the address. */
+  requestPasswordReset: (email: string) => Promise<void>;
+  /**
+   * Sets a new password with the token of a reset link and signs the user in.
+   * Works signed out, and replaces the session of whoever was signed in in this browser.
+   */
+  resetPassword: (payload: PasswordResetPayload) => Promise<UserPublic>;
   signOut: () => void;
 }
 
@@ -96,17 +113,37 @@ export function AuthProvider({ children, client }: { children: ReactNode; client
     [api, setSession]
   );
 
-  const register = useCallback(
-    async (payload: RegisterPayload) => {
-      await api.auth.register(payload);
-      return signIn(payload.email, payload.password);
+  const acceptInvitation = useCallback(
+    async (payload: InvitationAcceptPayload) => {
+      const result = await api.invitations.accept(payload);
+      setSession(result.token, result.user);
+      return result.user;
     },
-    [api, signIn]
+    [api, setSession]
+  );
+
+  const requestPasswordReset = useCallback((email: string) => api.auth.requestPasswordReset(email), [api]);
+
+  const resetPassword = useCallback(
+    async (payload: PasswordResetPayload) => {
+      const result = await api.auth.resetPassword(payload);
+      setSession(result.token, result.user);
+      return result.user;
+    },
+    [api, setSession]
   );
 
   const value = useMemo<AuthContextValue>(
-    () => ({ user, isLoading, signIn, register, signOut: clearSession }),
-    [user, isLoading, signIn, register, clearSession]
+    () => ({
+      user,
+      isLoading,
+      signIn,
+      acceptInvitation,
+      requestPasswordReset,
+      resetPassword,
+      signOut: clearSession,
+    }),
+    [user, isLoading, signIn, acceptInvitation, requestPasswordReset, resetPassword, clearSession]
   );
 
   return (

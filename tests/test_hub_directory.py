@@ -3,12 +3,12 @@
 from httpx import AsyncClient
 
 from tests.hubs import create_hub
+from tests.api import add_user
 from tests.test_auth_hubs_pages import (  # noqa: F401  (client and fake_storage are fixtures)
-    _first_registrant,
-    _system_administrator,
+    _signed_in_first_system_administrator,
+    _signed_in_system_administrator,
     auth_header,
     client,
-    create_user,
     fake_storage,
     login,
 )
@@ -26,8 +26,8 @@ async def hub_directory(client: AsyncClient, token: str) -> dict[str, dict]:
 async def test_a_system_administrator_gets_every_hub_the_ones_they_are_not_a_member_of_included(
     client: AsyncClient,
 ):
-    _, first_token = await _first_registrant(client)
-    _, second_token = await _system_administrator(client, first_token, "second@example.com")
+    _, first_token = await _signed_in_first_system_administrator(client)
+    _, second_token = await _signed_in_system_administrator(client, "second@example.com")
     created = await create_hub(client, first_token, "Research", description="Lab notes")
 
     # The second system administrator was never made a member of either hub.
@@ -47,9 +47,9 @@ async def test_a_hub_whose_only_hub_administrator_is_deactivated_has_none_until_
     client: AsyncClient,
 ):
     # The first registrant is the starter hub's only hub administrator.
-    first, first_token = await _first_registrant(client)
-    _, second_token = await _system_administrator(client, first_token, "second@example.com")
-    viewer = await create_user(client, first_token, "viewer@example.com")
+    first, first_token = await _signed_in_first_system_administrator(client)
+    _, second_token = await _signed_in_system_administrator(client, "second@example.com")
+    viewer = await add_user(client, "viewer@example.com")
     starter_hub_id = (await hub_directory(client, second_token))[STARTER_HUB]["id"]
     added = await client.post(
         f"/hubs/{starter_hub_id}/members",
@@ -76,7 +76,7 @@ async def test_the_hub_directory_carries_no_page_no_attachment_no_member_and_no_
     client: AsyncClient,
 ):
     # The starter hub has a page and a member.
-    _, first_token = await _first_registrant(client)
+    _, first_token = await _signed_in_first_system_administrator(client)
 
     resp = await client.get("/admin/hubs", headers=auth_header(first_token))
 
@@ -89,8 +89,8 @@ async def test_the_hub_directory_carries_no_page_no_attachment_no_member_and_no_
 async def test_a_user_with_the_global_role_user_is_refused_the_hub_directory_a_hub_administrator_included(
     client: AsyncClient,
 ):
-    _, first_token = await _first_registrant(client)
-    hub_administrator = await create_user(client, first_token, "hubadmin@example.com")
+    _, first_token = await _signed_in_first_system_administrator(client)
+    hub_administrator = await add_user(client, "hubadmin@example.com")
     starter_hub_id = (await hub_directory(client, first_token))[STARTER_HUB]["id"]
     added = await client.post(
         f"/hubs/{starter_hub_id}/members",
@@ -98,7 +98,7 @@ async def test_a_user_with_the_global_role_user_is_refused_the_hub_directory_a_h
         json={"user_id": hub_administrator["id"], "role": "admin"},
     )
     assert added.status_code == 200, added.text
-    await create_user(client, first_token, "plain@example.com")
+    await add_user(client, "plain@example.com")
 
     for email in ("hubadmin@example.com", "plain@example.com"):
         resp = await client.get("/admin/hubs", headers=auth_header(await login(client, email)))
