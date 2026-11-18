@@ -27,6 +27,13 @@ async def add_member(client: AsyncClient, token: str, hub_id: str, user_id: str,
     assert response.status_code == 200, response.text
 
 
+async def remove_member(client: AsyncClient, token: str, hub_id: str, user_id: str) -> Response:
+    """`token`'s user removes the member from the hub; returns the response, accepted or refused."""
+    return await client.delete(
+        f"/hubs/{hub_id}/members/{user_id}", headers={"Authorization": f"Bearer {token}"}
+    )
+
+
 async def hub_roles(client: AsyncClient, token: str, hub_id: str) -> dict[str, str]:
     """The hub's list of members, as a hub administrator gets it: hub role by user."""
     response = await client.get(f"/hubs/{hub_id}/members", headers={"Authorization": f"Bearer {token}"})

@@ -8,6 +8,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from course_work.models import HubMembership, HubRole, User
 
+LAST_ACTIVE_HUB_ADMINISTRATOR = (
+    "This is the hub's last active hub administrator. Name another hub administrator first."
+)
 
 def active_hub_administrator_exists(
     hub_id: UUID | SQLColumnExpression[UUID], *, other_than: UUID | None = None
@@ -78,11 +81,28 @@ async def give_hub_role(session: AsyncSession, hub_id: UUID, user_id: UUID, role
         and role != HubRole.admin
         and not await has_active_hub_administrator(session, hub_id, other_than=user_id)
     ):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="This is the hub's last active hub administrator. Name another hub administrator first.",
-        )
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=LAST_ACTIVE_HUB_ADMINISTRATOR)
     membership.role = role
     await session.commit()
     await session.refresh(membership)
     return membership
+
+
+async def remove_member(session: AsyncSession, hub_id: UUID, user_id: UUID) -> None:
+    """End the user's membership of the hub. Nothing else of theirs is touched.
+
+    404 when the user is not a member; 400 for the hub's last active hub administrator.
+    A deactivated hub administrator is not an active one, so they can always be removed.
+    The caller has checked that the hub exists and that the request is allowed.
+    """
+    membership = await session.get(HubMembership, {"hub_id": hub_id, "user_id": user_id})
+    if membership is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Member not found")
+    if membership.role == HubRole.admin and not await has_active_hub_administrator(
+        session, hub_id, other_than=user_id
+    ):
+        user = await session.get(User, user_id)
+        if user is not None and user.is_active:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=LAST_ACTIVE_HUB_ADMINISTRATOR)
+    await session.delete(membership)
+    await session.commit()

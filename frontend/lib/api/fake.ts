@@ -84,6 +84,8 @@ const INVITATION_LIFETIME_MS = 72 * 60 * 60 * 1000;
 const FAILED_SIGN_INS_FOR_A_LOCKOUT = 5;
 const FAILED_SIGN_IN_WINDOW_MS = 15 * 60 * 1000;
 const LOCKOUT_LENGTH_MS = 15 * 60 * 1000;
+const LAST_ACTIVE_HUB_ADMINISTRATOR =
+  "This is the hub's last active hub administrator. Name another hub administrator first.";
 const briefOf = (user: UserPublic): UserBrief => ({ id: user.id, email: user.email, full_name: user.full_name });
 
 export function fakeInvitation(overrides: Partial<FakeInvitation> = {}): FakeInvitation {
@@ -240,10 +242,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     const existing = state.members.find((m) => m.hub_id === hubId && m.user_id === userId);
     if (existing) {
       if (existing.role === "admin" && role !== "admin" && !hasActiveHubAdministrator(hubId, userId)) {
-        throw new ApiError(
-          "This is the hub's last active hub administrator. Name another hub administrator first.",
-          400
-        );
+        throw new ApiError(LAST_ACTIVE_HUB_ADMINISTRATOR, 400);
       }
       existing.role = role;
       existing.updated_at = now();
@@ -252,6 +251,19 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     const created: HubMembershipPublic = { hub_id: hubId, user_id: userId, role, created_at: now(), updated_at: now() };
     state.members.push(created);
     return created;
+  };
+  /**
+   * End the user's membership of the hub; nothing else of theirs is touched.
+   * Refused for the hub's last active hub administrator; a deactivated one can always be removed.
+   */
+  const removeMember = (hubId: string, userId: string): void => {
+    const existing =
+      state.members.find((m) => m.hub_id === hubId && m.user_id === userId) ?? raise(notFound("Member"));
+    const isActive = state.users.some((u) => u.id === userId && u.is_active);
+    if (existing.role === "admin" && isActive && !hasActiveHubAdministrator(hubId, userId)) {
+      throw new ApiError(LAST_ACTIVE_HUB_ADMINISTRATOR, 400);
+    }
+    state.members.splice(state.members.indexOf(existing), 1);
   };
   // As the backend does: five failed sign-ins in a row inside 15 minutes close the address for 15 minutes.
   /** Throws the lockout answer while the lowercased address is locked out. */
@@ -379,6 +391,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
             : state.users.find((u) => u.id === payload.user_id) ?? raise(notFound("User"));
         return member(setHubRole(hubId, user.id, payload.role));
       },
+      removeMember: async (hubId, userId) => (requireHubAdministrator(hubId), removeMember(hubId, userId)),
       directory: async () => {
         requireSystemAdministrator();
         return state.hubs.map((h) => ({

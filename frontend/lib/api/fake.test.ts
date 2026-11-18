@@ -202,6 +202,46 @@ describe("createFakeApi: who may do what, as the server decides it", () => {
     outsider.is_active = true;
     expect((await stepDown()).role).toBe("editor");
   });
+
+  it("lets only a hub administrator remove a member, and the removed one is out of the hub", async () => {
+    const { hub, hubAdministrator, systemAdministrator, outsider, as } = hubWithItsHubAdministrator();
+    await as(hubAdministrator).hubs.assignMember(hub.id, { user_id: outsider.id, role: "editor" });
+
+    // Neither the member themselves nor a system administrator outside the hub removes anyone.
+    for (const user of [outsider, systemAdministrator]) {
+      await expect(as(user).hubs.removeMember(hub.id, outsider.id)).rejects.toMatchObject(FORBIDDEN);
+    }
+
+    await as(hubAdministrator).hubs.removeMember(hub.id, outsider.id);
+
+    expect((await as(hubAdministrator).hubs.listMembers(hub.id)).map((m) => m.user_id)).toEqual([hubAdministrator.id]);
+    expect(await as(outsider).hubs.list()).toEqual([]);
+    await expect(as(outsider).hubs.myRole(hub.id)).rejects.toMatchObject(FORBIDDEN);
+    await expect(as(hubAdministrator).hubs.removeMember(hub.id, outsider.id)).rejects.toMatchObject({ status: 404 });
+  });
+
+  it("refuses to remove the hub's last active hub administrator, and removes a deactivated one", async () => {
+    const { hub, hubAdministrator, outsider, as } = hubWithItsHubAdministrator();
+    const api = as(hubAdministrator);
+    const leave = () => api.hubs.removeMember(hub.id, hubAdministrator.id);
+
+    await expect(leave()).rejects.toMatchObject({
+      status: 400,
+      message: "This is the hub's last active hub administrator. Name another hub administrator first.",
+    });
+
+    // A deactivated second hub administrator does not count, and can be removed.
+    await api.hubs.assignMember(hub.id, { user_id: outsider.id, role: "admin" });
+    outsider.is_active = false;
+    await expect(leave()).rejects.toMatchObject({ status: 400 });
+    await api.hubs.removeMember(hub.id, outsider.id);
+
+    // With a second active hub administrator, the first removes themselves.
+    outsider.is_active = true;
+    await api.hubs.assignMember(hub.id, { user_id: outsider.id, role: "admin" });
+    await leave();
+    expect(await as(hubAdministrator).hubs.list()).toEqual([]);
+  });
 });
 
 describe("createFakeApi decides a lockout as the server does", () => {
