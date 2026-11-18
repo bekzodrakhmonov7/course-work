@@ -5,6 +5,7 @@ export {
   describeError,
   isApiError,
   kindForStatus,
+  LOCKOUT,
   toApiError,
   USER_DEACTIVATED,
 } from "./errors";

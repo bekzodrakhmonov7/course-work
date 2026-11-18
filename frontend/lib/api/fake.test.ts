@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createFakeApi, fakeHub, fakePage, fakeUser } from "./fake";
 
 describe("createFakeApi", () => {
@@ -75,5 +75,88 @@ describe("createFakeApi", () => {
     await api.hubs.assignMember(hub.id, { user_id: admin.id, role: "editor" });
     expect(await api.hubs.myRole(hub.id)).toEqual({ role: "editor", global_role: "admin" });
     expect(fakePage().attachments).toEqual([]);
+  });
+});
+
+describe("createFakeApi decides a lockout as the server does", () => {
+  const LOCKED_OUT = {
+    status: 429,
+    code: "lockout",
+    message:
+      "Too many sign-in attempts. Please try again in 15 minutes, or get an email with a link to sign in sooner.",
+  };
+  const MINUTE = 60 * 1000;
+  const wiki = () =>
+    createFakeApi({
+      users: [
+        fakeUser({ email: "active@example.com" }),
+        fakeUser({ email: "deactivated@example.com", is_active: false }),
+      ],
+    });
+  const fail = async (api: ReturnType<typeof wiki>, email: string, times: number) => {
+    for (let i = 0; i < times; i++) {
+      await expect(api.auth.signIn(email, "wrong")).rejects.toMatchObject({ status: 401 });
+    }
+  };
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it.each(["active@example.com", "deactivated@example.com", "nobody@example.com"])(
+    "closes sign-in for %s after five failed sign-ins in a row, whatever the letter case and the password",
+    async (address) => {
+      const api = wiki();
+
+      await fail(api, address, 4);
+      await fail(api, address.toUpperCase(), 1);
+
+      await expect(api.auth.signIn(address, "password")).rejects.toMatchObject(LOCKED_OUT);
+      await expect(api.auth.signIn(address, "wrong")).rejects.toMatchObject(LOCKED_OUT);
+    }
+  );
+
+  it("clears the count on a successful sign-in", async () => {
+    const api = wiki();
+    await fail(api, "active@example.com", 4);
+    await api.auth.signIn("active@example.com", "password");
+
+    await fail(api, "active@example.com", 4);
+
+    expect((await api.auth.signIn("active@example.com", "password")).user.email).toBe("active@example.com");
+  });
+
+  it("counts a deactivated user's right password as a failed sign-in", async () => {
+    const api = wiki();
+
+    for (let i = 0; i < 5; i++) {
+      await expect(api.auth.signIn("deactivated@example.com", "password")).rejects.toMatchObject({ status: 403 });
+    }
+
+    await expect(api.auth.signIn("deactivated@example.com", "password")).rejects.toMatchObject(LOCKED_OUT);
+  });
+
+  it("does not count failures spread over more than 15 minutes", async () => {
+    vi.useFakeTimers();
+    const api = wiki();
+
+    for (let i = 0; i < 8; i++) {
+      await fail(api, "active@example.com", 1);
+      vi.advanceTimersByTime(4 * MINUTE);
+    }
+
+    expect((await api.auth.signIn("active@example.com", "password")).user.email).toBe("active@example.com");
+  });
+
+  it("ends the lockout after 15 minutes, and attempts during it do not move its end", async () => {
+    vi.useFakeTimers();
+    const api = wiki();
+    await fail(api, "active@example.com", 5);
+
+    vi.advanceTimersByTime(15 * MINUTE - 1000);
+    await expect(api.auth.signIn("active@example.com", "wrong")).rejects.toMatchObject(LOCKED_OUT);
+    vi.advanceTimersByTime(1000);
+
+    expect((await api.auth.signIn("active@example.com", "password")).user.email).toBe("active@example.com");
   });
 });
