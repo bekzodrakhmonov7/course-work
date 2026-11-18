@@ -195,6 +195,21 @@ async def test_asking_is_limited_to_five_requests_a_minute_from_one_client_addre
     assert answers == [204, 204, 204, 204, 204, 429]
 
 
+async def test_a_password_reset_that_ends_the_lockout_leaves_no_unlock_link_behind(client, mailer):
+    # Otherwise the link could end a lockout that starts before it expires, one it does not belong to.
+    await add_user(client, "nina@example.com")
+    await fail(client, "nina@example.com", 5)
+    await ask(client, "nina@example.com")
+    await client.post("/auth/password-reset", json={"email": "nina@example.com"})
+    reset = await client.post(
+        "/auth/password-reset/confirm",
+        json={"token": token_in(mailer.sent[-1]), "password": "a-newly-chosen-password"},
+    )
+    assert reset.status_code == 200, reset.text
+
+    assert await stored_links(client) == []
+
+
 async def test_recording_a_failed_sign_in_removes_the_unlock_links_past_their_expiry(client, clock):
     await add_user(client, "nina@example.com")
     await fail(client, "nina@example.com", 5)
