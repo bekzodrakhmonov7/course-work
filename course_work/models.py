@@ -37,6 +37,9 @@ class TwoStepSignInRequirement(str, enum.Enum):
 # For how many days a browser is remembered until a system administrator sets another period.
 REMEMBERED_BROWSER_DAYS = 7
 
+# For how many days a deleted page can be restored, counted from when it was deleted.
+RESTORABLE_DAYS = 30
+
 
 class TimestampMixin:
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
@@ -214,6 +217,24 @@ class HubMembership(TimestampMixin, Base):
     )
 
 
+class Deletion(Base):
+    """One act of deleting a page: the pages it took out of view point at it, and it goes once none is left."""
+
+    __tablename__ = "deletions"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    hub_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("hubs.id", ondelete="CASCADE"), index=True)
+    # Who deleted. The deletion stays if that user is deleted.
+    deleted_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    deleted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # Whether the person who deleted was a hub administrator of the hub at that moment.
+    by_hub_administrator: Mapped[bool] = mapped_column(Boolean)
+    # Until when its pages can be restored: worked out once, when the page is deleted, and never changed.
+    restorable_until: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+    deleted_by: Mapped[User | None] = relationship()
+
+
 class Page(TimestampMixin, Base):
     __tablename__ = "pages"
     id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -223,14 +244,17 @@ class Page(TimestampMixin, Base):
     content: Mapped[str] = mapped_column(Text, default="", server_default="")
     created_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     updated_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    # The deletion the page belongs to; empty for a page that is not deleted.
+    deletion_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("deletions.id"), index=True)
 
-    # Read-only: attachments are added and removed as rows of their own, and a
-    # deleted page takes them along through the foreign key's ON DELETE CASCADE.
+    # Read-only: attachments are added and removed as rows of their own, and an
+    # erased page takes them along through the foreign key's ON DELETE CASCADE.
     attachments: Mapped[list["Attachment"]] = relationship(
         "Attachment", foreign_keys="Attachment.page_id", viewonly=True
     )
     created_by: Mapped["User | None"] = relationship(foreign_keys=[created_by_id])
     updated_by: Mapped["User | None"] = relationship(foreign_keys=[updated_by_id])
+    deletion: Mapped[Deletion | None] = relationship()
 
 
 class PageVersion(Base):

@@ -268,8 +268,9 @@ class Attachments:
             raise StorageFailed(refusal) from error
 
     async def _require_page(self, hub_id: UUID, page_id: UUID) -> None:
+        # A deleted page is found as little as a page that does not exist.
         found = await self._session.scalar(
-            select(Page.id).where(Page.id == page_id, Page.hub_id == hub_id)
+            select(Page.id).where(Page.id == page_id, Page.hub_id == hub_id, Page.deletion_id.is_(None))
         )
         if found is None:
             raise PageNotFound()

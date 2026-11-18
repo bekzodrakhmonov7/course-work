@@ -122,7 +122,7 @@ describe("the fake API in an archived hub", () => {
 
     for (const change of Object.values(changes())) await change();
 
-    expect(api.state.pages.map((p) => p.title)).toEqual(["New"]);
+    expect((await api.pages.list(hub.id)).map((p) => p.title)).toEqual(["New"]);
     expect(page.content).toBe("<p>original</p>");
     expect(api.state.attachments).toHaveLength(2);
   });

@@ -21,6 +21,7 @@ import getpass
 import logging
 import sys
 from collections.abc import Callable, Sequence
+from datetime import UTC, datetime
 
 from email_validator import EmailNotValidError, validate_email
 from sqlalchemy import func, select, text
@@ -99,7 +100,9 @@ async def create_first_system_administrator(
             storage=storage,
             defer=defer,
         )
-        pages = Pages(session, search_index=search_index, attachments=attachments, defer=defer)
+        pages = Pages(
+            session, search_index=search_index, attachments=attachments, defer=defer, now=lambda: datetime.now(UTC)
+        )
         # Creating the starter page commits the session, the user with it.
         await bootstrap_starter_hub(session, user, pages)
         await session.commit()

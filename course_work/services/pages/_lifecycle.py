@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime, timedelta
 from uuid import UUID
 
 from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from course_work.models import Page, PageVersion, User
+from course_work.models import RESTORABLE_DAYS, Deletion, Page, PageVersion, User
 from course_work.services.attachments import Attachments
 from course_work.services.search_index import SearchIndex
 
@@ -54,6 +56,21 @@ _FOR_DISPLAY = (
     selectinload(Page.attachments),
 )
 
+# A page that is not deleted. Every operation but those on deleted pages sees only these.
+_IN_VIEW = Page.deletion_id.is_(None)
+
+
+@dataclass(frozen=True)
+class DeletedPage:
+    """A deleted page as the list of deleted pages shows it."""
+
+    page: Page
+    deletion: Deletion
+    # How many pages under it would come back with it.
+    pages_under: int
+    # Whether its parent is deleted too, so that restoring it puts it at the top of the hub.
+    parent_is_deleted: bool
+
 
 class Pages:
     """The pages of the wiki, as one request sees them.
@@ -63,7 +80,12 @@ class Pages:
       - a page always has exactly one latest version; a save that changes
         neither title nor content writes nothing, and moving never writes a version;
       - pages of a hub form a tree: a page cannot go under itself or its child pages;
-      - deleting a page deletes its child pages, and the rows go before the bytes.
+      - deleting a page makes it and every page under it that is not deleted yet
+        point at one new deletion, restorable for `RESTORABLE_DAYS`; nothing is erased;
+      - a deleted page is out of view: every operation but those on deleted pages
+        answers for it as for a page that does not exist;
+      - restoring a deleted page brings it back with every page under it of the same
+        deletion; a page whose parent is still deleted comes back at the top of the hub.
 
     Every operation takes the hub and finds the page inside it, raising
     `PageNotFound` otherwise. Refusals are `PageError`s (a `NotFound` one, or
@@ -71,15 +93,16 @@ class Pages:
 
     Each writing operation commits the session it was given, which also commits
     whatever else the caller had pending in it, and then defers the follow-up
-    work: erasing the bytes of deleted attachments and syncing the search index.
+    work: syncing the search index. Deleting and restoring a page defer nothing:
+    the passages of a deleted page stay in the index and searching leaves them out.
 
     Dependencies, handed in once:
       session       the request's database session
-      search_index  told about every page whose text changed or went away
-      attachments   erases the bytes of the attachments on deleted pages;
-                    must work over the same session
+      search_index  told about every page whose text changed
+      attachments   the attachments, over the same session
       defer         `defer(func, *args)` runs `await func(*args)` after the
                     response is sent (FastAPI's `background_tasks.add_task`)
+      now           the clock deletions are dated and restoring is refused by
     """
 
     def __init__(
@@ -89,11 +112,13 @@ class Pages:
         search_index: SearchIndex,
         attachments: Attachments,
         defer: Callable[..., None],
+        now: Callable[[], datetime],
     ):
         self._session = session
         self._search_index = search_index
         self._attachments = attachments
         self._defer = defer
+        self._now = now
 
     # ----- reading -----
 
@@ -102,7 +127,7 @@ class Pages:
         page = await self._session.scalar(
             select(Page)
             .options(*_FOR_DISPLAY)
-            .where(Page.id == page_id, Page.hub_id == hub_id)
+            .where(Page.id == page_id, Page.hub_id == hub_id, _IN_VIEW)
             # The session may hold this page from before a write; read it afresh.
             .execution_options(populate_existing=True)
         )
@@ -115,7 +140,7 @@ class Pages:
         result = await self._session.scalars(
             select(Page)
             .options(*_FOR_DISPLAY)
-            .where(Page.hub_id == hub_id)
+            .where(Page.hub_id == hub_id, _IN_VIEW)
             .order_by(Page.updated_at.desc())
             .execution_options(populate_existing=True)
         )
@@ -227,34 +252,102 @@ class Pages:
         await self._append_version(page, editor)
         return await self._committed(hub_id, page.id)
 
-    async def delete(self, hub_id: UUID, page_id: UUID) -> None:
-        """Delete the page with its child pages, and every version and attachment under them.
+    async def delete(self, hub_id: UUID, page_id: UUID, by: User, *, by_hub_administrator: bool) -> None:
+        """Make the page a deleted page, with every page under it that is not deleted yet.
 
-        The rows are deleted and committed first; the attachments' bytes are
-        erased afterwards, as deferred work. Storage failing, or not being
-        configured, does not undo or fail the delete: bytes that could not be
-        erased are logged and stay behind in storage, where nothing refers to them.
+        They all point at one new deletion, which records who deleted, whether that
+        person was a hub administrator of the hub, when, and until when the pages can
+        be restored. A page under it deleted earlier keeps its own deletion. Versions,
+        attachments, their bytes and passages stay as they are.
         """
         await self._require(hub_id, page_id)
-        doomed = await self._with_child_pages(page_id)
-        doomed_bytes = await self._attachments.bytes_under(doomed)
-
-        # The foreign keys' ON DELETE CASCADE takes the child pages, versions,
-        # attachments and passages along.
-        await self._session.execute(delete(Page).where(Page.id == page_id))
+        at = self._now()
+        deletion = Deletion(
+            hub_id=hub_id,
+            deleted_by_id=by.id,
+            deleted_at=at,
+            by_hub_administrator=by_hub_administrator,
+            restorable_until=at + timedelta(days=RESTORABLE_DAYS),
+        )
+        self._session.add(deletion)
+        await self._session.flush()
+        await self._session.execute(
+            update(Page)
+            .where(Page.id.in_(await self._with_child_pages(page_id)), _IN_VIEW)
+            # Deleting is not a change of the page: it keeps its place among the recently changed.
+            .values(deletion_id=deletion.id, updated_at=Page.updated_at)
+        )
         await self._session.commit()
 
-        # Erasing goes first: deferred work stops at the first error, and
-        # erasing never raises, while a sync can.
-        self._attachments.erase_later(doomed_bytes)
-        for gone in doomed:
-            self._defer(self._search_index.sync_page, gone)
+    # ----- deleted pages -----
+
+    async def deleted(self, hub_id: UUID) -> list[DeletedPage]:
+        """The deleted pages of the hub that can still be restored, most recently deleted first.
+
+        One entry per deletion: the page that was deleted, not the pages that went with it.
+        """
+        return await self._deleted(hub_id)
+
+    async def deleted_page(self, hub_id: UUID, page_id: UUID) -> DeletedPage:
+        """The entry of the deleted page among `deleted`; `PageNotFound` for a page that is not there."""
+        found = await self._deleted(hub_id, Page.id == page_id)
+        if not found:
+            raise PageNotFound()
+        return found[0]
+
+    async def restore_deleted(self, hub_id: UUID, page_id: UUID) -> Page:
+        """Bring back the deleted page of an entry of `deleted`, with every page that went with it.
+
+        A page under it deleted earlier, on its own, stays deleted. If the page's
+        parent is deleted, the page comes back at the top of the hub. The deletion
+        goes once no page is left in it. `PageNotFound` for a page that is not
+        among `deleted`, one whose time to be restored has passed included.
+        """
+        entry = await self.deleted_page(hub_id, page_id)
+        tree = await self._tree(hub_id)
+        # Restoring is not a change of the page: it keeps its place among the recently changed.
+        values: dict = {"deletion_id": None, "updated_at": Page.updated_at}
+        await self._session.execute(update(Page).where(Page.id.in_(_comes_back_with(page_id, tree))).values(**values))
+        if entry.parent_is_deleted:
+            await self._session.execute(update(Page).where(Page.id == page_id).values(parent_id=None, **values))
+        if await self._session.scalar(select(Page.id).where(Page.deletion_id == entry.deletion.id).limit(1)) is None:
+            await self._session.execute(delete(Deletion).where(Deletion.id == entry.deletion.id))
+        await self._session.commit()
+        return await self.get(hub_id, page_id)
+
+    async def _deleted(self, hub_id: UUID, *where) -> list[DeletedPage]:
+        tree = await self._tree(hub_id)
+        pages = await self._session.scalars(
+            select(Page)
+            .join(Deletion, Deletion.id == Page.deletion_id)
+            .options(selectinload(Page.deletion).selectinload(Deletion.deleted_by))
+            .where(Page.hub_id == hub_id, Deletion.restorable_until > self._now(), *where)
+            .order_by(Deletion.deleted_at.desc(), Page.title)
+            .execution_options(populate_existing=True)
+        )
+        return [
+            DeletedPage(
+                page=page,
+                deletion=page.deletion,
+                pages_under=len(_comes_back_with(page.id, tree)) - 1,
+                parent_is_deleted=_parent_is_deleted(page.id, tree),
+            )
+            for page in pages
+            if not _went_with_its_parent(page.id, tree)
+        ]
 
     # ----- implementation -----
 
+    async def _tree(self, hub_id: UUID) -> dict[UUID, tuple[UUID | None, UUID | None]]:
+        """Every page of the hub, deleted or not: its parent and its deletion, by its id."""
+        rows = await self._session.execute(
+            select(Page.id, Page.parent_id, Page.deletion_id).where(Page.hub_id == hub_id)
+        )
+        return {page_id: (parent_id, deletion_id) for page_id, parent_id, deletion_id in rows}
+
     async def _exists(self, hub_id: UUID, page_id: UUID) -> bool:
         found = await self._session.scalar(
-            select(Page.id).where(Page.id == page_id, Page.hub_id == hub_id)
+            select(Page.id).where(Page.id == page_id, Page.hub_id == hub_id, _IN_VIEW)
         )
         return found is not None
 
@@ -317,3 +410,33 @@ class Pages:
         await self._session.commit()
         self._defer(self._search_index.sync_page, page_id)
         return await self.get(hub_id, page_id)
+
+
+# The pages of a hub as `Pages._tree` reads them: parent and deletion by page id.
+_Tree = dict[UUID, tuple[UUID | None, UUID | None]]
+
+
+def _comes_back_with(page_id: UUID, tree: _Tree) -> list[UUID]:
+    """The deleted page and every page under it that it would bring back: those of the same deletion, reached through them."""
+    deletion_id = tree[page_id][1]
+    found = [page_id]
+    layer = [page_id]
+    while layer:
+        layer = [
+            child
+            for child, (parent_id, child_deletion_id) in tree.items()
+            if parent_id in layer and child_deletion_id == deletion_id and child not in found
+        ]
+        found.extend(layer)
+    return found
+
+
+def _parent_is_deleted(page_id: UUID, tree: _Tree) -> bool:
+    parent_id = tree[page_id][0]
+    return parent_id is not None and tree[parent_id][1] is not None
+
+
+def _went_with_its_parent(page_id: UUID, tree: _Tree) -> bool:
+    """Whether the page was deleted along with its parent, rather than being the page that was deleted."""
+    parent_id, deletion_id = tree[page_id]
+    return parent_id is not None and tree[parent_id][1] == deletion_id

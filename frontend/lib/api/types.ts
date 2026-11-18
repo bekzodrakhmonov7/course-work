@@ -178,6 +178,21 @@ export interface PagePublic {
   latest_version_number?: number | null;
 }
 
+/** A deleted page as the list of deleted pages shows it. */
+export interface DeletedPagePublic {
+  id: string;
+  title: string;
+  /** How many pages under it would come back with it. */
+  pages_under: number;
+  /** Who deleted it; null when that user is gone. */
+  deleted_by: UserBrief | null;
+  deleted_at: string;
+  /** Until when it can be restored. */
+  restorable_until: string;
+  /** Whether its parent is deleted too: restoring it then puts it at the top of the hub. */
+  parent_is_deleted: boolean;
+}
+
 export interface PageCreatePayload {
   title: string;
   content?: string;

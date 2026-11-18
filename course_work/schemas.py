@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field, StringConstraints, 
 
 from course_work.models import GlobalRole, HubMembership, HubRole, InvitationStatus, TwoStepSignInRequirement, User
 from course_work.services.attachments import is_image
+from course_work.services.pages import DeletedPage
 from course_work.services.two_step_sign_in import REMEMBERED_BROWSER_DAYS_AT_LEAST, REMEMBERED_BROWSER_DAYS_AT_MOST
 
 
@@ -294,6 +295,35 @@ class PagePublic(BaseModel):
     updated_at: datetime
     attachments: list["AttachmentPublic"] = Field(default_factory=list)
     latest_version_number: int | None = None
+
+
+class DeletedPagePublic(BaseModel):
+    """A deleted page as the list of deleted pages shows it."""
+
+    id: UUID
+    title: str
+    # How many pages under it would come back with it.
+    pages_under: int
+    # Who deleted it; null when that user is gone.
+    deleted_by: UserBrief | None
+    deleted_at: datetime
+    # Until when it can be restored.
+    restorable_until: datetime
+    # Whether its parent is deleted too: restoring it then puts it at the top of the hub.
+    parent_is_deleted: bool
+
+    @classmethod
+    def of(cls, deleted: DeletedPage) -> Self:
+        deletion = deleted.deletion
+        return cls(
+            id=deleted.page.id,
+            title=deleted.page.title,
+            pages_under=deleted.pages_under,
+            deleted_by=UserBrief.model_validate(deletion.deleted_by) if deletion.deleted_by else None,
+            deleted_at=deletion.deleted_at,
+            restorable_until=deletion.restorable_until,
+            parent_is_deleted=deleted.parent_is_deleted,
+        )
 
 
 class PageVersionPublic(BaseModel):

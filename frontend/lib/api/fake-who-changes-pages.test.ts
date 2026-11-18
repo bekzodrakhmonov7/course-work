@@ -81,6 +81,7 @@ describe("the fake API decides who changes pages as the server does", () => {
     await api.pages.remove(hub.id, nobodys.id);
     await api.pages.remove(hub.id, bobs.id);
 
-    expect(api.state.pages.map((p) => p.title)).toEqual(["Ann's"]);
+    // "Ann's" stood under "Bob's", so it went with it.
+    expect(await api.pages.list(hub.id)).toEqual([]);
   });
 });

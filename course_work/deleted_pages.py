@@ -1,0 +1,45 @@
+"""Who may list and restore the deleted pages of a hub.
+
+The rules about deleted pages themselves live in `course_work.services.pages`. Routes ask here.
+"""
+
+from uuid import UUID
+
+from fastapi import HTTPException, status
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from course_work.archived_hubs import require_changeable
+from course_work.deps import get_hub_or_404, require_hub_access
+from course_work.models import HubMembership, HubRole, User
+from course_work.services.pages import DeletedPage, PageNotFound, Pages
+
+
+def may_restore(deleted: DeletedPage, user: User, hub_role: HubRole) -> bool:
+    """Whether someone with this hub role, the one they have now, may list and restore the deleted page.
+
+    A hub administrator may, any deleted page of the hub.
+    """
+    return hub_role == HubRole.admin
+
+
+async def require_to_list(session: AsyncSession, hub_id: UUID, user: User) -> HubMembership:
+    """Require a hub role that has the list of deleted pages, archived hub or not; returns the membership."""
+    await get_hub_or_404(session, hub_id)
+    membership = await require_hub_access(session, hub_id, user)
+    if membership.role != HubRole.admin:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient hub role")
+    return membership
+
+
+async def require_to_restore(session: AsyncSession, pages: Pages, hub_id: UUID, page_id: UUID, user: User) -> None:
+    """Require that the user may restore the deleted page, in a hub that can be changed.
+
+    Membership is checked first (403), then that the page is a deleted page the
+    user may restore (`PageNotFound` otherwise, as for a page that does not
+    exist), then that the hub is not archived (403).
+    """
+    hub = await get_hub_or_404(session, hub_id)
+    membership = await require_hub_access(session, hub_id, user)
+    if not may_restore(await pages.deleted_page(hub_id, page_id), user, membership.role):
+        raise PageNotFound()
+    require_changeable(hub)

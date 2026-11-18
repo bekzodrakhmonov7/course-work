@@ -119,5 +119,5 @@ async def delete_page(
     pages: Pages = Depends(get_pages),
     current_user: User = Depends(get_current_user),
 ) -> None:
-    await require_to_dispose_of(session, pages, hub_id, page_id, current_user)
-    await pages.delete(hub_id, page_id)
+    membership = await require_to_dispose_of(session, pages, hub_id, page_id, current_user)
+    await pages.delete(hub_id, page_id, current_user, by_hub_administrator=membership.role == HubRole.admin)

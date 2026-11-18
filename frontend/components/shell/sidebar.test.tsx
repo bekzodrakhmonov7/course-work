@@ -65,6 +65,20 @@ describe("WikiSidebar", () => {
     expect(screen.queryByTitle("Users")).toBeNull();
   });
 
+  it("links a hub administrator to the hub's deleted pages", async () => {
+    renderSidebar("admin");
+
+    const link = await screen.findByTitle("Deleted pages");
+    expect(link.getAttribute("href")).toBe(`/hubs/${params.hubId}/deleted-pages`);
+  });
+
+  it.each(["editor", "viewer"] as const)("does not link a member with hub role %s to the deleted pages", async (role) => {
+    renderSidebar(role);
+
+    expect(await screen.findByText("No pages yet")).toBeTruthy();
+    expect(screen.queryByTitle("Deleted pages")).toBeNull();
+  });
+
   it("shows New Page to an editor", async () => {
     renderSidebar("editor");
 

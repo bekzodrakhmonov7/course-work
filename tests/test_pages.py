@@ -15,11 +15,10 @@ from course_work.services.pages import (
     AlreadyLatest,
     InvalidMove,
     PageNotFound,
-    Pages,
     ParentNotFound,
     VersionNotFound,
 )
-from tests.wiki import Wiki, add_hub, add_user, warnings_naming
+from tests.wiki import Wiki, add_hub, add_user
 
 
 async def attach(wiki: Wiki, page_id: uuid.UUID, data: bytes = b"bytes", filename: str = "notes.txt") -> str:
@@ -308,12 +307,16 @@ async def test_only_a_version_of_the_page_itself_can_be_restored(wiki: Wiki):
 # ---------- delete ----------
 
 
-async def test_a_deleted_page_is_gone_with_its_versions_and_from_the_search_index(wiki: Wiki):
+async def delete(wiki: Wiki, page_id: uuid.UUID) -> None:
+    await wiki.pages.delete(wiki.hub_id, page_id, wiki.author, by_hub_administrator=True)
+
+
+async def test_a_deleted_page_is_out_of_view_and_out_of_search(wiki: Wiki):
     page = await wiki.pages.create(wiki.hub_id, wiki.author, "Doomed", "tea ceremony")
     kept = await wiki.pages.create(wiki.hub_id, wiki.author, "Kept", "coffee roasting")
     await wiki.deferred.run()
 
-    await wiki.pages.delete(wiki.hub_id, page.id)
+    await delete(wiki, page.id)
 
     with pytest.raises(PageNotFound):
         await wiki.pages.get(wiki.hub_id, page.id)
@@ -323,80 +326,34 @@ async def test_a_deleted_page_is_gone_with_its_versions_and_from_the_search_inde
     assert await wiki.found("tea ceremony") == ["coffee roasting"]
 
 
-async def test_deleting_a_page_with_attachments_removes_the_page_then_their_bytes(wiki: Wiki):
-    page = await wiki.pages.create(wiki.hub_id, wiki.author, "With attachments")
-    first = await attach(wiki, page.id, filename="a.txt")
-    second = await attach(wiki, page.id, filename="b.txt")
-
-    await wiki.pages.delete(wiki.hub_id, page.id)
-
-    # The rows go first: the page is already gone while the bytes still wait to be erased.
-    with pytest.raises(PageNotFound):
-        await wiki.pages.get(wiki.hub_id, page.id)
-    assert wiki.storage.has(first) and wiki.storage.has(second)
-    await wiki.deferred.run()
-    assert not wiki.storage.has(first) and not wiki.storage.has(second)
-
-
-async def test_deleting_a_page_deletes_its_child_pages_and_their_attachment_bytes(wiki: Wiki):
+async def test_deleting_a_page_takes_its_child_pages_out_of_view_and_erases_nothing(wiki: Wiki):
     top = await wiki.pages.create(wiki.hub_id, wiki.author, "Top")
     child = await wiki.pages.create(wiki.hub_id, wiki.author, "Child", parent_id=top.id)
     grandchild = await wiki.pages.create(wiki.hub_id, wiki.author, "Grandchild", parent_id=child.id)
     sibling = await wiki.pages.create(wiki.hub_id, wiki.author, "Sibling")
     of_child = await attach(wiki, child.id)
     of_grandchild = await attach(wiki, grandchild.id)
-    of_sibling = await attach(wiki, sibling.id)
-
-    await wiki.pages.delete(wiki.hub_id, top.id)
     await wiki.deferred.run()
 
+    await delete(wiki, top.id)
+
+    # Nothing is left to do after the response: the bytes and passages stay.
+    assert wiki.deferred.pending == 0
     assert [p.id for p in await wiki.pages.of_hub(wiki.hub_id)] == [sibling.id]
-    assert not wiki.storage.has(of_child) and not wiki.storage.has(of_grandchild)
-    assert wiki.storage.has(of_sibling)
+    assert wiki.storage.has(of_child) and wiki.storage.has(of_grandchild)
 
 
-async def test_a_page_is_deleted_even_when_storage_cannot_erase_its_bytes(wiki: Wiki, caplog):
-    page = await wiki.pages.create(wiki.hub_id, wiki.author, "With attachments")
-    path = await attach(wiki, page.id)
-    wiki.storage.fail_deletes = True
-
-    await wiki.pages.delete(wiki.hub_id, page.id)
-    await wiki.deferred.run()
-
-    with pytest.raises(PageNotFound):
-        await wiki.pages.get(wiki.hub_id, page.id)
-    # The bytes left behind are named in a warning, so they can be erased by hand.
-    assert len(warnings_naming(caplog, path)) == 1
-
-
-async def test_attachment_bytes_are_erased_even_when_the_search_index_breaks(wiki: Wiki):
-    class BrokenSearchIndex:
-        async def sync_page(self, page_id):
-            raise RuntimeError("the database went away")
-
-    page = await wiki.pages.create(wiki.hub_id, wiki.author, "With attachments")
-    path = await attach(wiki, page.id)
-    await wiki.deferred.run()
-    pages = Pages(
-        wiki.session, search_index=BrokenSearchIndex(), attachments=wiki.attachments, defer=wiki.deferred
-    )
-
-    await pages.delete(wiki.hub_id, page.id)
-    # Deferred work stops at the first error, as FastAPI's background tasks do.
-    with pytest.raises(RuntimeError):
-        await wiki.deferred.run()
-
-    assert not wiki.storage.has(path)
-
-
-async def test_deleting_a_missing_page_is_refused(wiki: Wiki):
+async def test_deleting_a_missing_or_deleted_page_is_refused(wiki: Wiki):
     other_hub = await add_hub(wiki)
     page = await wiki.pages.create(wiki.hub_id, wiki.author, "Here")
+    gone = await wiki.pages.create(wiki.hub_id, wiki.author, "Gone")
+    await delete(wiki, gone.id)
 
     with pytest.raises(PageNotFound):
-        await wiki.pages.delete(other_hub, page.id)
-    with pytest.raises(PageNotFound):
-        await wiki.pages.delete(wiki.hub_id, uuid.uuid4())
+        await wiki.pages.delete(other_hub, page.id, wiki.author, by_hub_administrator=True)
+    for missing in (uuid.uuid4(), gone.id):
+        with pytest.raises(PageNotFound):
+            await delete(wiki, missing)
     assert (await wiki.pages.get(wiki.hub_id, page.id)).title == "Here"
 
 

@@ -1,3 +1,4 @@
+import { restorableUntil } from "../deleted-pages";
 import { PASSWORD_REFUSALS, refusedRequirement, type PasswordOwner } from "../password-rule";
 import { displayName } from "../utils";
 import { ApiError, CODE_NEEDED, LOCKOUT, SET_UP_DUE, USER_DEACTIVATED } from "./errors";
@@ -8,6 +9,7 @@ import type {
   ChatMessagePublic,
   ChatSessionPublic,
   ChatStreamEvent,
+  DeletedPagePublic,
   HubDirectoryEntry,
   HubMemberPublic,
   HubMembershipPublic,
@@ -26,6 +28,16 @@ import type {
  * In-memory adapter for the ApiClient seam. Pages render against it in tests
  * without a backend. State is plain arrays you can seed and inspect.
  */
+/** One act of deleting a page, as the fake keeps it. The pages it took out of view are in `deletedPages`. */
+export interface FakeDeletion {
+  id: string;
+  hub_id: string;
+  deleted_by: UserBrief | null;
+  deleted_at: string;
+  by_hub_administrator: boolean;
+  restorable_until: string;
+}
+
 /** An invitation as the fake keeps it: with its sender. Whether it is expired follows from `expires_at`. */
 export type FakeInvitation = InvitationPublic & { invited_by: UserBrief | null };
 
@@ -49,7 +61,11 @@ export interface FakeApiState {
    */
   failedSignIns: Record<string, { failures: number; firstFailedAt: number; lockedUntil: number | null }>;
   hubs: HubPublic[];
+  /** Every page, deleted or not. A page is deleted while `deletedPages` names its deletion. */
   pages: PagePublic[];
+  deletions: FakeDeletion[];
+  /** The id of the deletion each deleted page belongs to, by the page's id. */
+  deletedPages: Record<string, string>;
   versions: PageVersionPublic[];
   members: HubMembershipPublic[];
   /** The id of the user who archived each archived hub, by the hub's id. */
@@ -191,6 +207,8 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     failedSignIns: {},
     hubs: [],
     pages: [],
+    deletions: [],
+    deletedPages: {},
     versions: [],
     members: [],
     archivedBy: {},
@@ -282,8 +300,55 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
   const requireHubAdministrator = (hubId: string): void => {
     if (requireMember(hubId).role !== "admin") throw new ApiError("Insufficient hub role", 403);
   };
+  /** Whether the page is deleted: out of view, as a page that does not exist. */
+  const isDeleted = (p: PagePublic): boolean => p.id in state.deletedPages;
   const page = (hubId: string, id: string) =>
-    state.pages.find((p) => p.hub_id === hubId && p.id === id) ?? raise(notFound("Page"));
+    state.pages.find((p) => p.hub_id === hubId && p.id === id && !isDeleted(p)) ?? raise(notFound("Page"));
+  /** The page's id and the ids of every page below it, deleted or not. */
+  const withPagesUnder = (pageId: string): string[] => {
+    const found = [pageId];
+    for (let i = 0; i < found.length; i++) {
+      found.push(...state.pages.filter((p) => p.parent_id === found[i] && !found.includes(p.id)).map((p) => p.id));
+    }
+    return found;
+  };
+  /** The page and every page under it it would bring back: those of its deletion, reached through them. */
+  const comesBackWith = (pageId: string): string[] => {
+    const deletionId = state.deletedPages[pageId];
+    const found = [pageId];
+    for (let i = 0; i < found.length; i++) {
+      found.push(
+        ...state.pages
+          .filter((p) => p.parent_id === found[i] && state.deletedPages[p.id] === deletionId && !found.includes(p.id))
+          .map((p) => p.id)
+      );
+    }
+    return found;
+  };
+  /**
+   * The hub's deleted pages that can still be restored, as the server lists them: one entry per deletion, the page
+   * that was deleted, most recently deleted first.
+   */
+  const deletedEntries = (hubId: string): DeletedPagePublic[] =>
+    state.pages
+      .filter((p) => p.hub_id === hubId && isDeleted(p))
+      .flatMap((p) => {
+        const deletion = state.deletions.find((d) => d.id === state.deletedPages[p.id])!;
+        const parentDeletion = p.parent_id ? state.deletedPages[p.parent_id] : undefined;
+        if (parentDeletion === deletion.id || Date.parse(deletion.restorable_until) <= Date.now()) return [];
+        return [
+          {
+            id: p.id,
+            title: p.title,
+            pages_under: comesBackWith(p.id).length - 1,
+            deleted_by: deletion.deleted_by,
+            deleted_at: deletion.deleted_at,
+            restorable_until: deletion.restorable_until,
+            parent_is_deleted: parentDeletion !== undefined,
+          },
+        ];
+      })
+      .sort((a, b) => Date.parse(b.deleted_at) - Date.parse(a.deleted_at));
   /**
    * Refuse a change of a page or an attachment in an archived hub, as the server does: the hub role first, so
    * someone who may not change pages anyway is answered as in any hub, then "Hub is read-only".
@@ -696,11 +761,14 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
       },
     },
     pages: {
-      list: async (hubId) => (requireUser(), hub(hubId), state.pages.filter((p) => p.hub_id === hubId)),
+      list: async (hubId) => (requireUser(), hub(hubId), state.pages.filter((p) => p.hub_id === hubId && !isDeleted(p))),
       get: async (hubId, pageId) => (requireUser(), page(hubId, pageId)),
       create: async (hubId, payload) => {
         const user = requireUser();
         requireToChange(hubId);
+        if (payload.parent_id && !state.pages.some((p) => p.hub_id === hubId && p.id === payload.parent_id && !isDeleted(p))) {
+          throw new ApiError("Parent page not found in this hub", 404);
+        }
         const created = fakePage({
           hub_id: hubId,
           title: payload.title,
@@ -719,7 +787,19 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
       },
       remove: async (hubId, pageId) => {
         const target = requireToDisposeOf(hubId, pageId);
-        state.pages = state.pages.filter((p) => p !== target);
+        const user = requireUser();
+        const deletedAt = new Date();
+        const deletion: FakeDeletion = {
+          id: nextId("deletion"),
+          hub_id: hubId,
+          deleted_by: briefOf(user),
+          deleted_at: deletedAt.toISOString(),
+          by_hub_administrator: requireMember(hubId).role === "admin",
+          restorable_until: restorableUntil(deletedAt),
+        };
+        state.deletions.push(deletion);
+        // A page under it deleted earlier keeps its own deletion.
+        for (const id of withPagesUnder(target.id)) state.deletedPages[id] ??= deletion.id;
       },
       versions: async (hubId, pageId) => (requireUser(), page(hubId, pageId), state.versions.filter((v) => v.page_id === pageId)),
       restoreVersion: async (hubId, pageId, versionId) => {
@@ -749,6 +829,27 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
           updated_at: now(),
         });
         return target;
+      },
+    },
+    deletedPages: {
+      list: async (hubId) => {
+        requireHubAdministrator(hubId);
+        return deletedEntries(hubId);
+      },
+      restore: async (hubId, pageId) => {
+        // As the server: membership, then a listed page the caller may restore (else "not found"), then the hub.
+        const membership = requireMember(hubId);
+        const entry = deletedEntries(hubId).find((e) => e.id === pageId);
+        if (!entry || membership.role !== "admin") throw notFound("Page");
+        if (isArchived(hubId)) throw new ApiError("Hub is read-only", 403);
+        const deletionId = state.deletedPages[pageId];
+        for (const id of comesBackWith(pageId)) delete state.deletedPages[id];
+        const restored = page(hubId, pageId);
+        if (entry.parent_is_deleted) restored.parent_id = null;
+        if (!Object.values(state.deletedPages).includes(deletionId)) {
+          state.deletions = state.deletions.filter((d) => d.id !== deletionId);
+        }
+        return restored;
       },
     },
     attachments: {
