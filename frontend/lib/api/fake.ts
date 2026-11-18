@@ -1,4 +1,4 @@
-import { RESTORABLE_DAYS, restorableUntil } from "../deleted-pages";
+import { pagesUnder, RESTORABLE_DAYS, restorableUntil } from "../deleted-pages";
 import { PASSWORD_REFUSALS, refusedRequirement, type PasswordOwner } from "../password-rule";
 import { displayName } from "../utils";
 import { ApiError, CODE_NEEDED, LOCKOUT, SET_UP_DUE, USER_DEACTIVATED } from "./errors";
@@ -317,26 +317,12 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     }
   };
   /** The page's id and the ids of every page below it, deleted or not. */
-  const withPagesUnder = (pageId: string): string[] => {
-    const found = [pageId];
-    for (let i = 0; i < found.length; i++) {
-      found.push(...state.pages.filter((p) => p.parent_id === found[i] && !found.includes(p.id)).map((p) => p.id));
-    }
-    return found;
-  };
+  const withPagesUnder = (pageId: string): string[] => [pageId, ...pagesUnder(state.pages, pageId)];
   /** The page and every page under it it would bring back: those of its deletion, reached through them. */
-  const comesBackWith = (pageId: string): string[] => {
-    const deletionId = state.deletedPages[pageId];
-    const found = [pageId];
-    for (let i = 0; i < found.length; i++) {
-      found.push(
-        ...state.pages
-          .filter((p) => p.parent_id === found[i] && state.deletedPages[p.id] === deletionId && !found.includes(p.id))
-          .map((p) => p.id)
-      );
-    }
-    return found;
-  };
+  const comesBackWith = (pageId: string): string[] => [
+    pageId,
+    ...pagesUnder(state.pages, pageId, (p) => state.deletedPages[p.id] === state.deletedPages[pageId]),
+  ];
   const deletionOf = (p: PagePublic): FakeDeletion => state.deletions.find((d) => d.id === state.deletedPages[p.id])!;
   /** The pages above the deleted page that are of its deletion, nearest first; the last is the page that was deleted. */
   const aboveInItsDeletion = (p: PagePublic): PagePublic[] => {
@@ -415,9 +401,10 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     return { ...entryOf(p), content: p.content, attachments: [...p.attachments], child_pages: childPagesOf(p) };
   };
   /**
-   * Refuse a change of a page or an attachment in an archived hub, as the server does: the hub role first, so
-   * someone who may not change pages anyway is answered as in any hub, then "Hub is read-only".
-   * shortcut: in a hub that is not archived the fake still accepts a change from anyone signed in.
+   * Refuse uploading an attachment or restoring a version in an archived hub, as the server does: the hub role first,
+   * so someone who may not change pages anyway is answered as in any hub, then "Hub is read-only". Creating, saving,
+   * moving and deleting a page ask `requireToChange` instead.
+   * shortcut: in a hub that is not archived the fake still takes an upload or a restored version from anyone signed in.
    */
   const requireChangeable = (hubId: string): void => {
     if (!isArchived(hubId)) return;
@@ -436,15 +423,16 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
   };
   /**
    * Refuse moving or deleting the page as the server does (docs/adr/0012): after `requireToChange` and finding the
-   * page, a hub administrator may, for any page, and an editor for a page they created. Returns the page.
+   * page, a hub administrator may, for any page, and an editor for a page they created. Returns the page and the
+   * caller's membership.
    */
-  const requireToDisposeOf = (hubId: string, pageId: string): PagePublic => {
+  const requireToDisposeOf = (hubId: string, pageId: string): { target: PagePublic; membership: HubMembershipPublic } => {
     const membership = requireToChange(hubId);
     const target = page(hubId, pageId);
     if (membership.role !== "admin" && target.created_by_id !== membership.user_id) {
       throw new ApiError("Only the page's creator or a hub administrator may move or delete it", 403);
     }
-    return target;
+    return { target, membership };
   };
 
   /** Whether the hub has a hub administrator who is not deactivated, optionally one besides `otherThan`. */
@@ -844,7 +832,8 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
       },
       update: async (hubId, pageId, payload) => {
         // A parent_id that was sent, null included, is a move, which not every editor may make.
-        const target = "parent_id" in payload ? requireToDisposeOf(hubId, pageId) : (requireToChange(hubId), page(hubId, pageId));
+        const target =
+          "parent_id" in payload ? requireToDisposeOf(hubId, pageId).target : (requireToChange(hubId), page(hubId, pageId));
         const parentId = payload.parent_id;
         // As the server moves a page: the move goes first, and if it is refused nothing is saved.
         if (parentId != null && parentId !== target.parent_id) {
@@ -858,7 +847,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         return target;
       },
       remove: async (hubId, pageId) => {
-        const target = requireToDisposeOf(hubId, pageId);
+        const { target, membership } = requireToDisposeOf(hubId, pageId);
         const user = requireUser();
         const deletedAt = new Date();
         const deletion: FakeDeletion = {
@@ -866,7 +855,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
           hub_id: hubId,
           deleted_by: briefOf(user),
           deleted_at: deletedAt.toISOString(),
-          by_hub_administrator: requireMember(hubId).role === "admin",
+          by_hub_administrator: membership.role === "admin",
           restorable_until: restorableUntil(state.restorableDays, deletedAt),
         };
         state.deletions.push(deletion);
