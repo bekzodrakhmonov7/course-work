@@ -207,6 +207,7 @@ Editor uses a **minimal full-width** layout:
 ### Wiki Editor (`/hubs/[hubId]/pages/[pageId]/edit`)
 - Minimal top bar: `h-12`, back arrow, hub name, Cancel/Save/Close buttons
 - Formatting toolbar: Bold, Italic, H1-H3, Lists, Blockquote, Code Block, Link, Attach (`p-1.5` icon buttons)
+- Attach opens the "Attach File" dialog. A picked file whose name the page already has, in any letter case, is announced under it on Primary Container (Body XS, On Surface Variant): "This file will become version N of report.pdf."; after such an upload the dialog says "Uploaded as version N of Report.pdf." with a "Done" button
 - Single-pane Tiptap editor: `max-w-5xl`, 13px body, compact heading scale
 - Footer: word count (no Draft badge — no publish workflow in backend)
 

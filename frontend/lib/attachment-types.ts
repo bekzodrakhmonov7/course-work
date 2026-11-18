@@ -51,6 +51,15 @@ export function extensionOf(name: string): string {
   return dot > 0 ? name.slice(dot + 1).toLowerCase() : "";
 }
 
+/**
+ * The name as two attachment names of one page are compared: trimmed and folded to one letter case.
+ * The server folds with Python's full Unicode case folding; upper then lower case comes close
+ * ("Straße" and "STRASSE" fold alike), and the server stays authoritative.
+ */
+export function foldedName(name: string): string {
+  return name.trim().toUpperCase().toLowerCase();
+}
+
 /** The attachment type the name's extension tells, or null if the wiki does not accept it. */
 export function attachmentTypeOf(name: string): AttachmentType | null {
   const extension = extensionOf(name);

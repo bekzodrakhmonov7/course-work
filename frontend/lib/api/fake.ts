@@ -1,4 +1,5 @@
 import { PASSWORD_REFUSALS, refusedRequirement, type PasswordOwner } from "../password-rule";
+import { foldedName } from "../attachment-types";
 import { displayName } from "../utils";
 import { ApiError, CODE_NEEDED, LOCKOUT, SET_UP_DUE, USER_DEACTIVATED } from "./errors";
 import type { ApiClient } from "./client";
@@ -766,6 +767,34 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         const target = page(hubId, pageId);
         // As the server does: the name's extension tells the type, whatever type the browser gave the file.
         const { filename, kind } = await judgeUpload(file);
+        const at = now();
+        const version = (number: number): AttachmentVersionPublic => ({
+          version_number: number,
+          file_size: file.size,
+          uploaded_by_name: displayName(user),
+          created_at: at,
+          is_current: true,
+        });
+        // A name the page has, in any letter case, takes a new version, under the name as uploaded.
+        const named = state.attachments.find(
+          (a) => a.page_id === target.id && foldedName(a.filename) === foldedName(filename)
+        );
+        if (named) {
+          const earlier = versionsOf(named).map((v) => ({ ...v, is_current: false }));
+          const added = version(Math.max(...earlier.map((v) => v.version_number)) + 1);
+          state.attachmentVersions[named.id] = [added, ...earlier];
+          const changed: Partial<AttachmentPublic> = {
+            filename,
+            file_size: file.size,
+            updated_at: at,
+            version_count: earlier.length + 1,
+            current_version_number: added.version_number,
+          };
+          for (const entry of [named, ...target.attachments.filter((a) => a.id === named.id)]) {
+            Object.assign(entry, changed);
+          }
+          return { ...named };
+        }
         const created: AttachmentPublic = {
           id: nextId("att"),
           page_id: target.id,
@@ -773,23 +802,15 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
           content_type: kind.contentType,
           file_size: file.size,
           created_by_id: user.id,
-          created_at: now(),
-          updated_at: now(),
+          created_at: at,
+          updated_at: at,
           is_image: kind.isImage,
           version_count: 1,
           current_version_number: 1,
         };
         state.attachments.push(created);
         target.attachments.push(created);
-        state.attachmentVersions[created.id] = [
-          {
-            version_number: 1,
-            file_size: created.file_size,
-            uploaded_by_name: displayName(user),
-            created_at: created.created_at,
-            is_current: true,
-          },
-        ];
+        state.attachmentVersions[created.id] = [version(1)];
         return created;
       },
       list: async (hubId, pageId) => {
