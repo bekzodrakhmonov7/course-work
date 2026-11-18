@@ -29,8 +29,11 @@ interface AuthContextValue {
    * it is kept here per address and sent with every sign-in for that address.
    */
   signIn: (email: string, password: string, code?: string, rememberBrowser?: boolean) => Promise<SignInResult>;
-  /** Replaces the session with one the API just gave: the ordinary session that follows a set-up session. */
-  startSession: (session: SignInResult) => void;
+  /**
+   * Replaces the session with the one whose token the API just gave: the ordinary session that follows
+   * a set-up session. A reload opens it from then on; the user shown here stays until `refreshUser`.
+   */
+  startSession: (token: string) => void;
   /** Loads the signed-in user again, after something about them changed. */
   refreshUser: () => Promise<void>;
   /**
@@ -98,12 +101,19 @@ export function AuthProvider({ children, client }: { children: ReactNode; client
     [client, clearSession]
   );
 
-  const setSession = useCallback((newToken: string, newUser: UserPublic) => {
+  const startSession = useCallback((newToken: string) => {
     tokenRef.current = newToken;
     writeStoredToken(newToken);
     setToken(newToken);
-    setUser(newUser);
   }, []);
+
+  const setSession = useCallback(
+    (newToken: string, newUser: UserPublic) => {
+      startSession(newToken);
+      setUser(newUser);
+    },
+    [startSession]
+  );
 
   useEffect(() => {
     const stored = readStoredToken();
@@ -130,11 +140,6 @@ export function AuthProvider({ children, client }: { children: ReactNode; client
       return result;
     },
     [api, setSession]
-  );
-
-  const startSession = useCallback(
-    (session: SignInResult) => setSession(session.token, session.user),
-    [setSession]
   );
 
   const refreshUser = useCallback(async () => {

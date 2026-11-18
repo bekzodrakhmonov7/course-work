@@ -8,19 +8,20 @@ import { SignedOutCard } from "@/components/signed-out-card";
 import { Button } from "@/components/ui/button";
 import { ErrorBanner } from "@/components/ui/error-banner";
 import { useAsyncAction } from "@/components/ui/use-async-action";
-import type { AuthenticatorSetUp, SetUpSessionCompleted } from "@/lib/api";
+import type { AuthenticatorSetUp } from "@/lib/api";
 
 /**
  * What the shell shows to a set-up session, in place of the wiki: two-step sign-in is required
  * of everyone and the user has no authenticator. The password is not asked, the session was just
- * opened with it. The wiki opens once the recovery codes are saved.
+ * opened with it. The wiki opens once the recovery codes are saved, or on a reload after the first code.
  */
 export function AuthenticatorSetUpDue() {
   const api = useApiClient();
-  const { startSession, signOut } = useAuth();
+  const { startSession, refreshUser, signOut } = useAuth();
   const [setUp, setSetUp] = useState<AuthenticatorSetUp | null>(null);
-  // Set-up is done and the ordinary session is here; it starts once the recovery codes are saved.
-  const [completed, setCompleted] = useState<SetUpSessionCompleted | null>(null);
+  // Set-up is done: the recovery codes to show. The ordinary session is the browser's already, so that
+  // a reload opens the wiki; this page gives way to it once the codes are saved.
+  const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
 
   const begin = useAsyncAction(async () => setSetUp(await api.auth.beginAuthenticatorSetUp()), {
     fallback: "Set-up could not begin",
@@ -29,8 +30,9 @@ export function AuthenticatorSetUpDue() {
   return (
     <SignedOutCard title="Set up two-step sign-in" subtitle="This wiki requires it of every user">
       <div className="w-full space-y-4">
-        {completed !== null ? (
-          <RecoveryCodes codes={completed.recoveryCodes} onSaved={() => startSession(completed.session)} />
+        {recoveryCodes !== null ? (
+          // If loading the user fails the codes stay, and "Done" tries again.
+          <RecoveryCodes codes={recoveryCodes} onSaved={() => void refreshUser().catch(() => {})} />
         ) : (
           <>
             {setUp === null ? (
@@ -47,7 +49,11 @@ export function AuthenticatorSetUpDue() {
             ) : (
               <FirstCode
                 setUp={setUp}
-                complete={async (code) => setCompleted(await api.auth.completeSetUpSession(code))}
+                complete={async (code) => {
+                  const completed = await api.auth.completeSetUpSession(code);
+                  startSession(completed.session.token);
+                  setRecoveryCodes(completed.recoveryCodes);
+                }}
               />
             )}
             <Button type="button" variant="secondary" className="w-full" onClick={signOut}>

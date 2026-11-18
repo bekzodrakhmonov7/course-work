@@ -75,6 +75,24 @@ describe("the shell", () => {
     expect(await api.hubs.list()).toEqual([]);
   });
 
+  it("opens the wiki after a reload while the recovery codes are shown: set-up is done, and the session is ordinary", async () => {
+    const { api, nina } = renderWithSetUpSession();
+
+    fireEvent.click(await screen.findByRole("button", { name: BEGIN }));
+    fireEvent.change(await screen.findByLabelText("Code"), { target: { value: api.state.authenticatorCode } });
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    await screen.findByRole("list", { name: "Recovery codes" });
+    expect(screen.queryByText("the page")).toBeNull();
+    expect(localStorage.getItem("course_work_token")).toBe(`fake-token-${nina.id}`);
+
+    // A reload: the page is built anew from what the browser stored.
+    cleanup();
+    renderWithApi(<WikiShellLayout>the page</WikiShellLayout>, api);
+
+    expect(await screen.findByText("the page")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: BEGIN })).toBeNull();
+  });
+
   it("says that a first code is wrong and stays in set-up", async () => {
     const { nina } = renderWithSetUpSession();
 
