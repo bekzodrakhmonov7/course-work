@@ -266,10 +266,19 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
       raise(new ApiError("Hub access required", 403))
     );
   };
-  /** Whether the hub is archived: no chat session is started in it and no question asked or answered. */
-  const takesNoQuestion = (hubId: string): boolean =>
-    state.hubs.some((h) => h.id === hubId && h.archived_at !== null);
-  const hubIsArchived = () => new ApiError("Hub is archived", 403);
+  /** Whether the hub is archived. An unknown hub is not. */
+  const isArchived = (hubId: string): boolean => state.hubs.some((h) => h.id === hubId && h.archived_at !== null);
+  /**
+   * Refuse a new chat session or a question in an archived hub, as the server does: membership first, so
+   * someone outside the hub is answered as in any hub (`notAMember`), then "Hub is archived".
+   * shortcut: in a hub that is not archived the fake still takes a question from anyone signed in.
+   */
+  const requireTakesQuestions = (hubId: string, notAMember: ApiError): void => {
+    if (!isArchived(hubId)) return;
+    const user = requireUser();
+    if (!state.members.some((m) => m.hub_id === hubId && m.user_id === user.id)) throw notAMember;
+    throw new ApiError("Hub is archived", 403);
+  };
   const requireHubAdministrator = (hubId: string): void => {
     if (requireMember(hubId).role !== "admin") throw new ApiError("Insufficient hub role", 403);
   };
@@ -281,7 +290,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
    * shortcut: in a hub that is not archived the fake still accepts a change from anyone signed in.
    */
   const requireChangeable = (hubId: string): void => {
-    if (!state.hubs.find((h) => h.id === hubId)?.archived_at) return;
+    if (!isArchived(hubId)) return;
     if (requireMember(hubId).role === "viewer") throw new ApiError("Insufficient hub role", 403);
     throw new ApiError("Hub is read-only", 403);
   };
@@ -650,7 +659,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
       archive: async (hubId) => {
         const user = requireSystemAdministrator();
         const archived = hub(hubId);
-        if (archived.archived_at !== null) throw new ApiError("This hub is already archived.", 409);
+        if (isArchived(hubId)) throw new ApiError("This hub is already archived.", 409);
         archived.archived_at = now();
         state.archivedBy[hubId] = user.id;
         return directoryEntry(archived);
@@ -658,7 +667,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
       bringBack: async (hubId) => {
         requireSystemAdministrator();
         const broughtBack = hub(hubId);
-        if (broughtBack.archived_at === null) throw new ApiError("This hub is not archived.", 409);
+        if (!isArchived(hubId)) throw new ApiError("This hub is not archived.", 409);
         broughtBack.archived_at = null;
         delete state.archivedBy[hubId];
         return directoryEntry(broughtBack);
@@ -692,14 +701,14 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         requireUser();
         requireChangeable(hubId);
         const target = page(hubId, pageId);
-        state.pages =state.pages.filter((p) => p !== target);
+        state.pages = state.pages.filter((p) => p !== target);
       },
       versions: async (hubId, pageId) => (requireUser(), page(hubId, pageId), state.versions.filter((v) => v.page_id === pageId)),
       restoreVersion: async (hubId, pageId, versionId) => {
         const user = requireUser();
         requireChangeable(hubId);
         const target = page(hubId, pageId);
-        const version =state.versions.find((v) => v.id === versionId) ?? raise(notFound("Version"));
+        const version = state.versions.find((v) => v.id === versionId) ?? raise(notFound("Version"));
         // Restoring creates a new version rather than rewriting history.
         const pageVersions = state.versions.filter((v) => v.page_id === pageId);
         const nextNumber = Math.max(0, ...pageVersions.map((v) => v.version_number)) + 1;
@@ -869,7 +878,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
       },
       createSession: async (payload) => {
         const user = requireUser();
-        if (takesNoQuestion(payload.hub_id)) throw hubIsArchived();
+        requireTakesQuestions(payload.hub_id, new ApiError("Hub access required", 403));
         const session: ChatSessionPublic = {
           id: nextId("session"),
           user_id: user.id,
@@ -894,8 +903,8 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         async *[Symbol.asyncIterator]() {
           requireUser();
           const session = state.sessions.find((s) => s.id === sessionId) ?? raise(notFound("Chat session"));
-          // Refused before the question is kept.
-          if (takesNoQuestion(session.hub_id)) throw hubIsArchived();
+          // Refused before the question is kept. Without membership the chat session is out of reach, as on the server.
+          requireTakesQuestions(session.hub_id, notFound("Chat session"));
           state.messages.push({
             id: nextId("msg"),
             session_id: sessionId,
@@ -907,7 +916,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
           });
           for (const event of state.chatReplies) {
             // Asked before each further part, as the server asks: an answer ends when its hub is archived.
-            if (takesNoQuestion(session.hub_id)) {
+            if (isArchived(session.hub_id)) {
               yield { type: "error", content: "You no longer have access to this hub" };
               return;
             }

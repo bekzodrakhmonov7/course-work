@@ -11,9 +11,9 @@ from sqlalchemy import exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from course_work.archived_hubs import is_archived
+from course_work.archived_hubs import is_archived_now, require_takes_questions
 from course_work.deps import get_current_user, get_db, get_hub_or_404, get_search_index, require_hub_access
-from course_work.models import ChatMessage, ChatMessageRole, ChatSession, Hub, HubMembership, User
+from course_work.models import ChatMessage, ChatMessageRole, ChatSession, HubMembership, User
 from course_work.schemas import (
     ChatMessageCreate,
     ChatMessagePublic,
@@ -32,12 +32,6 @@ router = APIRouter(prefix="/chat", tags=["chat"])
 
 # Ends an answer whose asker was removed from the hub, or whose hub was archived, while it was arriving.
 NO_LONGER_A_MEMBER = f"data: {json.dumps({'type': 'error', 'content': 'You no longer have access to this hub'})}\n\n"
-
-
-def _require_hub_takes_questions(hub: Hub) -> None:
-    """403 for an archived hub: no chat session is started in it and no question asked."""
-    if is_archived(hub):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Hub is archived")
 
 
 def _chat_sessions_of(user: User):
@@ -74,14 +68,13 @@ async def _stream_chat_response(
     is_member_now = select(
         exists().where(HubMembership.hub_id == hub_id, HubMembership.user_id == user_id)
     )
-    is_archived_now = select(exists().where(Hub.id == hub_id, Hub.archived_at.is_not(None)))
 
     async def may_go_on() -> bool:
         """Whether the asker is still a member of the hub and the hub is not archived.
 
         Asked before each part of the answer is sent or kept.
         """
-        return bool(await session.scalar(is_member_now)) and not await session.scalar(is_archived_now)
+        return bool(await session.scalar(is_member_now)) and not await is_archived_now(session, hub_id)
 
     try:
         result = await session.scalars(
@@ -178,7 +171,7 @@ async def create_chat_session(
 ):
     hub = await get_hub_or_404(db, payload.hub_id)
     await require_hub_access(db, payload.hub_id, user)
-    _require_hub_takes_questions(hub)
+    require_takes_questions(hub)
     session = ChatSession(
         user_id=user.id,
         title=payload.title,
@@ -223,7 +216,7 @@ async def create_chat_message(
     # Refused before anything is stored: the owner must be a member of the chat session's hub now.
     chat_session = await _chat_session_or_404(db, session_id, user)
     # Nor is anything searched: no passage of an archived hub is found for a new question (docs/adr/0002).
-    _require_hub_takes_questions(await get_hub_or_404(db, chat_session.hub_id))
+    require_takes_questions(await get_hub_or_404(db, chat_session.hub_id))
 
     # Save user message to Chat History DB
     user_msg = ChatMessage(
