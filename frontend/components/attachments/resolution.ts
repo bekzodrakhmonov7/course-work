@@ -1,10 +1,16 @@
 /**
- * Resolution of attachment references into signed links.
+ * Resolution of attachment references into something an `<img>` can show.
+ *
+ * An attachment's bytes leave the wiki by one route, which checks the session
+ * and the caller's membership of the hub on every request. An `<img>` cannot
+ * send the session, so the image is fetched with it and shown from an object
+ * URL: a `blob:` URL that works in this document only and is no use to anyone
+ * it is copied to.
  *
  * `planResolution` is pure: given what a DOM walk found, which attachments the
  * page owns, and the cache, it says what to do. `createAttachmentResolver`
- * owns the cache and the one seam to the outside world, `fetchSignedUrl`,
- * so the real API client and the fake adapter plug in equally.
+ * owns the cache, the object URLs and the one seam to the outside world,
+ * `fetchBytes`, so the real API client and the fake adapter plug in equally.
  */
 import { isApiError } from "@/lib/api";
 
@@ -16,23 +22,18 @@ export interface FoundRef {
   kind: RefKind;
 }
 
-export interface SignedLinkEntry {
-  url: string;
-  /** Epoch ms after which the link is no longer used, even if still valid. */
-  freshUntil: number;
-}
-
 export interface ResolutionCache {
-  links: Map<string, SignedLinkEntry>;
+  /** Object URLs of the images fetched so far, by attachment id. */
+  urls: Map<string, string>;
   /** Ids the page does not own any more (404/403 from the API). Terminal. */
   unavailable: Set<string>;
   /**
-   * Ids the page owns but the API makes no signed link for (see `isRefusal`):
-   * the attachment is not an image. Terminal, and only image references to it
-   * are unavailable; a file link to the same attachment still downloads.
+   * Ids the page owns whose bytes are not an image. Terminal, and only image
+   * references to it are unavailable; a file link to the same attachment
+   * still downloads.
    */
-  noSignedLink: Set<string>;
-  /** Ids with a signed-link request in flight. */
+  notAnImage: Set<string>;
+  /** Ids with a request for their bytes in flight. */
   pending: Set<string>;
   /** Ids that failed transiently, with the epoch ms before which not to retry. */
   retryAfter: Map<string, number>;
@@ -46,9 +47,9 @@ export interface ResolvePlan {
 
 export function createResolutionCache(): ResolutionCache {
   return {
-    links: new Map(),
+    urls: new Map(),
     unavailable: new Set(),
-    noSignedLink: new Set(),
+    notAnImage: new Set(),
     pending: new Set(),
     retryAfter: new Map(),
   };
@@ -69,19 +70,19 @@ export function planResolution(
       plan.unavailable.push(ref);
       continue;
     }
-    // A known file link needs no signed link until it is clicked.
+    // A known file link needs no bytes until it is clicked.
     if (ref.kind === "link") continue;
 
-    if (cache.noSignedLink.has(ref.id)) {
+    if (cache.notAnImage.has(ref.id)) {
       plan.unavailable.push(ref);
       continue;
     }
 
-    const cached = cache.links.get(ref.id);
-    if (cached && now < cached.freshUntil) {
+    const url = cache.urls.get(ref.id);
+    if (url !== undefined) {
       if (!seenSetSrc.has(ref.id)) {
         seenSetSrc.add(ref.id);
-        plan.setSrc.push({ id: ref.id, url: cached.url });
+        plan.setSrc.push({ id: ref.id, url });
       }
       continue;
     }
@@ -96,72 +97,71 @@ export function planResolution(
   return plan;
 }
 
-export interface SignedLinkResponse {
-  url: string;
-  /** Seconds the link stays valid; falls back to ten minutes when absent. */
-  expires_in?: number;
-}
-
-export type FetchSignedUrl = (attachmentId: string) => Promise<SignedLinkResponse>;
-
-/**
- * Whether the API said no in a way that asking again will not change, as it
- * does for an attachment that is not an image and so gets no signed link at
- * all. An expired session (401), a timeout (408) and a rate limit (429) pass,
- * as server and network failures do, so those are retried.
- */
-function isRefusal(err: unknown): boolean {
-  if (!isApiError(err)) return false;
-  return err.status >= 400 && err.status < 500 && ![401, 408, 429].includes(err.status);
-}
+/** The attachment's bytes, fetched with the session; the blob's type is the attachment's content type. */
+export type FetchBytes = (attachmentId: string) => Promise<Blob>;
 
 export interface AttachmentResolver {
   plan(refs: readonly FoundRef[], knownIds: ReadonlySet<string>): ResolvePlan;
-  /** Fetches signed links for `ids`, records the outcome, returns what resolved. */
+  /** Fetches the images `ids`, records the outcome, returns the object URL of each that resolved. */
   fetch(ids: readonly string[]): Promise<Map<string, string>>;
+  /**
+   * Lets go of every image fetched so far and forgets what was learned. Call
+   * when the content is no longer shown. The resolver can be used again.
+   */
+  dispose(): void;
 }
 
 export interface ResolverOptions {
   now?: () => number;
-  /** Used when the response has no `expires_in`. Default ten minutes. */
-  fallbackTtlMs?: number;
-  /** Share of `expires_in` after which a link is refreshed. Default 0.8. */
-  freshFraction?: number;
   /** Pause after a transient failure. Default 30 seconds. */
   retryDelayMs?: number;
+  /** Makes the URL an `<img>` shows a blob from. Default `URL.createObjectURL`. */
+  createUrl?: (blob: Blob) => string;
+  /** Lets go of a URL `createUrl` made. Default `URL.revokeObjectURL`. */
+  revokeUrl?: (url: string) => void;
 }
 
 export function createAttachmentResolver(
-  fetchSignedUrl: FetchSignedUrl,
+  fetchBytes: FetchBytes,
   options: ResolverOptions = {}
 ): AttachmentResolver {
   const now = options.now ?? Date.now;
-  const fallbackTtlMs = options.fallbackTtlMs ?? 10 * 60 * 1000;
-  const freshFraction = options.freshFraction ?? 0.8;
   const retryDelayMs = options.retryDelayMs ?? 30 * 1000;
+  const createUrl = options.createUrl ?? ((blob: Blob) => URL.createObjectURL(blob));
+  const revokeUrl = options.revokeUrl ?? ((url: string) => URL.revokeObjectURL(url));
   const cache = createResolutionCache();
   const inFlight = new Map<string, Promise<string | null>>();
+  /** Counts disposals: a fetch that began before the latest one has nowhere to put its image. */
+  let epoch = 0;
 
   async function fetchOne(id: string): Promise<string | null> {
+    const begunIn = epoch;
     try {
-      const res = await fetchSignedUrl(id);
-      const ttlMs = res.expires_in !== undefined ? res.expires_in * 1000 * freshFraction : fallbackTtlMs;
-      cache.links.set(id, { url: res.url, freshUntil: now() + ttlMs });
+      const blob = await fetchBytes(id);
+      if (begunIn !== epoch) return null;
+      if (!blob.type.startsWith("image/")) {
+        cache.notAnImage.add(id);
+        return null;
+      }
+      const url = createUrl(blob);
+      cache.urls.set(id, url);
       cache.retryAfter.delete(id);
-      return res.url;
+      return url;
     } catch (err) {
+      if (begunIn !== epoch) return null;
       if (isApiError(err, "not_found") || isApiError(err, "forbidden")) {
         cache.unavailable.add(id);
-      } else if (isRefusal(err)) {
-        cache.noSignedLink.add(id);
       } else {
+        // An expired session, a rate limit, a server or network failure: any of these may pass.
         cache.retryAfter.set(id, now() + retryDelayMs);
-        console.error("Failed to resolve attachment signed link:", id, err);
+        console.error("Failed to fetch attachment image:", id, err);
       }
       return null;
     } finally {
-      cache.pending.delete(id);
-      inFlight.delete(id);
+      if (begunIn === epoch) {
+        cache.pending.delete(id);
+        inFlight.delete(id);
+      }
     }
   }
 
@@ -182,6 +182,16 @@ export function createAttachmentResolver(
       const resolved = new Map<string, string>();
       for (const [id, url] of results) if (url !== null) resolved.set(id, url);
       return resolved;
+    },
+    dispose: () => {
+      epoch += 1;
+      for (const url of cache.urls.values()) revokeUrl(url);
+      cache.urls.clear();
+      cache.unavailable.clear();
+      cache.notAnImage.clear();
+      cache.pending.clear();
+      cache.retryAfter.clear();
+      inFlight.clear();
     },
   };
 }

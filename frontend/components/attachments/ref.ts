@@ -1,6 +1,6 @@
 /**
  * Attachment reference: the stable pointer to an attachment that page content
- * stores. It never expires; the module exchanges it for a signed link only
+ * stores. It never expires; the module fetches the bytes it points to only
  * when the page is shown. This file is the single place that knows its shape.
  */
 

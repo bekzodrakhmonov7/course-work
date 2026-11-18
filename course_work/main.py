@@ -23,7 +23,6 @@ from course_work.services.storage import get_storage_service
 # The HTTP status that tells the client about each refused attachment operation.
 _ATTACHMENT_REFUSALS = (
     (attachment_rules.NotFound, 404),
-    (attachment_rules.SignedLinkRefused, 403),
     (attachment_rules.TooLarge, 413),
     (attachment_rules.UnsupportedType, 415),
     (attachment_rules.StorageFailed, 502),
@@ -75,9 +74,11 @@ def create_app() -> FastAPI:
         response = await call_next(request)
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
-        response.headers["Content-Security-Policy"] = (
+        # A route that set a stricter policy of its own keeps it (attachment bytes do).
+        response.headers.setdefault(
+            "Content-Security-Policy",
             "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
-            "img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'"
+            "img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'",
         )
         return response
 

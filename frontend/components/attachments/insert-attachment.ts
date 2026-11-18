@@ -5,7 +5,7 @@ import { toAttachmentRef } from "./ref";
 /**
  * Puts an attachment into page content at the cursor: an image node for
  * images, a link for everything else. Both carry the attachment reference
- * (`attachment:<id>`), never a signed link, and nothing else: the backend
+ * (`attachment:<id>`), never a URL, and nothing else: the backend
  * keeps only `href` on links and `src`/`alt` on images, and the stylesheet
  * recognises attachment links by that `href` prefix.
  */

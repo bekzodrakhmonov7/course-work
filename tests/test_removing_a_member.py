@@ -229,3 +229,54 @@ async def test_a_removed_members_chat_session_is_out_of_reach_until_they_are_a_m
         ("user", "handbook text"),
         ("assistant", "Answer"),
     ]
+
+
+@pytest.mark.parametrize(
+    "filename, content_type, data",
+    [
+        ("pic.png", "image/png", b"\x89PNG\r\n\x1a\n" + b"\x00" * 16),
+        ("notes.pdf", "application/pdf", b"%PDF-1.4\n%notes"),
+    ],
+)
+async def test_a_removed_member_gets_no_attachment_bytes_on_their_very_next_request(
+    client: AsyncClient, filename: str, content_type: str, data: bytes
+):
+    ctx = await _hub_with_a_member(client)
+    hub_id, token, member_headers = ctx["hub_id"], ctx["token"], auth_header(ctx["member_token"])
+    page = await client.post(
+        f"/hubs/{hub_id}/pages", headers=auth_header(token), json={"title": "Plan", "content": "text"}
+    )
+    assert page.status_code == 201, page.text
+    attachments_url = f"/hubs/{hub_id}/pages/{page.json()['id']}/attachments"
+    uploaded = await client.post(
+        attachments_url, headers=auth_header(token), files={"file": (filename, data, content_type)}
+    )
+    assert uploaded.status_code == 201, uploaded.text
+    attachment_id = uploaded.json()["id"]
+    # The link the member's browser used, copied while they were a member.
+    copied_link = f"{attachments_url}/{attachment_id}/download"
+    fetched = await client.get(copied_link, headers=member_headers)
+    assert fetched.status_code == 200 and fetched.content == data
+
+    assert (await remove_member(client, token, hub_id, ctx["member"]["id"])).status_code == 204
+
+    refusals = {
+        "with the session": await client.get(copied_link, headers=member_headers),
+        # A copy the browser kept is not confirmed as good either.
+        "asking whether the kept copy is still good": await client.get(
+            copied_link, headers={**member_headers, "If-None-Match": fetched.headers.get("etag", "*")}
+        ),
+        "with no session": await client.get(copied_link),
+        # What a signed link used to be: no such route is left to follow.
+        "through a signed link": await client.get(
+            f"/attachments/{attachment_id}/signed?expires=9999999999&signature=00"
+        ),
+    }
+    assert {how: r.status_code for how, r in refusals.items()} == {
+        "with the session": 403,
+        "asking whether the kept copy is still good": 403,
+        "with no session": 401,
+        "through a signed link": 404,
+    }
+    for how, refusal in refusals.items():
+        assert data not in refusal.content, how

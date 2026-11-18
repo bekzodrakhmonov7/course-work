@@ -5,6 +5,7 @@ import {
   createResolutionCache,
   planResolution,
   type FoundRef,
+  type ResolverOptions,
 } from "./resolution";
 
 const known = new Set(["img-1", "img-2", "doc-1"]);
@@ -12,7 +13,7 @@ const img = (id: string): FoundRef => ({ id, kind: "image" });
 const link = (id: string): FoundRef => ({ id, kind: "link" });
 
 describe("planResolution", () => {
-  it("fetches a signed link for an image it has never seen", () => {
+  it("fetches an image it has never seen", () => {
     const plan = planResolution([img("img-1")], known, createResolutionCache(), 1_000);
     expect(plan).toEqual({ setSrc: [], fetch: ["img-1"], unavailable: [] });
   });
@@ -22,19 +23,11 @@ describe("planResolution", () => {
     expect(plan.fetch).toEqual(["img-1"]);
   });
 
-  it("uses a cached signed link while it is fresh", () => {
+  it("shows an image it already holds without fetching it again", () => {
     const cache = createResolutionCache();
-    cache.links.set("img-1", { url: "blob:one", freshUntil: 5_000 });
-    const plan = planResolution([img("img-1")], known, cache, 4_999);
+    cache.urls.set("img-1", "blob:one");
+    const plan = planResolution([img("img-1"), img("img-1")], known, cache, 4_999);
     expect(plan).toEqual({ setSrc: [{ id: "img-1", url: "blob:one" }], fetch: [], unavailable: [] });
-  });
-
-  it("refetches once the cached signed link is no longer fresh", () => {
-    const cache = createResolutionCache();
-    cache.links.set("img-1", { url: "blob:one", freshUntil: 5_000 });
-    const plan = planResolution([img("img-1")], known, cache, 5_000);
-    expect(plan.setSrc).toEqual([]);
-    expect(plan.fetch).toEqual(["img-1"]);
   });
 
   it("marks references to attachments the page does not own as unavailable without fetching", () => {
@@ -54,7 +47,7 @@ describe("planResolution", () => {
     expect(plan.unavailable).toEqual([{ id: "img-1", kind: "image" }]);
   });
 
-  it("leaves known file links alone: they need no signed link until clicked", () => {
+  it("leaves known file links alone: they need no bytes until clicked", () => {
     const plan = planResolution([link("doc-1")], known, createResolutionCache(), 0);
     expect(plan).toEqual({ setSrc: [], fetch: [], unavailable: [] });
   });
@@ -75,55 +68,70 @@ describe("planResolution", () => {
 });
 
 describe("createAttachmentResolver", () => {
-  it("stores fetched signed links and keeps them fresh for 80% of expires_in", async () => {
-    let now = 0;
-    const fetchSignedUrl = vi.fn(async (id: string) => ({ url: `blob:${id}`, expires_in: 100 }));
-    const resolver = createAttachmentResolver(fetchSignedUrl, { now: () => now });
+  const png = (id: string) => new Blob([id], { type: "image/png" });
+
+  /** Object URLs that name what they were made from, and a record of the ones let go. */
+  function objectUrls(): { options: ResolverOptions; revoked: string[]; made: string[] } {
+    const urlOf = new Map<Blob, string>();
+    const made: string[] = [];
+    const revoked: string[] = [];
+    return {
+      made,
+      revoked,
+      options: {
+        createUrl: (blob) => {
+          const url = `blob:test/${made.length + 1}`;
+          urlOf.set(blob, url);
+          made.push(url);
+          return url;
+        },
+        revokeUrl: (url) => revoked.push(url),
+      },
+    };
+  }
+
+  it("fetches an image's bytes once and shows them from an object URL from then on", async () => {
+    const urls = objectUrls();
+    const fetchBytes = vi.fn(async (id: string) => png(id));
+    const resolver = createAttachmentResolver(fetchBytes, { ...urls.options, now: () => 0 });
 
     const resolved = await resolver.fetch(["img-1"]);
-    expect(resolved).toEqual(new Map([["img-1", "blob:img-1"]]));
-    expect(fetchSignedUrl).toHaveBeenCalledWith("img-1");
 
-    now = 79_999;
-    expect(resolver.plan([img("img-1")], known).setSrc).toEqual([{ id: "img-1", url: "blob:img-1" }]);
-    now = 80_000;
-    expect(resolver.plan([img("img-1")], known).fetch).toEqual(["img-1"]);
-  });
-
-  it("falls back to ten minutes when the response carries no expires_in", async () => {
-    let now = 0;
-    const resolver = createAttachmentResolver(async (id) => ({ url: `blob:${id}` }), { now: () => now });
-    await resolver.fetch(["img-1"]);
-    now = 10 * 60 * 1000 - 1;
-    expect(resolver.plan([img("img-1")], known).setSrc).toHaveLength(1);
-    now = 10 * 60 * 1000;
-    expect(resolver.plan([img("img-1")], known).fetch).toEqual(["img-1"]);
+    expect(fetchBytes).toHaveBeenCalledWith("img-1");
+    expect(resolved).toEqual(new Map([["img-1", "blob:test/1"]]));
+    expect(resolver.plan([img("img-1")], known)).toEqual({
+      setSrc: [{ id: "img-1", url: "blob:test/1" }],
+      fetch: [],
+      unavailable: [],
+    });
+    expect(urls.revoked).toEqual([]);
   });
 
   it("dedupes requests for an id that is already in flight", async () => {
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
-    const fetchSignedUrl = vi.fn(async (id: string) => {
+    const fetchBytes = vi.fn(async (id: string) => {
       await gate;
-      return { url: `blob:${id}`, expires_in: 900 };
+      return png(id);
     });
-    const resolver = createAttachmentResolver(fetchSignedUrl, { now: () => 0 });
+    const resolver = createAttachmentResolver(fetchBytes, { ...objectUrls().options, now: () => 0 });
 
     const first = resolver.fetch(["img-1"]);
     expect(resolver.plan([img("img-1")], known).fetch).toEqual([]);
     const second = resolver.fetch(["img-1"]);
     release();
     await Promise.all([first, second]);
-    expect(fetchSignedUrl).toHaveBeenCalledTimes(1);
+    expect(fetchBytes).toHaveBeenCalledTimes(1);
   });
 
   it("marks an id unavailable on not_found and forbidden, and never asks again", async () => {
-    const fetchSignedUrl = vi.fn(async (id: string) => {
+    const fetchBytes = vi.fn(async (id: string) => {
       if (id === "gone") throw new ApiError("gone", 404);
+      // What a person removed from the hub is answered.
       if (id === "locked") throw new ApiError("locked", 403);
-      return { url: `blob:${id}`, expires_in: 900 };
+      return png(id);
     });
-    const resolver = createAttachmentResolver(fetchSignedUrl, { now: () => 0 });
+    const resolver = createAttachmentResolver(fetchBytes, { ...objectUrls().options, now: () => 0 });
     const resolved = await resolver.fetch(["gone", "locked", "img-1"]);
     expect([...resolved.keys()]).toEqual(["img-1"]);
     const plan = resolver.plan(
@@ -138,17 +146,18 @@ describe("createAttachmentResolver", () => {
   });
 
   it("shows an image reference to an attachment that is not an image as unavailable, and its file link as usual", async () => {
-    // No signed link is made for anything but an image; the API answers 400.
-    const fetchSignedUrl = vi.fn(async () => {
-      throw new ApiError("A signed link is made for images only", 400);
-    });
-    const resolver = createAttachmentResolver(fetchSignedUrl, { now: () => 0 });
+    const urls = objectUrls();
+    const fetchBytes = vi.fn(async () => new Blob(["%PDF"], { type: "application/pdf" }));
+    const resolver = createAttachmentResolver(fetchBytes, { ...urls.options, now: () => 0 });
 
-    await resolver.fetch(["doc-1"]);
+    const resolved = await resolver.fetch(["doc-1"]);
     const plan = resolver.plan([img("doc-1"), link("doc-1")], known);
 
+    expect(resolved.size).toBe(0);
     expect(plan).toEqual({ setSrc: [], fetch: [], unavailable: [{ id: "doc-1", kind: "image" }] });
-    expect(fetchSignedUrl).toHaveBeenCalledTimes(1);
+    expect(fetchBytes).toHaveBeenCalledTimes(1);
+    // Nothing a browser would open as a document is ever given a URL.
+    expect(urls.made).toEqual([]);
   });
 
   it.each([401, 408, 429, 502, 0])("retries after a failure that may pass (HTTP %i)", async (status) => {
@@ -158,7 +167,7 @@ describe("createAttachmentResolver", () => {
       async () => {
         throw new ApiError("not now", status);
       },
-      { now: () => now }
+      { ...objectUrls().options, now: () => now }
     );
     await resolver.fetch(["img-1"]);
     expect(resolver.plan([img("img-1")], known).unavailable).toEqual([]);
@@ -170,17 +179,50 @@ describe("createAttachmentResolver", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     let now = 0;
     let fail = true;
-    const fetchSignedUrl = vi.fn(async (id: string) => {
+    const fetchBytes = vi.fn(async (id: string) => {
       if (fail) throw new ApiError("boom", 500);
-      return { url: `blob:${id}`, expires_in: 900 };
+      return png(id);
     });
-    const resolver = createAttachmentResolver(fetchSignedUrl, { now: () => now });
+    const resolver = createAttachmentResolver(fetchBytes, { ...objectUrls().options, now: () => now });
     await resolver.fetch(["img-1"]);
     expect(resolver.plan([img("img-1")], known)).toEqual({ setSrc: [], fetch: [], unavailable: [] });
     now = 30_000;
     fail = false;
     expect(resolver.plan([img("img-1")], known).fetch).toEqual(["img-1"]);
     await resolver.fetch(["img-1"]);
-    expect(resolver.plan([img("img-1")], known).setSrc).toEqual([{ id: "img-1", url: "blob:img-1" }]);
+    expect(resolver.plan([img("img-1")], known).setSrc).toEqual([{ id: "img-1", url: "blob:test/1" }]);
+  });
+
+  it("lets go of every image when disposed, and fetches anew if used again", async () => {
+    const urls = objectUrls();
+    const resolver = createAttachmentResolver(async (id) => png(id), { ...urls.options, now: () => 0 });
+    await resolver.fetch(["img-1", "img-2"]);
+
+    resolver.dispose();
+
+    expect(urls.revoked).toEqual(["blob:test/1", "blob:test/2"]);
+    expect(resolver.plan([img("img-1")], known)).toEqual({ setSrc: [], fetch: ["img-1"], unavailable: [] });
+  });
+
+  it("keeps no image whose bytes arrive after it was disposed", async () => {
+    const urls = objectUrls();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const resolver = createAttachmentResolver(
+      async (id) => {
+        await gate;
+        return png(id);
+      },
+      { ...urls.options, now: () => 0 }
+    );
+    const fetching = resolver.fetch(["img-1"]);
+
+    resolver.dispose();
+    release();
+
+    expect((await fetching).size).toBe(0);
+    expect(urls.made).toEqual([]);
+    // Used again, the resolver asks afresh instead of waiting on the request it gave up.
+    expect(resolver.plan([img("img-1")], known).fetch).toEqual(["img-1"]);
   });
 });

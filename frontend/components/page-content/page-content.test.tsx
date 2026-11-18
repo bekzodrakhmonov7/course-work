@@ -1,7 +1,7 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, screen, waitFor } from "@testing-library/react";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
-import { fakeHub, fakePage } from "@/lib/api/fake";
+import { fakeHub, fakeMembership, fakePage, fakeUser } from "@/lib/api/fake";
 import type { AttachmentPublic } from "@/lib/api";
 import { PageContent } from "./page-content";
 
@@ -11,7 +11,14 @@ const PAGE = "page-1";
 function setup(html: string, attachments: AttachmentPublic[] = []) {
   const hub = fakeHub({ id: HUB });
   const page = fakePage({ id: PAGE, hub_id: HUB, content: html, attachments });
-  const { api } = signedInFakeApi({ hubs: [hub], pages: [page], attachments });
+  const reader = fakeUser({ email: "me@example.com" });
+  const { api } = signedInFakeApi({
+    currentUser: reader,
+    hubs: [hub],
+    members: [fakeMembership(HUB, reader.id)],
+    pages: [page],
+    attachments,
+  });
   return renderWithApi(
     <PageContent html={html} hubId={HUB} pageId={PAGE} attachments={attachments}>
       <h1>Header slot</h1>
@@ -74,10 +81,12 @@ describe("PageContent", () => {
       updated_at: "",
       is_image: true,
     };
+    // jsdom makes no object URLs of its own.
+    Object.assign(URL, { createObjectURL: vi.fn(() => "blob:test/shot"), revokeObjectURL: vi.fn() });
     setup('<p><img src="attachment:att-1" alt="shot"></p>', [attachment]);
     await waitFor(() => {
       const img = screen.getByAltText("shot");
-      expect(img.getAttribute("src")).toBe("blob:fake/att-1");
+      expect(img.getAttribute("src")).toBe("blob:test/shot");
     });
   });
 });

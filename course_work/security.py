@@ -28,17 +28,6 @@ def create_access_token(user_id: UUID) -> str:
     return jwt.encode(payload, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)
 
 
-def signed_link_key() -> bytes:
-    """The key the wiki signs attachment links with.
-
-    Derived from the JWT secret under a label of its own: one secret is
-    configured, yet a signed link can never pass for a session token, nor a
-    session token for a signed link.
-    """
-    secret = get_settings().jwt_secret_key.encode()
-    return hmac.new(secret, b"attachment signed link", hashlib.sha256).digest()
-
-
 def decode_access_token(token: str) -> dict:
     settings = get_settings()
     return jwt.decode(

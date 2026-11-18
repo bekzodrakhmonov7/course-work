@@ -24,7 +24,6 @@ import type {
   PasswordChangePayload,
   PasswordResetPayload,
   SignInResult,
-  SignedUrlResponse,
   TokenResponse,
   UserAdminUpdatePayload,
   UserPublic,
@@ -106,7 +105,11 @@ export interface ApiClient {
   };
   attachments: {
     upload(hubId: string, pageId: string, file: File): Promise<AttachmentPublic>;
-    signedUrl(hubId: string, pageId: string, attachmentId: string, expiresIn?: number): Promise<SignedUrlResponse>;
+    /**
+     * The attachment's bytes, fetched with the session: the only way they are
+     * had, an image shown in a page included. The blob's type is the
+     * attachment's content type.
+     */
     download(hubId: string, pageId: string, attachmentId: string): Promise<Blob>;
   };
   users: {
@@ -307,14 +310,6 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
           method: "POST",
           body: form,
         });
-      },
-      signedUrl: async (hubId, pageId, attachmentId, expiresIn = 900) => {
-        const res = await request<SignedUrlResponse>(
-          `/hubs/${hubId}/pages/${pageId}/attachments/${attachmentId}/signed-url?expires_in=${expiresIn}`
-        );
-        // The API answers with a path from its own root. Only this client knows
-        // where that root is, so it hands back a URL the browser can load as it is.
-        return { ...res, url: `${baseUrl}${res.url}` };
       },
       download: async (hubId, pageId, attachmentId) => {
         const res = await send(`/hubs/${hubId}/pages/${pageId}/attachments/${attachmentId}/download`);

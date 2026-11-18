@@ -23,7 +23,7 @@ export interface PageContentProps {
  */
 export function PageContent({ html, hubId, pageId, attachments, children }: PageContentProps) {
   const rendered = useMemo(() => renderPageHtml(html), [html]);
-  // Attachment references in the body: signed links, downloads, unavailable
+  // Attachment references in the body: images, downloads, unavailable
   // marks. The hook watches the container, so a new version needs no signal.
   const contentRef = useAttachments({ hubId, pageId, attachments });
 

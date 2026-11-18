@@ -29,7 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from course_work.bootstrap import bootstrap_starter_hub
 from course_work.models import GlobalRole, User
 from course_work.password_rule import PasswordRefused, check_password
-from course_work.security import hash_password, signed_link_key
+from course_work.security import hash_password
 from course_work.services.attachments import Attachments, Storage
 from course_work.services.pages import Pages
 from course_work.services.search_index import SearchIndex
@@ -97,7 +97,6 @@ async def create_first_system_administrator(
             session,
             search_index=search_index,
             storage=storage,
-            signing_key=signed_link_key(),
             defer=defer,
         )
         pages = Pages(session, search_index=search_index, attachments=attachments, defer=defer)

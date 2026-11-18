@@ -241,12 +241,6 @@ class AttachmentPublic(BaseModel):
         return is_image(self.content_type)
 
 
-class SignedUrlResponse(BaseModel):
-    url: str
-    """A path from the API root. The client puts its own base URL in front of it."""
-    expires_in: int
-
-
 class MyHubRoleResponse(BaseModel):
     role: HubRole
 
