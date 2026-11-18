@@ -90,6 +90,20 @@ class PasswordReset(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
+class FailedSignIns(Base):
+    """The failed sign-ins in a row for one email address, whether or not a user has it, and its lockout if any."""
+
+    __tablename__ = "failed_sign_ins"
+
+    # Lowercased, as user emails are.
+    email: Mapped[str] = mapped_column(String(320), primary_key=True)
+    failures: Mapped[int] = mapped_column(Integer)
+    # When the first of them happened: the window they are counted in starts here.
+    first_failed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # Until when sign-in is closed for the address; empty while it is open.
+    locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class Hub(TimestampMixin, Base):
     __tablename__ = "hubs"
 

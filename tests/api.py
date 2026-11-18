@@ -11,6 +11,7 @@ from contextlib import asynccontextmanager
 from functools import cache
 from uuid import UUID
 
+from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
@@ -32,6 +33,7 @@ PASSWORD = "long-secure-password"
 class WikiClient(AsyncClient):
     """An HTTP client for the wiki that also knows what the wiki behind it is built on."""
 
+    app: FastAPI
     sessions: async_sessionmaker
     search_index: SearchIndex
     storage: FakeStorageService
@@ -69,6 +71,7 @@ async def wiki_client(
     # The limiter is shared by every application in the process: without this, limits accumulate across tests.
     app.state.limiter.reset()
     async with WikiClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        client.app = app
         client.sessions = sessions
         client.search_index = search_index
         client.storage = storage

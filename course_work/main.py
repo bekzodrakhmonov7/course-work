@@ -14,6 +14,7 @@ from course_work.schemas import UserBrief
 from course_work.services import attachments as attachment_rules
 from course_work.services import invitations as invitation_rules
 from course_work.services.ai.factory import get_embedding
+from course_work.services.lockouts import LockedOut
 from course_work.services.pages import NotFound, PageError
 from course_work.services.password_resets import ResetLinkNotValid
 from course_work.services.search_index import DoclingExtractor, SearchIndex
@@ -122,6 +123,11 @@ def create_app() -> FastAPI:
     async def reset_link_not_valid_handler(request: Request, exc: ResetLinkNotValid):
         # A reset link that cannot be used, answered as an invitation link that cannot be accepted is.
         return JSONResponse(status_code=410, content={"detail": str(exc), "code": "reset_link_not_valid"})
+
+    @app.exception_handler(LockedOut)
+    async def locked_out_handler(request: Request, exc: LockedOut):
+        # The status of the limit per client address; `code` tells a client the lockout from it.
+        return JSONResponse(status_code=429, content={"detail": str(exc), "code": "lockout"})
 
     @app.exception_handler(auth.WrongCurrentPassword)
     async def wrong_current_password_handler(request: Request, exc: auth.WrongCurrentPassword):

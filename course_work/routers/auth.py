@@ -4,15 +4,19 @@ from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from course_work.deps import get_current_user, get_db, get_password_resets
+from course_work.deps import get_current_user, get_db, get_lockouts, get_password_resets
 from course_work.models import User
 from course_work.password_rule import check_password
 from course_work.rate_limit import limiter
 from course_work.schemas import PasswordChange, PasswordResetConfirm, PasswordResetRequest, Token, UserPublic
 from course_work.security import create_access_token, hash_password, verify_password
+from course_work.services.lockouts import LockedOut, Lockouts
 from course_work.services.password_resets import PasswordResets
 
 router = APIRouter(prefix="/auth", tags=["auth"])
+
+# A well-formed hash that no password matches.
+_NOBODYS_PASSWORD_HASH = "$argon2id$v=19$m=65536,t=3,p=4$" + "a" * 22 + "$" + "b" * 43
 
 
 class WrongCurrentPassword(Exception):
@@ -28,25 +32,34 @@ async def login(
     request: Request,
     form_data: OAuth2PasswordRequestForm = Depends(),
     session: AsyncSession = Depends(get_db),
+    lockouts: Lockouts = Depends(get_lockouts),
 ) -> Token:
-    user = await session.scalar(select(User).where(User.email == form_data.username.lower()))
-    if user is None:
-        # Timing-safe: run a dummy verify so response time is similar to existing-user path.
-        # Prevents user enumeration via timing attacks.
-        verify_password(form_data.password, "$argon2id$v=19$m=65536,t=3,p=4$" + "a" * 22 + "$" + "b" * 43)
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Incorrect email or password",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-    if not verify_password(form_data.password, user.password_hash):
+    """Five failed sign-ins in a row close sign-in for the address typed, whoever's it is (ADR-0009)."""
+    email = form_data.username
+    if await lockouts.is_locked_out(email):
+        # Refused before the user or the password is looked at; a check still
+        # runs, so the answer takes about as long as any other.
+        verify_password(form_data.password, _NOBODYS_PASSWORD_HASH)
+        raise LockedOut()
+
+    user = await session.scalar(select(User).where(User.email == email.lower()))
+    # Timing-safe: an unknown address costs a password check too, so the time
+    # the answer takes does not say whether the address has a user.
+    password_is_right = verify_password(
+        form_data.password, user.password_hash if user else _NOBODYS_PASSWORD_HASH
+    )
+    if user is None or not password_is_right:
+        await lockouts.record_failed_sign_in(email)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect email or password",
             headers={"WWW-Authenticate": "Bearer"},
         )
     if not user.is_active:
+        # Counted, so that a deactivated user's address locks out like any other.
+        await lockouts.record_failed_sign_in(email)
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="User is disabled")
+    await lockouts.record_successful_sign_in(email)
     return Token(access_token=create_access_token(user.id))
 
 

@@ -1,5 +1,5 @@
 import { PASSWORD_REFUSALS, refusedRequirement, type PasswordOwner } from "../password-rule";
-import { ApiError, USER_DEACTIVATED } from "./errors";
+import { ApiError, LOCKOUT, USER_DEACTIVATED } from "./errors";
 import type { ApiClient } from "./client";
 import type {
   AttachmentPublic,
@@ -33,6 +33,11 @@ export interface FakeApiState {
   resetTokens: Record<string, string>;
   /** Every address a reset link was asked for, whether or not it belongs to a user. */
   passwordResetRequests: string[];
+  /**
+   * The failed sign-ins in a row of each lowercased address, whether or not it belongs to a user:
+   * how many, when the first happened, and until when the address is locked out (times in ms).
+   */
+  failedSignIns: Record<string, { failures: number; firstFailedAt: number; lockedUntil: number | null }>;
   hubs: HubPublic[];
   pages: PagePublic[];
   versions: PageVersionPublic[];
@@ -69,6 +74,8 @@ export function fakeUser(overrides: Partial<UserPublic> = {}): UserPublic {
 }
 
 const INVITATION_LIFETIME_MS = 72 * 60 * 60 * 1000;
+/** The window failed sign-ins are counted in, and the length of a lockout. */
+const FIFTEEN_MINUTES_MS = 15 * 60 * 1000;
 const briefOf = (user: UserPublic): UserBrief => ({ id: user.id, email: user.email, full_name: user.full_name });
 
 export function fakeInvitation(overrides: Partial<FakeInvitation> = {}): FakeInvitation {
@@ -130,6 +137,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     invitationTokens: {},
     resetTokens: {},
     passwordResetRequests: [],
+    failedSignIns: {},
     hubs: [],
     pages: [],
     versions: [],
@@ -166,11 +174,33 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
   const api: FakeApi = {
     state,
     auth: {
+      // As the backend does: five failed sign-ins in a row inside 15 minutes close the address for 15 minutes.
       signIn: async (email, password) => {
-        const user = state.users.find((u) => u.email === email);
-        if (!user || password !== state.signInPassword) {
+        const address = email.toLowerCase();
+        const at = Date.now();
+        let record = state.failedSignIns[address];
+        if (record?.lockedUntil && record.lockedUntil > at) {
+          throw new ApiError(
+            "Too many sign-in attempts. Please try again in 15 minutes, or get an email with a link to sign in sooner.",
+            429,
+            undefined,
+            { code: LOCKOUT }
+          );
+        }
+        const user = state.users.find((u) => u.email.toLowerCase() === address);
+        const passwordIsRight = password === state.signInPassword;
+        if (!user || !passwordIsRight || !user.is_active) {
+          // A record whose window is over counts for nothing; so does one whose lockout is over.
+          if (!record || record.firstFailedAt <= at - FIFTEEN_MINUTES_MS) {
+            record = { failures: 0, firstFailedAt: at, lockedUntil: null };
+          }
+          record.failures += 1;
+          if (record.failures >= 5) record.lockedUntil = at + FIFTEEN_MINUTES_MS;
+          state.failedSignIns[address] = record;
+          if (user && passwordIsRight) throw new ApiError("User is disabled", 403);
           throw new ApiError("Incorrect email or password", 401);
         }
+        delete state.failedSignIns[address];
         state.currentUser = user;
         return { token: `fake-token-${user.id}`, user };
       },
