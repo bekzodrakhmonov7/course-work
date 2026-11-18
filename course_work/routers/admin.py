@@ -21,8 +21,8 @@ from course_work.schemas import (
     HubMembershipPublic,
     ReindexResponse,
     ReindexResult,
-    TwoStepSignInSettings,
     TwoStepSignInSettingsChange,
+    TwoStepSignInSettingsPublic,
 )
 from course_work.services.search_index import SearchIndex
 from course_work.services.two_step_sign_in import TwoStepSignIn
@@ -93,21 +93,21 @@ async def name_hub_administrator(
     return await give_hub_role(session, hub_id, user.id, HubRole.admin)
 
 
-@router.get("/admin/two-step-sign-in", response_model=TwoStepSignInSettings)
+@router.get("/admin/two-step-sign-in", response_model=TwoStepSignInSettingsPublic)
 async def read_two_step_sign_in_settings(
     _: User = Depends(require_admin),
     two_step_sign_in: TwoStepSignIn = Depends(get_two_step_sign_in),
-) -> TwoStepSignInSettings:
+) -> TwoStepSignInSettingsPublic:
     """The wiki-wide settings of two-step sign-in."""
-    return await _settings(two_step_sign_in)
+    return await _settings_in_force(two_step_sign_in)
 
 
-@router.put("/admin/two-step-sign-in", response_model=TwoStepSignInSettings)
+@router.put("/admin/two-step-sign-in", response_model=TwoStepSignInSettingsPublic)
 async def change_two_step_sign_in_settings(
     payload: TwoStepSignInSettingsChange,
     current_user: User = Depends(require_admin),
     two_step_sign_in: TwoStepSignIn = Depends(get_two_step_sign_in),
-) -> TwoStepSignInSettings:
+) -> TwoStepSignInSettingsPublic:
     """Sets the two-step sign-in requirement for every user, the period of remembered browsers, or both.
 
     What the request leaves out stays as it is. Sessions already open keep working.
@@ -122,11 +122,11 @@ async def change_two_step_sign_in_settings(
         await two_step_sign_in.set_requirement(payload.requirement, by=current_user)
     if "remembered_browser_days" in payload.model_fields_set:
         await two_step_sign_in.set_remembered_browser_days(payload.remembered_browser_days, by=current_user)
-    return await _settings(two_step_sign_in)
+    return await _settings_in_force(two_step_sign_in)
 
 
-async def _settings(two_step_sign_in: TwoStepSignIn) -> TwoStepSignInSettings:
-    return TwoStepSignInSettings(
+async def _settings_in_force(two_step_sign_in: TwoStepSignIn) -> TwoStepSignInSettingsPublic:
+    return TwoStepSignInSettingsPublic(
         requirement=await two_step_sign_in.requirement(),
         remembered_browser_days=await two_step_sign_in.remembered_browser_days(),
     )

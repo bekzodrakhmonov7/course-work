@@ -1,3 +1,6 @@
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
+
 from fastapi import APIRouter, Depends, Form, HTTPException, Request, status
 from fastapi.responses import Response
 from fastapi.security import OAuth2PasswordRequestForm
@@ -20,13 +23,14 @@ from course_work.schemas import (
     AuthenticatorCode,
     AuthenticatorSetUp,
     AuthenticatorSetUpBegin,
+    AuthenticatorSetUpCompleted,
     Me,
     PasswordAndCode,
     PasswordChange,
     PasswordResetConfirm,
     PasswordResetRequest,
     RecoveryCodes,
-    Token,
+    SignInToken,
     UnlockLinkRequest,
     UnlockLinkUse,
     UserPublic,
@@ -34,7 +38,7 @@ from course_work.schemas import (
 from course_work.security import create_access_token, hash_password, verify_password
 from course_work.services.lockouts import LockedOut, Lockouts
 from course_work.services.password_resets import PasswordResets
-from course_work.services.two_step_sign_in import REQUIRED, TwoStepSignIn, WrongCode, forget_remembered_browsers
+from course_work.services.two_step_sign_in import SetUpBegun, TwoStepSignIn, WrongCode, forget_remembered_browsers
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -49,7 +53,11 @@ class WrongCurrentPassword(Exception):
         super().__init__("The current password is not correct")
 
 
-@router.post("/token", response_model=Token)
+class WrongCodeAtSignIn(WrongCode):
+    """A wrong code at sign-in: answered as a failed sign-in, where inside a session it must not look like the session ended."""
+
+
+@router.post("/token", response_model=SignInToken)
 @limiter.limit("5/minute")
 async def login(
     request: Request,
@@ -60,7 +68,7 @@ async def login(
     session: AsyncSession = Depends(get_db),
     lockouts: Lockouts = Depends(get_lockouts),
     two_step_sign_in: TwoStepSignIn = Depends(get_two_step_sign_in),
-) -> Token:
+) -> SignInToken:
     """Five failed sign-ins in a row close sign-in for the address typed, whoever's it is (ADR-0009).
 
     A user who has an authenticator sends a code from it with the address and
@@ -114,13 +122,13 @@ async def login(
             recovery_codes_left = await two_step_sign_in.check_at_sign_in(user, code=code)
         except WrongCode:
             await lockouts.record_failed_sign_in(email=email)
-            raise
+            raise WrongCodeAtSignIn() from None
         # Only after a code from the authenticator: a recovery code remembers nothing.
         if remember_browser and user.has_authenticator and recovery_codes_left is None:
             new_browser_token = await two_step_sign_in.remember_browser(user)
     for_set_up_only = await two_step_sign_in.set_up_is_due(user)
     await lockouts.record_successful_sign_in(email=email)
-    return Token(
+    return SignInToken(
         access_token=create_access_token(user.id, for_set_up_only=for_set_up_only),
         recovery_codes_left=recovery_codes_left,
         remembered_browser_token=new_browser_token,
@@ -160,7 +168,7 @@ async def read_me(
     return Me(
         **UserPublic.model_validate(signed_in.user).model_dump(),
         set_up_due=signed_in.for_set_up_only,
-        two_step_sign_in_required=await two_step_sign_in.requirement() == REQUIRED,
+        two_step_sign_in_required=await two_step_sign_in.is_required(),
     )
 
 
@@ -183,11 +191,9 @@ async def change_own_password(
     so that whoever holds an open session cannot guess the password here.
     While the address is locked out the change is refused as sign-in is.
     """
-    if await lockouts.is_locked_out(email=current_user.email):
-        raise LockedOut()
-    if not verify_password(payload.current_password, current_user.password_hash):
-        await lockouts.record_failed_sign_in(email=current_user.email)
-        raise WrongCurrentPassword()
+    async with _proving(current_user, lockouts):
+        if not verify_password(payload.current_password, current_user.password_hash):
+            raise WrongCurrentPassword()
     check_password(payload.new_password, email=current_user.email, name=current_user.full_name)
 
     current_user.password_hash = hash_password(payload.new_password)
@@ -207,7 +213,7 @@ async def begin_authenticator_set_up(
     signed_in: SignedIn = Depends(get_signed_in),
     lockouts: Lockouts = Depends(get_lockouts),
     two_step_sign_in: TwoStepSignIn = Depends(get_two_step_sign_in),
-) -> AuthenticatorSetUp:
+) -> SetUpBegun:
     """Begins setting up the signed-in user's authenticator. Sign-in stays as it is until a first code is confirmed.
 
     The password is asked so that whoever sits at an open session cannot tie
@@ -216,16 +222,13 @@ async def begin_authenticator_set_up(
     A set-up session is not asked: it was opened with the password a moment ago.
     """
     current_user = signed_in.user
-    if await lockouts.is_locked_out(email=current_user.email):
-        raise LockedOut()
-    if not signed_in.for_set_up_only and not verify_password(payload.password or "", current_user.password_hash):
-        await lockouts.record_failed_sign_in(email=current_user.email)
-        raise WrongCurrentPassword()
-    secret, otpauth_uri = await two_step_sign_in.begin_set_up(current_user)
-    return AuthenticatorSetUp(secret=secret, otpauth_uri=otpauth_uri)
+    async with _proving(current_user, lockouts):
+        if not signed_in.for_set_up_only and not verify_password(payload.password or "", current_user.password_hash):
+            raise WrongCurrentPassword()
+    return await two_step_sign_in.begin_set_up(current_user)
 
 
-@router.post("/authenticator/confirm", response_model=RecoveryCodes)
+@router.post("/authenticator/confirm", response_model=AuthenticatorSetUpCompleted)
 @limiter.limit("5/minute")
 async def complete_authenticator_set_up(
     request: Request,
@@ -233,7 +236,7 @@ async def complete_authenticator_set_up(
     signed_in: SignedIn = Depends(get_signed_in),
     lockouts: Lockouts = Depends(get_lockouts),
     two_step_sign_in: TwoStepSignIn = Depends(get_two_step_sign_in),
-) -> RecoveryCodes:
+) -> AuthenticatorSetUpCompleted:
     """Completes set-up with a first code from the authenticator. Sessions already open keep working.
 
     The answer is the user's recovery codes, shown this once. A wrong code
@@ -241,14 +244,9 @@ async def complete_authenticator_set_up(
     an ordinary session with them: what it was opened for is done.
     """
     current_user = signed_in.user
-    if await lockouts.is_locked_out(email=current_user.email):
-        raise LockedOut()
-    try:
+    async with _proving(current_user, lockouts):
         recovery_codes = await two_step_sign_in.complete_set_up(current_user, code=payload.code)
-    except WrongCode:
-        await lockouts.record_failed_sign_in(email=current_user.email)
-        raise
-    return RecoveryCodes(
+    return AuthenticatorSetUpCompleted(
         recovery_codes=recovery_codes,
         access_token=create_access_token(current_user.id) if signed_in.for_set_up_only else None,
     )
@@ -283,15 +281,14 @@ async def begin_authenticator_move(
     current_user: User = Depends(get_current_user),
     lockouts: Lockouts = Depends(get_lockouts),
     two_step_sign_in: TwoStepSignIn = Depends(get_two_step_sign_in),
-) -> AuthenticatorSetUp:
+) -> SetUpBegun:
     """Begins moving the signed-in user's authenticator to another device: a new secret for it.
 
     The authenticator the user has keeps working until a first code from the
     new device is confirmed, as in set-up. The password and a code from the
     authenticator are asked, as for a new set of recovery codes.
     """
-    secret, otpauth_uri = await _proving_password_and_code(two_step_sign_in.begin_move, current_user, payload, lockouts)
-    return AuthenticatorSetUp(secret=secret, otpauth_uri=otpauth_uri)
+    return await _proving_password_and_code(two_step_sign_in.begin_move, current_user, payload, lockouts)
 
 
 @router.post("/authenticator/turn-off", status_code=status.HTTP_204_NO_CONTENT)
@@ -322,22 +319,31 @@ async def forget_all_browsers(
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-async def _proving_password_and_code(action, user: User, payload: PasswordAndCode, lockouts: Lockouts):
-    """Run an action on the user's own authenticator that asks the password and a code from it; what it returns.
+@asynccontextmanager
+async def _proving(user: User, lockouts: Lockouts) -> AsyncIterator[None]:
+    """What asks a signed-in user for their password or a code from their authenticator runs inside this.
 
-    A wrong one counts as a failed sign-in for the user's address, and during
-    a lockout the action is refused, as changing the password is.
+    During a lockout of the user's address it is refused, as sign-in is, and a
+    wrong password or code in it counts as a failed sign-in for that address.
     """
-    if await lockouts.is_locked_out(email=user.email):
+    email = user.email
+    if await lockouts.is_locked_out(email=email):
         raise LockedOut()
-    if not verify_password(payload.password, user.password_hash):
-        await lockouts.record_failed_sign_in(email=user.email)
-        raise WrongCurrentPassword()
     try:
-        return await action(user, code=payload.code)
-    except WrongCode:
-        await lockouts.record_failed_sign_in(email=user.email)
+        yield
+    except (WrongCurrentPassword, WrongCode):
+        await lockouts.record_failed_sign_in(email=email)
         raise
+
+
+async def _proving_password_and_code[Answer](
+    action: Callable[..., Awaitable[Answer]], user: User, payload: PasswordAndCode, lockouts: Lockouts
+) -> Answer:
+    """Run an action on the user's own authenticator that asks the password and a code from it; what it returns."""
+    async with _proving(user, lockouts):
+        if not verify_password(payload.password, user.password_hash):
+            raise WrongCurrentPassword()
+        return await action(user, code=payload.code)
 
 
 @router.post("/password-reset", status_code=status.HTTP_204_NO_CONTENT)

@@ -165,7 +165,8 @@ def create_app() -> FastAPI:
     async def wrong_code_handler(request: Request, exc: WrongCode):
         # 401 at sign-in only: inside a session that status would tell the client the session has ended.
         return JSONResponse(
-            status_code=401 if exc.at_sign_in else 400, content={"detail": str(exc), "code": "wrong_code"}
+            status_code=401 if isinstance(exc, auth.WrongCodeAtSignIn) else 400,
+            content={"detail": str(exc), "code": "wrong_code"},
         )
 
     @app.exception_handler(NoAuthenticator)

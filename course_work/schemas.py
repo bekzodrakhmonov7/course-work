@@ -1,10 +1,10 @@
 from datetime import datetime
-from typing import Annotated, Literal, Self
+from typing import Annotated, Self
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, StringConstraints, computed_field, model_validator
 
-from course_work.models import GlobalRole, HubMembership, HubRole, InvitationStatus, User
+from course_work.models import GlobalRole, HubMembership, HubRole, InvitationStatus, TwoStepSignInRequirement, User
 from course_work.services.attachments import is_image
 from course_work.services.two_step_sign_in import REMEMBERED_BROWSER_DAYS_AT_LEAST, REMEMBERED_BROWSER_DAYS_AT_MOST
 
@@ -12,6 +12,11 @@ from course_work.services.two_step_sign_in import REMEMBERED_BROWSER_DAYS_AT_LEA
 class Token(BaseModel):
     access_token: str
     token_type: str = "bearer"
+
+
+class SignInToken(Token):
+    """What a sign-in answers with: the session's token, and what the second step left behind."""
+
     # Set when the sign-in used a recovery code: how many of the user's are left.
     recovery_codes_left: int | None = None
     # Set when the sign-in asked to remember the browser and did: what the browser keeps and sends at later sign-ins.
@@ -35,6 +40,8 @@ class AuthenticatorSetUpBegin(BaseModel):
 class AuthenticatorSetUp(BaseModel):
     """What the user's authenticator app needs: the secret, and the same as the address a QR code carries."""
 
+    model_config = ConfigDict(from_attributes=True)
+
     secret: str
     otpauth_uri: str
 
@@ -49,6 +56,11 @@ class RecoveryCodes(BaseModel):
     """A user's new set of recovery codes. This answer is the only time the wiki shows them."""
 
     recovery_codes: list[str]
+
+
+class AuthenticatorSetUpCompleted(RecoveryCodes):
+    """What completing set-up answers with: the recovery codes and, to a set-up session, what replaces it."""
+
     # Set when a set-up session completed set-up: the ordinary session that replaces it.
     access_token: str | None = None
 
@@ -114,10 +126,10 @@ class Me(UserPublic):
     two_step_sign_in_required: bool
 
 
-class TwoStepSignInSettings(BaseModel):
+class TwoStepSignInSettingsPublic(BaseModel):
     """The wiki-wide settings of two-step sign-in, as system administrators read and change them."""
 
-    requirement: Literal["required", "optional"]
+    requirement: TwoStepSignInRequirement
     # For how many days a browser is remembered; null while remembering is switched off.
     remembered_browser_days: int | None
 
@@ -125,7 +137,7 @@ class TwoStepSignInSettings(BaseModel):
 class TwoStepSignInSettingsChange(BaseModel):
     """What a system administrator changes of the settings of two-step sign-in. What is left out stays as it is."""
 
-    requirement: Literal["required", "optional"] | None = None
+    requirement: TwoStepSignInRequirement | None = None
     # 1 to 30 whole days, or null to switch remembering off.
     remembered_browser_days: int | None = Field(
         None, strict=True, ge=REMEMBERED_BROWSER_DAYS_AT_LEAST, le=REMEMBERED_BROWSER_DAYS_AT_MOST

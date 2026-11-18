@@ -29,6 +29,15 @@ class InvitationStatus(str, enum.Enum):
     revoked = "revoked"
 
 
+class TwoStepSignInRequirement(str, enum.Enum):
+    required = "required"
+    optional = "optional"
+
+
+# For how many days a browser is remembered until a system administrator sets another period.
+REMEMBERED_BROWSER_DAYS = 7
+
+
 class TimestampMixin:
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
@@ -166,10 +175,12 @@ class TwoStepSignInSettings(Base):
     __tablename__ = "two_step_sign_in_settings"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
-    # The two-step sign-in requirement: "required" or "optional".
-    requirement: Mapped[str] = mapped_column(String(16))
+    # The two-step sign-in requirement, kept as text.
+    requirement: Mapped[TwoStepSignInRequirement] = mapped_column(
+        Enum(TwoStepSignInRequirement, native_enum=False, length=16)
+    )
     # For how many days a browser is remembered; empty while remembering is switched off.
-    remembered_browser_days: Mapped[int | None] = mapped_column(Integer, server_default="7")
+    remembered_browser_days: Mapped[int | None] = mapped_column(Integer, server_default=str(REMEMBERED_BROWSER_DAYS))
 
 
 # Whether the user has an authenticator, read in the same SELECT as the user.

@@ -13,6 +13,7 @@ import logging
 import re
 import secrets
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -22,7 +23,15 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from course_work.models import Authenticator, RecoveryCode, RememberedBrowser, TwoStepSignInSettings, User
+from course_work.models import (
+    REMEMBERED_BROWSER_DAYS,
+    Authenticator,
+    RecoveryCode,
+    RememberedBrowser,
+    TwoStepSignInRequirement,
+    TwoStepSignInSettings,
+    User,
+)
 from course_work.security import hash_link_token, new_link_token
 from course_work.services.mail import Email, Mailer, MailError, notice_email
 
@@ -37,16 +46,20 @@ _SECRET_LENGTH = 32
 RECOVERY_CODES_IN_A_SET = 10
 # 80 random bits: too many to guess, even for whoever holds the hashes.
 _RECOVERY_CODE_BYTES = 10
-# How long a remembered browser is not asked for a code, from the code it was remembered with,
-# until a system administrator sets another period.
-REMEMBERED_BROWSER_DAYS = 7
+# The bounds of the period a system administrator sets: for how many days a remembered browser
+# is not asked for a code, from the code it was remembered with.
 REMEMBERED_BROWSER_DAYS_AT_LEAST = 1
-# The longest that period can be; a record older than this counts under no period.
+# A record older than this counts under no period.
 REMEMBERED_BROWSER_DAYS_AT_MOST = 30
-# The two-step sign-in requirement is one of these two; `OPTIONAL` until a system administrator changes it.
-REQUIRED = "required"
-OPTIONAL = "optional"
 _SETTINGS_ID = 1
+
+
+@dataclass(frozen=True)
+class SetUpBegun:
+    """What the user's authenticator app needs: the secret, and the same as the address a QR code carries."""
+
+    secret: str
+    otpauth_uri: str
 
 
 class CodeNeeded(Exception):
@@ -61,10 +74,8 @@ class CodeNeeded(Exception):
 class WrongCode(Exception):
     """The code is not one the authenticator gives now, or it was accepted before."""
 
-    def __init__(self, *, at_sign_in: bool = False) -> None:
+    def __init__(self) -> None:
         super().__init__("That code is not correct.")
-        # At sign-in the refusal is that of a failed sign-in; inside a session it must not look like the session ended.
-        self.at_sign_in = at_sign_in
 
 
 class NoAuthenticator(Exception):
@@ -126,23 +137,29 @@ class TwoStepSignIn:
         self._defer = defer
         self._fernet = Fernet(secret_key)
 
-    async def requirement(self) -> str:
-        """The two-step sign-in requirement: `REQUIRED` of every user, or `OPTIONAL`."""
-        return await self._session.scalar(select(TwoStepSignInSettings.requirement)) or OPTIONAL
+    async def requirement(self) -> TwoStepSignInRequirement:
+        """The two-step sign-in requirement; `optional` until a system administrator changes it."""
+        return (
+            await self._session.scalar(select(TwoStepSignInSettings.requirement)) or TwoStepSignInRequirement.optional
+        )
 
-    async def set_requirement(self, requirement: str, *, by: User) -> None:
+    async def is_required(self) -> bool:
+        """Whether two-step sign-in is required of every user."""
+        return await self.requirement() is TwoStepSignInRequirement.required
+
+    async def set_requirement(self, requirement: TwoStepSignInRequirement, *, by: User) -> None:
         """Set the two-step sign-in requirement for the whole wiki. Nobody's authenticator changes. Commits.
 
         The caller has checked that `by` is a system administrator.
 
         Raises `NoAuthenticator` when `by` would require of everyone what they have not done themselves.
         """
-        if requirement == REQUIRED and not await self._has_authenticator(by):
+        if requirement is TwoStepSignInRequirement.required and not await self._has_authenticator(by):
             raise NoAuthenticator("Set up your own authenticator before requiring two-step sign-in of everyone.")
         email = by.email
         await self._change_settings(requirement=requirement)
         # A warning, as every change to two-step sign-in is logged.
-        logger.warning("Two-step sign-in requirement set to %r by %r", requirement, email)
+        logger.warning("Two-step sign-in requirement set to %r by %r", requirement.value, email)
 
     async def remembered_browser_days(self) -> int | None:
         """For how many days a browser is remembered; None while remembering is switched off."""
@@ -167,22 +184,20 @@ class TwoStepSignIn:
         """Change the wiki-wide settings named; the others stay, or start as they are on a fresh database. Commits."""
         await self._session.execute(
             insert(TwoStepSignInSettings)
-            .values(id=_SETTINGS_ID, **{"requirement": OPTIONAL, **changed})
+            .values(id=_SETTINGS_ID, **{"requirement": TwoStepSignInRequirement.optional, **changed})
             .on_conflict_do_update(index_elements=[TwoStepSignInSettings.id], set_=changed)
         )
         await self._session.commit()
 
     async def set_up_is_due(self, user: User) -> bool:
         """Whether the user, password proved, gets a set-up session: required of everyone, and no authenticator."""
-        return await self.requirement() == REQUIRED and not await self._has_authenticator(user)
+        return await self.is_required() and not await self._has_authenticator(user)
 
     async def _has_authenticator(self, user: User) -> bool:
-        confirmed = await self._session.scalar(
-            select(Authenticator.confirmed_at.is_not(None)).where(Authenticator.user_id == user.id)
-        )
-        return confirmed is True
+        # Asked of the database now, by the one definition of having an authenticator.
+        return bool(await self._session.scalar(select(User.has_authenticator).where(User.id == user.id)))
 
-    async def begin_set_up(self, user: User) -> tuple[str, str]:
+    async def begin_set_up(self, user: User) -> SetUpBegun:
         """Start setting up an authenticator for the user: the secret, and its `otpauth://` address for a QR code.
 
         Nothing changes for sign-in until a first code is accepted. Beginning
@@ -202,11 +217,11 @@ class TwoStepSignIn:
         )
         if replaced is None:
             raise SetUpRefused("An authenticator is already set up.")
-        address = self._address(user, secret)
+        begun = self._set_up_begun(user, secret)
         await self._session.commit()
-        return secret, address
+        return begun
 
-    async def begin_move(self, user: User, *, code: str) -> tuple[str, str]:
+    async def begin_move(self, user: User, *, code: str) -> SetUpBegun:
         """Start moving the user's authenticator to another device: a new secret, and its `otpauth://` address.
 
         The authenticator the user has works until a first code from the new
@@ -218,9 +233,9 @@ class TwoStepSignIn:
         """
         authenticator = await self._authenticator_proved_by(user, code)
         secret, authenticator.pending_secret_encrypted = self._new_secret()
-        address = self._address(user, secret)
+        begun = self._set_up_begun(user, secret)
         await self._session.commit()
-        return secret, address
+        return begun
 
     async def complete_set_up(self, user: User, *, code: str) -> list[str]:
         """Confirm the pending set-up, or the move that was begun, with a first code from the new device.
@@ -232,7 +247,7 @@ class TwoStepSignIn:
 
         Raises `SetUpRefused` when neither is pending and `WrongCode` when the code is not right.
         """
-        authenticator = await self._locked_authenticator_of(user)
+        authenticator = await self._locked_record_of(user)
         moving = authenticator is not None and authenticator.confirmed_at is not None
         new_secret = authenticator and (
             authenticator.pending_secret_encrypted if moving else authenticator.secret_encrypted
@@ -279,7 +294,7 @@ class TwoStepSignIn:
         Raises `RequiredOfEveryone` while two-step sign-in is required, `NoAuthenticator`
         when the user has none and `WrongCode` when the code is not right.
         """
-        if await self.requirement() == REQUIRED:
+        if await self.is_required():
             raise RequiredOfEveryone()
         authenticator = await self._authenticator_proved_by(user, code)
         email = user.email
@@ -305,7 +320,7 @@ class TwoStepSignIn:
         Raises `NoAuthenticator` when the user has none; nothing changes then.
         """
         authenticator = await self._locked_authenticator_of(user)
-        if authenticator is None or authenticator.confirmed_at is None:
+        if authenticator is None:
             raise NoAuthenticator("This user has no authenticator set up.")
         email = user.email
         await self._remove(authenticator, user)
@@ -335,7 +350,7 @@ class TwoStepSignIn:
         came, and `WrongCode` when the code is not right.
         """
         authenticator = await self._locked_authenticator_of(user)
-        if authenticator is None or authenticator.confirmed_at is None:
+        if authenticator is None:
             return None
         if not code:
             raise CodeNeeded(remembered_browser_days=await self.remembered_browser_days())
@@ -353,7 +368,7 @@ class TwoStepSignIn:
             .returning(RecoveryCode.code_hash)
         )
         if spent is None:
-            raise WrongCode(at_sign_in=True)
+            raise WrongCode()
         left = await self._session.scalar(
             select(func.count())
             .select_from(RecoveryCode)
@@ -434,19 +449,25 @@ class TwoStepSignIn:
     async def _authenticator_proved_by(self, user: User, code: str) -> Authenticator:
         """The user's authenticator, locked, once `code` is accepted as a code from it."""
         authenticator = await self._locked_authenticator_of(user)
-        if authenticator is None or authenticator.confirmed_at is None:
+        if authenticator is None:
             raise NoAuthenticator()
         if not self._accept(authenticator, code):
             raise WrongCode()
         return authenticator
 
     async def _locked_authenticator_of(self, user: User) -> Authenticator | None:
+        """The user's authenticator, locked; None while they have none, a pending set-up included."""
+        record = await self._locked_record_of(user)
+        return record if record is not None and record.confirmed_at is not None else None
+
+    async def _locked_record_of(self, user: User) -> Authenticator | None:
+        """The user's authenticator or pending set-up, locked."""
         # The row is locked so that the same code sent twice at once is accepted once.
         return await self._session.scalar(
             select(Authenticator).where(Authenticator.user_id == user.id).with_for_update()
         )
 
-    def _codes(self, secret: str) -> pyotp.TOTP:
+    def _totp(self, secret: str) -> pyotp.TOTP:
         return pyotp.TOTP(secret, digits=CODE_DIGITS, interval=CODE_STEP_SECONDS)
 
     def _accept(self, authenticator: Authenticator, code: str) -> bool:
@@ -469,12 +490,12 @@ class TwoStepSignIn:
             # The wiki's secret key was changed; the README says what that does and the way out.
             logger.error("An authenticator's secret cannot be decrypted with the wiki's key")
             raise AuthenticatorUnreadable() from None
-        codes = self._codes(secret)
-        current_step = codes.timecode(self._now())
+        totp = self._totp(secret)
+        current_step = totp.timecode(self._now())
         for step in range(current_step - CODE_STEP_TOLERANCE, current_step + CODE_STEP_TOLERANCE + 1):
             if after is not None and step <= after:
                 continue
-            if hmac.compare_digest(codes.at(step * CODE_STEP_SECONDS).encode(), code.encode()):
+            if hmac.compare_digest(totp.at(step * CODE_STEP_SECONDS).encode(), code.encode()):
                 return step
         return None
 
@@ -483,8 +504,9 @@ class TwoStepSignIn:
         secret = pyotp.random_base32(_SECRET_LENGTH)
         return secret, self._fernet.encrypt(secret.encode()).decode()
 
-    def _address(self, user: User, secret: str) -> str:
-        return self._codes(secret).provisioning_uri(name=user.email, issuer_name=self._wiki_name)
+    def _set_up_begun(self, user: User, secret: str) -> SetUpBegun:
+        address = self._totp(secret).provisioning_uri(name=user.email, issuer_name=self._wiki_name)
+        return SetUpBegun(secret=secret, otpauth_uri=address)
 
     def _notify(self, to: str, subject: str, then: str) -> None:
         """Email the user, once the request is answered, that `subject` happened and what follows from it."""
