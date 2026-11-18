@@ -74,6 +74,17 @@ def link_email(
     return Email(to=to, subject=subject, text=text, html=html)
 
 
+def notice_email(*, to: str, subject: str, what_happened: str) -> Email:
+    """The email that tells a user of something done to their account. It carries no link."""
+    closing = "If this was not you, tell a system administrator."
+    return Email(
+        to=to,
+        subject=subject,
+        text=f"Hello,\n\n{what_happened}\n\n{closing}\n",
+        html=f"<p>Hello,</p><p>{escape(what_happened)}</p><p>{escape(closing)}</p>",
+    )
+
+
 class Mailer(Protocol):
     async def send(self, email: Email) -> None:
         """Hand the email to the mail server, or raise `MailError`."""

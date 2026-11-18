@@ -1,14 +1,17 @@
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, Form, HTTPException, Request, status
 from fastapi.responses import Response
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from course_work.deps import get_current_user, get_db, get_lockouts, get_password_resets
+from course_work.deps import get_current_user, get_db, get_lockouts, get_password_resets, get_two_step_sign_in
 from course_work.models import User
 from course_work.password_rule import check_password
 from course_work.rate_limit import limiter
 from course_work.schemas import (
+    AuthenticatorCode,
+    AuthenticatorSetUp,
+    AuthenticatorSetUpBegin,
     PasswordChange,
     PasswordResetConfirm,
     PasswordResetRequest,
@@ -20,6 +23,7 @@ from course_work.schemas import (
 from course_work.security import create_access_token, hash_password, verify_password
 from course_work.services.lockouts import LockedOut, Lockouts
 from course_work.services.password_resets import PasswordResets
+from course_work.services.two_step_sign_in import TwoStepSignIn, WrongCode
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -39,10 +43,18 @@ class WrongCurrentPassword(Exception):
 async def login(
     request: Request,
     form_data: OAuth2PasswordRequestForm = Depends(),
+    code: str | None = Form(None),
     session: AsyncSession = Depends(get_db),
     lockouts: Lockouts = Depends(get_lockouts),
+    two_step_sign_in: TwoStepSignIn = Depends(get_two_step_sign_in),
 ) -> Token:
-    """Five failed sign-ins in a row close sign-in for the address typed, whoever's it is (ADR-0009)."""
+    """Five failed sign-ins in a row close sign-in for the address typed, whoever's it is (ADR-0009).
+
+    A user who has an authenticator sends a code from it with the address and
+    the password (ADR-0010). The password is judged first: only who typed the
+    right one learns that a code is asked. Being asked for a code is neither a
+    failed sign-in nor a successful one; a wrong code is a failed sign-in.
+    """
     email = form_data.username
     if await lockouts.is_locked_out(email=email):
         # Refused before the user or the password is looked at; a check still
@@ -67,6 +79,11 @@ async def login(
         # Counted, so that a deactivated user's address locks out like any other.
         await lockouts.record_failed_sign_in(email=email)
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="User is disabled")
+    try:
+        await two_step_sign_in.check_at_sign_in(user, code=code)
+    except WrongCode:
+        await lockouts.record_failed_sign_in(email=email)
+        raise
     await lockouts.record_successful_sign_in(email=email)
     return Token(access_token=create_access_token(user.id))
 
@@ -131,6 +148,53 @@ async def change_own_password(
     # The count of failed sign-ins goes with it, as on a successful sign-in.
     await lockouts.end_lockout_of(current_user)
     await session.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/authenticator/set-up", response_model=AuthenticatorSetUp)
+@limiter.limit("5/minute")
+async def begin_authenticator_set_up(
+    request: Request,
+    payload: AuthenticatorSetUpBegin,
+    current_user: User = Depends(get_current_user),
+    lockouts: Lockouts = Depends(get_lockouts),
+    two_step_sign_in: TwoStepSignIn = Depends(get_two_step_sign_in),
+) -> AuthenticatorSetUp:
+    """Begins setting up the signed-in user's authenticator. Sign-in stays as it is until a first code is confirmed.
+
+    The password is asked so that whoever sits at an open session cannot tie
+    their own device to the account. A wrong one counts as a failed sign-in,
+    and during a lockout set-up is refused, as changing the password is.
+    """
+    if await lockouts.is_locked_out(email=current_user.email):
+        raise LockedOut()
+    if not verify_password(payload.password, current_user.password_hash):
+        await lockouts.record_failed_sign_in(email=current_user.email)
+        raise WrongCurrentPassword()
+    secret, otpauth_uri = await two_step_sign_in.begin_set_up(current_user)
+    return AuthenticatorSetUp(secret=secret, otpauth_uri=otpauth_uri)
+
+
+@router.post("/authenticator/confirm", status_code=status.HTTP_204_NO_CONTENT)
+@limiter.limit("5/minute")
+async def complete_authenticator_set_up(
+    request: Request,
+    payload: AuthenticatorCode,
+    current_user: User = Depends(get_current_user),
+    lockouts: Lockouts = Depends(get_lockouts),
+    two_step_sign_in: TwoStepSignIn = Depends(get_two_step_sign_in),
+) -> Response:
+    """Completes set-up with a first code from the authenticator. Sessions already open keep working.
+
+    A wrong code counts as a failed sign-in for the user's address.
+    """
+    if await lockouts.is_locked_out(email=current_user.email):
+        raise LockedOut()
+    try:
+        await two_step_sign_in.complete_set_up(current_user, code=payload.code)
+    except WrongCode:
+        await lockouts.record_failed_sign_in(email=current_user.email)
+        raise
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 

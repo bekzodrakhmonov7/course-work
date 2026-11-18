@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from course_work.config import get_settings
 from course_work.database import get_session
 from course_work.models import GlobalRole, Hub, HubMembership, HubRole, User
-from course_work.security import decode_access_token, signed_link_key
+from course_work.security import authenticator_secret_key, decode_access_token, signed_link_key
 from course_work.services.attachments import Attachments, Storage
 from course_work.services.invitations import Invitations
 from course_work.services.lockouts import Lockouts
@@ -20,6 +20,7 @@ from course_work.services.pages import Pages
 from course_work.services.password_resets import PasswordResets
 from course_work.services.search_index import SearchIndex
 from course_work.services.storage import get_storage_service
+from course_work.services.two_step_sign_in import TwoStepSignIn
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/token")
 
@@ -79,6 +80,23 @@ def get_lockouts(
         wiki_name=settings.app_name,
         now=now,
         defer=background_tasks.add_task,
+    )
+
+
+def get_two_step_sign_in(
+    background_tasks: BackgroundTasks,
+    session: AsyncSession = Depends(get_db),
+    mailer: Mailer = Depends(get_mailer),
+    now: Callable[[], datetime] = Depends(get_now),
+) -> TwoStepSignIn:
+    """Two-step sign-in, for this request: its session, and its background tasks for sending the email."""
+    return TwoStepSignIn(
+        session,
+        mailer=mailer,
+        wiki_name=get_settings().app_name,
+        now=now,
+        defer=background_tasks.add_task,
+        secret_key=authenticator_secret_key(),
     )
 
 

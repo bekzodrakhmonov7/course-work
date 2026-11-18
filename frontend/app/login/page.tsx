@@ -4,7 +4,7 @@ import { Suspense, useState, useEffect, type FormEvent } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { useAuth } from "@/components/auth-provider";
-import { ApiError, LOCKOUT } from "@/lib/api";
+import { ApiError, CODE_NEEDED, LOCKOUT } from "@/lib/api";
 import { SignedOutCard } from "@/components/signed-out-card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -33,6 +33,9 @@ function Login() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+  // The second step: the password was accepted and the user has an authenticator.
+  const [codeNeeded, setCodeNeeded] = useState(false);
+  const [code, setCode] = useState("");
   // The address the last sign-in was refused for because it is locked out, as it was typed.
   const [lockedOutAddress, setLockedOutAddress] = useState<string | null>(null);
   const [linkAsked, setLinkAsked] = useState(false);
@@ -56,9 +59,16 @@ function Login() {
       setLinkAsked(false);
       if (!email.trim()) throw new Error("Email is required");
       if (!password) throw new Error("Password is required");
+      if (codeNeeded && !code.trim()) throw new Error("Code is required");
       try {
-        await signIn(email, password);
+        // The address and the password go again with the code: the server keeps nothing between the steps.
+        await signIn(email, password, codeNeeded ? code : undefined);
       } catch (err) {
+        if (err instanceof ApiError && err.code === CODE_NEEDED) {
+          // Not a failure: the next step.
+          setCodeNeeded(true);
+          return;
+        }
         if (err instanceof ApiError && err.code === LOCKOUT) setLockedOutAddress(email);
         throw err;
       }
@@ -113,35 +123,66 @@ function Login() {
           </div>
         )}
 
-        <Input
-          id="email"
-          label="Email"
-          type="email"
-          placeholder="you@example.com"
-          value={email}
-          onChange={(e) => setEmail(e.target.value)}
-          autoComplete="email"
-          autoFocus
-        />
+        {codeNeeded ? (
+          <>
+            <p className="text-center text-sm text-[#0F172A]">Enter the code from your authenticator.</p>
+            <Input
+              id="code"
+              label="Code"
+              inputMode="numeric"
+              placeholder="123456"
+              value={code}
+              onChange={(e) => setCode(e.target.value)}
+              autoComplete="one-time-code"
+              autoFocus
+            />
+            <div className="text-right">
+              <button
+                type="button"
+                className="text-sm text-[#2563EB] hover:underline"
+                onClick={() => {
+                  setCodeNeeded(false);
+                  setCode("");
+                  submit.reset();
+                }}
+              >
+                Back
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            <Input
+              id="email"
+              label="Email"
+              type="email"
+              placeholder="you@example.com"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              autoComplete="email"
+              autoFocus
+            />
 
-        <Input
-          id="password"
-          label="Password"
-          type={showPassword ? "text" : "password"}
-          placeholder="Enter your password"
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          autoComplete="current-password"
-          trailing={
-            <PasswordToggle shown={showPassword} onToggle={() => setShowPassword(!showPassword)} />
-          }
-        />
+            <Input
+              id="password"
+              label="Password"
+              type={showPassword ? "text" : "password"}
+              placeholder="Enter your password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              autoComplete="current-password"
+              trailing={
+                <PasswordToggle shown={showPassword} onToggle={() => setShowPassword(!showPassword)} />
+              }
+            />
 
-        <div className="text-right">
-          <Link href="/forgot-password" className="text-sm text-[#2563EB] hover:underline">
-            Forgot password?
-          </Link>
-        </div>
+            <div className="text-right">
+              <Link href="/forgot-password" className="text-sm text-[#2563EB] hover:underline">
+                Forgot password?
+              </Link>
+            </div>
+          </>
+        )}
 
         {/* Submit */}
         <Button

@@ -21,7 +21,10 @@ import {
 interface AuthContextValue {
   user: UserPublic | null;
   isLoading: boolean;
-  signIn: (email: string, password: string) => Promise<UserPublic>;
+  /** `code` is the code from the user's authenticator, sent once sign-in has asked for it. */
+  signIn: (email: string, password: string, code?: string) => Promise<UserPublic>;
+  /** Loads the signed-in user again, after something about them changed. */
+  refreshUser: () => Promise<void>;
   /**
    * Accepts an invitation and signs the new user in. Works signed out, and
    * replaces the session of whoever was signed in in this browser.
@@ -109,13 +112,17 @@ export function AuthProvider({ children, client }: { children: ReactNode; client
   }, [api, setSession, clearSession]);
 
   const signIn = useCallback(
-    async (email: string, password: string) => {
-      const result = await api.auth.signIn(email, password);
+    async (email: string, password: string, code?: string) => {
+      const result = await api.auth.signIn(email, password, code);
       setSession(result.token, result.user);
       return result.user;
     },
     [api, setSession]
   );
+
+  const refreshUser = useCallback(async () => {
+    if (tokenRef.current) setUser(await api.auth.me(tokenRef.current));
+  }, [api]);
 
   const acceptInvitation = useCallback(
     async (payload: InvitationAcceptPayload) => {
@@ -146,6 +153,7 @@ export function AuthProvider({ children, client }: { children: ReactNode; client
       user,
       isLoading,
       signIn,
+      refreshUser,
       acceptInvitation,
       requestPasswordReset,
       requestUnlockLink,
@@ -153,7 +161,7 @@ export function AuthProvider({ children, client }: { children: ReactNode; client
       resetPassword,
       signOut: clearSession,
     }),
-    [user, isLoading, signIn, acceptInvitation, requestPasswordReset, requestUnlockLink, unlock, resetPassword, clearSession]
+    [user, isLoading, signIn, refreshUser, acceptInvitation, requestPasswordReset, requestUnlockLink, unlock, resetPassword, clearSession]
   );
 
   return (

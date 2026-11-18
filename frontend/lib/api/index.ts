@@ -1,6 +1,7 @@
 export * from "./types";
 export {
   ApiError,
+  CODE_NEEDED,
   deactivatedUserIn,
   describeError,
   isApiError,

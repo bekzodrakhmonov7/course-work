@@ -113,4 +113,18 @@ describe("WikiSidebar", () => {
     expect(await screen.findByTitle("Docs")).toBeTruthy();
     expect(screen.queryByTitle("New Page")).toBeNull();
   });
+
+  it("opens two-step sign-in, which says whether an authenticator is set up", async () => {
+    const { api } = signedInFakeApi({ hubs: [fakeHub({ name: "Docs" })] });
+    renderWithApi(
+      <WikiProviders>
+        <WikiSidebar />
+      </WikiProviders>,
+      api
+    );
+
+    fireEvent.click(await screen.findByTitle("Two-step sign-in"));
+
+    expect(screen.getByText("No authenticator is set up. Signing in asks for your password only.")).toBeTruthy();
+  });
 });

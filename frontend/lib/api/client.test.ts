@@ -281,6 +281,52 @@ describe("createApiClient: auth", () => {
     expect(meCall[1]?.headers).toMatchObject({ Authorization: "Bearer fresh" });
   });
 
+  it("signIn sends the code from the authenticator together with the address and the password", async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(jsonResponse({ access_token: "fresh", token_type: "bearer" }))
+      .mockResolvedValueOnce(jsonResponse({ id: "u1", email: "a@b.c", role: "user" }));
+    const { client } = makeClient(fetchMock, { getToken: () => null });
+
+    await client.auth.signIn("a@b.c", "secret", "123456");
+
+    expect(String(fetchMock.mock.calls[0][1]?.body)).toBe("username=a%40b.c&password=secret&code=123456");
+  });
+
+  it("signIn that needs a code is refused with the code 'code_needed' and ends no session", async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(
+        jsonResponse({ detail: "Enter the code from your authenticator.", code: "code_needed" }, { status: 401 })
+      );
+    const { client, onUnauthorized } = makeClient(fetchMock);
+
+    await expect(client.auth.signIn("a@b.c", "secret")).rejects.toMatchObject({ status: 401, code: "code_needed" });
+    expect(onUnauthorized).not.toHaveBeenCalled();
+  });
+
+  it("begins and completes the set-up of an authenticator with the session's token", async () => {
+    const setUp = { secret: "JBSWY3DP", otpauth_uri: "otpauth://totp/Wiki:a%40b.c?secret=JBSWY3DP&issuer=Wiki" };
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(jsonResponse(setUp))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    const { client } = makeClient(fetchMock);
+
+    expect(await client.auth.beginAuthenticatorSetUp("the-password")).toEqual(setUp);
+    await client.auth.completeAuthenticatorSetUp("123456");
+
+    const [begin, complete] = fetchMock.mock.calls;
+    expect(String(begin[0])).toBe("/api/auth/authenticator/set-up");
+    expect(JSON.parse(begin[1]?.body as string)).toEqual({ password: "the-password" });
+    expect(String(complete[0])).toBe("/api/auth/authenticator/confirm");
+    expect(JSON.parse(complete[1]?.body as string)).toEqual({ code: "123456" });
+    for (const [, init] of [begin, complete]) {
+      expect(init?.method).toBe("POST");
+      expect(init?.headers).toMatchObject({ Authorization: "Bearer tok-1" });
+    }
+  });
+
   it("accepting an invitation sends no session, even when one exists, then loads the new user with the token it got", async () => {
     const fetchMock = vi
       .fn<typeof fetch>()

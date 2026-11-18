@@ -3,7 +3,7 @@ import uuid
 from datetime import datetime
 
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import JSON, Boolean, DateTime, Enum, ForeignKey, Index, Integer, String, Text, UniqueConstraint, Uuid, func, select, text
+from sqlalchemy import JSON, BigInteger, Boolean, DateTime, Enum, ForeignKey, Index, Integer, String, Text, UniqueConstraint, Uuid, func, select, text
 from sqlalchemy.orm import Mapped, column_property, mapped_column, relationship
 
 from course_work.config import get_settings
@@ -117,6 +117,32 @@ class UnlockLink(Base):
     sent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     # How many unlock links the user was emailed in that lockout, this one included.
     emails_in_lockout: Mapped[int] = mapped_column(Integer)
+
+
+class Authenticator(Base):
+    """The authenticator of a user, or the set-up of one that is still pending. One per user at most.
+
+    A pending record is not an authenticator: sign-in ignores it, and beginning set-up again replaces it.
+    """
+
+    __tablename__ = "authenticators"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    # The secret the codes are worked out from, encrypted. It is never stored in the clear.
+    secret_encrypted: Mapped[str] = mapped_column(String(255))
+    # When the first code was accepted; empty while set-up is pending.
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # The time step of the last accepted code: only a code of a later step passes, so each passes once.
+    last_accepted_step: Mapped[int | None] = mapped_column(BigInteger)
+
+
+# Whether the user has an authenticator, read in the same SELECT as the user.
+User.has_authenticator = column_property(
+    select(Authenticator.user_id)
+    .where(Authenticator.user_id == User.id, Authenticator.confirmed_at.is_not(None))
+    .correlate_except(Authenticator)
+    .exists()
+)
 
 
 class Hub(TimestampMixin, Base):

@@ -15,6 +15,14 @@ export interface UserPublic {
   is_active: boolean;
   role: GlobalRole;
   created_at: string;
+  /** Whether the user signs in with a code from an authenticator after the password. */
+  has_authenticator: boolean;
+}
+
+/** What a user's authenticator app needs to be set up: the secret, and the same as the address a QR code carries. */
+export interface AuthenticatorSetUp {
+  secret: string;
+  otpauth_uri: string;
 }
 
 export interface UserBrief {

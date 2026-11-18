@@ -21,6 +21,25 @@ class PasswordChange(BaseModel):
     new_password: str
 
 
+class AuthenticatorSetUpBegin(BaseModel):
+    """What begins setting up an authenticator: the signed-in user's password."""
+
+    password: str
+
+
+class AuthenticatorSetUp(BaseModel):
+    """What the user's authenticator app needs: the secret, and the same as the address a QR code carries."""
+
+    secret: str
+    otpauth_uri: str
+
+
+class AuthenticatorCode(BaseModel):
+    """The first code from the authenticator, which completes its set-up."""
+
+    code: str
+
+
 class PasswordResetRequest(BaseModel):
     """What the "forgot password" form sends."""
 
@@ -62,6 +81,8 @@ class UserPublic(BaseModel):
     is_active: bool
     role: GlobalRole
     created_at: datetime
+    # Whether the user signs in with a code from an authenticator after the password.
+    has_authenticator: bool
 
 
 class InvitationCreate(BaseModel):

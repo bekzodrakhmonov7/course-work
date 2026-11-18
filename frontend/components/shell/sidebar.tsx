@@ -5,6 +5,7 @@ import { useParams, usePathname, useRouter, useSearchParams } from "next/navigat
 import Link from "next/link";
 import Image from "next/image";
 import { useAuth } from "@/components/auth-provider";
+import { AuthenticatorModal } from "@/components/authenticator-modal";
 import { ChangePasswordModal } from "@/components/change-password-modal";
 import { Spinner } from "@/components/ui/spinner";
 import { Icon } from "@/components/ui/icon";
@@ -41,6 +42,7 @@ export function WikiSidebar() {
   const [collapsedHubs, setCollapsedHubs] = useState<Set<string>>(new Set());
   const [collapsed, setCollapsed] = useState(false);
   const [changingPassword, setChangingPassword] = useState(false);
+  const [showingAuthenticator, setShowingAuthenticator] = useState(false);
 
   useEffect(() => {
     const saved = localStorage.getItem("course_work_sidebar_collapsed");
@@ -335,6 +337,13 @@ export function WikiSidebar() {
             <Icon name="key" className="text-sm" />
           </button>
           <button
+            onClick={() => setShowingAuthenticator(true)}
+            className="rounded p-1 text-[#737686] hover:bg-[#EAEDFF] transition-colors"
+            title="Two-step sign-in"
+          >
+            <Icon name="phonelink_lock" className="text-sm" />
+          </button>
+          <button
             onClick={() => {
               signOut();
               router.push("/login");
@@ -347,6 +356,7 @@ export function WikiSidebar() {
         </div>
       </div>
       {changingPassword && <ChangePasswordModal onClose={() => setChangingPassword(false)} />}
+      {showingAuthenticator && <AuthenticatorModal onClose={() => setShowingAuthenticator(false)} />}
     </aside>
   );
 }

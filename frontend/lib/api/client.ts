@@ -1,6 +1,7 @@
 import { ApiError, defaultMessageForStatus, type ApiRefusal, type DeactivatedUser } from "./errors";
 import type {
   AttachmentPublic,
+  AuthenticatorSetUp,
   ChatMessageCreatePayload,
   ChatSessionCreatePayload,
   ChatSessionDetailPublic,
@@ -48,10 +49,21 @@ export interface StreamOptions {
 
 export interface ApiClient {
   auth: {
-    signIn(email: string, password: string): Promise<SignInResult>;
+    /**
+     * `code` is the code from the user's authenticator. Without it, a user who has an authenticator
+     * is refused with the code "code_needed": send the address and the password again with the code.
+     */
+    signIn(email: string, password: string, code?: string): Promise<SignInResult>;
     me(token: string): Promise<UserPublic>;
     /** Sets the signed-in user's own password; the session stays as it is. */
     changePassword(payload: PasswordChangePayload): Promise<void>;
+    /**
+     * Begins setting up the signed-in user's authenticator, proving their password.
+     * Sign-in stays as it is until a first code is confirmed; beginning again replaces the secret.
+     */
+    beginAuthenticatorSetUp(password: string): Promise<AuthenticatorSetUp>;
+    /** Completes set-up with a first code from the authenticator; the session stays as it is. */
+    completeAuthenticatorSetUp(code: string): Promise<void>;
     /**
      * Asks for a reset link to be emailed to the address. Needs no session.
      * Resolves the same way whether or not the address belongs to a user.
@@ -244,8 +256,8 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
 
   return {
     auth: {
-      signIn: async (email, password) => {
-        const form = new URLSearchParams({ username: email, password });
+      signIn: async (email, password, code) => {
+        const form = new URLSearchParams({ username: email, password, ...(code ? { code } : {}) });
         const tokenRes = await request<TokenResponse>("/auth/token", {
           method: "POST",
           body: form.toString(),
@@ -257,6 +269,10 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
       },
       me,
       changePassword: (payload) => request<void>("/auth/password", { method: "POST", body: json(payload) }),
+      beginAuthenticatorSetUp: (password) =>
+        request<AuthenticatorSetUp>("/auth/authenticator/set-up", { method: "POST", body: json({ password }) }),
+      completeAuthenticatorSetUp: (code) =>
+        request<void>("/auth/authenticator/confirm", { method: "POST", body: json({ code }) }),
       requestPasswordReset: (email) =>
         request<void>("/auth/password-reset", { method: "POST", body: json({ email }), auth: { kind: "none" } }),
       requestUnlockLink: (email) =>

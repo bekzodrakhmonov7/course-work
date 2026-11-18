@@ -1,5 +1,5 @@
 import { PASSWORD_REFUSALS, refusedRequirement, type PasswordOwner } from "../password-rule";
-import { ApiError, LOCKOUT, USER_DEACTIVATED } from "./errors";
+import { ApiError, CODE_NEEDED, LOCKOUT, USER_DEACTIVATED } from "./errors";
 import type { ApiClient } from "./client";
 import type {
   AttachmentPublic,
@@ -57,6 +57,12 @@ export interface FakeApiState {
   signInPassword: string;
   /** Passwords refused as being on the list of unsafe passwords. */
   unsafePasswords: string[];
+  /** The one code every authenticator shows now. It is not spent by use, as a real one is. */
+  authenticatorCode: string;
+  /** The secret every set-up answers with. */
+  authenticatorSecret: string;
+  /** The ids of the users whose set-up of an authenticator is pending. */
+  authenticatorSetUpsBegun: string[];
 }
 
 export interface FakeApi extends ApiClient {
@@ -75,6 +81,7 @@ export function fakeUser(overrides: Partial<UserPublic> = {}): UserPublic {
     is_active: true,
     role: "user",
     created_at: now(),
+    has_authenticator: false,
     ...overrides,
   };
 }
@@ -163,6 +170,9 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     chatReplies: [{ type: "token", content: "Hello" }, { type: "done" }],
     signInPassword: "password",
     unsafePasswords: [],
+    authenticatorCode: "123456",
+    authenticatorSecret: "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP",
+    authenticatorSetUpsBegun: [],
     ...seed,
   };
 
@@ -279,10 +289,20 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     state.failedSignIns[address] = record;
   }
 
+  const wrongCode = (status: number) =>
+    new ApiError("That code is not correct.", status, undefined, { code: "wrong_code" });
+  /** The caller, proving something about themselves: refused during a lockout of their address, which is returned. */
+  const requireUserNotLockedOut = (): { user: UserPublic; address: string } => {
+    const user = requireUser();
+    const address = user.email.toLowerCase();
+    refuseDuringALockout(address);
+    return { user, address };
+  };
+
   const api: FakeApi = {
     state,
     auth: {
-      signIn: async (email, password) => {
+      signIn: async (email, password, code) => {
         const address = email.toLowerCase();
         refuseDuringALockout(address);
         const user = state.users.find((u) => u.email.toLowerCase() === address);
@@ -291,6 +311,16 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
           recordFailedSignIn(address);
           if (user && passwordIsRight) throw new ApiError("User is disabled", 403);
           throw new ApiError("Incorrect email or password", 401);
+        }
+        if (user.has_authenticator) {
+          // Neither a failed sign-in nor a successful one: the count stays as it is.
+          if (!code) {
+            throw new ApiError("Enter the code from your authenticator.", 401, undefined, { code: CODE_NEEDED });
+          }
+          if (code !== state.authenticatorCode) {
+            recordFailedSignIn(address);
+            throw wrongCode(401);
+          }
         }
         delete state.failedSignIns[address];
         state.currentUser = user;
@@ -316,6 +346,39 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         refuseByThePasswordRule(new_password, { email: user.email, name: user.full_name });
         state.signInPassword = new_password;
         delete state.failedSignIns[address];
+      },
+      beginAuthenticatorSetUp: async (password) => {
+        const { user, address } = requireUserNotLockedOut();
+        if (password !== state.signInPassword) {
+          recordFailedSignIn(address);
+          throw new ApiError("The current password is not correct", 400, undefined, {
+            code: "wrong_current_password",
+          });
+        }
+        if (user.has_authenticator) {
+          throw new ApiError("An authenticator is already set up.", 409, undefined, { code: "set_up_refused" });
+        }
+        if (!state.authenticatorSetUpsBegun.includes(user.id)) state.authenticatorSetUpsBegun.push(user.id);
+        const secret = state.authenticatorSecret;
+        const account = encodeURIComponent(`Course Work Wiki:${user.email}`);
+        return {
+          secret,
+          otpauth_uri: `otpauth://totp/${account}?secret=${secret}&issuer=Course%20Work%20Wiki`,
+        };
+      },
+      completeAuthenticatorSetUp: async (code) => {
+        const { user, address } = requireUserNotLockedOut();
+        if (!state.authenticatorSetUpsBegun.includes(user.id)) {
+          throw new ApiError("Begin setting up an authenticator first.", 409, undefined, {
+            code: "set_up_refused",
+          });
+        }
+        if (code !== state.authenticatorCode) {
+          recordFailedSignIn(address);
+          throw wrongCode(400);
+        }
+        state.authenticatorSetUpsBegun = state.authenticatorSetUpsBegun.filter((id) => id !== user.id);
+        user.has_authenticator = true;
       },
       // No session is needed, and the answer says nothing about the address.
       requestPasswordReset: async (email) => {

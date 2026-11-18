@@ -134,4 +134,85 @@ describe("LoginPage", () => {
       expect(screen.queryByRole("button", { name: "Email me a link" })).toBeNull();
     });
   });
+
+  describe("for a user who has an authenticator", () => {
+    const WRONG_CODE = "That code is not correct.";
+    const wiki = () => createFakeApi({ users: [fakeUser({ email: "nina@example.com", has_authenticator: true })] });
+
+    async function enterCode(code: string) {
+      fireEvent.change(screen.getByLabelText("Code"), { target: { value: code } });
+      fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+      await waitFor(() => {
+        const button = screen.queryByRole("button", { name: "Sign in" });
+        if (button) expect(button).toHaveProperty("disabled", false);
+      });
+    }
+
+    it("shows no code field before the password was accepted, nor after a wrong password", async () => {
+      renderWithApi(<LoginPage />, wiki());
+      expect(screen.queryByLabelText("Code")).toBeNull();
+
+      await signIn("nina@example.com", "a wrong password");
+
+      expect(screen.getByText("Incorrect email or password")).toBeTruthy();
+      expect(screen.queryByLabelText("Code")).toBeNull();
+    });
+
+    it("shows the code step after the right password, then sends address, password and code together", async () => {
+      const api = wiki();
+      const sent = vi.spyOn(api.auth, "signIn");
+      renderWithApi(<LoginPage />, api);
+
+      await signIn("nina@example.com", api.state.signInPassword);
+
+      expect(screen.getByLabelText("Code")).toBeTruthy();
+      expect(screen.getByText("Enter the code from your authenticator.")).toBeTruthy();
+      // The step asks for the code and nothing else, and being asked is not an error.
+      expect(screen.queryByLabelText("Password")).toBeNull();
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(api.state.currentUser).toBeNull();
+
+      await enterCode(api.state.authenticatorCode);
+
+      expect(sent.mock.calls.at(-1)).toEqual(["nina@example.com", api.state.signInPassword, api.state.authenticatorCode]);
+      await waitFor(() => expect(api.state.currentUser?.email).toBe("nina@example.com"));
+    });
+
+    it("shows 'That code is not correct.' on a wrong code and stays on the code step", async () => {
+      const api = wiki();
+      renderWithApi(<LoginPage />, api);
+      await signIn("nina@example.com", api.state.signInPassword);
+
+      await enterCode("000000");
+
+      expect(screen.getByText(WRONG_CODE)).toBeTruthy();
+      expect(screen.getByLabelText("Code")).toBeTruthy();
+      expect(api.state.currentUser).toBeNull();
+    });
+
+    it("shows the lockout message, with the button for a link, once wrong codes have closed the address", async () => {
+      const api = wiki();
+      renderWithApi(<LoginPage />, api);
+      await signIn("nina@example.com", api.state.signInPassword);
+      for (let attempt = 1; attempt <= 5; attempt++) await enterCode("000000");
+
+      await enterCode(api.state.authenticatorCode);
+
+      expect(screen.getByText(LOCKED_OUT)).toBeTruthy();
+      expect(screen.queryByText(WRONG_CODE)).toBeNull();
+      expect(screen.getByRole("button", { name: "Email me a link" })).toBeTruthy();
+      expect(api.state.currentUser).toBeNull();
+    });
+
+    it("goes back to the address and the password", async () => {
+      const api = wiki();
+      renderWithApi(<LoginPage />, api);
+      await signIn("nina@example.com", api.state.signInPassword);
+
+      fireEvent.click(screen.getByRole("button", { name: "Back" }));
+
+      expect(screen.queryByLabelText("Code")).toBeNull();
+      expect(screen.getByLabelText("Password")).toBeTruthy();
+    });
+  });
 });

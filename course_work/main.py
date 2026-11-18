@@ -19,6 +19,7 @@ from course_work.services.pages import NotFound, PageError
 from course_work.services.password_resets import ResetLinkNotValid
 from course_work.services.search_index import DoclingExtractor, SearchIndex
 from course_work.services.storage import get_storage_service
+from course_work.services.two_step_sign_in import CodeNeeded, SetUpRefused, WrongCode
 
 # The HTTP status that tells the client about each refused attachment operation.
 _ATTACHMENT_REFUSALS = (
@@ -138,6 +139,22 @@ def create_app() -> FastAPI:
     async def wrong_current_password_handler(request: Request, exc: auth.WrongCurrentPassword):
         # Not 401: that status tells the client its session has ended, and this session is fine.
         return JSONResponse(status_code=400, content={"detail": str(exc), "code": "wrong_current_password"})
+
+    @app.exception_handler(CodeNeeded)
+    async def code_needed_handler(request: Request, exc: CodeNeeded):
+        # The status of a failed sign-in; `code` tells the sign-in page to ask for the code.
+        return JSONResponse(status_code=401, content={"detail": str(exc), "code": "code_needed"})
+
+    @app.exception_handler(WrongCode)
+    async def wrong_code_handler(request: Request, exc: WrongCode):
+        # 401 at sign-in only: inside a session that status would tell the client the session has ended.
+        return JSONResponse(
+            status_code=401 if exc.at_sign_in else 400, content={"detail": str(exc), "code": "wrong_code"}
+        )
+
+    @app.exception_handler(SetUpRefused)
+    async def set_up_refused_handler(request: Request, exc: SetUpRefused):
+        return JSONResponse(status_code=409, content={"detail": str(exc), "code": "set_up_refused"})
 
     @app.exception_handler(PasswordRefused)
     async def password_refused_handler(request: Request, exc: PasswordRefused):

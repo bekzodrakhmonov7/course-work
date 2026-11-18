@@ -1,3 +1,4 @@
+import base64
 import hashlib
 import hmac
 import secrets
@@ -37,6 +38,15 @@ def signed_link_key() -> bytes:
     """
     secret = get_settings().jwt_secret_key.encode()
     return hmac.new(secret, b"attachment signed link", hashlib.sha256).digest()
+
+
+def authenticator_secret_key() -> bytes:
+    """The key the wiki encrypts authenticator secrets with, in the form Fernet takes.
+
+    Derived from the JWT secret under a label of its own, as the key for signed links is.
+    """
+    secret = get_settings().jwt_secret_key.encode()
+    return base64.urlsafe_b64encode(hmac.new(secret, b"authenticator secret", hashlib.sha256).digest())
 
 
 def decode_access_token(token: str) -> dict:
