@@ -4,6 +4,7 @@ import { useState, useEffect, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { useAuth } from "@/components/auth-provider";
+import { ApiError, LOCKOUT } from "@/lib/api";
 import { SignedOutCard } from "@/components/signed-out-card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -14,24 +15,52 @@ import { useAsyncAction } from "@/components/ui/use-async-action";
 
 export default function LoginPage() {
   const router = useRouter();
-  const { signIn, user } = useAuth();
+  const { signIn, requestUnlockLink, user } = useAuth();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+  // The address the last sign-in was refused for because it is locked out, as it was typed.
+  const [lockedOutAddress, setLockedOutAddress] = useState<string | null>(null);
+  const [linkAsked, setLinkAsked] = useState(false);
+  // The button rests for a minute after a press: the wiki emails a user at most one link a minute.
+  const [linkButtonResting, setLinkButtonResting] = useState(false);
 
   useEffect(() => {
     if (user) router.push("/dashboard");
   }, [user, router]);
 
+  useEffect(() => {
+    if (!linkButtonResting) return;
+    const timer = setTimeout(() => setLinkButtonResting(false), 60_000);
+    return () => clearTimeout(timer);
+  }, [linkButtonResting]);
+
   // Validation failures and API rejections both surface through the banner.
   const submit = useAsyncAction(
     async () => {
+      setLockedOutAddress(null);
+      setLinkAsked(false);
       if (!email.trim()) throw new Error("Email is required");
       if (!password) throw new Error("Password is required");
-      await signIn(email, password);
+      try {
+        await signIn(email, password);
+      } catch (err) {
+        if (err instanceof ApiError && err.code === LOCKOUT) setLockedOutAddress(email);
+        throw err;
+      }
       router.push("/dashboard");
     },
     { fallback: "Login failed" }
+  );
+
+  const askForLink = useAsyncAction(
+    async () => {
+      if (lockedOutAddress === null) return;
+      await requestUnlockLink(lockedOutAddress);
+      setLinkAsked(true);
+      setLinkButtonResting(true);
+    },
+    { fallback: "The link could not be asked for" }
   );
 
   function handleSubmit(e: FormEvent) {
@@ -43,6 +72,27 @@ export default function LoginPage() {
     <SignedOutCard title="Sign in to Course Work" subtitle="Continue your knowledge journey">
       <form onSubmit={handleSubmit} noValidate className="w-full space-y-4">
         <ErrorBanner message={submit.error} />
+
+        {lockedOutAddress !== null && (
+          <div className="space-y-2">
+            <ErrorBanner message={askForLink.error} />
+            <Button
+              type="button"
+              variant="secondary"
+              className="w-full"
+              disabled={askForLink.pending || linkButtonResting}
+              onClick={() => void askForLink.run()}
+            >
+              Email me a link
+            </Button>
+            {/* The same words whatever the address: nothing here says whether it has an account. */}
+            {linkAsked && (
+              <p role="status" className="text-center text-sm text-[#0F172A]">
+                If this address has an account, we&apos;ve sent a link to it.
+              </p>
+            )}
+          </div>
+        )}
 
         <Input
           id="email"

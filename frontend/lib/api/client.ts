@@ -56,6 +56,11 @@ export interface ApiClient {
      */
     requestPasswordReset(email: string): Promise<void>;
     /**
+     * Asks for an unlock link to be emailed to the address typed to sign in. Needs no session.
+     * Resolves the same way whatever the address, locked out or not.
+     */
+    requestUnlockLink(email: string): Promise<void>;
+    /**
      * Sets the password of the user the reset link was sent to and returns their session,
      * as `signIn` does. Needs no session. Rejects with kind "gone" when the link is no longer valid.
      */
@@ -238,6 +243,8 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
       changePassword: (payload) => request<void>("/auth/password", { method: "POST", body: json(payload) }),
       requestPasswordReset: (email) =>
         request<void>("/auth/password-reset", { method: "POST", body: json({ email }), auth: { kind: "none" } }),
+      requestUnlockLink: (email) =>
+        request<void>("/auth/unlock-link", { method: "POST", body: json({ email }), auth: { kind: "none" } }),
       resetPassword: (payload) => sessionFrom("/auth/password-reset/confirm", payload),
     },
     hubs: {

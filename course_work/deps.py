@@ -83,10 +83,21 @@ def get_password_resets(
 
 
 def get_lockouts(
-    session: AsyncSession = Depends(get_db), now: Callable[[], datetime] = Depends(get_now)
+    background_tasks: BackgroundTasks,
+    session: AsyncSession = Depends(get_db),
+    mailer: Mailer = Depends(get_mailer),
+    now: Callable[[], datetime] = Depends(get_now),
 ) -> Lockouts:
-    """The lockouts, for this request."""
-    return Lockouts(session, now=now)
+    """The lockouts, for this request: its session, and its background tasks for sending the email."""
+    settings = get_settings()
+    return Lockouts(
+        session,
+        mailer=mailer,
+        public_url=settings.public_url,
+        wiki_name=settings.app_name,
+        now=now,
+        defer=background_tasks.add_task,
+    )
 
 
 def get_attachments(
