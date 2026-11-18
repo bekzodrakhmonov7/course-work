@@ -44,6 +44,7 @@ export const ACCEPTED_EXTENSIONS: readonly string[] = ATTACHMENT_TYPES.flatMap((
 export const NOT_ACCEPTED = `This type of file is not accepted. Accepted: ${ACCEPTED_EXTENSIONS.join(", ")}.`;
 export const DOES_NOT_MATCH = "The content of this file does not match its name.";
 export const NAME_NOT_VALID = "This file name is not valid.";
+export const tooLarge = (megabytes: number) => `This file is too large. The limit is ${megabytes} MB.`;
 
 /** What follows the last dot of the name, lower case; "" when there is no extension. */
 export function extensionOf(name: string): string {

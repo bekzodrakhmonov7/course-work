@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MAX_DOC_SIZE, MAX_IMAGE_SIZE, checkFile, formatSize } from "./allow-list";
+import { checkFile, formatSize } from "./allow-list";
 
 const file = (name: string, size = 10) => ({ name, size });
 
@@ -25,16 +25,9 @@ describe("checkFile", () => {
     }
   );
 
-  it("rejects an image over the image limit with a readable reason", () => {
-    expect(checkFile(file("pic.png", MAX_IMAGE_SIZE)).ok).toBe(true);
-    const result = checkFile(file("pic.png", MAX_IMAGE_SIZE + 1));
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.reason).toMatch(/too large.*10\.0 MB/);
-  });
-
-  it("applies the larger document limit to documents", () => {
-    expect(checkFile(file("big.pdf", MAX_IMAGE_SIZE + 1)).ok).toBe(true);
-    expect(checkFile(file("huge.pdf", MAX_DOC_SIZE + 1)).ok).toBe(false);
+  it("does not judge the size: the limit is a setting only the server knows", () => {
+    expect(checkFile(file("photo.png", 1024 * 1024 * 1024))).toEqual({ ok: true, isImage: true });
+    expect(checkFile(file("scan.pdf", 1024 * 1024 * 1024))).toEqual({ ok: true, isImage: false });
   });
 });
 
