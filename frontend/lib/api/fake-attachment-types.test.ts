@@ -89,3 +89,35 @@ describe("uploading to the fake API, as to the server", () => {
     expect(await upload("  notes.txt ", "tea")).toMatchObject({ filename: "notes.txt" });
   });
 });
+
+describe("uploading a name the page has to the fake API, as to the server", () => {
+  it("adds a version of that attachment, in any letter case, under the name as last uploaded", async () => {
+    const { api, upload } = editorOfAPage();
+    const first = await upload("Straße.pdf", PDF);
+
+    const again = await upload(" STRASSE.PDF ", PDF + "\n%corrected");
+    const other = await upload("strasse.txt", "tea");
+
+    expect(again).toMatchObject({
+      id: first.id,
+      filename: "STRASSE.PDF",
+      file_size: PDF.length + 11,
+      version_count: 2,
+      current_version_number: 2,
+    });
+    expect(other).toMatchObject({ version_count: 1, current_version_number: 1 });
+    const hubId = api.state.hubs[0].id;
+    const listed = await api.attachments.list(hubId, first.page_id);
+    expect(listed.map((a) => [a.filename, a.version_count]).sort()).toEqual([
+      ["STRASSE.PDF", 2],
+      ["strasse.txt", 1],
+    ]);
+    const versions = await api.attachments.versions(hubId, first.page_id, first.id);
+    expect(versions.map((v) => [v.version_number, v.file_size, v.is_current])).toEqual([
+      [2, PDF.length + 11, true],
+      [1, PDF.length, false],
+    ]);
+    // The page carries its attachments as they now are.
+    expect(api.state.pages[0].attachments.map((a) => a.filename)).toEqual(["STRASSE.PDF", "strasse.txt"]);
+  });
+});

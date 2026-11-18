@@ -13,11 +13,6 @@ def folded(name: str) -> str:
     return name.strip().casefold()
 
 
-def numbered(name: str, number: int) -> str:
-    """The name with `number` before its extension: "report (2).pdf"."""
-    return _with_suffix(name, f" ({number})")
-
-
 def with_version(name: str, number: int) -> str:
     """The name a version is downloaded under: "report (version 2).pdf"."""
     return _with_suffix(name, f" (version {number})")

@@ -15,6 +15,7 @@ const NOT_ACCEPTED =
   "This type of file is not accepted. Accepted: pdf, docx, doc, xlsx, pptx, rtf, md, txt, csv, json, yaml, yml, png, jpg, jpeg, gif, webp.";
 const NOT_ANSWERED = "The assistant will not answer from this file.";
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
+const PDF = "%PDF-1.4\n%report";
 
 /** The dialog, once the session is restored, for an editor of a page. */
 function Harness(props: Parameters<typeof AttachFileModal>[0]) {
@@ -22,7 +23,8 @@ function Harness(props: Parameters<typeof AttachFileModal>[0]) {
   return user ? <AttachFileModal {...props} /> : null;
 }
 
-async function openDialog() {
+/** The dialog open on a page that already holds `attached`, each uploaded once. */
+async function openDialog(attached: [name: string, bytes: BlobPart][] = []) {
   const editor = fakeUser({ email: "editor@example.com" });
   const hub = fakeHub({ name: "Tea" });
   const page = fakePage({ hub_id: hub.id, title: "Oolong" });
@@ -32,10 +34,12 @@ async function openDialog() {
     pages: [page],
     members: [fakeMembership(hub.id, editor.id, "editor")],
   });
+  for (const [name, bytes] of attached) await api.attachments.upload(hub.id, page.id, new File([bytes], name));
   const onUploaded = vi.fn();
-  renderWithApi(<Harness hubId={hub.id} pageId={page.id} onClose={() => {}} onUploaded={onUploaded} />, api);
+  const onClose = vi.fn();
+  renderWithApi(<Harness hubId={hub.id} pageId={page.id} onClose={onClose} onUploaded={onUploaded} />, api);
   await screen.findByText("Choose a file to upload");
-  return { api, onUploaded };
+  return { api, onUploaded, onClose };
 }
 
 /** Pick a file in the dialog, as the file chooser hands it over: with no type of its own unless given. */
@@ -155,5 +159,57 @@ describe("AttachFileModal", () => {
 
     await waitFor(() => expect(onUploaded).toHaveBeenCalledTimes(1));
     expect(onUploaded.mock.calls[0][0]).toMatchObject({ filename: "pic.png", content_type: "image/png", is_image: true });
+  });
+
+  it("says, before sending, that a file of a name the page has will become its next version", async () => {
+    const { api } = await openDialog([["report.pdf", PDF], ["report.pdf", PDF]]);
+
+    pick("Report.PDF", PDF);
+
+    expect(await screen.findByText("This file will become version 3 of report.pdf.")).toBeTruthy();
+    expect(api.state.attachments.map((a) => a.version_count)).toEqual([2]);
+  });
+
+  it("says nothing of versions for a name the page does not have", async () => {
+    await openDialog([["report.pdf", PDF]]);
+
+    pick("report.txt", "tea");
+
+    expect(await screen.findByText("report.txt")).toBeTruthy();
+    expect(screen.queryByText(/will become version/)).toBeNull();
+  });
+
+  it("says both, before sending, for a new version of a type that is not searchable", async () => {
+    await openDialog([["scan.png", PNG]]);
+
+    pick("SCAN.png", PNG);
+
+    expect(await screen.findByText("This file will become version 2 of scan.png.")).toBeTruthy();
+    expect(screen.getByText(NOT_ANSWERED)).toBeTruthy();
+  });
+
+  it("says afterwards which version the upload created, and closes when told", async () => {
+    const { onUploaded, onClose } = await openDialog([["report.pdf", PDF]]);
+
+    pick("Report.PDF", PDF);
+    await screen.findByText("This file will become version 2 of report.pdf.");
+    upload();
+
+    expect(await screen.findByText("Uploaded as version 2 of Report.PDF.")).toBeTruthy();
+    expect(onUploaded.mock.calls[0][0]).toMatchObject({ filename: "Report.PDF", current_version_number: 2 });
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("closes at once after a first upload of a name", async () => {
+    const { onUploaded, onClose } = await openDialog();
+
+    pick("report.pdf", PDF);
+    upload();
+
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(onUploaded).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(/Uploaded as version/)).toBeNull();
   });
 });
