@@ -74,6 +74,32 @@ describe("createApiClient: requests", () => {
     expect(blob.size).toBe("png bytes".length);
   });
 
+  it("lists an attachment's versions with the session", async () => {
+    const versions = [{ version_number: 1, file_size: 3, uploaded_by_name: "Ed", created_at: "", is_current: true }];
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(jsonResponse(versions));
+    const { client } = makeClient(fetchMock);
+
+    expect(await client.attachments.versions("h1", "p1", "a1")).toEqual(versions);
+
+    const { url, init } = lastRequest(fetchMock);
+    expect(url).toBe("/api/hubs/h1/pages/p1/attachments/a1/versions");
+    expect(init.headers).toMatchObject({ Authorization: "Bearer tok-1" });
+  });
+
+  it("fetches the bytes of one attachment version with the session, as a blob", async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(new Response("pdf bytes", { status: 200, headers: { "Content-Type": "application/pdf" } }));
+    const { client } = makeClient(fetchMock);
+
+    const blob = await client.attachments.downloadVersion("h1", "p1", "a1", 2);
+
+    const { url, init } = lastRequest(fetchMock);
+    expect(url).toBe("/api/hubs/h1/pages/p1/attachments/a1/versions/2/download");
+    expect(init.headers).toMatchObject({ Authorization: "Bearer tok-1" });
+    expect(blob.type).toBe("application/pdf");
+  });
+
   it("returns undefined for 204 responses", async () => {
     const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 204 }));
     const { client } = makeClient(fetchMock);

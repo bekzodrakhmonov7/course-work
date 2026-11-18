@@ -20,6 +20,8 @@ function attachment(overrides: Partial<AttachmentPublic>): AttachmentPublic {
     created_at: "2026-01-01T00:00:00Z",
     updated_at: "2026-01-01T00:00:00Z",
     is_image: false,
+    version_count: 1,
+    current_version_number: 1,
     ...overrides,
   };
 }
