@@ -11,6 +11,7 @@ from datetime import timedelta
 
 from course_work.models import IndexingState
 from course_work.services.indexing import IndexingWorker
+from course_work.services.search_index import UNREADABLE_PAGE
 from tests.api import WikiClient, add_first_system_administrator, auth_header, login, run_the_worker, wiki_client
 from tests.fakes import FakeExtractor, UnreliableEmbedding, fake_embedding
 from tests.hubs import create_hub
@@ -267,7 +268,7 @@ async def test_text_that_cannot_be_extracted_fails_after_one_attempt_and_the_ear
 
         attempt = await client.worker.step()
 
-        assert (attempt.state, attempt.failure) == (IndexingState.failed, "extraction failed")
+        assert (attempt.state, attempt.failure) == (IndexingState.failed, UNREADABLE_PAGE)
         client.clock.pass_(days=1)
         assert await _attempts(client) == []
         assert await _found(client, hub_id) == ["oolong"]

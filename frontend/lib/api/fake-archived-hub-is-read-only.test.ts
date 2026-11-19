@@ -37,6 +37,8 @@ async function hubWithContent() {
     return api;
   };
   const attachment = await as(editor).attachments.upload(hub.id, page.id, new File(["notes"], "notes.txt", { type: "text/plain" }));
+  // The worker has indexed it.
+  api.makeCurrent();
   /** Every change of a page or an attachment the client can ask for, by name, as a request not yet sent. */
   const changes = (): Record<string, () => Promise<unknown>> => ({
     "creating a page": () => api.pages.create(hub.id, { title: "New" }),

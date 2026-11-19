@@ -22,6 +22,16 @@ from ._vectors import pad_vector
 
 logger = logging.getLogger(__name__)
 
+# Why the indexing of a version whose text cannot be read failed, in words its editor can act on.
+UNREADABLE_FILE = (
+    "The file could not be read. It may be damaged or protected by a password: "
+    "upload a copy that opens on your computer as a new version."
+)
+UNREADABLE_PAGE = (
+    "The text of this version could not be read. Save the page again, "
+    "and if it fails again, tell a system administrator."
+)
+
 
 @dataclass(frozen=True)
 class SyncOutcome:
@@ -261,7 +271,7 @@ class SearchIndex:
                 return SyncOutcome("archived")
             page_id, hub_id, number, content = page.id, page.hub_id, version.version_number, version.content
 
-        texts = await self._extract(self._extractor.html, content)
+        texts = await self._extract(UNREADABLE_PAGE, self._extractor.html, content)
         vectors, dimension = await self._embed(texts)
 
         async with self._sessions() as session:
@@ -402,15 +412,18 @@ class SearchIndex:
             data = await self._storage.download_file(path)
         except Exception as exc:
             raise _SyncFailed(f"download failed ({type(exc).__name__})") from exc
-        return await self._extract(self._extractor.file, data, content_type, filename)
+        return await self._extract(UNREADABLE_FILE, self._extractor.file, data, content_type, filename)
 
-    async def _extract(self, extract: Callable[..., list[str]], *args: Any) -> list[str]:
+    async def _extract(self, unreadable: str, extract: Callable[..., list[str]], *args: Any) -> list[str]:
+        """The passage texts `extract` gives; a permanent failure, with the reason `unreadable`, when it cannot read
+        them."""
         # Docling is synchronous and slow to warm up; run it off the event loop
         # so other requests are served meanwhile.
         try:
             return await asyncio.to_thread(extract, *args)
         except ExtractionError as exc:
-            raise _SyncFailed(str(exc), permanent=True) from exc
+            # What Docling said is logged with the failure; the editor is told what they can do.
+            raise _SyncFailed(unreadable, permanent=True) from exc
 
     async def _embed(self, texts: list[str]) -> tuple[list[list[float]], int]:
         """Padded vectors for `texts` and their real length; nothing to embed gives ([], 0)."""

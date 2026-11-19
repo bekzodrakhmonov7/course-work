@@ -43,6 +43,7 @@ async function readingAs(role: HubRole, opened: "Dept" | "Budget", { archived = 
   api.state.members.push(fakeMembership(hub.id, user.id, role), fakeMembership(hub.id, ann.id, "editor"));
   api.state.currentUser = ann;
   const notesTxt = await api.attachments.upload(hub.id, dept.id, new File(["notes"], "notes.txt", { type: "text/plain" }));
+  api.makeCurrent();
   dept.content = `<p>The department's plan</p><p><a href="attachment:${notesTxt.id}">notes.txt</a></p>`;
   await api.pages.remove(hub.id, dept.id);
   api.state.currentUser = user;

@@ -26,7 +26,7 @@ export { useAttachments } from "./use-attachments";
 export type { UseAttachmentsOptions } from "./use-attachments";
 export { insertAttachment } from "./insert-attachment";
 export { AttachFileModal } from "./attach-file-modal";
-export { AttachmentList, NotSearchableMark } from "./attachment-list";
+export { AttachmentList } from "./attachment-list";
 export type { AttachmentListProps } from "./attachment-list";
 export { DeleteAttachment } from "./delete-attachment";
 export { useAttachmentDownload } from "./download";

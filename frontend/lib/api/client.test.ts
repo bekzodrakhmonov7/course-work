@@ -123,6 +123,20 @@ describe("createApiClient: requests", () => {
     expect(blob.type).toBe("application/pdf");
   });
 
+  it("tries a failed version of a page and of an attachment again with the session, each on its own path", async () => {
+    const queued = { state: "queued", saved_at: "2026-11-19T10:00:00Z", reason: null, delayed: false, next_attempt_at: null };
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => Response.json(queued));
+    const { client } = makeClient(fetchMock);
+
+    expect(await client.pages.tryAgain("h1", "p1", "v2")).toEqual(queued);
+    expect(lastRequest(fetchMock)).toMatchObject({ url: "/api/hubs/h1/pages/p1/versions/v2/try-again", init: { method: "POST" } });
+    expect(await client.attachments.tryAgain("h1", "p1", "a1", 3)).toEqual(queued);
+    const { url, init } = lastRequest(fetchMock);
+    expect(url).toBe("/api/hubs/h1/pages/p1/attachments/a1/versions/3/try-again");
+    expect(init.method).toBe("POST");
+    expect(init.headers).toMatchObject({ Authorization: "Bearer tok-1" });
+  });
+
   it("returns undefined for 204 responses", async () => {
     const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 204 }));
     const { client } = makeClient(fetchMock);

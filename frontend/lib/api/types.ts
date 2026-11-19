@@ -157,6 +157,22 @@ export type HubMembershipAssignPayload = { role: HubRole } & (
   | { email: string; user_id?: never }
 );
 
+/** How far a version has come on its way to being answerable (GLOSSARY "Index status"). */
+export type IndexState = "queued" | "indexing" | "done" | "failed" | "skipped" | "not_searchable";
+
+/** The index status of a version, served to editors and hub administrators only; null for a viewer. */
+export interface IndexStatus {
+  state: IndexState;
+  /** When the version was saved. */
+  saved_at: string;
+  /** Why it failed, in words its editor can act on; null unless failed. */
+  reason: string | null;
+  /** Queued or indexing after an attempt that did not succeed: the wiki keeps trying. */
+  delayed: boolean;
+  /** When it is tried again; null unless delayed and queued. */
+  next_attempt_at: string | null;
+}
+
 export interface AttachmentPublic {
   id: string;
   page_id: string;
@@ -176,6 +192,8 @@ export interface AttachmentPublic {
    */
   version_count: number;
   current_version_number: number | null;
+  /** Of its newest version, for editors and hub administrators; null for a viewer. */
+  index_status?: IndexStatus | null;
 }
 
 /** One attachment version, as the list of an attachment's versions shows it. */
@@ -187,6 +205,8 @@ export interface AttachmentVersionPublic {
   created_at: string;
   /** Whether it is the version answers come from. */
   is_current: boolean;
+  /** For editors and hub administrators; null for a viewer. */
+  index_status?: IndexStatus | null;
 }
 
 export interface PagePublic {
@@ -208,6 +228,8 @@ export interface PagePublic {
    */
   latest_version_number?: number | null;
   current_version_number?: number | null;
+  /** Of the newest version, for editors and hub administrators; null for a viewer. */
+  index_status?: IndexStatus | null;
 }
 
 /** A deleted page as the list of deleted pages shows it. */
@@ -266,6 +288,8 @@ export interface PageVersionPublic {
   created_by: UserBrief | null;
   is_latest: boolean;
   created_at: string;
+  /** For editors and hub administrators; null for a viewer. */
+  index_status?: IndexStatus | null;
 }
 
 export interface InvitationCreatePayload {

@@ -23,7 +23,8 @@ describe("createFakeApi", () => {
     });
 
     const page = await api.pages.create(hub.id, { title: "Intro", content: "<p>hi</p>" });
-    expect(await api.pages.list(hub.id)).toEqual([page]);
+    // The list of pages carries no index status.
+    expect(await api.pages.list(hub.id)).toEqual([{ ...page, index_status: undefined }]);
 
     await api.pages.update(hub.id, page.id, { title: "Intro 2" });
     expect((await api.pages.get(hub.id, page.id)).title).toBe("Intro 2");
@@ -126,7 +127,7 @@ describe("createFakeApi: who may do what, as the server decides it", () => {
       api.state.currentUser = user;
       return api;
     };
-    return { hub, hubAdministrator, systemAdministrator, outsider, as };
+    return { api, hub, hubAdministrator, systemAdministrator, outsider, as };
   }
 
   it("answers a member's hub role and refuses a non-member, a system administrator included", async () => {
@@ -327,14 +328,16 @@ describe("createFakeApi: who may do what, as the server decides it", () => {
   });
 
   it("lists a page's attachments, newest first, to the hub's members and to nobody else", async () => {
-    const { hub, hubAdministrator, systemAdministrator, outsider, as } = hubWithItsHubAdministrator();
+    const { api, hub, hubAdministrator, systemAdministrator, outsider, as } = hubWithItsHubAdministrator();
     const page = await as(hubAdministrator).pages.create(hub.id, { title: "Plan", content: "" });
     const other = await as(hubAdministrator).pages.create(hub.id, { title: "Other", content: "" });
     const older = await as(hubAdministrator).attachments.upload(hub.id, page.id, new File(["a"], "a.txt"));
     const newer = await as(hubAdministrator).attachments.upload(hub.id, page.id, new File(["b"], "b.txt"));
     await as(hubAdministrator).attachments.upload(hub.id, other.id, new File(["c"], "c.txt"));
-    older.created_at = "2026-11-01T09:00:00Z";
-    newer.created_at = "2026-11-02T09:00:00Z";
+    api.state.attachments.find((a) => a.id === older.id)!.created_at = "2026-11-01T09:00:00Z";
+    api.state.attachments.find((a) => a.id === newer.id)!.created_at = "2026-11-02T09:00:00Z";
+    // A viewer is served them once the worker has made them current.
+    api.makeCurrent();
     await as(hubAdministrator).hubs.assignMember(hub.id, { user_id: outsider.id, role: "viewer" });
 
     expect((await as(outsider).attachments.list(hub.id, page.id)).map((a) => a.filename)).toEqual(["b.txt", "a.txt"]);
@@ -367,13 +370,15 @@ describe("createFakeApi: who may do what, as the server decides it", () => {
   });
 
   it("keeps an uploaded attachment as one current version, which members list and fetch and nobody else", async () => {
-    const { hub, hubAdministrator, systemAdministrator, outsider, as } = hubWithItsHubAdministrator();
+    const { api, hub, hubAdministrator, systemAdministrator, outsider, as } = hubWithItsHubAdministrator();
     const page = await as(hubAdministrator).pages.create(hub.id, { title: "Plan", content: "" });
     const file = new File(["%PDF-1.4\npdf bytes"], "report.pdf", { type: "application/pdf" });
     const report = await as(hubAdministrator).attachments.upload(hub.id, page.id, file);
     await as(hubAdministrator).hubs.assignMember(hub.id, { user_id: outsider.id, role: "viewer" });
 
-    expect(report).toMatchObject({ version_count: 1, current_version_number: 1 });
+    // Current once the worker has indexed it.
+    expect(report).toMatchObject({ version_count: 1, current_version_number: null });
+    api.makeCurrent();
     const [version, ...others] = await as(outsider).attachments.versions(hub.id, page.id, report.id);
     expect(others).toEqual([]);
     expect(version).toMatchObject({ version_number: 1, file_size: file.size, is_current: true });

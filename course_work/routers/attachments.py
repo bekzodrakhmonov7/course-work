@@ -9,10 +9,12 @@ body is read (`_SizeGuardedRoute`).
 
 import hashlib
 import re
+from collections.abc import Callable
+from datetime import datetime
 from urllib.parse import quote
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, Request, Response, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile, status
 from fastapi.routing import APIRoute
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -26,12 +28,13 @@ from course_work.deps import (
     get_current_user,
     get_db,
     get_hub_or_404,
+    get_now,
     get_pages,
     require_hub_role,
 )
 from course_work.models import Attachment, HubMembership, HubRole, User
 from course_work.rate_limit import limiter
-from course_work.schemas import AttachmentPublic, AttachmentVersionPublic
+from course_work.schemas import AttachmentPublic, AttachmentVersionPublic, IndexStatusPublic
 from course_work.services.attachments import (
     MB,
     Attachments,
@@ -40,6 +43,13 @@ from course_work.services.attachments import (
     PageNotFound,
     TooLarge,
     is_image,
+)
+from course_work.services.indexing import (
+    IndexStatus,
+    TryAgainRefused,
+    index_statuses_of_attachments,
+    newest,
+    try_again,
 )
 from course_work.services.pages import Pages
 
@@ -87,6 +97,18 @@ def _every_version(membership: HubMembership) -> bool:
     return membership.role in HUB_WRITE_ROLES
 
 
+async def _for_editors(session: AsyncSession, attachments: list[Attachment]) -> list[AttachmentPublic]:
+    """The attachments as editors and hub administrators are served them: with the index status of their newest
+    version."""
+    statuses = await index_statuses_of_attachments(session, [attachment.id for attachment in attachments])
+    return [
+        AttachmentPublic.model_validate(attachment).model_copy(
+            update={"index_status": IndexStatusPublic.model_validate(newest(statuses[attachment.id]))}
+        )
+        for attachment in attachments
+    ]
+
+
 def encode_content_disposition(filename: str, disposition: str = "attachment") -> str:
     """RFC 6266 compliant Content-Disposition with percent-encoded filename*.
 
@@ -112,13 +134,14 @@ async def upload_attachment(
     session: AsyncSession = Depends(get_db),
     attachments: Attachments = Depends(get_attachments),
     current_user: User = Depends(get_current_user),
-) -> Attachment:
+) -> AttachmentPublic:
     await require_to_change(session, hub_id, current_user)
     # One byte past the limit is enough for `Attachments` to refuse the file as
     # too large, whatever length the request declared, or none.
     data = await file.read(attachment_limits().largest_bytes + 1)
     # The Content-Type the upload declares is not passed on: the file name tells what the file is.
-    return await attachments.add(hub_id, page_id, current_user, file.filename, data)
+    [added] = await _for_editors(session, [await attachments.add(hub_id, page_id, current_user, file.filename, data)])
+    return added
 
 
 router.include_router(_upload_router)
@@ -134,9 +157,11 @@ async def list_attachments(
     session: AsyncSession = Depends(get_db),
     attachments: Attachments = Depends(get_attachments),
     current_user: User = Depends(get_current_user),
-) -> list[Attachment]:
+) -> list[Attachment] | list[AttachmentPublic]:
     membership = await _require_role(session, hub_id, current_user, HUB_READ_ROLES)
-    return await attachments.of_page(hub_id, page_id, every_version=_every_version(membership))
+    if not _every_version(membership):
+        return await attachments.of_page(hub_id, page_id, every_version=False)
+    return await _for_editors(session, await attachments.of_page(hub_id, page_id, every_version=True))
 
 
 @router.get(
@@ -150,12 +175,44 @@ async def list_attachment_versions(
     session: AsyncSession = Depends(get_db),
     attachments: Attachments = Depends(get_attachments),
     current_user: User = Depends(get_current_user),
-) -> list[ListedVersion]:
+) -> list[ListedVersion] | list[AttachmentVersionPublic]:
     """The attachment's versions, newest first, for every member who reads the page: editors and hub
-    administrators list every version, viewers those that have been current (docs/adr/0005).
+    administrators list every version with its index status, viewers those that have been current (docs/adr/0005).
     """
     membership = await _require_role(session, hub_id, current_user, HUB_READ_ROLES)
-    return await attachments.versions(hub_id, page_id, attachment_id, every_version=_every_version(membership))
+    if not _every_version(membership):
+        return await attachments.versions(hub_id, page_id, attachment_id, every_version=False)
+    versions = await attachments.versions(hub_id, page_id, attachment_id, every_version=True)
+    statuses = (await index_statuses_of_attachments(session, [attachment_id]))[attachment_id]
+    return [
+        AttachmentVersionPublic.model_validate(version).model_copy(
+            update={"index_status": IndexStatusPublic.model_validate(statuses[version.version_number])}
+        )
+        for version in versions
+    ]
+
+
+@router.post(
+    "/hubs/{hub_id}/pages/{page_id}/attachments/{attachment_id}/versions/{version_number}/try-again",
+    response_model=IndexStatusPublic,
+)
+async def try_attachment_version_again(
+    hub_id: UUID,
+    page_id: UUID,
+    attachment_id: UUID,
+    version_number: int,
+    session: AsyncSession = Depends(get_db),
+    attachments: Attachments = Depends(get_attachments),
+    current_user: User = Depends(get_current_user),
+    now: Callable[[], datetime] = Depends(get_now),
+) -> IndexStatus:
+    """Index a failed version again, while it is the newest of its attachment; 409 for any other version."""
+    await require_to_change(session, hub_id, current_user)
+    version = await attachments.version(hub_id, page_id, attachment_id, version_number)
+    try:
+        return await try_again(session, version, now=now())
+    except TryAgainRefused as refused:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(refused)) from refused
 
 
 # What every response carrying an attachment's bytes says, whatever the global

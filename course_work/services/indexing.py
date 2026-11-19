@@ -15,10 +15,11 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from uuid import UUID
 
-from sqlalchemy import ColumnElement, Update, func, or_, select, update
+from sqlalchemy import ColumnElement, Select, Update, func, or_, select, true, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from course_work.models import Attachment, AttachmentVersion, IndexingState, IndexingWork, Page, PageVersion
+from course_work.services.attachments import is_searchable
 from course_work.services.search_index import SearchIndex
 
 logger = logging.getLogger(__name__)
@@ -274,3 +275,137 @@ async def queue_what_was_left(session: AsyncSession, pages: ColumnElement[bool],
         )
     )
     session.add_all(IndexingWork(attachment_version_id=version_id, due_at=at) for version_id in attachment_versions)
+
+
+# ---------- index status ----------
+
+# The index status of a version of an attachment type that gives no passages: current at once, with no work.
+NOT_SEARCHABLE = "not_searchable"
+
+
+@dataclass(frozen=True)
+class IndexStatus:
+    """How far a version has come on its way to being answerable (GLOSSARY "Index status"), read from its work.
+
+    state            queued, indexing, done, failed, skipped, or `NOT_SEARCHABLE`
+    saved_at         when the version was saved
+    reason           why it failed, in words its editor can act on; None unless failed
+    delayed          queued or indexing after at least one attempt that did not succeed: the wiki keeps trying
+    next_attempt_at  when it is tried again; None unless delayed and queued
+    """
+
+    state: str
+    saved_at: datetime
+    reason: str | None = None
+    delayed: bool = False
+    next_attempt_at: datetime | None = None
+
+
+class TryAgainRefused(Exception):
+    """Trying a version again was refused. `str()` of it is a message fit to show the user."""
+
+
+async def index_statuses_of_pages(session: AsyncSession, page_ids: list[UUID]) -> dict[UUID, dict[int, IndexStatus]]:
+    """The index status of every version of these pages, by page and version number."""
+    return await _statuses(
+        session,
+        select(PageVersion.page_id, PageVersion.version_number, PageVersion.created_at, PageVersion.has_been_current)
+        .add_columns(true())
+        .outerjoin(IndexingWork, IndexingWork.page_version_id == PageVersion.id)
+        .where(PageVersion.page_id.in_(page_ids)),
+    )
+
+
+async def index_statuses_of_attachments(
+    session: AsyncSession, attachment_ids: list[UUID]
+) -> dict[UUID, dict[int, IndexStatus]]:
+    """The index status of every version of these attachments, by attachment and version number."""
+    rows = select(
+        AttachmentVersion.attachment_id,
+        AttachmentVersion.version_number,
+        AttachmentVersion.created_at,
+        AttachmentVersion.has_been_current,
+        AttachmentVersion.content_type,
+    )
+    return await _statuses(
+        session,
+        rows.outerjoin(IndexingWork, IndexingWork.attachment_version_id == AttachmentVersion.id).where(
+            AttachmentVersion.attachment_id.in_(attachment_ids)
+        ),
+    )
+
+
+def newest(statuses: dict[int, IndexStatus]) -> IndexStatus:
+    """The index status of the newest of the versions."""
+    return statuses[max(statuses)]
+
+
+async def try_again(session: AsyncSession, version: PageVersion | AttachmentVersion, *, now: datetime) -> IndexStatus:
+    """Write fresh work for a failed version that is still the newest of its page or attachment, due `now`, and
+    commit; its index status after that. `TryAgainRefused` for any other version."""
+    if isinstance(version, PageVersion):
+        of_owner = (await index_statuses_of_pages(session, [version.page_id]))[version.page_id]
+        work = IndexingWork(page_version_id=version.id, due_at=now)
+    else:
+        of_owner = (await index_statuses_of_attachments(session, [version.attachment_id]))[version.attachment_id]
+        work = IndexingWork(attachment_version_id=version.id, due_at=now)
+    status = of_owner[version.version_number]
+    if status.state != IndexingState.failed:
+        raise TryAgainRefused("Only a version whose indexing failed can be tried again.")
+    if max(of_owner) != version.version_number:
+        raise TryAgainRefused("A newer version has been saved since. Only the newest version can be tried again.")
+    session.add(work)
+    await session.commit()
+    return IndexStatus(IndexingState.queued.value, status.saved_at)
+
+
+async def _statuses(session: AsyncSession, versions: Select) -> dict[UUID, dict[int, IndexStatus]]:
+    """The index status of each version `versions` selects (owner, number, saved at, has been current, whether its type
+    is searchable or its content type), each joined to its work, by owner and number.
+
+    A version that has been current is done, whatever later work it has; one of a type that gives no passages is not
+    searchable. Of the others, the work waiting, or else the last ended, tells. Work cancelled, because the page or
+    attachment was deleted or its hub archived, tells only when no other work does: the newest version then reads
+    queued, as restoring the page or bringing the hub back queues it, and an older one skipped, as a newer one
+    overtook it.
+    """
+    waiting_first = func.coalesce(IndexingWork.state.in_(_WAITING), False).desc()
+    cancelled_last = func.coalesce(IndexingWork.state == IndexingState.cancelled, False)
+    rows = await session.execute(
+        versions.add_columns(IndexingWork).order_by(
+            waiting_first, cancelled_last, IndexingWork.due_at.desc().nulls_last()
+        )
+    )
+    found: dict[UUID, dict[int, IndexStatus]] = {}
+    for owner_id, number, saved_at, been_current, searchable, work in rows:
+        of_owner = found.setdefault(owner_id, {})
+        if number in of_owner:
+            continue
+        if isinstance(searchable, str):
+            searchable = is_searchable(searchable)
+        if not searchable:
+            of_owner[number] = IndexStatus(NOT_SEARCHABLE, saved_at)
+        elif been_current or work is None:
+            of_owner[number] = IndexStatus(IndexingState.done.value, saved_at)
+        else:
+            of_owner[number] = _status_of(work, saved_at)
+    for of_owner in found.values():
+        for number, status in of_owner.items():
+            if status.state == IndexingState.cancelled:
+                state = IndexingState.queued if number == max(of_owner) else IndexingState.skipped
+                of_owner[number] = IndexStatus(state.value, status.saved_at)
+    return found
+
+
+def _status_of(work: IndexingWork, saved_at: datetime) -> IndexStatus:
+    # An attempt that did not succeed put the work back as queued, or left it taken by a worker that stopped.
+    delayed = (work.state == IndexingState.queued and work.attempts >= 1) or (
+        work.state == IndexingState.indexing and work.attempts >= 2
+    )
+    return IndexStatus(
+        work.state.value,
+        saved_at,
+        reason=work.failure if work.state == IndexingState.failed else None,
+        delayed=delayed,
+        next_attempt_at=work.due_at if delayed and work.state == IndexingState.queued else None,
+    )

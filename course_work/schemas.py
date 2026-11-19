@@ -1,6 +1,6 @@
 from collections.abc import Callable
 from datetime import datetime
-from typing import Annotated, Self
+from typing import Annotated, Literal, Self
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, StringConstraints, computed_field, model_validator
@@ -301,6 +301,22 @@ class PageUpdate(BaseModel):
     parent_id: UUID | None = None
 
 
+class IndexStatusPublic(BaseModel):
+    """How far a version has come on its way to being answerable; served to editors and hub administrators only."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    state: Literal["queued", "indexing", "done", "failed", "skipped", "not_searchable"]
+    # When the version was saved.
+    saved_at: datetime
+    # Why it failed, in words its editor can act on; null unless failed.
+    reason: str | None = None
+    # Queued or indexing after an attempt that did not succeed: the wiki keeps trying.
+    delayed: bool = False
+    # When it is tried again; null unless delayed and queued.
+    next_attempt_at: datetime | None = None
+
+
 class PagePublic(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -320,6 +336,8 @@ class PagePublic(BaseModel):
     # and `current_version_number` is the one answers come from (None while there is none).
     latest_version_number: int | None = None
     current_version_number: int | None = None
+    # Of the newest version, for editors and hub administrators; null for a viewer.
+    index_status: IndexStatusPublic | None = None
 
     @classmethod
     def of_current(cls, current: CurrentPage) -> Self:
@@ -377,6 +395,8 @@ class PageVersionPublic(BaseModel):
     created_by: UserBrief | None = None
     is_latest: bool
     created_at: datetime
+    # For editors and hub administrators; null for a viewer.
+    index_status: IndexStatusPublic | None = None
 
 
 class AttachmentPublic(BaseModel):
@@ -395,6 +415,8 @@ class AttachmentPublic(BaseModel):
     # number of the one answers come from; null until a version is current.
     version_count: int
     current_version_number: int | None
+    # Of the newest version, for editors and hub administrators; null for a viewer.
+    index_status: IndexStatusPublic | None = None
 
     @computed_field  # type: ignore[misc]
     @property
@@ -420,6 +442,8 @@ class AttachmentVersionPublic(BaseModel):
     created_at: datetime
     # Whether it is the version answers come from.
     is_current: bool
+    # For editors and hub administrators; null for a viewer.
+    index_status: IndexStatusPublic | None = None
 
 
 class DeletedPageInTree(BaseModel):
