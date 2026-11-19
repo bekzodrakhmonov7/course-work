@@ -8,6 +8,7 @@ from dataclasses import dataclass
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from course_work.hub_access import HubAccess
 from course_work.models import Hub, User
 from course_work.services.attachments import Attachments
 from course_work.services.pages import Pages
@@ -35,6 +36,10 @@ class Wiki:
         await self.deferred.run()
         passages = await self.search_index.search(question, [self.hub_id])
         return [passage.text for passage in passages]
+
+    def hub_access(self, user: User) -> HubAccess:
+        """Who may do what in a hub, as a request by `user` would ask it."""
+        return HubAccess(self.session, self.pages, user)
 
 
 async def add_hub(wiki: Wiki, name: str = "Other hub") -> uuid.UUID:

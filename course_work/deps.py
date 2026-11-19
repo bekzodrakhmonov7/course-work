@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from course_work.config import get_settings
 from course_work.database import get_session
+from course_work.hub_access import HubAccess
 from course_work.models import GlobalRole, Hub, HubMembership, HubRole, User
 from course_work.security import authenticator_secret_key, decode_access_token
 from course_work.services.attachments import AttachmentLimits, Attachments, Storage
@@ -190,6 +191,15 @@ async def get_current_user(signed_in: SignedIn = Depends(get_signed_in)) -> User
     if signed_in.for_set_up_only:
         raise SetUpDue()
     return signed_in.user
+
+
+def get_hub_access(
+    session: AsyncSession = Depends(get_db),
+    pages: Pages = Depends(get_pages),
+    current_user: User = Depends(get_current_user),
+) -> HubAccess:
+    """Who may do what in a hub, for the signed-in user of this request (docs/adr/0015)."""
+    return HubAccess(session, pages, current_user)
 
 
 async def require_admin(current_user: User = Depends(get_current_user)) -> User:
