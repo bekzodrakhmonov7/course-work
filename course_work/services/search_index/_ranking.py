@@ -31,6 +31,7 @@ class Passage:
     page_id: UUID
     hub_id: UUID
     attachment_id: UUID | None
+    page_version_id: UUID | None  # the page version a passage of a page's text came from
     attachment_version_id: UUID | None  # the attachment version a passage of an attachment came from
     source_type: str  # "page" or "attachment"
     position: int  # 0-based order within its page text or attachment
@@ -167,6 +168,7 @@ def _passage(row: Any, **found: Any) -> Passage:
         page_id=row.page_id,
         hub_id=row.hub_id,
         attachment_id=row.attachment_id,
+        page_version_id=row.page_version_id,
         attachment_version_id=row.attachment_version_id,
         source_type=ChunkSourceType(row.source_type).value,
         position=row.chunk_index,
@@ -196,6 +198,7 @@ async def _rank(
             content,
             source_type,
             attachment_id,
+            page_version_id,
             attachment_version_id,
             embedding <=> :query_vec AS score
         FROM page_chunks

@@ -2,18 +2,22 @@
 
 import json
 import logging
+import time
 import uuid
-from typing import AsyncGenerator
+from datetime import datetime
+from typing import AsyncGenerator, Callable
 
+import anyio
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from course_work.deps import get_current_user, get_db, get_hub_access, get_search_index
+from course_work.config import get_settings
+from course_work.deps import get_current_user, get_db, get_hub_access, get_now, get_search_index
 from course_work.hub_access import HubAccess
-from course_work.models import ChatMessage, ChatMessageRole, ChatSession, HubMembership, User
+from course_work.models import ChatMessage, ChatMessageRole, ChatSession, HubMembership, QuestionEnd, QuestionRecord, User
 from course_work.schemas import (
     ChatMessageCreate,
     ChatMessagePublic,
@@ -64,10 +68,23 @@ async def _stream_chat_response(
     hub_access: HubAccess,
     chat_session: ChatSession,
     user_message: ChatMessage,
+    asked_at: datetime,
 ) -> AsyncGenerator[str, None]:
     # Flow: load history → retrieve context → stream LLM answer (or canned no-results)
     # Whether the answer may go on is asked before each part of it is sent or kept.
     hub_id = chat_session.hub_id
+    started = time.monotonic()
+    # The question record, filled in as the question goes. A question that reaches no end of its own was cut short:
+    # the asker left, or lost the hub while the answer arrived.
+    record = QuestionRecord(
+        asker_id=chat_session.user_id,
+        hub_id=hub_id,
+        question=user_message.content,
+        found=[],
+        answer="",
+        asked_at=asked_at,
+        end=QuestionEnd.stopped,
+    )
 
     try:
         result = await session.scalars(
@@ -83,6 +100,16 @@ async def _stream_chat_response(
             query=user_message.content,
             hub_id=chat_session.hub_id,
         )
+        record.found = [
+            {
+                "page_version_id": str(p.page_version_id) if p.page_version_id else None,
+                "attachment_version_id": str(p.attachment_version_id) if p.attachment_version_id else None,
+                "distance": p.distance,
+                "meaning_place": p.meaning_place,
+                "word_place": p.word_place,
+            }
+            for p in passages
+        ]
 
         if not await hub_access.answer_may_go_on(hub_id):
             yield NO_LONGER_A_MEMBER
@@ -90,7 +117,7 @@ async def _stream_chat_response(
         yield f"data: {json.dumps({'type': 'sources','sources': [s.model_dump(mode='json') for s in sources]})}\n\n"
 
         if not passages:
-            full_response = NO_RESULTS_MESSAGE
+            full_response = record.answer = NO_RESULTS_MESSAGE
             event = ChatStreamEvent(type="token", content=full_response)
             yield f"data: {event.model_dump_json()}\n\n"
 
@@ -104,21 +131,25 @@ async def _stream_chat_response(
             await session.commit()
             await session.refresh(assistant_msg)
 
+            record.end = QuestionEnd.answered
             event = ChatStreamEvent(type="done", message_id=assistant_msg.id)
             yield f"data: {event.model_dump_json()}\n\n"
             return
 
         full_response = ""
+        record.model = get_settings().ai_llm_model
         try:
             async for token in stream_answer(passages, history):
                 if not await hub_access.answer_may_go_on(hub_id):
                     yield NO_LONGER_A_MEMBER
                     return
                 full_response += token
+                record.answer = full_response
                 event = ChatStreamEvent(type="token", content=token)
                 yield f"data: {event.model_dump_json()}\n\n"
         except RuntimeError as exc:
             logger.warning("LLM provider error: %s", exc)
+            record.end = QuestionEnd.failed
             yield f"data: {json.dumps({'type': 'error', 'content': 'The AI provider returned an error. Please try again.'})}\n\n"
             return
 
@@ -136,12 +167,21 @@ async def _stream_chat_response(
         await session.commit()
         await session.refresh(assistant_msg)
 
+        record.end = QuestionEnd.answered
         event = ChatStreamEvent(type="done", message_id=assistant_msg.id)
         yield f"data: {event.model_dump_json()}\n\n"
 
     except Exception:
         logger.exception("Chat streaming error")
+        record.end = QuestionEnd.failed
         yield f"data: {json.dumps({'type': 'error', 'content': 'An internal error occurred. Please try again.'})}\n\n"
+    finally:
+        # Also when the asker leaves: the stream is then cancelled, or closed where it stood.
+        with anyio.CancelScope(shield=True):
+            record.took_ms = round((time.monotonic() - started) * 1000)
+            await session.rollback()  # a failure may have left the transaction unusable
+            session.add(record)
+            await session.commit()
 
 
 @router.get("/sessions", response_model=list[ChatSessionPublic])
@@ -222,6 +262,7 @@ async def create_chat_message(
     user: User = Depends(get_current_user),
     search_index: SearchIndex = Depends(get_search_index),
     hub_access: HubAccess = Depends(get_hub_access),
+    now: Callable[[], datetime] = Depends(get_now),
 ):
     # Refused before anything is stored: the owner must be a member of the chat session's hub now.
     chat_session = await _chat_session_or_404(db, session_id, user)
@@ -245,6 +286,6 @@ async def create_chat_message(
 
     # Return SSE stream
     return StreamingResponse(
-        _stream_chat_response(search_index, db, hub_access, chat_session, user_msg),
+        _stream_chat_response(search_index, db, hub_access, chat_session, user_msg, now()),
         media_type="text/event-stream",
     )
