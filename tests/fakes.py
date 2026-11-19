@@ -106,7 +106,7 @@ class FakeExtractor:
         # How many times the text of a page was extracted.
         self.pages_read = 0
 
-    def html(self, html: str, title: str = "") -> list[str]:
+    def html(self, html: str) -> list[str]:
         self.pages_read += 1
         return self._split(html)
 

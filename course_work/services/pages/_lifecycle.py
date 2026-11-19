@@ -89,8 +89,8 @@ class Pages:
 
     Rules kept here, and nowhere else:
       - content is stored sanitized to the content schema;
-      - a page always has exactly one latest version; a save that changes
-        neither title nor content writes nothing, and moving never writes a version;
+      - a page always has exactly one latest version; only a save that changes
+        the content writes a version, and renaming or moving a page never does;
       - pages of a hub form a tree: a page cannot go under itself or its child pages,
         and moving, deleting and restoring a deleted page in one hub are judged one at a
         time, so changes at once make no cycle and leave no page in view under a deleted one;
@@ -208,8 +208,11 @@ class Pages:
     ) -> Page:
         """Set the page's title and/or content (None leaves that one as it is).
 
-        Adds a version only if the title or the sanitized content differs from
-        what is stored; otherwise nothing is written and the page is returned as is.
+        Adds a version, with its indexing work, only if the sanitized content
+        differs from what is stored. A save that changes the title alone renames
+        the page: no version and no work are written, and the passages and the
+        version answers come from stay as they are. A save that changes neither
+        writes nothing and returns the page as is.
         """
         page = await self.get(hub_id, page_id)
         new_title = page.title if title is None else title
@@ -218,9 +221,10 @@ class Pages:
             return page
 
         page.title = new_title
-        page.content = new_content
         page.updated_by_id = editor.id
-        await self._append_version(page, editor)
+        if new_content != page.content:
+            page.content = new_content
+            await self._append_version(page, editor)
         return await self._committed(hub_id, page.id)
 
     async def move(self, hub_id: UUID, page_id: UUID, parent_id: UUID | None) -> Page:

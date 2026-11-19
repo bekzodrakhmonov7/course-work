@@ -141,14 +141,11 @@ _READ_AS_TEXT = {"application/json", "application/x-yaml"}
 class DoclingExtractor:
     """The production extractor: Docling conversion followed by HybridChunker."""
 
-    def html(self, html: str, title: str = "") -> list[str]:
-        """Passage texts for a page's Tiptap HTML; the title leads the first passage."""
+    def html(self, html: str) -> list[str]:
+        """Passage texts for a page's Tiptap HTML. The page's title is never part of them."""
         # Wrap in a minimal HTML skeleton so Docling treats it as a valid document
-        full_html = f"<!DOCTYPE html><html><head><meta charset='utf-8'><title>{title}</title></head><body>{html}</body></html>"
-        chunks = _convert_and_chunk(full_html, ".html", "page HTML")
-        if title and chunks:
-            chunks[0] = f"# {title}\n\n{chunks[0]}"
-        return chunks
+        full_html = f"<!DOCTYPE html><html><head><meta charset='utf-8'></head><body>{html}</body></html>"
+        return _convert_and_chunk(full_html, ".html", "page HTML")
 
     def file(self, content: bytes, content_type: str, filename: str = "") -> list[str]:
         """Passage texts for an attachment's bytes, of a type there is a reading for."""

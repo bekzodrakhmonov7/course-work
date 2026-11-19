@@ -9,11 +9,11 @@ from dataclasses import dataclass
 from typing import Any, Literal
 from uuid import UUID
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from course_work.models import Attachment, ChunkSourceType, Hub, Page, PageChunk
+from course_work.models import Attachment, ChunkSourceType, Hub, Page, PageChunk, PageVersion
 from course_work.services.attachments import is_searchable
 
 from ._extractor import ExtractionError
@@ -30,9 +30,8 @@ class SyncOutcome:
     indexed     the passages were replaced with `passages` new ones
     cleared     the content has no text; its passages were removed
     removed     the page or attachment no longer exists; its passages were removed
-    superseded  the page was saved again, or the attachment gained a newer version,
-                while this sync ran; nothing was written, the sync scheduled by
-                that save or upload will write
+    superseded  a newer version of the page became current, or the attachment
+                gained a newer version, while this sync ran; nothing was written
     failed      extraction, the embedding provider or the download failed (see
                 `reason`); the passages already in the index were kept.
                 `permanent` when the content itself cannot be read, so that
@@ -69,19 +68,23 @@ class _SyncFailed(Exception):
 class SearchIndex:
     """Keeps passages in step with pages and attachments, and finds them.
 
-    Call `sync_page` / `sync_attachment` after the change is committed (the
-    indexing worker calls `sync_page`, a background task `sync_attachment`):
-    each makes the index match what is stored now, so the same call serves
-    create, save, restore and delete. Sync
-    never raises for extraction, provider or storage failures; it returns a
-    `failed` outcome, logs it, and leaves the existing passages in place.
+    The indexing worker calls `make_current` for a page version, which makes
+    the version its page's current version (docs/adr/0005). A background task
+    calls `sync_attachment` after an upload or a deletion is committed, which
+    makes the index match what is stored now. Neither raises for extraction,
+    provider or storage failures; each returns a `failed` outcome, logs it,
+    and leaves the existing passages in place.
+
+    Only passages of a page's current version are found, so a question is
+    answered from one version of the page's text: never from two, and never
+    from none while the page has a current version.
 
     The index opens its own database sessions. It does not check access:
     `search` looks in exactly the hubs it is given (see docs/adr/0002).
 
     Dependencies, handed in once:
       session_factory  opens a database session
-      extractor        `.html(html, title)` and `.file(bytes, content_type, filename)`
+      extractor        `.html(html)` and `.file(bytes, content_type, filename)`
                        return passage texts and raise ExtractionError
       embeddings       returns the embedding model, or None when none is configured
       storage          the attachment storage (`.download_file(path)`)
@@ -102,16 +105,34 @@ class SearchIndex:
 
     # ----- keeping the index in step with content -----
 
+    async def make_current(
+        self, version_id: UUID, *, finish: Callable[[AsyncSession], Awaitable[Any]] | None = None
+    ) -> SyncOutcome:
+        """Index the page version and make it its page's current version.
+
+        Covers the page's own text only, never its title; its attachments are
+        synced one by one with `sync_attachment`. The last step is one
+        transaction: the passages of the page's previous current version are
+        deleted, the version's own inserted, the page's pointer moved to it, the
+        version marked as having been current, and `finish(session)`, if given,
+        awaited for the caller to write what goes with it (the worker ends its
+        work there).
+
+        A version older than one that became current meanwhile is `superseded`:
+        nothing is written, and it never becomes current. In an archived hub
+        nothing is written: work that was waiting when the hub was archived does
+        nothing, and bringing the hub back writes indexing work for its pages.
+        """
+        return await _outcome(
+            "page version", version_id, self._make_current(version_id, skip_archived=True, finish=finish)
+        )
+
     async def sync_page(self, page_id: UUID) -> SyncOutcome:
-        """Make the index match the page's current title and text.
+        """Make the passages again from the page's current version, which stays current.
 
-        Covers the page's own text only; its attachments are synced one by one
-        with `sync_attachment`. If the page is gone, every passage that belonged
-        to it (attachments included) is removed.
-
-        In an archived hub nothing is written: work that was waiting when the
-        hub was archived does nothing, and bringing the hub back writes indexing
-        work for its pages and syncs its attachments again.
+        A page with no current version has no passages and is `cleared`. If the
+        page is gone, every passage that belonged to it (attachments included)
+        is removed. In an archived hub nothing is written, as with `make_current`.
         """
         return await _outcome("page", page_id, self._sync_page(page_id, skip_archived=True))
 
@@ -126,6 +147,8 @@ class SearchIndex:
 
     async def rebuild(self) -> list[PageRebuild]:
         """Sync every page and every attachment; one page failing does not stop the rest.
+
+        A page's passages are made again from its current version, as `sync_page` does.
 
         Archived hubs are rebuilt like the others, so that a hub brought back
         is answerable at once.
@@ -193,29 +216,69 @@ class SearchIndex:
     # it may be archived while the text is extracted and embedded.
 
     async def _sync_page(self, page_id: UUID, *, skip_archived: bool) -> SyncOutcome:
-        whole_page = PageChunk.page_id == page_id
         async with self._sessions() as session:
             page = await session.get(Page, page_id)
             if page is None:
-                return await self._forget(session, whole_page)
+                return await self._forget(session, PageChunk.page_id == page_id)
             if skip_archived and await _hub_is_archived(session, page.hub_id):
                 return SyncOutcome("archived")
-            title, content, hub_id = page.title, page.content, page.hub_id
+            if page.current_version_id is None:
+                return SyncOutcome("cleared")
+            version_id = page.current_version_id
+        return await self._make_current(version_id, skip_archived=skip_archived, finish=None)
 
-        texts = await self._extract(self._extractor.html, content, title)
+    async def _make_current(
+        self,
+        version_id: UUID,
+        *,
+        skip_archived: bool,
+        finish: Callable[[AsyncSession], Awaitable[Any]] | None,
+    ) -> SyncOutcome:
+        async with self._sessions() as session:
+            version = await session.get(PageVersion, version_id)
+            page = await session.get(Page, version.page_id) if version else None
+            if version is None or page is None:
+                return SyncOutcome("removed")
+            if skip_archived and await _hub_is_archived(session, page.hub_id):
+                return SyncOutcome("archived")
+            page_id, hub_id, number, content = page.id, page.hub_id, version.version_number, version.content
+
+        texts = await self._extract(self._extractor.html, content)
         vectors, dimension = await self._embed(texts)
 
         async with self._sessions() as session:
-            page = await session.get(Page, page_id)
+            # Locked until the passages are committed, as a save locks it: two versions of one page are
+            # made current one after the other, and the later sees whether the earlier became current.
+            page = await session.get(Page, page_id, with_for_update=True)
             if page is None:
-                return await self._forget(session, whole_page)
-            if (page.title, page.content) != (title, content):
+                return SyncOutcome("removed")
+            newer_has_been_current = await session.scalar(
+                select(PageVersion.id)
+                .where(
+                    PageVersion.page_id == page_id,
+                    PageVersion.version_number > number,
+                    PageVersion.has_been_current.is_(True),
+                )
+                .limit(1)
+            )
+            if newer_has_been_current is not None:
                 return SyncOutcome("superseded")
             if skip_archived and await _hub_is_archived(session, hub_id):
                 return SyncOutcome("archived")
+            # Moving the pointer is not a change of the page: it keeps its place among the recently changed.
+            await session.execute(
+                update(Page)
+                .where(Page.id == page_id)
+                .values(current_version_id=version_id, updated_at=Page.updated_at)
+            )
+            await session.execute(
+                update(PageVersion).where(PageVersion.id == version_id).values(has_been_current=True)
+            )
+            if finish is not None:
+                await finish(session)
             return await self._replace(
                 session,
-                (whole_page, PageChunk.source_type == ChunkSourceType.page),
+                (PageChunk.page_id == page_id, PageChunk.source_type == ChunkSourceType.page),
                 [
                     PageChunk(
                         page_id=page_id,
@@ -223,6 +286,7 @@ class SearchIndex:
                         chunk_index=position,
                         content=passage_text,
                         source_type=ChunkSourceType.page,
+                        page_version_id=version_id,
                         embedding=vector,
                         dimension=dimension,
                     )

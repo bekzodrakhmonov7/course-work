@@ -11,9 +11,14 @@ from alembic import command
 from alembic.autogenerate import compare_metadata
 from alembic.config import Config
 from alembic.migration import MigrationContext
+from pgvector import Vector
 from sqlalchemy import inspect, text
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from course_work.database import Base
+from course_work.models import MAX_EMBEDDING_DIM
+from course_work.services.search_index._vectors import pad_vector
+from tests.fakes import fake_embedding, make_search_index
 
 
 def _alembic(connection) -> Config:
@@ -244,3 +249,46 @@ async def test_every_page_version_that_existed_before_indexing_work_has_its_work
 
     # Nothing waits: those versions were indexed as they were saved.
     assert [tuple(row) for row in work] == [(1, "done"), (2, "done")]
+
+
+async def test_after_the_current_version_came_every_page_answers_from_its_newest_version_as_before(empty_schema):
+    vector = Vector._to_db(pad_vector(await fake_embedding().aembed_query("plans text")), MAX_EMBEDDING_DIM)
+
+    def migrate(connection):
+        config = _alembic(connection)
+        command.upgrade(config, "0018")
+        run = lambda sql, **values: connection.execute(text(sql), values)  # noqa: E731
+        run("INSERT INTO hubs (id, name) VALUES (gen_random_uuid(), 'Research')")
+        run("INSERT INTO pages (id, hub_id, title, content) SELECT gen_random_uuid(), id, 'Plans', 'plans text' FROM hubs")
+        for number in (1, 2):
+            run(
+                "INSERT INTO page_versions (id, page_id, version_number, title, content, is_latest) "
+                "SELECT gen_random_uuid(), id, :number, 'Plans', :content, :is_latest FROM pages",
+                number=number, content="old text" if number == 1 else "plans text", is_latest=number == 2,
+            )
+        run(
+            "INSERT INTO page_chunks (id, page_id, hub_id, chunk_index, content, source_type, embedding, dimension) "
+            "SELECT gen_random_uuid(), id, hub_id, 0, 'plans text', 'page', CAST(:vector AS vector), 16 FROM pages",
+            vector=vector,
+        )
+
+        command.upgrade(config, "head")
+        current = run(
+            "SELECT v.version_number FROM pages p JOIN page_versions v ON v.id = p.current_version_id"
+        ).scalars().all()
+        have_been_current = run("SELECT has_been_current FROM page_versions ORDER BY version_number").scalars().all()
+        passages = run(
+            "SELECT v.version_number FROM page_chunks c JOIN page_versions v ON v.id = c.page_version_id"
+        ).scalars().all()
+        hub_id = run("SELECT id FROM hubs").scalar()
+        return current, have_been_current, passages, hub_id
+
+    async with empty_schema.begin() as connection:
+        current, have_been_current, passages, hub_id = await connection.run_sync(migrate)
+
+    # The newest version answers, from the passages it had; every version was seen by every reader until now.
+    assert current == [2]
+    assert have_been_current == [True, True]
+    assert passages == [2]
+    index = make_search_index(async_sessionmaker(empty_schema, expire_on_commit=False))
+    assert [passage.text for passage in await index.search("plans text", [hub_id])] == ["plans text"]

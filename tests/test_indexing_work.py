@@ -97,9 +97,10 @@ async def test_every_version_is_committed_with_its_indexing_work_and_nothing_els
         assert refused.status_code == 404, refused.text
 
         versions = (await client.get(f"/hubs/{hub_id}/pages/{page_id}/versions", headers=headers)).json()
-        # Three versions of the page and one of the shelf: four pieces of work, each done once.
+        # Three versions of the page and one of the shelf: four pieces of work, each taken once.
+        # The first two versions were overtaken before the worker ran.
         assert len(versions) == 3
-        assert await _attempts(client) == [IndexingState.done] * 4
+        assert sorted(await _attempts(client)) == [IndexingState.done] * 2 + [IndexingState.skipped] * 2
         assert await _found(client, hub_id) == ["oolong"]
 
 
@@ -157,7 +158,8 @@ async def test_a_save_is_accepted_while_the_model_runtime_is_unavailable(session
         await _save(client, headers, hub_id, page_id, "sencha")
         await _restore_first_version(client, headers, hub_id, page_id)
 
-        assert await _attempts(client) == [IndexingState.queued] * 3
+        # The newest version waits for the model; the two it overtook are skipped.
+        assert sorted(await _attempts(client)) == [IndexingState.queued] + [IndexingState.skipped] * 2
 
 
 async def test_the_api_process_neither_extracts_nor_embeds_for_a_page_save(sessions):
@@ -171,9 +173,9 @@ async def test_the_api_process_neither_extracts_nor_embeds_for_a_page_save(sessi
         await _restore_first_version(client, headers, hub_id, page_id)
 
         assert (extractor.pages_read, embedding.embedded) == (read_before, embedded_before)
-        # The worker does it.
+        # The worker does it, for the newest version: the two it overtook are skipped.
         await run_the_worker(client)
-        assert (extractor.pages_read, embedding.embedded) == (read_before + 3, embedded_before + 3)
+        assert (extractor.pages_read, embedding.embedded) == (read_before + 1, embedded_before + 1)
 
 
 # ---------- workers ----------
