@@ -11,9 +11,12 @@ from alembic import command
 from alembic.autogenerate import compare_metadata
 from alembic.config import Config
 from alembic.migration import MigrationContext
-from sqlalchemy import inspect, text
+from sqlalchemy import inspect, select, text
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from course_work.database import Base
+from course_work.models import Hub, Page, PageChunk
+from tests.fakes import make_search_index
 
 
 def _alembic(connection) -> Config:
@@ -217,3 +220,79 @@ async def test_undone_an_attachment_of_several_versions_keeps_its_current_versio
     assert [tuple(row) for row in downgraded] == [(attachment_id, "Report.pdf", 200, "hub/page/v2")]
     # Brought back, it is an attachment of one version again: the one it kept.
     assert [tuple(row) for row in upgraded_again] == [(attachment_id, 1, 200, "hub/page/v2")]
+
+
+OLD_PASSAGES = ["Invoice INV-2024/07 is paid", "Įmonė pateikia ataskaitą", "МОЙ отчёт", "naïve_café, 3½ — ok", "— … —"]
+
+
+def _passages_written_before_word_search(connection) -> None:
+    """Upgrades to 0017, before passages had words, and writes OLD_PASSAGES there, each with a vector, on one page of hub 'Old'."""
+    command.upgrade(_alembic(connection), "0017")
+    run = lambda sql, **values: connection.execute(text(sql), values)  # noqa: E731
+    run("INSERT INTO hubs (id, name) VALUES (gen_random_uuid(), 'Old')")
+    run("INSERT INTO pages (id, hub_id, title) SELECT gen_random_uuid(), id, 'Old page' FROM hubs")
+    for position, content in enumerate(OLD_PASSAGES):
+        run(
+            "INSERT INTO page_chunks (id, page_id, hub_id, chunk_index, content, source_type, embedding, dimension) "
+            "SELECT gen_random_uuid(), id, hub_id, :position, :content, 'page', "
+            "array_fill(CAST(:value AS real), ARRAY[4096])::vector, 4096 FROM pages",
+            position=position, content=content, value=position + 0.5,
+        )
+
+
+async def test_upgraded_a_passage_written_before_word_search_is_found_by_its_words_as_a_fresh_sync_would_be(
+    empty_schema,
+):
+    def migrate(connection):
+        _passages_written_before_word_search(connection)
+        command.upgrade(_alembic(connection), "head")
+        return connection.execute(text("SELECT id FROM hubs")).scalar()
+
+    async with empty_schema.begin() as connection:
+        old_hub = await connection.run_sync(migrate)
+
+    sessions = async_sessionmaker(empty_schema, expire_on_commit=False)
+    index = make_search_index(sessions)
+    for question, found in [
+        ("inv 2024", ["Invoice INV-2024/07 is paid"]),
+        ("IMONE", ["Įmonė pateikia ataskaitą"]),
+        ("мой", ["МОЙ отчёт"]),
+        ("cafe", ["naïve_café, 3½ — ok"]),
+    ]:
+        assert [p.text for p in await index.word_search(question, [old_hub], limit=10)] == found, question
+
+    # The same text synced afresh gets the same words.
+    async with sessions() as session:
+        fresh_hub = Hub(name="Fresh")
+        session.add(fresh_hub)
+        await session.flush()
+        page = Page(hub_id=fresh_hub.id, title="Fresh page", content="|".join(OLD_PASSAGES))
+        session.add(page)
+        await session.commit()
+    await index.sync_page(page.id)
+    async with sessions() as session:
+        rows = (await session.execute(select(PageChunk.hub_id, PageChunk.content, PageChunk.words))).all()
+    migrated = {content: words for hub_id, content, words in rows if hub_id == old_hub}
+    synced = {content: words for hub_id, content, words in rows if hub_id == fresh_hub.id}
+    assert migrated == synced
+    assert set(migrated) == set(OLD_PASSAGES)
+
+
+async def test_undone_the_words_of_passages_are_dropped_and_the_passages_and_their_vectors_stay(empty_schema):
+    def migrate(connection):
+        _passages_written_before_word_search(connection)
+        passages = "SELECT id, page_id, hub_id, chunk_index, content, embedding::text, dimension FROM page_chunks ORDER BY id"
+        before = connection.execute(text(passages)).all()
+        config = _alembic(connection)
+        command.upgrade(config, "head")
+        command.downgrade(config, "0018")
+        after = connection.execute(text(passages)).all()
+        words = connection.execute(text("SELECT DISTINCT words FROM page_chunks")).scalars().all()
+        return before, after, words
+
+    async with empty_schema.begin() as connection:
+        before, after, words = await connection.run_sync(migrate)
+
+    assert after == before
+    assert len(before) == len(OLD_PASSAGES)
+    assert words == [[]]
