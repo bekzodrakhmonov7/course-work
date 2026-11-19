@@ -47,11 +47,14 @@ async def _create(client: AsyncClient, token: str, hub_id: str, title: str, pare
     return resp.json()["id"]
 
 
-async def _attach(client: AsyncClient, token: str, hub_id: str, page_id: str, filename: str = "notes.txt") -> str:
+async def _attach(
+    client: AsyncClient, token: str, hub_id: str, page_id: str, filename: str = "notes.txt", data: bytes = b"some notes"
+) -> str:
+    """Upload the file; a name the page already has becomes the attachment's next version."""
     resp = await client.post(
         f"/hubs/{hub_id}/pages/{page_id}/attachments",
         headers=auth_header(token),
-        files={"file": (filename, b"some notes", "text/plain")},
+        files={"file": (filename, data, "text/plain")},
     )
     assert resp.status_code == 201, resp.text
     return resp.json()["id"]
@@ -85,6 +88,7 @@ async def test_a_deleted_page_and_the_pages_under_it_answer_not_found_on_every_r
     child = await _create(client, ann, hub_id, "Child", parent_id=top)
     await _create(client, ann, hub_id, "Kept")
     attachment = await _attach(client, ann, hub_id, child)
+    await _attach(client, ann, hub_id, child, data=b"newer notes")
     stored_bytes = client.storage.paths
 
     await _delete(client, admin, hub_id, top)
@@ -99,6 +103,10 @@ async def test_a_deleted_page_and_the_pages_under_it_answer_not_found_on_every_r
                 "versions": await client.get(f"{page_url}/versions", headers=headers),
                 "attachments": await client.get(f"{page_url}/attachments", headers=headers),
                 "download": await client.get(f"{page_url}/attachments/{attachment}/download", headers=headers),
+                "attachment versions": await client.get(f"{page_url}/attachments/{attachment}/versions", headers=headers),
+                "version download": await client.get(
+                    f"{page_url}/attachments/{attachment}/versions/1/download", headers=headers
+                ),
             }
             assert {what: resp.status_code for what, resp in answers.items()} == dict.fromkeys(answers, 404)
             assert answers["read"].json()["detail"] == "Page not found"
@@ -180,6 +188,7 @@ async def test_restoring_brings_back_the_page_with_the_pages_under_it_their_vers
     assert resp.status_code == 200, resp.text
     child = await _create(client, ann, hub_id, "Child", parent_id=top)
     attachment = await _attach(client, ann, hub_id, child)
+    await _attach(client, ann, hub_id, child, data=b"newer notes")
     await _delete(client, admin, hub_id, top)
 
     restored = await _restore(client, admin, hub_id, top)
@@ -191,8 +200,13 @@ async def test_restoring_brings_back_the_page_with_the_pages_under_it_their_vers
     versions = (await client.get(f"/hubs/{hub_id}/pages/{top}/versions", headers=headers)).json()
     assert [v["content"] for v in versions] == ["second", "first"]
     assert (await client.get(f"/hubs/{hub_id}/pages/{child}", headers=headers)).json()["parent_id"] == top
-    download = await client.get(f"/hubs/{hub_id}/pages/{child}/attachments/{attachment}/download", headers=headers)
-    assert (download.status_code, download.content) == (200, b"some notes")
+    attachment_url = f"/hubs/{hub_id}/pages/{child}/attachments/{attachment}"
+    download = await client.get(f"{attachment_url}/download", headers=headers)
+    assert (download.status_code, download.content) == (200, b"newer notes")
+    listed = (await client.get(f"{attachment_url}/versions", headers=headers)).json()
+    assert [(v["version_number"], v["is_current"]) for v in listed] == [(2, True), (1, False)]
+    first = await client.get(f"{attachment_url}/versions/1/download", headers=headers)
+    assert (first.status_code, first.content) == (200, b"some notes")
     assert (await _deleted_pages(client, admin, hub_id)).json() == []
 
 
@@ -338,13 +352,16 @@ async def test_restoring_a_version_deleting_an_attachment_and_moving_aimed_at_a_
     answers = {
         "version restore": await client.post(f"{page_url}/versions/{first_version}/restore", headers=headers),
         "attachment delete": await client.delete(f"{page_url}/attachments/{attachment}", headers=headers),
+        "new version": await client.post(
+            f"{page_url}/attachments", headers=headers, files={"file": ("notes.txt", b"lost notes", "text/plain")}
+        ),
         "move": await client.patch(page_url, headers=headers, json={"parent_id": elsewhere}),
     }
 
     assert {what: resp.status_code for what, resp in answers.items()} == dict.fromkeys(answers, 404)
     restored = (await _restore(client, admin, hub_id, page)).json()
     assert (restored["content"], restored["parent_id"]) == ("second", None)
-    assert [a["id"] for a in restored["attachments"]] == [attachment]
+    assert [(a["id"], a["version_count"]) for a in restored["attachments"]] == [(attachment, 1)]
     assert client.storage.paths == stored_bytes
 
 
@@ -427,7 +444,8 @@ async def test_after_the_time_has_passed_the_next_deletion_in_the_wiki_erases_th
     top = await _create(client, ann, hub_id, "Top", content="tea ceremony")
     child = await _create(client, ann, hub_id, "Child", parent_id=top, content="green leaves")
     await _attach(client, ann, hub_id, child)
-    assert client.storage.paths != []
+    await _attach(client, ann, hub_id, child, data=b"newer notes")
+    assert len(client.storage.paths) == 2
     await _delete(client, ann, hub_id, top)
     stored = await _stored(client, [top, child])
     assert all(stored.values()), stored
