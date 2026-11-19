@@ -1,6 +1,6 @@
 "use client";
 
-import type { IndexState, IndexStatus } from "@/lib/api";
+import type { IndexState, IndexStatus, ScanFragment } from "@/lib/api";
 import { useAsyncAction } from "@/components/ui/use-async-action";
 import { parseApiDate, timeAgo } from "@/lib/utils";
 
@@ -10,21 +10,27 @@ const READS: Record<IndexState, string> = {
   indexing: "indexing",
   done: "done",
   failed: "failed",
+  held: "held by the scan",
+  rejected: "rejected",
   skipped: "skipped",
   not_searchable: "not searchable",
 };
 
+/** The states a version is in because something is wrong with it, which read in Error. */
+const WRONG: IndexState[] = ["failed", "held", "rejected"];
+
 /**
  * The index status of a version, for editors and hub administrators; nothing when the API served none, as to a viewer.
- * DESIGN.md: a pill in Label SM, Secondary on Surface Container High; a failure in Error on Error Container.
+ * DESIGN.md: a pill in Label SM, Secondary on Surface Container High; failed, held and rejected in Error on Error
+ * Container.
  */
 export function IndexStatusPill({ status }: { status?: IndexStatus | null }) {
   if (!status) return null;
-  const colours = status.state === "failed" ? "bg-[#FFDAD6] text-[#BA1A1A]" : "bg-[#DCE9FF] text-[#565E74]";
+  const colours = WRONG.includes(status.state) ? "bg-[#FFDAD6] text-[#BA1A1A]" : "bg-[#DCE9FF] text-[#565E74]";
   return (
     <span
       data-testid="index-status"
-      title={status.delayed ? "Delayed: the wiki keeps trying" : (status.reason ?? undefined)}
+      title={status.delayed ? "Delayed: the wiki keeps trying" : (status.reason ?? status.note ?? undefined)}
       className={`inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-[12px] font-semibold ${colours}`}
     >
       {READS[status.state]}
@@ -39,11 +45,26 @@ export interface IndexStatusNoteProps {
 }
 
 /**
- * What follows the pill of a version that is delayed or failed: that the wiki keeps trying, with the time of the save;
- * or the failure's reason, with "Try again". DESIGN.md: Body XS, On Surface Variant; the reason in Error.
+ * What follows the pill of a version that is delayed, failed or held: that the wiki keeps trying, with the time of the
+ * save; the failure's reason, with "Try again"; or the fragments the content scan matched. DESIGN.md: Body XS, On
+ * Surface Variant; the reason and the fragments in Error.
  */
 export function IndexStatusNote({ status, onTryAgain }: IndexStatusNoteProps) {
   const tryAgain = useAsyncAction(async () => onTryAgain?.(), { fallback: "Could not try again" });
+  if (status?.state === "held") {
+    return (
+      <span className="text-[13px] text-[#434655]">
+        It matched{" "}
+        {status.fragments.map((f, i) => (
+          <span key={i}>
+            {i > 0 && ", "}
+            <mark className="rounded bg-[#FFDAD6] px-0.5 text-[#BA1A1A]">{f.fragment}</mark>
+          </span>
+        ))}
+        . A hub administrator approves or rejects it; a new version without it needs nobody.
+      </span>
+    );
+  }
   if (status?.delayed) {
     return (
       <span className="text-[13px] text-[#434655]">
@@ -75,5 +96,22 @@ export function IndexStatusNote({ status, onTryAgain }: IndexStatusNoteProps) {
         </span>
       )}
     </>
+  );
+}
+
+/**
+ * The passage a fragment of the content scan stood in, with the fragment marked. DESIGN.md: Body XS, On Surface
+ * Variant; the fragment in Error on Error Container.
+ */
+export function ScanFragmentInContext({ fragment }: { fragment: ScanFragment }) {
+  const at = fragment.passage.indexOf(fragment.fragment);
+  const before = at < 0 ? fragment.passage : fragment.passage.slice(0, at);
+  const after = at < 0 ? "" : fragment.passage.slice(at + fragment.fragment.length);
+  return (
+    <blockquote className="border-l-2 border-[#C3C6D7] pl-2 text-[13px] text-[#434655]">
+      {before}
+      {at >= 0 && <mark className="rounded bg-[#FFDAD6] px-0.5 text-[#BA1A1A]">{fragment.fragment}</mark>}
+      {after}
+    </blockquote>
   );
 }

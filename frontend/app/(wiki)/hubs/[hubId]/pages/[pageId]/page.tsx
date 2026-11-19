@@ -202,6 +202,7 @@ export default function PageReaderPage() {
               </>
             ) : null}
           </div>
+          {canSeeIndexStatus && <RejectedVersion page={page} />}
           {canSeeIndexStatus && <AnswersComeFrom page={page} />}
           {canSeeIndexStatus && (
             <NewestVersionStatus page={page} onTryAgain={canEditPages ? tryTheNewestAgain : undefined} />
@@ -274,5 +275,29 @@ function AnswersComeFrom({ page }: { page: PagePublic }) {
         ? "The assistant does not answer from this page yet."
         : `The assistant still answers from version ${current}.`}
     </p>
+  );
+}
+
+/**
+ * For editors and hub administrators, while the page's last version was rejected: that the next edit starts from the
+ * newest version not rejected, and the note of the hub administrator who rejected it. DESIGN.md: Body XS, On Surface
+ * Variant, with an info icon in Error; the note in a quote.
+ */
+function RejectedVersion({ page }: { page: PagePublic }) {
+  const rejection = page.rejection;
+  if (!rejection) return null;
+  const from = page.latest_version_number ? `version ${page.latest_version_number}` : "an empty page";
+  return (
+    <div role="status" aria-label="Rejected version" className="mt-2 text-[13px] text-[#434655]">
+      <p className="flex items-center gap-1.5">
+        <Icon name="block" className="text-[16px] text-[#BA1A1A] shrink-0" />
+        <span>
+          Version {rejection.version_number} was rejected by a hub administrator. Your next edit starts from {from}.
+        </span>
+      </p>
+      {rejection.note && (
+        <blockquote className="mt-1 border-l-2 border-[#C3C6D7] pl-2">{rejection.note}</blockquote>
+      )}
+    </div>
   );
 }

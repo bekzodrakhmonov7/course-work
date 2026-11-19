@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from course_work.models import Attachment, AttachmentVersion, ChunkSourceType, Hub, Page, PageChunk, PageVersion
 from course_work.services.attachments import is_searchable
+from course_work.services.content_scan import Fragment, scan
 
 from ._extractor import ExtractionError
 from ._ranking import Passage, nearest_passages
@@ -48,12 +49,15 @@ class SyncOutcome:
                 trying again cannot help
     archived    the hub is archived; nothing was written, the passages already
                 in the index were kept
+    held        the content scan flagged the text (see `fragments`); nothing
+                was written, the passages already in the index were kept
     """
 
-    status: Literal["indexed", "cleared", "removed", "superseded", "failed", "archived"]
+    status: Literal["indexed", "cleared", "removed", "superseded", "failed", "archived", "held"]
     passages: int = 0
     reason: str | None = None
     permanent: bool = False
+    fragments: tuple[Fragment, ...] = ()
 
 
 class _SyncFailed(Exception):
@@ -110,6 +114,7 @@ class SearchIndex:
         *,
         finish: Callable[[AsyncSession], Awaitable[Any]] | None = None,
         rebuild: bool = False,
+        scanned: bool = False,
     ) -> SyncOutcome:
         """Index the page version and make it its page's current version.
 
@@ -130,9 +135,14 @@ class SearchIndex:
         A `rebuild` is of a version that is already current, which stays so: its
         passages are made again and replace the old ones in the last step, in an
         archived hub too, so that the hub brought back answers at once.
+
+        With `scanned`, the text passes the content scan between extraction and
+        embedding: text the scan flags is `held`, and nothing is written.
         """
         return await _outcome(
-            "page version", version_id, self._make_current(version_id, skip_archived=not rebuild, finish=finish)
+            "page version",
+            version_id,
+            self._make_current(version_id, skip_archived=not rebuild, scanned=scanned, finish=finish),
         )
 
     async def make_attachment_current(
@@ -141,19 +151,20 @@ class SearchIndex:
         *,
         finish: Callable[[AsyncSession], Awaitable[Any]] | None = None,
         rebuild: bool = False,
+        scanned: bool = False,
     ) -> SyncOutcome:
         """Index the attachment version and make it its attachment's current version, as `make_current` does
         for a page version: the attachment's passages are replaced, its pointer moved and the version
         marked as having been current in one transaction, with `finish(session)`.
 
         A version older than one that became current meanwhile is `superseded`, in an archived hub
-        nothing is written, and a `rebuild` makes the passages of a current version again, as with
-        `make_current`.
+        nothing is written, a `rebuild` makes the passages of a current version again, and text `scanned`
+        and flagged is `held`, as with `make_current`.
         """
         return await _outcome(
             "attachment version",
             version_id,
-            self._make_attachment_current(version_id, skip_archived=not rebuild, finish=finish),
+            self._make_attachment_current(version_id, skip_archived=not rebuild, scanned=scanned, finish=finish),
         )
 
     async def sync_page(self, page_id: UUID) -> SyncOutcome:
@@ -217,13 +228,14 @@ class SearchIndex:
             if page.current_version_id is None:
                 return SyncOutcome("cleared")
             version_id = page.current_version_id
-        return await self._make_current(version_id, skip_archived=skip_archived, finish=None)
+        return await self._make_current(version_id, skip_archived=skip_archived, scanned=False, finish=None)
 
     async def _make_current(
         self,
         version_id: UUID,
         *,
         skip_archived: bool,
+        scanned: bool,
         finish: Callable[[AsyncSession], Awaitable[Any]] | None,
     ) -> SyncOutcome:
         async with self._sessions() as session:
@@ -236,6 +248,8 @@ class SearchIndex:
             page_id, hub_id, number, content = page.id, page.hub_id, version.version_number, version.content
 
         texts = await self._extract(UNREADABLE_PAGE, self._extractor.html, content)
+        if scanned and (fragments := scan(texts)):
+            return SyncOutcome("held", fragments=tuple(fragments))
         vectors, dimension, model_name = await self._embed(texts)
 
         async with self._sessions() as session:
@@ -298,13 +312,14 @@ class SearchIndex:
             if attachment.current_version_id is None:
                 return SyncOutcome("cleared")
             version_id = attachment.current_version_id
-        return await self._make_attachment_current(version_id, skip_archived=skip_archived, finish=None)
+        return await self._make_attachment_current(version_id, skip_archived=skip_archived, scanned=False, finish=None)
 
     async def _make_attachment_current(
         self,
         version_id: UUID,
         *,
         skip_archived: bool,
+        scanned: bool,
         finish: Callable[[AsyncSession], Awaitable[Any]] | None,
     ) -> SyncOutcome:
         async with self._sessions() as session:
@@ -320,6 +335,8 @@ class SearchIndex:
 
         # A type that is not searchable (the table of attachment types says which) gives no passages.
         texts = await self._read_file(path, content_type, filename) if is_searchable(content_type) else []
+        if scanned and (fragments := scan(texts)):
+            return SyncOutcome("held", fragments=tuple(fragments))
         vectors, dimension, model_name = await self._embed(texts)
 
         of_attachment = PageChunk.attachment_id == attachment_id

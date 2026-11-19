@@ -23,7 +23,14 @@ from course_work.deps import (
 )
 from course_work.disposing_of_pages import require_to_dispose_of
 from course_work.models import HubRole, Page, User
-from course_work.schemas import IndexStatusPublic, PageCreate, PagePublic, PageUpdate, PageVersionPublic
+from course_work.schemas import (
+    IndexStatusPublic,
+    PageCreate,
+    PagePublic,
+    PageUpdate,
+    PageVersionPublic,
+    RejectionPublic,
+)
 from course_work.services.indexing import IndexStatus, TryAgainRefused, index_statuses_of_pages, newest, try_again
 from course_work.services.pages import Pages, VersionNotFound
 
@@ -36,10 +43,13 @@ async def _require(session: AsyncSession, hub_id: UUID, user: User, roles: set[H
 
 
 async def _for_editors(session: AsyncSession, page: Page) -> PagePublic:
-    """The page as editors and hub administrators are served it: with the index status of its newest version."""
+    """The page as editors and hub administrators are served it: with the index status of its newest version, and the
+    rejection of its last version if a hub administrator rejected it."""
     statuses = (await index_statuses_of_pages(session, [page.id]))[page.id]
+    last = statuses[max(statuses)]
+    rejection = RejectionPublic(version_number=max(statuses), note=last.note) if last.state == "rejected" else None
     return PagePublic.model_validate(page).model_copy(
-        update={"index_status": IndexStatusPublic.model_validate(newest(statuses))}
+        update={"index_status": IndexStatusPublic.model_validate(newest(statuses)), "rejection": rejection}
     )
 
 

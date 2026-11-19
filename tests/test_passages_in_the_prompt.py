@@ -55,7 +55,8 @@ async def hub_with_one_passage(client: AsyncClient, email: str, text: str) -> tu
     """A hub whose one passage is `text`: an empty page with a text file attached.
 
     A file, since its text is a passage as the editor wrote it, where a page's
-    HTML is sanitized first.
+    HTML is sanitized first. Text the content scan holds is approved by the hub's
+    hub administrator: the prompt's block is the line behind the scan.
     """
     await add_first_system_administrator(client, email)
     token = await login(client, email)
@@ -66,6 +67,13 @@ async def hub_with_one_passage(client: AsyncClient, email: str, text: str) -> tu
         files={"file": ("handbook.txt", text.encode(), "text/plain")},
     )
     assert uploaded.status_code == 201, uploaded.text
+    await run_the_worker(client)
+    held = await client.get(f"/hubs/{hub_id}/needs-attention", headers=auth_header(token))
+    for entry in held.json():
+        approved = await client.post(
+            f"/hubs/{hub_id}/needs-attention/{entry['version_id']}/approve", headers=auth_header(token)
+        )
+        assert approved.status_code == 204, approved.text
     await run_the_worker(client)
     return token, hub_id, await start_session(client, token, hub_id)
 

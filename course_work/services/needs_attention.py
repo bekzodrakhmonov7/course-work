@@ -1,28 +1,43 @@
-"""The "needs attention" list of a hub: its failed versions, for its hub administrators (FR-08).
+"""The "needs attention" list of a hub: its failed and held versions, for its hub administrators (FR-08).
 
-A version is on the list while its index status is failed and it is the newest of its page or attachment, on a page
-that is not deleted. A hub administrator may take it off; its status stays failed, and it is on the list again only
-once its work fails again, after it was tried again.
+A version is on the list while its index status is failed or held and it is the newest of its page or attachment, on
+a page that is not deleted. A hub administrator may take a failed one off; its status stays failed, and it is on the
+list again only once its work fails again, after it was tried again. A held one is approved or rejected, as a whole:
+approving puts its work back in the queue, to resume at embedding unscanned, and the version becomes current as
+usual; rejecting withdraws it, and it never becomes current. Each decision is recorded as a security event.
 """
 
 from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import and_, or_, select, update
+from sqlalchemy import Update, and_, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from course_work.models import Attachment, AttachmentVersion, IndexingState, IndexingWork, Page, PageVersion, User
-from course_work.services.indexing import index_statuses_of_attachments, index_statuses_of_pages
+from course_work.models import (
+    REJECTED_PAGE_VERSIONS,
+    Attachment,
+    AttachmentVersion,
+    IndexingState,
+    IndexingWork,
+    Page,
+    PageVersion,
+    User,
+)
+from course_work.services.content_scan import Fragment, described, record_decision
+from course_work.services.indexing import index_statuses_of_attachments, index_statuses_of_pages, newest_number
 
 
 @dataclass(frozen=True)
 class Entry:
-    """A failed version on the list.
+    """A failed or held version on the list.
 
     version_id       of the page version or the attachment version
     attachment_id    and attachment_name: None for a page version
     saved_by         None when that user is gone
+    state            failed or held
+    reason           why it failed; None for a held version
+    fragments        what the content scan matched; empty for a failed version
     """
 
     page_id: UUID
@@ -33,7 +48,9 @@ class Entry:
     version_number: int
     saved_by: User | None
     saved_at: datetime
-    reason: str
+    state: str
+    reason: str | None
+    fragments: tuple[Fragment, ...]
 
 
 class NotOnTheList(Exception):
@@ -44,11 +61,16 @@ async def needs_attention(session: AsyncSession, hub_id: UUID) -> list[Entry]:
     """The hub's list, newest saved first."""
     in_hub = and_(Page.hub_id == hub_id, Page.deletion_id.is_(None))
     # A version is among those that may be on the list while a failure of its work as a new version has not been
-    # taken off; a rebuild that fails leaves its version current and done.
+    # taken off, or while its work is held; a rebuild that fails leaves its version current and done.
     failures = select(IndexingWork).where(
-        IndexingWork.state == IndexingState.failed,
-        IndexingWork.rebuild.is_(False),
-        IndexingWork.taken_off_the_list.is_(False),
+        or_(
+            and_(
+                IndexingWork.state == IndexingState.failed,
+                IndexingWork.rebuild.is_(False),
+                IndexingWork.taken_off_the_list.is_(False),
+            ),
+            IndexingWork.state == IndexingState.held,
+        )
     )
     page_versions = (
         await session.execute(
@@ -72,31 +94,31 @@ async def needs_attention(session: AsyncSession, hub_id: UUID) -> list[Entry]:
         session, list({v.attachment_id for v, _, _, _ in attachment_versions})
     )
 
+    on_the_list = (IndexingState.failed, IndexingState.held)
     entries = []
     for version, title, user in page_versions:
         statuses = of_pages[version.page_id]
         status = statuses[version.version_number]
-        if status.state == IndexingState.failed and version.version_number == max(statuses):
+        if status.state in on_the_list and version.version_number == newest_number(statuses):
             entries.append(
                 Entry(version.page_id, title, None, None, version.id, version.version_number, user, status.saved_at,
-                      status.reason)
+                      status.state, status.reason, status.fragments)
             )
     for version, attachment, title, user in attachment_versions:
         statuses = of_attachments[attachment.id]
         status = statuses[version.version_number]
-        if status.state == IndexingState.failed and version.version_number == max(statuses):
+        if status.state in on_the_list and version.version_number == newest_number(statuses):
             entries.append(
                 Entry(attachment.page_id, title, attachment.id, attachment.filename, version.id,
-                      version.version_number, user, status.saved_at, status.reason)
+                      version.version_number, user, status.saved_at, status.state, status.reason, status.fragments)
             )
     return sorted(entries, key=lambda entry: entry.saved_at, reverse=True)
 
 
 async def take_off_the_list(session: AsyncSession, hub_id: UUID, version_id: UUID) -> None:
-    """Take the version off the hub's list, and commit; its index status stays failed. `NotOnTheList` unless it is
-    on the list."""
-    if not any(entry.version_id == version_id for entry in await needs_attention(session, hub_id)):
-        raise NotOnTheList()
+    """Take the failed version off the hub's list, and commit; its index status stays failed. `NotOnTheList` unless
+    it is on the list as failed."""
+    await _on_the_list(session, hub_id, version_id, IndexingState.failed)
     await session.execute(
         update(IndexingWork)
         .where(
@@ -106,3 +128,62 @@ async def take_off_the_list(session: AsyncSession, hub_id: UUID, version_id: UUI
         .values(taken_off_the_list=True)
     )
     await session.commit()
+
+
+async def approve(session: AsyncSession, hub_id: UUID, version_id: UUID, *, by: User, now: datetime) -> None:
+    """Approve the held version as a whole, and commit: its work is due `now` again, to resume at embedding without
+    being scanned. `NotOnTheList` unless it is on the list as held."""
+    entry = await _on_the_list(session, hub_id, version_id, IndexingState.held)
+    await session.execute(
+        _held_work_of(version_id).values(state=IndexingState.queued, approved=True, attempts=0, due_at=now)
+    )
+    await session.commit()
+    record_decision(_described(entry), hub_id, "approved", by.email, now)
+
+
+async def reject(
+    session: AsyncSession, hub_id: UUID, version_id: UUID, note: str | None, *, by: User, now: datetime
+) -> None:
+    """Reject the held version as a whole, with `note` to its editor, and commit: it never becomes current. A page's
+    newest version is then the last one not rejected, which its editors are served and edit from. `NotOnTheList`
+    unless it is on the list as held."""
+    entry = await _on_the_list(session, hub_id, version_id, IndexingState.held)
+    await session.execute(_held_work_of(version_id).values(state=IndexingState.rejected, note=note))
+    if entry.attachment_id is None:
+        newest = await session.scalar(
+            select(PageVersion)
+            .where(PageVersion.page_id == entry.page_id, PageVersion.id.not_in(REJECTED_PAGE_VERSIONS))
+            .order_by(PageVersion.version_number.desc())
+            .limit(1)
+        )
+        await session.execute(update(PageVersion).where(PageVersion.page_id == entry.page_id).values(is_latest=False))
+        if newest is not None:
+            await session.execute(update(PageVersion).where(PageVersion.id == newest.id).values(is_latest=True))
+        # Not a change of the page: it keeps its place among the recently changed.
+        await session.execute(
+            update(Page)
+            .where(Page.id == entry.page_id)
+            .values(content=newest.content if newest is not None else "", updated_at=Page.updated_at)
+        )
+    await session.commit()
+    record_decision(_described(entry), hub_id, "rejected", by.email, now)
+
+
+async def _on_the_list(session: AsyncSession, hub_id: UUID, version_id: UUID, state: IndexingState) -> Entry:
+    """The version's entry on the hub's list, as `state`; `NotOnTheList` otherwise."""
+    for entry in await needs_attention(session, hub_id):
+        if entry.version_id == version_id and entry.state == state:
+            return entry
+    raise NotOnTheList()
+
+
+def _held_work_of(version_id: UUID) -> Update:
+    """The statement that changes the held work of the version."""
+    return update(IndexingWork).where(
+        IndexingWork.state == IndexingState.held,
+        or_(IndexingWork.page_version_id == version_id, IndexingWork.attachment_version_id == version_id),
+    )
+
+
+def _described(entry: Entry) -> str:
+    return described(entry.version_number, entry.page_id, entry.attachment_id)

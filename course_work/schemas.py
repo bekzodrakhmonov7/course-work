@@ -301,12 +301,21 @@ class PageUpdate(BaseModel):
     parent_id: UUID | None = None
 
 
+class FragmentPublic(BaseModel):
+    """Text the content scan matched, with the passage it stood in."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    fragment: str
+    passage: str
+
+
 class IndexStatusPublic(BaseModel):
     """How far a version has come on its way to being answerable; served to editors and hub administrators only."""
 
     model_config = ConfigDict(from_attributes=True)
 
-    state: Literal["queued", "indexing", "done", "failed", "skipped", "not_searchable"]
+    state: Literal["queued", "indexing", "done", "failed", "held", "rejected", "skipped", "not_searchable"]
     # When the version was saved.
     saved_at: datetime
     # Why it failed, in words its editor can act on; null unless failed.
@@ -315,6 +324,23 @@ class IndexStatusPublic(BaseModel):
     delayed: bool = False
     # When it is tried again; null unless delayed and queued.
     next_attempt_at: datetime | None = None
+    # What the content scan matched; empty unless held.
+    fragments: list[FragmentPublic] = Field(default_factory=list)
+    # The note of the hub administrator who rejected it; null unless rejected.
+    note: str | None = None
+
+
+class RejectionPublic(BaseModel):
+    """A version of a page that a hub administrator rejected after the version an editor is served."""
+
+    version_number: int
+    note: str | None
+
+
+class HeldVersionRejection(BaseModel):
+    """What a hub administrator rejecting a held version sends: a short note to its editor, if they wish."""
+
+    note: str | None = Field(default=None, max_length=500)
 
 
 class PagePublic(BaseModel):
@@ -338,6 +364,9 @@ class PagePublic(BaseModel):
     current_version_number: int | None = None
     # Of the newest version, for editors and hub administrators; null for a viewer.
     index_status: IndexStatusPublic | None = None
+    # For editors and hub administrators, while the page's last version was rejected: they are served, and edit
+    # from, the last version not rejected. Null otherwise, and for a viewer.
+    rejection: RejectionPublic | None = None
 
     @classmethod
     def of_current(cls, current: CurrentPage) -> Self:
@@ -447,7 +476,7 @@ class AttachmentVersionPublic(BaseModel):
 
 
 class NeedsAttentionEntry(BaseModel):
-    """A failed version on the hub's "needs attention" list, as its hub administrators are served it."""
+    """A failed or held version on the hub's "needs attention" list, as its hub administrators are served it."""
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -462,8 +491,11 @@ class NeedsAttentionEntry(BaseModel):
     # Null when that user is gone.
     saved_by: UserBrief | None
     saved_at: datetime
-    # Why it failed, in words its editor can act on.
-    reason: str
+    state: Literal["failed", "held"]
+    # Why it failed, in words its editor can act on; null for a held version.
+    reason: str | None
+    # What the content scan matched, each with the passage it stood in; empty for a failed version.
+    fragments: list[FragmentPublic]
 
 
 class DeletedPageInTree(BaseModel):

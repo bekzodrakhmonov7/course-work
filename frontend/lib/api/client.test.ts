@@ -151,6 +151,22 @@ describe("createApiClient: requests", () => {
     expect(init.headers).toMatchObject({ Authorization: "Bearer tok-1" });
   });
 
+  it("approves a held version and rejects one with a note, with the session", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => new Response(null, { status: 204 }));
+    const { client } = makeClient(fetchMock);
+
+    await expect(client.needsAttention.approve("h1", "v2")).resolves.toBeUndefined();
+    expect(lastRequest(fetchMock)).toMatchObject({
+      url: "/api/hubs/h1/needs-attention/v2/approve",
+      init: { method: "POST", headers: { Authorization: "Bearer tok-1" } },
+    });
+    await expect(client.needsAttention.reject("h1", "v3", "Quote it instead.")).resolves.toBeUndefined();
+    const { url, init } = lastRequest(fetchMock);
+    expect(url).toBe("/api/hubs/h1/needs-attention/v3/reject");
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(init.body as string)).toEqual({ note: "Quote it instead." });
+  });
+
   it("reads the indexing overview and hurries delayed work with the session", async () => {
     const overview = { hubs: [], delayed_too_long: false, delay_notice_minutes: 15 };
     const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => Response.json(overview));

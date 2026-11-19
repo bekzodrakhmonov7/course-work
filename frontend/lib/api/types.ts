@@ -158,7 +158,21 @@ export type HubMembershipAssignPayload = { role: HubRole } & (
 );
 
 /** How far a version has come on its way to being answerable (GLOSSARY "Index status"). */
-export type IndexState = "queued" | "indexing" | "done" | "failed" | "skipped" | "not_searchable";
+export type IndexState =
+  | "queued"
+  | "indexing"
+  | "done"
+  | "failed"
+  | "held"
+  | "rejected"
+  | "skipped"
+  | "not_searchable";
+
+/** Text the content scan matched, with the passage it stood in. */
+export interface ScanFragment {
+  fragment: string;
+  passage: string;
+}
 
 /** The index status of a version, served to editors and hub administrators only; null for a viewer. */
 export interface IndexStatus {
@@ -171,6 +185,10 @@ export interface IndexStatus {
   delayed: boolean;
   /** When it is tried again; null unless delayed and queued. */
   next_attempt_at: string | null;
+  /** What the content scan matched; empty unless held. */
+  fragments: ScanFragment[];
+  /** The note of the hub administrator who rejected it; null unless rejected. */
+  note: string | null;
 }
 
 /** A hub as the indexing overview shows it: numbers and causes, nothing of its content (ADR-0008). */
@@ -256,9 +274,14 @@ export interface PagePublic {
   current_version_number?: number | null;
   /** Of the newest version, for editors and hub administrators; null for a viewer. */
   index_status?: IndexStatus | null;
+  /**
+   * For editors and hub administrators, while the page's last version was rejected: they are served, and edit from,
+   * the last version not rejected. Null otherwise, and for a viewer.
+   */
+  rejection?: { version_number: number; note: string | null } | null;
 }
 
-/** A failed version on the hub's "needs attention" list, as its hub administrators are served it. */
+/** A failed or held version on the hub's "needs attention" list, as its hub administrators are served it. */
 export interface NeedsAttentionEntry {
   page_id: string;
   page_title: string;
@@ -271,8 +294,11 @@ export interface NeedsAttentionEntry {
   /** Null when that user is gone. */
   saved_by: UserBrief | null;
   saved_at: string;
-  /** Why it failed, in words its editor can act on. */
-  reason: string;
+  state: "failed" | "held";
+  /** Why it failed, in words its editor can act on; null for a held version. */
+  reason: string | null;
+  /** What the content scan matched, each with the passage it stood in; empty for a failed version. */
+  fragments: ScanFragment[];
 }
 
 /** A deleted page as the list of deleted pages shows it. */

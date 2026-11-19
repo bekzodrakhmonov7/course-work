@@ -310,6 +310,11 @@ class IndexingState(str, enum.Enum):
     # Ended while waiting or in a worker's hands, because its page or attachment was deleted or its hub archived;
     # restoring the page or bringing the hub back writes new work.
     cancelled = "cancelled"
+    # The content scan flagged the version: it waits, without limit, until a hub administrator approves it, which
+    # queues the work again, or rejects it.
+    held = "held"
+    # A hub administrator rejected the held version: it never becomes current (GLOSSARY "Flagged version").
+    rejected = "rejected"
 
 
 class IndexingWork(Base):
@@ -348,17 +353,29 @@ class IndexingWork(Base):
     failure: Mapped[str | None] = mapped_column(Text)
     # Whether a hub administrator took the failure off the "needs attention" list; a later failure is on it again.
     taken_off_the_list: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    # What the content scan matched, each fragment with the passage it stood in (`{"fragment", "passage"}`); empty
+    # unless the scan flagged the version. Kept after the decision on it.
+    fragments: Mapped[list | None] = mapped_column(JSON)
+    # Whether a hub administrator approved the held version: the work then resumes at embedding, unscanned.
+    approved: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    # The note of the hub administrator who rejected the version, for its editor; empty if they left none.
+    note: Mapped[str | None] = mapped_column(Text)
 
     page_version: Mapped[PageVersion | None] = relationship()
 
 
 Index("ix_indexing_work_state_due_at", IndexingWork.state, IndexingWork.due_at)
 
-# The number of the page's newest version (0 if it has none), read in the same
+# The page versions a hub administrator rejected: none of them is ever current or the newest of its page.
+REJECTED_PAGE_VERSIONS = select(IndexingWork.page_version_id).where(
+    IndexingWork.state == IndexingState.rejected, IndexingWork.page_version_id.is_not(None)
+)
+
+# The number of the page's newest version, the last one not rejected (0 if it has none), read in the same
 # SELECT as the page. Taken from the numbers, not from the is_latest flag.
 Page.latest_version_number = column_property(
     select(func.coalesce(func.max(PageVersion.version_number), 0))
-    .where(PageVersion.page_id == Page.id)
+    .where(PageVersion.page_id == Page.id, PageVersion.id.not_in(REJECTED_PAGE_VERSIONS))
     .correlate_except(PageVersion)
     .scalar_subquery()
 )
