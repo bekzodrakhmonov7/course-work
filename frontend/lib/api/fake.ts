@@ -252,8 +252,8 @@ export function fakeHub(overrides: Partial<HubPublic> = {}): HubPublic {
   };
 }
 
-/** The reply to a question that ends "not found", as the server streams it: the sentence alone, with no sources. */
-export function notFoundReply(hubName: string): ChatStreamEvent[] {
+/** The answer to a question that ends "not found", as the server streams it: the sentence alone, with no sources. */
+export function notFoundAnswer(hubName: string): ChatStreamEvent[] {
   return [{ type: "token", content: `I couldn't find an answer to this in the "${hubName}" hub.` }, { type: "done" }];
 }
 

@@ -230,6 +230,11 @@ Editor uses a **minimal full-width** layout:
 - Heading "Needs attention" with one line under it: "Versions whose indexing failed, and versions the content scan holds. One taken off the list stays failed.", or, in an archived hub, "Nothing is tried again or taken off the list while the hub is archived."
 - One bordered list (`divide-y`): per entry "[{file} on ]{page}, version {n}", the page a link to it; a `text-[12px]` line "Saved by {name} on {date}"; the reason (Body XS, Error); on the right the secondary small buttons "Try again" and "Take off the list", absent in an archived hub. Either takes the entry off the list; a refusal shows in the error banner. A held entry shows, in place of the reason, the "held by the scan" pill and each matched fragment in its passage (a quote, Body XS, the fragment a `mark` in Error on Error Container), with "Approve" and "Reject" in place of the failure's buttons; "Reject" opens the "Reject version" modal form: that the version never becomes current and the editor's next edit starts from the version before it, and the field "Note to the editor (optional)", up to 500 characters. With nothing to show: "Nothing needs attention."
 
+### Not found questions (`/hubs/[hubId]/not-found-questions`)
+- Hub administrators only, from "Not found questions" (`help` icon) under the active hub in the sidebar, after "Needs attention" and with no number; breadcrumbs Home / {hub} / Not found questions
+- Heading "Not found questions" with one line under it: "Questions asked here that the hub's content did not answer. Unrelated: nothing found relates to the question. Unanswered: what was found relates to it but does not answer it."
+- Read only, the same in an archived hub. One bordered list (`divide-y`), newest first: per entry the text of the question (`text-sm`, as written) and a `text-[12px]` line with the reason in a pill (`bg-[#EAEDFF]`) and the time it was asked. The asker is not named, and the same question asked twice is two entries. With nothing to show: "No question asked here has ended “not found”."
+
 ### Wiki Editor (`/hubs/[hubId]/pages/[pageId]/edit`)
 - Minimal top bar: `h-12`, back arrow, hub name, Cancel/Save/Close buttons
 - Formatting toolbar: Bold, Italic, H1-H3, Lists, Blockquote, Code Block, Link, Attach (`p-1.5` icon buttons)
@@ -270,6 +275,7 @@ Editor uses a **minimal full-width** layout:
 - One card (`max-w-md`, `p-6`) with a form: the number field "Days a deleted page can be restored" (1 to 365) with the hint "From 1 to 365. A page deleted before a change keeps the date it was given."; a "Save" primary button. The period cannot be switched off
 - After a save: "A page deleted from now on can be restored for {n} days."
 - Errors in the banner above the form: "Enter a whole number of days from 1 to 365."
+- Under it the heading "Question records" (`text-lg`) with the line "For how many days the wiki keeps the record of a question, whatever the asker does with their chat session.", and a second card of the same kind: the number field "Days a question record is kept" (1 to 3650) with the hint "From 1 to 3650. A record made before a change keeps the time it was given."; a "Save" primary button. After a save: "The record of a question asked from now on is kept for {n} days."; errors in its own banner: "Enter a whole number of days from 1 to 3650."
 
 ### Admin: Indexing (`/admin/indexing`)
 - System administrators only, from "Indexing" (`manage_search` icon) in the Admin group of the sidebar; breadcrumbs Home / Admin / Indexing

@@ -1,7 +1,7 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen } from "@testing-library/react";
 import type { ChatMessagePublic, ChatSessionPublic } from "@/lib/api";
-import { fakeHub, fakeMembership, notFoundReply } from "@/lib/api/fake";
+import { fakeHub, fakeMembership, notFoundAnswer } from "@/lib/api/fake";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
 import { WikiProviders, WikiSidebar } from "@/components/shell";
 import HubLayout from "@/app/(wiki)/hubs/[hubId]/layout";
@@ -82,7 +82,7 @@ describe("ChatScreen", () => {
 
   it('shows a question that ends "not found" as an answer of one sentence without sources', async () => {
     const { api } = renderChat({ archived: false, open: true });
-    api.state.chatReplies = notFoundReply("Docs");
+    api.state.chatReplies = notFoundAnswer("Docs");
 
     fireEvent.change(await screen.findByPlaceholderText("Ask anything..."), { target: { value: "Who are you?" } });
     fireEvent.submit(screen.getByPlaceholderText("Ask anything...").closest("form")!);

@@ -605,7 +605,7 @@ class QuestionRecord(Base):
     found: Mapped[list] = mapped_column(JSON)
     # The answer as far as it arrived: whole unless the question was stopped or failed.
     answer: Mapped[str] = mapped_column(Text)
-    # The name of the answering model; empty when no model was asked.
+    # The name of the answering model; None when no model was asked.
     model: Mapped[str | None] = mapped_column(String(255))
     asked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     took_ms: Mapped[int] = mapped_column(Integer)

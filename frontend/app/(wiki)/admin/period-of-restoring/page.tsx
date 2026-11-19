@@ -69,8 +69,8 @@ export default function PeriodOfRestoringPage() {
               <div className="mb-4 mt-8">
                 <h2 className="text-lg font-semibold text-[#0B1C30]">Question records</h2>
                 <p className="mt-1 text-[13px] text-[#737686]">
-                  For how many days the wiki keeps its record of a question asked in a chat, whatever the asker does
-                  with their chat.
+                  For how many days the wiki keeps the record of a question, whatever the asker does with their chat
+                  session.
                 </p>
               </div>
               <DaysForm
