@@ -423,6 +423,13 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     }
     state.pages = state.pages.filter((p) => !erased.has(p.id));
     state.versions = state.versions.filter((v) => !erased.has(v.page_id));
+    // Their attachments go with every version and its bytes.
+    for (const gone of state.attachments.filter((a) => erased.has(a.page_id))) {
+      for (const { version_number } of versionsOf(gone)) {
+        delete state.attachmentBytes[attachmentBytesKey(gone.id, version_number)];
+      }
+      delete state.attachmentVersions[gone.id];
+    }
     state.attachments = state.attachments.filter((a) => !erased.has(a.page_id));
     for (const id of erased) delete state.deletedPages[id];
     state.deletions = state.deletions.filter((d) => !past.has(d.id));
@@ -1048,13 +1055,14 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
       remove: async (hubId, pageId, attachmentId) => {
         // As the server does: membership, then the hub role, then an archived hub, then the attachment.
         requireToChange(hubId);
-        const onPage = state.pages.find((p) => p.hub_id === hubId && p.id === pageId);
+        // A deleted page is not found, as a page that does not exist.
+        const onPage = page(hubId, pageId);
         const doomed =
-          state.attachments.find((a) => a.id === attachmentId && a.page_id === onPage?.id) ??
+          state.attachments.find((a) => a.id === attachmentId && a.page_id === onPage.id) ??
           raise(notFound("Attachment"));
         // Every version goes with it.
         state.attachments = state.attachments.filter((a) => a !== doomed);
-        onPage!.attachments = onPage!.attachments.filter((a) => a.id !== doomed.id);
+        onPage.attachments = onPage.attachments.filter((a) => a.id !== doomed.id);
         for (const { version_number } of versionsOf(doomed)) {
           delete state.attachmentBytes[attachmentBytesKey(doomed.id, version_number)];
         }
