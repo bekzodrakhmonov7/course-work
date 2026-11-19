@@ -126,11 +126,20 @@ describe("an archived hub", () => {
     }
   );
 
-  it("still offers an editor to edit, delete and restore in a hub that is not archived", async () => {
+  it.each<HubRole>(["editor", "admin"])("offers a member with hub role %s no Add child page and no Move", async (role) => {
+    renderInHub(role, onThePage(<PageReaderPage />));
+
+    expect(await screen.findByRole("heading", { name: "Doc" })).toBeTruthy();
+    expect(screen.queryByTitle("Add child page")).toBeNull();
+    expect(screen.queryByTitle("Move page")).toBeNull();
+  });
+
+  it("still offers an editor to edit, delete, move and restore in a hub that is not archived", async () => {
     renderInHub("editor", onThePage(<PageReaderPage />), { archived: false });
 
     expect(await screen.findByTitle("Edit page")).toBeTruthy();
     expect(screen.getByTitle("Delete page")).toBeTruthy();
+    expect(screen.getByTitle("Move page")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /v2/ }));
     fireEvent.click(await screen.findByRole("option", { name: /v1/ }));
     expect(await screen.findByRole("button", { name: "Restore this version" })).toBeTruthy();

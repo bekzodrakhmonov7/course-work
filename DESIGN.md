@@ -112,6 +112,7 @@ Editor uses a **minimal full-width** layout:
 - Active page: `bg-primary-container text-primary` with left border accent
 - Hover: `bg-surface-container-high` rounded-md
 - Icons aligned left, text truncates with ellipsis
+- Page tree under the active hub: a branch with child pages has a chevron toggle (`p-0.5`), a page without one an 18px spacer, so titles of one level align; each level indents 10px, up to five levels. Page rows are `px-1.5 py-1.5`, narrower than hub items, so a deep title keeps room beside the toggle and the indentation. Branches start closed; the path to the page open is opened
 
 ### Breadcrumbs
 - Inline, separated by chevron_right icon
@@ -196,13 +197,15 @@ Editor uses a **minimal full-width** layout:
 - Page grid: compact cards (`p-3`, 2–3 columns) with title, snippet, updated date
 
 ### Wiki Reader (`/hubs/[hubId]/pages/[pageId]`)
-- Top bar: `h-12`, breadcrumbs + Edit button only (no Bookmark/More — no backend support)
+- Top bar: `h-12`, breadcrumbs + icon buttons: Edit, "Add child page" (`add`, to New Page under this page) for editors, and "Move page" (`drive_file_move`) and Delete for the page's creator and hub administrators; none in an archived hub (no Bookmark/More — no backend support)
+- Page path above the title: the pages above this one from the top of the hub, each a link, `text-[13px]`, separated by chevron_right; it leaves out the current page and is absent on a top-level page
 - Page title (h1, `text-2xl`)
 - Metadata line: last updated time, author, version history dropdown (`text-[13px]`)
 - HTML rendered content: `max-w-5xl`, 13px body, compact heading scale
 - Auto-generated TOC sidebar (right, `w-48`) on large screens
 - Footer: minimal — just copyright or nothing (no likes/share/views — no backend support)
-- Beside Edit, a `delete` icon button (red on hover), for a hub administrator and for the editor who created the page. It opens an inline confirmation in the top bar: a note saying how many child pages go with it and until which date it can be restored, from the period of restoring in force as the confirmation opens; a red "Confirm" and a "Cancel". Deleting lands on the hub
+- "Move page" opens the page picker titled "Move <title>", with a "Move" primary button; the page and the pages under it show greyed and cannot be chosen, and a note says how many pages under it move with it. A refusal shows in the picker's error banner
+- Delete, the last of the icon buttons, after "Move page": a `delete` icon button (red on hover), for a hub administrator and for the editor who created the page. It opens an inline confirmation in the top bar: a note saying how many child pages go with it and until which date it can be restored, from the period of restoring in force as the confirmation opens; a red "Confirm" and a "Cancel". Deleting lands on the hub
 
 ### Deleted pages (`/hubs/[hubId]/deleted-pages`)
 - Hub administrators and editors only, from "Deleted pages" (`restore_from_trash` icon) under the active hub in the sidebar; breadcrumbs Home / {hub} / Deleted pages
@@ -227,6 +230,13 @@ Editor uses a **minimal full-width** layout:
 - Title input with auto-slug generation
 - Content textarea (markdown)
 - Create / Cancel buttons
+- Under the top bar, the line where the page will stand (`account_tree` icon, `text-[13px]`): "Under: <title>" or "Top of the hub", with a "Change" link-style button opening the page picker
+- `?parent=<pageId>` (from "Add child page") puts the page under that page; without it, as from "New Page" in the sidebar, at the top of the hub
+
+### Page picker (dialog)
+- A form modal in which one picks a place in the hub: "Top of the hub" first, then the page tree, every place a radio button of one group (`text-[13px]`, `px-1.5 py-1`, hover `bg-[#EAEDFF]`), the tree scrolling within `max-h-[50vh]`
+- The current place is chosen at first and marked "(current place)" (`text-[11px]`, muted); the path to it starts open
+- Used by New Page ("Choose") and by Move page ("Move")
 
 ### Account settings: Two-step sign-in (dialog)
 - Opened by the `phonelink_lock` icon button at the foot of the sidebar, next to "Change password"; a modal titled "Two-step sign-in" with a secondary "Close" button at the bottom

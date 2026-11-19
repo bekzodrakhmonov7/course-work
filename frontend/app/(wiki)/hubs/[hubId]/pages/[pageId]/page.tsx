@@ -1,11 +1,14 @@
 "use client";
 
+import { useMemo, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { useAuth } from "@/components/auth-provider";
 import { useActiveHub, useActivePage, useApiClient, useHubPermissions, WikiTopbar } from "@/components/shell";
 import { Icon } from "@/components/ui/icon";
 import { PageContent, VersionHistory, ViewingVersionBanner, useVersionHistory } from "@/components/page-content";
-import { deletingSays, pagesUnder, RESTORABLE_DAYS } from "@/lib/deleted-pages";
+import { PagePath, PagePicker } from "@/components/page-tree";
+import { deletingSays, RESTORABLE_DAYS } from "@/lib/deleted-pages";
+import { pageAndPagesUnder } from "@/lib/page-tree";
 import { displayName, timeAgo } from "@/lib/utils";
 import { DeletePageButton } from "./delete-page-button";
 
@@ -27,6 +30,23 @@ export default function PageReaderPage() {
     },
   });
   const { viewing } = history;
+
+  const [moving, setMoving] = useState(false);
+  // The page cannot go under itself or a page under it; those pages move with it, and go with it when it is deleted.
+  const movesWithIt = useMemo(() => pageAndPagesUnder(pages, page.id), [pages, page.id]);
+  const pagesUnder = movesWithIt.size - 1;
+  // Where the page stands as the hub's pages say, the list the path and the tree are drawn from.
+  const place = pages.find((p) => p.id === page.id)?.parent_id ?? null;
+
+  /** A refusal is shown in the picker, and the pages are loaded again either way. */
+  async function movePage(parentId: string | null) {
+    if (parentId === place) return; // the current place: nothing to send
+    try {
+      replace(await api.pages.update(hubId, pageId, { parent_id: parentId }));
+    } finally {
+      await refreshPages();
+    }
+  }
 
   async function deletePage() {
     await api.pages.remove(hubId, pageId);
@@ -55,13 +75,29 @@ export default function PageReaderPage() {
               >
                 <Icon name="edit" />
               </button>
+              <button
+                onClick={() => router.push(`/hubs/${hub.id}/pages/new?parent=${page.id}`)}
+                className="p-2 text-[#737686] hover:bg-[#EAEDFF] rounded-full transition-all scale-95 active:opacity-80"
+                title="Add child page"
+              >
+                <Icon name="add" />
+              </button>
               {canDisposeOf(page) && (
-                <DeletePageButton
-                  onConfirm={deletePage}
-                  // The period of restoring in force now, which a system administrator may have changed since.
-                  onOpen={refreshUser}
-                  consequence={deletingSays(pagesUnder(pages, page.id).length,user?.restorable_days ?? RESTORABLE_DAYS)}
-                />
+                <>
+                  <button
+                    onClick={() => setMoving(true)}
+                    className="p-2 text-[#737686] hover:bg-[#EAEDFF] rounded-full transition-all scale-95 active:opacity-80"
+                    title="Move page"
+                  >
+                    <Icon name="drive_file_move" />
+                  </button>
+                  <DeletePageButton
+                    onConfirm={deletePage}
+                    // The period of restoring in force now, which a system administrator may have changed since.
+                    onOpen={refreshUser}
+                    consequence={deletingSays(pagesUnder, user?.restorable_days ?? RESTORABLE_DAYS)}
+                  />
+                </>
               )}
             </div>
           ) : undefined
@@ -70,6 +106,7 @@ export default function PageReaderPage() {
 
       <PageContent html={shown.content} hubId={hubId} pageId={pageId} attachments={page.attachments}>
         <header className="mb-4">
+          <PagePath hubId={hub.id} pages={pages} pageId={page.id} />
           <h1 className="text-2xl font-bold text-[#0B1C30] mb-3">{shown.title}</h1>
           <div className="flex items-center gap-3 text-sm text-[#737686]">
             <div className="flex items-center gap-1">
@@ -110,6 +147,26 @@ export default function PageReaderPage() {
           />
         )}
       </PageContent>
+
+      {moving && (
+        <PagePicker
+          title={`Move ${page.title}`}
+          pages={pages}
+          current={place}
+          disabled={movesWithIt}
+          note={
+            pagesUnder > 0 && (
+              <p className="mb-3 text-[13px] text-[#737686]">
+                {pagesUnder === 1 ? "1 page under it moves with it." : `${pagesUnder} pages under it move with it.`}
+              </p>
+            )
+          }
+          onPick={movePage}
+          onClose={() => setMoving(false)}
+          submitLabel="Move"
+          pendingLabel="Moving..."
+        />
+      )}
     </>
   );
 }

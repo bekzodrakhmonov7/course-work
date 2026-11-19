@@ -8,7 +8,7 @@ from datetime import datetime, timedelta
 from typing import NamedTuple
 from uuid import UUID
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -92,7 +92,9 @@ class Pages:
       - content is stored sanitized to the content schema;
       - a page always has exactly one latest version; a save that changes
         neither title nor content writes nothing, and moving never writes a version;
-      - pages of a hub form a tree: a page cannot go under itself or its child pages;
+      - pages of a hub form a tree: a page cannot go under itself or its child pages,
+        and moving, deleting and restoring a deleted page in one hub are judged one at a
+        time, so changes at once make no cycle and leave no page in view under a deleted one;
       - deleting a page makes it and every page under it that is not deleted yet
         point at one new deletion, restorable for the period of restoring in force then; nothing is erased;
       - a deleted page is out of view: every operation but those on deleted pages
@@ -232,7 +234,12 @@ class Pages:
 
         A page's place is not part of its text: no version is added and the
         search index is not told.
+
+        The move holds the hub's tree until its transaction ends, and the next
+        move, deletion or restoring in the hub waits: two moves arriving at once are judged
+        one after another, so they cannot put two pages each under the other.
         """
+        await self._hold_tree_of(hub_id)
         page = await self.get(hub_id, page_id)
         if parent_id == page.parent_id:
             return page
@@ -278,7 +285,11 @@ class Pages:
         earlier keeps its own deletion. Versions, attachments, their bytes and passages
         stay as they are. Deleting then erases every deleted page of the wiki whose
         time has passed.
+
+        It holds the hub's tree, as a move does, so that a page moved meanwhile goes
+        with it if it was put under it, and stays if it was taken out from under it.
         """
+        await self._hold_tree_of(hub_id)
         await self._require(hub_id, page_id)
         at = self._now()
         deletion = Deletion(
@@ -357,7 +368,11 @@ class Pages:
         the top of the hub. The deletion goes once no page is left in it.
         `PageNotFound` for a page that is not a `deleted_page`, one whose time to be
         restored has passed included.
+
+        It holds the hub's tree, as a move does, so that the page's parent is not deleted
+        between finding it in view and bringing the page back under it.
         """
+        await self._hold_tree_of(hub_id)
         entry = await self.deleted_page(hub_id, page_id)
         tree = await self._tree(hub_id)
         # Restoring is not a change of the page: it keeps its place among the recently changed.
@@ -441,6 +456,11 @@ class Pages:
     async def _require(self, hub_id: UUID, page_id: UUID) -> None:
         if not await self._exists(hub_id, page_id):
             raise PageNotFound()
+
+    async def _hold_tree_of(self, hub_id: UUID) -> None:
+        """Hold the hub's tree until this transaction ends; whoever holds it already is waited for."""
+        key = func.hashtextextended(f"page tree of hub {hub_id}", 0)
+        await self._session.execute(select(func.pg_advisory_xact_lock(key)))
 
     async def _is_under(self, page_id: UUID, ancestor_id: UUID) -> bool:
         """Whether `page_id` sits somewhere below `ancestor_id` in the tree."""
