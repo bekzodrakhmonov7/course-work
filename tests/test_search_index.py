@@ -5,7 +5,9 @@ The `sessions` fixture is in tests/conftest.py.
 """
 
 import asyncio
+import logging
 import math
+import traceback
 import uuid
 from datetime import datetime, timezone
 
@@ -18,6 +20,7 @@ from tests.fakes import (
     FailingEmbedding,
     FakeExtractor,
     FakeProviders,
+    FakeScanModel,
     FakeStorageService,
     fake_embedding,
     make_search_index,
@@ -269,6 +272,45 @@ async def test_a_rate_limited_embedding_provider_keeps_the_old_passages(sessions
     assert outcome.status == "failed"
     assert outcome.passages == 0
     assert await indexed_texts(make_search_index(sessions), hub_id) == ["kept one", "kept two"]
+
+
+SECRET = "sk-the-secret-key"
+
+
+class LeakyEmbedding(FailingEmbedding):
+    """A provider whose every error quotes the key it was sent."""
+
+    async def aembed_documents(self, texts: list[str]) -> list[list[float]]:
+        raise RuntimeError(f"401 invalid key {SECRET}")
+
+    async def aembed_query(self, text: str) -> list[float]:
+        raise RuntimeError(f"401 invalid key {SECRET}")
+
+
+class LeakyScanModel(FakeScanModel):
+    async def _agenerate(self, messages, stop=None, run_manager=None, **kwargs):
+        raise RuntimeError(f"401 invalid key {SECRET}")
+
+
+async def test_a_failing_provider_is_logged_and_raised_by_its_type_never_with_what_it_said(sessions, caplog):
+    caplog.set_level(logging.DEBUG)
+    hub_id = await add_hub(sessions)
+    version_id = await newest_page_version(sessions, await add_page(sessions, hub_id, "some text"))
+    embedding_fails = make_search_index(sessions, embedding=LeakyEmbedding(size=16))
+    scan_fails = make_search_index(sessions, scan_model=LeakyScanModel())
+
+    embedded = await embedding_fails.make_current(version_id)
+    scanned = await scan_fails.make_current(version_id, scanned=True)
+    with pytest.raises(Exception) as searched:
+        await embedding_fails.search("some text", [hub_id])
+
+    assert (embedded.reason, scanned.reason) == (
+        "embedding provider failed (RuntimeError)",
+        "content scan model failed (RuntimeError)",
+    )
+    assert "RuntimeError" in str(searched.value)
+    assert SECRET not in caplog.text
+    assert SECRET not in "".join(traceback.format_exception(searched.value))
 
 
 async def test_a_deleted_page_takes_all_its_passages_along_and_its_version_is_not_made_current(sessions):

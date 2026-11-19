@@ -84,6 +84,11 @@ class SyncOutcome:
     fragments: tuple[Fragment, ...] = ()
 
 
+class QuestionNotEmbedded(Exception):
+    """The hubs' embedding model failed to turn a question into searchable form. `str()` names the type of its failure
+    only, and nothing of the provider's is chained to it: its message may quote what it was sent, its key included."""
+
+
 class _SyncFailed(Exception):
     """An expected failure inside a sync; becomes a `failed` outcome."""
 
@@ -212,7 +217,7 @@ class SearchIndex:
         joined by place (`_ranking.joined_by_place`). Each passage tells its place
         in each list. The caller decides which hubs the asker may read. Returns
         nothing for an empty hub set, asking no model.
-        Unlike sync, a provider or database error here is raised, so nothing is
+        Unlike sync, a provider error (as `QuestionNotEmbedded`) or a database error here is raised, so nothing is
         ever given from word search alone: the caller must be able to tell
         "nothing relevant" from "could not look".
         """
@@ -265,7 +270,10 @@ class SearchIndex:
         given = [await self._model_giver.model(hub_id, Use.embedding) for hub_id in hub_ids]
         if len({(g.provider, g.name) for g in given}) > 1:
             raise ValueError("a search is given hubs of one embedding model only")
-        raw_vector = await given[0].model.aembed_query(question)
+        try:
+            raw_vector = await given[0].model.aembed_query(question)
+        except Exception as exc:
+            raise QuestionNotEmbedded(f"embedding provider failed ({type(exc).__name__})") from None
         # Stored vectors are padded to one width and remember their real length,
         # so the query is padded the same way and matched on its real length.
         return pad_vector(raw_vector), len(raw_vector), Choice(given[0].provider, given[0].name)
@@ -475,7 +483,8 @@ class SearchIndex:
             given = await self._model_giver.model(hub_id, Use.scan)
             by_model = await ask_the_model(given.model, new)
         except Exception as exc:
-            raise _SyncFailed(f"content scan model failed ({type(exc).__name__})") from exc
+            # The type only, and no chain: a provider's message may quote what it was sent, its key included.
+            raise _SyncFailed(f"content scan model failed ({type(exc).__name__})") from None
         return tuple(dict.fromkeys(not_approved(scan(new) + by_model, approved)))
 
     async def _embed(self, hub_id: UUID, texts: list[str]) -> tuple[list[list[float]], int, Choice | None]:
@@ -487,7 +496,8 @@ class SearchIndex:
             given = await self._model_giver.model(hub_id, Use.embedding)
             vectors = await given.model.aembed_documents(texts)
         except Exception as exc:
-            raise _SyncFailed(f"embedding provider failed ({type(exc).__name__})") from exc
+            # The type only, and no chain, as for the scan's model.
+            raise _SyncFailed(f"embedding provider failed ({type(exc).__name__})") from None
         if len(vectors) != len(texts):
             raise _SyncFailed(f"embedding provider returned {len(vectors)} vectors for {len(texts)} passages")
         return [pad_vector(vector) for vector in vectors], len(vectors[0]), Choice(given.provider, given.name)
