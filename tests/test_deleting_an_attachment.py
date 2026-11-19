@@ -42,7 +42,8 @@ async def _page_with_notes(client: WikiClient) -> dict:
 
 async def _found(client: WikiClient, ctx: dict) -> list[str]:
     """Every passage a search of the hub finds, as sorted text."""
-    return sorted(p.text for p in await client.search_index.search("anything", [uuid.UUID(ctx["hub_id"])], limit=50))
+    passages = await client.search_index.meaning_search("anything", [uuid.UUID(ctx["hub_id"])], limit=50)
+    return sorted(p.text for p in passages)
 
 
 def _holding_back_deferred_work(client: WikiClient) -> Deferred:

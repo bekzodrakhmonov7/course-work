@@ -4,6 +4,7 @@ The `sessions` fixture is in tests/conftest.py.
 """
 
 import asyncio
+import math
 import uuid
 from datetime import datetime, timezone
 
@@ -126,7 +127,7 @@ async def remove_attachment(sessions, attachment_id: uuid.UUID) -> None:
 
 async def indexed_texts(index, hub_id: uuid.UUID) -> list[str]:
     """Every passage the index holds for a hub, as sorted text."""
-    return sorted(p.text for p in await index.search("anything", [hub_id], limit=50))
+    return sorted(p.text for p in await index.meaning_search("anything", [hub_id], limit=50))
 
 
 # ---------- sync_page ----------
@@ -564,19 +565,19 @@ async def test_search_in_no_hubs_finds_nothing_and_does_not_call_the_provider(se
     assert await index.search("anything", []) == []
 
 
-async def test_search_returns_at_most_the_requested_number_nearest_first(sessions):
+async def test_search_by_meaning_returns_at_most_the_requested_number_nearest_first(sessions):
     index = make_search_index(sessions)
     hub_id = await add_hub(sessions)
     await index.sync_page(await add_page(sessions, hub_id, "one|two|three|four"))
 
-    found = await index.search("three", [hub_id], limit=3)
+    found = await index.meaning_search("three", [hub_id], limit=3)
 
     assert len(found) == 3
     assert found[0].text == "three"
     assert [p.distance for p in found] == sorted(p.distance for p in found)
 
 
-async def test_passages_from_another_embedding_model_are_not_candidates(sessions):
+async def test_passages_from_another_embedding_model_are_not_candidates_by_meaning(sessions):
     hub_id = await add_hub(sessions)
     page_id = await add_page(sessions, hub_id, "old model passage")
     await make_search_index(sessions, embedding=fake_embedding(size=32)).sync_page(page_id)
@@ -584,8 +585,10 @@ async def test_passages_from_another_embedding_model_are_not_candidates(sessions
     other_model = make_search_index(sessions, embedding=fake_embedding(size=16))
     same_model = make_search_index(sessions, embedding=fake_embedding(size=32))
 
-    assert await other_model.search("old model passage", [hub_id]) == []
-    assert [p.text for p in await same_model.search("old model passage", [hub_id])] == ["old model passage"]
+    assert await other_model.meaning_search("old model passage", [hub_id], limit=8) == []
+    assert [p.text for p in await same_model.meaning_search("old model passage", [hub_id], limit=8)] == [
+        "old model passage"
+    ]
 
 
 # ---------- word search ----------
@@ -795,6 +798,115 @@ async def test_word_search_returns_no_more_passages_than_the_limit(sessions):
 
     assert await ranked_by_words(index, "report QX-17", [hub_id], limit=2) == ["report QX-17", "report a"]
     assert await ranked_by_words(index, "report", [hub_id], limit=0) == []
+
+
+# ---------- search: both searches joined by place ----------
+
+
+class NearestInOrder:
+    """An embedding model by which every question is nearest to `order[0]`, then to `order[1]`, and so on.
+
+    A text not in `order` is the farthest of all.
+    """
+
+    def __init__(self, order: list[str]):
+        self.place = {text: i for i, text in enumerate(order)}
+
+    async def aembed_query(self, query):
+        return [1.0, 0.0]
+
+    async def aembed_documents(self, texts):
+        def vector(text):
+            if text not in self.place:
+                return [-1.0, 0.0]
+            angle = math.radians(0.5 * (self.place[text] + 1))
+            return [math.cos(angle), math.sin(angle)]
+
+        return [vector(text) for text in texts]
+
+
+async def hub_in_meaning_order(sessions, texts: list[str], page: list[str] | None = None):
+    """A hub with one page whose passages are `texts`, nearest in meaning to any question in that order.
+
+    The page holds them in the order of `page`, `texts` when not given.
+    """
+    index = make_search_index(sessions, embedding=NearestInOrder(texts))
+    hub_id = await add_hub(sessions)
+    await index.sync_page(await add_page(sessions, hub_id, "|".join(page or texts)))
+    return index, hub_id
+
+
+async def test_a_passage_thirtieth_by_meaning_and_first_by_words_is_given(sessions):
+    texts = [f"note {i}" for i in range(29)] + ["the QX17 manual"]
+    index, hub_id = await hub_in_meaning_order(sessions, texts)
+
+    given = [p.text for p in await index.search("where is QX17", [hub_id])]
+
+    assert len(given) == 8
+    assert "the QX17 manual" in given
+
+
+def notes(count: int) -> list[str]:
+    return [f"note n{i}" for i in range(1, count + 1)]
+
+
+def reports(count: int) -> list[str]:
+    """Passages holding the word "report": asked "report", word search ranks them in this order."""
+    return [f"report r{i}" for i in range(1, count + 1)]
+
+
+async def test_two_middle_places_stand_above_one_better_place_in_a_single_list(sessions):
+    by_meaning = notes(11) + ["report r9"] + [r for r in reports(20) if r != "report r9"]
+    index, hub_id = await hub_in_meaning_order(sessions, by_meaning, page=notes(11) + reports(20))
+
+    joined = {p.text: p for p in await index.search("report", [hub_id], limit=40)}
+    order = list(joined)
+
+    assert (joined["report r9"].meaning_place, joined["report r9"].word_place) == (12, 9)
+    assert (joined["note n10"].meaning_place, joined["note n10"].word_place) == (10, None)
+    assert order.index("report r9") < order.index("note n10")
+
+
+async def test_every_passage_tells_its_place_in_each_list_or_that_it_was_not_there(sessions):
+    by_meaning = notes(3) + reports(3)
+    index, hub_id = await hub_in_meaning_order(sessions, by_meaning)
+
+    places = {p.text: (p.meaning_place, p.word_place) for p in await index.search("report r3", [hub_id])}
+
+    assert places == {
+        "note n1": (1, None),
+        "note n2": (2, None),
+        "note n3": (3, None),
+        "report r3": (6, 1),
+        "report r1": (4, 2),
+        "report r2": (5, 3),
+    }
+
+
+async def test_a_passage_first_in_both_lists_is_given_first(sessions):
+    by_meaning = ["report r2"] + notes(10) + reports(1)
+    index, hub_id = await hub_in_meaning_order(sessions, by_meaning)
+
+    given = await index.search("report r2", [hub_id])
+
+    assert (given[0].text, given[0].meaning_place, given[0].word_place) == ("report r2", 1, 1)
+
+
+async def test_only_the_twenty_best_of_each_list_take_part_in_the_joining(sessions):
+    index, hub_id = await hub_in_meaning_order(sessions, notes(25) + reports(25))
+
+    joined = sorted(p.text for p in await index.search("report", [hub_id], limit=100))
+
+    assert joined == sorted(notes(20) + reports(20))
+
+
+async def test_a_question_sharing_no_word_with_the_hub_gets_the_eight_nearest_by_meaning_in_order(sessions):
+    index, hub_id = await hub_in_meaning_order(sessions, notes(12))
+
+    given = await index.search("what about zebras", [hub_id])
+
+    assert [p.text for p in given] == notes(8)
+    assert [(p.meaning_place, p.word_place) for p in given] == [(place, None) for place in range(1, 9)]
 
 
 # ---------- wiring: content changes made over HTTP reach the index ----------
