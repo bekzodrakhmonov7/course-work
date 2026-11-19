@@ -11,19 +11,27 @@ A named space that owns a set of pages and a list of members. The unit of access
 _Avoid_: project, space, workspace
 
 **Archived hub**:
-A hub a system administrator has retired. Its members still read it; nobody changes it and no question is answered from it. Archiving is final.
+A hub a system administrator has retired. Its members still read it; nobody changes its pages or attachments and no question is answered from it. Its hub administrators still decide who its members are. Any system administrator may bring it back, and then it is a hub like any other again.
 _Avoid_: closed hub, deleted hub, inactive hub
 
+**Hub under maintenance**:
+A hub whose passages are being rebuilt by another model than the one that made them. Its members still read and change it, but no question is taken in it until the rebuild is complete; then it ends on its own, and nobody can end it sooner. It begins when a hub administrator changes the hub's embedding model, when the model in use is no longer permitted there, or when the installation's default embedding model, which the hub follows, is changed.
+_Avoid_: locked hub, reindexing hub, paused hub
+
 **Page**:
-A document inside a hub, with a title and rich-text content. Viewers see its current version, editors and hub administrators its newest one, always under its current title. Deleting a page makes it a deleted page, with its versions and attachments.
+A document inside a hub, with a title and rich-text content. Viewers see its current version, editors and hub administrators its newest one, always under its current title. Any editor edits any page of the hub, but moves and deletes only a page they created themselves; a hub administrator moves and deletes any. Deleting a page makes it a deleted page, with its versions and attachments.
 _Avoid_: article, document, note
 
 **Child page**:
-A page placed under another page of the same hub, its parent page. Deleting a page deletes its child pages with it, and restoring it brings them back.
+A page placed under another page of the same hub, its parent page. Deleting a page deletes its child pages with it, whoever created them, and restoring it brings them back.
 _Avoid_: subpage, nested page
 
+**Page tree**:
+The pages of a hub arranged by parent page: child pages under their parent, the pages of one level in alphabetical order of title. Moving a page changes only which page it stands under, and takes its child pages along. A viewer sees a page whose parent has no current version yet at the top of the hub.
+_Avoid_: hierarchy, page list (that is the hub's recently changed pages), navigation
+
 **Deleted page**:
-A page taken out of view, out of search and out of answers, but restorable for a limited time: by any hub administrator, or by the editor who deleted it. Restoring undoes that one deletion, child pages that went with it included; a page whose parent is still deleted comes back at the top of the hub. After the time runs out it is gone for good.
+A page taken out of view, out of search and out of answers, but restorable for a limited time: by any hub administrator, or by the editor who created it, unless it was a hub administrator who deleted it. Whoever may restore it may first read it as it was; nobody else sees it at all. Restoring brings the page back with everything under it that was deleted with it and is still deleted, whoever created that; a page whose parent is still deleted comes back at the top of the hub. After the time runs out it is gone for good; the time is one for the whole wiki, set by a system administrator, a change of it leaves pages already deleted as they were, and it keeps running while the hub is archived, though nothing is restored there.
 _Avoid_: trashed page, archived page, removed page
 
 **Version**:
@@ -35,12 +43,16 @@ The version of a page or an attachment that answers come from and that viewers s
 _Avoid_: latest version, live version, published version
 
 **Index status**:
-How far a version has come on its way to being answerable: queued, indexing, done, failed, held by the scan, rejected, skipped (overtaken by a newer version before it became current), or not searchable. Shown to editors and hub administrators only.
+How far a version has come on its way to being answerable: queued, indexing, done, failed, held by the scan, rejected, skipped (overtaken by a newer version before it became current), or not searchable. Failed means the content itself cannot be indexed, such as a damaged file. While it is the wiki's own means that fail, the version stays queued or indexing, marked as delayed, and the wiki keeps trying without limit. Shown to editors and hub administrators only.
 _Avoid_: indexing state, job status, sync status
 
 **Flagged version**:
-A version in which the content scan found text that looks like instructions aimed at the assistant. It is held until a hub administrator approves it, and then becomes current as usual, or rejects it, and then it never becomes current.
+A version in which the content scan found text that looks like instructions aimed at the assistant. It is held until a hub administrator approves it, and then becomes current as usual, or rejects it, with a note to the editor if they wish, and then it never becomes current. Either is decided for the version as a whole. An approval is remembered for the fragments it covered: a later version of the same page or attachment is held only for fragments not yet approved there.
 _Avoid_: quarantined version, suspicious content, blocked upload
+
+**Content scan**:
+The check a new version's text passes before the version can become current, looking for text that looks like instructions aimed at the assistant. It has two parts: a fixed list of patterns, the same in every hub, and a judgement by the hub's scan's model. A version whose scan could not be made waits; it is never made current unscanned.
+_Avoid_: moderation, filter, guardrail, injection check
 
 **Change summary**:
 A short note on what a version changed, written by the editor who saved it or left empty. The wiki writes it itself for a page's first version and for a restore.
@@ -73,16 +85,50 @@ _Avoid_: file type, MIME type, format
 ### Search
 
 **Passage**:
-A stretch of text taken from a page or an attachment, short enough to be found and quoted on its own.
+A stretch of text taken from a page or an attachment, short enough to be found and quoted on its own. It holds content only: the page's title is not in it and is not given to the assistant.
 _Avoid_: chunk, fragment, snippet
 
 **Search index**:
-The searchable record of every hub's content, kept as passages. It follows the content: saving a page or adding an attachment updates it, and deleting either removes their passages. An attachment of a type that is not searchable, such as an image or a legacy Word document, contributes no passages.
+The searchable record of every hub's content, kept as passages. It follows the content: saving a page or adding an attachment updates it, and deleting either takes their passages out of search. An attachment of a type that is not searchable, such as an image or a legacy Word document, contributes no passages.
 _Avoid_: vector store, RAG index, embeddings
 
 **Word search**:
-The part of the search that finds passages sharing words with the question, beside the search by closeness of meaning. A word matches when it is spelled the same or, in English and Lithuanian, is another form of the same word; no word is ignored. It works the same in every hub and has no setting.
-_Avoid_: keyword search, full-text search, lexical search, language rules setting
+The part of the search that finds passages sharing words with the question, beside the search by closeness of meaning. A word is an unbroken run of letters and digits; anything else only separates words, so a code such as INV-2024 is two words. A word matches only when it is spelled the same, ignoring case and the marks on Latin letters: another form of the word is a different word, and no word is ignored. A passage is found when it holds any word of the question that is not common in the hub, and a word rare in the hub counts for more than a less rare one. A word is common in a hub when more than 20 of its passages hold it and they are more than a fifth of the hub's passages; such a word finds nothing by itself. It looks at the text of passages only, so not at a page's title or a file's name. It follows no rules of any language, works the same in every hub and has no setting.
+_Avoid_: keyword search, full-text search, lexical search, language rules, language rules setting
+
+**Closeness limit**:
+How far by meaning the nearest passage may lie from a question before the question ends "not found" without the assistant being asked, provided word search found nothing either. One number for each embedding model, entered by a system administrator from a measurement on prepared questions; a model without one has no such limit, and the assistant alone decides. It is applied to the first question of a chat session only.
+_Avoid_: relevance threshold, similarity threshold, score cutoff, minimum score
+
+### Models
+
+**Provider**:
+A service that runs models for the wiki, registered in the installation's configuration with its models and with its location declared: an on-premises provider or a cloud provider. A system administrator sees the providers and may switch a cloud provider off and on again; while it is off no hub uses its models.
+_Avoid_: vendor, backend, gateway, LLM provider, runtime
+
+**On-premises provider**:
+A provider the organisation declares to run on its own infrastructure; the location is declared, never guessed from the provider's name or address. Its models are permitted in every hub, and it cannot be switched off. One of its answering models and one of its embedding models are the installation's defaults, which a hub starts with and returns to.
+_Avoid_: local provider, self-hosted provider, Ollama (that is one kind of provider)
+
+**Cloud provider**:
+A provider run outside the organisation's infrastructure, by another company. It is registered only with a recorded data-processing agreement, and its models are permitted only in hubs whose model policy is "any configured provider".
+_Avoid_: external provider, remote provider, third-party API, a company's name
+
+**Model policy**:
+A hub's rule of which providers may receive its text, "local only" (on-premises providers only, as every hub starts) or "any configured provider", set by its hub administrator. It governs every model the hub uses: answering, embedding and the scan's model. A model is permitted in a hub when its provider is switched on and is either on-premises or the hub's policy is "any configured provider"; a model not permitted is never used, and no other provider stands in for it.
+_Avoid_: AI policy, privacy mode, data residency, provider policy
+
+**Answering model**:
+The model that writes a hub's answers, one for the whole hub, chosen by its hub administrator among the models its model policy permits; the person asking does not choose. A change takes effect with the next question.
+_Avoid_: generation model, chat model, LLM, the assistant (that is what the members talk to)
+
+**Embedding model**:
+The model that turns a hub's passages and questions into the form the search by closeness of meaning compares, chosen by its hub administrator among the models its model policy permits. A question is compared only with passages made by the hub's own embedding model, so changing it puts the hub under maintenance.
+_Avoid_: indexing model, vectoriser, encoder
+
+**Scan's model**:
+The model that judges a hub's passages for the content scan: the hub's answering model, unless its hub administrator sets another answering model of a permitted provider for the scan.
+_Avoid_: moderation model, classifier, guard model
 
 ### Chat
 
@@ -91,7 +137,7 @@ The assistant's message in reply to a user message. It may still be arriving.
 _Avoid_: response, completion, reply
 
 **Chat Session**:
-A conversation with the assistant inside exactly one hub, visible only to the person who started it and only while they are a member of that hub. Its answers come from that hub alone. Holds an ordered list of messages and the sources each answer cited.
+A conversation with the assistant inside exactly one hub, visible only to the person who started it and only while they are a member of that hub. Its answers come from that hub alone. Holds an ordered list of messages and the sources each answer cited. It has a title, taken from its first question until its owner renames it; renaming leaves it where it stood in the owner's list. While the hub is archived or under maintenance it takes no new question, but its owner still reads it and may rename or delete it.
 _Avoid_: thread, conversation, chat
 
 **Exchange**:
@@ -102,8 +148,12 @@ _Avoid_: turn, round
 One contribution to a chat session, written either by the user or by the assistant. It is the owner's copy of the conversation, separate from the question record the organisation keeps.
 _Avoid_: turn, prompt, entry
 
+**Not found**:
+The way an exchange ends when the hub's content does not answer the question: either nothing found there relates to it, or what was found relates to it but does not answer it. The asker sees one fixed sentence naming the hub, the same in both cases and without sources; the question record keeps which of the two it was. A hub with no content ends every question this way. A question answered in part is answered, not "not found"; a request about an earlier answer of the same chat session is met from that answer.
+_Avoid_: no answer, no results, refusal, fallback, unanswered
+
 **Question record**:
-The organisation's account of one question: who asked, in which hub, what was found, what was answered, by which model, how long it took and how it ended. Kept for a set period whatever the asker does with their chat session, and never changed.
+The organisation's account of one question: who asked, in which hub, what was found, what was answered, by which model, how long it took and how it ended. Made for every question, whatever its end: answered, not found, failed, or stopped by the asker. What was found is kept as the versions the passages came from, not as a copy of their text. Kept for a set period, one for the whole wiki and set by a system administrator, whatever the asker does with their chat session, and never changed. A hub administrator sees the questions of their hub that ended "not found", with which of the two it was and when, and not who asked; a system administrator sees the text of no question.
 _Avoid_: log, audit entry, history
 
 **Source**:
@@ -121,7 +171,7 @@ A user's standing across the whole wiki: `user` or `admin`. A system administrat
 _Avoid_: role (unqualified), system role, permission
 
 **System administrator**:
-A user whose global role is `admin`. May create hubs, send invitations and manage users. The global role gives nothing inside a hub: a system administrator reads, changes and asks only in the hubs they are a member of, by their hub role there. System administrators are peers: any of them may deactivate another or take the role away, and none may do either to themselves.
+A user whose global role is `admin`. May create hubs, archive them and bring them back, send invitations, manage users, and see the providers and switch a cloud provider off and on. The global role gives nothing inside a hub: a system administrator reads, changes and asks only in the hubs they are a member of, by their hub role there. System administrators are peers: any of them may deactivate another or take the role away, and none may do either to themselves.
 _Avoid_: admin (unqualified), administrator (unqualified), global admin, superadmin, owner
 
 **Invitation**:
@@ -153,8 +203,12 @@ The hub role that may change membership and settings of that hub. A hub's last a
 _Avoid_: admin, administrator (unqualified), hub admin, owner
 
 **Hub directory**:
-The one list of all hubs that every system administrator sees: each hub's name, description, whether it is archived, and whether it has an active hub administrator. It shows nothing of a hub's content and nothing of who its members are.
+The one list of all hubs that every system administrator sees: each hub's name, description, whether it is archived, and whether it has an active hub administrator. It is where a hub is archived and brought back. It shows nothing of a hub's content and nothing of who its members are.
 _Avoid_: hub list (that is what a member sees), hub admin panel
+
+**Indexing overview**:
+What every system administrator sees of indexing across the wiki: for each hub, how many versions are waiting, how many are delayed and why, and how far a rebuild of the search index has come. Like the hub directory, it shows nothing of a hub's content: no titles and no text.
+_Avoid_: indexing dashboard, job monitor, queue view
 
 **Session**:
 A signed-in user's authenticated state in the browser, backed by a token. Ends on sign-out or when the server stops accepting the token.
