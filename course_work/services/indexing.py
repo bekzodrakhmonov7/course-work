@@ -15,11 +15,20 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from uuid import UUID
 
-from sqlalchemy import ColumnElement, Select, Update, and_, func, or_, select, true, update
+from sqlalchemy import ColumnElement, Select, Update, and_, func, null, or_, select, true, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from course_work.models import Attachment, AttachmentVersion, IndexingState, IndexingWork, Page, PageVersion
+from course_work.models import (
+    Attachment,
+    AttachmentVersion,
+    IndexingState,
+    IndexingWork,
+    Page,
+    PageVersion,
+    User,
+)
 from course_work.services.attachments import is_searchable
+from course_work.services.content_scan import Fragment, described, record_flag
 from course_work.services.search_index import SearchIndex
 
 logger = logging.getLogger(__name__)
@@ -48,15 +57,17 @@ class Attempt:
     state            done, failed (the content cannot be indexed; not tried again),
                      skipped (a newer version of the page or attachment overtook it),
                      cancelled (abandoned: its page or attachment was deleted or its hub archived
-                     meanwhile, and nothing was made current), or queued
+                     meanwhile, and nothing was made current), held (the content scan flagged it), or queued
                      (to be tried again at `next_attempt_at`)
     failure          why it did not succeed; None unless failed or queued
     next_attempt_at  when it is tried again; None unless queued
+    fragments        what the content scan matched; empty unless held
     """
 
     state: IndexingState
     failure: str | None = None
     next_attempt_at: datetime | None = None
+    fragments: tuple[Fragment, ...] = ()
 
 
 class IndexingWorker:
@@ -72,6 +83,12 @@ class IndexingWorker:
     A rebuild (`write_rebuild_work`) is work for a version that is already current: it stays
     current, answering from its old passages until the last step replaces them, and is
     skipped only once a newer version has been current.
+
+    The text of a new version passes the content scan between extraction and embedding. Work
+    for a version the scan flags ends as held, keeping each fragment the scan matched with the
+    passage it stood in, and the flag is recorded as a security event; it waits, without limit,
+    for a hub administrator (`approve`, `reject`). Neither a rebuild nor the work of an
+    approved version is scanned.
 
     A failure of the wiki's own means (the embedding model unavailable, a
     timeout, the database connection lost) puts the work back, due again after
@@ -111,7 +128,8 @@ class IndexingWorker:
             return None
         if isinstance(taken, Attempt):
             return taken
-        work_id, attempts, page_version_id, attachment_version_id, rebuild = taken
+        work_id, attempts, page_version_id, attachment_version_id, rebuild, approved = taken
+        scanned = not rebuild and not approved
         done = Attempt(IndexingState.done)
 
         async def end_as_done(session: AsyncSession) -> None:
@@ -123,10 +141,12 @@ class IndexingWorker:
             # The version becomes current, or a rebuilt one gets its new passages, in the transaction that ends
             # the work as done.
             if page_version_id is not None:
-                outcome = await self._search_index.make_current(page_version_id, finish=end_as_done, rebuild=rebuild)
+                outcome = await self._search_index.make_current(
+                    page_version_id, finish=end_as_done, rebuild=rebuild, scanned=scanned
+                )
             else:
                 outcome = await self._search_index.make_attachment_current(
-                    attachment_version_id, finish=end_as_done, rebuild=rebuild
+                    attachment_version_id, finish=end_as_done, rebuild=rebuild, scanned=scanned
                 )
         except _Abandoned:
             return Attempt(IndexingState.cancelled)
@@ -139,6 +159,9 @@ class IndexingWorker:
             attempt = Attempt(IndexingState.cancelled)
         elif outcome.status == "superseded":
             attempt = Attempt(IndexingState.skipped)
+        elif outcome.status == "held":
+            attempt = Attempt(IndexingState.held, fragments=outcome.fragments)
+            await self._record_flag(page_version_id, attachment_version_id)
         elif outcome.permanent:
             attempt = Attempt(IndexingState.failed, outcome.reason)
         else:
@@ -157,9 +180,9 @@ class IndexingWorker:
             if attempt is None:
                 await asyncio.sleep(IDLE_SECONDS)
 
-    async def _take(self) -> tuple[UUID, int, UUID | None, UUID | None, bool] | Attempt | None:
+    async def _take(self) -> tuple[UUID, int, UUID | None, UUID | None, bool, bool] | Attempt | None:
         """Mark the due row that has waited longest as taken; its id, its attempts with this one, its
-        page version or attachment version, and whether it is a rebuild.
+        page version or attachment version, whether it is a rebuild, and whether its version was approved.
 
         Work for a version that a newer version of its page or attachment has overtaken, by
         waiting for indexing too or by having been current, ends as skipped at once; a rebuild only
@@ -207,7 +230,35 @@ class IndexingWorker:
             work.state = IndexingState.indexing
             work.due_at = now + TAKEN_FOR
             await session.commit()
-            return work.id, work.attempts, work.page_version_id, work.attachment_version_id, work.rebuild
+            return (
+                work.id, work.attempts, work.page_version_id, work.attachment_version_id, work.rebuild, work.approved
+            )
+
+    async def _record_flag(self, page_version_id: UUID | None, attachment_version_id: UUID | None) -> None:
+        """Record as a security event that the scan flagged the version: who saved it, in which hub, and now."""
+        async with self._sessions() as session:
+            if page_version_id is not None:
+                found = (
+                    await session.execute(
+                        select(PageVersion.version_number, Page.id, null(), Page.hub_id, User.email)
+                        .join(Page, Page.id == PageVersion.page_id)
+                        .outerjoin(User, User.id == PageVersion.created_by_id)
+                        .where(PageVersion.id == page_version_id)
+                    )
+                ).first()
+            else:
+                found = (
+                    await session.execute(
+                        select(AttachmentVersion.version_number, Page.id, Attachment.id, Page.hub_id, User.email)
+                        .join(Attachment, Attachment.id == AttachmentVersion.attachment_id)
+                        .join(Page, Page.id == Attachment.page_id)
+                        .outerjoin(User, User.id == AttachmentVersion.created_by_id)
+                        .where(AttachmentVersion.id == attachment_version_id)
+                    )
+                ).first()
+        if found is not None:
+            number, page_id, attachment_id, hub_id, saved_by = found
+            record_flag(described(number, page_id, attachment_id), hub_id, saved_by, self._now())
 
     def _again(self, attempts: int, failure: str | None) -> Attempt:
         pause = min(FIRST_PAUSE * 2 ** min(attempts - 1, 10), LONGEST_PAUSE)
@@ -224,6 +275,8 @@ class IndexingWorker:
     def _recording(work_id: UUID, attempts: int, attempt: Attempt) -> Update:
         """The statement that records the attempt, as `_finish` says."""
         values: dict = {"state": attempt.state, "failure": attempt.failure}
+        if attempt.state == IndexingState.held:
+            values["fragments"] = [{"fragment": f.fragment, "passage": f.passage} for f in attempt.fragments]
         if attempt.next_attempt_at is not None:
             values["due_at"] = attempt.next_attempt_at
         return (
@@ -267,16 +320,20 @@ async def cancel_waiting_work(session: AsyncSession, pages: ColumnElement[bool])
 
 async def queue_what_was_left(session: AsyncSession, pages: ColumnElement[bool], at: datetime) -> None:
     """Write indexing work, uncommitted and due `at`, for the newest version of each page `pages` selects, and of
-    each of their attachments, that is not current."""
+    each of their attachments, that is not current. The newest is the last version not rejected."""
     page_versions = await session.scalars(
         select(PageVersion.id)
         .join(Page, Page.id == PageVersion.page_id)
         .where(pages, PageVersion.is_latest.is_(True), Page.current_version_id.is_distinct_from(PageVersion.id))
     )
     session.add_all(IndexingWork(page_version_id=version_id, due_at=at) for version_id in page_versions)
+    # The newest is the last version not rejected; a rejected one never becomes current.
+    rejected = select(IndexingWork.attachment_version_id).where(
+        IndexingWork.state == IndexingState.rejected, IndexingWork.attachment_version_id.is_not(None)
+    )
     newest_number = (
         select(func.max(AttachmentVersion.version_number))
-        .where(AttachmentVersion.attachment_id == Attachment.id)
+        .where(AttachmentVersion.attachment_id == Attachment.id, AttachmentVersion.id.not_in(rejected))
         .correlate_except(AttachmentVersion)
         .scalar_subquery()
     )
@@ -331,11 +388,14 @@ NOT_SEARCHABLE = "not_searchable"
 class IndexStatus:
     """How far a version has come on its way to being answerable (GLOSSARY "Index status"), read from its work.
 
-    state            queued, indexing, done, failed, skipped, or `NOT_SEARCHABLE`
+    state            queued, indexing, done, failed, held (by the content scan), rejected, skipped, or
+                     `NOT_SEARCHABLE`
     saved_at         when the version was saved
     reason           why it failed, in words its editor can act on; None unless failed
     delayed          queued or indexing after at least one attempt that did not succeed: the wiki keeps trying
     next_attempt_at  when it is tried again; None unless delayed and queued
+    fragments        what the content scan matched, each with its passage; empty unless held
+    note             the note of the hub administrator who rejected it; None unless rejected
     """
 
     state: str
@@ -343,6 +403,8 @@ class IndexStatus:
     reason: str | None = None
     delayed: bool = False
     next_attempt_at: datetime | None = None
+    fragments: tuple[Fragment, ...] = ()
+    note: str | None = None
 
 
 class TryAgainRefused(Exception):
@@ -380,9 +442,14 @@ async def index_statuses_of_attachments(
     )
 
 
+def newest_number(statuses: dict[int, IndexStatus]) -> int:
+    """The number of the newest of the versions: the last one not rejected, or the last of all if each was."""
+    return max((n for n, status in statuses.items() if status.state != IndexingState.rejected), default=max(statuses))
+
+
 def newest(statuses: dict[int, IndexStatus]) -> IndexStatus:
-    """The index status of the newest of the versions."""
-    return statuses[max(statuses)]
+    """The index status of the newest of the versions (`newest_number`)."""
+    return statuses[newest_number(statuses)]
 
 
 async def try_again(session: AsyncSession, version: PageVersion | AttachmentVersion, *, now: datetime) -> IndexStatus:
@@ -397,7 +464,7 @@ async def try_again(session: AsyncSession, version: PageVersion | AttachmentVers
     status = of_owner[version.version_number]
     if status.state != IndexingState.failed:
         raise TryAgainRefused("Only a version whose indexing failed can be tried again.")
-    if max(of_owner) != version.version_number:
+    if newest_number(of_owner) != version.version_number:
         raise TryAgainRefused("A newer version has been saved since. Only the newest version can be tried again.")
     session.add(work)
     await session.commit()
@@ -413,7 +480,8 @@ async def _statuses(session: AsyncSession, versions: Select) -> dict[UUID, dict[
     searchable. Of the others, the work waiting, or else the last ended, tells. Work cancelled, because the page or
     attachment was deleted or its hub archived, tells only when no other work does: the newest version then reads
     queued, as restoring the page or bringing the hub back queues it, and an older one skipped, as a newer one
-    overtook it.
+    overtook it. A held version reads held only while it is the newest (`newest_number`), and skipped once a newer
+    save overtook it.
     """
     waiting_first = func.coalesce(IndexingWork.state.in_(_WAITING), False).desc()
     cancelled_last = func.coalesce(IndexingWork.state == IndexingState.cancelled, False)
@@ -436,10 +504,13 @@ async def _statuses(session: AsyncSession, versions: Select) -> dict[UUID, dict[
         else:
             of_owner[number] = _status_of(work, saved_at)
     for of_owner in found.values():
+        newest_of_owner = newest_number(of_owner)
         for number, status in of_owner.items():
             if status.state == IndexingState.cancelled:
-                state = IndexingState.queued if number == max(of_owner) else IndexingState.skipped
+                state = IndexingState.queued if number == newest_of_owner else IndexingState.skipped
                 of_owner[number] = IndexStatus(state.value, status.saved_at)
+            elif status.state == IndexingState.held and number != newest_of_owner:
+                of_owner[number] = IndexStatus(IndexingState.skipped.value, status.saved_at)
     return found
 
 
@@ -454,4 +525,6 @@ def _status_of(work: IndexingWork, saved_at: datetime) -> IndexStatus:
         reason=work.failure if work.state == IndexingState.failed else None,
         delayed=delayed,
         next_attempt_at=work.due_at if delayed and work.state == IndexingState.queued else None,
+        fragments=tuple(Fragment(**f) for f in work.fragments or ()) if work.state == IndexingState.held else (),
+        note=work.note if work.state == IndexingState.rejected else None,
     )

@@ -171,10 +171,14 @@ export interface ApiClient {
     restore(hubId: string, pageId: string): Promise<PagePublic>;
   };
   needsAttention: {
-    /** The hub's failed versions that are the newest of their page or attachment, newest saved first; hub administrators only. */
+    /** The hub's failed and held versions that are the newest of their page or attachment, newest saved first; hub administrators only. */
     list(hubId: string): Promise<NeedsAttentionEntry[]>;
-    /** Takes a version off the list; its index status stays failed. Refused in an archived hub. */
+    /** Takes a failed version off the list; its index status stays failed. Refused in an archived hub. */
     takeOff(hubId: string, versionId: string): Promise<void>;
+    /** Approves a held version as a whole: it becomes current once the worker has run. Refused in an archived hub. */
+    approve(hubId: string, versionId: string): Promise<void>;
+    /** Rejects a held version as a whole, with a short note to its editor or none: it never becomes current. Refused in an archived hub. */
+    reject(hubId: string, versionId: string, note: string | null): Promise<void>;
   };
   attachments: {
     upload(hubId: string, pageId: string, file: File): Promise<AttachmentPublic>;
@@ -456,6 +460,10 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
     needsAttention: {
       list: (hubId) => request<NeedsAttentionEntry[]>(`/hubs/${hubId}/needs-attention`),
       takeOff: (hubId, versionId) => request<void>(`/hubs/${hubId}/needs-attention/${versionId}`, { method: "DELETE" }),
+      approve: (hubId, versionId) =>
+        request<void>(`/hubs/${hubId}/needs-attention/${versionId}/approve`, { method: "POST" }),
+      reject: (hubId, versionId, note) =>
+        request<void>(`/hubs/${hubId}/needs-attention/${versionId}/reject`, { method: "POST", body: json({ note }) }),
     },
     attachments: {
       upload: (hubId, pageId, file) => {

@@ -81,7 +81,9 @@ async def test_a_failed_page_save_and_a_failed_upload_are_on_the_list_with_their
                 "attachment_name": "report.pdf",
                 "saved_by": saved_by,
                 "saved_at": failed_attachment_version["created_at"],
+                "state": "failed",
                 "reason": READS_UNREADABLE_FILE,
+                "fragments": [],
             },
             {
                 **page,
@@ -90,7 +92,9 @@ async def test_a_failed_page_save_and_a_failed_upload_are_on_the_list_with_their
                 "attachment_name": None,
                 "saved_by": saved_by,
                 "saved_at": failed_page_version["created_at"],
+                "state": "failed",
                 "reason": READS_UNREADABLE_TEXT,
+                "fragments": [],
             },
         ]
 
