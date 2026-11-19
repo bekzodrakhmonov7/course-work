@@ -1,0 +1,152 @@
+import { describe, expect, it } from "vitest";
+import type { ChatStreamEvent, ModelChoice } from "./types";
+import { createFakeApi, fakeHub, fakeHubModels, fakeMembership, fakePage, fakeUser } from "./fake";
+
+const LOCAL_ANSWERING: ModelChoice = { provider: "local", name: "local-answering" };
+const LOCAL_EMBEDDING: ModelChoice = { provider: "local", name: "bge-m3" };
+const CLOUD_ANSWERING: ModelChoice = { provider: "cloud", name: "cloud-answering" };
+const CLOUD_EMBEDDING: ModelChoice = { provider: "cloud", name: "cloud-embedding" };
+const UNDER_MAINTENANCE = { status: 403, message: "Hub is under maintenance" };
+
+/** The hub "Docs" with one page, its hub administrator signed in, an editor and a system administrator. */
+function hubWithAPage() {
+  const hubAdministrator = fakeUser({ email: "lead@example.com" });
+  const editor = fakeUser({ email: "editor@example.com" });
+  const systemAdministrator = fakeUser({ email: "root@example.com", role: "admin" });
+  const hub = fakeHub({ name: "Docs" });
+  const api = createFakeApi({
+    users: [hubAdministrator, editor, systemAdministrator],
+    hubs: [hub],
+    pages: [fakePage({ hub_id: hub.id })],
+    members: [fakeMembership(hub.id, hubAdministrator.id, "admin"), fakeMembership(hub.id, editor.id, "editor")],
+    currentUser: hubAdministrator,
+  });
+  const as = (user: typeof editor) => ((api.state.currentUser = user), api);
+  return { api, as, hub, hubAdministrator, editor, systemAdministrator };
+}
+
+const named = (models: { provider: string; name: string }[]) => models.map((m) => `${m.provider}/${m.name}`);
+
+async function eventsOf(stream: AsyncIterable<ChatStreamEvent>): Promise<ChatStreamEvent[]> {
+  const events: ChatStreamEvent[] = [];
+  for await (const event of stream) events.push(event);
+  return events;
+}
+
+describe("the fake API keeps a hub's model policy and models, as the server does", () => {
+  it("starts a hub local only with the on-premises defaults, offered only on-premises models, to hub administrators only", async () => {
+    const { api, as, hub, editor } = hubWithAPage();
+
+    const models = await api.hubs.models(hub.id);
+
+    expect(models).toMatchObject({
+      policy: "local_only",
+      answering_model: LOCAL_ANSWERING,
+      embedding_model: LOCAL_EMBEDDING,
+      scan_model: null,
+      maintenance: null,
+      replaced_models: [],
+    });
+    expect(named(models.models)).toEqual(["local/local-answering", "local/bge-m3"]);
+    await expect(as(editor).hubs.models(hub.id)).rejects.toMatchObject({ status: 403, message: "Insufficient hub role" });
+  });
+
+  it("never offers nor takes a model of a switched-off provider, and changes nothing on a refusal", async () => {
+    const { api, as, hub, hubAdministrator, systemAdministrator } = hubWithAPage();
+    api.state.providers = [
+      { name: "cloud", location: "cloud", models: [], switched_on: true, hubs: { answering: 0, scan: 0, embedding: 0 } },
+    ];
+    await as(systemAdministrator).providers.switchOff("cloud");
+    as(hubAdministrator);
+
+    const anyProvider = await api.hubs.changeModels(hub.id, { policy: "any_configured_provider" });
+    await expect(
+      api.hubs.changeModels(hub.id, { answering_model: LOCAL_ANSWERING, scan_model: CLOUD_ANSWERING })
+    ).rejects.toMatchObject({
+      status: 400,
+      message: '"cloud-answering" of provider "cloud" is not permitted: its provider is switched off',
+    });
+
+    expect(named(anyProvider.models)).toEqual(["local/local-answering", "local/bge-m3"]);
+    expect((await api.hubs.models(hub.id)).scan_model).toBeNull();
+  });
+
+  it("refuses a cloud model under local only", async () => {
+    const { api, hub } = hubWithAPage();
+
+    await expect(api.hubs.changeModels(hub.id, { answering_model: CLOUD_ANSWERING })).rejects.toMatchObject({
+      status: 400,
+      message: '"cloud-answering" of provider "cloud" is not permitted by the hub\'s model policy',
+    });
+  });
+
+  it("puts the hub under maintenance for another embedding model: no question until the worker's step", async () => {
+    const { api, as, hub, editor } = hubWithAPage();
+    const session = await api.chat.createSession({ hub_id: hub.id });
+    await api.hubs.changeModels(hub.id, { policy: "any_configured_provider" });
+
+    const changed = await api.hubs.changeModels(hub.id, { embedding_model: CLOUD_EMBEDDING });
+
+    expect(changed.maintenance).toEqual({ rebuilt: 0, left: 1 });
+    expect((await as(editor).hubs.get(hub.id)).under_maintenance).toBe(true);
+    await expect(api.chat.createSession({ hub_id: hub.id })).rejects.toMatchObject(UNDER_MAINTENANCE);
+    await expect(eventsOf(api.chat.sendMessage(session.id, { content: "?" }))).rejects.toMatchObject(UNDER_MAINTENANCE);
+    api.makeCurrent();
+    expect((await api.hubs.get(hub.id)).under_maintenance).toBe(false);
+    expect((await as(editor).chat.createSession({ hub_id: hub.id })).hub_id).toBe(hub.id);
+  });
+
+  it("stops an answer that is arriving when the hub goes under maintenance", async () => {
+    const { api, hub } = hubWithAPage();
+    api.state.chatReplies = [{ type: "token", content: "First" }, { type: "token", content: " second" }, { type: "done" }];
+    const session = await api.chat.createSession({ hub_id: hub.id });
+
+    const events: ChatStreamEvent[] = [];
+    for await (const event of api.chat.sendMessage(session.id, { content: "?" })) {
+      events.push(event);
+      if (events.length === 1) api.state.hubModels[hub.id] = fakeHubModels({ maintenance: { rebuilt: 0, left: 1 } });
+    }
+
+    expect(events).toEqual([
+      { type: "token", content: "First" },
+      { type: "error", content: "Hub is under maintenance" },
+    ]);
+  });
+
+  it("returns every model to the local default on local only, and under maintenance when a cloud model indexed it", async () => {
+    const { api, hub } = hubWithAPage();
+    await api.hubs.changeModels(hub.id, {
+      policy: "any_configured_provider",
+      answering_model: CLOUD_ANSWERING,
+      embedding_model: CLOUD_EMBEDDING,
+      scan_model: CLOUD_ANSWERING,
+    });
+    api.makeCurrent();
+
+    const returned = await api.hubs.changeModels(hub.id, { policy: "local_only" });
+
+    expect(returned).toMatchObject({
+      policy: "local_only",
+      answering_model: LOCAL_ANSWERING,
+      embedding_model: LOCAL_EMBEDDING,
+      scan_model: LOCAL_ANSWERING,
+      maintenance: { rebuilt: 0, left: 1 },
+    });
+  });
+
+  it("forgets the replaced models at the next change, and refuses a change in an archived hub", async () => {
+    const { api, as, hub, hubAdministrator, systemAdministrator } = hubWithAPage();
+    api.state.hubModels[hub.id] = fakeHubModels({ replaced_models: [{ use: "answering", ...CLOUD_ANSWERING }] });
+
+    expect((await api.hubs.models(hub.id)).replaced_models).toEqual([{ use: "answering", ...CLOUD_ANSWERING }]);
+    expect((await api.hubs.changeModels(hub.id, { answering_model: LOCAL_ANSWERING })).replaced_models).toEqual([]);
+
+    await as(systemAdministrator).hubs.archive(hub.id);
+    as(hubAdministrator);
+    expect((await api.hubs.models(hub.id)).policy).toBe("local_only");
+    await expect(api.hubs.changeModels(hub.id, { policy: "any_configured_provider" })).rejects.toMatchObject({
+      status: 403,
+      message: "Hub is read-only",
+    });
+  });
+});

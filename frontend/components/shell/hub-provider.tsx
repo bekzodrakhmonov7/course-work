@@ -2,7 +2,10 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useApi } from "@/components/auth-provider";
-import { toApiError, type ApiError, type HubPublic, type MyHubRole, type PagePublic } from "@/lib/api";
+import { toApiError, type ApiError, type HubRead, type MyHubRole, type PagePublic } from "@/lib/api";
+
+/** How often a hub under maintenance is read again, so that questions return on their own when it ends. */
+export const MAINTENANCE_CHECK_MS = 15_000;
 
 /** The hub the URL points at, in one of four states. Pages below the hub gate only ever see "ready". */
 export type HubState =
@@ -14,18 +17,23 @@ export type HubState =
 export interface ReadyHubState {
   status: "ready";
   hubId: string;
-  hub: HubPublic;
+  hub: HubRead;
   pages: PagePublic[];
   /** Raw role answer. Ask `@/lib/permissions` (or `useHubPermissions()`) what it allows. */
   myRole: MyHubRole;
   /** Refetch the page list after a page was created, renamed, deleted or restored. Keeps the old list on failure. */
   refreshPages: () => Promise<void>;
+  /**
+   * Read the hub again, as when it may have gone under maintenance. Keeps the old hub on failure. Done on its own
+   * every `MAINTENANCE_CHECK_MS` while the hub is under maintenance.
+   */
+  refreshHub: () => Promise<void>;
 }
 
 type Loaded =
   | { status: "idle" }
   | { status: "loading"; hubId: string }
-  | { status: "ready"; hubId: string; hub: HubPublic; pages: PagePublic[]; myRole: MyHubRole }
+  | { status: "ready"; hubId: string; hub: HubRead; pages: PagePublic[]; myRole: MyHubRole }
   | { status: "error"; hubId: string; error: ApiError };
 
 const HubContext = createContext<HubState | null>(null);
@@ -72,18 +80,37 @@ export function HubProvider({ hubId, children }: { hubId: string | null; childre
     }
   }, [api, hubId]);
 
+  const refreshHub = useCallback(async () => {
+    if (!api || !hubId) return;
+    const ticket = ticketRef.current;
+    try {
+      const hub = await api.hubs.get(hubId);
+      if (ticketRef.current !== ticket) return;
+      setState((s) => (s.status === "ready" && s.hubId === hubId ? { ...s, hub } : s));
+    } catch (err) {
+      console.error("Failed to refresh the hub:", err);
+    }
+  }, [api, hubId]);
+
+  const underMaintenance = state.status === "ready" && state.hub.under_maintenance;
+  useEffect(() => {
+    if (!underMaintenance) return;
+    const timer = setInterval(() => void refreshHub(), MAINTENANCE_CHECK_MS);
+    return () => clearInterval(timer);
+  }, [underMaintenance, refreshHub]);
+
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
 
   const value = useMemo<HubState>(() => {
     switch (state.status) {
       case "ready":
-        return { ...state, refreshPages };
+        return { ...state, refreshPages, refreshHub };
       case "error":
         return { ...state, retry };
       default:
         return state;
     }
-  }, [state, refreshPages, retry]);
+  }, [state, refreshPages, refreshHub, retry]);
 
   return <HubContext.Provider value={value}>{children}</HubContext.Provider>;
 }

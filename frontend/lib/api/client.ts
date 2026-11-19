@@ -16,7 +16,10 @@ import type {
   HubMemberPublic,
   HubMembershipAssignPayload,
   HubMembershipPublic,
+  HubModels,
+  HubModelsChange,
   HubPublic,
+  HubRead,
   HubsByUse,
   IndexStatusPublic,
   IndexingOverview,
@@ -127,7 +130,7 @@ export interface ApiClient {
   };
   hubs: {
     list(): Promise<HubPublic[]>;
-    get(hubId: string): Promise<HubPublic>;
+    get(hubId: string): Promise<HubRead>;
     create(payload: HubCreatePayload): Promise<HubPublic>;
     myRole(hubId: string): Promise<MyHubRole>;
     /** The hub's members with their names and email addresses, for its hub administrators. */
@@ -139,6 +142,13 @@ export interface ApiClient {
      * Refused for the hub's last active hub administrator.
      */
     removeMember(hubId: string, userId: string): Promise<void>;
+    /** The hub's model policy and models, for its hub administrators, archived hub or not. */
+    models(hubId: string): Promise<HubModels>;
+    /**
+     * Changes them, refused in an archived hub and with 400 for a model the policy does not permit. Another embedding
+     * model, or "local only" while a cloud model indexes the hub, puts it under maintenance.
+     */
+    changeModels(hubId: string, change: HubModelsChange): Promise<HubModels>;
     /** The hub directory: every hub, for system administrators only. */
     directory(): Promise<HubDirectoryEntry[]>;
     /**
@@ -447,7 +457,7 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
     },
     hubs: {
       list: () => request<HubPublic[]>("/hubs"),
-      get: (hubId) => request<HubPublic>(`/hubs/${hubId}`),
+      get: (hubId) => request<HubRead>(`/hubs/${hubId}`),
       create: (payload) => request<HubPublic>("/hubs", { method: "POST", body: json(payload) }),
       myRole: (hubId) => request<MyHubRole>(`/hubs/${hubId}/my-role`),
       listMembers: (hubId) => request<HubMemberPublic[]>(`/hubs/${hubId}/members`),
@@ -455,6 +465,9 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
         request<HubMemberPublic>(`/hubs/${hubId}/members`, { method: "POST", body: json(payload) }),
       removeMember: (hubId, userId) =>
         request<void>(`/hubs/${hubId}/members/${userId}`, { method: "DELETE" }),
+      models: (hubId) => request<HubModels>(`/hubs/${hubId}/models`),
+      changeModels: (hubId, change) =>
+        request<HubModels>(`/hubs/${hubId}/models`, { method: "PATCH", body: json(change) }),
       directory: () => request<HubDirectoryEntry[]>("/admin/hubs"),
       nameHubAdministrator: (hubId, userId) =>
         request<HubMembershipPublic>(`/admin/hubs/${hubId}/hub-administrator`, {

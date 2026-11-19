@@ -76,6 +76,23 @@ async def test_moving_to_another_providers_model_of_the_same_name_puts_the_hub_u
     assert client.providers.cloud.embedding.received == ["Oolong is steeped at 90 degrees"]
 
 
+async def test_every_member_reads_on_the_hub_whether_it_is_under_maintenance_until_the_last_version_is_rebuilt(client):
+    hub = await _hub(client)
+    await hub.create("Oolong is steeped at 90 degrees")
+    await run_the_worker(client)
+
+    async def said() -> list[bool]:
+        read = [await client.get(f"/hubs/{hub.id}", headers=who) for who in (hub.viewer, hub.editor, hub.admin)]
+        assert all(r.status_code == 200 for r in read), [r.text for r in read]
+        return [r.json()["under_maintenance"] for r in read]
+
+    assert await said() == [False, False, False]
+    await _change(hub, policy="any_configured_provider", embedding_model=CLOUD_EMBEDDING)
+    assert await said() == [True, True, True]
+    await run_the_worker(client)
+    assert await said() == [False, False, False]
+
+
 async def _hub_with_a_chat_session(client):
     """A hub with a page indexed by the on-premises model, and a chat session its viewer started: `hub.session_id`."""
     hub = await _hub(client)

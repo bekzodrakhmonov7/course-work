@@ -237,6 +237,12 @@ class HubPublic(BaseModel):
     updated_at: datetime
 
 
+class HubRead(HubPublic):
+    """A hub as a member reads it: with whether it is under maintenance, which every member is shown."""
+
+    under_maintenance: bool
+
+
 class ModelChoice(BaseModel):
     """A registered model as a hub names it: its provider's name and its own."""
 

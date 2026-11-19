@@ -12,6 +12,7 @@ from course_work.hub_access import HubAccess
 from course_work.services.ai.factory import Use
 from course_work.services.ai.model_policy import ModelPolicy, ModelRefused, switched_off
 from course_work.services.indexing import write_rebuild_work
+from course_work.services.maintenance import under_maintenance
 from course_work.hub_administrators import (
     get_user_to_add_by_email,
     get_user_to_name_hub_administrator,
@@ -26,6 +27,7 @@ from course_work.schemas import (
     HubModels,
     HubModelsChange,
     HubPublic,
+    HubRead,
     MyHubRoleResponse,
 )
 
@@ -70,12 +72,17 @@ async def list_hubs(
     return list(result)
 
 
-@router.get("/{hub_id}", response_model=HubPublic)
+@router.get("/{hub_id}", response_model=HubRead)
 async def read_hub(
     hub_id: UUID,
+    session: AsyncSession = Depends(get_db),
     hub_access: HubAccess = Depends(get_hub_access),
-) -> Hub:
-    return (await hub_access.read(hub_id)).hub
+    model_policy: ModelPolicy = Depends(get_model_policy),
+) -> HubRead:
+    """The hub, for every member: with whether it is under maintenance, so that the question box can say so."""
+    hub = (await hub_access.read(hub_id)).hub
+    maintenance = await under_maintenance(session, model_policy, [hub.id])
+    return HubRead(**HubPublic.model_validate(hub).model_dump(), under_maintenance=hub.id in maintenance)
 
 
 @router.get("/{hub_id}/my-role", response_model=MyHubRoleResponse)
