@@ -36,6 +36,11 @@ export interface PeriodOfRestoring {
   restorable_days: number;
 }
 
+/** For how many days a question record is kept, as system administrators read and set it: 1 to 3650 whole days. */
+export interface QuestionRecordsPeriod {
+  kept_days: number;
+}
+
 /** The wiki-wide settings of two-step sign-in, as system administrators read and change them. */
 export interface TwoStepSignInSettings {
   /** The two-step sign-in requirement. */

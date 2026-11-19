@@ -23,6 +23,7 @@ from course_work.services.pages import (
     DeletedPage,
     DeletedTree,
 )
+from course_work.services.question_records import KEPT_DAYS_AT_LEAST, KEPT_DAYS_AT_MOST
 from course_work.services.two_step_sign_in import REMEMBERED_BROWSER_DAYS_AT_LEAST, REMEMBERED_BROWSER_DAYS_AT_MOST
 
 
@@ -167,6 +168,12 @@ class PeriodOfRestoringPublic(BaseModel):
     """The period of restoring, as system administrators read and set it: 1 to 365 whole days, never empty."""
 
     restorable_days: int = Field(strict=True, ge=RESTORABLE_DAYS_AT_LEAST, le=RESTORABLE_DAYS_AT_MOST)
+
+
+class QuestionRecordsPeriodPublic(BaseModel):
+    """For how many days a question record is kept, as system administrators read and set it: 1 to 3650 whole days."""
+
+    kept_days: int = Field(strict=True, ge=KEPT_DAYS_AT_LEAST, le=KEPT_DAYS_AT_MOST)
 
 
 class InvitationCreate(BaseModel):

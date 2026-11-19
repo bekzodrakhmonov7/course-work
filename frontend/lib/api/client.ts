@@ -35,6 +35,7 @@ import type {
   PasswordChangePayload,
   PasswordResetPayload,
   PeriodOfRestoring,
+  QuestionRecordsPeriod,
   SignInPayload,
   SignInResult,
   TokenResponse,
@@ -241,6 +242,12 @@ export interface ApiClient {
     get(): Promise<PeriodOfRestoring>;
     /** Sets it, 1 to 365 days, for deletions made from now on. Resolves with the period as it is now. */
     set(restorableDays: number): Promise<PeriodOfRestoring>;
+  };
+  questionRecordsPeriod: {
+    /** For how many days a question record is kept, for system administrators only. */
+    get(): Promise<QuestionRecordsPeriod>;
+    /** Sets it, 1 to 3650 days, for records made from now on. Resolves with the period as it is now. */
+    set(keptDays: number): Promise<QuestionRecordsPeriod>;
   };
   invitations: {
     /** Emails the address an invitation. Fails, creating nothing, when the email cannot be sent. */
@@ -536,6 +543,14 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
         request<PeriodOfRestoring>("/admin/period-of-restoring", {
           method: "PUT",
           body: json({ restorable_days: restorableDays }),
+        }),
+    },
+    questionRecordsPeriod: {
+      get: () => request<QuestionRecordsPeriod>("/admin/question-records-period"),
+      set: (keptDays) =>
+        request<QuestionRecordsPeriod>("/admin/question-records-period", {
+          method: "PUT",
+          body: json({ kept_days: keptDays }),
         }),
     },
     invitations: {
