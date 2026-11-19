@@ -27,7 +27,7 @@ from course_work.services.attachments import is_searchable
 from course_work.services.content_scan import Fragment, ask_the_model, not_approved, scan
 
 from ._extractor import ExtractionError
-from ._ranking import Passage, joined_by_place, nearest_passages, passages_holding_words
+from ._ranking import Found, Passage, joined_by_place, nearest_passages, passages_holding_words
 from ._vectors import pad_vector
 from ._words import words
 
@@ -200,12 +200,13 @@ class SearchIndex:
 
     # ----- finding passages -----
 
-    async def search(self, question: str, hub_ids: Iterable[UUID], limit: int = PASSAGES_GIVEN) -> list[Passage]:
+    async def search(self, question: str, hub_ids: Iterable[UUID], limit: int = PASSAGES_GIVEN) -> Found:
         """The `limit` best passages within `hub_ids` by meaning and by words together, best first.
 
         Both searches get `question` as it is; the `CANDIDATES` best of each are
         joined by place (`_ranking.joined_by_place`). Each passage tells its place
-        in each list. The caller decides which hubs the asker may read. Returns
+        in each list, and the result tells what the two lists held before the
+        joining (`Found`). The caller decides which hubs the asker may read. Returns
         nothing for an empty hub set or when no embedding model is configured.
         Unlike sync, a provider or database error here is raised, so nothing is
         ever given from word search alone: the caller must be able to tell
@@ -214,11 +215,15 @@ class SearchIndex:
         hub_ids = list(hub_ids)
         query = await self._query(question, hub_ids)
         if query is None:
-            return []
+            return Found([], nearest=None, by_words=False)
         async with self._sessions() as session:
             by_meaning = await nearest_passages(session, hub_ids, *query, CANDIDATES)
             by_words = await passages_holding_words(session, hub_ids, words(question), query[1], CANDIDATES)
-        return joined_by_place(by_meaning, by_words, limit)
+        return Found(
+            joined_by_place(by_meaning, by_words, limit),
+            nearest=by_meaning[0].distance if by_meaning else None,
+            by_words=bool(by_words),
+        )
 
     async def meaning_search(self, question: str, hub_ids: Iterable[UUID], limit: int) -> list[Passage]:
         """The `limit` passages nearest in meaning to `question` within `hub_ids`, nearest first.

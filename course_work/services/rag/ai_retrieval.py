@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from course_work.models import Attachment, ChatMessage, ChatMessageRole, NotFoundReason, Page
 from course_work.schemas import ChatSource
 from course_work.services.ai.factory import get_llm
-from course_work.services.search_index import Passage, SearchIndex
+from course_work.services.search_index import Found, Passage, SearchIndex
 
 SYSTEM_PROMPT_TEMPLATE = """You are the assistant of a knowledge management system. You answer questions about the content of one hub of it, which is given to you as the passages in the context below.
 
@@ -139,11 +139,11 @@ async def retrieve_context(
     session: AsyncSession,
     query: str,
     hub_id: UUID,
-) -> tuple[list[Passage], list[ChatSource]]:
+) -> tuple[Found, list[ChatSource]]:
     """AI Retrieval Logic: find the passages of one hub relevant to `query`, best first.
 
     They are what the search index gives: the best of the search by meaning and
-    the word search joined (`SearchIndex.search`).
+    the word search joined, with what each held before the joining (`SearchIndex.search`).
 
     Access is the caller's to decide: the question comes from a chat session,
     which is only found while its owner is a member of its hub. The search

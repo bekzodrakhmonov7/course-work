@@ -186,6 +186,79 @@ async def test_a_later_request_about_an_earlier_answer_goes_to_the_model_with_th
     ]
 
 
+# ---------- the closeness limit: the first step, without the model (docs/adr/0016) ----------
+# The fake embedding gives equal texts equal vectors and others vectors far apart, so a question that is not the
+# page's own text lies farther than 0.01 from it and within 2, the largest cosine distance.
+
+FAR = 0.01
+EVERYTHING_IS_NEAR = 2.0
+
+
+def closeness_limit(monkeypatch, limit: float | None):
+    monkeypatch.setattr(get_settings(), "ai_embedding_closeness_limit", limit)
+
+
+async def test_a_first_question_far_from_every_passage_and_sharing_no_word_ends_unrelated_without_the_model(
+    client: WikiClient, monkeypatch
+):
+    closeness_limit(monkeypatch, FAR)
+    token, _, session_id = await handbook(client)
+
+    events, given = await ask(client, token, session_id, "What about holidays?", ["Holidays are..."])
+
+    assert given == []
+    assert [(e["type"], e["content"]) for e in events] == [("token", SENTENCE), ("done", None)]
+    assert (await stored(client, token, session_id))[1] == ("assistant", SENTENCE, [])
+    [record] = await records(client)
+    assert (record.end, record.reason, record.model, record.answer) == ("not_found", "unrelated", None, SENTENCE)
+    [found] = record.found
+    assert found["distance"] > FAR and (found["meaning_place"], found["word_place"]) == (1, None)
+
+
+@pytest.mark.parametrize(
+    ("question", "limit"),
+    [
+        ("Holidays in the handbook?", FAR),
+        ("What about holidays?", EVERYTHING_IS_NEAR),
+        ("What about holidays?", None),
+    ],
+    ids=["far, but word search found a passage", "within the limit", "no limit"],
+)
+async def test_a_first_question_the_limit_does_not_end_goes_to_the_model(
+    client: WikiClient, monkeypatch, question: str, limit: float | None
+):
+    closeness_limit(monkeypatch, limit)
+    token, _, session_id = await handbook(client)
+
+    events, given = await ask(client, token, session_id, question, ["The handbook says nothing of holidays."])
+
+    assert len(given) == 1
+    assert [e["type"] for e in events] == ["sources", "token", "done"]
+
+
+async def test_a_later_question_of_the_session_is_never_ended_by_the_limit(client: WikiClient, monkeypatch):
+    closeness_limit(monkeypatch, FAR)
+    token, _, session_id = await handbook(client)
+    await ask(client, token, session_id, "handbook text", ["It is a handbook."])
+
+    events, given = await ask(client, token, session_id, "What about holidays?", ["[[NOT FOUND: unanswered]]"])
+
+    assert len(given) == 1
+    assert [(r.end, r.reason) for r in await records(client)] == [("answered", None), ("not_found", "unanswered")]
+
+
+async def test_a_change_of_the_limit_holds_from_the_next_question_without_a_rebuild(client: WikiClient, monkeypatch):
+    token, hub_id, session_id = await handbook(client)
+    _, given = await ask(client, token, session_id, "What about holidays?", ["Nothing of holidays."])
+    assert len(given) == 1
+
+    closeness_limit(monkeypatch, FAR)  # the worker does not run again: nothing is rebuilt
+    _, given = await ask(client, token, await start_session(client, token, hub_id), "What about holidays?", ["..."])
+
+    assert given == []
+    assert [(r.end, r.reason) for r in await records(client)] == [("answered", None), ("not_found", "unrelated")]
+
+
 async def test_a_mark_after_leading_white_space_is_still_at_the_beginning(client: WikiClient):
     token, _, session_id = await handbook(client)
 
