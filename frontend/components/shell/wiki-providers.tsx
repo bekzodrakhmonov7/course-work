@@ -5,6 +5,7 @@ import { useParams } from "next/navigation";
 import { HubListProvider } from "./hub-list-provider";
 import { HubProvider } from "./hub-provider";
 import { ChatSessionsProvider } from "./chat-sessions-provider";
+import { NeedsAttentionProvider } from "./needs-attention-provider";
 
 /**
  * Shell-level state, in one place so the nesting order is fixed. The active
@@ -17,7 +18,9 @@ export function WikiProviders({ children }: { children: ReactNode }) {
   return (
     <HubListProvider>
       <HubProvider hubId={hubId}>
-        <ChatSessionsProvider hubId={hubId}>{children}</ChatSessionsProvider>
+        <NeedsAttentionProvider>
+          <ChatSessionsProvider hubId={hubId}>{children}</ChatSessionsProvider>
+        </NeedsAttentionProvider>
       </HubProvider>
     </HubListProvider>
   );

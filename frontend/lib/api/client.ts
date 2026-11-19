@@ -24,6 +24,7 @@ import type {
   InvitationPublic,
   Me,
   MyHubRole,
+  NeedsAttentionEntry,
   PageCreatePayload,
   PagePublic,
   PageUpdatePayload,
@@ -168,6 +169,12 @@ export interface ApiClient {
     get(hubId: string, pageId: string): Promise<DeletedPageRead>;
     /** Brings a listed deleted page back with the pages that went with it; answers with the page. */
     restore(hubId: string, pageId: string): Promise<PagePublic>;
+  };
+  needsAttention: {
+    /** The hub's failed versions that are the newest of their page or attachment, newest saved first; hub administrators only. */
+    list(hubId: string): Promise<NeedsAttentionEntry[]>;
+    /** Takes a version off the list; its index status stays failed. Refused in an archived hub. */
+    takeOff(hubId: string, versionId: string): Promise<void>;
   };
   attachments: {
     upload(hubId: string, pageId: string, file: File): Promise<AttachmentPublic>;
@@ -445,6 +452,10 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
       get: (hubId, pageId) => request<DeletedPageRead>(`/hubs/${hubId}/deleted-pages/${pageId}`),
       restore: (hubId, pageId) =>
         request<PagePublic>(`/hubs/${hubId}/deleted-pages/${pageId}/restore`, { method: "POST" }),
+    },
+    needsAttention: {
+      list: (hubId) => request<NeedsAttentionEntry[]>(`/hubs/${hubId}/needs-attention`),
+      takeOff: (hubId, versionId) => request<void>(`/hubs/${hubId}/needs-attention/${versionId}`, { method: "DELETE" }),
     },
     attachments: {
       upload: (hubId, pageId, file) => {

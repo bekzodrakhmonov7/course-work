@@ -343,6 +343,8 @@ class IndexingWork(Base):
     due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     # Why the last attempt did not succeed; empty while none has failed.
     failure: Mapped[str | None] = mapped_column(Text)
+    # Whether a hub administrator took the failure off the "needs attention" list; a later failure is on it again.
+    taken_off_the_list: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
 
     page_version: Mapped[PageVersion | None] = relationship()
 
