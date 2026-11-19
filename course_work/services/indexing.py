@@ -95,7 +95,7 @@ class IndexingWorker:
     connection lost) puts the work back, due again after
     a pause that grows from `FIRST_PAUSE` to `LONGEST_PAUSE`, without a limit
     on the attempts. A failure of the content
-    itself (text that cannot be extracted) ends the work as failed at once.
+    itself (text that cannot be extracted, or a file that holds none) ends the work as failed at once.
 
     Work cancelled while a worker does it, because its page or attachment was deleted or its hub archived
     (`cancel_waiting_work`), is abandoned when the worker next looks, at the latest in the transaction that

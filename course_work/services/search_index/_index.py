@@ -32,10 +32,15 @@ from ._vectors import pad_vector
 
 logger = logging.getLogger(__name__)
 
-# Why the indexing of a version whose text cannot be read failed, in words its editor can act on.
+# Why the indexing of a version whose text cannot be read, or of a file that holds none, failed, in words its editor
+# can act on.
 UNREADABLE_FILE = (
     "The file could not be read. It may be damaged or protected by a password: "
     "upload a copy that opens on your computer as a new version."
+)
+NO_TEXT_IN_FILE = (
+    "The file holds no text to search: it may be a scan or a picture of a page. "
+    "Upload a copy whose text can be selected as a new version."
 )
 UNREADABLE_PAGE = (
     "The text of this version could not be read. Save the page again, "
@@ -48,7 +53,8 @@ class SyncOutcome:
     """What a sync did to the index.
 
     indexed     the passages were replaced with `passages` new ones
-    cleared     the content has no text; its passages were removed
+    cleared     the page version has no text; its passages were removed (a file
+                of a searchable type with no text is a permanent `failed`)
     removed     the page or attachment no longer exists; its passages were removed
     superseded  a newer version of the page or the attachment became current
                 while this sync ran; nothing was written
@@ -422,7 +428,11 @@ class SearchIndex:
             data = await self._storage.download_file(path)
         except Exception as exc:
             raise _SyncFailed(f"download failed ({type(exc).__name__})") from exc
-        return await self._extract(UNREADABLE_FILE, self._extractor.file, data, content_type, filename)
+        texts = await self._extract(UNREADABLE_FILE, self._extractor.file, data, content_type, filename)
+        if not texts:
+            # A file of a searchable type that holds no text cannot be indexed, as a damaged one cannot.
+            raise _SyncFailed(NO_TEXT_IN_FILE, permanent=True)
+        return texts
 
     async def _extract(self, unreadable: str, extract: Callable[..., list[str]], *args: Any) -> list[str]:
         """The passage texts `extract` gives; a permanent failure, with the reason `unreadable`, when it cannot read

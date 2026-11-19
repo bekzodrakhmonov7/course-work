@@ -10,7 +10,7 @@ import uuid
 from urllib.parse import unquote
 
 from course_work.models import IndexingState
-from course_work.services.search_index import UNREADABLE_FILE
+from course_work.services.search_index import NO_TEXT_IN_FILE, UNREADABLE_FILE
 from tests.api import WikiClient, auth_header, login, run_the_worker, wiki_client
 from tests.fakes import FakeExtractor, FakeStorageService, UnreliableEmbedding
 from tests.test_auth_hubs_pages import _setup_hub_with_members
@@ -210,6 +210,40 @@ async def test_an_unreadable_pdf_fails_at_once_and_the_earlier_version_still_ans
         assert await hub.answered_from() == ["oolong"]
         assert (await hub.download(attachment["id"], hub.viewer)).content == FIRST
         assert await hub.versions(attachment["id"], hub.viewer) == [(1, True)]
+
+
+async def test_a_file_of_a_searchable_type_that_holds_no_text_fails_at_once_and_the_earlier_version_stays_current(
+    client,
+):
+    hub = await _hub(client)
+    attachment = await hub.upload("notes.txt", b"oolong")
+    await run_the_worker(client)
+
+    # The fake extractor finds no passage in it.
+    await hub.upload("notes.txt", b"|")
+    attempt = await client.worker.step()
+
+    assert (attempt.state, attempt.failure) == (IndexingState.failed, NO_TEXT_IN_FILE)
+    assert await _attempts(client) == []
+    assert await hub.answered_from() == ["oolong"]
+    assert (await hub.download(attachment["id"], hub.viewer)).content == b"oolong"
+    assert await hub.versions(attachment["id"], hub.viewer) == [(1, True)]
+
+
+async def test_a_page_version_with_no_text_still_becomes_current_with_no_passages(client):
+    hub = await _hub(client)
+    saved = await client.patch(f"/hubs/{hub.id}/pages/{hub.page_id}", headers=hub.editor, json={"content": "oolong"})
+    assert saved.status_code == 200, saved.text
+    await run_the_worker(client)
+
+    saved = await client.patch(f"/hubs/{hub.id}/pages/{hub.page_id}", headers=hub.editor, json={"content": ""})
+    assert saved.status_code == 200, saved.text
+
+    assert await _attempts(client) == [IndexingState.done]
+    read = (await client.get(f"/hubs/{hub.id}/pages/{hub.page_id}", headers=hub.viewer)).json()
+    assert (read["content"], read["latest_version_number"]) == ("", 3)
+    found = await client.search_index.search("anything", [uuid.UUID(hub.id)], limit=50)
+    assert [p.text for p in found if p.source_type == "page"] == []
 
 
 # ---------- types that give no passages ----------
