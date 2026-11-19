@@ -27,6 +27,7 @@ import type {
   Me,
   MyHubRole,
   NeedsAttentionEntry,
+  NotFoundQuestion,
   UserBrief,
   PagePublic,
   PageVersionPublic,
@@ -136,6 +137,8 @@ export interface FakeApiState {
   indexing: Record<string, Omit<IndexingOverviewHub, "id" | "name">>;
   /** How many times delayed work was hurried. */
   hurried: number;
+  /** The questions of each hub that ended "not found", by the hub's id. Seed it: the fake keeps no question records. */
+  notFoundQuestions: Record<string, NotFoundQuestion[]>;
   /** Whether the session of `currentUser` is a set-up session: good for setting up an authenticator and nothing else. */
   setUpSession: boolean;
 }
@@ -329,6 +332,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     restorableDays: RESTORABLE_DAYS,
     indexing: {},
     hurried: 0,
+    notFoundQuestions: {},
     setUpSession: false,
     ...seed,
   };
@@ -1304,6 +1308,12 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
           state.deletions = state.deletions.filter((d) => d.id !== deletionId);
         }
         return restored;
+      },
+    },
+    notFoundQuestions: {
+      list: async (hubId) => {
+        requireHubAdministrator(hubId);
+        return [...(state.notFoundQuestions[hubId] ?? [])].sort((a, b) => b.asked_at.localeCompare(a.asked_at));
       },
     },
     needsAttention: {

@@ -304,6 +304,14 @@ export interface NeedsAttentionEntry {
   fragments: ScanFragment[];
 }
 
+/** A question of the hub that ended "not found", as its hub administrators are served it: never who asked. */
+export interface NotFoundQuestion {
+  question: string;
+  /** `unrelated`: nothing found relates to it; `unanswered`: what was found relates to it but does not answer it. */
+  reason: "unrelated" | "unanswered";
+  asked_at: string;
+}
+
 /** A deleted page as the list of deleted pages shows it. */
 export interface DeletedPagePublic {
   id: string;

@@ -10,6 +10,7 @@ from course_work.models import (
     HubMembership,
     HubRole,
     InvitationStatus,
+    NotFoundReason,
     TwoStepSignInRequirement,
     User,
 )
@@ -505,6 +506,16 @@ class NeedsAttentionEntry(BaseModel):
     reason: str | None
     # What the content scan matched, each with the passage it stood in; empty for a failed version.
     fragments: list[FragmentPublic]
+
+
+class NotFoundQuestion(BaseModel):
+    """A question of the hub that ended "not found", as its hub administrators are served it: never who asked."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    question: str
+    reason: NotFoundReason
+    asked_at: datetime
 
 
 class DeletedPageInTree(BaseModel):

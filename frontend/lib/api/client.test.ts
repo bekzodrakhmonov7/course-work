@@ -151,6 +151,16 @@ describe("createApiClient: requests", () => {
     expect(init.headers).toMatchObject({ Authorization: "Bearer tok-1" });
   });
 
+  it("reads the hub's not found questions with the session", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => Response.json([]));
+    const { client } = makeClient(fetchMock);
+
+    expect(await client.notFoundQuestions.list("h1")).toEqual([]);
+    const { url, init } = lastRequest(fetchMock);
+    expect(url).toBe("/api/hubs/h1/not-found-questions");
+    expect(init.headers).toMatchObject({ Authorization: "Bearer tok-1" });
+  });
+
   it("approves a held version and rejects one with a note, with the session", async () => {
     const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => new Response(null, { status: 204 }));
     const { client } = makeClient(fetchMock);
