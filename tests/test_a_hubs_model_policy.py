@@ -12,9 +12,9 @@ import logging
 import pytest
 from sqlalchemy import update
 
-from course_work.models import Hub, HubModelPolicy
+from course_work.models import Hub, ModelPolicy
 from course_work.services.ai.factory import Use
-from course_work.services.ai.model_policy import ModelRefused
+from course_work.services.ai.model_giver import ModelRefused
 from tests.api import add_system_administrator, add_user, run_the_worker, signed_in
 from tests.fakes import FakeProviders
 from tests.test_every_model_is_asked_of_one_module import ask
@@ -27,7 +27,7 @@ _NAMES = {Use.answering: "answering", Use.embedding: "embedding", Use.scan: "ans
 
 @pytest.mark.parametrize("use", list(Use))
 @pytest.mark.parametrize("location, provider", [("on_premises", "local"), ("cloud", "cloud")])
-@pytest.mark.parametrize("policy", list(HubModelPolicy))
+@pytest.mark.parametrize("policy", list(ModelPolicy))
 async def test_the_module_gives_a_hubs_model_only_when_its_policy_permits_the_location_of_its_provider(
     sessions, policy, location, provider, use
 ):
@@ -46,14 +46,14 @@ async def test_the_module_gives_a_hubs_model_only_when_its_policy_permits_the_lo
         session.add(hub)
         await session.commit()
 
-    if location == "on_premises" or policy is HubModelPolicy.any_configured_provider:
-        given = await providers.policy.model(hub.id, use)
+    if location == "on_premises" or policy is ModelPolicy.any_configured_provider:
+        given = await providers.model_giver.model(hub.id, use)
         expected = "fake-embedding" if (use, provider) == (Use.embedding, "local") else f"{provider}-{_NAMES[use]}"
         assert (given.provider, given.name, given.location) == (provider, expected, location)
         assert given.model is getattr(providers, provider).model(use)
     else:
         with pytest.raises(ModelRefused):
-            await providers.policy.model(hub.id, use)
+            await providers.model_giver.model(hub.id, use)
 
 
 async def test_with_the_scans_model_empty_the_scan_is_made_by_the_answering_model_and_with_it_set_by_the_model_set(
@@ -63,14 +63,14 @@ async def test_with_the_scans_model_empty_the_scan_is_made_by_the_answering_mode
     async with sessions() as session:
         hub = Hub(
             name="Tea",
-            model_policy=HubModelPolicy.any_configured_provider,
+            model_policy=ModelPolicy.any_configured_provider,
             answering_provider="cloud",
             answering_model="cloud-answering",
         )
         session.add(hub)
         await session.commit()
 
-    scan = await providers.policy.model(hub.id, Use.scan)
+    scan = await providers.model_giver.model(hub.id, Use.scan)
     assert (scan.provider, scan.name, scan.model) == ("cloud", "cloud-answering", providers.cloud.scan)
 
     async with sessions() as session:
@@ -78,7 +78,7 @@ async def test_with_the_scans_model_empty_the_scan_is_made_by_the_answering_mode
             update(Hub).where(Hub.id == hub.id).values(scan_provider="local", scan_model="local-answering")
         )
         await session.commit()
-    scan = await providers.policy.model(hub.id, Use.scan)
+    scan = await providers.model_giver.model(hub.id, Use.scan)
     assert (scan.provider, scan.name, scan.model) == ("local", "local-answering", providers.local.scan)
 
 
@@ -93,13 +93,13 @@ async def test_with_the_scans_model_empty_the_scan_is_made_by_the_answering_mode
 async def test_a_hub_whose_row_names_a_model_not_registered_for_the_use_is_refused(sessions, stored):
     providers = FakeProviders(sessions)
     async with sessions() as session:
-        hub = Hub(name="Tea", model_policy=HubModelPolicy.any_configured_provider, **stored)
+        hub = Hub(name="Tea", model_policy=ModelPolicy.any_configured_provider, **stored)
         session.add(hub)
         await session.commit()
 
     for use in (Use.answering, Use.scan):
         with pytest.raises(ModelRefused):
-            await providers.policy.model(hub.id, use)
+            await providers.model_giver.model(hub.id, use)
 
 
 # ---------- the hub's settings, over HTTP ----------

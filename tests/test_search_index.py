@@ -5,19 +5,22 @@ The `sessions` fixture is in tests/conftest.py.
 """
 
 import asyncio
+import logging
 import math
+import traceback
 import uuid
 from datetime import datetime, timezone
 
 import pytest
 from sqlalchemy import delete, func, select, update
 
-from course_work.models import Attachment, AttachmentVersion, Deletion, Hub, HubModelPolicy, Page, PageVersion
+from course_work.models import Attachment, AttachmentVersion, Deletion, Hub, ModelPolicy, Page, PageChunk, PageVersion
 from tests.api import add_first_system_administrator, auth_header, login, run_the_worker, wiki_client
 from tests.fakes import (
     FailingEmbedding,
     FakeExtractor,
     FakeProviders,
+    FakeScanModel,
     FakeStorageService,
     fake_embedding,
     make_search_index,
@@ -269,6 +272,45 @@ async def test_a_rate_limited_embedding_provider_keeps_the_old_passages(sessions
     assert outcome.status == "failed"
     assert outcome.passages == 0
     assert await indexed_texts(make_search_index(sessions), hub_id) == ["kept one", "kept two"]
+
+
+SECRET = "sk-the-secret-key"
+
+
+class LeakyEmbedding(FailingEmbedding):
+    """A provider whose every error quotes the key it was sent."""
+
+    async def aembed_documents(self, texts: list[str]) -> list[list[float]]:
+        raise RuntimeError(f"401 invalid key {SECRET}")
+
+    async def aembed_query(self, text: str) -> list[float]:
+        raise RuntimeError(f"401 invalid key {SECRET}")
+
+
+class LeakyScanModel(FakeScanModel):
+    async def _agenerate(self, messages, stop=None, run_manager=None, **kwargs):
+        raise RuntimeError(f"401 invalid key {SECRET}")
+
+
+async def test_a_failing_provider_is_logged_and_raised_by_its_type_never_with_what_it_said(sessions, caplog):
+    caplog.set_level(logging.DEBUG)
+    hub_id = await add_hub(sessions)
+    version_id = await newest_page_version(sessions, await add_page(sessions, hub_id, "some text"))
+    embedding_fails = make_search_index(sessions, embedding=LeakyEmbedding(size=16))
+    scan_fails = make_search_index(sessions, scan_model=LeakyScanModel())
+
+    embedded = await embedding_fails.make_current(version_id)
+    scanned = await scan_fails.make_current(version_id, scanned=True)
+    with pytest.raises(Exception) as searched:
+        await embedding_fails.search("some text", [hub_id])
+
+    assert (embedded.reason, scanned.reason) == (
+        "embedding provider failed (RuntimeError)",
+        "content scan model failed (RuntimeError)",
+    )
+    assert "RuntimeError" in str(searched.value)
+    assert SECRET not in caplog.text
+    assert SECRET not in "".join(traceback.format_exception(searched.value))
 
 
 async def test_a_deleted_page_takes_all_its_passages_along_and_its_version_is_not_made_current(sessions):
@@ -645,6 +687,19 @@ async def test_a_hub_holding_passages_of_two_models_of_the_same_dimensions_finds
     assert [p.text for p in await index.word_search("oolong", [hub_id], limit=50)] == ["oolong tea"]
 
 
+async def test_passages_of_another_providers_model_of_the_same_name_are_found_by_no_search(sessions):
+    index = make_search_index(sessions)
+    hub_id = await add_hub(sessions)
+    await index_page(index, sessions, await add_page(sessions, hub_id, "oolong"))
+    async with sessions() as session:
+        # As if the cloud provider had a model of the on-premises default's name and had made them.
+        await session.execute(update(PageChunk).values(embedding_provider="cloud"))
+        await session.commit()
+
+    assert await index.search("oolong", [hub_id]) == []
+    assert await index.word_search("oolong", [hub_id], limit=50) == []
+
+
 async def test_the_rarity_of_a_word_is_counted_over_passages_of_the_hubs_embedding_model_only(sessions):
     providers = FakeProviders(sessions)
     index = make_search_index(sessions, providers=providers)
@@ -667,7 +722,7 @@ async def hubs_of_two_embedding_models(sessions):
             update(Hub)
             .where(Hub.id == cloud_hub)
             .values(
-                model_policy=HubModelPolicy.any_configured_provider,
+                model_policy=ModelPolicy.any_configured_provider,
                 embedding_provider="cloud",
                 embedding_model="cloud-embedding",
             )

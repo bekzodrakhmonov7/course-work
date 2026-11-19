@@ -4,7 +4,8 @@
 # For each provider:
 #   name                its name in the wiki
 #   kind                which client the wiki uses for it: ollama, openai, anthropic or google
-#   address             where it answers; left out, the kind's usual address
+#   address             where it answers; left out, the kind's usual address. Required on premises, where the
+#                       kind's usual address may be another company's
 #   location            on_premises or cloud. Declared, never guessed: on_premises is your statement that the
 #                       provider runs on the organisation's own infrastructure
 #   key_file            the file that holds its access key, supplied at deployment; a relative path is taken from
@@ -15,9 +16,10 @@
 #                       dimensions. One answering model and one embedding model of an on-premises provider are
 #                       marked default = true: every hub uses them.
 #
-# The wiki refuses to start when a key file is named and missing, a cloud provider has no agreement, no on-premises
-# default exists for answering or for embedding, a model's purpose or dimensions are missing, or request tracing to
-# an outside service (LANGSMITH_TRACING, LANGCHAIN_TRACING_V2) is switched on.
+# The wiki refuses to start when a key file is named and missing, a cloud provider has no agreement, an on-premises
+# provider has no address, no on-premises default exists for answering or for embedding, a model's purpose or
+# dimensions are missing or its dimensions are more than the search index stores (4096), or request tracing to an
+# outside service (LANGSMITH_TRACING, LANGCHAIN_TRACING_V2) is switched on.
 
 [[providers]]
 name = "ollama"

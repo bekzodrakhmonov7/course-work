@@ -195,7 +195,7 @@ function SwitchOffModal({
             <li>
               {`${howMany(counts.embedding, "hub")} ${counts.embedding === 1 ? "is" : "are"} indexed by it`}: it gets
               the installation&apos;s default embedding model, is under maintenance and takes no question until its
-              passages are rebuilt by the local model.
+              passages are rebuilt by the default embedding model.
             </li>
           </ul>
         </div>

@@ -14,7 +14,7 @@ from course_work.routers import admin, attachments, auth, chat, deleted_pages, i
 from course_work.schemas import UserBrief
 from course_work.services import attachments as attachment_rules
 from course_work.services import invitations as invitation_rules
-from course_work.services.ai.model_policy import ModelPolicy
+from course_work.services.ai.model_giver import ModelGiver
 from course_work.services.ai.providers import installation_providers
 from course_work.services.lockouts import LockedOut, UnlockLinkNotValid
 from course_work.services.pages import NotFound, PageError
@@ -52,7 +52,7 @@ _INVITATION_REFUSALS = (
 def create_app() -> FastAPI:
     settings = get_settings()
     settings.validate_runtime_security()
-    model_policy = ModelPolicy(installation_providers(), AsyncSessionLocal)
+    model_giver = ModelGiver(installation_providers(), AsyncSessionLocal)
 
     is_dev = settings.environment == "development"
     app = FastAPI(
@@ -62,11 +62,11 @@ def create_app() -> FastAPI:
         openapi_url="/openapi.json" if is_dev else None,
     )
     app.state.limiter = limiter
-    app.state.model_policy = model_policy
+    app.state.model_giver = model_giver
     app.state.search_index = SearchIndex(
         session_factory=AsyncSessionLocal,
         extractor=DoclingExtractor(),
-        models=model_policy,
+        model_giver=model_giver,
         storage=get_storage_service(),
     )
 

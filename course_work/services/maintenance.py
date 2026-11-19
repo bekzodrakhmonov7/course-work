@@ -2,8 +2,9 @@
 model than the hub's embedding model (GLOSSARY "Hub under maintenance", docs/adr/0014).
 
 Nothing is stored of it: it begins when the hub's embedding model changes and rebuild work is written for its current
-versions (`indexing.write_rebuild_work`), and ends on its own once the worker has rebuilt the last of them. A hub with
-no passages is never under maintenance.
+versions (`indexing.write_rebuild_work`), and ends on its own once the worker has rebuilt the last of them; a version
+whose rebuild fails for good loses the passages of the other model (`SearchIndex.make_current`) and reads failed. A hub
+with no passages is never under maintenance.
 """
 
 from dataclasses import dataclass
@@ -23,7 +24,7 @@ from course_work.models import (
     PageVersion,
     WorkState,
 )
-from course_work.services.ai.model_policy import ModelPolicy
+from course_work.services.ai.model_giver import ModelGiver
 from course_work.services.ai.providers import default
 from course_work.services.indexing import write_rebuild_work
 
@@ -44,10 +45,10 @@ class Maintenance:
 
 
 async def under_maintenance(
-    session: AsyncSession, models: ModelPolicy, hub_ids: list[UUID] | None = None
+    session: AsyncSession, model_giver: ModelGiver, hub_ids: list[UUID] | None = None
 ) -> dict[UUID, Maintenance]:
     """The hubs under maintenance, among `hub_ids` or of the whole wiki, by id, with how far each has come."""
-    provider, model = default(models.providers, "embedding")
+    provider, model = default(model_giver.providers, "embedding")
     by_the_hubs_model = func.coalesce(
         and_(
             PageChunk.embedding_provider == func.coalesce(Hub.embedding_provider, provider.name),
@@ -79,7 +80,7 @@ async def under_maintenance(
     }
 
 
-async def rebuild_hubs_under_maintenance(session: AsyncSession, models: ModelPolicy, now: datetime) -> list[UUID]:
+async def rebuild_hubs_under_maintenance(session: AsyncSession, model_giver: ModelGiver, now: datetime) -> list[UUID]:
     """Write rebuild work for every hub under maintenance that has none waiting; the hubs, by id. Committed by the
     caller.
 
@@ -99,7 +100,7 @@ async def rebuild_hubs_under_maintenance(session: AsyncSession, models: ModelPol
         .where(IndexingWork.rebuild.is_(True), IndexingWork.state.in_((WorkState.queued, WorkState.indexing)))
     )
     waiting = set(await session.scalars(rebuilding))
-    hub_ids = [hub_id for hub_id in await under_maintenance(session, models) if hub_id not in waiting]
+    hub_ids = [hub_id for hub_id in await under_maintenance(session, model_giver) if hub_id not in waiting]
     for hub_id in hub_ids:
         await write_rebuild_work(session, now, hub_id)
     return hub_ids

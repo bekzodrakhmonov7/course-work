@@ -145,6 +145,10 @@ export interface HubRead extends HubPublic {
 }
 
 export type ModelPolicy = "local_only" | "any_configured_provider";
+/** What a registered model is for. */
+export type ModelPurpose = "answering" | "embedding";
+/** Where a provider runs, as the configuration declares it. */
+export type ProviderLocation = "on_premises" | "cloud";
 
 /** A registered model as a hub names it: its provider's name and its own. */
 export interface ModelChoice {
@@ -153,8 +157,8 @@ export interface ModelChoice {
 }
 
 export interface RegisteredModel extends ModelChoice {
-  purpose: "answering" | "embedding";
-  location: "on_premises" | "cloud";
+  purpose: ModelPurpose;
+  location: ProviderLocation;
 }
 
 /** A hub's model replaced by the installation's default because its provider was switched off, as it was named. */
@@ -268,7 +272,7 @@ export interface IndexingOverviewHub {
    * How far the rebuild of a hub under maintenance has come, in current versions with passages; null while the hub
    * is not under maintenance.
    */
-  maintenance: { rebuilt: number; left: number } | null;
+  maintenance: MaintenanceProgress | null;
 }
 
 /** What system administrators see of indexing across the wiki (GLOSSARY "Indexing overview"). */
@@ -291,8 +295,8 @@ export interface HubsByUse {
 /** A provider registered in the installation's configuration, as system administrators see it: no key, no path. */
 export interface ProviderPublic {
   name: string;
-  location: "on_premises" | "cloud";
-  models: { name: string; purpose: "answering" | "embedding" }[];
+  location: ProviderLocation;
+  models: { name: string; purpose: ModelPurpose }[];
   switched_on: boolean;
   /** The hubs that use it now. */
   hubs: HubsByUse;

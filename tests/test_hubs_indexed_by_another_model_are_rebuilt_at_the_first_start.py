@@ -21,7 +21,7 @@ from tests.test_index_status import Hub, _hub
 async def _start_the_worker(client: WikiClient) -> list:
     """What the worker does when it starts, before it takes work; the hubs it wrote rebuild work for."""
     async with client.sessions() as session:
-        started = await rebuild_hubs_under_maintenance(session, client.providers.policy, client.clock())
+        started = await rebuild_hubs_under_maintenance(session, client.providers.model_giver, client.clock())
         await session.commit()
     return started
 

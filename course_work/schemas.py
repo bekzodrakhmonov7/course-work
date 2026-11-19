@@ -4,23 +4,20 @@ from typing import Annotated, Literal, Self
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, StringConstraints, computed_field, model_validator
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from course_work.models import (
     GlobalRole,
-    Hub,
     HubMembership,
-    HubModelPolicy,
     HubRole,
     InvitationStatus,
+    ModelPolicy,
     TwoStepSignInRequirement,
     User,
 )
 from course_work.services.ai.factory import Use
-from course_work.services.ai.model_policy import ModelPolicy, switched_off
+from course_work.services.ai.providers import Location, Purpose
 from course_work.services.attachments import is_image, is_searchable
 from course_work.services.indexing import IndexStatus
-from course_work.services.maintenance import under_maintenance
 from course_work.services.pages import (
     RESTORABLE_DAYS_AT_LEAST,
     RESTORABLE_DAYS_AT_MOST,
@@ -251,14 +248,14 @@ class ModelChoice(BaseModel):
 
 
 class RegisteredModel(ModelChoice):
-    purpose: Literal["answering", "embedding"]
-    location: Literal["on_premises", "cloud"]
+    purpose: Purpose
+    location: Location
 
 
 class ReplacedModel(ModelChoice):
     """A hub's model replaced because its provider was switched off: for what it was used, and its name then."""
 
-    use: Literal["answering", "embedding", "scan"]
+    use: Use
 
 
 class MaintenanceProgress(BaseModel):
@@ -273,7 +270,7 @@ class MaintenanceProgress(BaseModel):
 class HubModels(BaseModel):
     """A hub's model policy and models, as its hub administrator reads them (FR-18)."""
 
-    policy: HubModelPolicy
+    policy: ModelPolicy
     answering_model: ModelChoice
     embedding_model: ModelChoice
     # Null: the scan is made by the answering model.
@@ -286,26 +283,6 @@ class HubModels(BaseModel):
     # since its hub administrator last changed these settings.
     replaced_models: list[ReplacedModel]
 
-    @classmethod
-    async def of(cls, session: AsyncSession, hub: Hub, model_policy: ModelPolicy) -> Self:
-        def named(use: Use) -> ModelChoice:
-            provider, name = model_policy.chosen(hub, use)
-            return ModelChoice(provider=provider, name=name)
-
-        maintenance = (await under_maintenance(session, model_policy, [hub.id])).get(hub.id)
-        return cls(
-            policy=hub.model_policy,
-            answering_model=named(Use.answering),
-            embedding_model=named(Use.embedding),
-            scan_model=named(Use.scan) if hub.scan_model is not None else None,
-            models=[
-                RegisteredModel(provider=p.name, name=m.name, purpose=m.purpose, location=p.location)
-                for p, m in model_policy.choosable(hub.model_policy, await switched_off(session))
-            ],
-            maintenance=maintenance and MaintenanceProgress(rebuilt=maintenance.rebuilt, left=maintenance.left),
-            replaced_models=hub.replaced_models,
-        )
-
 
 class HubModelsChange(BaseModel):
     """What a hub administrator changes of the hub's model policy and models; what is left out stays.
@@ -313,7 +290,7 @@ class HubModelsChange(BaseModel):
     The policy is applied first, and the models are chosen under it.
     """
 
-    policy: HubModelPolicy | None = None
+    policy: ModelPolicy | None = None
     answering_model: ModelChoice | None = None
     # Another one puts the hub under maintenance.
     embedding_model: ModelChoice | None = None
@@ -335,14 +312,14 @@ class HubsByUse(BaseModel):
 
 class ProviderModelPublic(BaseModel):
     name: str
-    purpose: Literal["answering", "embedding"]
+    purpose: Purpose
 
 
 class ProviderPublic(BaseModel):
     """A registered provider as system administrators see it: never its key, the path of its key file or its address."""
 
     name: str
-    location: Literal["on_premises", "cloud"]
+    location: Location
     models: list[ProviderModelPublic]
     switched_on: bool
     hubs: HubsByUse

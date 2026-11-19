@@ -46,7 +46,7 @@ class Wiki:
 
     def hub_access(self, user: User) -> HubAccess:
         """Who may do what in a hub, as a request by `user` would ask it."""
-        return HubAccess(self.session, self.pages, user, self.providers.policy)
+        return HubAccess(self.session, self.pages, user, self.providers.model_giver)
 
 
 async def add_hub(wiki: Wiki, name: str = "Other hub") -> uuid.UUID:

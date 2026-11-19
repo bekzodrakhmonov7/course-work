@@ -21,7 +21,7 @@ from course_work.hub_access import (
     NotAMember,
     NotCreatorOrHubAdministrator,
 )
-from course_work.models import Hub, HubMembership, HubModelPolicy, HubRole, User
+from course_work.models import Hub, HubMembership, ModelPolicy, HubRole, User
 from course_work.services.pages import PageNotFound
 from tests import api
 from tests.wiki import Wiki, add_user
@@ -175,7 +175,7 @@ async def _embedding_model(wiki: Wiki, provider: str, name: str) -> None:
             update(Hub)
             .where(Hub.id == wiki.hub_id)
             .values(
-                model_policy=HubModelPolicy.any_configured_provider, embedding_provider=provider, embedding_model=name
+                model_policy=ModelPolicy.any_configured_provider, embedding_provider=provider, embedding_model=name
             )
         )
         await other.commit()

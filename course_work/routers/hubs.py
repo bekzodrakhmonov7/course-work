@@ -7,10 +7,10 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from course_work.deps import get_current_user, get_db, get_hub_access, get_model_policy, get_now, require_admin
+from course_work.deps import get_current_user, get_db, get_hub_access, get_model_giver, get_now, require_admin
 from course_work.hub_access import HubAccess
 from course_work.services.ai.factory import Use
-from course_work.services.ai.model_policy import ModelPolicy, ModelRefused, switched_off
+from course_work.services.ai.model_giver import Choice, ModelGiver, ModelRefused, switched_off
 from course_work.services.indexing import write_rebuild_work
 from course_work.services.maintenance import under_maintenance
 from course_work.hub_administrators import (
@@ -26,6 +26,9 @@ from course_work.schemas import (
     HubMembershipAssign,
     HubModels,
     HubModelsChange,
+    MaintenanceProgress,
+    ModelChoice,
+    RegisteredModel,
     HubPublic,
     HubRead,
     MyHubRoleResponse,
@@ -75,14 +78,13 @@ async def list_hubs(
 @router.get("/{hub_id}", response_model=HubRead)
 async def read_hub(
     hub_id: UUID,
-    session: AsyncSession = Depends(get_db),
     hub_access: HubAccess = Depends(get_hub_access),
-    model_policy: ModelPolicy = Depends(get_model_policy),
 ) -> HubRead:
     """The hub, for every member: with whether it is under maintenance, so that the question box can say so."""
     hub = (await hub_access.read(hub_id)).hub
-    maintenance = await under_maintenance(session, model_policy, [hub.id])
-    return HubRead(**HubPublic.model_validate(hub).model_dump(), under_maintenance=hub.id in maintenance)
+    return HubRead(
+        **HubPublic.model_validate(hub).model_dump(), under_maintenance=await hub_access.is_under_maintenance(hub.id)
+    )
 
 
 @router.get("/{hub_id}/my-role", response_model=MyHubRoleResponse)
@@ -98,12 +100,12 @@ async def read_hub_models(
     hub_id: UUID,
     session: AsyncSession = Depends(get_db),
     hub_access: HubAccess = Depends(get_hub_access),
-    model_policy: ModelPolicy = Depends(get_model_policy),
+    model_giver: ModelGiver = Depends(get_model_giver),
 ) -> HubModels:
     """The hub's model policy and models, the models it may choose among, and how far the rebuild of a hub under
     maintenance has come: for its hub administrators, archived hub or not."""
     hub = (await hub_access.administer(hub_id)).hub
-    return await HubModels.of(session, hub, model_policy)
+    return await _hub_models(session, hub, model_giver)
 
 
 @router.patch("/{hub_id}/models", response_model=HubModels)
@@ -112,7 +114,7 @@ async def change_hub_models(
     payload: HubModelsChange,
     session: AsyncSession = Depends(get_db),
     hub_access: HubAccess = Depends(get_hub_access),
-    model_policy: ModelPolicy = Depends(get_model_policy),
+    model_giver: ModelGiver = Depends(get_model_giver),
     current_user: User = Depends(get_current_user),
     now: Callable[[], datetime] = Depends(get_now),
 ) -> HubModels:
@@ -127,25 +129,25 @@ async def change_hub_models(
     # change is committed, or is read here and refused.
     await session.refresh(hub, with_for_update=True)
     off = await switched_off(session)
-    embedding = model_policy.chosen(hub, Use.embedding)
+    embedding = model_giver.chosen(hub, Use.embedding)
     try:
         if payload.policy is not None:
-            model_policy.set_policy(hub, payload.policy)
+            model_giver.set_policy(hub, payload.policy)
         for use, chosen in [(Use.answering, payload.answering_model), (Use.embedding, payload.embedding_model)]:
             if chosen is not None:
-                model_policy.choose(hub, use, (chosen.provider, chosen.name), off)
+                model_giver.choose(hub, use, Choice(chosen.provider, chosen.name), off)
         if "scan_model" in payload.model_fields_set:
             scan = payload.scan_model
-            model_policy.choose(hub, Use.scan, scan and (scan.provider, scan.name), off)
+            model_giver.choose(hub, Use.scan, scan and Choice(scan.provider, scan.name), off)
     except ModelRefused as refused:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(refused)) from refused
     hub.replaced_models = []
-    if model_policy.chosen(hub, Use.embedding) != embedding:
+    if model_giver.chosen(hub, Use.embedding) != embedding:
         # The hub's row first: a worker making passages by the old model holds it until they are committed, and the
         # versions read after it include whatever that worker made current.
         await session.flush()
         await write_rebuild_work(session, now(), hub_id)
-    models = await HubModels.of(session, hub, model_policy)
+    models = await _hub_models(session, hub, model_giver)
     by = current_user.email  # read before the commit
     await session.commit()
     # A security event, written as the others are until the wiki keeps a record of them (FR-21).
@@ -163,6 +165,27 @@ async def change_hub_models(
         f"{models.scan_model.provider}/{models.scan_model.name}" if models.scan_model else "the answering model",
     )
     return models
+
+
+async def _hub_models(session: AsyncSession, hub: Hub, model_giver: ModelGiver) -> HubModels:
+    """The hub's model policy and models as its hub administrator reads them."""
+
+    def named(use: Use) -> ModelChoice:
+        return ModelChoice(**model_giver.chosen(hub, use)._asdict())
+
+    maintenance = (await under_maintenance(session, model_giver, [hub.id])).get(hub.id)
+    return HubModels(
+        policy=hub.model_policy,
+        answering_model=named(Use.answering),
+        embedding_model=named(Use.embedding),
+        scan_model=named(Use.scan) if hub.scan_model is not None else None,
+        models=[
+            RegisteredModel(provider=p.name, name=m.name, purpose=m.purpose, location=p.location)
+            for p, m in model_giver.choosable(hub.model_policy, await switched_off(session))
+        ],
+        maintenance=maintenance and MaintenanceProgress(rebuilt=maintenance.rebuilt, left=maintenance.left),
+        replaced_models=hub.replaced_models,
+    )
 
 
 @router.post("/{hub_id}/members", response_model=HubMemberPublic)

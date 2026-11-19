@@ -31,6 +31,7 @@ import type {
   MyHubRole,
   NeedsAttentionEntry,
   RegisteredModel,
+  ReplacedModel,
   UserBrief,
   PagePublic,
   PageVersionPublic,
@@ -150,8 +151,8 @@ export interface FakeApiState {
   setUpSession: boolean;
   /**
    * The registered models, in the order of the configuration; the first on-premises one of each purpose is the default.
-   * A model is switched off with its provider in `providers`, a provider not named there being switched on.
-   * shortcut: switching a provider off does not reset the hubs' models here; seed `hubModels` as the server leaves them.
+   * A model is switched off with its provider in `providers`, a provider not named there being switched on; switching
+   * it off gives the hubs of `hubModels` that use it the defaults, as the server does.
    */
   registeredModels: RegisteredModel[];
   /** Each hub's model settings, by the hub's id; a hub not named here has `fakeHubModels()`. */
@@ -317,7 +318,7 @@ export const FAKE_REGISTERED_MODELS: RegisteredModel[] = [
   { provider: "cloud", name: "cloud-embedding", purpose: "embedding", location: "cloud" },
 ];
 
-/** A hub's model settings to seed `state.hubModels` with: those of a new hub, "local only" with the local defaults. */
+/** A hub's model settings to seed `state.hubModels` with: those of a new hub, "local only" with the on-premises defaults. */
 export function fakeHubModels(overrides: Partial<FakeHubModels> = {}): FakeHubModels {
   return {
     policy: "local_only",
@@ -1006,6 +1007,12 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
   };
   const isOnPremises = (choice: ModelChoice, purpose: RegisteredModel["purpose"]): boolean =>
     registered(choice, purpose)?.location === "on_premises";
+  /** The maintenance a new embedding model begins: every current version of the hub is rebuilt, and a hub with none
+   * is not under maintenance. */
+  const rebuildOf = (hubId: string): HubModels["maintenance"] => {
+    const left = state.pages.filter((p) => p.hub_id === hubId && !isDeleted(p)).length;
+    return left ? { rebuilt: 0, left } : null;
+  };
   /** The hub's model settings as its hub administrators read them. */
   const hubModelsOf = (hubId: string): HubModels => ({
     ...structuredClone(modelsOf(hubId)),
@@ -1262,9 +1269,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         }
         const { provider, name } = was.embedding_model;
         if (next.embedding_model.provider !== provider || next.embedding_model.name !== name) {
-          // Every current version of the hub is rebuilt by the new model; a hub with none is not under maintenance.
-          const left = state.pages.filter((p) => p.hub_id === hubId && !isDeleted(p)).length;
-          next.maintenance = left ? { rebuilt: 0, left } : null;
+          next.maintenance = rebuildOf(hubId);
         }
         state.hubModels[hubId] = next;
         return hubModelsOf(hubId);
@@ -1673,6 +1678,23 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         }
         provider.switched_on = false;
         provider.hubs = { answering: 0, scan: 0, embedding: 0 };
+        // Each hub that used it gets the installation's default there and remembers what was replaced, a hub it
+        // indexed going under maintenance, as the server does.
+        for (const [hubId, models] of Object.entries(state.hubModels)) {
+          const replaced: ReplacedModel[] = [];
+          for (const [use, key, purpose] of [
+            ["answering", "answering_model", "answering"],
+            ["scan", "scan_model", "answering"],
+            ["embedding", "embedding_model", "embedding"],
+          ] as const) {
+            const model = models[key];
+            if (model?.provider !== name) continue;
+            replaced.push({ use, ...model });
+            models[key] = defaultOf(purpose);
+            if (use === "embedding") models.maintenance = rebuildOf(hubId);
+          }
+          models.replaced_models.push(...replaced);
+        }
         return structuredClone(provider);
       },
       switchOn: async (name) => {

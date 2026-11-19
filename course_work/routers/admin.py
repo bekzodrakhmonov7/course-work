@@ -1,7 +1,7 @@
 """Admin router — admin-only operations."""
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import datetime
 from uuid import UUID
 
@@ -12,7 +12,7 @@ from sqlalchemy.orm import aliased
 
 from course_work import archived_hubs
 from course_work.config import get_settings
-from course_work.deps import get_db, get_hub_or_404, get_model_policy, get_now, get_two_step_sign_in, require_admin
+from course_work.deps import get_db, get_hub_or_404, get_model_giver, get_now, get_two_step_sign_in, require_admin
 from course_work.hub_administrators import (
     active_hub_administrator_exists,
     get_user_to_name_hub_administrator,
@@ -46,7 +46,7 @@ from course_work.services.indexing import (
     indexing_by_hub,
     write_rebuild_work,
 )
-from course_work.services.ai.model_policy import ModelPolicy, switched_off
+from course_work.services.ai.model_giver import ModelGiver, switched_off
 from course_work.services.ai.providers import Provider
 from course_work.services.maintenance import under_maintenance
 from course_work.services.switching_providers import hubs_by_provider, switch_off, switch_on
@@ -82,14 +82,14 @@ async def indexing_overview(
     _: User = Depends(require_admin),
     session: AsyncSession = Depends(get_db),
     now: Callable[[], datetime] = Depends(get_now),
-    model_policy: ModelPolicy = Depends(get_model_policy),
+    model_giver: ModelGiver = Depends(get_model_giver),
 ) -> IndexingOverview:
     """The indexing overview: for every hub, in the order of the hub directory, how many versions wait, how many
     are delayed and why, how far a rebuild has come, and how far the rebuild of a hub under maintenance has come.
     Numbers and causes only, nothing of a hub's content (ADR 0008); and whether a version has been delayed for longer
     than the installation's setting since its save."""
     by_hub = await indexing_by_hub(session)
-    maintenance = await under_maintenance(session, model_policy)
+    maintenance = await under_maintenance(session, model_giver)
     notice_minutes = get_settings().indexing_delay_notice_minutes
     hubs = []
     for hub_id, name in await session.execute(select(Hub.id, Hub.name).order_by(Hub.name, Hub.id)):
@@ -261,13 +261,86 @@ async def _settings_in_force(two_step_sign_in: TwoStepSignIn) -> TwoStepSignInSe
 async def list_providers(
     _: User = Depends(require_admin),
     session: AsyncSession = Depends(get_db),
-    model_policy: ModelPolicy = Depends(get_model_policy),
+    model_giver: ModelGiver = Depends(get_model_giver),
 ) -> list[ProviderPublic]:
     """The registered providers in the order of their configuration: location, models, whether switched on, and how
     many hubs answer by each, scan by it and are indexed by it. Counts only, nothing of a hub (ADR 0008); no key, no
     path."""
+    return await _provider_entries(session, model_giver, model_giver.providers)
+
+
+@router.get("/admin/providers/{name}/switching-off", response_model=HubsByUse)
+async def what_switching_off_does(
+    name: str,
+    _: User = Depends(require_admin),
+    session: AsyncSession = Depends(get_db),
+    model_giver: ModelGiver = Depends(get_model_giver),
+) -> HubsByUse:
+    """What switching the provider off would do now: how many hubs get the installation's default answering model,
+    default scan's model and default embedding model, the last going under maintenance."""
+    _provider(model_giver, name)
+    return HubsByUse.of((await hubs_by_provider(session, model_giver))[name])
+
+
+@router.post("/admin/providers/{name}/switch-off", response_model=ProviderPublic)
+async def switch_provider_off(
+    name: str,
+    current_user: User = Depends(require_admin),
+    session: AsyncSession = Depends(get_db),
+    model_giver: ModelGiver = Depends(get_model_giver),
+    now: Callable[[], datetime] = Depends(get_now),
+) -> ProviderPublic:
+    """Switch a cloud provider off: from the next request no hub uses it. In the same act every hub that answers or
+    scans by it gets the installation's default answering model there, and every hub indexed by it the default
+    embedding model and goes under maintenance; each hub remembers what was replaced. The on-premises provider is
+    refused with 400."""
+    provider = _provider(model_giver, name)
+    if provider.location != "cloud":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="An on-premises provider cannot be switched off"
+        )
+    by, at = current_user.email, now()  # read before the commit
+    await switch_off(session, model_giver, provider, current_user, at)
+    await session.commit()
+    # A security event, written as the others are until the wiki keeps a record of them (FR-21).
+    logger.warning("Provider %r switched off by %r at %s", name, by, at.isoformat())
+    return await _provider_entry(session, model_giver, name)
+
+
+@router.post("/admin/providers/{name}/switch-on", response_model=ProviderPublic)
+async def switch_provider_on(
+    name: str,
+    current_user: User = Depends(require_admin),
+    session: AsyncSession = Depends(get_db),
+    model_giver: ModelGiver = Depends(get_model_giver),
+    now: Callable[[], datetime] = Depends(get_now),
+) -> ProviderPublic:
+    """Switch a provider on again: hub administrators may choose its models again. No hub changes."""
+    provider = _provider(model_giver, name)
+    by, at = current_user.email, now()  # read before the commit
+    await switch_on(session, provider)
+    await session.commit()
+    logger.warning("Provider %r switched on by %r at %s", name, by, at.isoformat())
+    return await _provider_entry(session, model_giver, name)
+
+
+def _provider(model_giver: ModelGiver, name: str) -> Provider:
+    provider = next((provider for provider in model_giver.providers if provider.name == name), None)
+    if provider is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Provider not found")
+    return provider
+
+
+async def _provider_entry(session: AsyncSession, model_giver: ModelGiver, name: str) -> ProviderPublic:
+    [entry] = await _provider_entries(session, model_giver, [_provider(model_giver, name)])
+    return entry
+
+
+async def _provider_entries(
+    session: AsyncSession, model_giver: ModelGiver, providers: Iterable[Provider]
+) -> list[ProviderPublic]:
     off = await switched_off(session)
-    hubs = await hubs_by_provider(session, model_policy)
+    hubs = await hubs_by_provider(session, model_giver)
     return [
         ProviderPublic(
             name=provider.name,
@@ -276,74 +349,8 @@ async def list_providers(
             switched_on=provider.name not in off,
             hubs=HubsByUse.of(hubs[provider.name]),
         )
-        for provider in model_policy.providers
+        for provider in providers
     ]
-
-
-@router.get("/admin/providers/{name}/switching-off", response_model=HubsByUse)
-async def what_switching_off_does(
-    name: str,
-    _: User = Depends(require_admin),
-    session: AsyncSession = Depends(get_db),
-    model_policy: ModelPolicy = Depends(get_model_policy),
-) -> HubsByUse:
-    """What switching the provider off would do now: how many hubs get the installation's default answering model,
-    default scan's model and default embedding model, the last going under maintenance."""
-    _provider(model_policy, name)
-    return HubsByUse.of((await hubs_by_provider(session, model_policy))[name])
-
-
-@router.post("/admin/providers/{name}/switch-off", response_model=ProviderPublic)
-async def switch_provider_off(
-    name: str,
-    current_user: User = Depends(require_admin),
-    session: AsyncSession = Depends(get_db),
-    model_policy: ModelPolicy = Depends(get_model_policy),
-    now: Callable[[], datetime] = Depends(get_now),
-) -> ProviderPublic:
-    """Switch a cloud provider off: from the next request no hub uses it. In the same act every hub that answers or
-    scans by it gets the installation's default answering model there, and every hub indexed by it the default
-    embedding model and goes under maintenance; each hub remembers what was replaced. The on-premises provider is
-    refused with 400."""
-    provider = _provider(model_policy, name)
-    if provider.location != "cloud":
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST, detail="An on-premises provider cannot be switched off"
-        )
-    by, at = current_user.email, now()  # read before the commit
-    await switch_off(session, model_policy, provider, current_user, at)
-    await session.commit()
-    # A security event, written as the others are until the wiki keeps a record of them (FR-21).
-    logger.warning("Provider %r switched off by %r at %s", name, by, at.isoformat())
-    return await _provider_entry(session, model_policy, name)
-
-
-@router.post("/admin/providers/{name}/switch-on", response_model=ProviderPublic)
-async def switch_provider_on(
-    name: str,
-    current_user: User = Depends(require_admin),
-    session: AsyncSession = Depends(get_db),
-    model_policy: ModelPolicy = Depends(get_model_policy),
-    now: Callable[[], datetime] = Depends(get_now),
-) -> ProviderPublic:
-    """Switch a provider on again: hub administrators may choose its models again. No hub changes."""
-    provider = _provider(model_policy, name)
-    by, at = current_user.email, now()  # read before the commit
-    await switch_on(session, provider)
-    await session.commit()
-    logger.warning("Provider %r switched on by %r at %s", name, by, at.isoformat())
-    return await _provider_entry(session, model_policy, name)
-
-
-def _provider(model_policy: ModelPolicy, name: str) -> Provider:
-    provider = next((provider for provider in model_policy.providers if provider.name == name), None)
-    if provider is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Provider not found")
-    return provider
-
-
-async def _provider_entry(session: AsyncSession, model_policy: ModelPolicy, name: str) -> ProviderPublic:
-    return next(entry for entry in await list_providers(None, session, model_policy) if entry.name == name)
 
 
 @router.get("/admin/period-of-restoring", response_model=PeriodOfRestoringPublic)

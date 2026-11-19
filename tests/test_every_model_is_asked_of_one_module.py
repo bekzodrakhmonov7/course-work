@@ -13,7 +13,7 @@ from sqlalchemy import select
 
 from course_work.models import Hub as HubRow, PageChunk
 from course_work.services.ai.factory import Use
-from course_work.services.ai.model_policy import ModelPolicy
+from course_work.services.ai.model_giver import ModelGiver
 from course_work.services.ai.providers import load_providers
 from tests.api import WikiClient, run_the_worker
 from tests.fakes import PROVIDERS_FILE
@@ -35,16 +35,16 @@ async def ask(client: WikiClient, hub: Hub, question: str) -> list[dict]:
 
 
 async def test_the_module_gives_each_use_the_installations_default_with_its_provider_name_and_location(sessions):
-    policy = ModelPolicy(load_providers(PROVIDERS_FILE), sessions)
+    model_giver = ModelGiver(load_providers(PROVIDERS_FILE), sessions)
     async with sessions() as session:
         hubs = [HubRow(name="Tea"), HubRow(name="Coffee")]
         session.add_all(hubs)
         await session.commit()
     hub_id, other_hub_id = (hub.id for hub in hubs)
 
-    answering = await policy.model(hub_id, Use.answering)
-    embedding = await policy.model(hub_id, Use.embedding)
-    scan = await policy.model(hub_id, Use.scan)
+    answering = await model_giver.model(hub_id, Use.answering)
+    embedding = await model_giver.model(hub_id, Use.embedding)
+    scan = await model_giver.model(hub_id, Use.scan)
 
     assert (answering.provider, answering.name, answering.location) == ("local", "local-answering", "on_premises")
     assert (embedding.provider, embedding.name, embedding.location) == ("local", "fake-embedding", "on_premises")
@@ -54,7 +54,7 @@ async def test_the_module_gives_each_use_the_installations_default_with_its_prov
     assert (embedding.model.model, embedding.model.base_url) == ("fake-embedding", "http://127.0.0.1:11434")
     assert (scan.model.model, scan.model.temperature) == ("local-answering", 0)
     # A built client is reused, for any hub.
-    assert (await policy.model(other_hub_id, Use.answering)).model is answering.model
+    assert (await model_giver.model(other_hub_id, Use.answering)).model is answering.model
 
 
 # ---------- what reaches which provider ----------

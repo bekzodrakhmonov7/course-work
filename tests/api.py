@@ -21,7 +21,7 @@ from course_work.deps import (
     attachment_limits,
     get_db,
     get_mailer,
-    get_model_policy,
+    get_model_giver,
     get_now,
     get_search_index,
     get_storage,
@@ -91,7 +91,7 @@ async def wiki_client(
     app = create_app()
     app.dependency_overrides[get_db] = override_get_db
     app.dependency_overrides[get_search_index] = lambda: search_index
-    app.dependency_overrides[get_model_policy] = lambda: providers.policy
+    app.dependency_overrides[get_model_giver] = lambda: providers.model_giver
     app.dependency_overrides[get_storage] = lambda: storage
     # Email is recorded, never sent: read it from `client.mailer.sent`.
     mailer = RecordingMailer()

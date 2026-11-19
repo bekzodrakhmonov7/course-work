@@ -482,8 +482,9 @@ async def test_upgraded_a_passage_written_before_word_search_is_found_by_its_wor
     def migrate(connection):
         _passages_written_before_word_search(connection)
         command.upgrade(_alembic(connection), "head")
-        # Their model is the index's below; a search finds only passages that record the model it searches by.
-        connection.execute(text("UPDATE page_chunks SET embedding_model = 'fake-embedding'"))
+        # Their model is the index's below; a search finds only passages that record the model it searches by, its
+        # provider and its name.
+        connection.execute(text("UPDATE page_chunks SET embedding_provider = 'local', embedding_model = 'fake-embedding'"))
         return connection.execute(text("SELECT id FROM hubs")).scalar()
 
     async with empty_schema.begin() as connection:
@@ -621,9 +622,9 @@ async def test_after_the_migration_and_the_first_start_every_hub_with_passages_o
     providers = FakeProviders(sessions)
     index = make_search_index(sessions, storage=storage, providers=providers)
     async with sessions() as session:
-        started = await rebuild_hubs_under_maintenance(session, providers.policy, datetime.now(UTC))
+        started = await rebuild_hubs_under_maintenance(session, providers.model_giver, datetime.now(UTC))
         await session.commit()
-        maintenance = await under_maintenance(session, providers.policy)
+        maintenance = await under_maintenance(session, providers.model_giver)
         waiting = (
             await session.execute(
                 text(
@@ -649,6 +650,6 @@ async def test_after_the_migration_and_the_first_start_every_hub_with_passages_o
         pass
 
     async with sessions() as session:
-        assert await under_maintenance(session, providers.policy) == {}
+        assert await under_maintenance(session, providers.model_giver) == {}
     found = await index.search("plans text", [hubs["Research"]])
     assert sorted(p.text for p in found) == ["plans text", "report text"]
