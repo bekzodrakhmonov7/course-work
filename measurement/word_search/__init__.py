@@ -229,8 +229,8 @@ async def _ask(index, sessions, hub, pages, questions: list[Question]) -> list[t
     return results
 
 
-def main() -> int:
-    """Run the measurement in this terminal. Returns the process's exit status."""
+def embedding_model():
+    """The embedding model of the settings, or None once the terminal is told that nothing is measured without one."""
     model = get_embedding()
     if model is None:
         print(
@@ -238,6 +238,13 @@ def main() -> int:
             "set WIKI_AI_EMBEDDING_PROVIDER and WIKI_AI_EMBEDDING_MODEL (see .env.example).",
             file=sys.stderr,
         )
+    return model
+
+
+def main() -> int:
+    """Run the measurement in this terminal. Returns the process's exit status."""
+    model = embedding_model()
+    if model is None:
         return 1
     settings = get_settings()
     print(f"Embedding model: {settings.ai_embedding_provider} {settings.ai_embedding_model}")

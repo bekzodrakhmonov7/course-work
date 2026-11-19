@@ -73,7 +73,7 @@ async def _chat_session_or_404(db: AsyncSession, session_id: uuid.UUID, user: Us
     return session
 
 
-async def _stream_chat_response(
+async def stream_chat_response(
     search_index: SearchIndex,
     session: AsyncSession,
     hub_access: HubAccess,
@@ -113,16 +113,7 @@ async def _stream_chat_response(
             query=user_message.content,
             hub_id=chat_session.hub_id,
         )
-        record.found = [
-            {
-                "page_version_id": str(p.page_version_id) if p.page_version_id else None,
-                "attachment_version_id": str(p.attachment_version_id) if p.attachment_version_id else None,
-                "distance": p.distance,
-                "meaning_place": p.meaning_place,
-                "word_place": p.word_place,
-            }
-            for p in passages
-        ]
+        record.found = [passage.recorded() for passage in passages]
 
         reason = None
         full_response = ""
@@ -292,6 +283,6 @@ async def create_chat_message(
 
     # Return SSE stream
     return StreamingResponse(
-        _stream_chat_response(search_index, db, hub_access, chat_session, user_msg, now()),
+        stream_chat_response(search_index, db, hub_access, chat_session, user_msg, now()),
         media_type="text/event-stream",
     )

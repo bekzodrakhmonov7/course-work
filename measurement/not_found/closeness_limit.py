@@ -21,10 +21,9 @@ import asyncio
 import sys
 
 from course_work.config import get_settings
-from course_work.services.ai.factory import get_embedding
 from course_work.services.search_index import Found
 from measurement.not_found import KINDS, Question, load_questions
-from measurement.word_search import CachingQuotaWaitingEmbedding, Unusable, indexed_corpus
+from measurement.word_search import CachingQuotaWaitingEmbedding, Unusable, embedding_model, indexed_corpus
 
 SCRATCH_DATABASE = "closeness_limit_measurement"
 STEP = 0.0001  # the limit is printed, and entered, with four decimals
@@ -71,14 +70,11 @@ async def _measure(model, questions: list[Question]) -> list[tuple[Question, Fou
 
 def main() -> int:
     """Run the measurement in this terminal. Returns the process's exit status."""
-    model = get_embedding()
+    model = embedding_model()
     if model is None:
-        print(
-            "No embedding model is configured, so nothing was measured: "
-            "set WIKI_AI_EMBEDDING_PROVIDER and WIKI_AI_EMBEDDING_MODEL (see .env.example).",
-            file=sys.stderr,
-        )
         return 1
+    # The Lithuanian questions, also when the output goes to a file on Windows, whose default encoding has no ą or š.
+    sys.stdout.reconfigure(encoding="utf-8")
     settings = get_settings()
     print(f"Embedding model: {settings.ai_embedding_provider} {settings.ai_embedding_model}")
     try:

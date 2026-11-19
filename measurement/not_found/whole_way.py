@@ -10,7 +10,7 @@ It calls the paid answering model once for every question the limit does not
 end. It loads the corpus of the word search measurement into the scratch
 database `whole_way_measurement` on the Postgres of WIKI_DATABASE_URL and asks
 every question as the first question of a chat session of its own, through the
-server's own steps (`_stream_chat_response`): the closeness limit, then the
+server's own steps (`stream_chat_response`): the closeness limit, then the
 answering model and its mark. How each question ended is read from its question
 record. The scratch database is dropped at the end; the working database is
 never touched.
@@ -39,10 +39,10 @@ from course_work.models import (
     QuestionRecord,
     User,
 )
-from course_work.routers.chat import _stream_chat_response
-from course_work.services.ai.factory import get_embedding, get_llm
+from course_work.routers.chat import stream_chat_response
+from course_work.services.ai.factory import get_llm
 from measurement.not_found import KINDS, Question, load_questions
-from measurement.word_search import CachingQuotaWaitingEmbedding, Unusable, indexed_corpus
+from measurement.word_search import CachingQuotaWaitingEmbedding, Unusable, embedding_model, indexed_corpus
 
 SCRATCH_DATABASE = "whole_way_measurement"
 
@@ -92,14 +92,15 @@ async def ask(index, sessions, hub: Hub, asker: User, question: str) -> Question
     """Ask `question` as the first question of a new chat session, as the server does; returns its question record."""
     asked_at = datetime.now(UTC)
     async with sessions() as session:
-        chat = ChatSession(hub_id=hub.id, user_id=asker.id, title=question[:100])
-        session.add(chat)
+        chat_session = ChatSession(hub_id=hub.id, user_id=asker.id, title=question[:100])
+        session.add(chat_session)
         await session.flush()
-        message = ChatMessage(session_id=chat.id, role=ChatMessageRole.user, content=question)
+        message = ChatMessage(session_id=chat_session.id, role=ChatMessageRole.user, content=question)
         session.add(message)
         await session.commit()
         # The pages are not needed: whether an answer may go on asks only for the membership and the archive.
-        async for _ in _stream_chat_response(index, session, HubAccess(session, None, asker), chat, message, asked_at):
+        access = HubAccess(session, None, asker)
+        async for _ in stream_chat_response(index, session, access, chat_session, message, asked_at):
             pass
         return await session.scalar(
             select(QuestionRecord).where(QuestionRecord.asked_at == asked_at, QuestionRecord.question == question)
@@ -125,13 +126,8 @@ def main(argv: list[str] | None = None) -> int:
         "limit", nargs="?", type=float, help="the closeness limit part one printed; without it the model alone decides"
     )
     limit = parser.parse_args(argv).limit
-    model = get_embedding()
+    model = embedding_model()
     if model is None:
-        print(
-            "No embedding model is configured, so nothing was measured: "
-            "set WIKI_AI_EMBEDDING_PROVIDER and WIKI_AI_EMBEDDING_MODEL (see .env.example).",
-            file=sys.stderr,
-        )
         return 1
     if get_llm() is None:
         print(

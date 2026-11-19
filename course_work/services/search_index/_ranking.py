@@ -41,6 +41,17 @@ class Passage:
     meaning_place: int | None
     word_place: int | None
 
+    def recorded(self) -> dict[str, Any]:
+        """What a question record keeps of the passage: the version it came from, its distance and its places, as
+        JSON. Not its text."""
+        return {
+            "page_version_id": str(self.page_version_id) if self.page_version_id else None,
+            "attachment_version_id": str(self.attachment_version_id) if self.attachment_version_id else None,
+            "distance": self.distance,
+            "meaning_place": self.meaning_place,
+            "word_place": self.word_place,
+        }
+
 
 class Found(list[Passage]):
     """The passages a search gives, best first, and beside them what the two searches found before the joining:
