@@ -17,7 +17,17 @@ from sqlalchemy.orm import selectinload
 from course_work.config import get_settings
 from course_work.deps import get_current_user, get_db, get_hub_access, get_now, get_search_index
 from course_work.hub_access import HubAccess
-from course_work.models import ChatMessage, ChatMessageRole, ChatSession, HubMembership, QuestionEnd, QuestionRecord, User
+from course_work.models import (
+    ChatMessage,
+    ChatMessageRole,
+    ChatSession,
+    Hub,
+    HubMembership,
+    NotFoundReason,
+    QuestionEnd,
+    QuestionRecord,
+    User,
+)
 from course_work.schemas import (
     ChatMessageCreate,
     ChatMessagePublic,
@@ -28,7 +38,7 @@ from course_work.schemas import (
     ChatStreamEvent,
 )
 from course_work.services.question_records import kept_days
-from course_work.services.rag.ai_retrieval import NO_RESULTS_MESSAGE, retrieve_context, stream_answer
+from course_work.services.rag.ai_retrieval import NOT_FOUND_SENTENCE, NotFound, retrieve_context, stream_answer
 from course_work.services.search_index import SearchIndex
 
 logger = logging.getLogger(__name__)
@@ -71,7 +81,7 @@ async def _stream_chat_response(
     user_message: ChatMessage,
     asked_at: datetime,
 ) -> AsyncGenerator[str, None]:
-    # Flow: load history → retrieve context → stream LLM answer (or canned no-results)
+    # Flow: load history → retrieve context → stream LLM answer, or the sentence of "not found"
     # Whether the answer may go on is asked before each part of it is sent or kept.
     hub_id = chat_session.hub_id
     started = time.monotonic()
@@ -94,6 +104,8 @@ async def _stream_chat_response(
             .order_by(ChatMessage.created_at.asc())
         )
         history = list(result)
+        # The sentence of "not found" names the hub as it is when the question is asked.
+        hub_name = await session.scalar(select(Hub.name).where(Hub.id == hub_id))
 
         passages, sources = await retrieve_context(
             search_index=search_index,
@@ -112,63 +124,51 @@ async def _stream_chat_response(
             for p in passages
         ]
 
-        if not await hub_access.answer_may_go_on(hub_id):
-            yield NO_LONGER_A_MEMBER
-            return
-        yield f"data: {json.dumps({'type': 'sources','sources': [s.model_dump(mode='json') for s in sources]})}\n\n"
-
-        if not passages:
-            full_response = record.answer = NO_RESULTS_MESSAGE
-            event = ChatStreamEvent(type="token", content=full_response)
-            yield f"data: {event.model_dump_json()}\n\n"
-
-            assistant_msg = ChatMessage(
-                session_id=chat_session.id,
-                role=ChatMessageRole.assistant,
-                content=full_response,
-                sources=[],
-            )
-            session.add(assistant_msg)
-            await session.commit()
-            await session.refresh(assistant_msg)
-
-            record.end = QuestionEnd.answered
-            event = ChatStreamEvent(type="done", message_id=assistant_msg.id)
-            yield f"data: {event.model_dump_json()}\n\n"
-            return
-
+        reason = None
         full_response = ""
-        record.model = get_settings().ai_llm_model
-        try:
-            async for token in stream_answer(passages, history):
-                if not await hub_access.answer_may_go_on(hub_id):
-                    yield NO_LONGER_A_MEMBER
-                    return
-                full_response += token
-                record.answer = full_response
-                event = ChatStreamEvent(type="token", content=token)
-                yield f"data: {event.model_dump_json()}\n\n"
-        except RuntimeError as exc:
-            logger.warning("LLM provider error: %s", exc)
-            record.end = QuestionEnd.failed
-            yield f"data: {json.dumps({'type': 'error', 'content': 'The AI provider returned an error. Please try again.'})}\n\n"
-            return
+        if not passages:
+            reason = NotFoundReason.unrelated
+        else:
+            record.model = get_settings().ai_llm_model
+            try:
+                async for token in stream_answer(passages, history):
+                    if not await hub_access.answer_may_go_on(hub_id):
+                        yield NO_LONGER_A_MEMBER
+                        return
+                    if not full_response:  # only now is it known that an answer follows
+                        sources_json = [s.model_dump(mode="json") for s in sources]
+                        yield f"data: {json.dumps({'type': 'sources', 'sources': sources_json})}\n\n"
+                    full_response += token
+                    record.answer = full_response
+                    event = ChatStreamEvent(type="token", content=token)
+                    yield f"data: {event.model_dump_json()}\n\n"
+            except NotFound as not_found:
+                reason = not_found.reason
+            except RuntimeError as exc:
+                logger.warning("LLM provider error: %s", exc)
+                record.end = QuestionEnd.failed
+                yield f"data: {json.dumps({'type': 'error', 'content': 'The AI provider returned an error. Please try again.'})}\n\n"
+                return
 
         # The unfinished answer of someone removed meanwhile, or of a hub archived meanwhile, is not kept.
         if not await hub_access.answer_may_go_on(hub_id):
             yield NO_LONGER_A_MEMBER
             return
+        if reason is not None:
+            full_response = record.answer = NOT_FOUND_SENTENCE.format(hub=hub_name)
+            event = ChatStreamEvent(type="token", content=full_response)
+            yield f"data: {event.model_dump_json()}\n\n"
         assistant_msg = ChatMessage(
             session_id=chat_session.id,
             role=ChatMessageRole.assistant,
             content=full_response,
-            sources=[s.model_dump(mode="json") for s in sources],
+            sources=[] if reason else [s.model_dump(mode="json") for s in sources],
         )
         session.add(assistant_msg)
         await session.commit()
         await session.refresh(assistant_msg)
 
-        record.end = QuestionEnd.answered
+        record.end, record.reason = (QuestionEnd.not_found, reason) if reason else (QuestionEnd.answered, None)
         event = ChatStreamEvent(type="done", message_id=assistant_msg.id)
         yield f"data: {event.model_dump_json()}\n\n"
 

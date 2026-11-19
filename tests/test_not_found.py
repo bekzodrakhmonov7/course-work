@@ -1,0 +1,196 @@
+"""A question the hub does not answer ends "not found": the asker sees one fixed sentence naming the hub, and the
+question record keeps the reason (GLOSSARY "Not found").
+
+The answering model is fake: it writes the chunks each test gives it, as a model following the prompt would.
+"""
+
+from unittest.mock import patch
+
+import pytest
+from sqlalchemy import select
+
+from course_work.config import get_settings
+from course_work.models import QuestionRecord
+from tests.api import WikiClient, add_first_system_administrator, auth_header, login
+from tests.hubs import create_hub
+from tests.test_chat import add_indexed_page, sse_events, start_session
+
+SENTENCE = 'I couldn\'t find an answer to this in the "Handbook hub" hub.'
+
+
+@pytest.fixture(autouse=True)
+def answering_model(monkeypatch):
+    monkeypatch.setattr(get_settings(), "ai_llm_model", "fake-answering-model")
+
+
+async def ask(client: WikiClient, token: str, session_id: str, question: str, chunks: list[str]):
+    """Ask with an answering model that writes `chunks`; return the events and what the model was given."""
+    given = []
+
+    async def write(messages):
+        given.append(messages)
+        for chunk in chunks:
+            yield type("Chunk", (), {"content": chunk})()
+
+    with patch("course_work.services.rag.ai_retrieval.get_llm") as get_llm:
+        get_llm.return_value.astream = write
+        resp = await client.post(
+            f"/chat/sessions/{session_id}/messages", headers=auth_header(token), json={"content": question}
+        )
+    assert resp.status_code == 200, resp.text
+    return sse_events(resp.text), given
+
+
+async def handbook(client: WikiClient) -> tuple[str, str, str]:
+    """A hub "Handbook" with one indexed page, and a chat session in it; returns (token, hub id, session id)."""
+    await add_first_system_administrator(client, "asker@example.com")
+    token = await login(client, "asker@example.com")
+    hub_id, _ = await add_indexed_page(client, token, "Handbook", "handbook text")
+    return token, hub_id, await start_session(client, token, hub_id)
+
+
+async def records(client: WikiClient) -> list[QuestionRecord]:
+    async with client.sessions() as db:
+        return list(await db.scalars(select(QuestionRecord).order_by(QuestionRecord.asked_at)))
+
+
+async def stored(client: WikiClient, token: str, session_id: str) -> list[tuple[str, str, list | None]]:
+    session = (await client.get(f"/chat/sessions/{session_id}", headers=auth_header(token))).json()
+    return [(m["role"], m["content"], m["sources"]) for m in session["messages"]]
+
+
+async def test_an_answer_that_begins_with_the_mark_reaches_the_asker_as_the_sentence_without_sources(
+    client: WikiClient,
+):
+    token, _, session_id = await handbook(client)
+
+    events, _ = await ask(client, token, session_id, "Kas yra atostogos?", ["[[NOT FO", "UND: unrelated]]"])
+
+    assert [e["type"] for e in events] == ["token", "done"]
+    assert events[0]["content"] == SENTENCE
+    assert await stored(client, token, session_id) == [
+        ("user", "Kas yra atostogos?", None),
+        ("assistant", SENTENCE, []),
+    ]
+    [record] = await records(client)
+    assert (record.end, record.reason, record.answer) == ("not_found", "unrelated", SENTENCE)
+
+
+@pytest.mark.parametrize(
+    "chunks",
+    [
+        ["[[NOT FOUND: unanswered]]"],
+        ["[[NOT FOUND: no idea]]"],
+        ["[[NOT FOUND: unrelated]]", " The handbook says nothing of it."],
+        ["[[NOT FOUND: unrelated"],
+    ],
+    ids=["unanswered", "another reason", "text after it", "never closed"],
+)
+async def test_a_mark_naming_unanswered_or_malformed_ends_not_found_unanswered_and_nothing_the_model_wrote_arrives(
+    client: WikiClient, chunks: list[str]
+):
+    token, _, session_id = await handbook(client)
+
+    events, _ = await ask(client, token, session_id, "What about holidays?", chunks)
+
+    assert [(e["type"], e["content"]) for e in events] == [("token", SENTENCE), ("done", None)]
+    [record] = await records(client)
+    assert (record.end, record.reason, record.model) == ("not_found", "unanswered", "fake-answering-model")
+
+
+async def test_a_mark_after_the_answer_has_begun_is_cut_out_and_the_question_is_answered(client: WikiClient):
+    token, _, session_id = await handbook(client)
+
+    events, _ = await ask(
+        client, token, session_id, "handbook", ["The handbook ", "says [[NOT ", "FOUND: unrelated]]", " yes."]
+    )
+
+    assert events[0]["type"] == "sources" and len(events[0]["sources"]) == 1
+    answer = "".join(e["content"] for e in events if e["type"] == "token")
+    assert answer == "The handbook says  yes."
+    assert (await stored(client, token, session_id))[1][:2] == ("assistant", answer)
+    [record] = await records(client)
+    assert (record.end, record.reason, record.answer) == ("answered", None, answer)
+
+
+async def test_after_the_held_back_beginning_the_answer_arrives_as_the_model_writes_it(client: WikiClient):
+    token, _, session_id = await handbook(client)
+
+    events, _ = await ask(client, token, session_id, "handbook", ["[", "1] The", " handbook", " says", " [[N"])
+
+    assert [(e["type"], e.get("content")) for e in events] == [
+        ("sources", None),
+        ("token", "[1] The"),
+        ("token", " handbook"),
+        ("token", " says"),
+        ("token", " "),
+        ("token", "[[N"),  # held back as the beginning of a mark until the answer ended without one
+        ("done", None),
+    ]
+
+
+async def test_a_hub_with_no_passage_ends_the_question_not_found_unrelated_without_calling_the_model(
+    client: WikiClient,
+):
+    await add_first_system_administrator(client, "asker@example.com")
+    token = await login(client, "asker@example.com")
+    hub = await create_hub(client, token, "Empty")
+    session_id = await start_session(client, token, hub["id"])
+
+    with patch("course_work.services.rag.ai_retrieval.get_llm") as get_llm:
+        get_llm.side_effect = AssertionError("no model is asked in a hub with no passage")
+        resp = await client.post(
+            f"/chat/sessions/{session_id}/messages", headers=auth_header(token), json={"content": "Anything?"}
+        )
+
+    sentence = 'I couldn\'t find an answer to this in the "Empty" hub.'
+    assert [(e["type"], e["content"]) for e in sse_events(resp.text)] == [("token", sentence), ("done", None)]
+    assert (await stored(client, token, session_id))[1] == ("assistant", sentence, [])
+    [record] = await records(client)
+    assert (record.end, record.reason, record.model, record.found) == ("not_found", "unrelated", None, [])
+
+
+async def test_the_prompt_keeps_the_model_to_the_sources_and_the_session_and_teaches_the_mark(client: WikiClient):
+    token, _, session_id = await handbook(client)
+
+    _, [messages] = await ask(client, token, session_id, "handbook", ["Answer"])
+
+    prompt = messages[0].content
+    assert "Answer only from the passages in the context and from your own earlier answers" in prompt
+    assert "Add nothing of your own" in prompt
+    assert "[[NOT FOUND: unrelated]] when nothing in the passages relates to the question" in prompt
+    assert "[[NOT FOUND: unanswered]] when the passages relate to the question but do not answer it" in prompt
+
+
+async def test_a_later_request_about_an_earlier_answer_goes_to_the_model_with_the_session_and_is_answered(
+    client: WikiClient,
+):
+    token, _, session_id = await handbook(client)
+    await ask(client, token, session_id, "What about holidays?", ["[[NOT FOUND: unanswered]]"])
+    await ask(client, token, session_id, "What does the handbook say?", ["It says a lot; of holidays nothing."])
+
+    events, [messages] = await ask(client, token, session_id, "Make it shorter", ["A lot."])
+
+    assert [(type(m).__name__, m.content) for m in messages[1:]] == [
+        ("HumanMessage", "What about holidays?"),
+        ("AIMessage", SENTENCE),
+        ("HumanMessage", "What does the handbook say?"),
+        ("AIMessage", "It says a lot; of holidays nothing."),
+        ("HumanMessage", "Make it shorter"),
+    ]
+    assert [e["type"] for e in events] == ["sources", "token", "done"]
+    assert [(r.end, r.reason) for r in await records(client)] == [
+        ("not_found", "unanswered"),
+        ("answered", None),  # answered in part
+        ("answered", None),
+    ]
+
+
+async def test_a_mark_after_leading_white_space_is_still_at_the_beginning(client: WikiClient):
+    token, _, session_id = await handbook(client)
+
+    events, _ = await ask(client, token, session_id, "hello", ["\n ", "[[NOT FOUND: unrelated]]\n"])
+
+    assert [e.get("content") for e in events] == [SENTENCE, None]
+    [record] = await records(client)
+    assert (record.end, record.reason) == ("not_found", "unrelated")
