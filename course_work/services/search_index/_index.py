@@ -17,11 +17,14 @@ from course_work.models import Attachment, ChunkSourceType, Hub, Page, PageChunk
 from course_work.services.attachments import is_searchable
 
 from ._extractor import ExtractionError
-from ._ranking import Passage, nearest_passages, passages_holding_words
+from ._ranking import Passage, joined_by_place, nearest_passages, passages_holding_words
 from ._vectors import pad_vector
 from ._words import words
 
 logger = logging.getLogger(__name__)
+
+CANDIDATES = 20  # the best passages of each search that go into the joining
+PASSAGES_GIVEN = 8  # the passages a search returns, and the assistant is given
 
 
 @dataclass(frozen=True)
@@ -159,13 +162,29 @@ class SearchIndex:
 
     # ----- finding passages -----
 
-    async def search(self, question: str, hub_ids: Iterable[UUID], limit: int = 5) -> list[Passage]:
-        """The passages nearest to `question` within `hub_ids`, nearest first.
+    async def search(self, question: str, hub_ids: Iterable[UUID], limit: int = PASSAGES_GIVEN) -> list[Passage]:
+        """The `limit` best passages within `hub_ids` by meaning and by words together, best first.
 
-        The caller decides which hubs the asker may read. Returns nothing for an
-        empty hub set or when no embedding model is configured. Unlike sync, a
-        provider or database error here is raised: the caller must be able to
-        tell "nothing relevant" from "could not look".
+        Both searches get `question` as it is; the `CANDIDATES` best of each are
+        joined by place (`_ranking.joined_by_place`). Each passage tells its place
+        in each list. The caller decides which hubs the asker may read. Returns
+        nothing for an empty hub set or when no embedding model is configured.
+        Unlike sync, a provider or database error here is raised, so nothing is
+        ever given from word search alone: the caller must be able to tell
+        "nothing relevant" from "could not look".
+        """
+        hub_ids = list(hub_ids)
+        if self._embeddings() is None:
+            return []
+        by_meaning = await self.meaning_search(question, hub_ids, CANDIDATES)
+        by_words = await self.word_search(question, hub_ids, CANDIDATES)
+        return joined_by_place(by_meaning, by_words, limit)
+
+    async def meaning_search(self, question: str, hub_ids: Iterable[UUID], limit: int) -> list[Passage]:
+        """The `limit` passages nearest in meaning to `question` within `hub_ids`, nearest first.
+
+        Returns nothing for an empty hub set or when no embedding model is
+        configured; a provider or database error is raised.
         """
         hub_ids = list(hub_ids)
         if not hub_ids:

@@ -1,4 +1,4 @@
-"""Passages, ranking them by nearness to a query vector, and finding them by their words.
+"""Passages, ranking them by nearness to a query vector, finding them by their words, and joining the two lists.
 
 The database ranks with pgvector: cosine distance, nearest first, over the
 passages in the given hubs whose stored vector has the query vector's real length.
@@ -7,7 +7,7 @@ Passages of a deleted page stay in the index but are never found.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 from uuid import UUID
 
@@ -33,6 +33,34 @@ class Passage:
     position: int  # 0-based order within its page text or attachment
     text: str
     distance: float | None  # cosine distance to the question, 0 an exact match; None when found by words
+    # Places counted from 1 in the list of each search; None when the passage was not in that list.
+    meaning_place: int | None
+    word_place: int | None
+
+
+# A passage gets 1 / (PLACE_OFFSET + place) from each list it stands in.
+PLACE_OFFSET = 60
+
+
+def joined_by_place(by_meaning: list[Passage], by_words: list[Passage], limit: int) -> list[Passage]:
+    """The `limit` best passages of both lists, best first; each list must be best first.
+
+    The lists are joined by place, not by score, and weigh the same: a passage
+    gets 1 / (60 + place) from each list it stands in, and the sums are sorted
+    from the largest. Ties keep the order of the meaning list, then of the word list.
+    """
+    joined = {passage.id: passage for passage in by_meaning}
+    for passage in by_words:
+        found_by_meaning = joined.get(passage.id)
+        joined[passage.id] = (
+            replace(found_by_meaning, word_place=passage.word_place) if found_by_meaning else passage
+        )
+
+    def weight(passage: Passage) -> float:
+        places = (passage.meaning_place, passage.word_place)
+        return sum(1 / (PLACE_OFFSET + place) for place in places if place is not None)
+
+    return sorted(joined.values(), key=weight, reverse=True)[:limit]
 
 
 async def nearest_passages(
@@ -58,8 +86,10 @@ async def nearest_passages(
             position=row["chunk_index"],
             text=row["content"],
             distance=float(row["score"]),
+            meaning_place=place,
+            word_place=None,
         )
-        for row in rows
+        for place, row in enumerate(rows, start=1)
     ]
 
 
@@ -132,8 +162,10 @@ async def passages_holding_words(
             position=chunk.chunk_index,
             text=chunk.content,
             distance=None,
+            meaning_place=None,
+            word_place=place,
         )
-        for chunk in chunks
+        for place, chunk in enumerate(chunks, start=1)
     ]
 
 
