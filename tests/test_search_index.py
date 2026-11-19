@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 import pytest
 from sqlalchemy import delete, func, select, update
 
-from course_work.models import Attachment, AttachmentVersion, Deletion, Hub, ModelPolicy, Page, PageVersion
+from course_work.models import Attachment, AttachmentVersion, Deletion, Hub, ModelPolicy, Page, PageChunk, PageVersion
 from tests.api import add_first_system_administrator, auth_header, login, run_the_worker, wiki_client
 from tests.fakes import (
     FailingEmbedding,
@@ -643,6 +643,19 @@ async def test_a_hub_holding_passages_of_two_models_of_the_same_dimensions_finds
 
     assert [p.text for p in await index.search("oolong", [hub_id])] == ["oolong tea"]
     assert [p.text for p in await index.word_search("oolong", [hub_id], limit=50)] == ["oolong tea"]
+
+
+async def test_passages_of_another_providers_model_of_the_same_name_are_found_by_no_search(sessions):
+    index = make_search_index(sessions)
+    hub_id = await add_hub(sessions)
+    await index_page(index, sessions, await add_page(sessions, hub_id, "oolong"))
+    async with sessions() as session:
+        # As if the cloud provider had a model of the on-premises default's name and had made them.
+        await session.execute(update(PageChunk).values(embedding_provider="cloud"))
+        await session.commit()
+
+    assert await index.search("oolong", [hub_id]) == []
+    assert await index.word_search("oolong", [hub_id], limit=50) == []
 
 
 async def test_the_rarity_of_a_word_is_counted_over_passages_of_the_hubs_embedding_model_only(sessions):

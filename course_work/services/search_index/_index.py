@@ -257,9 +257,9 @@ class SearchIndex:
         async with self._sessions() as session:
             return await passages_holding_words(session, hub_ids, question_words, *query[1:], limit)
 
-    async def _query(self, question: str, hub_ids: list[UUID]) -> tuple[list[float], int, str] | None:
-        """The question's vector by the hubs' embedding model, its real length and the model's name; None for an empty
-        hub set. Raises ValueError, asking no model, when the hubs have more than one embedding model (docs/adr/0014)."""
+    async def _query(self, question: str, hub_ids: list[UUID]) -> tuple[list[float], int, Choice] | None:
+        """The question's vector by the hubs' embedding model, its real length and the model's provider and name; None
+        for an empty hub set. Raises ValueError, asking no model, when the hubs have more than one embedding model (docs/adr/0014)."""
         if not hub_ids:
             return None
         given = [await self._model_giver.model(hub_id, Use.embedding) for hub_id in hub_ids]
@@ -268,7 +268,7 @@ class SearchIndex:
         raw_vector = await given[0].model.aembed_query(question)
         # Stored vectors are padded to one width and remember their real length,
         # so the query is padded the same way and matched on its real length.
-        return pad_vector(raw_vector), len(raw_vector), given[0].name
+        return pad_vector(raw_vector), len(raw_vector), Choice(given[0].provider, given[0].name)
 
     # ----- implementation -----
 

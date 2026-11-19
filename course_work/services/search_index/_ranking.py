@@ -1,7 +1,7 @@
 """Passages, ranking them by nearness to a query vector, finding them by their words, and joining the two lists.
 
 Both searches look only at the passages in the given hubs that record the query's
-embedding model and whose stored vector has the query vector's real length, so a
+embedding model, by its provider and its name, and whose stored vector has the query vector's real length, so a
 passage of another embedding model, even one of the same width, or of none recorded
 is never found, and of a page's text and of an attachment only at the passages of its
 current version (docs/adr/0005), so that both switch to a new version at the same
@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import defer
 
 from course_work.models import MAX_EMBEDDING_DIM, Attachment, ChunkSourceType, Page, PageChunk
+from course_work.services.ai.model_giver import Choice
 
 
 @dataclass(frozen=True)
@@ -79,10 +80,10 @@ async def nearest_passages(
     hub_ids: list[UUID],
     query_vector: list[float],
     dimension: int,
-    model: str,
+    model: Choice,
     limit: int,
 ) -> list[Passage]:
-    """The `limit` passages of the embedding model `model` nearest to `query_vector` within `hub_ids`.
+    """The `limit` passages of the embedding model `model`, by its provider and name, nearest to `query_vector` within `hub_ids`.
 
     `query_vector` is padded to the stored width; `dimension` is its real length.
     """
@@ -94,7 +95,7 @@ async def nearest_passages(
 
 
 async def passages_holding_words(
-    session: AsyncSession, hub_ids: list[UUID], question_words: list[str], dimension: int, model: str, limit: int
+    session: AsyncSession, hub_ids: list[UUID], question_words: list[str], dimension: int, model: Choice, limit: int
 ) -> list[Passage]:
     """Up to `limit` passages within `hub_ids` holding at least one of `question_words`, best first.
 
@@ -111,7 +112,8 @@ async def passages_holding_words(
         .where(
             PageChunk.hub_id.in_(hub_ids),
             PageChunk.dimension == dimension,
-            PageChunk.embedding_model == model,
+            PageChunk.embedding_provider == model.provider,
+            PageChunk.embedding_model == model.name,
             PageChunk.page_id.in_(select(Page.id).where(Page.deletion_id.is_(None))),
             PageChunk.page_version_id.in_(select(Page.current_version_id))
             | PageChunk.attachment_version_id.in_(select(Attachment.current_version_id)),
@@ -179,7 +181,7 @@ def _passage(row: Any, **found: Any) -> Passage:
 
 
 async def _rank(
-    session: AsyncSession, hub_ids: list[UUID], query_vector: list[float], dimension: int, model: str, limit: int
+    session: AsyncSession, hub_ids: list[UUID], query_vector: list[float], dimension: int, model: Choice, limit: int
 ) -> list[Any]:
     hub_id_placeholders = ", ".join(f":hub_{i}" for i in range(len(hub_ids)))
     params: dict[str, Any] = {f"hub_{i}": str(hub_id) for i, hub_id in enumerate(hub_ids)}
@@ -189,7 +191,7 @@ async def _rank(
     params["query_vec"] = Vector._to_db(query_vector, MAX_EMBEDDING_DIM)
     params["limit"] = limit
     params["dim"] = dimension
-    params["model"] = model
+    params["provider"], params["model"] = model
 
     sql = text(f"""
         SELECT
@@ -205,6 +207,7 @@ async def _rank(
         FROM page_chunks
         WHERE hub_id IN ({hub_id_placeholders})
           AND dimension = :dim
+          AND embedding_provider = :provider
           AND embedding_model = :model
           AND page_id IN (SELECT id FROM pages WHERE deletion_id IS NULL)
           AND (
