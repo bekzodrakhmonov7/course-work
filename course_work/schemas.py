@@ -602,5 +602,47 @@ class ReindexResponse(BaseModel):
     versions: int
 
 
+class IndexingDelayReason(BaseModel):
+    # Why the last attempt did not succeed.
+    reason: str
+    # How many delayed versions it holds back.
+    versions: int
+
+
+class IndexingRebuildProgress(BaseModel):
+    # Current versions whose rebuild is done, or that no rebuild waits for.
+    done: int
+    # Current versions a rebuild still waits for.
+    left: int
+
+
+class IndexingOverviewHub(BaseModel):
+    """A hub as the indexing overview shows it: numbers and causes, nothing of its content (ADR 0008)."""
+
+    id: UUID
+    name: str
+    # Versions whose indexing waits for a worker or is in one's hands, the delayed ones included.
+    waiting: int
+    # Of those, the ones after an attempt that did not succeed.
+    delayed: int
+    delay_reasons: list[IndexingDelayReason]
+    # When the oldest delayed version was saved; null while none is delayed.
+    oldest_delayed_saved_at: datetime | None
+    # How far a rebuild of the hub's current versions has come; null while none is in progress.
+    rebuild: IndexingRebuildProgress | None
+
+
+class IndexingOverview(BaseModel):
+    hubs: list[IndexingOverviewHub]
+    # Whether a version has been delayed for longer than `delay_notice_minutes` since it was saved.
+    delayed_too_long: bool
+    delay_notice_minutes: int
+
+
+class HurryResponse(BaseModel):
+    # How many delayed rows of indexing work were made due now.
+    hurried: int
+
+
 # Resolve forward references (PagePublic references AttachmentPublic above).
 PagePublic.model_rebuild()

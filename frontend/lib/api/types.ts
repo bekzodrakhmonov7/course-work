@@ -191,6 +191,32 @@ export interface IndexStatus {
   note: string | null;
 }
 
+/** A hub as the indexing overview shows it: numbers and causes, nothing of its content (ADR-0008). */
+export interface IndexingOverviewHub {
+  id: string;
+  /** As in the hub directory. */
+  name: string;
+  /** Versions whose indexing waits for a worker or is in one's hands, the delayed ones included. */
+  waiting: number;
+  /** Of those, the ones after an attempt that did not succeed. */
+  delayed: number;
+  /** Why the delayed ones are, with how many versions each reason holds back. */
+  delay_reasons: { reason: string; versions: number }[];
+  /** When the oldest delayed version was saved; null while none is delayed. */
+  oldest_delayed_saved_at: string | null;
+  /** How far a rebuild of the hub's current versions has come; null while none is in progress. */
+  rebuild: { done: number; left: number } | null;
+}
+
+/** What system administrators see of indexing across the wiki (GLOSSARY "Indexing overview"). */
+export interface IndexingOverview {
+  /** Every hub, in the order of the hub directory. */
+  hubs: IndexingOverviewHub[];
+  /** Whether a version has been delayed for longer than `delay_notice_minutes` since its save: the notice is due. */
+  delayed_too_long: boolean;
+  delay_notice_minutes: number;
+}
+
 export interface AttachmentPublic {
   id: string;
   page_id: string;

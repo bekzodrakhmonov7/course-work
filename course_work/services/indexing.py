@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from uuid import UUID
 
@@ -514,11 +514,15 @@ async def _statuses(session: AsyncSession, versions: Select) -> dict[UUID, dict[
     return found
 
 
-def _status_of(work: IndexingWork, saved_at: datetime) -> IndexStatus:
+def _is_delayed(work: IndexingWork) -> bool:
     # An attempt that did not succeed put the work back as queued, or left it taken by a worker that stopped.
-    delayed = (work.state == IndexingState.queued and work.attempts >= 1) or (
+    return (work.state == IndexingState.queued and work.attempts >= 1) or (
         work.state == IndexingState.indexing and work.attempts >= 2
     )
+
+
+def _status_of(work: IndexingWork, saved_at: datetime) -> IndexStatus:
+    delayed = _is_delayed(work)
     return IndexStatus(
         work.state.value,
         saved_at,
@@ -528,3 +532,109 @@ def _status_of(work: IndexingWork, saved_at: datetime) -> IndexStatus:
         fragments=tuple(Fragment(**f) for f in work.fragments or ()) if work.state == IndexingState.held else (),
         note=work.note if work.state == IndexingState.rejected else None,
     )
+
+
+# ---------- the indexing overview ----------
+
+# Why a version is delayed when no attempt recorded a failure: a worker took it and did not finish in time.
+WORKER_STOPPED = "a worker stopped before finishing"
+
+
+@dataclass
+class HubIndexing:
+    """How far indexing has come in one hub, as the indexing overview shows it: numbers and causes only.
+
+    waiting                  versions whose indexing waits for a worker or is in one's hands, the delayed included
+    delay_reasons            why the delayed ones are, with how many versions each reason holds back
+    oldest_delayed_saved_at  when the oldest delayed version was saved; None while none is delayed
+    rebuild_left             current versions a rebuild still waits for
+    rebuild_done             current versions of a searchable type no rebuild waits for; 0 while none is in progress
+    """
+
+    waiting: int = 0
+    delay_reasons: dict[str, int] = field(default_factory=dict)
+    oldest_delayed_saved_at: datetime | None = None
+    rebuild_left: int = 0
+    rebuild_done: int = 0
+
+    @property
+    def delayed(self) -> int:
+        return sum(self.delay_reasons.values())
+
+
+async def indexing_by_hub(session: AsyncSession) -> dict[UUID, HubIndexing]:
+    """How far indexing has come in each hub that has work waiting, by hub id.
+
+    A version is delayed as its index status says (`_is_delayed`); rebuild work counts only towards its rebuild.
+    """
+    found: dict[UUID, HubIndexing] = {}
+    seen: set[tuple[bool, UUID]] = set()
+    page_work = (
+        select(Page.hub_id, IndexingWork, PageVersion.created_at, Page.current_version_id == PageVersion.id)
+        .join(PageVersion, PageVersion.id == IndexingWork.page_version_id)
+        .join(Page, Page.id == PageVersion.page_id)
+    )
+    attachment_work = (
+        select(
+            Page.hub_id,
+            IndexingWork,
+            AttachmentVersion.created_at,
+            Attachment.current_version_id == AttachmentVersion.id,
+        )
+        .join(AttachmentVersion, AttachmentVersion.id == IndexingWork.attachment_version_id)
+        .join(Attachment, Attachment.id == AttachmentVersion.attachment_id)
+        .join(Page, Page.id == Attachment.page_id)
+    )
+    for query in (page_work, attachment_work):
+        for hub_id, work, saved_at, is_current in await session.execute(query.where(IndexingWork.state.in_(_WAITING))):
+            # A version is counted once, whatever rows of work wait for it.
+            version = (work.rebuild, work.page_version_id or work.attachment_version_id)
+            if version in seen:
+                continue
+            seen.add(version)
+            hub = found.setdefault(hub_id, HubIndexing())
+            if work.rebuild:
+                # The rebuild of a version a newer one has replaced as current is skipped when a worker takes it.
+                hub.rebuild_left += bool(is_current)
+                continue
+            hub.waiting += 1
+            if _is_delayed(work):
+                reason = work.failure or WORKER_STOPPED
+                hub.delay_reasons[reason] = hub.delay_reasons.get(reason, 0) + 1
+                if hub.oldest_delayed_saved_at is None or saved_at < hub.oldest_delayed_saved_at:
+                    hub.oldest_delayed_saved_at = saved_at
+    rebuilding = [hub_id for hub_id, hub in found.items() if hub.rebuild_left]
+    if rebuilding:
+        # Every current version of a searchable type is rebuilt; the ones no rebuild waits for are done.
+        current: dict[UUID, int] = dict(
+            (
+                await session.execute(
+                    select(Page.hub_id, func.count())
+                    .where(Page.hub_id.in_(rebuilding), Page.current_version_id.is_not(None))
+                    .group_by(Page.hub_id)
+                )
+            ).all()
+        )
+        for hub_id, content_type in await session.execute(
+            select(Page.hub_id, AttachmentVersion.content_type)
+            .join(Attachment, Attachment.current_version_id == AttachmentVersion.id)
+            .join(Page, Page.id == Attachment.page_id)
+            .where(Page.hub_id.in_(rebuilding))
+        ):
+            current[hub_id] = current.get(hub_id, 0) + is_searchable(content_type)
+        for hub_id in rebuilding:
+            found[hub_id].rebuild_done = current.get(hub_id, 0) - found[hub_id].rebuild_left
+    return found
+
+
+async def hurry_delayed_work(session: AsyncSession, now: datetime) -> int:
+    """Make every delayed row of work across the wiki due `now`, rebuilds included, and commit; how many rows.
+
+    For when the cause of the delays is repaired: the work is tried again without waiting out the pause."""
+    hurried = await session.execute(
+        update(IndexingWork)
+        .where(IndexingWork.state == IndexingState.queued, IndexingWork.attempts >= 1, IndexingWork.due_at > now)
+        .values(due_at=now)
+    )
+    await session.commit()
+    return hurried.rowcount

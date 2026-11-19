@@ -48,6 +48,10 @@ class Settings(BaseSettings):
     # sizes its archive declares for its members; it is not unpacked to find out.
     largest_unpacked_attachment_mb: int = Field(default=100, gt=0)
 
+    # After how many minutes of a version's indexing being delayed, counted from its save, system
+    # administrators see a notice of it.
+    indexing_delay_notice_minutes: int = Field(default=15, gt=0)
+
     # AI Configuration (env-only — no DB settings tables)
     ai_llm_provider: str | None = None
     ai_llm_model: str | None = None

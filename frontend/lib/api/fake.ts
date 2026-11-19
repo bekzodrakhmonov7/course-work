@@ -22,6 +22,7 @@ import type {
   HubRole,
   IndexState,
   IndexStatus,
+  IndexingOverviewHub,
   InvitationPublic,
   Me,
   MyHubRole,
@@ -123,6 +124,13 @@ export interface FakeApiState {
   requirement: "required" | "optional";
   /** The period of restoring: for how many days a page deleted now can be restored. */
   restorableDays: number;
+  /**
+   * What the indexing overview says of each hub, by the hub's id; a hub not named here has nothing waiting. Seed it:
+   * the fake keeps no indexing work. The notice is due once an `oldest_delayed_saved_at` is over 15 minutes ago.
+   */
+  indexing: Record<string, Omit<IndexingOverviewHub, "id" | "name">>;
+  /** How many times delayed work was hurried. */
+  hurried: number;
   /** Whether the session of `currentUser` is a set-up session: good for setting up an authenticator and nothing else. */
   setUpSession: boolean;
 }
@@ -142,6 +150,16 @@ export interface FakeApi extends ApiClient {
 export const attachmentBytesKey = (attachmentId: string, versionNumber: number) => `${attachmentId}/${versionNumber}`;
 
 const now = () => new Date().toISOString();
+/** The indexing overview's entry of a hub with nothing waiting. */
+const NOTHING_WAITING: Omit<IndexingOverviewHub, "id" | "name"> = {
+  waiting: 0,
+  delayed: 0,
+  delay_reasons: [],
+  oldest_delayed_saved_at: null,
+  rebuild: null,
+};
+/** After how many minutes of a delay system administrators see the notice: the installation's default. */
+const DELAY_NOTICE_MINUTES = 15;
 /** The index status of a version saved at `savedAt` that has come as far as `state`, never delayed. */
 const indexStatus = (state: IndexState, savedAt: string): IndexStatus => ({
   state,
@@ -288,6 +306,8 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     rememberedBrowserDays: 7,
     requirement: "optional",
     restorableDays: RESTORABLE_DAYS,
+    indexing: {},
+    hurried: 0,
     setUpSession: false,
     ...seed,
   };
@@ -1408,6 +1428,23 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         if (requirement !== undefined) state.requirement = requirement;
         if (days !== undefined) state.rememberedBrowserDays = days;
         return settings();
+      },
+    },
+    indexing: {
+      overview: async () => {
+        requireSystemAdministrator();
+        const hubs = state.hubs.map((h) => ({ id: h.id, name: h.name, ...(state.indexing[h.id] ?? NOTHING_WAITING) }));
+        const delayedFor = (savedAt: string | null) => (savedAt ? Date.now() - Date.parse(savedAt) : 0);
+        return {
+          hubs,
+          delayed_too_long: hubs.some((h) => delayedFor(h.oldest_delayed_saved_at) > DELAY_NOTICE_MINUTES * 60_000),
+          delay_notice_minutes: DELAY_NOTICE_MINUTES,
+        };
+      },
+      hurry: async () => {
+        requireSystemAdministrator();
+        state.hurried += 1;
+        return { hurried: Object.values(state.indexing).reduce((sum, h) => sum + h.delayed, 0) };
       },
     },
     periodOfRestoring: {

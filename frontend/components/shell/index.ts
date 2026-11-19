@@ -10,3 +10,4 @@ export { useHubPermissions } from "./use-hub-permissions";
 export { useApiClient } from "./use-api-client";
 export { PageProvider, usePage, useActivePage, type PageState, type ActivePage } from "./page-provider";
 export { useRequireAccess } from "./use-require-access";
+export { IndexingDelayNotice } from "./indexing-delay-notice";
