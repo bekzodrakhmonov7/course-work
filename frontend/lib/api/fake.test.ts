@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createFakeApi, fakeHub, fakeInvitation, fakePage, fakeUser } from "./fake";
+import { createFakeApi, fakeHub, fakeInvitation, fakeMembership, fakePage, fakeUser } from "./fake";
 
 /** A blob's bytes as text. FileReader, since jsdom's Blob has no `text()`. */
 function textOf(blob: Blob): Promise<string> {
@@ -15,7 +15,12 @@ describe("createFakeApi", () => {
   it("behaves like the real client for the common page flow", async () => {
     const user = fakeUser({ email: "a@b.c" });
     const hub = fakeHub({ name: "Docs" });
-    const api = createFakeApi({ users: [user], hubs: [hub], currentUser: user });
+    const api = createFakeApi({
+      users: [user],
+      hubs: [hub],
+      members: [fakeMembership(hub.id, user.id, "editor")],
+      currentUser: user,
+    });
 
     const page = await api.pages.create(hub.id, { title: "Intro", content: "<p>hi</p>" });
     expect(await api.pages.list(hub.id)).toEqual([page]);
@@ -25,6 +30,31 @@ describe("createFakeApi", () => {
 
     await api.pages.remove(hub.id, page.id);
     await expect(api.pages.get(hub.id, page.id)).rejects.toMatchObject({ kind: "not_found" });
+  });
+
+  it("puts a new page under the parent page it was given, and refuses a parent page that is not a page of the hub", async () => {
+    const user = fakeUser();
+    const hub = fakeHub({ name: "Docs" });
+    const other = fakeHub({ name: "Other" });
+    const guides = fakePage({ hub_id: hub.id, title: "Guides" });
+    const elsewhere = fakePage({ hub_id: other.id, title: "Elsewhere" });
+    const api = createFakeApi({
+      users: [user],
+      hubs: [hub, other],
+      pages: [guides, elsewhere],
+      members: [fakeMembership(hub.id, user.id, "editor")],
+      currentUser: user,
+    });
+
+    const child = await api.pages.create(hub.id, { title: "Setup", content: "", parent_id: guides.id });
+    expect((await api.pages.get(hub.id, child.id)).parent_id).toBe(guides.id);
+
+    await expect(api.pages.create(hub.id, { title: "Lost", parent_id: elsewhere.id })).rejects.toMatchObject({
+      status: 404,
+      message: "Parent page not found in this hub",
+    });
+    await expect(api.pages.create(hub.id, { title: "Lost", parent_id: "no-such-page" })).rejects.toMatchObject({ status: 404 });
+    expect((await api.pages.list(hub.id)).map((p) => p.title)).toEqual(["Guides", "Setup"]);
   });
 
   it("rejects everything but auth when signed out, and signs in with the seeded password", async () => {

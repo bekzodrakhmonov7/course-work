@@ -113,7 +113,7 @@ async def test_every_attachment_becomes_an_attachment_with_one_current_version_a
 ):
     def migrate(connection):
         config = _alembic(connection)
-        command.upgrade(config, "0014")
+        command.upgrade(config, "0016")
         run = lambda sql, **values: connection.execute(text(sql), values)  # noqa: E731
         run("INSERT INTO users (id, email, password_hash, full_name) VALUES (gen_random_uuid(), 'ed@example.com', 'x', 'Ed')")
         run("INSERT INTO hubs (id, name) VALUES (gen_random_uuid(), 'Research')")
@@ -156,7 +156,7 @@ async def test_every_attachment_becomes_an_attachment_with_one_current_version_a
             "SELECT c.attachment_version_id = a.current_version_id FROM page_chunks c JOIN attachments a ON a.id = c.attachment_id"
         ).all()
 
-        command.downgrade(config, "0014")
+        command.downgrade(config, "0016")
         downgraded = run("SELECT id, filename, content_type, file_size, storage_path FROM attachments ORDER BY storage_path").all()
         return ids_before, upgraded, passages, downgraded
 
@@ -202,7 +202,7 @@ async def test_undone_an_attachment_of_several_versions_keeps_its_current_versio
             if number == 2:
                 run("UPDATE attachments SET current_version_id = :version_id", version_id=version_id)
 
-        command.downgrade(config, "0014")
+        command.downgrade(config, "0016")
         downgraded = run("SELECT id, filename, file_size, storage_path FROM attachments").all()
         command.upgrade(config, "head")
         upgraded_again = run(

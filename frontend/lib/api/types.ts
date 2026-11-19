@@ -27,6 +27,13 @@ export interface Me extends UserPublic {
   set_up_due: boolean;
   /** The two-step sign-in requirement is `required`, so nobody may turn their authenticator off. */
   two_step_sign_in_required: boolean;
+  /** The period of restoring in force: for how many days a page deleted now can be restored. */
+  restorable_days: number;
+}
+
+/** The period of restoring, as system administrators read and set it: 1 to 365 whole days, never switched off. */
+export interface PeriodOfRestoring {
+  restorable_days: number;
 }
 
 /** The wiki-wide settings of two-step sign-in, as system administrators read and change them. */
@@ -192,6 +199,40 @@ export interface PagePublic {
   updated_at: string;
   attachments: AttachmentPublic[];
   latest_version_number?: number | null;
+}
+
+/** A deleted page as the list of deleted pages shows it. */
+export interface DeletedPagePublic {
+  id: string;
+  title: string;
+  /** How many pages under it would come back with it. */
+  pages_under: number;
+  /** Who deleted it; null when that user is gone. */
+  deleted_by: UserBrief | null;
+  deleted_at: string;
+  /** Until when it can be restored. */
+  restorable_until: string;
+  /** Whether its parent is deleted too: restoring it then puts it at the top of the hub. */
+  parent_is_deleted: boolean;
+  /** The title of the page it was deleted with, when it went with a page above it. */
+  deleted_with: string | null;
+}
+
+/** A page under a deleted page that would come back with it, as reading the deleted page shows it. */
+export interface DeletedPageInTree {
+  id: string;
+  title: string;
+  /** Whether the caller may restore it, and so open it; it comes back with the page above it either way. */
+  may_restore: boolean;
+  child_pages: DeletedPageInTree[];
+}
+
+/** A deleted page as it is read before restoring it: as it was when it was deleted. No version history. */
+export interface DeletedPageRead extends DeletedPagePublic {
+  content: string;
+  attachments: AttachmentPublic[];
+  /** The pages under it that would come back with it, as a tree. */
+  child_pages: DeletedPageInTree[];
 }
 
 export interface PageCreatePayload {

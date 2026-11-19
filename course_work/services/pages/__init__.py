@@ -1,4 +1,4 @@
-"""Pages: creating, saving, moving, restoring and deleting the pages of a hub.
+"""Pages: creating, saving, moving, restoring and deleting the pages of a hub, and restoring deleted pages, for the period of restoring.
 
 Everything outside this package uses the names exported here; the modules
 whose names start with an underscore are its implementation.
@@ -6,6 +6,8 @@ whose names start with an underscore are its implementation.
 
 from ._lifecycle import (
     AlreadyLatest,
+    DeletedPage,
+    DeletedTree,
     InvalidMove,
     NotFound,
     PageError,
@@ -14,9 +16,14 @@ from ._lifecycle import (
     ParentNotFound,
     VersionNotFound,
 )
+from ._period import RESTORABLE_DAYS_AT_LEAST, RESTORABLE_DAYS_AT_MOST, restorable_days, set_restorable_days
 
 __all__ = [
+    "RESTORABLE_DAYS_AT_LEAST",
+    "RESTORABLE_DAYS_AT_MOST",
     "AlreadyLatest",
+    "DeletedPage",
+    "DeletedTree",
     "InvalidMove",
     "NotFound",
     "PageError",
@@ -24,4 +31,6 @@ __all__ = [
     "Pages",
     "ParentNotFound",
     "VersionNotFound",
+    "restorable_days",
+    "set_restorable_days",
 ]

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useEditor, EditorContent } from "@tiptap/react";
 import { Icon } from "@/components/ui/icon";
 import { Spinner } from "@/components/ui/spinner";
@@ -26,6 +26,8 @@ interface PageEditorProps {
   pageId?: string | null;
   /** The page being edited; absent in create mode. */
   initialPage?: Pick<PagePublic, "title" | "content" | "attachments">;
+  /** Shown above the title, e.g. where a new page will stand. */
+  placement?: ReactNode;
   /** Persist the page. Reject (throw) to show the failure in the editor's banner. */
   onSave: (title: string, content: string) => void | Promise<void>;
   onCancel: () => void;
@@ -46,6 +48,7 @@ export function PageEditor({
   hubId,
   pageId,
   initialPage,
+  placement,
   onSave,
   onCancel,
 }: PageEditorProps) {
@@ -202,6 +205,7 @@ export function PageEditor({
           <div className="mx-8 mt-3">
             <ErrorBanner message={save.error} />
           </div>
+          {placement}
           {/* Title Input */}
           <input
             type="text"

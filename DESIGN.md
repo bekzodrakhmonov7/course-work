@@ -112,6 +112,7 @@ Editor uses a **minimal full-width** layout:
 - Active page: `bg-primary-container text-primary` with left border accent
 - Hover: `bg-surface-container-high` rounded-md
 - Icons aligned left, text truncates with ellipsis
+- Page tree under the active hub: a branch with child pages has a chevron toggle (`p-0.5`), a page without one an 18px spacer, so titles of one level align; each level indents 10px, up to five levels. Page rows are `px-1.5 py-1.5`, narrower than hub items, so a deep title keeps room beside the toggle and the indentation. Branches start closed; the path to the page open is opened
 
 ### Breadcrumbs
 - Inline, separated by chevron_right icon
@@ -196,7 +197,8 @@ Editor uses a **minimal full-width** layout:
 - Page grid: compact cards (`p-3`, 2–3 columns) with title, snippet, updated date
 
 ### Wiki Reader (`/hubs/[hubId]/pages/[pageId]`)
-- Top bar: `h-12`, breadcrumbs + Edit button only (no Bookmark/More — no backend support)
+- Top bar: `h-12`, breadcrumbs + icon buttons: Edit, "Add child page" (`add`, to New Page under this page) for editors, and "Move page" (`drive_file_move`) and Delete for the page's creator and hub administrators; none in an archived hub (no Bookmark/More — no backend support)
+- Page path above the title: the pages above this one from the top of the hub, each a link, `text-[13px]`, separated by chevron_right; it leaves out the current page and is absent on a top-level page
 - Page title (h1, `text-2xl`)
 - Metadata line: last updated time, author, version history dropdown (`text-[13px]`)
 - HTML rendered content: `max-w-5xl`, 13px body, compact heading scale
@@ -205,6 +207,21 @@ Editor uses a **minimal full-width** layout:
 - Editors and hub administrators, in a hub that is not archived, have a delete icon button after each attachment's download (Secondary, Error on Error Container when hovered). It opens the "Delete attachment" modal form: that the deletion is final and how many versions go, and whether this page shows the attachment (Body SM, On Surface Variant); a refusal shows in the form's error banner. No attachment version has a delete control
 - Auto-generated TOC sidebar (right, `w-48`) on large screens
 - Footer: minimal — just copyright or nothing (no likes/share/views — no backend support)
+- "Move page" opens the page picker titled "Move <title>", with a "Move" primary button; the page and the pages under it show greyed and cannot be chosen, and a note says how many pages under it move with it. A refusal shows in the picker's error banner
+- Delete, the last of the icon buttons, after "Move page": a `delete` icon button (red on hover), for a hub administrator and for the editor who created the page. It opens an inline confirmation in the top bar: a note saying how many child pages go with it and until which date it can be restored, from the period of restoring in force as the confirmation opens; a red "Confirm" and a "Cancel". Deleting lands on the hub
+
+### Deleted pages (`/hubs/[hubId]/deleted-pages`)
+- Hub administrators and editors only, from "Deleted pages" (`restore_from_trash` icon) under the active hub in the sidebar; breadcrumbs Home / {hub} / Deleted pages
+- Heading "Deleted pages" with one line under it: "A deleted page comes back with the pages that went with it.", or, in an archived hub, "Pages are not restored while the hub is archived."
+- One bordered list (`divide-y`): per entry the title, a link to the deleted page, and a `text-[12px]` line "Deleted [with “{page}”] by {name} on {date} · {n} pages under it · {n} days left, until {date}"; a secondary small "Restore" button on the right, absent in an archived hub. With nothing to show: "No deleted pages."
+- Each sees the deleted pages they may restore: a hub administrator every one, an editor those they created that no hub administrator deleted
+- "Restore" opens the modal "Restore page": "Restore “{title}” [and the {n} pages under it]?", adding "Its parent page is still deleted, so it will stand at the top of the hub." when so; restoring lands on the restored page, a refusal shows in the modal's banner
+
+### Deleted page (`/hubs/[hubId]/deleted-pages/[pageId]`)
+- Read-only, for those who may restore the page; breadcrumbs Home / {hub} / Deleted pages / {title}; no Edit, no version history
+- A bar on top (`bg-[#DBE1FF]`, `text-[13px]`): "This page was deleted [with “{page}”] by {name} on {date} · {n} days left, until {date}." and a small primary "Restore" button, which opens the same modal as the list; in an archived hub no button and "Pages are not restored while the hub is archived."
+- Then the page as in the reader: title, its attachments by name as chips (no download), the text with its images and table of contents. A link in the text to a document shows as unavailable: a document of a deleted page is refused to everyone
+- Beside it (`w-56`, left border), "Pages under it": the tree of the pages that would come back with it, each the reader may restore a link opening the same way, the others named in grey
 
 ### Wiki Editor (`/hubs/[hubId]/pages/[pageId]/edit`)
 - Minimal top bar: `h-12`, back arrow, hub name, Cancel/Save/Close buttons
@@ -218,6 +235,13 @@ Editor uses a **minimal full-width** layout:
 - Title input with auto-slug generation
 - Content textarea (markdown)
 - Create / Cancel buttons
+- Under the top bar, the line where the page will stand (`account_tree` icon, `text-[13px]`): "Under: <title>" or "Top of the hub", with a "Change" link-style button opening the page picker
+- `?parent=<pageId>` (from "Add child page") puts the page under that page; without it, as from "New Page" in the sidebar, at the top of the hub
+
+### Page picker (dialog)
+- A form modal in which one picks a place in the hub: "Top of the hub" first, then the page tree, every place a radio button of one group (`text-[13px]`, `px-1.5 py-1`, hover `bg-[#EAEDFF]`), the tree scrolling within `max-h-[50vh]`
+- The current place is chosen at first and marked "(current place)" (`text-[11px]`, muted); the path to it starts open
+- Used by New Page ("Choose") and by Move page ("Move")
 
 ### Account settings: Two-step sign-in (dialog)
 - Opened by the `phonelink_lock` icon button at the foot of the sidebar, next to "Change password"; a modal titled "Two-step sign-in" with a secondary "Close" button at the bottom
@@ -232,6 +256,13 @@ Editor uses a **minimal full-width** layout:
 - One card (`max-w-md`, `p-6`) with a form: the select "Two-step sign-in requirement" ("Optional: each user decides", "Required of every user") with a hint under it; the checkbox "Let users have a browser remembered"; while it is ticked, the number field "Days a browser is remembered" (1 to 30) with a hint; a "Save" primary button
 - After a save, one line per setting that changed, for example "Two-step sign-in is now required of every user." and "A browser is now remembered for 14 days."
 - Errors in the banner above the form: "Enter a whole number of days from 1 to 30.", and, for a system administrator without an authenticator who chose Required, "Set up your own authenticator before requiring two-step sign-in of everyone."
+
+### Admin: Period of restoring (`/admin/period-of-restoring`)
+- System administrators only, from "Period of restoring" (`restore_from_trash` icon) in the Admin group of the sidebar; breadcrumbs Home / Admin / Period of restoring
+- Heading "Period of restoring" with the line "For how many days a deleted page can be restored before it is gone for good."
+- One card (`max-w-md`, `p-6`) with a form: the number field "Days a deleted page can be restored" (1 to 365) with the hint "From 1 to 365. A page deleted before a change keeps the date it was given."; a "Save" primary button. The period cannot be switched off
+- After a save: "A page deleted from now on can be restored for {n} days."
+- Errors in the banner above the form: "Enter a whole number of days from 1 to 365."
 
 ### Admin: Users (`/admin/users`)
 - The table of users has a column "Authenticator", reading "Set up" or "Not set up"

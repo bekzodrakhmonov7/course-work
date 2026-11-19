@@ -1,11 +1,20 @@
+from collections.abc import Callable
 from datetime import datetime
 from typing import Annotated, Self
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, StringConstraints, computed_field, model_validator
 
-from course_work.models import GlobalRole, HubMembership, HubRole, InvitationStatus, TwoStepSignInRequirement, User
+from course_work.models import (
+    GlobalRole,
+    HubMembership,
+    HubRole,
+    InvitationStatus,
+    TwoStepSignInRequirement,
+    User,
+)
 from course_work.services.attachments import is_image, is_searchable
+from course_work.services.pages import RESTORABLE_DAYS_AT_LEAST, RESTORABLE_DAYS_AT_MOST, DeletedPage, DeletedTree
 from course_work.services.two_step_sign_in import REMEMBERED_BROWSER_DAYS_AT_LEAST, REMEMBERED_BROWSER_DAYS_AT_MOST
 
 
@@ -124,6 +133,8 @@ class Me(UserPublic):
     set_up_due: bool
     # The two-step sign-in requirement is `required`: nobody may turn their authenticator off.
     two_step_sign_in_required: bool
+    # The period of restoring in force: for how many days a page deleted now can be restored.
+    restorable_days: int
 
 
 class TwoStepSignInSettingsPublic(BaseModel):
@@ -142,6 +153,12 @@ class TwoStepSignInSettingsChange(BaseModel):
     remembered_browser_days: int | None = Field(
         None, strict=True, ge=REMEMBERED_BROWSER_DAYS_AT_LEAST, le=REMEMBERED_BROWSER_DAYS_AT_MOST
     )
+
+
+class PeriodOfRestoringPublic(BaseModel):
+    """The period of restoring, as system administrators read and set it: 1 to 365 whole days, never empty."""
+
+    restorable_days: int = Field(strict=True, ge=RESTORABLE_DAYS_AT_LEAST, le=RESTORABLE_DAYS_AT_MOST)
 
 
 class InvitationCreate(BaseModel):
@@ -296,6 +313,38 @@ class PagePublic(BaseModel):
     latest_version_number: int | None = None
 
 
+class DeletedPagePublic(BaseModel):
+    """A deleted page as the list of deleted pages shows it."""
+
+    id: UUID
+    title: str
+    # How many pages under it would come back with it.
+    pages_under: int
+    # Who deleted it; null when that user is gone.
+    deleted_by: UserBrief | None
+    deleted_at: datetime
+    # Until when it can be restored.
+    restorable_until: datetime
+    # Whether its parent is deleted too: restoring it then puts it at the top of the hub.
+    parent_is_deleted: bool
+    # The title of the page it was deleted with, when it went with a page above it.
+    deleted_with: str | None
+
+    @classmethod
+    def of(cls, deleted: DeletedPage) -> Self:
+        deletion = deleted.deletion
+        return cls(
+            id=deleted.page.id,
+            title=deleted.page.title,
+            pages_under=deleted.pages_under,
+            deleted_by=UserBrief.model_validate(deletion.deleted_by) if deletion.deleted_by else None,
+            deleted_at=deletion.deleted_at,
+            restorable_until=deletion.restorable_until,
+            parent_is_deleted=deleted.parent_is_deleted,
+            deleted_with=deleted.deleted_with.title if deleted.deleted_with else None,
+        )
+
+
 class PageVersionPublic(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -349,6 +398,47 @@ class AttachmentVersionPublic(BaseModel):
     created_at: datetime
     # Whether it is the version answers come from.
     is_current: bool
+
+
+class DeletedPageInTree(BaseModel):
+    """A page under a deleted page that would come back with it, as reading the deleted page shows it."""
+
+    id: UUID
+    title: str
+    # Whether the caller may restore it, and so open it; it comes back with the page above it either way.
+    may_restore: bool
+    child_pages: list["DeletedPageInTree"]
+
+    @classmethod
+    def of(cls, tree: DeletedTree, may_restore: Callable[[DeletedPage], bool]) -> Self:
+        return cls(
+            id=tree.deleted.page.id,
+            title=tree.deleted.page.title,
+            may_restore=may_restore(tree.deleted),
+            child_pages=[cls.of(child, may_restore) for child in tree.child_pages],
+        )
+
+
+class DeletedPageRead(DeletedPagePublic):
+    """A deleted page as it is read before restoring it: as it was when it was deleted. No version history."""
+
+    content: str
+    attachments: list[AttachmentPublic]
+    # The pages under it that would come back with it, as a tree.
+    child_pages: list[DeletedPageInTree]
+
+    @classmethod
+    def of_tree(cls, tree: DeletedTree, may_restore: Callable[[DeletedPage], bool]) -> Self:
+        page = tree.deleted.page
+        return cls(
+            **DeletedPagePublic.of(tree.deleted).model_dump(),
+            content=page.content,
+            # Newest first, as the list of a page's attachments.
+            attachments=[
+                AttachmentPublic.model_validate(a) for a in sorted(page.attachments, key=lambda a: a.created_at, reverse=True)
+            ],
+            child_pages=[DeletedPageInTree.of(child, may_restore) for child in tree.child_pages],
+        )
 
 
 class MyHubRoleResponse(BaseModel):

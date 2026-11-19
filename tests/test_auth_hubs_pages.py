@@ -785,7 +785,7 @@ async def test_editor_can_delete_page(client: AsyncClient):
     assert resp.status_code == 404
 
 
-async def test_deleting_a_page_with_an_attachment_erases_its_bytes(
+async def test_deleting_a_page_with_an_attachment_keeps_its_bytes_for_restoring(
     client: AsyncClient, fake_storage: FakeStorageService
 ):
     ctx = await _setup_hub_with_editor(client)
@@ -799,13 +799,14 @@ async def test_deleting_a_page_with_an_attachment_erases_its_bytes(
         files={"file": ("notes.txt", b"some notes", "text/plain")},
     )
     assert upload.status_code == 201, upload.text
-    assert fake_storage.paths != []
+    stored = fake_storage.paths
+    assert stored != []
 
     resp = await client.delete(f"/hubs/{hub_id}/pages/{page_id}", headers=headers)
 
     assert resp.status_code == 204
     assert (await client.get(f"/hubs/{hub_id}/pages/{page_id}", headers=headers)).status_code == 404
-    assert fake_storage.paths == []
+    assert fake_storage.paths == stored
 
 
 async def test_viewer_cannot_delete_page(client: AsyncClient):

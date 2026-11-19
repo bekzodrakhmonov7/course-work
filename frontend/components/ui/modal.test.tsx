@@ -46,6 +46,16 @@ describe("Modal", () => {
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Choose a file" }));
   });
 
+  it("puts focus on the chosen radio button of a group, where Tab would land, not on the first one", () => {
+    render(
+      <Modal isOpen onClose={vi.fn()} title="Pick">
+        <input type="radio" name="place" aria-label="First" readOnly />
+        <input type="radio" name="place" aria-label="Second" checked readOnly />
+      </Modal>
+    );
+    expect(document.activeElement).toBe(screen.getByLabelText("Second"));
+  });
+
   it("renders nothing while closed", () => {
     renderModal({ isOpen: false });
     expect(screen.queryByRole("dialog")).toBeNull();

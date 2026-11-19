@@ -347,12 +347,19 @@ async def test_deleting_an_attachment_takes_every_version_with_its_bytes_and_pas
     assert wiki.storage.paths == []
 
 
-async def test_deleting_a_page_erases_the_bytes_of_every_version_of_its_attachments(wiki: Wiki):
+async def test_a_deleted_page_keeps_the_bytes_of_every_version_of_its_attachments_until_it_is_erased(wiki: Wiki):
     page = await wiki.pages.create(wiki.hub_id, wiki.author, "Tea")
     added = await wiki.attachments.add(wiki.hub_id, page.id, wiki.author, "notes.txt", b"oolong")
     await add_version(wiki, added.id, b"sencha", wiki.author)
+    stored = wiki.storage.paths
 
-    await wiki.pages.delete(wiki.hub_id, page.id)
+    await wiki.pages.delete(wiki.hub_id, page.id, wiki.author, by_hub_administrator=True)
+    await wiki.deferred.run()
+    assert len(stored) == 2 and wiki.storage.paths == stored
+
+    # Past its period of restoring, the page is erased in passing, the next time the deleted pages are listed.
+    wiki.clock.pass_(days=30)
+    await wiki.pages.deleted(wiki.hub_id, lambda _: True)
     await wiki.deferred.run()
 
     assert wiki.storage.paths == []

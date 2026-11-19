@@ -53,7 +53,15 @@ export function Modal({ isOpen, onClose, title, size = "sm", children }: ModalPr
     // showModal() focuses the first focusable element, which is the close
     // button in the header. A form wants its first control instead; React's
     // `autoFocus` cannot say so, because it runs before the dialog is shown.
-    bodyRef.current?.querySelector<HTMLElement>(FIRST_CONTROL)?.focus();
+    const first = bodyRef.current?.querySelector<HTMLElement>(FIRST_CONTROL);
+    // Tab into a group of radio buttons lands on the chosen one; so does the dialog.
+    const chosen =
+      first instanceof HTMLInputElement && first.type === "radio"
+        ? [...bodyRef.current!.querySelectorAll<HTMLInputElement>("input[type=radio]:checked:not(:disabled)")].find(
+            (r) => r.name === first.name
+          )
+        : undefined;
+    (chosen ?? first)?.focus();
     return () => {
       if (dialog.open) dialog.close();
       if (opener?.isConnected) opener.focus();

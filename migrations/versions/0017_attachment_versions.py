@@ -15,8 +15,8 @@ Undone, an attachment holds the type, size and bytes of its current version
 again; its other versions are forgotten, and their bytes are left in storage.
 Numbered names stay as they are.
 
-Revision ID: 0015
-Revises: 0014
+Revision ID: 0017
+Revises: 0016
 Create Date: 2026-11-18
 """
 
@@ -24,8 +24,8 @@ import sqlalchemy as sa
 from alembic import op
 
 
-revision = '0015'
-down_revision = '0014'
+revision = '0017'
+down_revision = '0016'
 branch_labels = None
 depends_on = None
 

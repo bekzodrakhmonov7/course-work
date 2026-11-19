@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useParams, usePathname, useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
@@ -11,7 +11,9 @@ import { Spinner } from "@/components/ui/spinner";
 import { ArchivedBadge } from "@/components/ui/archived-badge";
 import { Icon } from "@/components/ui/icon";
 import { cn } from "@/lib/utils";
-import { canEditPages, canSeeAdminArea, isArchived } from "@/lib/permissions";
+import { canEditPages, canSeeAdminArea, canSeeDeletedPages, isArchived } from "@/lib/permissions";
+import { pagePath, pageTree } from "@/lib/page-tree";
+import { PageTree, useOpenBranches } from "@/components/page-tree";
 import { useHubs } from "./hub-list-provider";
 import { useHub } from "./hub-provider";
 import { useChatSessions } from "./chat-sessions-provider";
@@ -34,13 +36,18 @@ export function WikiSidebar() {
   const { hubs, status: hubsStatus } = useHubs();
   const activeHub = useHub();
   const hubReady = activeHub.status === "ready" && activeHub.hubId === hubId;
-  const pages = hubReady ? activeHub.pages : [];
+  const pages = hubReady ? activeHub.pages : null;
+  const tree = useMemo(() => (pages ? pageTree(pages) : []), [pages]);
   // Above the hub gate, so the state is checked here instead of through useHubPermissions().
   const showNewPage = hubReady && canEditPages(activeHub.myRole, activeHub.hub);
+  const showDeletedPages = hubReady && canSeeDeletedPages(activeHub.myRole);
+  const onDeletedPages = hubId ? pathname?.startsWith(`/hubs/${hubId}/deleted-pages`) : false;
   const { sessions: chatSessions, remove: removeChatSession } = useChatSessions();
   const loading = hubsStatus === "loading" && hubs.length === 0;
   // Hubs start expanded; this holds the ones the user folded.
   const [collapsedHubs, setCollapsedHubs] = useState<Set<string>>(new Set());
+  // Branches of the page tree start closed.
+  const branches = useOpenBranches();
   const [collapsed, setCollapsed] = useState(false);
   const [changingPassword, setChangingPassword] = useState(false);
   const [showingAuthenticator, setShowingAuthenticator] = useState(false);
@@ -65,6 +72,14 @@ export function WikiSidebar() {
       return next;
     });
   }
+
+  // Whenever the page changes, the path to it opens. Keyed by the ids on the path, so loading the
+  // hub's pages again leaves alone a branch of the path the person has closed since.
+  const pathKey = pages && currentPageId ? pagePath(pages, currentPageId).map((p) => p.id).join("/") : "";
+  const openBranches = branches.open;
+  useEffect(() => {
+    if (pathKey) openBranches(pathKey.split("/"));
+  }, [currentPageId, pathKey, openBranches]);
 
   async function handleDeleteChatSession(sessionId: string, e: React.MouseEvent) {
     e.preventDefault();
@@ -198,6 +213,22 @@ export function WikiSidebar() {
             </div>
           )}
 
+          {/* The active hub's deleted pages: only for those who may restore them */}
+          {showDeletedPages && (
+            <Link
+              href={`/hubs/${hubId}/deleted-pages`}
+              title="Deleted pages"
+              className={cn(
+                "flex items-center gap-3 transition-all px-3 py-1.5 rounded-lg",
+                collapsed ? "justify-center px-2" : "",
+                onDeletedPages ? "text-[#2563EB] font-medium bg-[#EAEDFF]" : "text-[#737686] hover:bg-[#EAEDFF]"
+              )}
+            >
+              <Icon name="restore_from_trash" className="text-[18px]" />
+              {!collapsed && <span className="text-[13px] font-medium">Deleted pages</span>}
+            </Link>
+          )}
+
           {/* Hubs Section */}
           <div className="mt-4">
             {!collapsed && (
@@ -244,21 +275,29 @@ export function WikiSidebar() {
                       </div>
                       {!collapsed && isExpanded && hub.id === hubId && (
                         <div className="ml-6 border-l border-[#C3C6D7]">
-                          {pages.length > 0 ? (
-                            pages.map((page) => (
-                              <Link
-                                key={page.id}
-                                href={`/hubs/${hub.id}/pages/${page.id}`}
-                                className={cn(
-                                  "flex items-center gap-3 px-3 py-1 text-[13px] transition-all",
-                                  page.id === currentPageId
-                                    ? "text-[#2563EB] font-bold border-l-4 border-[#2563EB] bg-[#2563EB]/10"
-                                    : "text-[#737686] hover:bg-[#EAEDFF]"
-                                )}
-                              >
-                                <span className="truncate">{page.title}</span>
-                              </Link>
-                            ))
+                          {tree.length > 0 ? (
+                            <PageTree
+                              nodes={tree}
+                              isOpen={branches.isOpen}
+                              onToggle={branches.toggle}
+                              renderPage={(page) => (
+                                <Link
+                                  href={`/hubs/${hub.id}/pages/${page.id}`}
+                                  title={page.title}
+                                  aria-current={page.id === currentPageId ? "page" : undefined}
+                                  // DESIGN.md's px-3 would leave a deep title too little of the 220px
+                                  // sidebar beside the toggle and the indentation, so the row keeps px-1.5.
+                                  className={cn(
+                                    "flex items-center px-1.5 py-1.5 text-[13px] transition-all",
+                                    page.id === currentPageId
+                                      ? "text-[#2563EB] font-bold border-l-4 border-[#2563EB] bg-[#2563EB]/10"
+                                      : "text-[#737686] hover:bg-[#EAEDFF] rounded-md"
+                                  )}
+                                >
+                                  <span className="truncate">{page.title}</span>
+                                </Link>
+                              )}
+                            />
                           ) : (
                             <p className="px-3 py-1 text-xs text-[#737686]">
                               No pages yet
@@ -314,6 +353,17 @@ export function WikiSidebar() {
                 >
                   <Icon name="security" className="text-[18px]" />
                   {!collapsed && <span className="text-[13px] font-medium">Two-step sign-in</span>}
+                </Link>
+                <Link
+                  href="/admin/period-of-restoring"
+                  title="Period of restoring"
+                  className={cn(
+                    "flex items-center gap-3 text-[#737686] hover:bg-[#EAEDFF] transition-all px-3 py-1.5 rounded-lg",
+                    collapsed && "justify-center px-2"
+                  )}
+                >
+                  <Icon name="restore_from_trash" className="text-[18px]" />
+                  {!collapsed && <span className="text-[13px] font-medium">Period of restoring</span>}
                 </Link>
               </div>
             </div>

@@ -18,6 +18,7 @@ from course_work.deps import (
     get_pages,
     require_hub_role,
 )
+from course_work.disposing_of_pages import require_to_dispose_of
 from course_work.models import HubRole, Page, PageVersion, User
 from course_work.schemas import PageCreate, PagePublic, PageUpdate, PageVersionPublic
 from course_work.services.pages import Pages
@@ -74,11 +75,14 @@ async def update_page(
     pages: Pages = Depends(get_pages),
     current_user: User = Depends(get_current_user),
 ) -> Page:
-    await require_to_change(session, hub_id, current_user)
     # A parent_id that was sent, null included, is a move (null: to the top of
-    # the hub). The move goes first: if it is refused, nothing is saved.
+    # the hub), which not every editor may make. The move goes first: if it is
+    # refused, nothing is saved.
     if "parent_id" in payload.model_fields_set:
+        await require_to_dispose_of(session, pages, hub_id, page_id, current_user)
         await pages.move(hub_id, page_id, payload.parent_id)
+    else:
+        await require_to_change(session, hub_id, current_user)
     return await pages.save(hub_id, page_id, current_user, payload.title, payload.content)
 
 
@@ -115,5 +119,5 @@ async def delete_page(
     pages: Pages = Depends(get_pages),
     current_user: User = Depends(get_current_user),
 ) -> None:
-    await require_to_change(session, hub_id, current_user)
-    await pages.delete(hub_id, page_id)
+    membership = await require_to_dispose_of(session, pages, hub_id, page_id, current_user)
+    await pages.delete(hub_id, page_id, current_user, by_hub_administrator=membership.role == HubRole.admin)
