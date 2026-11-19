@@ -176,7 +176,7 @@ async def _ask(sessions, model, questions: list[Question]) -> list[tuple[Questio
         session_factory=sessions,
         extractor=DoclingExtractor(),
         # Asked for the embedding model only: the measurement neither answers nor scans.
-        models=ModelPolicy((PROVIDER,), build=lambda *_: model),
+        models=ModelPolicy((PROVIDER,), sessions, build=lambda *_: model),
         storage=None,
     )
     async with sessions() as session:

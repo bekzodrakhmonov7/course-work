@@ -636,7 +636,7 @@ async def test_passages_from_another_embedding_model_are_not_found_by_words_nor_
 
 
 async def test_a_hub_holding_passages_of_two_models_of_the_same_dimensions_finds_only_its_embedding_models(sessions):
-    providers = FakeProviders()
+    providers = FakeProviders(sessions)
     index = make_search_index(sessions, providers=providers)
     hub_id = await add_hub(sessions)
     await index_page(index, sessions, await add_page(sessions, hub_id, "oolong"))
@@ -648,7 +648,7 @@ async def test_a_hub_holding_passages_of_two_models_of_the_same_dimensions_finds
 
 
 async def test_the_rarity_of_a_word_is_counted_over_passages_of_the_hubs_embedding_model_only(sessions):
-    providers = FakeProviders()
+    providers = FakeProviders(sessions)
     index = make_search_index(sessions, providers=providers)
     hub_id = await add_hub(sessions)
     # Counted with these, "tea" would be held by 26 of 27 passages, common, and find nothing.
@@ -676,7 +676,7 @@ class HubsOfTheCloudEmbeddingModel:
 async def hubs_of_two_embedding_models(sessions):
     """A search index, a hub of the on-premises embedding model and one of the cloud one, both of 16 dimensions, each
     holding "oolong"; and the fake registry."""
-    providers = FakeProviders()
+    providers = FakeProviders(sessions)
     local_hub, cloud_hub = await add_hub(sessions, "Local"), await add_hub(sessions, "Cloud")
     providers.policy = HubsOfTheCloudEmbeddingModel(providers, {cloud_hub})
     index = make_search_index(sessions, providers=providers)

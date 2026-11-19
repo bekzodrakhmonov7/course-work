@@ -274,15 +274,15 @@ class FakeProvider:
 
 class FakeProviders:
     """The fake registry: the providers of tests/providers.toml, "local" on-premises and "cloud", with fakes for their
-    models (`local`, `cloud`), and the module that gives a model over them (`policy`). A test may hand in the
-    on-premises provider's embedding model and scan's model."""
+    models (`local`, `cloud`), and the module that gives a model over them and the hubs of `sessions` (`policy`). A
+    test may hand in the on-premises provider's embedding model and scan's model."""
 
-    def __init__(self, *, embedding=None, scan_model=None):
+    def __init__(self, sessions, *, embedding=None, scan_model=None):
         self.local = FakeProvider(embedding, scan_model)
         self.cloud = FakeProvider()
         fakes = {"local": self.local, "cloud": self.cloud}
         self.policy = ModelPolicy(
-            load_providers(PROVIDERS_FILE), build=lambda provider, model, use: fakes[provider.name].model(use)
+            load_providers(PROVIDERS_FILE), sessions, build=lambda provider, model, use: fakes[provider.name].model(use)
         )
 
     def rename_default_embedding_model(self, name: str) -> None:
@@ -302,7 +302,7 @@ def make_search_index(
     """A real SearchIndex over the test database with fakes at its seams: the extractor, storage, and the fake
     registry `providers`, made with `embedding` and `scan_model` as the on-premises provider's unless given. The scan's
     model flags nothing unless `scan_model` is one the test holds."""
-    providers = providers or FakeProviders(embedding=embedding, scan_model=scan_model)
+    providers = providers or FakeProviders(session_factory, embedding=embedding, scan_model=scan_model)
     return SearchIndex(
         session_factory=session_factory,
         extractor=extractor or FakeExtractor(),

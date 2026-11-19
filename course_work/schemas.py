@@ -7,12 +7,16 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field, StringConstraints, 
 
 from course_work.models import (
     GlobalRole,
+    Hub,
     HubMembership,
+    HubModelPolicy,
     HubRole,
     InvitationStatus,
     TwoStepSignInRequirement,
     User,
 )
+from course_work.services.ai.factory import Use
+from course_work.services.ai.model_policy import ModelPolicy
 from course_work.services.attachments import is_image, is_searchable
 from course_work.services.indexing import IndexStatus
 from course_work.services.pages import (
@@ -229,6 +233,59 @@ class HubPublic(BaseModel):
     archived_at: datetime | None
     created_at: datetime
     updated_at: datetime
+
+
+class ModelChoice(BaseModel):
+    """A registered model as a hub names it: its provider's name and its own."""
+
+    provider: str
+    name: str
+
+
+class RegisteredModel(ModelChoice):
+    purpose: Literal["answering", "embedding"]
+    location: Literal["on_premises", "cloud"]
+
+
+class HubModels(BaseModel):
+    """A hub's model policy and models, as its hub administrator reads them (FR-18)."""
+
+    policy: HubModelPolicy
+    answering_model: ModelChoice
+    embedding_model: ModelChoice
+    # Null: the scan is made by the answering model.
+    scan_model: ModelChoice | None
+    # The registered models the hub may choose among under its policy.
+    models: list[RegisteredModel]
+
+    @classmethod
+    def of(cls, hub: Hub, model_policy: ModelPolicy) -> Self:
+        def named(use: Use) -> ModelChoice:
+            provider, name = model_policy.chosen(hub, use)
+            return ModelChoice(provider=provider, name=name)
+
+        return cls(
+            policy=hub.model_policy,
+            answering_model=named(Use.answering),
+            embedding_model=named(Use.embedding),
+            scan_model=named(Use.scan) if hub.scan_model is not None else None,
+            models=[
+                RegisteredModel(provider=p.name, name=m.name, purpose=m.purpose, location=p.location)
+                for p, m in model_policy.choosable(hub.model_policy)
+            ],
+        )
+
+
+class HubModelsChange(BaseModel):
+    """What a hub administrator changes of the hub's model policy and models; what is left out stays.
+
+    The policy is applied first, and the models are chosen under it.
+    """
+
+    policy: HubModelPolicy | None = None
+    answering_model: ModelChoice | None = None
+    # Null sets it to the answering model.
+    scan_model: ModelChoice | None = None
 
 
 class HubDirectoryEntry(BaseModel):

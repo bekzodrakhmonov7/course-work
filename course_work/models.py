@@ -31,6 +31,13 @@ class InvitationStatus(str, enum.Enum):
     revoked = "revoked"
 
 
+class HubModelPolicy(str, enum.Enum):
+    """Which providers' models a hub may use (FR-18, docs/adr/0014)."""
+
+    local_only = "local_only"
+    any_configured_provider = "any_configured_provider"
+
+
 class TwoStepSignInRequirement(str, enum.Enum):
     required = "required"
     optional = "optional"
@@ -204,6 +211,19 @@ class Hub(TimestampMixin, Base):
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # The system administrator who archived it. The hub stays archived if that user is deleted.
     archived_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    # Its model policy and models, each a registered provider's name and the model's name there (FR-18). An empty
+    # answering or embedding model is the installation's default; an empty scan's model is the answering model.
+    model_policy: Mapped[HubModelPolicy] = mapped_column(
+        Enum(HubModelPolicy, name="model_policy"),
+        default=HubModelPolicy.local_only,
+        server_default=HubModelPolicy.local_only.value,
+    )
+    answering_provider: Mapped[str | None] = mapped_column(String(200))
+    answering_model: Mapped[str | None] = mapped_column(String(200))
+    embedding_provider: Mapped[str | None] = mapped_column(String(200))
+    embedding_model: Mapped[str | None] = mapped_column(String(200))
+    scan_provider: Mapped[str | None] = mapped_column(String(200))
+    scan_model: Mapped[str | None] = mapped_column(String(200))
 
 
 class HubMembership(TimestampMixin, Base):

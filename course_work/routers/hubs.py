@@ -1,12 +1,16 @@
 import logging
+from collections.abc import Callable
+from datetime import datetime
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from course_work.deps import get_current_user, get_db, get_hub_access, require_admin
+from course_work.deps import get_current_user, get_db, get_hub_access, get_model_policy, get_now, require_admin
 from course_work.hub_access import HubAccess
+from course_work.services.ai.factory import Use
+from course_work.services.ai.model_policy import ModelPolicy, ModelRefused
 from course_work.hub_administrators import (
     get_user_to_add_by_email,
     get_user_to_name_hub_administrator,
@@ -14,7 +18,15 @@ from course_work.hub_administrators import (
     remove_member,
 )
 from course_work.models import Hub, HubMembership, HubRole, User
-from course_work.schemas import HubCreate, HubMemberPublic, HubMembershipAssign, HubPublic, MyHubRoleResponse
+from course_work.schemas import (
+    HubCreate,
+    HubMemberPublic,
+    HubMembershipAssign,
+    HubModels,
+    HubModelsChange,
+    HubPublic,
+    MyHubRoleResponse,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -71,6 +83,58 @@ async def my_hub_role(
     hub_access: HubAccess = Depends(get_hub_access),
 ) -> dict:
     return {"role": (await hub_access.read(hub_id)).hub_role}
+
+
+@router.get("/{hub_id}/models", response_model=HubModels)
+async def read_hub_models(
+    hub_id: UUID,
+    hub_access: HubAccess = Depends(get_hub_access),
+    model_policy: ModelPolicy = Depends(get_model_policy),
+) -> HubModels:
+    """The hub's model policy and models, and the models it may choose among: for its hub administrators, archived
+    hub or not."""
+    return HubModels.of((await hub_access.administer(hub_id)).hub, model_policy)
+
+
+@router.patch("/{hub_id}/models", response_model=HubModels)
+async def change_hub_models(
+    hub_id: UUID,
+    payload: HubModelsChange,
+    session: AsyncSession = Depends(get_db),
+    hub_access: HubAccess = Depends(get_hub_access),
+    model_policy: ModelPolicy = Depends(get_model_policy),
+    current_user: User = Depends(get_current_user),
+    now: Callable[[], datetime] = Depends(get_now),
+) -> HubModels:
+    """Change the hub's model policy, its answering model or its scan's model: a hub administrator, in a hub that is
+    not archived. A model the policy does not permit, or not registered for the use, is refused with 400. It takes
+    effect with the next question and the next scan; an answer that is arriving finishes."""
+    hub = (await hub_access.attend_to(hub_id)).hub
+    try:
+        if payload.policy is not None:
+            model_policy.set_policy(hub, payload.policy)
+        if payload.answering_model is not None:
+            model_policy.choose(hub, Use.answering, (payload.answering_model.provider, payload.answering_model.name))
+        if "scan_model" in payload.model_fields_set:
+            scan = payload.scan_model
+            model_policy.choose(hub, Use.scan, scan and (scan.provider, scan.name))
+    except ModelRefused as refused:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(refused)) from refused
+    models = HubModels.of(hub, model_policy)
+    by = current_user.email  # read before the commit
+    await session.commit()
+    # A security event, written as the others are until the wiki keeps a record of them (FR-21).
+    logger.warning(
+        "Model settings of hub %s changed by %r at %s: policy %s, answering model %s/%s, scan's model %s",
+        hub_id,
+        by,
+        now().isoformat(),
+        models.policy.value,
+        models.answering_model.provider,
+        models.answering_model.name,
+        f"{models.scan_model.provider}/{models.scan_model.name}" if models.scan_model else "the answering model",
+    )
+    return models
 
 
 @router.post("/{hub_id}/members", response_model=HubMemberPublic)
