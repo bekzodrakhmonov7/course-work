@@ -12,7 +12,8 @@ from typing import Any
 from uuid import UUID
 
 from pgvector import Vector
-from sqlalchemy import select, text
+from sqlalchemy import Text, any_, cast, func, select, text, true
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import defer
 
@@ -65,17 +66,59 @@ async def nearest_passages(
 async def passages_holding_words(
     session: AsyncSession, hub_ids: list[UUID], question_words: list[str], limit: int
 ) -> list[Passage]:
-    """Up to `limit` passages within `hub_ids` holding at least one of `question_words`."""
-    # shortcut: ordered by page and position only; ranking by rarity is issue 02 of word search.
+    """Up to `limit` passages within `hub_ids` holding at least one of `question_words`, best first.
+
+    A passage weighs the sum of the rarity of the question's words it holds. A word's
+    rarity in a hub is the BM25 idf, ln(1 + (N - n + 0.5) / (n + 0.5)), where N is the
+    number of the hub's passages taking part in search (not of a deleted page) and n
+    how many of them hold the word; it is always above 0. Ties are broken by page,
+    source and position, so the order is the same on every call.
+    """
+    live = (
+        select(PageChunk.id, PageChunk.hub_id, PageChunk.words)
+        .where(
+            PageChunk.hub_id.in_(hub_ids),
+            PageChunk.page_id.in_(select(Page.id).where(Page.deletion_id.is_(None))),
+        )
+        .cte("live")
+    )
+    hub_size = select(live.c.hub_id, func.count().label("passages")).group_by(live.c.hub_id).cte("hub_size")
+    held = func.unnest(live.c.words).table_valued("word").render_derived()
+    holding = (
+        select(live.c.id, live.c.hub_id, held.c.word)
+        .select_from(live.join(held, true()))
+        .where(live.c.words.overlap(question_words), held.c.word == any_(cast(question_words, ARRAY(Text))))
+        .cte("holding")
+    )
+    holders = func.count()
+    rarity = (
+        select(
+            holding.c.hub_id,
+            holding.c.word,
+            func.ln(1 + (hub_size.c.passages - holders + 0.5) / (holders + 0.5)).label("rarity"),
+        )
+        .join(hub_size, hub_size.c.hub_id == holding.c.hub_id)
+        .group_by(holding.c.hub_id, holding.c.word, hub_size.c.passages)
+        .cte("rarity")
+    )
+    weight = (
+        select(holding.c.id, func.sum(rarity.c.rarity).label("weight"))
+        .join(rarity, (rarity.c.hub_id == holding.c.hub_id) & (rarity.c.word == holding.c.word))
+        .group_by(holding.c.id)
+        .subquery("weight")
+    )
     chunks = await session.scalars(
         select(PageChunk)
         .options(defer(PageChunk.embedding))
-        .where(
-            PageChunk.hub_id.in_(hub_ids),
-            PageChunk.words.overlap(question_words),
-            PageChunk.page_id.in_(select(Page.id).where(Page.deletion_id.is_(None))),
+        .join(weight, weight.c.id == PageChunk.id)
+        .order_by(
+            weight.c.weight.desc(),
+            PageChunk.page_id,
+            PageChunk.source_type,
+            PageChunk.attachment_id,
+            PageChunk.chunk_index,
+            PageChunk.id,
         )
-        .order_by(PageChunk.page_id, PageChunk.source_type, PageChunk.attachment_id, PageChunk.chunk_index)
         .limit(limit)
     )
     return [

@@ -182,7 +182,10 @@ class SearchIndex:
             return await nearest_passages(session, hub_ids, query_vector, dimension, limit)
 
     async def word_search(self, question: str, hub_ids: Iterable[UUID], limit: int) -> list[Passage]:
-        """Up to `limit` passages within `hub_ids` that hold at least one word of `question`.
+        """Up to `limit` passages within `hub_ids` that hold at least one word of `question`, best first.
+
+        A word few passages of its hub hold counts for more than one many hold
+        (`_ranking.passages_holding_words`).
 
         Words are made by the same rule that made the passages' words when they
         were indexed (`_words.words`). Only the text of passages is looked at,

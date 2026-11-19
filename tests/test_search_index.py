@@ -663,13 +663,7 @@ async def test_word_search_stays_inside_the_hubs_it_is_given_and_skips_deleted_p
     await index.sync_page(await add_page(sessions, private_hub, "secret report"))
     deleted_id = await add_page(sessions, open_hub, "deleted report")
     await index.sync_page(deleted_id)
-    async with sessions() as session:
-        now = datetime(2026, 11, 19, tzinfo=timezone.utc)
-        deletion = Deletion(hub_id=open_hub, deleted_at=now, by_hub_administrator=True, restorable_until=now)
-        session.add(deletion)
-        await session.flush()
-        await session.execute(update(Page).where(Page.id == deleted_id).values(deletion_id=deletion.id))
-        await session.commit()
+    await set_pages_deleted(sessions, open_hub, [deleted_id], deleted=True)
 
     assert await found_by_words(index, "report", [open_hub]) == ["open report"]
     assert await found_by_words(index, "report", [open_hub, private_hub]) == ["open report", "secret report"]
@@ -701,6 +695,106 @@ async def test_a_question_with_no_letter_and_no_digit_finds_nothing(sessions):
     await index.sync_page(await add_page(sessions, hub_id, "a - b / c ?"))
 
     assert await found_by_words(index, " -/?!… ", [hub_id]) == []
+
+
+# ---------- word search: a rare word counts for more than a common one ----------
+
+
+async def ranked_by_words(index, question: str, hub_ids, limit: int = 50) -> list[str]:
+    return [p.text for p in await index.word_search(question, hub_ids, limit=limit)]
+
+
+async def set_pages_deleted(sessions, hub_id: uuid.UUID, page_ids, deleted: bool) -> None:
+    """Pages put into one deletion of the hub, or taken out of it again (restored)."""
+    async with sessions() as session:
+        deletion_id = None
+        if deleted:
+            now = datetime(2026, 11, 19, tzinfo=timezone.utc)
+            deletion = Deletion(hub_id=hub_id, deleted_at=now, by_hub_administrator=True, restorable_until=now)
+            session.add(deletion)
+            await session.flush()
+            deletion_id = deletion.id
+        await session.execute(update(Page).where(Page.id.in_(page_ids)).values(deletion_id=deletion_id))
+        await session.commit()
+
+
+async def test_a_rare_code_stands_above_passages_sharing_only_a_common_word(sessions):
+    index = make_search_index(sessions)
+    hub_id = await add_hub(sessions)
+    await index.sync_page(
+        await add_page(sessions, hub_id, "the cat sat|the dog ran|the bird flew|the QX-17 manual|the end")
+    )
+
+    ranked = await ranked_by_words(index, "what is the QX-17", [hub_id])
+
+    assert ranked[0] == "the QX-17 manual"
+    assert len(ranked) == 5
+
+
+async def test_two_rare_words_stand_above_five_common_ones(sessions):
+    index = make_search_index(sessions)
+    hub_id = await add_hub(sessions)
+    common = "|".join(f"alpha beta gamma delta epsilon note{i}" for i in range(8))
+    await index.sync_page(await add_page(sessions, hub_id, f"{common}|zeta eta"))
+
+    ranked = await ranked_by_words(index, "alpha beta gamma delta epsilon zeta eta", [hub_id])
+
+    assert ranked[0] == "zeta eta"
+
+
+async def test_each_hub_counts_rarity_over_its_own_passages(sessions):
+    index = make_search_index(sessions)
+    hub_a = await add_hub(sessions, "A")
+    hub_b = await add_hub(sessions, "B")
+    await index.sync_page(await add_page(sessions, hub_a, "invoice one|invoice two|invoice three|budget plan"))
+    await index.sync_page(await add_page(sessions, hub_b, "budget one|budget two|budget three|invoice plan"))
+
+    assert (await ranked_by_words(index, "invoice budget", [hub_a]))[0] == "budget plan"
+    assert (await ranked_by_words(index, "invoice budget", [hub_b]))[0] == "invoice plan"
+    both = await ranked_by_words(index, "invoice budget", [hub_a, hub_b])
+    assert set(both[:2]) == {"budget plan", "invoice plan"}
+
+
+async def test_deleting_the_pages_that_made_a_word_common_makes_it_rare_and_restoring_undoes_it(sessions):
+    index = make_search_index(sessions)
+    hub_id = await add_hub(sessions)
+    await index.sync_page(await add_page(sessions, hub_id, "invoice plan|invoice memo|invoice note"))
+    await index.sync_page(await add_page(sessions, hub_id, "budget plan"))
+    common_maker = await add_page(sessions, hub_id, "budget one|budget two|budget three|budget four")
+    await index.sync_page(common_maker)
+
+    def budget_above_invoice(ranked):
+        return ranked.index("budget plan") < ranked.index("invoice plan")
+
+    assert not budget_above_invoice(await ranked_by_words(index, "invoice budget", [hub_id]))
+
+    await set_pages_deleted(sessions, hub_id, [common_maker], deleted=True)
+    assert budget_above_invoice(await ranked_by_words(index, "invoice budget", [hub_id]))
+
+    await set_pages_deleted(sessions, hub_id, [common_maker], deleted=False)
+    assert not budget_above_invoice(await ranked_by_words(index, "invoice budget", [hub_id]))
+
+
+async def test_passages_of_equal_weight_come_back_in_the_same_order_every_time(sessions):
+    index = make_search_index(sessions)
+    hub_id = await add_hub(sessions)
+    for i in range(4):
+        await index.sync_page(await add_page(sessions, hub_id, f"report {i}a|report {i}b"))
+
+    first = await ranked_by_words(index, "report", [hub_id])
+
+    assert len(first) == 8
+    for _ in range(3):
+        assert await ranked_by_words(index, "report", [hub_id]) == first
+
+
+async def test_word_search_returns_no_more_passages_than_the_limit(sessions):
+    index = make_search_index(sessions)
+    hub_id = await add_hub(sessions)
+    await index.sync_page(await add_page(sessions, hub_id, "report a|report b|report c|report QX-17"))
+
+    assert await ranked_by_words(index, "report QX-17", [hub_id], limit=2) == ["report QX-17", "report a"]
+    assert await ranked_by_words(index, "report", [hub_id], limit=0) == []
 
 
 # ---------- wiring: content changes made over HTTP reach the index ----------
