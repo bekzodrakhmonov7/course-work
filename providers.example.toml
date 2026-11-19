@@ -25,7 +25,7 @@ kind = "ollama"
 address = "http://127.0.0.1:11434"
 location = "on_premises"
 models = [
-    { name = "qwen3:4b", purpose = "answering", default = true },
+    { name = "qwen3:4b-instruct", purpose = "answering", default = true },
     { name = "bge-m3", purpose = "embedding", dimensions = 1024, default = true },
 ]
 

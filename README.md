@@ -8,7 +8,7 @@ A FastAPI backend, a Next.js frontend, and PostgreSQL 18 with pgvector. Everythi
 
 You need Docker, [uv](https://docs.astral.sh/uv/) and Node.js.
 
-1. Start the database and the mail catcher:
+1. Start the database, the mail catcher and the local model runtime (Ollama):
 
    ```bash
    docker compose up -d --wait
@@ -26,7 +26,18 @@ You need Docker, [uv](https://docs.astral.sh/uv/) and Node.js.
    npm install --prefix frontend
    ```
 
-4. Create the first system administrator:
+4. Fetch the tokenizer that cuts text into passages and the document converter's layout and table models (about 500 MB):
+
+   ```bash
+   uv run hf download sentence-transformers/all-MiniLM-L6-v2 config.json special_tokens_map.json tokenizer.json tokenizer_config.json vocab.txt
+   uv run docling-tools models download layout tableformer
+   ```
+
+   They go to `~/.cache/huggingface` and `~/.cache/docling/models`, and the wiki reads them from there offline: nothing is fetched from outside while it runs. Without them a saved version waits, and is indexed once they are in place. The converter reads PDFs with OCR switched off, so a scan holds no text for it. If you change `WIKI_AI_CHUNK_TOKENIZER`, fetch that tokenizer instead. The backend tests need them too.
+
+5. Fetch the local models into Ollama: see [Models](#models).
+
+6. Create the first system administrator:
 
    ```bash
    uv run python -m course_work.first_system_administrator
@@ -39,6 +50,15 @@ Nothing else needs configuring for development. The default `WIKI_DATABASE_URL` 
 ## Models
 
 The models the wiki answers with, turns text into searchable form with and asks in the content scan come from the providers registered in one configuration file, `providers.toml` at the project root (or wherever `WIKI_PROVIDERS_FILE` points). `providers.example.toml` describes every field. Each provider is declared `on_premises` or `cloud`; a cloud provider needs the reference of its data-processing agreement, and its access key is a file the wiki reads, never shows and never logs. One on-premises answering model and one on-premises embedding model are the installation's defaults, and every hub uses them: the answering model also makes the content scan. The API and the worker read the file when they start, so restart both after changing it, and both refuse to start, saying which provider and why, when a key file is missing, a cloud provider has no agreement, no on-premises default exists for answering or for embedding, a model's purpose or an embedding model's dimensions are missing, or request tracing to an outside service (`LANGSMITH_TRACING`, `LANGCHAIN_TRACING_V2`) is switched on.
+
+`providers.example.toml` registers the Ollama that `docker compose up` starts as the on-premises provider, with `qwen3:4b-instruct` for answering and BGE-M3 for embedding as the defaults. Ollama starts with no model; fetch the two once, with the network on (about 4 GB, kept in the Compose volume `ollama-models`):
+
+```bash
+docker compose exec ollama ollama pull qwen3:4b-instruct
+docker compose exec ollama ollama pull bge-m3
+```
+
+Loaded together they need about 6 GB of memory: graphics memory with a GPU, main memory otherwise. Compose runs Ollama on the CPU; on a machine with an NVIDIA GPU and Docker's GPU support, add `gpus: all` to the `ollama` service. Set `WIKI_OLLAMA_PORT` if 11434 is taken, and the same port in the address in `providers.toml`.
 
 A model that cannot be reached is never replaced by another provider's: a question then ends with an error, and a saved version waits until the model answers again.
 
@@ -81,7 +101,7 @@ uv run pytest
 npm test --prefix frontend
 ```
 
-The backend tests need the Compose database running. They work in a database of their own, `course_work_test`, and never touch the development data.
+The backend tests need the Compose database running and the tokenizer and the converter's models fetched (step 4 of [Setup](#setup)); they need no model in Ollama. They work in a database of their own, `course_work_test`, and never touch the development data. A test that opens a connection other than to the database and the local addresses fails, naming the address (`tests/connection_guard.py`).
 
 ### Measuring word search
 
