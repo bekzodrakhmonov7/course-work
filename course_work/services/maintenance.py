@@ -7,14 +7,28 @@ no passages is never under maintenance.
 """
 
 from dataclasses import dataclass
+from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy import and_, distinct, false, func, not_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from course_work.models import Attachment, Hub, Page, PageChunk
+from course_work.models import (
+    Attachment,
+    AttachmentVersion,
+    Hub,
+    IndexingWork,
+    Page,
+    PageChunk,
+    PageVersion,
+    WorkState,
+)
 from course_work.services.ai.model_policy import ModelPolicy
 from course_work.services.ai.providers import default
+from course_work.services.indexing import write_rebuild_work
+
+# The key of the advisory lock `rebuild_hubs_under_maintenance` holds while it writes.
+_REBUILD_AT_START = 7_000_701
 
 
 @dataclass(frozen=True)
@@ -63,3 +77,29 @@ async def under_maintenance(
         for hub_id, rebuilt, left in await session.execute(query)
         if left
     }
+
+
+async def rebuild_hubs_under_maintenance(session: AsyncSession, models: ModelPolicy, now: datetime) -> list[UUID]:
+    """Write rebuild work for every hub under maintenance that has none waiting; the hubs, by id. Committed by the
+    caller.
+
+    The worker does it when it starts: after the migration that gave every hub the installation's defaults, the
+    passages were made by the model the installation used before, or record none, and this begins their rebuild with
+    no one acting. A later start finds nothing to do for a hub whose rebuild waits or is done.
+    """
+    # Workers starting together write the work once: the second reads what the first committed.
+    await session.execute(select(func.pg_advisory_xact_lock(_REBUILD_AT_START)))
+    rebuilding = (
+        select(Page.hub_id)
+        .select_from(IndexingWork)
+        .outerjoin(PageVersion, PageVersion.id == IndexingWork.page_version_id)
+        .outerjoin(AttachmentVersion, AttachmentVersion.id == IndexingWork.attachment_version_id)
+        .outerjoin(Attachment, Attachment.id == AttachmentVersion.attachment_id)
+        .join(Page, Page.id == func.coalesce(PageVersion.page_id, Attachment.page_id))
+        .where(IndexingWork.rebuild.is_(True), IndexingWork.state.in_((WorkState.queued, WorkState.indexing)))
+    )
+    waiting = set(await session.scalars(rebuilding))
+    hub_ids = [hub_id for hub_id in await under_maintenance(session, models) if hub_id not in waiting]
+    for hub_id in hub_ids:
+        await write_rebuild_work(session, now, hub_id)
+    return hub_ids

@@ -62,7 +62,7 @@ Loaded together they need about 6 GB of memory: graphics memory with a GPU, main
 
 A model that cannot be reached is never replaced by another provider's: a question then ends with an error, and a saved version waits until the model answers again.
 
-A development database whose passages were made by another embedding model than the default must be rebuilt once by hand: as a system administrator, `POST /admin/reindex`, with the worker running. Until then, a question finds none of the old passages if their model had other dimensions, and is compared with them, wrongly, if it had the same.
+A hub whose passages were made by another embedding model than its own, or record no model, is under maintenance: it is read and changed as usual, and takes no question. After `alembic upgrade head` that is every hub with passages, since the migration gives every hub the installation's defaults. When the worker starts, it writes the rebuild work of every such hub, once, and a later start finds nothing more to do. Until the worker has rebuilt a hub, asking in it is refused with "Hub is under maintenance"; the indexing overview in the admin area shows, in its "Rebuild" column, how many of each hub's versions are done, and the hub takes questions again on its own after the last.
 
 ## Run
 

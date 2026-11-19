@@ -18,8 +18,9 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from course_work.database import Base
 from course_work.models import MAX_EMBEDDING_DIM, PageChunk
 from course_work.services.indexing import IndexingWorker
+from course_work.services.maintenance import Maintenance, rebuild_hubs_under_maintenance, under_maintenance
 from course_work.services.search_index._vectors import pad_vector
-from tests.fakes import FakeStorageService, fake_embedding, make_search_index
+from tests.fakes import FakeProviders, FakeStorageService, fake_embedding, make_search_index
 from tests.test_search_index import add_hub, add_page, index_page
 
 
@@ -549,3 +550,105 @@ async def test_a_hub_that_existed_before_hubs_had_a_model_policy_is_local_only_w
 
     # An empty answering or embedding model is the installation's default; an empty scan's model the answering model.
     assert [tuple(hub) for hub in hubs] == [("Research", "local_only", None, None, None, None, None, None)]
+
+
+async def test_after_the_migration_and_the_first_start_every_hub_with_passages_of_another_model_is_rebuilt(empty_schema):
+    vector = Vector._to_db(pad_vector(await fake_embedding().aembed_query("old")), MAX_EMBEDDING_DIM)
+
+    def migrate(connection):
+        config = _alembic(connection)
+        command.upgrade(config, "0025")
+        run = lambda sql, **values: connection.execute(text(sql), values)  # noqa: E731
+
+        def page(hub: str, content: str, model: str | None) -> None:
+            """A page of `hub` with one current version and, unless `content` is empty, a passage of it by `model`."""
+            page_id = run(
+                "INSERT INTO pages (id, hub_id, title, content) SELECT gen_random_uuid(), id, name, :content "
+                "FROM hubs WHERE name = :hub RETURNING id",
+                hub=hub, content=content,
+            ).scalar()
+            run(
+                "INSERT INTO page_versions (id, page_id, version_number, title, content, is_latest, has_been_current) "
+                "VALUES (gen_random_uuid(), :page_id, 1, :hub, :content, true, true)",
+                page_id=page_id, hub=hub, content=content,
+            )
+            run("UPDATE pages SET current_version_id = (SELECT id FROM page_versions WHERE page_id = :page_id) "
+                "WHERE id = :page_id", page_id=page_id)
+            if content:
+                run(
+                    "INSERT INTO page_chunks (id, page_id, hub_id, chunk_index, content, words, source_type, "
+                    "page_version_id, embedding, dimension, embedding_model) SELECT gen_random_uuid(), id, hub_id, 0, "
+                    ":content, '{}', 'page', current_version_id, CAST(:vector AS vector), 16, :model "
+                    "FROM pages WHERE id = :page_id",
+                    content=content, vector=vector, model=model, page_id=page_id,
+                )
+
+        for name in ("Research", "Archived", "Empty"):
+            run("INSERT INTO hubs (id, name) VALUES (gen_random_uuid(), :name)", name=name)
+        run("UPDATE hubs SET archived_at = now() WHERE name = 'Archived'")
+        page("Research", "plans text", "text-embedding-3-small")
+        page("Archived", "minutes text", None)
+        page("Empty", "", None)
+        # An attachment of Research whose passage records no model.
+        attachment_id = run(
+            "INSERT INTO attachments (id, page_id, filename, folded_name) "
+            "SELECT gen_random_uuid(), id, 'report.pdf', 'report.pdf' FROM pages WHERE title = 'Research' RETURNING id"
+        ).scalar()
+        run(
+            "INSERT INTO attachment_versions "
+            "(id, attachment_id, version_number, content_type, file_size, storage_path, has_been_current) "
+            "VALUES (gen_random_uuid(), :attachment_id, 1, 'application/pdf', 1, 'report.pdf', true)",
+            attachment_id=attachment_id,
+        )
+        run("UPDATE attachments SET current_version_id = (SELECT id FROM attachment_versions)")
+        run(
+            "INSERT INTO page_chunks (id, page_id, hub_id, chunk_index, content, words, source_type, attachment_id, "
+            "attachment_version_id, embedding, dimension) "
+            "SELECT gen_random_uuid(), a.page_id, p.hub_id, 0, 'report text', '{}', 'attachment', a.id, "
+            "a.current_version_id, CAST(:vector AS vector), 16 FROM attachments a JOIN pages p ON p.id = a.page_id",
+            vector=vector,
+        )
+
+        command.upgrade(config, "head")
+        return dict(run("SELECT name, id FROM hubs").all())
+
+    async with empty_schema.begin() as connection:
+        hubs = await connection.run_sync(migrate)
+
+    sessions = async_sessionmaker(empty_schema, expire_on_commit=False)
+    storage = FakeStorageService()
+    await storage.upload_file("report.pdf", b"report text")
+    providers = FakeProviders(sessions)
+    index = make_search_index(sessions, storage=storage, providers=providers)
+    async with sessions() as session:
+        started = await rebuild_hubs_under_maintenance(session, providers.policy, datetime.now(UTC))
+        await session.commit()
+        maintenance = await under_maintenance(session, providers.policy)
+        waiting = (
+            await session.execute(
+                text(
+                    "SELECT coalesce(pv.content, av.storage_path), w.state FROM indexing_work w "
+                    "LEFT JOIN page_versions pv ON pv.id = w.page_version_id "
+                    "LEFT JOIN attachment_versions av ON av.id = w.attachment_version_id "
+                    "WHERE w.rebuild ORDER BY 1"
+                )
+            )
+        ).all()
+
+    # The archived hub too, as a rebuild covers it; the hub with no passages is not under maintenance.
+    assert sorted(started) == sorted([hubs["Research"], hubs["Archived"]])
+    assert maintenance == {hubs["Research"]: Maintenance(0, 2), hubs["Archived"]: Maintenance(0, 1)}
+    assert [tuple(row) for row in waiting] == [
+        ("minutes text", "queued"),
+        ("plans text", "queued"),
+        ("report.pdf", "queued"),
+    ]
+
+    worker = IndexingWorker(session_factory=sessions, search_index=index, now=lambda: datetime.now(UTC))
+    while await worker.step() is not None:
+        pass
+
+    async with sessions() as session:
+        assert await under_maintenance(session, providers.policy) == {}
+    found = await index.search("plans text", [hubs["Research"]])
+    assert sorted(p.text for p in found) == ["plans text", "report text"]
