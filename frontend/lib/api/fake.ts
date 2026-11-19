@@ -178,6 +178,16 @@ function withoutIndexStatus<T extends { index_status?: IndexStatusPublic | null 
 /** Whether the version's work waits for the worker. */
 const isWaiting = (status: IndexStatusPublic | null | undefined): boolean =>
   status?.state === "queued" || status?.state === "indexing";
+/**
+ * The newest of the versions of a page or an attachment: the last one not rejected, since a rejected one never becomes
+ * current, as on the server; undefined while each was.
+ */
+const newestOf = <V extends { version_number: number; index_status?: IndexStatusPublic | null }>(
+  versions: V[]
+): V | undefined =>
+  versions
+    .filter((v) => v.index_status?.state !== "rejected")
+    .reduce<V | undefined>((found, v) => (found && found.version_number > v.version_number ? found : v), undefined);
 let seq = 0;
 const nextId = (prefix: string) => `${prefix}-${++seq}`;
 
@@ -406,18 +416,16 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         is_current: true,
       },
     ];
-  /** The attachment's newest version: the last one not rejected. */
-  const newestOf = (attachment: AttachmentPublic): AttachmentVersionPublic => {
-    const versions = versionsOf(attachment);
-    return versions.find((v) => v.index_status?.state !== "rejected") ?? versions[0];
-  };
+  /** The attachment's newest version (`newestOf`), or its last while each was rejected. */
+  const newestVersionOf = (attachment: AttachmentPublic): AttachmentVersionPublic =>
+    newestOf(versionsOf(attachment)) ?? versionsOf(attachment)[0];
   /**
    * The attachment as editors and hub administrators are served it: with the index status of its newest version, when
    * the fake knows it: a seeded version has none, unless its type gives no passages.
    */
   const attachmentWithIndexStatus = (attachment: AttachmentPublic): AttachmentPublic => {
     const status =
-      newestOf(attachment).index_status ??
+      newestVersionOf(attachment).index_status ??
       (attachment.is_searchable ? null : indexStatus("not_searchable", attachment.created_at));
     return status ? { ...attachment, index_status: status } : attachment;
   };
@@ -819,7 +827,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         });
       }
       for (const attachment of state.attachments.filter((a) => a.page_id === p.id)) {
-        const version = newestOf(attachment);
+        const version = newestVersionOf(attachment);
         if (!isOnTheList(version.index_status)) continue;
         // shortcut: an attachment version names its uploader only by name, so the fake finds the user by it.
         const uploader = [...state.users, state.currentUser].find((u) => u && displayName(u) === version.uploaded_by_name);
@@ -848,16 +856,14 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     const version: { index_status?: IndexStatusPublic | null } =
       entry.attachment_id === null
         ? state.versions.find((v) => v.id === versionId)!
-        : newestOf(state.attachments.find((a) => a.id === entry.attachment_id)!);
+        : newestVersionOf(state.attachments.find((a) => a.id === entry.attachment_id)!);
     return { entry, version, status: version.index_status! };
   };
   /** Withdraw the rejected page version: the page's newest version is the last one not rejected, and editors edit from it. */
   const withdraw = (pageId: string): void => {
     const p = state.pages.find((q) => q.id === pageId)!;
     const versions = state.versions.filter((v) => v.page_id === pageId);
-    const newest = versions
-      .filter((v) => v.index_status?.state !== "rejected")
-      .reduce<PageVersionPublic | undefined>((found, v) => (found && found.version_number > v.version_number ? found : v), undefined);
+    const newest = newestOf(versions);
     versions.forEach((v) => (v.is_latest = v === newest));
     p.content = newest?.content ?? "";
     p.latest_version_number = newest?.version_number ?? 0;
@@ -1266,7 +1272,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
                 (v) =>
                   `${a.id}/${v.version_number}` === id &&
                   v.index_status?.state === "held" &&
-                  v.version_number !== newestOf(a).version_number
+                  v.version_number !== newestVersionOf(a).version_number
               )
           );
         requireHubAdministrator(hubId);

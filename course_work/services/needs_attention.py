@@ -15,7 +15,6 @@ from sqlalchemy import Update, and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from course_work.models import (
-    REJECTED_PAGE_VERSIONS,
     Attachment,
     AttachmentVersion,
     IndexingWork,
@@ -23,6 +22,7 @@ from course_work.models import (
     PageVersion,
     User,
     WorkState,
+    newest_version_number,
 )
 from course_work.services.content_scan import Fragment, described, record_decision
 from course_work.services.indexing import index_statuses_of_attachments, index_statuses_of_pages, newest_number
@@ -162,15 +162,15 @@ async def reject(
     entry = await _on_the_list(session, hub_id, version_id, WorkState.held)
     await session.execute(_held_work_of(version_id).values(state=WorkState.rejected, note=note))
     if entry.attachment_id is None:
+        newest_number = newest_version_number(PageVersion, entry.page_id)
         newest = await session.scalar(
-            select(PageVersion)
-            .where(PageVersion.page_id == entry.page_id, PageVersion.id.not_in(REJECTED_PAGE_VERSIONS))
-            .order_by(PageVersion.version_number.desc())
-            .limit(1)
+            select(PageVersion).where(PageVersion.page_id == entry.page_id, PageVersion.version_number == newest_number)
         )
-        await session.execute(update(PageVersion).where(PageVersion.page_id == entry.page_id).values(is_latest=False))
-        if newest is not None:
-            await session.execute(update(PageVersion).where(PageVersion.id == newest.id).values(is_latest=True))
+        await session.execute(
+            update(PageVersion)
+            .where(PageVersion.page_id == entry.page_id)
+            .values(is_latest=func.coalesce(PageVersion.version_number == newest_number, False))
+        )
         # Not a change of the page: it keeps its place among the recently changed.
         await session.execute(
             update(Page)

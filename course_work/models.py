@@ -1,9 +1,10 @@
 import enum
 import uuid
 from datetime import datetime
+from typing import Any
 
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import JSON, BigInteger, Boolean, CheckConstraint, DateTime, Enum, ForeignKey, Index, Integer, String, Text, UniqueConstraint, Uuid, func, select, text
+from sqlalchemy import JSON, BigInteger, Boolean, CheckConstraint, DateTime, Enum, ForeignKey, Index, Integer, ScalarSelect, String, Text, UniqueConstraint, Uuid, func, select, text
 from sqlalchemy.orm import Mapped, column_property, mapped_column, query_expression, relationship
 
 from course_work.config import get_settings
@@ -366,19 +367,26 @@ class IndexingWork(Base):
 
 Index("ix_indexing_work_state_due_at", IndexingWork.state, IndexingWork.due_at)
 
-# The page versions a hub administrator rejected: none of them is ever current or the newest of its page.
-REJECTED_PAGE_VERSIONS = select(IndexingWork.page_version_id).where(
-    IndexingWork.state == WorkState.rejected, IndexingWork.page_version_id.is_not(None)
-)
 
-# The number of the page's newest version, the last one not rejected (0 if it has none), read in the same
-# SELECT as the page. Taken from the numbers, not from the is_latest flag.
-Page.latest_version_number = column_property(
-    select(func.coalesce(func.max(PageVersion.version_number), 0))
-    .where(PageVersion.page_id == Page.id, PageVersion.id.not_in(REJECTED_PAGE_VERSIONS))
-    .correlate_except(PageVersion)
-    .scalar_subquery()
-)
+def newest_version_number(kind: type["PageVersion | AttachmentVersion"], owner_id: Any) -> ScalarSelect:
+    """The number of the newest version of a page (`kind` PageVersion) or an attachment (`kind` AttachmentVersion),
+    `owner_id` being its id, a column or a value: the last version not rejected, since a rejected one never becomes
+    current; None while it has none. Read in the same SELECT as whatever `owner_id` is a column of."""
+    if kind is PageVersion:
+        of_owner, its_work = kind.page_id == owner_id, IndexingWork.page_version_id
+    else:
+        of_owner, its_work = kind.attachment_id == owner_id, IndexingWork.attachment_version_id
+    rejected = select(its_work).where(IndexingWork.state == WorkState.rejected, its_work.is_not(None))
+    return (
+        select(func.max(kind.version_number))
+        .where(of_owner, kind.id.not_in(rejected))
+        .correlate_except(kind)
+        .scalar_subquery()
+    )
+
+
+# The number of the page's newest version (0 if it has none), read in the same SELECT as the page.
+Page.latest_version_number = column_property(func.coalesce(newest_version_number(PageVersion, Page.id), 0))
 
 # The number of the version answers come from (None while the page has none), read in the same SELECT as the page.
 Page.current_version_number = column_property(

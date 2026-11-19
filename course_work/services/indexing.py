@@ -26,6 +26,7 @@ from course_work.models import (
     PageVersion,
     User,
     WorkState,
+    newest_version_number,
 )
 from course_work.services.attachments import is_searchable
 from course_work.services.content_scan import Fragment, described, record_flag
@@ -332,22 +333,12 @@ async def queue_what_was_left(session: AsyncSession, pages: ColumnElement[bool],
         .join(Page, Page.id == PageVersion.page_id)
         .where(
             pages,
-            PageVersion.is_latest.is_(True),
+            PageVersion.version_number == newest_version_number(PageVersion, Page.id),
             Page.current_version_id.is_distinct_from(PageVersion.id),
             PageVersion.id.not_in(held_page_versions),
         )
     )
     session.add_all(IndexingWork(page_version_id=version_id, due_at=at) for version_id in page_versions)
-    # The newest is the last version not rejected; a rejected one never becomes current.
-    rejected = select(IndexingWork.attachment_version_id).where(
-        IndexingWork.state == WorkState.rejected, IndexingWork.attachment_version_id.is_not(None)
-    )
-    newest_number = (
-        select(func.max(AttachmentVersion.version_number))
-        .where(AttachmentVersion.attachment_id == Attachment.id, AttachmentVersion.id.not_in(rejected))
-        .correlate_except(AttachmentVersion)
-        .scalar_subquery()
-    )
     # A version of a type that gives no passages is current as soon as it is stored, so every one left is searchable.
     attachment_versions = await session.scalars(
         select(AttachmentVersion.id)
@@ -355,7 +346,7 @@ async def queue_what_was_left(session: AsyncSession, pages: ColumnElement[bool],
         .join(Page, Page.id == Attachment.page_id)
         .where(
             pages,
-            AttachmentVersion.version_number == newest_number,
+            AttachmentVersion.version_number == newest_version_number(AttachmentVersion, Attachment.id),
             Attachment.current_version_id.is_distinct_from(AttachmentVersion.id),
             AttachmentVersion.id.not_in(
                 select(IndexingWork.attachment_version_id).where(
