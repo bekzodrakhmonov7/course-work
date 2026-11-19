@@ -2,10 +2,12 @@
 
 import { useMemo, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
+import { useAuth } from "@/components/auth-provider";
 import { useActiveHub, useActivePage, useApiClient, useHubPermissions, WikiTopbar } from "@/components/shell";
 import { Icon } from "@/components/ui/icon";
 import { PageContent, VersionHistory, ViewingVersionBanner, useVersionHistory } from "@/components/page-content";
 import { PagePath, PagePicker } from "@/components/page-tree";
+import { deletingSays, RESTORABLE_DAYS } from "@/lib/deleted-pages";
 import { pageAndPagesUnder } from "@/lib/page-tree";
 import { displayName, timeAgo } from "@/lib/utils";
 import { DeletePageButton } from "./delete-page-button";
@@ -14,6 +16,7 @@ export default function PageReaderPage() {
   const { hubId, pageId } = useParams<{ hubId: string; pageId: string }>();
   const router = useRouter();
   const api = useApiClient();
+  const { user, refreshUser } = useAuth();
   const { hub, pages, refreshPages } = useActiveHub();
   const { canEditPages, canDisposeOf } = useHubPermissions();
   const { page, replace } = useActivePage();
@@ -29,7 +32,7 @@ export default function PageReaderPage() {
   const { viewing } = history;
 
   const [moving, setMoving] = useState(false);
-  // The page cannot go under itself or a page under it; those pages move with it.
+  // The page cannot go under itself or a page under it; those pages move with it, and go with it when it is deleted.
   const movesWithIt = useMemo(() => pageAndPagesUnder(pages, page.id), [pages, page.id]);
   const pagesUnder = movesWithIt.size - 1;
   // Where the page stands as the hub's pages say, the list the path and the tree are drawn from.
@@ -88,7 +91,12 @@ export default function PageReaderPage() {
                   >
                     <Icon name="drive_file_move" />
                   </button>
-                  <DeletePageButton onConfirm={deletePage} />
+                  <DeletePageButton
+                    onConfirm={deletePage}
+                    // The period of restoring in force now, which a system administrator may have changed since.
+                    onOpen={refreshUser}
+                    consequence={deletingSays(pagesUnder, user?.restorable_days ?? RESTORABLE_DAYS)}
+                  />
                 </>
               )}
             </div>

@@ -2,13 +2,14 @@ import "@/test/dialog-polyfills";
 import "@/test/tiptap-polyfills";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import type { HubRole } from "@/lib/api";
+import type { HubRole, UserPublic } from "@/lib/api";
 import { fakeHub, fakeMembership, fakePage, fakeUser } from "@/lib/api/fake";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
 import { WikiProviders, WikiSidebar } from "@/components/shell";
 import HubLayout from "../../layout";
 import PageLayout from "./layout";
 import PageReaderPage from "./page";
+import { formatDate } from "@/lib/utils";
 
 // WikiProviders and the page read the hub and the page from the route; the page's actions navigate through the router.
 const params: { hubId?: string; pageId?: string } = {};
@@ -192,6 +193,19 @@ const treeShown = () =>
     .filter((a) => a.closest("nav[aria-label='Page path']") === null && a.getAttribute("href")?.includes("/pages/"))
     .map((a) => a.textContent);
 
+type Api = ReturnType<typeof readBackend>["api"];
+
+/** Deletes the page through the API as `by`, as from another browser; the person reading stays signed in. */
+async function deleteAs(api: Api, by: UserPublic, pageId: string) {
+  const reading = api.state.currentUser;
+  api.state.currentUser = by;
+  try {
+    await api.pages.remove(params.hubId!, pageId);
+  } finally {
+    api.state.currentUser = reading;
+  }
+}
+
 async function openMove() {
   fireEvent.click(await screen.findByTitle("Move page"));
   return screen.getByRole("dialog", { name: "Move Backend" });
@@ -272,12 +286,23 @@ describe("moving a page", () => {
     expect(update).not.toHaveBeenCalled();
   });
 
+  it("leaves a deleted page out of the tree, the path and the window", async () => {
+    const { api } = readBackend("editor");
+    await deleteAs(api, colleague, "roadmap");
+
+    const dialog = await openMove();
+
+    expect(within(dialog).queryByRole("radio", { name: "Roadmap" })).toBeNull();
+    expect(treeShown()).toEqual(["Guides", "Backend"]);
+    expect(pathShown()).toEqual(["Guides"]);
+  });
+
   it("shows a refusal by the server in the window and loads the tree again as the server has it", async () => {
     const { api, parentOf } = readBackend("editor");
 
     const dialog = await openMove();
-    // Meanwhile a colleague deleted Roadmap.
-    api.state.pages = api.state.pages.filter((p) => p.id !== "roadmap");
+    // Meanwhile a colleague deleted Roadmap: it is a deleted page, which no page goes under.
+    await deleteAs(api, colleague, "roadmap");
     fireEvent.click(within(dialog).getByRole("radio", { name: "Roadmap" }));
     fireEvent.click(within(dialog).getByRole("button", { name: "Move" }));
 
@@ -288,8 +313,7 @@ describe("moving a page", () => {
     expect(pathShown()).toEqual(["Guides"]);
   });
 
-  type Api = ReturnType<typeof readBackend>["api"];
-  it.each<[string, { role: HubRole; mine: boolean }, (api: Api) => void, string, string[]]>([
+  it.each<[string, { role: HubRole; mine: boolean }, (api: Api) => void | Promise<void>, string, string[]]>([
     [
       "the person lost the right to move it",
       { role: "admin", mine: false },
@@ -302,9 +326,8 @@ describe("moving a page", () => {
     [
       "the page was deleted",
       { role: "editor", mine: true },
-      (api) => {
-        api.state.pages = api.state.pages.filter((p) => !["backend", "migrations", "schema"].includes(p.id));
-      },
+      // In another tab, by the person themselves: a deleted page is not moved.
+      (api) => deleteAs(api, api.state.currentUser!, "backend"),
       "Page not found",
       ["Guides", "Roadmap"],
     ],
@@ -322,7 +345,7 @@ describe("moving a page", () => {
     const list = vi.spyOn(api.pages, "list");
 
     const dialog = await openMove();
-    meanwhile(api);
+    await meanwhile(api);
     const listedBefore = list.mock.calls.length;
     fireEvent.click(within(dialog).getByRole("radio", { name: "Roadmap" }));
     fireEvent.click(within(dialog).getByRole("button", { name: "Move" }));
@@ -331,5 +354,100 @@ describe("moving a page", () => {
     await waitFor(() => expect(list.mock.calls.length).toBeGreaterThan(listedBefore));
     await waitFor(() => expect(treeShown()).toEqual(tree));
     expect(parentOf("backend")).not.toBe("roadmap");
+  });
+});
+
+describe("deleting a page", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("names the child pages that go with it and the date until which it can be restored, then lands on the hub", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-18T10:00:00Z"));
+    const hub = fakeHub({ name: "Docs" });
+    const page = fakePage({ hub_id: hub.id, title: "Doc" });
+    const child = fakePage({ hub_id: hub.id, title: "Child", parent_id: page.id });
+    const grandchild = fakePage({ hub_id: hub.id, title: "Grandchild", parent_id: child.id });
+    const beside = fakePage({ hub_id: hub.id, title: "Beside" });
+    params.hubId = hub.id;
+    params.pageId = page.id;
+    const { api, user } = signedInFakeApi({ hubs: [hub], pages: [page, child, grandchild, beside] });
+    api.state.members.push(fakeMembership(hub.id, user.id, "admin"));
+    renderWithApi(
+      <WikiProviders>
+        <HubLayout>
+          <PageLayout>
+            <PageReaderPage />
+          </PageLayout>
+        </HubLayout>
+      </WikiProviders>,
+      api
+    );
+
+    fireEvent.click(await screen.findByTitle("Delete page"));
+
+    const consequence = (await screen.findByRole("note")).textContent;
+    expect(consequence).toContain("2 child pages go with it");
+    expect(consequence).toContain(`It can be restored until ${formatDate("2026-12-18T10:00:00Z")}`);
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    await waitFor(() => expect(push).toHaveBeenCalledWith(`/hubs/${hub.id}`));
+    expect((await api.pages.list(hub.id)).map((p) => p.title)).toEqual(["Beside"]);
+  });
+
+  it("names the date that follows from the period of restoring a system administrator set", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-18T10:00:00Z"));
+    const hub = fakeHub({ name: "Docs" });
+    const page = fakePage({ hub_id: hub.id, title: "Doc" });
+    params.hubId = hub.id;
+    params.pageId = page.id;
+    const { api, user } = signedInFakeApi({ hubs: [hub], pages: [page], restorableDays: 7 });
+    api.state.members.push(fakeMembership(hub.id, user.id, "admin"));
+    renderWithApi(
+      <WikiProviders>
+        <HubLayout>
+          <PageLayout>
+            <PageReaderPage />
+          </PageLayout>
+        </HubLayout>
+      </WikiProviders>,
+      api
+    );
+
+    fireEvent.click(await screen.findByTitle("Delete page"));
+
+    expect((await screen.findByRole("note")).textContent).toContain(`It can be restored until ${formatDate("2026-11-25T10:00:00Z")}`);
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    await waitFor(() => expect(push).toHaveBeenCalledWith(`/hubs/${hub.id}`));
+    const [entry] = await api.deletedPages.list(hub.id);
+    expect(entry.restorable_until).toBe("2026-11-25T10:00:00.000Z");
+  });
+
+  it("names the date that follows from the period in force when the confirmation opens, set since the page was opened", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-18T10:00:00Z"));
+    const hub = fakeHub({ name: "Docs" });
+    const page = fakePage({ hub_id: hub.id, title: "Doc" });
+    params.hubId = hub.id;
+    params.pageId = page.id;
+    const { api, user } = signedInFakeApi({ hubs: [hub], pages: [page] });
+    api.state.members.push(fakeMembership(hub.id, user.id, "admin"));
+    renderWithApi(
+      <WikiProviders>
+        <HubLayout>
+          <PageLayout>
+            <PageReaderPage />
+          </PageLayout>
+        </HubLayout>
+      </WikiProviders>,
+      api
+    );
+    const deleteButton = await screen.findByTitle("Delete page");
+
+    // A system administrator shortens the period while the page is open.
+    api.state.restorableDays = 3;
+    fireEvent.click(deleteButton);
+
+    const consequence = await screen.findByRole("note");
+    expect(consequence.textContent).toContain(`It can be restored until ${formatDate("2026-11-21T10:00:00Z")}`);
   });
 });

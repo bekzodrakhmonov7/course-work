@@ -2,6 +2,7 @@
 
 The database ranks with pgvector: cosine distance, nearest first, over the
 passages in the given hubs whose stored vector has the query vector's real length.
+Passages of a deleted page stay in the index but are never found.
 """
 
 from __future__ import annotations
@@ -83,6 +84,7 @@ async def _rank(
         FROM page_chunks
         WHERE hub_id IN ({hub_id_placeholders})
           AND dimension = :dim
+          AND page_id IN (SELECT id FROM pages WHERE deletion_id IS NULL)
         ORDER BY embedding <=> :query_vec
         LIMIT :limit
     """)

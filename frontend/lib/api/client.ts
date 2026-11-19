@@ -8,6 +8,8 @@ import type {
   ChatSessionDetailPublic,
   ChatSessionPublic,
   ChatStreamEvent,
+  DeletedPagePublic,
+  DeletedPageRead,
   HubCreatePayload,
   HubDirectoryEntry,
   HubMemberPublic,
@@ -27,6 +29,7 @@ import type {
   PasswordAndCodePayload,
   PasswordChangePayload,
   PasswordResetPayload,
+  PeriodOfRestoring,
   SignInPayload,
   SignInResult,
   TokenResponse,
@@ -154,6 +157,14 @@ export interface ApiClient {
     versions(hubId: string, pageId: string): Promise<PageVersionPublic[]>;
     restoreVersion(hubId: string, pageId: string, versionId: string): Promise<PagePublic>;
   };
+  deletedPages: {
+    /** The deleted pages of the hub the caller may restore, most recently deleted first. */
+    list(hubId: string): Promise<DeletedPagePublic[]>;
+    /** A deleted page the caller may restore, as it was when it was deleted, with the pages that would come back with it. */
+    get(hubId: string, pageId: string): Promise<DeletedPageRead>;
+    /** Brings a listed deleted page back with the pages that went with it; answers with the page. */
+    restore(hubId: string, pageId: string): Promise<PagePublic>;
+  };
   attachments: {
     upload(hubId: string, pageId: string, file: File): Promise<AttachmentPublic>;
     /**
@@ -181,6 +192,12 @@ export interface ApiClient {
      * 1 to 30 days, or null to switch remembering off. Resolves with the settings as they are now.
      */
     changeSettings(settings: Partial<TwoStepSignInSettings>): Promise<TwoStepSignInSettings>;
+  };
+  periodOfRestoring: {
+    /** For how many days a deleted page can be restored, for system administrators only. */
+    get(): Promise<PeriodOfRestoring>;
+    /** Sets it, 1 to 365 days, for deletions made from now on. Resolves with the period as it is now. */
+    set(restorableDays: number): Promise<PeriodOfRestoring>;
   };
   invitations: {
     /** Emails the address an invitation. Fails, creating nothing, when the email cannot be sent. */
@@ -404,6 +421,12 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
       restoreVersion: (hubId, pageId, versionId) =>
         request<PagePublic>(`/hubs/${hubId}/pages/${pageId}/versions/${versionId}/restore`, { method: "POST" }),
     },
+    deletedPages: {
+      list: (hubId) => request<DeletedPagePublic[]>(`/hubs/${hubId}/deleted-pages`),
+      get: (hubId, pageId) => request<DeletedPageRead>(`/hubs/${hubId}/deleted-pages/${pageId}`),
+      restore: (hubId, pageId) =>
+        request<PagePublic>(`/hubs/${hubId}/deleted-pages/${pageId}/restore`, { method: "POST" }),
+    },
     attachments: {
       upload: (hubId, pageId, file) => {
         const form = new FormData();
@@ -428,6 +451,14 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
       settings: () => request<TwoStepSignInSettings>("/admin/two-step-sign-in"),
       changeSettings: (settings) =>
         request<TwoStepSignInSettings>("/admin/two-step-sign-in", { method: "PUT", body: json(settings) }),
+    },
+    periodOfRestoring: {
+      get: () => request<PeriodOfRestoring>("/admin/period-of-restoring"),
+      set: (restorableDays) =>
+        request<PeriodOfRestoring>("/admin/period-of-restoring", {
+          method: "PUT",
+          body: json({ restorable_days: restorableDays }),
+        }),
     },
     invitations: {
       create: (payload) => request<InvitationPublic>("/invitations", { method: "POST", body: json(payload) }),

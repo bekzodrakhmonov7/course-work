@@ -7,7 +7,9 @@ import {
   canDisposeOfPage,
   canEditPages,
   canManageHub,
+  canRestoreDeletedPages,
   canSeeAdminArea,
+  canSeeDeletedPages,
 } from "./permissions";
 
 describe("questions about a user", () => {
@@ -99,5 +101,16 @@ describe("questions about the signed-in user inside a hub", () => {
     const myRole: MyHubRole = { role };
     expect(canEditPages(myRole, { archived_at: "2026-11-17T09:30:00Z" })).toBe(false);
     expect(canManageHub(myRole)).toBe(mayManageHub);
+  });
+
+  it.each<[HubRole, boolean]>([
+    ["viewer", false],
+    ["editor", true],
+    ["admin", true],
+  ])("hub role %s: canSeeDeletedPages and canRestoreDeletedPages → %s, but nobody restores in an archived hub", (role, may) => {
+    const myRole: MyHubRole = { role };
+    expect(canSeeDeletedPages(myRole)).toBe(may);
+    expect(canRestoreDeletedPages(myRole, { archived_at: null })).toBe(may);
+    expect(canRestoreDeletedPages(myRole, { archived_at: "2026-11-17T09:30:00Z" })).toBe(false);
   });
 });

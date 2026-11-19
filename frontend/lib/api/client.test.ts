@@ -357,6 +357,19 @@ describe("createApiClient: auth", () => {
     expect(JSON.parse(lastRequest(fetchMock).init.body as string)).toEqual({ remembered_browser_days: null });
   });
 
+  it("reads and sets the period of restoring", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => jsonResponse({ restorable_days: 90 }));
+    const { client } = makeClient(fetchMock);
+
+    expect(await client.periodOfRestoring.get()).toEqual({ restorable_days: 90 });
+    expect(lastRequest(fetchMock)).toMatchObject({ url: "/api/admin/period-of-restoring", init: { method: "GET" } });
+
+    expect(await client.periodOfRestoring.set(90)).toEqual({ restorable_days: 90 });
+    const { url, init } = lastRequest(fetchMock);
+    expect([url, init.method]).toEqual(["/api/admin/period-of-restoring", "PUT"]);
+    expect(JSON.parse(init.body as string)).toEqual({ restorable_days: 90 });
+  });
+
   it("signIn that needs a code says for how many days a browser is remembered, or null while remembering is off", async () => {
     const codeNeeded = (remembered_browser_days: number | null) =>
       jsonResponse(

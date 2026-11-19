@@ -61,6 +61,21 @@ describe("the fake API moves a page as the server does", () => {
     await expect(api.pages.update(hub.id, "elsewhere", { parent_id: null })).rejects.toMatchObject({ status: 404 });
   });
 
+  it("refuses to move a deleted page or a page deleted with it, under a page in view or to the top, and moves nothing", async () => {
+    const { api, hub, parentOf } = hubWithATree();
+    await api.pages.remove(hub.id, "backend");
+
+    for (const gone of ["backend", "migrations"]) {
+      for (const parent_id of ["roadmap", null]) {
+        await expect(api.pages.update(hub.id, gone, { parent_id })).rejects.toMatchObject({
+          status: 404,
+          message: "Page not found",
+        });
+      }
+    }
+    expect([parentOf("backend"), parentOf("migrations")]).toEqual(["guides", "backend"]);
+  });
+
   it("refuses a move with a title and content and saves neither", async () => {
     const { api, hub } = hubWithATree();
 

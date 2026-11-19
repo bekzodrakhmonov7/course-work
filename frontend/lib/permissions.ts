@@ -77,6 +77,19 @@ export function canDisposeOfPage(
   return myRole.role === "admin" || page.created_by_id === user.id;
 }
 
+/**
+ * Hub administrators and editors have the list of the hub's deleted pages, archived hub or not: each sees there the
+ * deleted pages they may restore.
+ */
+export function canSeeDeletedPages(myRole: MyHubRole): boolean {
+  return myRole.role === "admin" || myRole.role === "editor";
+}
+
+/** Those with the list restore the deleted pages on it, unless the hub is archived: nothing is restored there. */
+export function canRestoreDeletedPages(myRole: MyHubRole, hub: Pick<HubPublic, "archived_at">): boolean {
+  return !isArchived(hub) && canSeeDeletedPages(myRole);
+}
+
 /** Hub administrators may change the membership and settings of their hub, archived or not. */
 export function canManageHub(myRole: MyHubRole): boolean {
   return myRole.role === "admin";

@@ -71,3 +71,71 @@ async def test_moving_adds_no_version_and_changes_no_answer(client: AsyncClient)
     assert found_before
     # The same passages, not ones written again: the search index was not told about the move.
     assert [(p.id, p.text) for p in found_after] == [(p.id, p.text) for p in found_before]
+
+
+async def _deleted_pages(client: AsyncClient, token: str, hub_id: str) -> list[dict]:
+    resp = await client.get(f"/hubs/{hub_id}/deleted-pages", headers=auth_header(token))
+    assert resp.status_code == 200, resp.text
+    return resp.json()
+
+
+async def _delete(client: AsyncClient, token: str, hub_id: str, page_id: str) -> Response:
+    return await client.delete(f"/hubs/{hub_id}/pages/{page_id}", headers=auth_header(token))
+
+
+async def test_a_move_under_a_page_and_the_deletion_of_that_page_sent_at_once_leave_no_page_in_view_under_a_deleted_one(
+    client: AsyncClient,
+):
+    hub_id, token = await _hub(client)
+
+    for round_ in range(5):
+        shelf = await _create(client, token, hub_id, f"Shelf {round_}")
+        book = await _create(client, token, hub_id, f"Book {round_}")
+
+        moved, deleted = await asyncio.gather(
+            _move(client, token, hub_id, book, shelf),
+            _delete(client, token, hub_id, shelf),
+        )
+
+        assert deleted.status_code == 204, deleted.text
+        parents = await _parents(client, token, hub_id)
+        # Every page in view stands at the top or under a page in view.
+        assert all(parent is None or parent in parents for parent in parents.values()), parents
+        if moved.status_code == 200:
+            # Moved first: the book went with the shelf.
+            assert book not in parents
+        else:
+            # Deleted first: the shelf was no longer a place for the book.
+            assert (moved.status_code, moved.json()["detail"]) == (404, "Parent page not found in this hub")
+            assert parents[book] is None
+
+
+async def test_a_move_out_of_a_page_and_the_deletion_of_that_page_sent_at_once_delete_only_what_is_under_it(
+    client: AsyncClient,
+):
+    hub_id, token = await _hub(client)
+
+    for round_ in range(5):
+        shelf = await _create(client, token, hub_id, f"Shelf {round_}")
+        book = await _create(client, token, hub_id, f"Book {round_}")
+        assert (await _move(client, token, hub_id, book, shelf)).status_code == 200
+
+        moved, deleted = await asyncio.gather(
+            _move(client, token, hub_id, book, None),
+            _delete(client, token, hub_id, shelf),
+        )
+
+        assert deleted.status_code == 204, deleted.text
+        parents = await _parents(client, token, hub_id)
+        entries = [entry for entry in await _deleted_pages(client, token, hub_id) if entry["id"] in (shelf, book)]
+        # One deletion, listed once, by the page that was deleted.
+        assert [entry["id"] for entry in entries] == [shelf], entries
+        if moved.status_code == 200:
+            # Moved first: the book stands at the top and the shelf went alone.
+            assert parents[book] is None
+            assert entries[0]["pages_under"] == 0
+        else:
+            # Deleted first: the book went with the shelf and is no longer moved.
+            assert moved.status_code == 404, moved.text
+            assert book not in parents
+            assert entries[0]["pages_under"] == 1
