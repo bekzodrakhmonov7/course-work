@@ -14,11 +14,12 @@ from __future__ import annotations
 
 import os
 import tomllib
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
 from course_work.config import get_settings
+from course_work.models import MAX_EMBEDDING_DIM
 
 Purpose = Literal["answering", "embedding"]
 Location = Literal["on_premises", "cloud"]
@@ -46,8 +47,6 @@ class Kind:
     embedding_model_kwarg: str = "model"
     embedding_key_kwarg: str | None = "api_key"
     embedding_base_url_kwarg: str | None = "base_url"
-    # The embedding models the wiki knows, with their dimensions.
-    embedding_models: list[dict[str, Any]] = field(default_factory=list)
 
 
 KINDS: dict[str, Kind] = {
@@ -57,10 +56,6 @@ KINDS: dict[str, Kind] = {
         embedding_class_path="langchain_openai:OpenAIEmbeddings",
         default_base_url="https://api.openai.com/v1",
         default_temperature=0.7,
-        embedding_models=[
-            {"name": "text-embedding-3-small", "dim": 1536},
-            {"name": "text-embedding-3-large", "dim": 3072},
-        ],
     ),
     "anthropic": Kind(
         id="anthropic",
@@ -74,10 +69,6 @@ KINDS: dict[str, Kind] = {
         llm_key_kwarg="google_api_key",
         embedding_key_kwarg="google_api_key",
         default_temperature=1.0,
-        embedding_models=[
-            {"name": "gemini-embedding-2", "dim": 3072},
-            {"name": "gemini-embedding-001", "dim": 3072},
-        ],
     ),
     "ollama": Kind(
         id="ollama",
@@ -85,12 +76,6 @@ KINDS: dict[str, Kind] = {
         embedding_class_path="langchain_ollama:OllamaEmbeddings",
         default_base_url="http://localhost:11434",
         default_temperature=0.7,
-        embedding_models=[
-            {"name": "bge-m3", "dim": 1024},
-            {"name": "nomic-embed-text", "dim": 768},
-            {"name": "mxbai-embed-large", "dim": 1024},
-            {"name": "snowflake-arctic-embed", "dim": 1024},
-        ],
     ),
 }
 
@@ -184,6 +169,9 @@ def _provider(entry: dict[str, Any], folder: Path) -> Provider:
             raise refused(f"its key file {key_file} does not exist")
     if entry["location"] == "cloud" and not entry.get("agreement"):
         raise refused("a cloud provider needs the reference of its data-processing agreement (agreement)")
+    if entry["location"] == "on_premises" and not entry.get("address"):
+        # Left out, the address would be the kind's usual one, which may be another company's.
+        raise refused("an on-premises provider needs its address")
     models = []
     for model in entry.get("models", []):
         if not model.get("name"):
@@ -193,6 +181,11 @@ def _provider(entry: dict[str, Any], folder: Path) -> Provider:
         dimensions = model.get("dimensions")
         if model["purpose"] == "embedding" and not (isinstance(dimensions, int) and dimensions > 0):
             raise refused(f'its embedding model "{model["name"]}" has no dimensions')
+        if model["purpose"] == "embedding" and dimensions > MAX_EMBEDDING_DIM:
+            raise refused(
+                f'its embedding model "{model["name"]}" has {dimensions} dimensions, more than the '
+                f"{MAX_EMBEDDING_DIM} the search index stores"
+            )
         models.append(Model(model["name"], model["purpose"], dimensions, model.get("default") is True))
     return Provider(
         name=name,

@@ -99,8 +99,26 @@ def test_the_wiki_starts_with_the_example_configuration(configured):
             LOCAL.replace('location = "on_premises"', 'location = "cloud"\nagreement = "DPA-1"'),
             "No on-premises default answering model",
         ),
+        (
+            LOCAL.replace("dimensions = 1024", "dimensions = 4097"),
+            'Provider "local": its embedding model "bge-m3" has 4097 dimensions, more than the 4096 the search index '
+            "stores",
+        ),
+        (
+            LOCAL.replace('address = "http://127.0.0.1:11434"\n', ""),
+            'Provider "local": an on-premises provider needs its address',
+        ),
     ],
-    ids=["key file missing", "no agreement", "no default", "no dimensions", "no purpose", "default in the cloud"],
+    ids=[
+        "key file missing",
+        "no agreement",
+        "no default",
+        "no dimensions",
+        "no purpose",
+        "default in the cloud",
+        "too many dimensions",
+        "on premises without an address",
+    ],
 )
 def test_the_wiki_refuses_to_start_naming_the_provider_and_the_reason(configured, providers, refusal):
     with pytest.raises(ProvidersRefused) as refused:
