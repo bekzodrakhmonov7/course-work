@@ -1252,6 +1252,27 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         takenOffTheList.add(onTheList(hubId, versionId, "failed").status);
       },
       approve: async (hubId, versionId) => {
+        // As the server: a held version a newer save overtook is no longer on the list, and is refused with 409.
+        const inHub = (pageId: string) =>
+          state.pages.some((p) => p.id === pageId && p.hub_id === hubId && !isDeleted(p));
+        const overtaken = (id: string) =>
+          state.versions.some(
+            (v) => v.id === id && v.index_status?.state === "held" && !v.is_latest && inHub(v.page_id)
+          ) ||
+          state.attachments.some(
+            (a) =>
+              inHub(a.page_id) &&
+              versionsOf(a).some(
+                (v) =>
+                  `${a.id}/${v.version_number}` === id &&
+                  v.index_status?.state === "held" &&
+                  v.version_number !== newestOf(a).version_number
+              )
+          );
+        requireHubAdministrator(hubId);
+        if (!isArchived(hubId) && overtaken(versionId)) {
+          throw new ApiError("A newer version has been saved since. Only the newest version can be approved.", 409);
+        }
         // It waits for the worker again, and `makeCurrent` makes it current.
         const { version, status } = onTheList(hubId, versionId, "held");
         version.index_status = indexStatus("queued", status.saved_at);

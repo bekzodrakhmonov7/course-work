@@ -176,7 +176,10 @@ export interface ApiClient {
     list(hubId: string): Promise<NeedsAttentionEntry[]>;
     /** Takes a failed version off the list; its index status stays failed. Refused in an archived hub. */
     takeOff(hubId: string, versionId: string): Promise<void>;
-    /** Approves a held version as a whole: it becomes current once the worker has run. Refused in an archived hub. */
+    /**
+     * Approves a held version as a whole: it becomes current once the worker has run, and its fragments hold no later
+     * version of its page or attachment. Refused in an archived hub, and with 409 once a newer save overtook it.
+     */
     approve(hubId: string, versionId: string): Promise<void>;
     /** Rejects a held version as a whole, with a short note to its editor or none: it never becomes current. Refused in an archived hub. */
     reject(hubId: string, versionId: string, note: string | null): Promise<void>;

@@ -215,6 +215,24 @@ describe("a held version on the Needs attention screen", () => {
     expect(read.rejection).toEqual({ version_number: 2, note: "Quote it as an example instead." });
   });
 
+  it("is not approved once a newer save overtook it: the hub administrator is told so, and it leaves the list", async () => {
+    const { api, hubId, pageId } = await hubWithAHeldVersion("admin");
+    render(api);
+    await screen.findByRole("listitem", { name: "Tea, version 2" });
+    const admin = api.state.currentUser;
+    api.state.currentUser = edda;
+    await api.pages.update(hubId, pageId, { content: "<p>darjeeling</p>" });
+    api.state.currentUser = admin;
+
+    fireEvent.click(within(entryOf("Tea, version 2")).getByRole("button", { name: "Approve" }));
+
+    expect(
+      await screen.findByText("A newer version has been saved since. Only the newest version can be approved.")
+    ).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole("listitem", { name: "Tea, version 2" })).toBeNull());
+    expect(api.state.versions.find((v) => v.version_number === 2)!.index_status?.state).toBe("held");
+  });
+
   it("is listed without Approve and Reject in an archived hub", async () => {
     const { api } = await hubWithAHeldVersion("admin", { archived: true });
 

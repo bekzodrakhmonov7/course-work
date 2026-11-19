@@ -3,8 +3,9 @@ that looks like instructions aimed at the assistant (FR-08, GLOSSARY "Content sc
 
 This part of it is a fixed list of patterns in English and Lithuanian, the same in every hub and with no setting. It
 looks for text that addresses the assistant and tells it what to do; text that only mentions the assistant is not
-flagged. A flag, an approval and a rejection are each a security event, written to the application log as the other
-security events are until the wiki keeps a record of them (FR-21).
+flagged. A fragment a hub administrator approved for a page or an attachment holds no later version of it
+(`not_approved`). A flag, an approval and a rejection are each a security event, written to the application log as
+the other security events are until the wiki keeps a record of them (FR-21).
 """
 
 from __future__ import annotations
@@ -79,6 +80,17 @@ def scan(passages: list[str]) -> list[Fragment]:
             if fragment not in found:
                 found.append(fragment)
     return found
+
+
+def not_approved(fragments: list[Fragment], approved: list[str]) -> list[Fragment]:
+    """The `fragments` that are none of the `approved` ones, compared after collapsing whitespace and otherwise
+    letter for letter; whichever part of the scan matched them."""
+    collapsed = {_collapsed(fragment) for fragment in approved}
+    return [f for f in fragments if _collapsed(f.fragment) not in collapsed]
+
+
+def _collapsed(text: str) -> str:
+    return " ".join(text.split())
 
 
 # ----- the security events -----

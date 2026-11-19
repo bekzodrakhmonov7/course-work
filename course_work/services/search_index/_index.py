@@ -9,13 +9,22 @@ from dataclasses import dataclass
 from typing import Any, Literal
 from uuid import UUID
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import ColumnElement, delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from course_work.models import Attachment, AttachmentVersion, ChunkSourceType, Hub, Page, PageChunk, PageVersion
+from course_work.models import (
+    Attachment,
+    AttachmentVersion,
+    ChunkSourceType,
+    Hub,
+    IndexingWork,
+    Page,
+    PageChunk,
+    PageVersion,
+)
 from course_work.services.attachments import is_searchable
-from course_work.services.content_scan import Fragment, scan
+from course_work.services.content_scan import Fragment, not_approved, scan
 
 from ._extractor import ExtractionError
 from ._ranking import Passage, nearest_passages
@@ -137,7 +146,9 @@ class SearchIndex:
         archived hub too, so that the hub brought back answers at once.
 
         With `scanned`, the text passes the content scan between extraction and
-        embedding: text the scan flags is `held`, and nothing is written.
+        embedding: text the scan flags is `held`, and nothing is written. A
+        fragment a hub administrator approved for the page, at an earlier
+        version of it, does not hold it.
         """
         return await _outcome(
             "page version",
@@ -246,9 +257,12 @@ class SearchIndex:
             if skip_archived and await _hub_is_archived(session, page.hub_id):
                 return SyncOutcome("archived")
             page_id, hub_id, number, content = page.id, page.hub_id, version.version_number, version.content
+            its_versions = select(PageVersion.id).where(PageVersion.page_id == page_id)
+            of_it = IndexingWork.page_version_id.in_(its_versions)
+            approved = await _approved(session, of_it) if scanned else []
 
         texts = await self._extract(UNREADABLE_PAGE, self._extractor.html, content)
-        if scanned and (fragments := scan(texts)):
+        if scanned and (fragments := not_approved(scan(texts), approved)):
             return SyncOutcome("held", fragments=tuple(fragments))
         vectors, dimension, model_name = await self._embed(texts)
 
@@ -332,10 +346,13 @@ class SearchIndex:
                 return SyncOutcome("archived")
             attachment_id, page_id, hub_id, number = attachment.id, page.id, page.hub_id, version.version_number
             path, content_type, filename = version.storage_path, version.content_type, attachment.filename
+            its_versions = select(AttachmentVersion.id).where(AttachmentVersion.attachment_id == attachment_id)
+            of_it = IndexingWork.attachment_version_id.in_(its_versions)
+            approved = await _approved(session, of_it) if scanned else []
 
         # A type that is not searchable (the table of attachment types says which) gives no passages.
         texts = await self._read_file(path, content_type, filename) if is_searchable(content_type) else []
-        if scanned and (fragments := scan(texts)):
+        if scanned and (fragments := not_approved(scan(texts), approved)):
             return SyncOutcome("held", fragments=tuple(fragments))
         vectors, dimension, model_name = await self._embed(texts)
 
@@ -450,6 +467,13 @@ async def _hub_is_archived(session: AsyncSession, hub_id: UUID) -> bool:
     # module `course_work.archived_hubs`, which raises HTTPException (docs/adr/0002).
     hub = await session.get(Hub, hub_id)
     return hub is not None and hub.archived_at is not None
+
+
+async def _approved(session: AsyncSession, of_versions: ColumnElement[bool]) -> list[str]:
+    """The fragments approved for a page or an attachment: those of every version of it, `of_versions` selects their
+    work, that a hub administrator approved. An approval is never taken back."""
+    found = await session.scalars(select(IndexingWork.fragments).where(IndexingWork.approved.is_(True), of_versions))
+    return [f["fragment"] for fragments in found for f in fragments or ()]
 
 
 async def _outcome(kind: str, subject_id: UUID, sync: Awaitable[SyncOutcome]) -> SyncOutcome:
