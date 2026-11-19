@@ -25,7 +25,12 @@ from course_work.models import (
     newest_version_number,
 )
 from course_work.services.content_scan import Fragment, described, record_decision
-from course_work.services.indexing import index_statuses_of_attachments, index_statuses_of_pages, newest_number
+from course_work.services.indexing import (
+    index_statuses_of_attachments,
+    index_statuses_of_pages,
+    newest_number,
+    queue_the_newest,
+)
 
 
 @dataclass(frozen=True)
@@ -156,12 +161,16 @@ async def approve(session: AsyncSession, hub_id: UUID, version_id: UUID, *, by: 
 async def reject(
     session: AsyncSession, hub_id: UUID, version_id: UUID, note: str | None, *, by: User, now: datetime
 ) -> None:
-    """Reject the held version as a whole, with `note` to its editor, and commit: it never becomes current. A page's
-    newest version is then the last one not rejected, which its editors are served and edit from. `NotOnTheList`
-    unless it is on the list as held."""
+    """Reject the held version as a whole, with `note` to its editor, and commit: it never becomes current. The newest
+    version of its page or attachment is then the last one not rejected, which a page's editors are served and edit
+    from; unless it is current or held, or work for it waits, work for it is written with the rejection, so that it
+    becomes current like any newest version. `NotOnTheList` unless it is on the list as held."""
     entry = await _on_the_list(session, hub_id, version_id, WorkState.held)
     await session.execute(_held_work_of(version_id).values(state=WorkState.rejected, note=note))
-    if entry.attachment_id is None:
+    if entry.attachment_id is not None:
+        await queue_the_newest(session, attachments=Attachment.id == entry.attachment_id, at=now)
+    else:
+        await queue_the_newest(session, pages=Page.id == entry.page_id, at=now)
         newest_number = newest_version_number(PageVersion, entry.page_id)
         newest = await session.scalar(
             select(PageVersion).where(PageVersion.page_id == entry.page_id, PageVersion.version_number == newest_number)

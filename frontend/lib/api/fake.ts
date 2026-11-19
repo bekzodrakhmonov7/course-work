@@ -859,8 +859,11 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         : newestVersionOf(state.attachments.find((a) => a.id === entry.attachment_id)!);
     return { entry, version, status: version.index_status! };
   };
-  /** Withdraw the rejected page version: the page's newest version is the last one not rejected, and editors edit from it. */
-  const withdraw = (pageId: string): void => {
+  /**
+   * Withdraw the rejected page version: the page's newest version is the last one not rejected, and editors edit from
+   * it; that version, if any.
+   */
+  const withdraw = (pageId: string): PageVersionPublic | undefined => {
     const p = state.pages.find((q) => q.id === pageId)!;
     const versions = state.versions.filter((v) => v.page_id === pageId);
     const newest = newestOf(versions);
@@ -871,6 +874,18 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
       delete state.currentVersions[pageId];
       p.current_version_number = p.latest_version_number;
     }
+    return newest;
+  };
+  /**
+   * After a rejection, the newest version waits for the worker again, as the server writes work for it, unless it is
+   * current, held or waiting already.
+   */
+  const queueIfLeft = (
+    newest: { index_status?: IndexStatusPublic | null; created_at: string } | undefined,
+    isCurrent: boolean
+  ): void => {
+    if (!newest || isCurrent || isWaiting(newest.index_status) || newest.index_status?.state === "held") return;
+    newest.index_status = indexStatus("queued", newest.index_status?.saved_at ?? newest.created_at);
   };
 
   let browsersRemembered = 0;
@@ -896,7 +911,8 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         delete state.currentVersions[p.id];
       }
       for (const attachment of state.attachments) {
-        const [newest, ...earlier] = versionsOf(attachment);
+        const newest = newestVersionOf(attachment);
+        const earlier = versionsOf(attachment).filter((v) => v !== newest);
         if (!isWaiting(newest.index_status)) continue;
         newest.index_status = indexStatus("done", newest.index_status!.saved_at);
         newest.is_current = true;
@@ -1286,7 +1302,13 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
       reject: async (hubId, versionId, note) => {
         const { entry, version, status } = onTheList(hubId, versionId, "held");
         version.index_status = { ...indexStatus("rejected", status.saved_at), note };
-        if (entry.attachment_id === null) withdraw(entry.page_id);
+        if (entry.attachment_id === null) {
+          const newest = withdraw(entry.page_id);
+          queueIfLeft(newest, !(entry.page_id in state.currentVersions));
+        } else {
+          const newest = newestVersionOf(state.attachments.find((a) => a.id === entry.attachment_id)!);
+          queueIfLeft(newest, newest.is_current);
+        }
       },
     },
     attachments: {

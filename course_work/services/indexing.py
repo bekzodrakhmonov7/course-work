@@ -320,42 +320,58 @@ async def cancel_waiting_work(session: AsyncSession, pages: ColumnElement[bool])
     )
 
 
-async def queue_what_was_left(session: AsyncSession, pages: ColumnElement[bool], at: datetime) -> None:
-    """Write indexing work, uncommitted and due `at`, for the newest version of each page `pages` selects, and of
-    each of their attachments, that is not current and not held. The newest is the last version not rejected.
+async def queue_the_newest(
+    session: AsyncSession,
+    *,
+    pages: ColumnElement[bool] | None = None,
+    attachments: ColumnElement[bool] | None = None,
+    at: datetime,
+) -> None:
+    """Write indexing work, uncommitted and due `at`, for the newest version of each page `pages` selects and of each
+    attachment `attachments` selects (either may select by `Page` too), that is not current, not held and has no
+    work waiting: so that it is scanned and becomes current like any newest version. The newest is the last version
+    not rejected (`newest_version_number`).
 
-    A held version stays held as it was, on the "needs attention" list, without being scanned again."""
-    held_page_versions = select(IndexingWork.page_version_id).where(
-        IndexingWork.state == WorkState.held, IndexingWork.page_version_id.is_not(None)
-    )
-    page_versions = await session.scalars(
-        select(PageVersion.id)
-        .join(Page, Page.id == PageVersion.page_id)
-        .where(
-            pages,
-            PageVersion.version_number == newest_version_number(PageVersion, Page.id),
-            Page.current_version_id.is_distinct_from(PageVersion.id),
-            PageVersion.id.not_in(held_page_versions),
+    For restoring pages and bringing a hub back, after `cancel_waiting_work`, and for a rejection. A held version stays
+    held as it was, on the "needs attention" list, without being scanned again."""
+    not_to_queue = select(IndexingWork).where(IndexingWork.state.in_((WorkState.held, *_WAITING)))
+    if pages is not None:
+        page_versions = await session.scalars(
+            select(PageVersion.id)
+            .join(Page, Page.id == PageVersion.page_id)
+            .where(
+                pages,
+                PageVersion.version_number == newest_version_number(PageVersion, Page.id),
+                Page.current_version_id.is_distinct_from(PageVersion.id),
+                PageVersion.id.not_in(
+                    not_to_queue.with_only_columns(IndexingWork.page_version_id).where(
+                        IndexingWork.page_version_id.is_not(None)
+                    )
+                ),
+            )
         )
-    )
-    session.add_all(IndexingWork(page_version_id=version_id, due_at=at) for version_id in page_versions)
-    # A version of a type that gives no passages is current as soon as it is stored, so every one left is searchable.
-    attachment_versions = await session.scalars(
-        select(AttachmentVersion.id)
-        .join(Attachment, Attachment.id == AttachmentVersion.attachment_id)
-        .join(Page, Page.id == Attachment.page_id)
-        .where(
-            pages,
-            AttachmentVersion.version_number == newest_version_number(AttachmentVersion, Attachment.id),
-            Attachment.current_version_id.is_distinct_from(AttachmentVersion.id),
-            AttachmentVersion.id.not_in(
-                select(IndexingWork.attachment_version_id).where(
-                    IndexingWork.state == WorkState.held, IndexingWork.attachment_version_id.is_not(None)
-                )
-            ),
+        session.add_all(IndexingWork(page_version_id=version_id, due_at=at) for version_id in page_versions)
+    if attachments is not None:
+        # A version of a type that gives no passages is current as soon as it is stored, so every one left is
+        # searchable.
+        attachment_versions = await session.scalars(
+            select(AttachmentVersion.id)
+            .join(Attachment, Attachment.id == AttachmentVersion.attachment_id)
+            .join(Page, Page.id == Attachment.page_id)
+            .where(
+                attachments,
+                AttachmentVersion.version_number == newest_version_number(AttachmentVersion, Attachment.id),
+                Attachment.current_version_id.is_distinct_from(AttachmentVersion.id),
+                AttachmentVersion.id.not_in(
+                    not_to_queue.with_only_columns(IndexingWork.attachment_version_id).where(
+                        IndexingWork.attachment_version_id.is_not(None)
+                    )
+                ),
+            )
         )
-    )
-    session.add_all(IndexingWork(attachment_version_id=version_id, due_at=at) for version_id in attachment_versions)
+        session.add_all(
+            IndexingWork(attachment_version_id=version_id, due_at=at) for version_id in attachment_versions
+        )
 
 
 

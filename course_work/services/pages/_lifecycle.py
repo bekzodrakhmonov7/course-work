@@ -14,7 +14,7 @@ from sqlalchemy.orm import selectinload
 
 from course_work.models import Deletion, IndexingWork, Page, PageVersion, User
 from course_work.services.attachments import Attachments
-from course_work.services.indexing import cancel_waiting_work, queue_what_was_left
+from course_work.services.indexing import cancel_waiting_work, queue_the_newest
 
 from ._content import sanitize_html
 from ._period import restorable_days
@@ -440,7 +440,7 @@ class Pages:
         values: dict = {"deletion_id": None, "updated_at": Page.updated_at}
         coming_back = Page.id.in_(_comes_back_with(page_id, tree))
         await self._session.execute(update(Page).where(coming_back).values(**values))
-        await queue_what_was_left(self._session, coming_back, self._now())
+        await queue_the_newest(self._session, pages=coming_back, attachments=coming_back, at=self._now())
         if entry.parent_is_deleted:
             await self._session.execute(update(Page).where(Page.id == page_id).values(parent_id=None, **values))
         if await self._session.scalar(select(Page.id).where(Page.deletion_id == entry.deletion.id).limit(1)) is None:
