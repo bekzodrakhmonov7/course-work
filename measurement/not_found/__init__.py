@@ -3,6 +3,7 @@
 It asks 70 questions of three kinds: the 30 of the word search measurement, which
 have an answer in the corpus, and the 40 of `questions.toml`, which have none.
 Part one, `closeness_limit`, chooses the closeness limit from distances alone.
+Part two, `whole_way`, asks every question the whole way, with a real answering model.
 """
 
 from __future__ import annotations

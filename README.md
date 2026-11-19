@@ -99,6 +99,16 @@ It needs what the measurement of word search needs, and loads the same corpus in
 
 Enter the printed limit as `WIKI_AI_EMBEDDING_CLOSENESS_LIMIT` in `.env`, beside `WIKI_AI_EMBEDDING_MODEL`, and measure again whenever the embedding model changes.
 
+### Measuring "not found" the whole way
+
+The second part runs by hand, not by the tests, and **calls the paid answering model** of `.env` (`WIKI_AI_LLM_*`) once for every question the closeness limit does not end, up to 70 calls. Give it the limit the first part printed; leave the limit out to measure the answering model alone:
+
+```bash
+uv run python -m measurement.not_found.whole_way 0.4237
+```
+
+It needs what the first part needs, and an answering model, and loads the same corpus into a scratch database `whole_way_measurement`, dropped at the end. It asks the same 70 questions, each as the first question of a chat session of its own, through the server's own steps: the closeness limit, then the answering model and its mark. It prints, for each kind, the share of questions that ended as they should (answered for a question with an answer, "not found" for the other two) and how many of its "not found" were ended by the limit and how many by the model; then the reason the model gave, by the kind the question was written as; then every question that ended wrongly, with its end.
+
 ## The first user
 
 Nobody registers themselves. A user appears in two ways only: the command below creates the first system administrator, and everyone else accepts an invitation.
