@@ -90,8 +90,9 @@ class IndexingWorker:
     for a hub administrator (`approve`, `reject`). Neither a rebuild nor the work of an
     approved version is scanned.
 
-    A failure of the wiki's own means (the embedding model unavailable, a
-    timeout, the database connection lost) puts the work back, due again after
+    A failure of the wiki's own means (the embedding model unavailable, the scan's
+    model unreachable or answering outside its structure, a timeout, the database
+    connection lost) puts the work back, due again after
     a pause that grows from `FIRST_PAUSE` to `LONGEST_PAUSE`, without a limit
     on the attempts. A failure of the content
     itself (text that cannot be extracted) ends the work as failed at once.

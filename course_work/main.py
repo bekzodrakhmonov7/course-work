@@ -13,7 +13,7 @@ from course_work.routers import admin, attachments, auth, chat, deleted_pages, i
 from course_work.schemas import UserBrief
 from course_work.services import attachments as attachment_rules
 from course_work.services import invitations as invitation_rules
-from course_work.services.ai.factory import get_embedding
+from course_work.services.ai.factory import get_embedding, get_scan_model
 from course_work.services.lockouts import LockedOut, UnlockLinkNotValid
 from course_work.services.pages import NotFound, PageError
 from course_work.services.password_resets import ResetLinkNotValid
@@ -65,6 +65,7 @@ def create_app() -> FastAPI:
         session_factory=AsyncSessionLocal,
         extractor=DoclingExtractor(),
         embeddings=get_embedding,
+        scan_model=get_scan_model,
         storage=get_storage_service(),
     )
 
