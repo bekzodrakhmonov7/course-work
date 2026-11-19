@@ -679,6 +679,9 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         m.user_id !== otherThan &&
         state.users.some((u) => u.id === m.user_id && u.is_active)
     );
+  /** Every hub in the order of the hub directory, as the server orders it: by name, then by id. */
+  const inDirectoryOrder = (): HubPublic[] =>
+    [...state.hubs].sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
   /** The hub as the hub directory shows it. */
   const directoryEntry = (h: HubPublic): HubDirectoryEntry => {
     const archivedBy = state.users.find((u) => u.id === state.archivedBy[h.id]);
@@ -1148,7 +1151,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
       removeMember: async (hubId, userId) => (requireHubAdministrator(hubId), removeMember(hubId, userId)),
       directory: async () => {
         requireSystemAdministrator();
-        return state.hubs.map(directoryEntry);
+        return inDirectoryOrder().map(directoryEntry);
       },
       nameHubAdministrator: async (hubId, userId) => {
         requireSystemAdministrator();
@@ -1514,7 +1517,11 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     indexing: {
       overview: async () => {
         requireSystemAdministrator();
-        const hubs = state.hubs.map((h) => ({ id: h.id, name: h.name, ...(state.indexing[h.id] ?? NOTHING_WAITING) }));
+        const hubs = inDirectoryOrder().map((h) => ({
+          id: h.id,
+          name: h.name,
+          ...(state.indexing[h.id] ?? NOTHING_WAITING),
+        }));
         const delayedFor = (savedAt: string | null) => (savedAt ? Date.now() - Date.parse(savedAt) : 0);
         return {
           hubs,
