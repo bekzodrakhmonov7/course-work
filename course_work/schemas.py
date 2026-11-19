@@ -14,6 +14,7 @@ from course_work.models import (
     User,
 )
 from course_work.services.attachments import is_image, is_searchable
+from course_work.services.indexing import IndexStatus
 from course_work.services.pages import (
     RESTORABLE_DAYS_AT_LEAST,
     RESTORABLE_DAYS_AT_MOST,
@@ -315,7 +316,7 @@ class IndexStatusPublic(BaseModel):
 
     model_config = ConfigDict(from_attributes=True)
 
-    state: Literal["queued", "indexing", "done", "failed", "held", "rejected", "skipped", "not_searchable"]
+    state: IndexStatus
     # The version it is the index status of, which trying it again names.
     version_id: UUID
     # When the version was saved.
@@ -499,7 +500,7 @@ class NeedsAttentionEntry(BaseModel):
     # Null when that user is gone.
     saved_by: UserBrief | None
     saved_at: datetime
-    state: Literal["failed", "held"]
+    state: Literal[IndexStatus.failed, IndexStatus.held]
     # Why it failed, in words its editor can act on; null for a held version.
     reason: str | None
     # What the content scan matched, each with the passage it stood in; empty for a failed version.

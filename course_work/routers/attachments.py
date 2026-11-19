@@ -45,8 +45,8 @@ from course_work.services.attachments import (
     is_image,
 )
 from course_work.services.indexing import (
-    IndexStatus,
     TryAgainRefused,
+    VersionIndexStatus,
     index_statuses_of_attachments,
     newest,
     try_again,
@@ -205,7 +205,7 @@ async def try_attachment_version_again(
     attachments: Attachments = Depends(get_attachments),
     current_user: User = Depends(get_current_user),
     now: Callable[[], datetime] = Depends(get_now),
-) -> IndexStatus:
+) -> VersionIndexStatus:
     """Index a failed version again, while it is the newest of its attachment; 409 for any other version."""
     await require_to_change(session, hub_id, current_user)
     version = await attachments.version(hub_id, page_id, attachment_id, version_id)

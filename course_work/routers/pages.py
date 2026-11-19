@@ -31,7 +31,14 @@ from course_work.schemas import (
     PageVersionPublic,
     RejectionPublic,
 )
-from course_work.services.indexing import IndexStatus, TryAgainRefused, index_statuses_of_pages, newest, try_again
+from course_work.services.indexing import (
+    IndexStatus,
+    TryAgainRefused,
+    VersionIndexStatus,
+    index_statuses_of_pages,
+    newest,
+    try_again,
+)
 from course_work.services.pages import Pages, VersionNotFound
 
 router = APIRouter(prefix="/hubs/{hub_id}/pages", tags=["pages"])
@@ -47,7 +54,7 @@ async def _for_editors(session: AsyncSession, page: Page) -> PagePublic:
     rejection of its last version if a hub administrator rejected it."""
     statuses = (await index_statuses_of_pages(session, [page.id]))[page.id]
     last = statuses[max(statuses)]
-    rejection = RejectionPublic(version_number=max(statuses), note=last.note) if last.state == "rejected" else None
+    rejection = RejectionPublic(version_number=max(statuses), note=last.note) if last.state == IndexStatus.rejected else None
     return PagePublic.model_validate(page).model_copy(
         update={"index_status": IndexStatusPublic.model_validate(newest(statuses)), "rejection": rejection}
     )
@@ -159,7 +166,7 @@ async def try_page_version_again(
     pages: Pages = Depends(get_pages),
     current_user: User = Depends(get_current_user),
     now: Callable[[], datetime] = Depends(get_now),
-) -> IndexStatus:
+) -> VersionIndexStatus:
     """Index a failed version again, while it is the newest of its page; 409 for any other version."""
     await require_to_change(session, hub_id, current_user)
     version = next((v for v in await pages.versions(hub_id, page_id) if v.id == version_id), None)

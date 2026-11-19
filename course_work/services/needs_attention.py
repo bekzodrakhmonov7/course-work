@@ -26,6 +26,7 @@ from course_work.models import (
 )
 from course_work.services.content_scan import Fragment, described, record_decision
 from course_work.services.indexing import (
+    IndexStatus,
     index_statuses_of_attachments,
     index_statuses_of_pages,
     newest_number,
@@ -53,7 +54,7 @@ class Entry:
     version_number: int
     saved_by: User | None
     saved_at: datetime
-    state: str
+    state: IndexStatus
     reason: str | None
     fragments: tuple[Fragment, ...]
 
@@ -103,7 +104,7 @@ async def needs_attention(session: AsyncSession, hub_id: UUID) -> list[Entry]:
         session, list({v.attachment_id for v, _, _, _ in attachment_versions})
     )
 
-    on_the_list = (WorkState.failed, WorkState.held)
+    on_the_list = (IndexStatus.failed, IndexStatus.held)
     entries = []
     for version, title, user in page_versions:
         statuses = of_pages[version.page_id]
@@ -127,7 +128,7 @@ async def needs_attention(session: AsyncSession, hub_id: UUID) -> list[Entry]:
 async def take_off_the_list(session: AsyncSession, hub_id: UUID, version_id: UUID) -> None:
     """Take the failed version off the hub's list, and commit; its index status stays failed. `NotOnTheList` unless
     it is on the list as failed."""
-    await _on_the_list(session, hub_id, version_id, WorkState.failed)
+    await _on_the_list(session, hub_id, version_id, IndexStatus.failed)
     await session.execute(
         update(IndexingWork)
         .where(
@@ -145,7 +146,7 @@ async def approve(session: AsyncSession, hub_id: UUID, version_id: UUID, *, by: 
     it. `Overtaken` if a newer save overtook it, and nothing is approved; `NotOnTheList` unless it is on the list as
     held."""
     try:
-        entry = await _on_the_list(session, hub_id, version_id, WorkState.held)
+        entry = await _on_the_list(session, hub_id, version_id, IndexStatus.held)
     except NotOnTheList:
         if await _is_held_in(session, hub_id, version_id):
             raise Overtaken() from None
@@ -165,7 +166,7 @@ async def reject(
     version of its page or attachment is then the last one not rejected, which a page's editors are served and edit
     from; unless it is current or held, or work for it waits, work for it is written with the rejection, so that it
     becomes current like any newest version. `NotOnTheList` unless it is on the list as held."""
-    entry = await _on_the_list(session, hub_id, version_id, WorkState.held)
+    entry = await _on_the_list(session, hub_id, version_id, IndexStatus.held)
     await session.execute(_held_work_of(version_id).values(state=WorkState.rejected, note=note))
     if entry.attachment_id is not None:
         await queue_the_newest(session, attachments=Attachment.id == entry.attachment_id, at=now)
@@ -190,7 +191,7 @@ async def reject(
     record_decision(_described(entry), hub_id, "rejected", by.email, now)
 
 
-async def _on_the_list(session: AsyncSession, hub_id: UUID, version_id: UUID, state: WorkState) -> Entry:
+async def _on_the_list(session: AsyncSession, hub_id: UUID, version_id: UUID, state: IndexStatus) -> Entry:
     """The version's entry on the hub's list, as `state`; `NotOnTheList` otherwise."""
     for entry in await needs_attention(session, hub_id):
         if entry.version_id == version_id and entry.state == state:

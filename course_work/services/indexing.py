@@ -9,6 +9,7 @@ The work is a row written in the transaction that writes the version (see
 from __future__ import annotations
 
 import asyncio
+import enum
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -403,16 +404,28 @@ async def write_rebuild_work(session: AsyncSession, now: datetime) -> int:
 
 # ---------- index status ----------
 
-# The index status of a version of an attachment type that gives no passages: current at once, with no work.
-NOT_SEARCHABLE = "not_searchable"
+
+class IndexStatus(str, enum.Enum):
+    """How far a version has come on its way to being answerable (GLOSSARY "Index status"): the values editors and hub
+    administrators are served."""
+
+    queued = "queued"
+    indexing = "indexing"
+    done = "done"
+    failed = "failed"
+    # By the content scan.
+    held = "held"
+    rejected = "rejected"
+    skipped = "skipped"
+    # A version of an attachment type that gives no passages: current at once, with no work.
+    not_searchable = "not_searchable"
 
 
 @dataclass(frozen=True)
-class IndexStatus:
-    """How far a version has come on its way to being answerable (GLOSSARY "Index status"), read from its work.
+class VersionIndexStatus:
+    """The index status of a version, read from its work.
 
-    state            queued, indexing, done, failed, held (by the content scan), rejected, skipped, or
-                     `NOT_SEARCHABLE`
+    state            how far it has come
     version_id       the version it is the index status of, which trying it again names
     saved_at         when the version was saved
     reason           why it failed, in words its editor can act on; None unless failed
@@ -422,7 +435,7 @@ class IndexStatus:
     note             the note of the hub administrator who rejected it; None unless rejected
     """
 
-    state: str
+    state: IndexStatus
     version_id: UUID
     saved_at: datetime
     reason: str | None = None
@@ -436,7 +449,9 @@ class TryAgainRefused(Exception):
     """Trying a version again was refused. `str()` of it is a message fit to show the user."""
 
 
-async def index_statuses_of_pages(session: AsyncSession, page_ids: list[UUID]) -> dict[UUID, dict[int, IndexStatus]]:
+async def index_statuses_of_pages(
+    session: AsyncSession, page_ids: list[UUID]
+) -> dict[UUID, dict[int, VersionIndexStatus]]:
     """The index status of every version of these pages, by page and version number."""
     return await _statuses(
         session,
@@ -455,7 +470,7 @@ async def index_statuses_of_pages(session: AsyncSession, page_ids: list[UUID]) -
 
 async def index_statuses_of_attachments(
     session: AsyncSession, attachment_ids: list[UUID]
-) -> dict[UUID, dict[int, IndexStatus]]:
+) -> dict[UUID, dict[int, VersionIndexStatus]]:
     """The index status of every version of these attachments, by attachment and version number."""
     rows = select(
         AttachmentVersion.attachment_id,
@@ -474,17 +489,19 @@ async def index_statuses_of_attachments(
     )
 
 
-def newest_number(statuses: dict[int, IndexStatus]) -> int:
+def newest_number(statuses: dict[int, VersionIndexStatus]) -> int:
     """The number of the newest of the versions: the last one not rejected, or the last of all if each was."""
-    return max((n for n, status in statuses.items() if status.state != WorkState.rejected), default=max(statuses))
+    return max((n for n, status in statuses.items() if status.state != IndexStatus.rejected), default=max(statuses))
 
 
-def newest(statuses: dict[int, IndexStatus]) -> IndexStatus:
+def newest(statuses: dict[int, VersionIndexStatus]) -> VersionIndexStatus:
     """The index status of the newest of the versions (`newest_number`)."""
     return statuses[newest_number(statuses)]
 
 
-async def try_again(session: AsyncSession, version: PageVersion | AttachmentVersion, *, now: datetime) -> IndexStatus:
+async def try_again(
+    session: AsyncSession, version: PageVersion | AttachmentVersion, *, now: datetime
+) -> VersionIndexStatus:
     """Write fresh work for a failed version that is still the newest of its page or attachment, due `now`, and
     commit; its index status after that. `TryAgainRefused` for any other version."""
     if isinstance(version, PageVersion):
@@ -494,16 +511,16 @@ async def try_again(session: AsyncSession, version: PageVersion | AttachmentVers
         of_owner = (await index_statuses_of_attachments(session, [version.attachment_id]))[version.attachment_id]
         work = IndexingWork(attachment_version_id=version.id, due_at=now)
     status = of_owner[version.version_number]
-    if status.state != WorkState.failed:
+    if status.state != IndexStatus.failed:
         raise TryAgainRefused("Only a version whose indexing failed can be tried again.")
     if newest_number(of_owner) != version.version_number:
         raise TryAgainRefused("A newer version has been saved since. Only the newest version can be tried again.")
     session.add(work)
     await session.commit()
-    return IndexStatus(WorkState.queued.value, version.id, status.saved_at)
+    return VersionIndexStatus(IndexStatus.queued, version.id, status.saved_at)
 
 
-async def _statuses(session: AsyncSession, versions: Select) -> dict[UUID, dict[int, IndexStatus]]:
+async def _statuses(session: AsyncSession, versions: Select) -> dict[UUID, dict[int, VersionIndexStatus]]:
     """The index status of each version `versions` selects (owner, id, number, saved at, has been current, whether its
     type is searchable or its content type), each joined to its work, by owner and number. Rebuild work is not joined: a
     version under rebuild is current, and so done, and its rebuild never marks it delayed nor lets it be tried again.
@@ -522,7 +539,9 @@ async def _statuses(session: AsyncSession, versions: Select) -> dict[UUID, dict[
             waiting_first, cancelled_last, IndexingWork.due_at.desc().nulls_last()
         )
     )
-    found: dict[UUID, dict[int, IndexStatus]] = {}
+    found: dict[UUID, dict[int, VersionIndexStatus]] = {}
+    # By owner, the numbers of the versions that only cancelled work tells of.
+    cancelled: dict[UUID, set[int]] = {}
     for owner_id, version_id, number, saved_at, been_current, searchable, work in rows:
         of_owner = found.setdefault(owner_id, {})
         if number in of_owner:
@@ -530,19 +549,21 @@ async def _statuses(session: AsyncSession, versions: Select) -> dict[UUID, dict[
         if isinstance(searchable, str):
             searchable = is_searchable(searchable)
         if not searchable:
-            of_owner[number] = IndexStatus(NOT_SEARCHABLE, version_id, saved_at)
+            of_owner[number] = VersionIndexStatus(IndexStatus.not_searchable, version_id, saved_at)
         elif been_current or work is None:
-            of_owner[number] = IndexStatus(WorkState.done.value, version_id, saved_at)
+            of_owner[number] = VersionIndexStatus(IndexStatus.done, version_id, saved_at)
+        elif work.state == WorkState.cancelled:
+            # Queued if it is the newest, which is known once every version is read.
+            cancelled.setdefault(owner_id, set()).add(number)
+            of_owner[number] = VersionIndexStatus(IndexStatus.queued, version_id, saved_at)
         else:
             of_owner[number] = _status_of(work, version_id, saved_at)
-    for of_owner in found.values():
+    for owner_id, of_owner in found.items():
         newest_of_owner = newest_number(of_owner)
         for number, status in of_owner.items():
-            if status.state == WorkState.cancelled:
-                state = WorkState.queued if number == newest_of_owner else WorkState.skipped
-                of_owner[number] = IndexStatus(state.value, status.version_id, status.saved_at)
-            elif status.state == WorkState.held and number != newest_of_owner:
-                of_owner[number] = IndexStatus(WorkState.skipped.value, status.version_id, status.saved_at)
+            overtaken = number != newest_of_owner
+            if overtaken and (number in cancelled.get(owner_id, ()) or status.state == IndexStatus.held):
+                of_owner[number] = VersionIndexStatus(IndexStatus.skipped, status.version_id, status.saved_at)
     return found
 
 
@@ -553,10 +574,11 @@ def _is_delayed(work: IndexingWork) -> bool:
     )
 
 
-def _status_of(work: IndexingWork, version_id: UUID, saved_at: datetime) -> IndexStatus:
+def _status_of(work: IndexingWork, version_id: UUID, saved_at: datetime) -> VersionIndexStatus:
+    """The index status its work, not cancelled, tells of."""
     delayed = _is_delayed(work)
-    return IndexStatus(
-        work.state.value,
+    return VersionIndexStatus(
+        IndexStatus(work.state.value),
         version_id,
         saved_at,
         reason=work.failure if work.state == WorkState.failed else None,
