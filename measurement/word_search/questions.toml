@@ -1,0 +1,225 @@
+# The questions of the word search measurement (`uv run python -m measurement.word_search`).
+#
+# kind      code: holds an exact code of the expected passage;
+#           abbreviation: holds an abbreviation the expected passage uses;
+#           meaning: shares no word with the expected passage, only its meaning.
+# language  en or lt
+# document  the file in corpus/ the expected passage is in, without ".html"
+# text      words that the expected passage holds and no other passage of that document;
+#           letter case, punctuation and line breaks do not matter.
+
+# ----- with an exact code -----
+
+[[questions]]
+kind = "code"
+language = "en"
+question = "What is the payment term in contract SUP-2024/131?"
+document = "supply-contracts"
+text = "Contract SUP-2024/131 is signed with Kaunas Forklift Service UAB"
+
+[[questions]]
+kind = "code"
+language = "en"
+question = "Who supplies us under SUP-2025/019?"
+document = "supply-contracts"
+text = "Contract SUP-2025/019 is signed with CleanPro Baltic UAB"
+
+[[questions]]
+kind = "code"
+language = "en"
+question = "What does error ERR-4471 mean?"
+document = "it-service-desk"
+text = "Error ERR-4471 in the WMS handheld means"
+
+[[questions]]
+kind = "code"
+language = "en"
+question = "What can be claimed as EXP-TR-03?"
+document = "travel-and-expenses"
+text = "Taxi fares, public transport tickets and parking fees are reimbursed under category EXP-TR-03"
+
+[[questions]]
+kind = "code"
+language = "en"
+question = "What does control ISP-07 require?"
+document = "information-security-policy"
+text = "Control ISP-07."
+
+[[questions]]
+kind = "code"
+language = "lt"
+question = "Koks mokėjimo terminas pagal sutartį PS-2024/013?"
+document = "paslaugu-sutarciu-registras"
+text = "Sutartis Nr. PS-2024/013 sudaryta su"
+
+[[questions]]
+kind = "code"
+language = "lt"
+question = "Su kuo sudaryta sutartis PS-2023/052?"
+document = "paslaugu-sutarciu-registras"
+text = "Sutartis Nr. PS-2023/052 sudaryta su"
+
+[[questions]]
+kind = "code"
+language = "lt"
+question = "Kiek valandų trunka pamaina N2?"
+document = "darbo-tvarkos-taisykles"
+text = "Sandėlyje dirbama pamainomis pagal grafiką"
+
+[[questions]]
+kind = "code"
+language = "lt"
+question = "Ką daryti, kai skeneris rodo E-207?"
+document = "sandelio-darbuotoju-instrukcija"
+text = "Skeneris rodo klaidą E-207, kai"
+
+[[questions]]
+kind = "code"
+language = "lt"
+question = "Kas pasirašo formą F-17?"
+document = "pirkimu-tvarkos-aprasas"
+text = "Pirkimo paraiška pildoma pagal formą F-17"
+
+# ----- with an abbreviation -----
+
+[[questions]]
+kind = "abbreviation"
+language = "en"
+question = "What is the RTO of the ERP?"
+document = "information-security-policy"
+text = "Control ISP-05."
+
+[[questions]]
+kind = "abbreviation"
+language = "en"
+question = "When is a DPIA needed?"
+document = "personal-data-protection"
+text = "A DPIA is carried out before"
+
+[[questions]]
+kind = "abbreviation"
+language = "en"
+question = "How do we handle an RMA?"
+document = "warehouse-operations-manual"
+text = "A customer return is accepted only with an RMA number"
+
+[[questions]]
+kind = "abbreviation"
+language = "en"
+question = "When is LOTO applied?"
+document = "warehouse-operations-manual"
+text = "Before maintenance of a forklift, conveyor or dock leveller"
+
+[[questions]]
+kind = "abbreviation"
+language = "en"
+question = "Which systems open with SSO?"
+document = "it-service-desk"
+text = "Most systems are entered with SSO"
+
+[[questions]]
+kind = "abbreviation"
+language = "lt"
+question = "Kokias AAP privalo dėvėti sandėlio darbuotojai?"
+document = "sandelio-darbuotoju-instrukcija"
+text = "Sandėlyje kiekvienas dėvi AAP"
+
+[[questions]]
+kind = "abbreviation"
+language = "lt"
+question = "Kada reikia pranešti VDAI apie pažeidimą?"
+document = "asmens-duomenu-tvarkymo-taisykles"
+text = "Apie asmens duomenų saugumo pažeidimą VDAI pranešama"
+
+[[questions]]
+kind = "abbreviation"
+language = "lt"
+question = "Kokios DAP pareigos?"
+document = "asmens-duomenu-tvarkymo-taisykles"
+text = "Bendrovės DAP konsultuoja vadovus"
+
+[[questions]]
+kind = "abbreviation"
+language = "lt"
+question = "Kada pirkimas skelbiamas CVP IS?"
+document = "pirkimu-tvarkos-aprasas"
+text = "Pirkimai, kurių vertė viršija 30 000 Eur be PVM, skelbiami CVP IS"
+
+[[questions]]
+kind = "abbreviation"
+language = "lt"
+question = "Per kiek laiko pranešti VDI apie nelaimingą atsitikimą?"
+document = "darbo-tvarkos-taisykles"
+text = "Nelaimingą atsitikimą darbe darbuotojas ar liudininkas"
+
+# ----- by meaning, with no word of the expected passage -----
+
+[[questions]]
+kind = "meaning"
+language = "en"
+question = "How quickly must regulators hear about leaked customer information?"
+document = "personal-data-protection"
+text = "A personal data breach is notified to the supervisory authority"
+
+[[questions]]
+kind = "meaning"
+language = "en"
+question = "Is driving my own car to see clients refunded?"
+document = "travel-and-expenses"
+text = "Employees using private vehicles for official journeys"
+
+[[questions]]
+kind = "meaning"
+language = "en"
+question = "Where should electric lift trucks get plugged at night?"
+document = "warehouse-operations-manual"
+text = "Traction batteries of forklifts are charged only"
+
+[[questions]]
+kind = "meaning"
+language = "en"
+question = "Our entire depot stopped because software crashed; how fast will somebody react?"
+document = "it-service-desk"
+text = "Every ticket gets a priority"
+
+[[questions]]
+kind = "meaning"
+language = "en"
+question = "What length should my secret login phrase have?"
+document = "information-security-policy"
+text = "Control ISP-03."
+
+[[questions]]
+kind = "meaning"
+language = "lt"
+question = "Kiek laiko galiu ilsėtis kasmet, neprarasdamas algos?"
+document = "darbo-tvarkos-taisykles"
+text = "Kasmetinės atostogos – 20 darbo dienų"
+
+[[questions]]
+kind = "meaning"
+language = "lt"
+question = "Kas apmoka laiką, kai karščiuoju, negalėdamas dirbti?"
+document = "darbo-tvarkos-taisykles"
+text = "Susirgęs darbuotojas tą pačią dieną"
+
+[[questions]]
+kind = "meaning"
+language = "lt"
+question = "Kokio svorio dėžę galiu pats paimti nuo grindų?"
+document = "sandelio-darbuotoju-instrukcija"
+text = "Vienas darbuotojas rankomis kelia"
+
+[[questions]]
+kind = "meaning"
+language = "lt"
+question = "Kaip nupirkti pigų daiktą, pavyzdžiui, spausdintuvą?"
+document = "pirkimu-tvarkos-aprasas"
+text = "Prekės ar paslaugos, kurių vertė mažesnė nei 5 000 Eur"
+
+[[questions]]
+kind = "meaning"
+language = "lt"
+question = "Per kiek laiko klientui atskleisime, kokią informaciją saugome?"
+document = "asmens-duomenu-tvarkymo-taisykles"
+text = "Asmuo gali prašyti susipažinti su savo duomenimis"
