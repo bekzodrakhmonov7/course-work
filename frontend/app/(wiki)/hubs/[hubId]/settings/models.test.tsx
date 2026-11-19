@@ -28,7 +28,7 @@ const CLOUD_EMBEDDING = { provider: "cloud", name: "cloud-embedding" };
 const ANY_PROVIDER_WARNING =
   "The hub's passages, its questions and the earlier exchanges of its chat sessions may then be sent to the provider of each model you choose.";
 const EMBEDDING_WARNING =
-  "The hub takes no question until its passages are rebuilt by cloud-embedding. This cannot be undone before the rebuild is complete.";
+  "The hub takes no question until its passages are rebuilt by cloud-embedding. Until then you may choose another embedding model, which starts the rebuild again.";
 
 /**
  * The settings of the hub "Docs", which holds two pages, as a member with `role` sees them, the hub's model settings
@@ -71,7 +71,7 @@ const choose = (label: string, text: string, within_: ReturnType<typeof within>)
 const dialog = () => within(screen.getByRole("dialog"));
 
 describe("the Models section of the hub's settings", () => {
-  it("shows a new hub local only with the local defaults, offering only on-premises models", async () => {
+  it("shows a new hub local only with the on-premises defaults, offering only on-premises models", async () => {
     renderSettings();
     const models = await section();
 
@@ -138,7 +138,7 @@ describe("the Models section of the hub's settings", () => {
     expect((models.getByLabelText("Embedding model") as HTMLSelectElement).disabled).toBe(false);
   });
 
-  it("warns before local only that the hub is rebuilt, and shows every model as the local default afterwards", async () => {
+  it("warns before local only that every model not on-premises is replaced and the hub rebuilt, and shows the defaults afterwards", async () => {
     const { changeModels } = renderSettings({
       models: fakeHubModels({
         policy: "any_configured_provider",
@@ -150,8 +150,10 @@ describe("the Models section of the hub's settings", () => {
     const models = await section();
 
     choose("Model policy", "Local only", models);
-    expect(dialog().getByText(/Every model of the hub becomes the installation's local default/)).toBeTruthy();
-    expect(dialog().getByText(/takes no question until its passages are rebuilt/)).toBeTruthy();
+    expect(
+      dialog().getByText(/Every model of the hub whose provider is not on-premises becomes the installation's default/)
+    ).toBeTruthy();
+    expect(dialog().getByText(/takes no question until its passages are rebuilt by the default embedding model/)).toBeTruthy();
     expect(changeModels).not.toHaveBeenCalled();
     fireEvent.click(dialog().getByRole("button", { name: "Change" }));
 
@@ -162,7 +164,7 @@ describe("the Models section of the hub's settings", () => {
     expect(models.getByText(/The hub is under maintenance/)).toBeTruthy();
   });
 
-  it("does not speak of a rebuild before local only when a local model indexes the hub", async () => {
+  it("does not speak of a rebuild before local only when an on-premises model indexes the hub", async () => {
     renderSettings({ models: fakeHubModels({ policy: "any_configured_provider", answering_model: CLOUD_ANSWERING }) });
     const models = await section();
 

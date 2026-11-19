@@ -99,8 +99,10 @@ export function ModelsSection() {
       warning:
         policy === "any_configured_provider"
           ? "The hub's passages, its questions and the earlier exchanges of its chat sessions may then be sent to the provider of each model you choose."
-          : `Every model of the hub becomes the installation's local default.${
-              embeddingIsCloud ? " The hub takes no question until its passages are rebuilt by the local embedding model." : ""
+          : `Every model of the hub whose provider is not on-premises becomes the installation's default.${
+              embeddingIsCloud
+                ? " The hub takes no question until its passages are rebuilt by the default embedding model."
+                : ""
             }`,
       change: { policy },
     });
@@ -109,7 +111,7 @@ export function ModelsSection() {
   function chooseEmbeddingModel(model: ModelChoice) {
     setConfirming({
       title: "Change the embedding model",
-      warning: `The hub takes no question until its passages are rebuilt by ${model.name}. This cannot be undone before the rebuild is complete.`,
+      warning: `The hub takes no question until its passages are rebuilt by ${model.name}. Until then you may choose another embedding model, which starts the rebuild again.`,
       change: { embedding_model: model },
     });
   }

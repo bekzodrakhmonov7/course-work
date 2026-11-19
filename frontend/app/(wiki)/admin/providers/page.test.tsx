@@ -92,7 +92,7 @@ describe("ProvidersPage", () => {
     expect(await dialog.findByText(/3 hubs answer by it/)).toBeTruthy();
     expect(dialog.getByText(/2 hubs scan by it/)).toBeTruthy();
     expect(dialog.getByText(/1 hub is indexed by it/)).toBeTruthy();
-    expect(dialog.getByText(/takes no question until its passages are rebuilt by the local model/)).toBeTruthy();
+    expect(dialog.getByText(/takes no question until its passages are rebuilt by the default embedding model/)).toBeTruthy();
     expect(switchOff).not.toHaveBeenCalled();
 
     fireEvent.click(dialog.getByRole("button", { name: "Switch off" }));
