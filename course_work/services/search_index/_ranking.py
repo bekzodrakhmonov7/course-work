@@ -1,4 +1,4 @@
-"""Passages, and ranking them by nearness to a query vector.
+"""Passages, ranking them by nearness to a query vector, and finding them by their words.
 
 The database ranks with pgvector: cosine distance, nearest first, over the
 passages in the given hubs whose stored vector has the query vector's real length.
@@ -12,10 +12,11 @@ from typing import Any
 from uuid import UUID
 
 from pgvector import Vector
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import defer
 
-from course_work.models import MAX_EMBEDDING_DIM
+from course_work.models import MAX_EMBEDDING_DIM, Page, PageChunk
 
 
 @dataclass(frozen=True)
@@ -30,7 +31,7 @@ class Passage:
     source_type: str  # "page" or "attachment"
     position: int  # 0-based order within its page text or attachment
     text: str
-    distance: float  # cosine distance to the question; 0 is an exact match
+    distance: float | None  # cosine distance to the question, 0 an exact match; None when found by words
 
 
 async def nearest_passages(
@@ -58,6 +59,38 @@ async def nearest_passages(
             distance=float(row["score"]),
         )
         for row in rows
+    ]
+
+
+async def passages_holding_words(
+    session: AsyncSession, hub_ids: list[UUID], question_words: list[str], limit: int
+) -> list[Passage]:
+    """Up to `limit` passages within `hub_ids` holding at least one of `question_words`."""
+    # shortcut: ordered by page and position only; ranking by rarity is issue 02 of word search.
+    chunks = await session.scalars(
+        select(PageChunk)
+        .options(defer(PageChunk.embedding))
+        .where(
+            PageChunk.hub_id.in_(hub_ids),
+            PageChunk.words.overlap(question_words),
+            PageChunk.page_id.in_(select(Page.id).where(Page.deletion_id.is_(None))),
+        )
+        .order_by(PageChunk.page_id, PageChunk.source_type, PageChunk.attachment_id, PageChunk.chunk_index)
+        .limit(limit)
+    )
+    return [
+        Passage(
+            id=chunk.id,
+            page_id=chunk.page_id,
+            hub_id=chunk.hub_id,
+            attachment_id=chunk.attachment_id,
+            attachment_version_id=chunk.attachment_version_id,
+            source_type=chunk.source_type.value,
+            position=chunk.chunk_index,
+            text=chunk.content,
+            distance=None,
+        )
+        for chunk in chunks
     ]
 
 

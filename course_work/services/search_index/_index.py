@@ -17,8 +17,9 @@ from course_work.models import Attachment, ChunkSourceType, Hub, Page, PageChunk
 from course_work.services.attachments import is_searchable
 
 from ._extractor import ExtractionError
-from ._ranking import Passage, nearest_passages
+from ._ranking import Passage, nearest_passages, passages_holding_words
 from ._vectors import pad_vector
+from ._words import words
 
 logger = logging.getLogger(__name__)
 
@@ -180,6 +181,20 @@ class SearchIndex:
         async with self._sessions() as session:
             return await nearest_passages(session, hub_ids, query_vector, dimension, limit)
 
+    async def word_search(self, question: str, hub_ids: Iterable[UUID], limit: int) -> list[Passage]:
+        """Up to `limit` passages within `hub_ids` that hold at least one word of `question`.
+
+        Words are made by the same rule that made the passages' words when they
+        were indexed (`_words.words`). Only the text of passages is looked at,
+        never a page's title or a file's name, and never a passage of a deleted
+        page. No embedding model is needed. The passages carry no distance.
+        """
+        hub_ids, question_words = list(hub_ids), words(question)
+        if not hub_ids or not question_words:
+            return []
+        async with self._sessions() as session:
+            return await passages_holding_words(session, hub_ids, question_words, limit)
+
     # ----- implementation -----
 
     # `_sync_page` and `_sync_attachment` raise `_SyncFailed`, which `_outcome`
@@ -217,6 +232,7 @@ class SearchIndex:
                         hub_id=hub_id,
                         chunk_index=position,
                         content=passage_text,
+                        words=words(passage_text),
                         source_type=ChunkSourceType.page,
                         embedding=vector,
                         dimension=dimension,
@@ -260,6 +276,7 @@ class SearchIndex:
                         hub_id=hub_id,
                         chunk_index=position,
                         content=passage_text,
+                        words=words(passage_text),
                         source_type=ChunkSourceType.attachment,
                         attachment_id=attachment_id,
                         attachment_version_id=version_id,

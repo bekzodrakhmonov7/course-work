@@ -4,6 +4,7 @@ from datetime import datetime
 
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import JSON, BigInteger, Boolean, DateTime, Enum, ForeignKey, Index, Integer, String, Text, UniqueConstraint, Uuid, func, select, text
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Mapped, column_property, mapped_column, relationship
 
 from course_work.config import get_settings
@@ -389,6 +390,10 @@ class PageChunk(TimestampMixin, Base):
     )
     embedding = mapped_column(Vector(MAX_EMBEDDING_DIM), nullable=True)
     dimension: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # The distinct words of `content`, for word search (services/search_index/_words.py).
+    words: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list)
+
+    __table_args__ = (Index("ix_page_chunks_words", "words", postgresql_using="gin"),)
 
 
 class ChatSession(TimestampMixin, Base):

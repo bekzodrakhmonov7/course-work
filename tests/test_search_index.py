@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 import pytest
 from sqlalchemy import delete, update
 
-from course_work.models import Attachment, AttachmentVersion, Hub, Page
+from course_work.models import Attachment, AttachmentVersion, Deletion, Hub, Page
 from tests.api import add_first_system_administrator, auth_header, login, wiki_client
 from tests.fakes import (
     FailingEmbedding,
@@ -586,6 +586,121 @@ async def test_passages_from_another_embedding_model_are_not_candidates(sessions
 
     assert await other_model.search("old model passage", [hub_id]) == []
     assert [p.text for p in await same_model.search("old model passage", [hub_id])] == ["old model passage"]
+
+
+# ---------- word search ----------
+
+
+async def found_by_words(index, question: str, hub_ids) -> list[str]:
+    return sorted(p.text for p in await index.word_search(question, hub_ids, limit=50))
+
+
+async def test_a_code_is_found_by_any_of_its_words_in_any_case_and_with_any_separator(sessions):
+    index = make_search_index(sessions)
+    hub_id = await add_hub(sessions)
+    await index.sync_page(await add_page(sessions, hub_id, "Invoice INV-2024/07 is paid|Bananas are yellow"))
+
+    for question in ("inv 2024", "INV/2024", "07"):
+        assert await found_by_words(index, question, [hub_id]) == ["Invoice INV-2024/07 is paid"], question
+
+
+async def test_the_marks_on_latin_letters_are_ignored_both_ways(sessions):
+    index = make_search_index(sessions)
+    hub_id = await add_hub(sessions)
+    await index.sync_page(await add_page(sessions, hub_id, "Įmonė pateikia|Imone pays"))
+
+    for question in ("imone", "ĮMONĖ", "įmonė"):
+        assert await found_by_words(index, question, [hub_id]) == ["Imone pays", "Įmonė pateikia"], question
+
+
+async def test_cyrillic_letters_are_kept_as_they_are(sessions):
+    index = make_search_index(sessions)
+    hub_id = await add_hub(sessions)
+    await index.sync_page(await add_page(sessions, hub_id, "мой отчёт|мои отчет"))
+
+    assert await found_by_words(index, "МОЙ", [hub_id]) == ["мой отчёт"]
+    assert await found_by_words(index, "мои", [hub_id]) == ["мои отчет"]
+    assert await found_by_words(index, "отчёт", [hub_id]) == ["мой отчёт"]
+    assert await found_by_words(index, "отчет", [hub_id]) == ["мои отчет"]
+
+
+async def test_another_form_of_a_word_is_another_word(sessions):
+    index = make_search_index(sessions)
+    hub_id = await add_hub(sessions)
+    await index.sync_page(await add_page(sessions, hub_id, "All contracts are signed"))
+
+    assert await found_by_words(index, "contract", [hub_id]) == []
+
+
+async def test_a_passage_holding_one_word_of_the_question_is_found(sessions):
+    index = make_search_index(sessions)
+    hub_id = await add_hub(sessions)
+    await index.sync_page(await add_page(sessions, hub_id, "The warehouse opens at nine|Bananas are yellow"))
+
+    found = await found_by_words(index, "where is our spare warehouse key", [hub_id])
+
+    assert found == ["The warehouse opens at nine"]
+
+
+async def test_a_word_only_in_the_page_title_or_the_file_name_finds_nothing(sessions):
+    storage = FakeStorageService()
+    index = make_search_index(sessions, storage=storage)
+    hub_id = await add_hub(sessions)
+    page_id = await add_page(sessions, hub_id, "page text", title="Quillport handbook")
+    await index.sync_page(page_id)
+    await index.sync_attachment(await add_attachment(sessions, storage, page_id, b"file text", filename="zephyr.txt"))
+
+    assert await found_by_words(index, "quillport", [hub_id]) == []
+    assert await found_by_words(index, "zephyr", [hub_id]) == []
+    assert await found_by_words(index, "text", [hub_id]) == ["file text", "page text"]
+
+
+async def test_word_search_stays_inside_the_hubs_it_is_given_and_skips_deleted_pages(sessions):
+    index = make_search_index(sessions)
+    open_hub = await add_hub(sessions, "Open")
+    private_hub = await add_hub(sessions, "Private")
+    await index.sync_page(await add_page(sessions, open_hub, "open report"))
+    await index.sync_page(await add_page(sessions, private_hub, "secret report"))
+    deleted_id = await add_page(sessions, open_hub, "deleted report")
+    await index.sync_page(deleted_id)
+    async with sessions() as session:
+        now = datetime(2026, 11, 19, tzinfo=timezone.utc)
+        deletion = Deletion(hub_id=open_hub, deleted_at=now, by_hub_administrator=True, restorable_until=now)
+        session.add(deletion)
+        await session.flush()
+        await session.execute(update(Page).where(Page.id == deleted_id).values(deletion_id=deletion.id))
+        await session.commit()
+
+    assert await found_by_words(index, "report", [open_hub]) == ["open report"]
+    assert await found_by_words(index, "report", [open_hub, private_hub]) == ["open report", "secret report"]
+    assert await found_by_words(index, "report", []) == []
+
+
+async def test_saving_a_page_again_or_a_new_attachment_version_replaces_their_words(sessions):
+    storage = FakeStorageService()
+    index = make_search_index(sessions, storage=storage)
+    hub_id = await add_hub(sessions)
+    page_id = await add_page(sessions, hub_id, "old page words")
+    attachment_id = await add_attachment(sessions, storage, page_id, b"old file words")
+    await index.sync_page(page_id)
+    await index.sync_attachment(attachment_id)
+
+    await set_page_content(sessions, page_id, "new page text")
+    await index.sync_page(page_id)
+    assert await found_by_words(index, "old", [hub_id]) == ["old file words"]
+
+    await add_version(sessions, storage, attachment_id, b"new file text")
+    await index.sync_attachment(attachment_id)
+    assert await found_by_words(index, "old words", [hub_id]) == []
+    assert await found_by_words(index, "new", [hub_id]) == ["new file text", "new page text"]
+
+
+async def test_a_question_with_no_letter_and_no_digit_finds_nothing(sessions):
+    index = make_search_index(sessions)
+    hub_id = await add_hub(sessions)
+    await index.sync_page(await add_page(sessions, hub_id, "a - b / c ?"))
+
+    assert await found_by_words(index, " -/?!… ", [hub_id]) == []
 
 
 # ---------- wiring: content changes made over HTTP reach the index ----------
