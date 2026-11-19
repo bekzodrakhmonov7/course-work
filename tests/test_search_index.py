@@ -270,18 +270,6 @@ async def test_a_rate_limited_embedding_provider_keeps_the_old_passages(sessions
     assert await indexed_texts(make_search_index(sessions), hub_id) == ["kept one", "kept two"]
 
 
-async def test_without_an_embedding_model_indexing_fails_and_search_finds_nothing(sessions):
-    hub_id = await add_hub(sessions)
-    page_id = await add_page(sessions, hub_id, "some text")
-    await index_page(make_search_index(sessions), sessions, page_id)
-
-    unconfigured = make_search_index(sessions, embedding=None)
-
-    assert (await index_page(unconfigured, sessions, page_id)).status == "failed"
-    assert await unconfigured.search("some text", [hub_id]) == []
-    assert await indexed_texts(make_search_index(sessions), hub_id) == ["some text"]
-
-
 async def test_a_deleted_page_takes_all_its_passages_along_and_its_version_is_not_made_current(sessions):
     storage = FakeStorageService()
     index = make_search_index(sessions, storage=storage)

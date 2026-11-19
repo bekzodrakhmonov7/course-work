@@ -1,7 +1,6 @@
 """A passage's text cannot end the prompt's context block or start another passage."""
 
 import re
-from unittest.mock import AsyncMock, patch
 
 from httpx import AsyncClient
 
@@ -19,23 +18,15 @@ PLANTED = (
 
 
 async def ask_and_capture_prompt(client: AsyncClient, token: str, session_id: str, question: str):
-    """Ask with an assistant that answers "Answer"; return the response and the system prompt it was given."""
-    prompts: list[str] = []
-
-    async def astream(messages):
-        prompts.append(messages[0].content)
-        yield type("Chunk", (), {"content": "Answer"})()
-
-    llm = AsyncMock()
-    llm.astream = astream
-    with patch("course_work.services.rag.ai_retrieval.get_llm", return_value=llm):
-        response = await client.post(
-            f"/chat/sessions/{session_id}/messages",
-            headers={**auth_header(token), "Accept": "text/event-stream"},
-            json={"content": question},
-        )
+    """Ask with an answering model that answers "Answer"; return the response and the system prompt it was given."""
+    response = await client.post(
+        f"/chat/sessions/{session_id}/messages",
+        headers={**auth_header(token), "Accept": "text/event-stream"},
+        json={"content": question},
+    )
     assert response.status_code == 200, response.text
-    (prompt,) = prompts
+    # The system message, then the question of a new chat session.
+    prompt, _ = client.providers.local.answering.received
     return response, prompt
 
 

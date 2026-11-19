@@ -11,7 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from course_work.deps import get_current_user, get_db, get_hub_access, get_search_index
+from course_work.deps import get_current_user, get_db, get_hub_access, get_model_policy, get_search_index
 from course_work.hub_access import HubAccess
 from course_work.models import ChatMessage, ChatMessageRole, ChatSession, HubMembership, User
 from course_work.schemas import (
@@ -23,6 +23,8 @@ from course_work.schemas import (
     ChatSessionRename,
     ChatStreamEvent,
 )
+from course_work.services.ai.factory import Use
+from course_work.services.ai.model_policy import ModelPolicy
 from course_work.services.rag.ai_retrieval import NO_RESULTS_MESSAGE, retrieve_context, stream_answer
 from course_work.services.search_index import SearchIndex
 
@@ -60,6 +62,7 @@ async def _chat_session_or_404(db: AsyncSession, session_id: uuid.UUID, user: Us
 
 async def _stream_chat_response(
     search_index: SearchIndex,
+    model_policy: ModelPolicy,
     session: AsyncSession,
     hub_access: HubAccess,
     chat_session: ChatSession,
@@ -110,15 +113,18 @@ async def _stream_chat_response(
 
         full_response = ""
         try:
-            async for token in stream_answer(passages, history):
+            # Asked immediately before the request; a model that is not given or fails is never replaced by another.
+            answering = await model_policy.model(hub_id, Use.answering)
+            async for token in stream_answer(answering.model, passages, history):
                 if not await hub_access.answer_may_go_on(hub_id):
                     yield NO_LONGER_A_MEMBER
                     return
                 full_response += token
                 event = ChatStreamEvent(type="token", content=token)
                 yield f"data: {event.model_dump_json()}\n\n"
-        except RuntimeError as exc:
-            logger.warning("LLM provider error: %s", exc)
+        except Exception as exc:
+            # The type only: a provider's message may quote what it was sent.
+            logger.warning("The answering model failed: %s", type(exc).__name__)
             yield f"data: {json.dumps({'type': 'error', 'content': 'The AI provider returned an error. Please try again.'})}\n\n"
             return
 
@@ -221,6 +227,7 @@ async def create_chat_message(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
     search_index: SearchIndex = Depends(get_search_index),
+    model_policy: ModelPolicy = Depends(get_model_policy),
     hub_access: HubAccess = Depends(get_hub_access),
 ):
     # Refused before anything is stored: the owner must be a member of the chat session's hub now.
@@ -245,6 +252,6 @@ async def create_chat_message(
 
     # Return SSE stream
     return StreamingResponse(
-        _stream_chat_response(search_index, db, hub_access, chat_session, user_msg),
+        _stream_chat_response(search_index, model_policy, db, hub_access, chat_session, user_msg),
         media_type="text/event-stream",
     )

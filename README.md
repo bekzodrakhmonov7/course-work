@@ -16,7 +16,7 @@ You need Docker, [uv](https://docs.astral.sh/uv/) and Node.js.
 
    This is PostgreSQL 18, on the pinned image `pgvector/pgvector:0.8.7-pg18`. If you have a volume left from PostgreSQL 17, run `docker compose down -v` first: version 18 cannot read it and keeps its data in a different directory. That deletes the old database.
 
-2. Create `.env` from `.env.example` and set `WIKI_JWT_SECRET_KEY` to a long random value. It has no default, and the backend does not start without it.
+2. Create `.env` from `.env.example` and set `WIKI_JWT_SECRET_KEY` to a long random value. It has no default, and the backend does not start without it. Create `providers.toml` from `providers.example.toml`: see [Models](#models).
 
 3. Install the dependencies and create the tables:
 
@@ -36,7 +36,13 @@ You need Docker, [uv](https://docs.astral.sh/uv/) and Node.js.
 
 Nothing else needs configuring for development. The default `WIKI_DATABASE_URL` is the Compose database, and attachments go to `var/attachments`. Email goes to Mailpit, the mail catcher Compose starts: it delivers nothing, and shows every email the wiki sent at http://127.0.0.1:8025. See [Email](#email) for sending real email.
 
-The chat assistant and search need an AI provider, set through the `WIKI_AI_*` variables in `.env.example`. Without one, pages and attachments work, search finds nothing, and the assistant does not answer.
+## Models
+
+The models the wiki answers with, turns text into searchable form with and asks in the content scan come from the providers registered in one configuration file, `providers.toml` at the project root (or wherever `WIKI_PROVIDERS_FILE` points). `providers.example.toml` describes every field. Each provider is declared `on_premises` or `cloud`; a cloud provider needs the reference of its data-processing agreement, and its access key is a file the wiki reads, never shows and never logs. One on-premises answering model and one on-premises embedding model are the installation's defaults, and every hub uses them: the answering model also makes the content scan. The API and the worker read the file when they start, so restart both after changing it, and both refuse to start, saying which provider and why, when a key file is missing, a cloud provider has no agreement, no on-premises default exists for answering or for embedding, a model's purpose or an embedding model's dimensions are missing, or request tracing to an outside service (`LANGSMITH_TRACING`, `LANGCHAIN_TRACING_V2`) is switched on.
+
+A model that cannot be reached is never replaced by another provider's: a question then ends with an error, and a saved version waits until the model answers again.
+
+A development database whose passages were made by another embedding model than the default must be rebuilt once by hand: as a system administrator, `POST /admin/reindex`, with the worker running. Until then, a question finds none of the old passages if their model had other dimensions, and is compared with them, wrongly, if it had the same.
 
 ## Run
 
@@ -54,7 +60,7 @@ npm run dev --prefix frontend
 
 The wiki is at http://localhost:3000; the frontend proxies `/api` to the backend on port 8000.
 
-The second command is the indexing worker, the backend's second process. Saving a page or uploading a searchable attachment writes its indexing work in the database, and the worker does it: it extracts the text, passes the passages that are new since the current version through the content scan (a fixed list of patterns, and a chat model asked about each passage: `WIKI_AI_SCAN_MODEL` of the answering provider, or else the model that answers), has the embedding model embed it, and puts the passages in the search index. Pages are saved and files uploaded while it is stopped, and become searchable once it runs again; nothing waiting is lost. Until the worker has finished with a saved version, questions are answered from the version before it, and viewers are served an attachment's version before it; when two saves or uploads wait, only the newer one is indexed. Images and the other types that give no passages need no worker. While the AI provider or the scan's model is unreachable, it tries again after a minute, then less and less often, at least once an hour, for as long as it takes. In production run it beside the API, with the same `.env`; more than one may run at once.
+The second command is the indexing worker, the backend's second process. Saving a page or uploading a searchable attachment writes its indexing work in the database, and the worker does it: it extracts the text, passes the passages that are new since the current version through the content scan (a fixed list of patterns, and the answering model asked about each passage), has the embedding model embed it, and puts the passages in the search index. Pages are saved and files uploaded while it is stopped, and become searchable once it runs again; nothing waiting is lost. Until the worker has finished with a saved version, questions are answered from the version before it, and viewers are served an attachment's version before it; when two saves or uploads wait, only the newer one is indexed. Images and the other types that give no passages need no worker. While the embedding model or the scan's model is unreachable, it tries again after a minute, then less and less often, at least once an hour, for as long as it takes. In production run it beside the API, with the same `.env` and `providers.toml`; more than one may run at once.
 
 ## Where the data is
 
@@ -85,7 +91,7 @@ How often the right passage reaches the assistant, with and without word search,
 uv run python -m measurement.word_search
 ```
 
-It needs the Compose database and the embedding model from `.env`, and stops with a sentence saying so when none is configured. It loads the invented documents of `measurement/word_search/corpus` into a scratch database `word_search_measurement`, made on the Postgres of `WIKI_DATABASE_URL` and dropped at the end, and asks the questions of `measurement/word_search/questions.toml` in three variants: meaning only with 5 passages, meaning only with 8, both searches joined with 8. It prints the share of questions whose expected passage was returned, overall and per kind of question, and the questions each variant missed. The working database is not touched.
+It needs the Compose database and the embedding model it names itself, whatever `providers.toml` says: BGE-M3 on Ollama at `http://127.0.0.1:11434` (`EMBEDDING_MODEL` and `PROVIDER` in `measurement/word_search`), and prints that name first. The numbers recorded earlier were measured with a cloud embedding model, so those with BGE-M3 are new. It loads the invented documents of `measurement/word_search/corpus` into a scratch database `word_search_measurement`, made on the Postgres of `WIKI_DATABASE_URL` and dropped at the end, and asks the questions of `measurement/word_search/questions.toml` in three variants: meaning only with 5 passages, meaning only with 8, both searches joined with 8. It prints the share of questions whose expected passage was returned, overall and per kind of question, and the questions each variant missed. The working database is not touched.
 
 ## The first user
 

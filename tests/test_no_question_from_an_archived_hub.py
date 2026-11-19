@@ -1,7 +1,5 @@
 """No question is answered from an archived hub; the chat sessions already there stay with their owner."""
 
-from unittest.mock import AsyncMock, patch
-
 from httpx import AsyncClient
 
 from tests.api import add_first_system_administrator, add_user, auth_header, login
@@ -80,22 +78,15 @@ async def test_an_answer_that_is_arriving_when_the_hub_is_archived_gets_no_furth
     hub_id, token, member_token = ctx["hub_id"], ctx["token"], ctx["member_token"]
     session_id = await start_session(client, member_token, hub_id)
 
-    with patch("course_work.services.rag.ai_retrieval.get_llm") as mock_get_llm:
-        mock_llm = AsyncMock()
+    async def archiving():
+        assert (await archive(client, token, hub_id)).status_code == 200
 
-        async def mock_astream(msgs):
-            yield type("Chunk", (), {"content": "First"})()
-            assert (await archive(client, token, hub_id)).status_code == 200
-            yield type("Chunk", (), {"content": " second"})()
-            yield type("Chunk", (), {"content": " third"})()
-
-        mock_llm.astream = mock_astream
-        mock_get_llm.return_value = mock_llm
-        resp = await client.post(
-            f"/chat/sessions/{session_id}/messages",
-            headers={**auth_header(member_token), "Accept": "text/event-stream"},
-            json={"content": "handbook text"},
-        )
+    client.providers.local.answering.answer = ["First", archiving, " second", " third"]
+    resp = await client.post(
+        f"/chat/sessions/{session_id}/messages",
+        headers={**auth_header(member_token), "Accept": "text/event-stream"},
+        json={"content": "handbook text"},
+    )
 
     events = sse_events(resp.text)
     assert [e["type"] for e in events] == ["sources", "token", "error"]
@@ -110,20 +101,15 @@ async def test_an_answer_whose_last_part_arrived_as_the_hub_was_archived_is_not_
     hub_id, token, member_token = ctx["hub_id"], ctx["token"], ctx["member_token"]
     session_id = await start_session(client, member_token, hub_id)
 
-    with patch("course_work.services.rag.ai_retrieval.get_llm") as mock_get_llm:
-        mock_llm = AsyncMock()
+    async def archiving():
+        assert (await archive(client, token, hub_id)).status_code == 200
 
-        async def mock_astream(msgs):
-            yield type("Chunk", (), {"content": "Whole"})()
-            assert (await archive(client, token, hub_id)).status_code == 200
-
-        mock_llm.astream = mock_astream
-        mock_get_llm.return_value = mock_llm
-        resp = await client.post(
-            f"/chat/sessions/{session_id}/messages",
-            headers={**auth_header(member_token), "Accept": "text/event-stream"},
-            json={"content": "handbook text"},
-        )
+    client.providers.local.answering.answer = ["Whole", archiving]
+    resp = await client.post(
+        f"/chat/sessions/{session_id}/messages",
+        headers={**auth_header(member_token), "Accept": "text/event-stream"},
+        json={"content": "handbook text"},
+    )
 
     assert [e["type"] for e in sse_events(resp.text)] == ["sources", "token", "error"]
     kept = await client.get(f"/chat/sessions/{session_id}", headers=auth_header(member_token))

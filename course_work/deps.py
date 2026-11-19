@@ -13,6 +13,7 @@ from course_work.database import get_session
 from course_work.hub_access import HubAccess
 from course_work.models import GlobalRole, Hub, User
 from course_work.security import authenticator_secret_key, decode_access_token
+from course_work.services.ai.model_policy import ModelPolicy
 from course_work.services.attachments import AttachmentLimits, Attachments, Storage
 from course_work.services.invitations import Invitations
 from course_work.services.lockouts import Lockouts
@@ -34,6 +35,11 @@ async def get_db() -> AsyncIterator[AsyncSession]:
 def get_search_index(request: Request) -> SearchIndex:
     """The application's search index (built in `create_app`); tests override this."""
     return request.app.state.search_index
+
+
+def get_model_policy(request: Request) -> ModelPolicy:
+    """The module that gives a model (built in `create_app`); tests override this."""
+    return request.app.state.model_policy
 
 
 def get_storage() -> Storage:
