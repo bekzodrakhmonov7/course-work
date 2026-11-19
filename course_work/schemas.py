@@ -565,18 +565,9 @@ class ChatStreamEvent(BaseModel):
     sources: list[ChatSource] | None = None
 
 
-class ReindexResult(BaseModel):
-    page_id: UUID
-    status: str  # "ok" | "error"
-    chunks: int | None = None
-    error: str | None = None
-
-
 class ReindexResponse(BaseModel):
-    total_pages: int
-    reindexed: int
-    failed: int
-    results: list[ReindexResult]
+    # How many current versions rebuild work was written for.
+    versions: int
 
 
 # Resolve forward references (PagePublic references AttachmentPublic above).

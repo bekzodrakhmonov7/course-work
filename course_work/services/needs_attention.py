@@ -43,9 +43,12 @@ class NotOnTheList(Exception):
 async def needs_attention(session: AsyncSession, hub_id: UUID) -> list[Entry]:
     """The hub's list, newest saved first."""
     in_hub = and_(Page.hub_id == hub_id, Page.deletion_id.is_(None))
-    # A version is among those that may be on the list while a failure of it has not been taken off.
+    # A version is among those that may be on the list while a failure of its work as a new version has not been
+    # taken off; a rebuild that fails leaves its version current and done.
     failures = select(IndexingWork).where(
-        IndexingWork.state == IndexingState.failed, IndexingWork.taken_off_the_list.is_(False)
+        IndexingWork.state == IndexingState.failed,
+        IndexingWork.rebuild.is_(False),
+        IndexingWork.taken_off_the_list.is_(False),
     )
     page_versions = (
         await session.execute(

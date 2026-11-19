@@ -6,7 +6,7 @@ failure was.
 Undone, every failure is on the list again.
 
 Revision ID: 0022
-Revises: 0020
+Revises: 0021
 Create Date: 2026-11-19
 """
 
@@ -15,7 +15,7 @@ from alembic import op
 
 
 revision = '0022'
-down_revision = '0020'
+down_revision = '0021'
 branch_labels = None
 depends_on = None
 

@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from uuid import UUID
 
-from sqlalchemy import ColumnElement, Select, Update, func, or_, select, true, update
+from sqlalchemy import ColumnElement, Select, Update, and_, func, or_, select, true, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from course_work.models import Attachment, AttachmentVersion, IndexingState, IndexingWork, Page, PageVersion
@@ -69,6 +69,10 @@ class IndexingWorker:
     indexed: work for a version that a newer one has overtaken, by waiting too
     or by having been current, ends as skipped, and that version never becomes current.
 
+    A rebuild (`write_rebuild_work`) is work for a version that is already current: it stays
+    current, answering from its old passages until the last step replaces them, and is
+    skipped only once a newer version has been current.
+
     A failure of the wiki's own means (the embedding model unavailable, a
     timeout, the database connection lost) puts the work back, due again after
     a pause that grows from `FIRST_PAUSE` to `LONGEST_PAUSE`, without a limit
@@ -78,6 +82,7 @@ class IndexingWorker:
     Work cancelled while a worker does it, because its page or attachment was deleted or its hub archived
     (`cancel_waiting_work`), is abandoned when the worker next looks, at the latest in the transaction that
     would end it as done: nothing of it is written and nothing made current.
+    A rebuild is never cancelled: it is done for a deleted page and in an archived hub too.
 
     Two workers never take the same row. A row a worker took and did not finish
     within `TAKEN_FOR`, because it stopped, is taken again.
@@ -106,7 +111,7 @@ class IndexingWorker:
             return None
         if isinstance(taken, Attempt):
             return taken
-        work_id, attempts, page_version_id, attachment_version_id = taken
+        work_id, attempts, page_version_id, attachment_version_id, rebuild = taken
         done = Attempt(IndexingState.done)
 
         async def end_as_done(session: AsyncSession) -> None:
@@ -115,11 +120,14 @@ class IndexingWorker:
                 raise _Abandoned()
 
         try:
-            # The version becomes current in the transaction that ends the work as done.
+            # The version becomes current, or a rebuilt one gets its new passages, in the transaction that ends
+            # the work as done.
             if page_version_id is not None:
-                outcome = await self._search_index.make_current(page_version_id, finish=end_as_done)
+                outcome = await self._search_index.make_current(page_version_id, finish=end_as_done, rebuild=rebuild)
             else:
-                outcome = await self._search_index.make_attachment_current(attachment_version_id, finish=end_as_done)
+                outcome = await self._search_index.make_attachment_current(
+                    attachment_version_id, finish=end_as_done, rebuild=rebuild
+                )
         except _Abandoned:
             return Attempt(IndexingState.cancelled)
         except Exception as error:
@@ -149,12 +157,13 @@ class IndexingWorker:
             if attempt is None:
                 await asyncio.sleep(IDLE_SECONDS)
 
-    async def _take(self) -> tuple[UUID, int, UUID | None, UUID | None] | Attempt | None:
-        """Mark the due row that has waited longest as taken; its id, its attempts with this one, and its
-        page version or attachment version.
+    async def _take(self) -> tuple[UUID, int, UUID | None, UUID | None, bool] | Attempt | None:
+        """Mark the due row that has waited longest as taken; its id, its attempts with this one, its
+        page version or attachment version, and whether it is a rebuild.
 
         Work for a version that a newer version of its page or attachment has overtaken, by
-        waiting for indexing too or by having been current, ends as skipped at once.
+        waiting for indexing too or by having been current, ends as skipped at once; a rebuild only
+        once a newer version has been current, since until then its version is the current one.
         """
         now = self._now()
         async with self._sessions() as session:
@@ -176,13 +185,17 @@ class IndexingWorker:
                 kind, version_id, owner = AttachmentVersion, work.attachment_version_id, AttachmentVersion.attachment_id
                 waiting = IndexingWork.attachment_version_id
             this = (await session.execute(select(owner, kind.version_number).where(kind.id == version_id))).one()
-            newer_waiting = select(waiting).where(IndexingWork.state.in_(_WAITING), waiting.is_not(None))
+            newer_waiting = select(waiting).where(
+                IndexingWork.state.in_(_WAITING), IndexingWork.rebuild.is_(False), waiting.is_not(None)
+            )
             overtaken = await session.scalar(
                 select(kind.id)
                 .where(
                     owner == this[0],
                     kind.version_number > this[1],
-                    or_(kind.has_been_current.is_(True), kind.id.in_(newer_waiting)),
+                    kind.has_been_current.is_(True)
+                    if work.rebuild
+                    else or_(kind.has_been_current.is_(True), kind.id.in_(newer_waiting)),
                 )
                 .limit(1)
             )
@@ -194,7 +207,7 @@ class IndexingWorker:
             work.state = IndexingState.indexing
             work.due_at = now + TAKEN_FOR
             await session.commit()
-            return work.id, work.attempts, work.page_version_id, work.attachment_version_id
+            return work.id, work.attempts, work.page_version_id, work.attachment_version_id, work.rebuild
 
     def _again(self, attempts: int, failure: str | None) -> Attempt:
         pause = min(FIRST_PAUSE * 2 ** min(attempts - 1, 10), LONGEST_PAUSE)
@@ -230,7 +243,10 @@ class IndexingWorker:
 async def cancel_waiting_work(session: AsyncSession, pages: ColumnElement[bool]) -> None:
     """End as cancelled, uncommitted, the waiting work of every version of the pages `pages` selects and of their
     attachments. Work in a worker's hands is cancelled too: the worker abandons it when it next looks, and makes
-    nothing current."""
+    nothing current.
+
+    A rebuild is not cancelled: it makes nothing current, only the passages of a version that already is again, and
+    is done for a deleted page and in an archived hub too (`write_rebuild_work`)."""
     of_pages = select(PageVersion.id).join(Page, Page.id == PageVersion.page_id).where(pages)
     of_attachments = (
         select(AttachmentVersion.id)
@@ -242,6 +258,7 @@ async def cancel_waiting_work(session: AsyncSession, pages: ColumnElement[bool])
         update(IndexingWork)
         .where(
             IndexingWork.state.in_(_WAITING),
+            IndexingWork.rebuild.is_(False),
             or_(IndexingWork.page_version_id.in_(of_pages), IndexingWork.attachment_version_id.in_(of_attachments)),
         )
         .values(state=IndexingState.cancelled)
@@ -275,6 +292,33 @@ async def queue_what_was_left(session: AsyncSession, pages: ColumnElement[bool],
         )
     )
     session.add_all(IndexingWork(attachment_version_id=version_id, due_at=at) for version_id in attachment_versions)
+
+
+
+async def write_rebuild_work(session: AsyncSession, now: datetime) -> int:
+    """Write rebuild work for every current version of a searchable type, in archived hubs and of deleted
+    pages too; the number of versions. Committed by the caller.
+
+    The worker makes each version's passages again, and the version stays current throughout: its old
+    passages answer until the last step of its work replaces them.
+    """
+    page_versions = list(
+        await session.scalars(select(Page.current_version_id).where(Page.current_version_id.is_not(None)))
+    )
+    attachment_versions = [
+        version_id
+        for version_id, content_type in await session.execute(
+            select(AttachmentVersion.id, AttachmentVersion.content_type).join(
+                Attachment, Attachment.current_version_id == AttachmentVersion.id
+            )
+        )
+        if is_searchable(content_type)
+    ]
+    session.add_all(IndexingWork(page_version_id=version_id, rebuild=True, due_at=now) for version_id in page_versions)
+    session.add_all(
+        IndexingWork(attachment_version_id=version_id, rebuild=True, due_at=now) for version_id in attachment_versions
+    )
+    return len(page_versions) + len(attachment_versions)
 
 
 # ---------- index status ----------
@@ -311,7 +355,7 @@ async def index_statuses_of_pages(session: AsyncSession, page_ids: list[UUID]) -
         session,
         select(PageVersion.page_id, PageVersion.version_number, PageVersion.created_at, PageVersion.has_been_current)
         .add_columns(true())
-        .outerjoin(IndexingWork, IndexingWork.page_version_id == PageVersion.id)
+        .outerjoin(IndexingWork, and_(IndexingWork.page_version_id == PageVersion.id, IndexingWork.rebuild.is_(False)))
         .where(PageVersion.page_id.in_(page_ids)),
     )
 
@@ -329,9 +373,10 @@ async def index_statuses_of_attachments(
     )
     return await _statuses(
         session,
-        rows.outerjoin(IndexingWork, IndexingWork.attachment_version_id == AttachmentVersion.id).where(
-            AttachmentVersion.attachment_id.in_(attachment_ids)
-        ),
+        rows.outerjoin(
+            IndexingWork,
+            and_(IndexingWork.attachment_version_id == AttachmentVersion.id, IndexingWork.rebuild.is_(False)),
+        ).where(AttachmentVersion.attachment_id.in_(attachment_ids)),
     )
 
 
@@ -361,7 +406,8 @@ async def try_again(session: AsyncSession, version: PageVersion | AttachmentVers
 
 async def _statuses(session: AsyncSession, versions: Select) -> dict[UUID, dict[int, IndexStatus]]:
     """The index status of each version `versions` selects (owner, number, saved at, has been current, whether its type
-    is searchable or its content type), each joined to its work, by owner and number.
+    is searchable or its content type), each joined to its work, by owner and number. Rebuild work is not joined: a
+    version under rebuild is current, and so done, and its rebuild never marks it delayed nor lets it be tried again.
 
     A version that has been current is done, whatever later work it has; one of a type that gives no passages is not
     searchable. Of the others, the work waiting, or else the last ended, tells. Work cancelled, because the page or
