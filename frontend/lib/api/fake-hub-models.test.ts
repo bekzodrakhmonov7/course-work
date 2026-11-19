@@ -52,8 +52,12 @@ describe("the fake API keeps a hub's model policy and models, as the server does
   });
 
   it("never offers nor takes a model of a switched-off provider, and changes nothing on a refusal", async () => {
-    const { api, hub } = hubWithAPage();
-    api.state.switchedOffProviders = ["cloud"];
+    const { api, as, hub, hubAdministrator, systemAdministrator } = hubWithAPage();
+    api.state.providers = [
+      { name: "cloud", location: "cloud", models: [], switched_on: true, hubs: { answering: 0, scan: 0, embedding: 0 } },
+    ];
+    await as(systemAdministrator).providers.switchOff("cloud");
+    as(hubAdministrator);
 
     const anyProvider = await api.hubs.changeModels(hub.id, { policy: "any_configured_provider" });
     await expect(

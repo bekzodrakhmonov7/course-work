@@ -34,6 +34,7 @@ import type {
   UserBrief,
   PagePublic,
   PageVersionPublic,
+  ProviderPublic,
   UserPublic,
 } from "./types";
 
@@ -140,12 +141,19 @@ export interface FakeApiState {
   indexing: Record<string, Omit<IndexingOverviewHub, "id" | "name">>;
   /** How many times delayed work was hurried. */
   hurried: number;
+  /**
+   * The registered providers, in the configuration's order, with the hubs using each. Seed it: the fake keeps no
+   * hub's models. Switching a cloud provider off moves its counts to the first on-premises provider, the defaults'.
+   */
+  providers: ProviderPublic[];
   /** Whether the session of `currentUser` is a set-up session: good for setting up an authenticator and nothing else. */
   setUpSession: boolean;
-  /** The registered models, in the order of the configuration; the first on-premises one of each purpose is the default. */
+  /**
+   * The registered models, in the order of the configuration; the first on-premises one of each purpose is the default.
+   * A model is switched off with its provider in `providers`, a provider not named there being switched on.
+   * shortcut: switching a provider off does not reset the hubs' models here; seed `hubModels` as the server leaves them.
+   */
   registeredModels: RegisteredModel[];
-  /** The names of the providers a system administrator switched off. */
-  switchedOffProviders: string[];
   /** Each hub's model settings, by the hub's id; a hub not named here has `fakeHubModels()`. */
   hubModels: Record<string, FakeHubModels>;
 }
@@ -176,6 +184,7 @@ const NOTHING_WAITING: Omit<IndexingOverviewHub, "id" | "name"> = {
   delay_reasons: [],
   oldest_delayed_saved_at: null,
   rebuild: null,
+  maintenance: null,
 };
 /** After how many minutes of a delay system administrators see the notice: the installation's default. */
 const DELAY_NOTICE_MINUTES = 15;
@@ -359,9 +368,9 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     restorableDays: RESTORABLE_DAYS,
     indexing: {},
     hurried: 0,
+    providers: [],
     setUpSession: false,
     registeredModels: FAKE_REGISTERED_MODELS,
-    switchedOffProviders: [],
     hubModels: {},
     ...seed,
   };
@@ -409,6 +418,8 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     if (user.role !== "admin") throw new ApiError("Administrator access required", 403);
     return user;
   };
+  const providerNamed = (name: string) =>
+    state.providers.find((p) => p.name === name) ?? raise(notFound("Provider"));
   const pendingInvitation = (id: string) =>
     state.invitations.find((i) => i.id === id && i.status === "pending") ??
     raise(new ApiError("This invitation does not exist or is no longer pending", 404));
@@ -969,10 +980,11 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
   /** The registered model of the purpose that a hub's choice names. */
   const registered = (choice: ModelChoice, purpose: RegisteredModel["purpose"]): RegisteredModel | undefined =>
     state.registeredModels.find((m) => m.provider === choice.provider && m.name === choice.name && m.purpose === purpose);
+  const isSwitchedOff = (provider: string): boolean =>
+    state.providers.some((p) => p.name === provider && !p.switched_on);
   /** The server's rule: a model is permitted while its provider is switched on and on-premises or the policy says any. */
   const isPermitted = (policy: HubModels["policy"], model: RegisteredModel): boolean =>
-    !state.switchedOffProviders.includes(model.provider) &&
-    (model.location === "on_premises" || policy === "any_configured_provider");
+    !isSwitchedOff(model.provider) && (model.location === "on_premises" || policy === "any_configured_provider");
   /** The choice, when the hub may choose it for the purpose under the policy; the server's refusal otherwise. */
   const permittedChoice = (
     policy: HubModels["policy"],
@@ -981,7 +993,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
   ): ModelChoice => {
     const named = `"${choice.name}" of provider "${choice.provider}"`;
     const model = registered(choice, purpose) ?? raise(new ApiError(`${named} is not a registered ${purpose} model`, 400));
-    if (state.switchedOffProviders.includes(model.provider)) {
+    if (isSwitchedOff(model.provider)) {
       throw new ApiError(`${named} is not permitted: its provider is switched off`, 400);
     }
     if (!isPermitted(policy, model)) throw new ApiError(`${named} is not permitted by the hub's model policy`, 400);
@@ -1641,6 +1653,33 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         requireSystemAdministrator();
         state.hurried += 1;
         return { hurried: Object.values(state.indexing).reduce((sum, h) => sum + h.delayed, 0) };
+      },
+    },
+    providers: {
+      list: async () => (requireSystemAdministrator(), structuredClone(state.providers)),
+      switchingOff: async (name) => (requireSystemAdministrator(), { ...providerNamed(name).hubs }),
+      switchOff: async (name) => {
+        requireSystemAdministrator();
+        const provider = providerNamed(name);
+        if (provider.location !== "cloud") {
+          throw new ApiError("An on-premises provider cannot be switched off", 400);
+        }
+        // Its hubs get the installation's defaults, which are on-premises.
+        const defaults = state.providers.find((p) => p.location === "on_premises");
+        if (defaults) {
+          defaults.hubs.answering += provider.hubs.answering;
+          defaults.hubs.scan += provider.hubs.scan;
+          defaults.hubs.embedding += provider.hubs.embedding;
+        }
+        provider.switched_on = false;
+        provider.hubs = { answering: 0, scan: 0, embedding: 0 };
+        return structuredClone(provider);
+      },
+      switchOn: async (name) => {
+        requireSystemAdministrator();
+        const provider = providerNamed(name);
+        provider.switched_on = true;
+        return structuredClone(provider);
       },
     },
     periodOfRestoring: {

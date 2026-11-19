@@ -264,6 +264,11 @@ export interface IndexingOverviewHub {
   oldest_delayed_saved_at: string | null;
   /** How far a rebuild of the hub's current versions has come; null while none is in progress. */
   rebuild: { done: number; left: number } | null;
+  /**
+   * How far the rebuild of a hub under maintenance has come, in current versions with passages; null while the hub
+   * is not under maintenance.
+   */
+  maintenance: { rebuilt: number; left: number } | null;
 }
 
 /** What system administrators see of indexing across the wiki (GLOSSARY "Indexing overview"). */
@@ -273,6 +278,24 @@ export interface IndexingOverview {
   /** Whether a version has been delayed for longer than `delay_notice_minutes` since its save: the notice is due. */
   delayed_too_long: boolean;
   delay_notice_minutes: number;
+}
+
+/** How many hubs answer by a provider, scan by it and are indexed by it: counts only, no hub (ADR-0008). */
+export interface HubsByUse {
+  answering: number;
+  /** A scan that follows the answering model counts for the answering model's provider. */
+  scan: number;
+  embedding: number;
+}
+
+/** A provider registered in the installation's configuration, as system administrators see it: no key, no path. */
+export interface ProviderPublic {
+  name: string;
+  location: "on_premises" | "cloud";
+  models: { name: string; purpose: "answering" | "embedding" }[];
+  switched_on: boolean;
+  /** The hubs that use it now. */
+  hubs: HubsByUse;
 }
 
 export interface AttachmentPublic {

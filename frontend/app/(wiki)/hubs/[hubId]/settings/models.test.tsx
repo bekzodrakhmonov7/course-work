@@ -176,7 +176,9 @@ describe("the Models section of the hub's settings", () => {
     const { api } = renderSettings({
       models: fakeHubModels({ policy: "any_configured_provider", replaced_models: [replaced] }),
     });
-    api.state.switchedOffProviders = ["cloud"];
+    api.state.providers = [
+      { name: "cloud", location: "cloud", models: [], switched_on: false, hubs: { answering: 0, scan: 0, embedding: 0 } },
+    ];
     const models = await section();
 
     const mark = 'Replaced: "cloud-answering" of provider "cloud", whose provider was switched off.';

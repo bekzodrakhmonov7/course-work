@@ -20,6 +20,7 @@ import type {
   HubModelsChange,
   HubPublic,
   HubRead,
+  HubsByUse,
   IndexStatusPublic,
   IndexingOverview,
   InvitationAcceptPayload,
@@ -37,6 +38,7 @@ import type {
   PasswordChangePayload,
   PasswordResetPayload,
   PeriodOfRestoring,
+  ProviderPublic,
   SignInPayload,
   SignInResult,
   TokenResponse,
@@ -240,6 +242,19 @@ export interface ApiClient {
     overview(): Promise<IndexingOverview>;
     /** Makes every delayed row of indexing work across the wiki due now, for system administrators only. */
     hurry(): Promise<{ hurried: number }>;
+  };
+  providers: {
+    /** The providers registered in the configuration, in its order, for system administrators only. */
+    list(): Promise<ProviderPublic[]>;
+    /** How many hubs switching the provider off would change now. */
+    switchingOff(name: string): Promise<HubsByUse>;
+    /**
+     * Switches a cloud provider off: its hubs get the installation's default models, those it indexed going under
+     * maintenance. The on-premises provider is refused. Resolves with the provider's entry as it is now.
+     */
+    switchOff(name: string): Promise<ProviderPublic>;
+    /** Switches a provider on again; no hub changes. Resolves with the provider's entry as it is now. */
+    switchOn(name: string): Promise<ProviderPublic>;
   };
   periodOfRestoring: {
     /** For how many days a deleted page can be restored, for system administrators only. */
@@ -534,6 +549,15 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
     indexing: {
       overview: () => request<IndexingOverview>("/admin/indexing"),
       hurry: () => request<{ hurried: number }>("/admin/indexing/hurry", { method: "POST" }),
+    },
+    providers: {
+      list: () => request<ProviderPublic[]>("/admin/providers"),
+      switchingOff: (name) =>
+        request<HubsByUse>(`/admin/providers/${encodeURIComponent(name)}/switching-off`),
+      switchOff: (name) =>
+        request<ProviderPublic>(`/admin/providers/${encodeURIComponent(name)}/switch-off`, { method: "POST" }),
+      switchOn: (name) =>
+        request<ProviderPublic>(`/admin/providers/${encodeURIComponent(name)}/switch-on`, { method: "POST" }),
     },
     periodOfRestoring: {
       get: () => request<PeriodOfRestoring>("/admin/period-of-restoring"),
