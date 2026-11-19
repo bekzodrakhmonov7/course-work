@@ -27,9 +27,7 @@ def upgrade() -> None:
     )
     # The default only fills the passages that exist; every passage written from now on brings its own words.
     op.alter_column('page_chunks', 'words', server_default=None)
-    op.create_index('ix_page_chunks_words', 'page_chunks', ['words'], postgresql_using='gin')
 
 
 def downgrade() -> None:
-    op.drop_index('ix_page_chunks_words', table_name='page_chunks', postgresql_using='gin')
     op.drop_column('page_chunks', 'words')

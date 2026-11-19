@@ -393,8 +393,6 @@ class PageChunk(TimestampMixin, Base):
     # The distinct words of `content`, for word search (services/search_index/_words.py).
     words: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list)
 
-    __table_args__ = (Index("ix_page_chunks_words", "words", postgresql_using="gin"),)
-
 
 class ChatSession(TimestampMixin, Base):
     __tablename__ = "chat_sessions"
