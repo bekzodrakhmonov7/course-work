@@ -31,11 +31,15 @@ export default function NeedsAttentionPage() {
   const mayAct = canActOnNeedsAttention(myRole, hub);
   const api = useApiClient();
   const list = useNeedsAttention();
-  // Either action takes the entry off the list for now, so the list is read again after it.
+  // Either action takes the entry off the list for now, so the list is read again after it; also after a refusal, as
+  // when a newer save overtook a held version, which is then no longer on the list.
   const act = useAsyncAction(
     async (action: (client: ApiClient) => Promise<unknown>) => {
-      await action(api);
-      await list.reload();
+      try {
+        await action(api);
+      } finally {
+        await list.reload();
+      }
     },
     { fallback: "The action failed" }
   );
