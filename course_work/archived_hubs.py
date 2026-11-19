@@ -1,4 +1,4 @@
-﻿"""Archived hubs: whether a hub is archived, and the two acts of a system administrator on it.
+"""Archived hubs: whether a hub is archived, and the two acts of a system administrator on it.
 
 What an archived hub refuses is asked of the module of hub access, which asks here (docs/adr/0015).
 The search index does not: it reads `Hub.archived_at` itself,

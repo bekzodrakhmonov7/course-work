@@ -21,21 +21,21 @@ router = APIRouter(prefix="/hubs/{hub_id}/pages", tags=["pages"])
 async def create_page(
     hub_id: UUID,
     payload: PageCreate,
-    access: HubAccess = Depends(get_hub_access),
+    hub_access: HubAccess = Depends(get_hub_access),
     pages: Pages = Depends(get_pages),
     current_user: User = Depends(get_current_user),
 ) -> Page:
-    await access.change(hub_id)
+    await hub_access.change(hub_id)
     return await pages.create(hub_id, current_user, payload.title, payload.content, payload.parent_id)
 
 
 @router.get("", response_model=list[PagePublic])
 async def list_pages(
     hub_id: UUID,
-    access: HubAccess = Depends(get_hub_access),
+    hub_access: HubAccess = Depends(get_hub_access),
     pages: Pages = Depends(get_pages),
 ) -> list[Page]:
-    await access.read(hub_id)
+    await hub_access.read(hub_id)
     return await pages.of_hub(hub_id)
 
 
@@ -43,10 +43,10 @@ async def list_pages(
 async def read_page(
     hub_id: UUID,
     page_id: UUID,
-    access: HubAccess = Depends(get_hub_access),
+    hub_access: HubAccess = Depends(get_hub_access),
     pages: Pages = Depends(get_pages),
 ) -> Page:
-    await access.read(hub_id)
+    await hub_access.read(hub_id)
     return await pages.get(hub_id, page_id)
 
 
@@ -55,7 +55,7 @@ async def update_page(
     hub_id: UUID,
     page_id: UUID,
     payload: PageUpdate,
-    access: HubAccess = Depends(get_hub_access),
+    hub_access: HubAccess = Depends(get_hub_access),
     pages: Pages = Depends(get_pages),
     current_user: User = Depends(get_current_user),
 ) -> Page:
@@ -63,10 +63,10 @@ async def update_page(
     # the hub), which not every editor may make. The move goes first: if it is
     # refused, nothing is saved.
     if "parent_id" in payload.model_fields_set:
-        await access.dispose_of(hub_id, page_id)
+        await hub_access.dispose_of(hub_id, page_id)
         await pages.move(hub_id, page_id, payload.parent_id)
     else:
-        await access.change(hub_id)
+        await hub_access.change(hub_id)
     return await pages.save(hub_id, page_id, current_user, payload.title, payload.content)
 
 
@@ -74,10 +74,10 @@ async def update_page(
 async def list_page_versions(
     hub_id: UUID,
     page_id: UUID,
-    access: HubAccess = Depends(get_hub_access),
+    hub_access: HubAccess = Depends(get_hub_access),
     pages: Pages = Depends(get_pages),
 ) -> list[PageVersion]:
-    await access.read(hub_id)
+    await hub_access.read(hub_id)
     return await pages.versions(hub_id, page_id)
 
 
@@ -86,11 +86,11 @@ async def restore_page_version(
     hub_id: UUID,
     page_id: UUID,
     version_id: UUID,
-    access: HubAccess = Depends(get_hub_access),
+    hub_access: HubAccess = Depends(get_hub_access),
     pages: Pages = Depends(get_pages),
     current_user: User = Depends(get_current_user),
 ) -> Page:
-    await access.change(hub_id)
+    await hub_access.change(hub_id)
     return await pages.restore(hub_id, page_id, version_id, current_user)
 
 
@@ -98,9 +98,9 @@ async def restore_page_version(
 async def delete_page(
     hub_id: UUID,
     page_id: UUID,
-    access: HubAccess = Depends(get_hub_access),
+    hub_access: HubAccess = Depends(get_hub_access),
     pages: Pages = Depends(get_pages),
     current_user: User = Depends(get_current_user),
 ) -> None:
-    disposing = await access.dispose_of(hub_id, page_id)
+    disposing = await hub_access.dispose_of(hub_id, page_id)
     await pages.delete(hub_id, page_id, current_user, by_hub_administrator=disposing.is_hub_administrator)

@@ -8,6 +8,7 @@ import enum
 import uuid
 from uuid import UUID
 
+import pytest
 from fastapi import params
 from fastapi.routing import APIRoute
 from pydantic import BaseModel
@@ -62,10 +63,12 @@ def _routes_under_a_hub(app) -> list[tuple[str, APIRoute]]:
     ]
 
 
-async def test_every_route_under_a_hub_refuses_a_signed_in_user_who_is_not_a_member(client):
-    admin = await add_system_administrator(client, "admin@example.com")
-    hub = await create_hub(client, create_access_token(UUID(admin["id"])))
-    outsider = signed_in(await add_user(client, "outsider@example.com"))
+# Whatever the global role, a non-member gets nothing inside a hub (ADR 0008).
+@pytest.mark.parametrize("add_outsider", [add_user, add_system_administrator])
+async def test_every_route_under_a_hub_refuses_a_signed_in_user_who_is_not_a_member(client, add_outsider):
+    system_administrator = await add_system_administrator(client, "creator@example.com")
+    hub = await create_hub(client, create_access_token(UUID(system_administrator["id"])))
+    outsider = signed_in(await add_outsider(client, "outsider@example.com"))
     walked = _routes_under_a_hub(client.app)
     assert len(walked) >= 20, "the routes under a hub were not found"
 
@@ -73,6 +76,9 @@ async def test_every_route_under_a_hub_refuses_a_signed_in_user_who_is_not_a_mem
     for method, route in walked:
         response = await client.request(method, headers=outsider, **_a_request_to(route, hub["id"]))
         answers[f"{method} {route.path}"] = (response.status_code, response.json().get("detail"))
+    # Starting a chat session names its hub in the body, not the path.
+    response = await client.post("/chat/sessions", headers=outsider, json={"hub_id": hub["id"]})
+    answers["POST /chat/sessions"] = (response.status_code, response.json().get("detail"))
 
     assert {route: answer for route, answer in answers.items() if answer[0] != 403} == {}
     assert {detail for _, detail in answers.values()} == {"Hub access required"}

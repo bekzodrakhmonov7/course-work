@@ -63,7 +63,10 @@ class Access:
 
     hub: Hub
     membership: HubMembership
-    hub_role: HubRole
+
+    @property
+    def hub_role(self) -> HubRole:
+        return self.membership.role
 
     @property
     def is_hub_administrator(self) -> bool:
@@ -132,12 +135,12 @@ class HubAccess:
         page = await self._pages.get(hub_id, page_id)
         if not (access.is_hub_administrator or page.created_by_id == self._user_id):
             raise NotCreatorOrHubAdministrator()
-        return DisposingAccess(hub=access.hub, membership=access.membership, hub_role=access.hub_role, page=page)
+        return DisposingAccess(**vars(access), page=page)
 
     async def list_deleted(self, hub_id: UUID) -> DeletedPagesAccess:
         """List the deleted pages: an editor or hub administrator, archived hub or not."""
         access = await self._changer(hub_id)
-        return DeletedPagesAccess(hub=access.hub, membership=access.membership, hub_role=access.hub_role)
+        return DeletedPagesAccess(**vars(access))
 
     async def read_deleted(self, hub_id: UUID, page_id: UUID) -> DeletedPageAccess:
         """Read a deleted page: a member who may restore it, archived hub or not.
@@ -147,18 +150,16 @@ class HubAccess:
         """
         access = await self._member(hub_id)
         deleted = await self._pages.deleted_page(hub_id, page_id)
-        answer = DeletedPageAccess(
-            hub=access.hub, membership=access.membership, hub_role=access.hub_role, deleted=deleted
-        )
-        if not answer.may_restore(deleted):
+        deleted_access = DeletedPageAccess(**vars(access), deleted=deleted)
+        if not deleted_access.may_restore(deleted):
             raise PageNotFound()
-        return answer
+        return deleted_access
 
     async def restore_deleted(self, hub_id: UUID, page_id: UUID) -> DeletedPageAccess:
         """Restore a deleted page: as `read_deleted`, then a hub that is not archived."""
-        answer = await self.read_deleted(hub_id, page_id)
-        _require_not_archived(answer.hub)
-        return answer
+        access = await self.read_deleted(hub_id, page_id)
+        _require_not_archived(access.hub)
+        return access
 
     async def ask(self, hub_id: UUID) -> Access:
         """Start a chat session or ask a question: any member, in a hub that is not archived."""
@@ -201,7 +202,7 @@ class HubAccess:
         )
         if membership is None:
             raise NotAMember()
-        return Access(hub=hub, membership=membership, hub_role=membership.role)
+        return Access(hub=hub, membership=membership)
 
 
 def _require_not_archived(hub: Hub) -> None:

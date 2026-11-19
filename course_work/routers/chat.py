@@ -66,11 +66,8 @@ async def _stream_chat_response(
     user_message: ChatMessage,
 ) -> AsyncGenerator[str, None]:
     # Flow: load history → retrieve context → stream LLM answer (or canned no-results)
+    # Whether the answer may go on is asked before each part of it is sent or kept.
     hub_id = chat_session.hub_id
-
-    # Asked before each part of the answer is sent or kept.
-    async def may_go_on() -> bool:
-        return await hub_access.answer_may_go_on(hub_id)
 
     try:
         result = await session.scalars(
@@ -87,7 +84,7 @@ async def _stream_chat_response(
             hub_id=chat_session.hub_id,
         )
 
-        if not await may_go_on():
+        if not await hub_access.answer_may_go_on(hub_id):
             yield NO_LONGER_A_MEMBER
             return
         yield f"data: {json.dumps({'type': 'sources','sources': [s.model_dump(mode='json') for s in sources]})}\n\n"
@@ -114,7 +111,7 @@ async def _stream_chat_response(
         full_response = ""
         try:
             async for token in stream_answer(passages, history):
-                if not await may_go_on():
+                if not await hub_access.answer_may_go_on(hub_id):
                     yield NO_LONGER_A_MEMBER
                     return
                 full_response += token
@@ -126,7 +123,7 @@ async def _stream_chat_response(
             return
 
         # The unfinished answer of someone removed meanwhile, or of a hub archived meanwhile, is not kept.
-        if not await may_go_on():
+        if not await hub_access.answer_may_go_on(hub_id):
             yield NO_LONGER_A_MEMBER
             return
         assistant_msg = ChatMessage(
