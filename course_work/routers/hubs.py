@@ -5,7 +5,8 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from course_work.deps import HUB_READ_ROLES, get_current_user, get_db, get_hub_or_404, require_hub_access, require_hub_role, require_admin
+from course_work.deps import get_current_user, get_db, get_hub_access, require_admin
+from course_work.hub_access import HubAccess
 from course_work.hub_administrators import (
     get_user_to_add_by_email,
     get_user_to_name_hub_administrator,
@@ -59,28 +60,17 @@ async def list_hubs(
 @router.get("/{hub_id}", response_model=HubPublic)
 async def read_hub(
     hub_id: UUID,
-    session: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    hub_access: HubAccess = Depends(get_hub_access),
 ) -> Hub:
-    hub = await get_hub_or_404(session, hub_id)
-    await require_hub_role(
-        session,
-        hub_id,
-        current_user,
-        HUB_READ_ROLES,
-    )
-    return hub
+    return (await hub_access.read(hub_id)).hub
 
 
 @router.get("/{hub_id}/my-role", response_model=MyHubRoleResponse)
 async def my_hub_role(
     hub_id: UUID,
-    session: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    hub_access: HubAccess = Depends(get_hub_access),
 ) -> dict:
-    await get_hub_or_404(session, hub_id)
-    membership = await require_hub_access(session, hub_id, current_user)
-    return {"role": membership.role}
+    return {"role": (await hub_access.read(hub_id)).hub_role}
 
 
 @router.post("/{hub_id}/members", response_model=HubMemberPublic)
@@ -88,14 +78,13 @@ async def assign_hub_member(
     hub_id: UUID,
     payload: HubMembershipAssign,
     session: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    hub_access: HubAccess = Depends(get_hub_access),
 ) -> HubMemberPublic:
     """Give a hub role to a user: a new member by exact email address, or anyone by user id.
 
     A hub administrator needs no list of users to add a member (ADR 0008).
     """
-    await get_hub_or_404(session, hub_id)
-    await require_hub_role(session, hub_id, current_user, {HubRole.admin})
+    await hub_access.administer(hub_id)
     if payload.email is not None:
         user = await get_user_to_add_by_email(session, payload.email)
     else:
@@ -111,10 +100,10 @@ async def remove_hub_member(
     user_id: UUID,
     session: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    hub_access: HubAccess = Depends(get_hub_access),
 ) -> None:
     """Remove a member from the hub, the caller themselves included: the access ends, nothing is erased."""
-    await get_hub_or_404(session, hub_id)
-    await require_hub_role(session, hub_id, current_user, {HubRole.admin})
+    await hub_access.administer(hub_id)
     remover_id = current_user.id  # read before the commit expires the loaded user
     await remove_member(session, hub_id, user_id)
     # A warning, as the start of a lockout is: the application sets up no logging, so INFO is never written.
@@ -125,11 +114,10 @@ async def remove_hub_member(
 async def list_hub_members(
     hub_id: UUID,
     session: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    hub_access: HubAccess = Depends(get_hub_access),
 ) -> list[HubMemberPublic]:
     """The hub's members with their names and email addresses, for its hub administrators."""
-    await get_hub_or_404(session, hub_id)
-    await require_hub_role(session, hub_id, current_user, {HubRole.admin})
+    await hub_access.administer(hub_id)
     rows = await session.execute(
         select(HubMembership, User)
         .join(User, User.id == HubMembership.user_id)
