@@ -1,11 +1,11 @@
 """The script that measures the gain of word search; it never calls an embedding provider here."""
 
-import re
+from functools import cache
 
 import pytest
 
 from course_work.config import get_settings
-from course_work.services.search_index._words import words
+from course_work.services.search_index import DoclingExtractor, words
 from measurement import word_search
 
 
@@ -68,7 +68,7 @@ class QuotaBoundEmbedding:
 async def test_a_question_is_embedded_once_for_all_variants_and_a_spent_quota_is_waited_out(monkeypatch):
     monkeypatch.setattr(word_search, "QUOTA_WAIT_SECONDS", 0)
     provider = QuotaBoundEmbedding()
-    model = word_search.Patient(provider)
+    model = word_search.CachingQuotaWaitingEmbedding(provider)
 
     assert await model.aembed_query("Who pays?") == [9.0]
     assert await model.aembed_query("Who pays?") == [9.0]
@@ -76,11 +76,11 @@ async def test_a_question_is_embedded_once_for_all_variants_and_a_spent_quota_is
     assert provider.requests == ["Who pays?", "Who pays?"]
 
 
-def sections(document: str) -> dict[int, str]:
-    """The text of each section of a corpus document, without its heading: the extractor makes one passage of each."""
-    _, html = word_search.load_corpus()[document]
-    parts = [part.split("</h2>", 1)[1] for part in html.split("<h2>")[1:]]
-    return {number: re.sub(r"<[^>]+>", " ", part) for number, part in enumerate(parts)}
+@cache
+def passages(document: str) -> dict[int, str]:
+    """The passages the extractor makes of a corpus document, as the measurement indexes them."""
+    title, html = word_search.load_corpus()[document]
+    return dict(enumerate(DoclingExtractor().html(html, title)))
 
 
 def test_the_kept_questions_are_of_three_kinds_of_about_ten_each_in_both_languages():
@@ -93,17 +93,17 @@ def test_the_kept_questions_are_of_three_kinds_of_about_ten_each_in_both_languag
     assert {question.kind for question in questions} == set(word_search.KINDS)
 
 
-def test_every_question_names_a_text_that_one_section_of_its_document_holds():
+def test_every_question_names_a_text_that_one_passage_of_its_document_holds():
     for question in word_search.load_questions():
-        word_search.the_passage_holding(question.text, sections(question.document))
+        word_search.the_passage_holding(question.text, passages(question.document))
 
 
-def test_a_question_by_meaning_shares_no_word_with_its_section():
+def test_a_question_by_meaning_shares_no_word_with_its_passage():
     for question in word_search.load_questions():
         if question.kind == "meaning":
-            of_document = sections(question.document)
-            section = of_document[word_search.the_passage_holding(question.text, of_document)]
-            assert not set(words(question.question)) & set(words(section)), question.question
+            of_document = passages(question.document)
+            passage = of_document[word_search.the_passage_holding(question.text, of_document)]
+            assert not set(words(question.question)) & set(words(passage)), (question.question, passage)
 
 
 def question(kind: str, asked: str) -> word_search.Question:

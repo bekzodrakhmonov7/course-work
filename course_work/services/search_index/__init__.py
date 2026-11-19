@@ -7,6 +7,7 @@ whose names start with an underscore are its implementation.
 from ._extractor import DoclingExtractor, ExtractionError
 from ._index import PageRebuild, SearchIndex, SyncOutcome
 from ._ranking import Passage
+from ._words import words
 
 __all__ = [
     "DoclingExtractor",
@@ -15,4 +16,5 @@ __all__ = [
     "Passage",
     "SearchIndex",
     "SyncOutcome",
+    "words",
 ]

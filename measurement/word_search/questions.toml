@@ -6,7 +6,7 @@
 # language  en or lt
 # document  the file in corpus/ the expected passage is in, without ".html"
 # text      words that the expected passage holds and no other passage of that document;
-#           letter case, punctuation and line breaks do not matter.
+#           letter case, punctuation, line breaks and the order of the words do not matter.
 
 # ----- with an exact code -----
 
@@ -164,7 +164,7 @@ text = "A personal data breach is notified to the supervisory authority"
 [[questions]]
 kind = "meaning"
 language = "en"
-question = "Is driving my own car to see clients refunded?"
+question = "Does driving my own car to see clients get refunded?"
 document = "travel-and-expenses"
 text = "Employees using private vehicles for official journeys"
 

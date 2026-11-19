@@ -36,14 +36,12 @@ from course_work.config import get_settings
 from course_work.database import Base
 from course_work.models import Hub, Page, PageChunk
 from course_work.services.ai.factory import get_embedding
-from course_work.services.search_index import DoclingExtractor, SearchIndex
+from course_work.services.search_index import DoclingExtractor, SearchIndex, words
 
 HERE = Path(__file__).parent
 SCRATCH_DATABASE = "word_search_measurement"
 KINDS = ("code", "abbreviation", "meaning")
 VARIANTS = ("meaning, 5", "meaning, 8", "both, 8")
-
-_WORD = re.compile(r"[^\W_]+")
 
 
 class Unusable(Exception):
@@ -62,7 +60,7 @@ class Question:
 QUOTA_WAIT_SECONDS = 60  # free tiers count requests per minute (Gemini: 100), and the corpus alone is ~90
 
 
-class Patient:
+class CachingQuotaWaitingEmbedding:
     """The embedding model, asked once per question and asked again after a minute when its quota is spent.
 
     The three variants of a question get the same vector, so they differ only in what the search does with it.
@@ -106,14 +104,12 @@ def load_corpus() -> dict[str, tuple[str, str]]:
     return documents
 
 
-def _plain(text: str) -> str:
-    # Only the words and their order count: the extractor changes dashes, line breaks and list marks.
-    return " " + " ".join(_WORD.findall(text.lower())) + " "
-
-
 def the_passage_holding(text: str, passages: dict) -> object:
-    """The key of the one passage in `passages` (key -> passage text) that holds `text`."""
-    holding = [key for key, passage in passages.items() if _plain(text) in _plain(passage)]
+    """The key of the one passage in `passages` (key -> passage text) that holds every word of `text`.
+
+    Only the words count: the extractor changes dashes, line breaks and list marks.
+    """
+    holding = [key for key, passage in passages.items() if set(words(text)) <= set(words(passage))]
     if len(holding) != 1:
         raise Unusable(f"{len(holding) or 'no'} passages hold {text!r}")
     return holding[0]
@@ -217,7 +213,7 @@ def main() -> int:
     settings = get_settings()
     print(f"Embedding model: {settings.ai_embedding_provider} {settings.ai_embedding_model}")
     try:
-        results = asyncio.run(_measure(Patient(model), load_questions()))
+        results = asyncio.run(_measure(CachingQuotaWaitingEmbedding(model), load_questions()))
     except Unusable as unusable:
         print(f"Nothing was measured: {unusable}.", file=sys.stderr)
         return 1
