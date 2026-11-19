@@ -91,6 +91,41 @@ async def test_an_editor_is_served_the_newest_version_with_the_number_of_the_one
     assert (viewer["latest_version_number"], viewer["current_version_number"]) == (1, 1)
 
 
+async def test_a_viewer_cannot_tell_from_a_page_that_a_newer_version_waits(client):
+    hub = await _members(client)
+    first = await hub.create("<p>oolong</p>")
+    second = await hub.create("<p>assam</p>")
+    attachments_url = f"/hubs/{hub.id}/pages/{first}/attachments"
+    for data in (b"%PDF-1.4\n|oolong", b"%PDF-1.4\n|sencha"):
+        uploaded = await client.post(attachments_url, headers=hub.headers, files={"file": ("report.pdf", data)})
+        assert uploaded.status_code == 201, uploaded.text
+        await run_the_worker(client)
+
+    async def as_the_viewer_is_served_it() -> tuple:
+        read = await hub.read(first, hub.viewer)
+        listed = (await client.get(f"/hubs/{hub.id}/pages", headers=hub.viewer)).json()
+        return (
+            read["updated_at"],
+            read["updated_by"],
+            [a["version_count"] for a in read["attachments"]],
+            [(p["id"], p["updated_at"], p["updated_by_id"]) for p in listed],
+        )
+
+    before = await as_the_viewer_is_served_it()
+    # The editor saves the page and uploads a third version of its file; neither is current yet.
+    await hub.edit(first, content="<p>sencha</p>")
+    uploaded = await client.post(attachments_url, headers=hub.editor, files={"file": ("report.pdf", b"%PDF-1.4|x")})
+    assert uploaded.status_code == 201, uploaded.text
+
+    assert await as_the_viewer_is_served_it() == before
+    assert [p for p, _, _ in before[3]] == [second, first]
+    await run_the_worker(client)
+    updated_at, updated_by, version_counts, listed = await as_the_viewer_is_served_it()
+    assert (updated_by["email"], version_counts) == ("editor@example.com", [3])
+    assert [p for p, _, _ in listed] == [first, second]
+    assert updated_at > before[0]
+
+
 async def test_an_editor_who_saves_twice_before_indexing_edits_from_their_first_save(client):
     hub = await _members(client)
     page_id = await hub.create("<p>oolong</p>")

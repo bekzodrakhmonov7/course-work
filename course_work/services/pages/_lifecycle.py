@@ -10,11 +10,11 @@ from uuid import UUID
 
 from sqlalchemy import delete, func, select, true, update
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import selectinload, with_expression
 
-from course_work.models import Deletion, IndexingWork, Page, PageVersion, User
+from course_work.models import VERSIONS_BEEN_CURRENT, Attachment, Deletion, IndexingWork, Page, PageVersion, User
 from course_work.services.attachments import Attachments
-from course_work.services.indexing import cancel_waiting_work, queue_what_was_left
+from course_work.services.indexing import cancel_waiting_work, queue_the_newest
 
 from ._content import sanitize_html
 from ._period import restorable_days
@@ -56,6 +56,14 @@ _FOR_DISPLAY = (
     selectinload(Page.created_by),
     selectinload(Page.updated_by),
     selectinload(Page.attachments),
+)
+# As a viewer is served a page (`CurrentPage`): with the author of its current version, and its attachments counting
+# the versions that have been current, so that nothing of a newer version shows.
+_FOR_VIEWERS = (
+    selectinload(Page.created_by),
+    selectinload(Page.updated_by),
+    selectinload(Page.attachments).options(with_expression(Attachment.version_count, VERSIONS_BEEN_CURRENT)),
+    selectinload(Page.current_version).selectinload(PageVersion.created_by),
 )
 
 # A page that is not deleted. Every operation but those on deleted pages sees only these.
@@ -178,17 +186,17 @@ class Pages:
         )
         return list(result)
 
-    async def versions(self, hub_id: UUID, page_id: UUID, *, been_current_only: bool = False) -> list[PageVersion]:
+    async def versions(self, hub_id: UUID, page_id: UUID, *, every_version: bool) -> list[PageVersion]:
         """The page's versions, newest first.
 
-        With `been_current_only`, as a viewer is served them: only the versions that
+        Without `every_version`, as a viewer is served them: only the versions that
         have been current, of a page that has a current version (`PageNotFound` otherwise).
         """
-        if been_current_only:
-            await self.current(hub_id, page_id)
-        else:
+        if every_version:
             await self._require(hub_id, page_id)
-        shown = PageVersion.has_been_current.is_(True) if been_current_only else true()
+        else:
+            await self.current(hub_id, page_id)
+        shown = true() if every_version else PageVersion.has_been_current.is_(True)
         result = await self._session.scalars(
             select(PageVersion)
             .options(selectinload(PageVersion.created_by))
@@ -202,7 +210,7 @@ class Pages:
         """The page at its current version; `PageNotFound` while it has none."""
         page = await self._session.scalar(
             select(Page)
-            .options(*_FOR_DISPLAY, selectinload(Page.current_version))
+            .options(*_FOR_VIEWERS)
             .where(Page.id == page_id, Page.hub_id == hub_id, _IN_VIEW, _IS_CURRENT)
             .execution_options(populate_existing=True)
         )
@@ -214,13 +222,15 @@ class Pages:
         return CurrentPage(page, page.current_version, top_level=not parent_is_current)
 
     async def current_of_hub(self, hub_id: UUID) -> list[CurrentPage]:
-        """Every page of the hub that has a current version, at it, most recently changed first."""
+        """Every page of the hub that has a current version, at it, the one whose current version was saved last
+        first."""
         pages = list(
             await self._session.scalars(
                 select(Page)
-                .options(*_FOR_DISPLAY, selectinload(Page.current_version))
-                .where(Page.hub_id == hub_id, _IN_VIEW, _IS_CURRENT)
-                .order_by(Page.updated_at.desc())
+                .options(*_FOR_VIEWERS)
+                .join(PageVersion, PageVersion.id == Page.current_version_id)
+                .where(Page.hub_id == hub_id, _IN_VIEW)
+                .order_by(PageVersion.created_at.desc())
                 .execution_options(populate_existing=True)
             )
         )
@@ -440,7 +450,7 @@ class Pages:
         values: dict = {"deletion_id": None, "updated_at": Page.updated_at}
         coming_back = Page.id.in_(_comes_back_with(page_id, tree))
         await self._session.execute(update(Page).where(coming_back).values(**values))
-        await queue_what_was_left(self._session, coming_back, self._now())
+        await queue_the_newest(self._session, pages=coming_back, attachments=coming_back, at=self._now())
         if entry.parent_is_deleted:
             await self._session.execute(update(Page).where(Page.id == page_id).values(parent_id=None, **values))
         if await self._session.scalar(select(Page.id).where(Page.deletion_id == entry.deletion.id).limit(1)) is None:

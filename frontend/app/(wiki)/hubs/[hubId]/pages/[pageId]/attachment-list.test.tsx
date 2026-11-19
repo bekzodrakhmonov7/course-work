@@ -65,9 +65,9 @@ const PICTURE = attachment({
   created_at: "2026-10-30T09:00:00Z",
 });
 const REPORT_VERSIONS: AttachmentVersionPublic[] = [
-  { version_number: 3, file_size: 2048, uploaded_by_name: "Ada Editor", created_at: "2026-11-03T09:00:00Z", is_current: true },
-  { version_number: 2, file_size: 1536, uploaded_by_name: "Bo Admin", created_at: "2026-11-02T09:00:00Z", is_current: false },
-  { version_number: 1, file_size: 1024, uploaded_by_name: null, created_at: "2026-11-01T09:00:00Z", is_current: false },
+  { id: "av3", version_number: 3, file_size: 2048, uploaded_by_name: "Ada Editor", created_at: "2026-11-03T09:00:00Z", is_current: true },
+  { id: "av2", version_number: 2, file_size: 1536, uploaded_by_name: "Bo Admin", created_at: "2026-11-02T09:00:00Z", is_current: false },
+  { id: "av1", version_number: 1, file_size: 1024, uploaded_by_name: null, created_at: "2026-11-01T09:00:00Z", is_current: false },
 ];
 
 /**

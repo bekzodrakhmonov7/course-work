@@ -275,6 +275,57 @@ async def test_a_rejected_version_is_not_queued_again_by_restoring_its_page_or_b
         assert await _list(hub) == []
 
 
+async def test_a_rejection_that_leaves_an_overtaken_version_the_newest_queues_it_and_it_becomes_current(sessions):
+    async with wiki_client(sessions) as client:
+        hub = await _hub(client)
+        page_id = await hub.create("oolong")
+        report = await hub.upload(page_id, "report.pdf", PDF)
+        await run_the_worker(client)
+        # A clean version of each is overtaken, before the worker runs, by a planted one, which is held.
+        await hub.save(page_id, "sencha")
+        await hub.save(page_id, f"assam|{IN_ENGLISH}")
+        await hub.upload(page_id, "report.pdf", PDF + b"|sencha")
+        await hub.upload(page_id, "report.pdf", PDF + f"|{IN_ENGLISH}".encode())
+        await run_the_worker(client)
+        assert await hub.states(page_id, hub.editor) == [(3, "held"), (2, "skipped"), (1, "done")]
+        assert await hub.attachment_states(page_id, report["id"], hub.editor) == [
+            (3, "held"), (2, "skipped"), (1, "done")
+        ]
+
+        for entry in await _list(hub):
+            assert (await _reject(hub, entry["version_id"])).status_code == 204
+
+        # The last version not rejected is the newest, and is indexed like any newest version.
+        assert await hub.states(page_id, hub.editor) == [(3, "rejected"), (2, "queued"), (1, "done")]
+        assert await hub.attachment_states(page_id, report["id"], hub.editor) == [
+            (3, "rejected"), (2, "queued"), (1, "done")
+        ]
+        await run_the_worker(client)
+        assert await hub.states(page_id, hub.editor) == [(3, "rejected"), (2, "done"), (1, "done")]
+        assert await hub.attachment_states(page_id, report["id"], hub.editor) == [
+            (3, "rejected"), (2, "done"), (1, "done")
+        ]
+        assert (await hub.page(page_id, hub.viewer))["content"] == "sencha"
+        # The file's second version is the first with "sencha" added.
+        assert await _answered_from(client, hub) == ["%PDF-1.4", "oolong", "sencha", "sencha"]
+
+
+async def test_a_rejection_that_leaves_a_held_version_the_newest_writes_no_work_and_it_is_on_the_list_again(sessions):
+    async with wiki_client(sessions) as client:
+        hub = await _hub(client)
+        page_id, held = await _a_page_with_a_held_second_version(client, hub)
+        await hub.save(page_id, f"assam|{IN_LITHUANIAN}")
+        await run_the_worker(client)
+        [entry] = await _list(hub)
+        assert entry["version_number"] == 3
+
+        assert (await _reject(hub, entry["version_id"])).status_code == 204
+
+        assert await hub.states(page_id, hub.editor) == [(3, "rejected"), (2, "held"), (1, "done")]
+        assert [entry["version_id"] for entry in await _list(hub)] == [held["id"]]
+        assert await client.worker.step() is None
+
+
 async def test_after_a_rejection_the_editor_is_served_the_last_version_not_rejected_and_the_note(sessions):
     async with wiki_client(sessions) as client:
         hub = await _hub(client)

@@ -17,7 +17,7 @@ import type {
   HubMembershipAssignPayload,
   HubMembershipPublic,
   HubPublic,
-  IndexStatus,
+  IndexStatusPublic,
   IndexingOverview,
   InvitationAcceptPayload,
   InvitationCreatePayload,
@@ -161,7 +161,7 @@ export interface ApiClient {
     versions(hubId: string, pageId: string): Promise<PageVersionPublic[]>;
     restoreVersion(hubId: string, pageId: string, versionId: string): Promise<PagePublic>;
     /** Indexes a failed version again while it is the newest of its page, for an editor or a hub administrator. */
-    tryAgain(hubId: string, pageId: string, versionId: string): Promise<IndexStatus>;
+    tryAgain(hubId: string, pageId: string, versionId: string): Promise<IndexStatusPublic>;
   };
   deletedPages: {
     /** The deleted pages of the hub the caller may restore, most recently deleted first. */
@@ -202,7 +202,7 @@ export interface ApiClient {
      */
     downloadVersion(hubId: string, pageId: string, attachmentId: string, versionNumber: number): Promise<Blob>;
     /** Indexes a failed version again while it is the newest of its attachment, for an editor or a hub administrator. */
-    tryAgain(hubId: string, pageId: string, attachmentId: string, versionNumber: number): Promise<IndexStatus>;
+    tryAgain(hubId: string, pageId: string, attachmentId: string, versionId: string): Promise<IndexStatusPublic>;
     /** Deletes the attachment with every version, for an editor or a hub administrator. No call deletes one version. */
     remove(hubId: string, pageId: string, attachmentId: string): Promise<void>;
   };
@@ -459,7 +459,7 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
       restoreVersion: (hubId, pageId, versionId) =>
         request<PagePublic>(`/hubs/${hubId}/pages/${pageId}/versions/${versionId}/restore`, { method: "POST" }),
       tryAgain: (hubId, pageId, versionId) =>
-        request<IndexStatus>(`/hubs/${hubId}/pages/${pageId}/versions/${versionId}/try-again`, { method: "POST" }),
+        request<IndexStatusPublic>(`/hubs/${hubId}/pages/${pageId}/versions/${versionId}/try-again`, { method: "POST" }),
     },
     deletedPages: {
       list: (hubId) => request<DeletedPagePublic[]>(`/hubs/${hubId}/deleted-pages`),
@@ -497,9 +497,9 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
         );
         return res.blob();
       },
-      tryAgain: (hubId, pageId, attachmentId, versionNumber) =>
-        request<IndexStatus>(
-          `/hubs/${hubId}/pages/${pageId}/attachments/${attachmentId}/versions/${versionNumber}/try-again`,
+      tryAgain: (hubId, pageId, attachmentId, versionId) =>
+        request<IndexStatusPublic>(
+          `/hubs/${hubId}/pages/${pageId}/attachments/${attachmentId}/versions/${versionId}/try-again`,
           { method: "POST" }
         ),
       remove: (hubId, pageId, attachmentId) =>

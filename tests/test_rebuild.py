@@ -11,7 +11,7 @@ import uuid
 
 from sqlalchemy import select
 
-from course_work.models import IndexingState, PageChunk
+from course_work.models import PageChunk, WorkState
 from course_work.services.indexing import IndexingWorker
 from tests.api import WikiClient, auth_header, run_the_worker, wiki_client
 from tests.fakes import fake_embedding, make_search_index
@@ -106,7 +106,7 @@ async def _passages(client: WikiClient, hub_id: str | None = None) -> list[tuple
         return sorted(tuple(row) for row in await session.execute(query))
 
 
-async def _attempts(client: WikiClient) -> list[IndexingState]:
+async def _attempts(client: WikiClient) -> list[WorkState]:
     """Run the worker until nothing is due; what came of each piece of work it took."""
     attempts = []
     while (attempt := await client.worker.step()) is not None:
@@ -153,7 +153,7 @@ async def test_during_a_rebuild_the_version_stays_current_and_answers_come_from_
         assert await hub.answered_from() == ["assam", "oolong"]
         assert await _passages(client, hub.id) == [("assam", "old-model"), ("oolong", "old-model")]
         embedding.answer.set()
-        assert set(await rebuilding) == {IndexingState.done}
+        assert set(await rebuilding) == {WorkState.done}
 
         # One set of passages, the new one, of the same version, which stayed current.
         assert await _passages(client, hub.id) == [("assam", "new-model"), ("oolong", "new-model")]
@@ -185,7 +185,7 @@ async def test_a_save_during_a_rebuild_becomes_current_and_the_rebuild_of_the_ov
             pass
         embedding.answer.set()
 
-        assert IndexingState.skipped in await rebuilding
+        assert WorkState.skipped in await rebuilding
         assert await _passages(client, hub.id) == [("sencha", "fake-embedding")]
         assert await hub.answered_from() == ["sencha"]
         assert (await hub.read(page_id, hub.viewer))["content"] == "sencha"
@@ -203,9 +203,9 @@ async def test_a_newer_version_waiting_does_not_stop_the_rebuild_of_the_current_
         await hub.save(page_id, "sencha")
 
         # The rebuilds have waited longest: the current version gets its new passages, the save still waits.
-        assert [(await client.worker.step()).state for _ in range(rebuilds)] == [IndexingState.done] * rebuilds
+        assert [(await client.worker.step()).state for _ in range(rebuilds)] == [WorkState.done] * rebuilds
         assert await _passages(client, hub.id) == [("oolong", "new-model")]
-        assert await _attempts(client) == [IndexingState.done]
+        assert await _attempts(client) == [WorkState.done]
         assert await _passages(client, hub.id) == [("sencha", "new-model")]
 
 
@@ -238,7 +238,7 @@ async def test_the_reindex_endpoint_answers_before_any_work_is_done_and_every_cu
         # The starter page, the page, its PDF, the deleted page and the archived hub's page; not the image.
         assert reindexed.json() == {"versions": 5}
         assert await _passages(client) == before
-        assert set(await _attempts(client)) == {IndexingState.done}
+        assert set(await _attempts(client)) == {WorkState.done}
         after = await _passages(client)
         assert {model for _, model in after} == {"new-model"}
         assert [text for text, _ in after] == [text for text, _ in before]
@@ -269,16 +269,16 @@ async def test_a_rebuild_waiting_when_its_page_is_deleted_or_its_hub_archived_is
         assert archived.status_code == 200, archived.text
 
         # Every rebuild is done, of the deleted page and its file in the archived hub too; the new versions are not.
-        assert await _attempts(client) == [IndexingState.done] * rebuilds
+        assert await _attempts(client) == [WorkState.done] * rebuilds
         assert await _passages(client, hub.id) == [(text, "new-model") for text, _ in before]
 
         # What was left is queued by bringing the hub back and restoring the page, as without a rebuild.
         brought_back = await client.post(f"/admin/hubs/{hub.id}/bring-back", headers=hub.admin)
         assert brought_back.status_code == 200, brought_back.text
-        assert await _attempts(client) == [IndexingState.done]
+        assert await _attempts(client) == [WorkState.done]
         restored = await client.post(f"/hubs/{hub.id}/deleted-pages/{deleted_id}/restore", headers=hub.editor)
         assert restored.status_code == 200, restored.text
-        assert await _attempts(client) == [IndexingState.done]
+        assert await _attempts(client) == [WorkState.done]
         assert {"sencha", "pu-erh"} <= set(await hub.answered_from())
 
 
@@ -300,5 +300,5 @@ async def test_a_rebuild_in_a_workers_hands_when_its_page_is_deleted_and_its_hub
         assert archived.status_code == 200, archived.text
         embedding.answer.set()
 
-        assert set(await rebuilding) == {IndexingState.done}
+        assert set(await rebuilding) == {WorkState.done}
         assert ("oolong", "new-model") in await _passages(client, hub.id)

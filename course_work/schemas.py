@@ -14,6 +14,7 @@ from course_work.models import (
     User,
 )
 from course_work.services.attachments import is_image, is_searchable
+from course_work.services.indexing import IndexStatus
 from course_work.services.pages import (
     RESTORABLE_DAYS_AT_LEAST,
     RESTORABLE_DAYS_AT_MOST,
@@ -315,7 +316,9 @@ class IndexStatusPublic(BaseModel):
 
     model_config = ConfigDict(from_attributes=True)
 
-    state: Literal["queued", "indexing", "done", "failed", "held", "rejected", "skipped", "not_searchable"]
+    state: IndexStatus
+    # The version it is the index status of, which trying it again names.
+    version_id: UUID
     # When the version was saved.
     saved_at: datetime
     # Why it failed, in words its editor can act on; null unless failed.
@@ -370,11 +373,16 @@ class PagePublic(BaseModel):
 
     @classmethod
     def of_current(cls, current: CurrentPage) -> Self:
-        """The page as a viewer is served it: its current version, and nothing of a newer one."""
+        """The page as a viewer is served it: its current version, saved when and by whom it was, and nothing of a
+        newer one."""
+        version = current.version
         return cls.model_validate(current.page).model_copy(
             update={
-                "content": current.version.content,
-                "latest_version_number": current.version.version_number,
+                "content": version.content,
+                "updated_at": version.created_at,
+                "updated_by_id": version.created_by_id,
+                "updated_by": UserBrief.model_validate(version.created_by) if version.created_by else None,
+                "latest_version_number": version.version_number,
                 "parent_id": None if current.top_level else current.page.parent_id,
             }
         )
@@ -464,6 +472,7 @@ class AttachmentVersionPublic(BaseModel):
 
     model_config = ConfigDict(from_attributes=True)
 
+    id: UUID
     version_number: int
     file_size: int
     # The uploader's name, their email address when they have no name; null when that user is gone.
@@ -491,7 +500,7 @@ class NeedsAttentionEntry(BaseModel):
     # Null when that user is gone.
     saved_by: UserBrief | None
     saved_at: datetime
-    state: Literal["failed", "held"]
+    state: Literal[IndexStatus.failed, IndexStatus.held]
     # Why it failed, in words its editor can act on; null for a held version.
     reason: str | None
     # What the content scan matched, each with the passage it stood in; empty for a failed version.

@@ -504,6 +504,23 @@ describe("createFakeApi: who may do what, as the server decides it", () => {
   });
 });
 
+describe("createFakeApi: the indexing overview", () => {
+  it("orders the hubs as the server's hub directory does: by name, then by id", async () => {
+    const admin = fakeUser({ role: "admin" });
+    const hubs = [
+      fakeHub({ id: "hub-b", name: "Tea" }),
+      fakeHub({ id: "hub-c", name: "Coffee" }),
+      fakeHub({ id: "hub-a", name: "Tea" }),
+    ];
+    const api = createFakeApi({ users: [admin], currentUser: admin, hubs });
+
+    const overview = await api.indexing.overview();
+
+    expect(overview.hubs.map((h) => h.id)).toEqual(["hub-c", "hub-a", "hub-b"]);
+    expect((await api.hubs.directory()).map((h) => h.id)).toEqual(["hub-c", "hub-a", "hub-b"]);
+  });
+});
+
 describe("createFakeApi decides a lockout as the server does", () => {
   const LOCKED_OUT = {
     status: 429,

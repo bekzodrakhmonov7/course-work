@@ -1,7 +1,7 @@
 """Admin router — admin-only operations."""
 
 from collections.abc import Callable
-from datetime import datetime, timedelta
+from datetime import datetime
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -34,7 +34,13 @@ from course_work.schemas import (
     TwoStepSignInSettingsChange,
     TwoStepSignInSettingsPublic,
 )
-from course_work.services.indexing import HubIndexing, hurry_delayed_work, indexing_by_hub, write_rebuild_work
+from course_work.services.indexing import (
+    HubIndexing,
+    delayed_too_long,
+    hurry_delayed_work,
+    indexing_by_hub,
+    write_rebuild_work,
+)
 from course_work.services.pages import restorable_days, set_restorable_days
 from course_work.services.two_step_sign_in import TwoStepSignIn
 
@@ -90,10 +96,9 @@ async def indexing_overview(
                 else None,
             )
         )
-    delayed_since = [hub.oldest_delayed_saved_at for hub in by_hub.values() if hub.oldest_delayed_saved_at]
     return IndexingOverview(
         hubs=hubs,
-        delayed_too_long=bool(delayed_since) and now() - min(delayed_since) > timedelta(minutes=notice_minutes),
+        delayed_too_long=delayed_too_long(by_hub, now(), notice_minutes),
         delay_notice_minutes=notice_minutes,
     )
 

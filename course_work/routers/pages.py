@@ -31,7 +31,14 @@ from course_work.schemas import (
     PageVersionPublic,
     RejectionPublic,
 )
-from course_work.services.indexing import IndexStatus, TryAgainRefused, index_statuses_of_pages, newest, try_again
+from course_work.services.indexing import (
+    TryAgainRefused,
+    VersionIndexStatus,
+    index_statuses_of_pages,
+    last_rejected,
+    newest,
+    try_again,
+)
 from course_work.services.pages import Pages, VersionNotFound
 
 router = APIRouter(prefix="/hubs/{hub_id}/pages", tags=["pages"])
@@ -46,8 +53,8 @@ async def _for_editors(session: AsyncSession, page: Page) -> PagePublic:
     """The page as editors and hub administrators are served it: with the index status of its newest version, and the
     rejection of its last version if a hub administrator rejected it."""
     statuses = (await index_statuses_of_pages(session, [page.id]))[page.id]
-    last = statuses[max(statuses)]
-    rejection = RejectionPublic(version_number=max(statuses), note=last.note) if last.state == "rejected" else None
+    rejected = last_rejected(statuses)
+    rejection = None if rejected is None else RejectionPublic(version_number=rejected, note=statuses[rejected].note)
     return PagePublic.model_validate(page).model_copy(
         update={"index_status": IndexStatusPublic.model_validate(newest(statuses)), "rejection": rejection}
     )
@@ -121,7 +128,7 @@ async def list_page_versions(
     current_user: User = Depends(get_current_user),
 ) -> list[PageVersionPublic]:
     if await _require(session, hub_id, current_user, HUB_READ_ROLES) != HubRole.viewer:
-        versions = await pages.versions(hub_id, page_id)
+        versions = await pages.versions(hub_id, page_id, every_version=True)
         statuses = (await index_statuses_of_pages(session, [page_id]))[page_id]
         return [
             PageVersionPublic.model_validate(version).model_copy(
@@ -133,7 +140,7 @@ async def list_page_versions(
     current = await pages.current(hub_id, page_id)
     return [
         PageVersionPublic.model_validate(version).model_copy(update={"is_latest": version.id == current.version.id})
-        for version in await pages.versions(hub_id, page_id, been_current_only=True)
+        for version in await pages.versions(hub_id, page_id, every_version=False)
     ]
 
 
@@ -159,10 +166,11 @@ async def try_page_version_again(
     pages: Pages = Depends(get_pages),
     current_user: User = Depends(get_current_user),
     now: Callable[[], datetime] = Depends(get_now),
-) -> IndexStatus:
+) -> VersionIndexStatus:
     """Index a failed version again, while it is the newest of its page; 409 for any other version."""
     await require_to_change(session, hub_id, current_user)
-    version = next((v for v in await pages.versions(hub_id, page_id) if v.id == version_id), None)
+    versions = await pages.versions(hub_id, page_id, every_version=True)
+    version = next((v for v in versions if v.id == version_id), None)
     if version is None:
         raise VersionNotFound()
     try:

@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from course_work.deps import HUB_WRITE_ROLES, get_hub_or_404, require_hub_role
 from course_work.models import Hub, HubMembership, Page, User
-from course_work.services.indexing import cancel_waiting_work, queue_what_was_left
+from course_work.services.indexing import cancel_waiting_work, queue_the_newest
 
 
 def is_archived(hub: Hub) -> bool:
@@ -75,5 +75,6 @@ async def bring_hub_back(session: AsyncSession, hub: Hub, *, now: Callable[[], d
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This hub is not archived.")
     hub.archived_at = None
     hub.archived_by_id = None
-    await queue_what_was_left(session, and_(Page.hub_id == hub.id, Page.deletion_id.is_(None)), now())
+    in_view = and_(Page.hub_id == hub.id, Page.deletion_id.is_(None))
+    await queue_the_newest(session, pages=in_view, attachments=in_view, at=now())
     await session.commit()

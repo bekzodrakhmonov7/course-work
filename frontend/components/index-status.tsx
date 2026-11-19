@@ -1,11 +1,11 @@
 "use client";
 
-import type { IndexState, IndexStatus, ScanFragment } from "@/lib/api";
+import type { IndexStatus, IndexStatusPublic, ScanFragment } from "@/lib/api";
 import { useAsyncAction } from "@/components/ui/use-async-action";
 import { parseApiDate, timeAgo } from "@/lib/utils";
 
 /** How each index status reads (GLOSSARY "Index status"). */
-const READS: Record<IndexState, string> = {
+const READS: Record<IndexStatus, string> = {
   queued: "queued",
   indexing: "indexing",
   done: "done",
@@ -17,14 +17,14 @@ const READS: Record<IndexState, string> = {
 };
 
 /** The states a version is in because something is wrong with it, which read in Error. */
-const WRONG: IndexState[] = ["failed", "held", "rejected"];
+const WRONG: IndexStatus[] = ["failed", "held", "rejected"];
 
 /**
  * The index status of a version, for editors and hub administrators; nothing when the API served none, as to a viewer.
  * DESIGN.md: a pill in Label SM, Secondary on Surface Container High; failed, held and rejected in Error on Error
  * Container.
  */
-export function IndexStatusPill({ status }: { status?: IndexStatus | null }) {
+export function IndexStatusPill({ status }: { status?: IndexStatusPublic | null }) {
   if (!status) return null;
   const colours = WRONG.includes(status.state) ? "bg-[#FFDAD6] text-[#BA1A1A]" : "bg-[#DCE9FF] text-[#565E74]";
   return (
@@ -39,7 +39,7 @@ export function IndexStatusPill({ status }: { status?: IndexStatus | null }) {
 }
 
 export interface IndexStatusNoteProps {
-  status?: IndexStatus | null;
+  status?: IndexStatusPublic | null;
   /** Tries a failed version again; left out for a reader who may not, as in an archived hub. */
   onTryAgain?: () => Promise<void>;
 }

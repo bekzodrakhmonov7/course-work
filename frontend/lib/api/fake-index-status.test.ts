@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ApiError } from "./errors";
 import { createFakeApi, fakeHub, fakeMembership, fakePage, fakeUser } from "./fake";
+import type { IndexStatus, IndexStatusPublic } from "./types";
 
 /** The hub "Docs" with the current page "Sencha", its editor Ann and its viewer Vic; Ann is signed in. */
 function hubWithAViewer() {
@@ -96,6 +97,44 @@ describe("the fake API serves editors the index status of every version, as the 
     ]);
   });
 
+  it("queues the version a rejection leaves the newest, if it is overtaken, and the worker's step makes it current", async () => {
+    const { api, hubId, asVic } = hubWithAViewer();
+    const ann = api.state.currentUser!;
+    const ada = fakeUser({ email: "ada@example.com" });
+    api.state.users.push(ada);
+    api.state.members.push(fakeMembership(hubId, ada.id, "admin"));
+    const report = await api.attachments.upload(hubId, "sencha", pdf("oolong"));
+    api.makeCurrent();
+    // A clean version of each is overtaken by one the content scan holds.
+    await api.pages.update(hubId, "sencha", { content: "<p>gyokuro</p>" });
+    await api.pages.update(hubId, "sencha", { content: "<p>matcha</p>" });
+    await api.attachments.upload(hubId, "sencha", pdf("sencha"));
+    await api.attachments.upload(hubId, "sencha", pdf("assam"));
+    const statusOf = (version: { index_status?: IndexStatusPublic | null }, state: IndexStatus) =>
+      (version.index_status = { ...version.index_status!, state });
+    statusOf(api.state.versions.find((v) => v.version_number === 2)!, "skipped");
+    statusOf(api.state.versions.find((v) => v.version_number === 3)!, "held");
+    const [held, overtaken] = api.state.attachmentVersions[report.id];
+    statusOf(overtaken, "skipped");
+    statusOf(held, "held");
+
+    api.state.currentUser = ada;
+    for (const entry of await api.needsAttention.list(hubId)) await api.needsAttention.reject(hubId, entry.version_id, null);
+    api.state.currentUser = ann;
+
+    const pageStates = async () => (await api.pages.versions(hubId, "sencha")).map((v) => v.index_status?.state);
+    const attachmentStates = async () =>
+      (await api.attachments.versions(hubId, "sencha", report.id)).map((v) => v.index_status?.state);
+    expect(await pageStates()).toEqual(["queued", "rejected"]);
+    expect(await attachmentStates()).toEqual(["rejected", "queued", "done"]);
+    api.makeCurrent();
+    expect(await pageStates()).toEqual(["done", "rejected"]);
+    expect(await attachmentStates()).toEqual(["rejected", "done", "done"]);
+    expect((await asVic(() => api.pages.get(hubId, "sencha"))).content).toBe("<p>gyokuro</p>");
+    const [listed] = await asVic(() => api.attachments.list(hubId, "sencha"));
+    expect(listed.current_version_number).toBe(2);
+  });
+
   it("tries a failed attachment version again while it is the newest", async () => {
     const { api, hubId } = hubWithAViewer();
     const report = await api.attachments.upload(hubId, "sencha", pdf("oolong"));
@@ -104,7 +143,7 @@ describe("the fake API serves editors the index status of every version, as the 
     failed.index_status = { ...failed.index_status!, state: "failed", reason: "The file could not be read." };
     await api.attachments.upload(hubId, "sencha", pdf("sencha"));
 
-    await expect(api.attachments.tryAgain(hubId, "sencha", report.id, 1)).rejects.toMatchObject({
+    await expect(api.attachments.tryAgain(hubId, "sencha", report.id, failed.id)).rejects.toMatchObject({
       status: 409,
       message: "A newer version has been saved since. Only the newest version can be tried again.",
     });

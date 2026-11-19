@@ -15,17 +15,23 @@ from sqlalchemy import Update, and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from course_work.models import (
-    REJECTED_PAGE_VERSIONS,
     Attachment,
     AttachmentVersion,
-    IndexingState,
     IndexingWork,
     Page,
     PageVersion,
     User,
+    WorkState,
+    newest_version_number,
 )
 from course_work.services.content_scan import Fragment, described, record_decision
-from course_work.services.indexing import index_statuses_of_attachments, index_statuses_of_pages, newest_number
+from course_work.services.indexing import (
+    IndexStatus,
+    index_statuses_of_attachments,
+    index_statuses_of_pages,
+    newest_number,
+    queue_the_newest,
+)
 
 
 @dataclass(frozen=True)
@@ -48,7 +54,7 @@ class Entry:
     version_number: int
     saved_by: User | None
     saved_at: datetime
-    state: str
+    state: IndexStatus
     reason: str | None
     fragments: tuple[Fragment, ...]
 
@@ -69,11 +75,11 @@ async def needs_attention(session: AsyncSession, hub_id: UUID) -> list[Entry]:
     failures = select(IndexingWork).where(
         or_(
             and_(
-                IndexingWork.state == IndexingState.failed,
+                IndexingWork.state == WorkState.failed,
                 IndexingWork.rebuild.is_(False),
                 IndexingWork.taken_off_the_list.is_(False),
             ),
-            IndexingWork.state == IndexingState.held,
+            IndexingWork.state == WorkState.held,
         )
     )
     page_versions = (
@@ -98,7 +104,7 @@ async def needs_attention(session: AsyncSession, hub_id: UUID) -> list[Entry]:
         session, list({v.attachment_id for v, _, _, _ in attachment_versions})
     )
 
-    on_the_list = (IndexingState.failed, IndexingState.held)
+    on_the_list = (IndexStatus.failed, IndexStatus.held)
     entries = []
     for version, title, user in page_versions:
         statuses = of_pages[version.page_id]
@@ -122,11 +128,11 @@ async def needs_attention(session: AsyncSession, hub_id: UUID) -> list[Entry]:
 async def take_off_the_list(session: AsyncSession, hub_id: UUID, version_id: UUID) -> None:
     """Take the failed version off the hub's list, and commit; its index status stays failed. `NotOnTheList` unless
     it is on the list as failed."""
-    await _on_the_list(session, hub_id, version_id, IndexingState.failed)
+    await _on_the_list(session, hub_id, version_id, IndexStatus.failed)
     await session.execute(
         update(IndexingWork)
         .where(
-            IndexingWork.state == IndexingState.failed,
+            IndexingWork.state == WorkState.failed,
             or_(IndexingWork.page_version_id == version_id, IndexingWork.attachment_version_id == version_id),
         )
         .values(taken_off_the_list=True)
@@ -140,14 +146,14 @@ async def approve(session: AsyncSession, hub_id: UUID, version_id: UUID, *, by: 
     it. `Overtaken` if a newer save overtook it, and nothing is approved; `NotOnTheList` unless it is on the list as
     held."""
     try:
-        entry = await _on_the_list(session, hub_id, version_id, IndexingState.held)
+        entry = await _on_the_list(session, hub_id, version_id, IndexStatus.held)
     except NotOnTheList:
         if await _is_held_in(session, hub_id, version_id):
             raise Overtaken() from None
         raise
     # The fragments stay on the work, and its being approved approves them (`SearchIndex.make_current`).
     await session.execute(
-        _held_work_of(version_id).values(state=IndexingState.queued, approved=True, attempts=0, due_at=now)
+        _held_work_of(version_id).values(state=WorkState.queued, approved=True, attempts=0, due_at=now)
     )
     await session.commit()
     record_decision(_described(entry), hub_id, "approved", by.email, now)
@@ -156,21 +162,25 @@ async def approve(session: AsyncSession, hub_id: UUID, version_id: UUID, *, by: 
 async def reject(
     session: AsyncSession, hub_id: UUID, version_id: UUID, note: str | None, *, by: User, now: datetime
 ) -> None:
-    """Reject the held version as a whole, with `note` to its editor, and commit: it never becomes current. A page's
-    newest version is then the last one not rejected, which its editors are served and edit from. `NotOnTheList`
-    unless it is on the list as held."""
-    entry = await _on_the_list(session, hub_id, version_id, IndexingState.held)
-    await session.execute(_held_work_of(version_id).values(state=IndexingState.rejected, note=note))
-    if entry.attachment_id is None:
+    """Reject the held version as a whole, with `note` to its editor, and commit: it never becomes current. The newest
+    version of its page or attachment is then the last one not rejected, which a page's editors are served and edit
+    from; unless it is current or held, or work for it waits, work for it is written with the rejection, so that it
+    becomes current like any newest version. `NotOnTheList` unless it is on the list as held."""
+    entry = await _on_the_list(session, hub_id, version_id, IndexStatus.held)
+    await session.execute(_held_work_of(version_id).values(state=WorkState.rejected, note=note))
+    if entry.attachment_id is not None:
+        await queue_the_newest(session, attachments=Attachment.id == entry.attachment_id, at=now)
+    else:
+        await queue_the_newest(session, pages=Page.id == entry.page_id, at=now)
+        newest_number = newest_version_number(PageVersion, entry.page_id)
         newest = await session.scalar(
-            select(PageVersion)
-            .where(PageVersion.page_id == entry.page_id, PageVersion.id.not_in(REJECTED_PAGE_VERSIONS))
-            .order_by(PageVersion.version_number.desc())
-            .limit(1)
+            select(PageVersion).where(PageVersion.page_id == entry.page_id, PageVersion.version_number == newest_number)
         )
-        await session.execute(update(PageVersion).where(PageVersion.page_id == entry.page_id).values(is_latest=False))
-        if newest is not None:
-            await session.execute(update(PageVersion).where(PageVersion.id == newest.id).values(is_latest=True))
+        await session.execute(
+            update(PageVersion)
+            .where(PageVersion.page_id == entry.page_id)
+            .values(is_latest=func.coalesce(PageVersion.version_number == newest_number, False))
+        )
         # Not a change of the page: it keeps its place among the recently changed.
         await session.execute(
             update(Page)
@@ -181,7 +191,7 @@ async def reject(
     record_decision(_described(entry), hub_id, "rejected", by.email, now)
 
 
-async def _on_the_list(session: AsyncSession, hub_id: UUID, version_id: UUID, state: IndexingState) -> Entry:
+async def _on_the_list(session: AsyncSession, hub_id: UUID, version_id: UUID, state: IndexStatus) -> Entry:
     """The version's entry on the hub's list, as `state`; `NotOnTheList` otherwise."""
     for entry in await needs_attention(session, hub_id):
         if entry.version_id == version_id and entry.state == state:
@@ -199,7 +209,7 @@ async def _is_held_in(session: AsyncSession, hub_id: UUID, version_id: UUID) -> 
         .outerjoin(Attachment, Attachment.id == AttachmentVersion.attachment_id)
         .join(Page, Page.id == func.coalesce(PageVersion.page_id, Attachment.page_id))
         .where(
-            IndexingWork.state == IndexingState.held,
+            IndexingWork.state == WorkState.held,
             or_(IndexingWork.page_version_id == version_id, IndexingWork.attachment_version_id == version_id),
             Page.hub_id == hub_id,
             Page.deletion_id.is_(None),
@@ -212,7 +222,7 @@ async def _is_held_in(session: AsyncSession, hub_id: UUID, version_id: UUID) -> 
 def _held_work_of(version_id: UUID) -> Update:
     """The statement that changes the held work of the version."""
     return update(IndexingWork).where(
-        IndexingWork.state == IndexingState.held,
+        IndexingWork.state == WorkState.held,
         or_(IndexingWork.page_version_id == version_id, IndexingWork.attachment_version_id == version_id),
     )
 

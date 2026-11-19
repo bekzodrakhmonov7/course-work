@@ -123,7 +123,10 @@ async def test_a_version_tried_again_leaves_the_list_when_it_becomes_current_and
         page_id, report = await _a_page_with_a_failed_save_and_a_failed_upload(client, hub, extractor)
         failed_page_version = (await hub.versions(page_id, hub.editor))[0]
         page_try_again = f"/hubs/{hub.id}/pages/{page_id}/versions/{failed_page_version['id']}/try-again"
-        attachment_try_again = f"{hub.attachments_url(page_id)}/{report['id']}/versions/1/try-again"
+        [failed_attachment_version] = await hub.attachment_versions(page_id, report["id"], hub.editor)
+        attachment_try_again = (
+            f"{hub.attachments_url(page_id)}/{report['id']}/versions/{failed_attachment_version['id']}/try-again"
+        )
 
         # Still unreadable: both fail again and are on the list again.
         extractor.fail = True

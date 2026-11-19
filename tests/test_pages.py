@@ -37,7 +37,7 @@ async def test_a_new_page_has_one_version_and_it_is_the_latest(wiki: Wiki):
     assert (page.title, page.content) == ("Intro", "<p>hello</p>")
     assert page.created_by.id == wiki.author.id
     assert page.latest_version_number == 1
-    versions = await wiki.pages.versions(wiki.hub_id, page.id)
+    versions = await wiki.pages.versions(wiki.hub_id, page.id, every_version=True)
     assert [(v.version_number, v.title, v.content, v.is_latest) for v in versions] == [
         (1, "Intro", "<p>hello</p>", True)
     ]
@@ -103,7 +103,7 @@ async def test_a_page_is_found_only_in_its_own_hub(wiki: Wiki):
     with pytest.raises(PageNotFound):
         await wiki.pages.get(other_hub, page.id)
     with pytest.raises(PageNotFound):
-        await wiki.pages.versions(other_hub, page.id)
+        await wiki.pages.versions(other_hub, page.id, every_version=True)
 
 
 # ---------- save ----------
@@ -118,7 +118,7 @@ async def test_a_save_that_changes_the_text_adds_a_version(wiki: Wiki):
     assert (saved.title, saved.content, saved.latest_version_number) == ("Final", "second", 2)
     assert saved.created_by.id == wiki.author.id
     assert saved.updated_by.id == editor.id
-    versions = await wiki.pages.versions(wiki.hub_id, page.id)
+    versions = await wiki.pages.versions(wiki.hub_id, page.id, every_version=True)
     assert [(v.version_number, v.title, v.content, v.is_latest) for v in versions] == [
         (2, "Final", "second", True),
         (1, "Draft", "first", False),
@@ -147,7 +147,7 @@ async def test_a_save_that_changes_nothing_writes_nothing(wiki: Wiki):
 
     assert saved.latest_version_number == 1
     assert saved.updated_by.id == wiki.author.id
-    assert len(await wiki.pages.versions(wiki.hub_id, page.id)) == 1
+    assert len(await wiki.pages.versions(wiki.hub_id, page.id, every_version=True)) == 1
     assert await wiki.worker.step() is None
 
 
@@ -159,7 +159,7 @@ async def test_saving_a_page_with_a_link_unchanged_adds_no_version(wiki: Wiki):
     saved = await wiki.pages.save(wiki.hub_id, page.id, wiki.author, title="Linked", content=from_editor)
 
     assert saved.latest_version_number == 1
-    assert len(await wiki.pages.versions(wiki.hub_id, page.id)) == 1
+    assert len(await wiki.pages.versions(wiki.hub_id, page.id, every_version=True)) == 1
 
 
 async def test_a_saved_page_is_found_by_its_new_text_only(wiki: Wiki):
@@ -199,7 +199,7 @@ async def test_moving_a_page_changes_its_parent_and_nothing_else(wiki: Wiki):
 
     assert moved.parent_id == shelf.id
     assert (moved.title, moved.content, moved.latest_version_number) == ("Book", "text", 1)
-    assert len(await wiki.pages.versions(wiki.hub_id, page.id)) == 1
+    assert len(await wiki.pages.versions(wiki.hub_id, page.id, every_version=True)) == 1
     assert await wiki.worker.step() is None
 
 
@@ -256,13 +256,13 @@ async def test_restoring_a_version_adds_a_new_latest_version_with_its_text(wiki:
     editor = await add_user(wiki, "editor@example.com")
     page = await wiki.pages.create(wiki.hub_id, wiki.author, "Old title", "old text")
     await wiki.pages.save(wiki.hub_id, page.id, wiki.author, title="New title", content="new text")
-    first = (await wiki.pages.versions(wiki.hub_id, page.id))[-1]
+    first = (await wiki.pages.versions(wiki.hub_id, page.id, every_version=True))[-1]
 
     restored = await wiki.pages.restore(wiki.hub_id, page.id, first.id, editor)
 
     assert (restored.title, restored.content, restored.latest_version_number) == ("Old title", "old text", 3)
     assert restored.updated_by.id == editor.id
-    versions = await wiki.pages.versions(wiki.hub_id, page.id)
+    versions = await wiki.pages.versions(wiki.hub_id, page.id, every_version=True)
     assert [(v.version_number, v.title, v.content, v.is_latest) for v in versions] == [
         (3, "Old title", "old text", True),
         (2, "New title", "new text", False),
@@ -275,7 +275,7 @@ async def test_restoring_an_older_version_with_the_current_text_still_adds_a_ver
     page = await wiki.pages.create(wiki.hub_id, wiki.author, "Title", "A")
     await wiki.pages.save(wiki.hub_id, page.id, wiki.author, content="B")
     await wiki.pages.save(wiki.hub_id, page.id, wiki.author, content="A")
-    first = (await wiki.pages.versions(wiki.hub_id, page.id))[-1]
+    first = (await wiki.pages.versions(wiki.hub_id, page.id, every_version=True))[-1]
 
     restored = await wiki.pages.restore(wiki.hub_id, page.id, first.id, wiki.author)
 
@@ -285,11 +285,11 @@ async def test_restoring_an_older_version_with_the_current_text_still_adds_a_ver
 async def test_the_latest_version_cannot_be_restored(wiki: Wiki):
     page = await wiki.pages.create(wiki.hub_id, wiki.author, "Title", "text")
     await wiki.pages.save(wiki.hub_id, page.id, wiki.author, content="edited")
-    latest = (await wiki.pages.versions(wiki.hub_id, page.id))[0]
+    latest = (await wiki.pages.versions(wiki.hub_id, page.id, every_version=True))[0]
 
     with pytest.raises(AlreadyLatest):
         await wiki.pages.restore(wiki.hub_id, page.id, latest.id, wiki.author)
-    assert len(await wiki.pages.versions(wiki.hub_id, page.id)) == 2
+    assert len(await wiki.pages.versions(wiki.hub_id, page.id, every_version=True)) == 2
 
 
 async def test_only_a_version_of_the_page_itself_can_be_restored(wiki: Wiki):
@@ -297,7 +297,7 @@ async def test_only_a_version_of_the_page_itself_can_be_restored(wiki: Wiki):
     await wiki.pages.save(wiki.hub_id, page.id, wiki.author, content="mine, edited")
     other = await wiki.pages.create(wiki.hub_id, wiki.author, "Other", "other")
     await wiki.pages.save(wiki.hub_id, other.id, wiki.author, content="other, edited")
-    of_other = (await wiki.pages.versions(wiki.hub_id, other.id))[-1]
+    of_other = (await wiki.pages.versions(wiki.hub_id, other.id, every_version=True))[-1]
 
     with pytest.raises(VersionNotFound):
         await wiki.pages.restore(wiki.hub_id, page.id, of_other.id, wiki.author)
@@ -325,7 +325,7 @@ async def test_a_deleted_page_is_out_of_view_and_out_of_search(wiki: Wiki):
     with pytest.raises(PageNotFound):
         await wiki.pages.get(wiki.hub_id, page.id)
     with pytest.raises(PageNotFound):
-        await wiki.pages.versions(wiki.hub_id, page.id)
+        await wiki.pages.versions(wiki.hub_id, page.id, every_version=True)
     assert [p.id for p in await wiki.pages.of_hub(wiki.hub_id)] == [kept.id]
     assert await wiki.found("tea ceremony") == ["coffee roasting"]
 
@@ -389,7 +389,7 @@ async def test_the_starter_page_is_created_like_any_other_page(wiki: Wiki):
 
     assert page.title == "Getting Started"
     assert page.content.startswith("<p>Welcome to the Wiki System!</p>")
-    versions = await wiki.pages.versions(page.hub_id, page.id)
+    versions = await wiki.pages.versions(page.hub_id, page.id, every_version=True)
     assert [(v.version_number, v.is_latest) for v in versions] == [(1, True)]
     with pytest.raises(AlreadyLatest):
         await wiki.pages.restore(page.hub_id, page.id, versions[0].id, wiki.author)

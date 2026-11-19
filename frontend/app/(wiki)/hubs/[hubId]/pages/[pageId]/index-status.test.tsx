@@ -2,7 +2,7 @@ import "@/test/dialog-polyfills";
 import "@/test/tiptap-polyfills";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import type { HubRole, IndexStatus, UserPublic } from "@/lib/api";
+import type { HubRole, IndexStatusPublic, UserPublic } from "@/lib/api";
 import { fakeHub, fakeMembership, fakePage, fakeUser, fakeVersion, type FakeApi } from "@/lib/api/fake";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
 import { WikiProviders } from "@/components/shell";
@@ -64,7 +64,7 @@ async function saveSencha(api: FakeApi, me: UserPublic, hubId: string, pageId: s
 }
 
 /** The newest version's status, changed as the worker would leave it. */
-function workerLeaves(version: { index_status?: IndexStatus | null }, change: Partial<IndexStatus>) {
+function workerLeaves(version: { index_status?: IndexStatusPublic | null }, change: Partial<IndexStatusPublic>) {
   version.index_status = { ...version.index_status!, ...change };
 }
 
@@ -157,6 +157,36 @@ describe("the attachment list", () => {
     fireEvent.click(within(row("report.pdf")).getByRole("button", { name: "report.pdf" }));
     const versions = await screen.findByRole("list", { name: "Versions of report.pdf" });
     expect(within(versions).getByText("queued")).toBeTruthy();
+  });
+
+  it("after a rejection, Try again beside an attachment tries the last version not rejected", async () => {
+    const { api, me, hubId, pageId } = hubWithTea("editor");
+    const upload = (text: string) =>
+      asTheEditor(api, me, () => api.attachments.upload(hubId, pageId, new File([PDF + text], "report.pdf")));
+    const report = await upload("");
+    api.makeCurrent();
+    await upload("|sencha");
+    workerLeaves(api.state.attachmentVersions[report.id][0], { state: "failed", reason: "The file could not be read." });
+    await upload("|assam");
+    workerLeaves(api.state.attachmentVersions[report.id][0], { state: "held", fragments: HELD_BY });
+    api.state.users.push(ada);
+    api.state.members.push(fakeMembership(hubId, ada.id, "admin"));
+    api.state.currentUser = ada;
+    const [held] = await api.needsAttention.list(hubId);
+    await api.needsAttention.reject(hubId, held.version_id, null);
+    api.state.currentUser = me;
+    // The second version, the newest again, is indexed again and fails again.
+    const second = api.state.attachmentVersions[report.id][1];
+    workerLeaves(second, { state: "failed", reason: "The file could not be read." });
+
+    render(api);
+    const list = await screen.findByRole("list", { name: "Attachments" });
+    const row = within(list).getByText("report.pdf").closest("li")!;
+    expect(within(row).getByText("failed")).toBeTruthy();
+    fireEvent.click(within(row).getByRole("button", { name: "Try again" }));
+
+    await waitFor(() => expect(within(row).getByText("queued")).toBeTruthy());
+    expect(second.index_status?.state).toBe("queued");
   });
 });
 

@@ -11,7 +11,7 @@ import { FormModal } from "@/components/ui/form-modal";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { useAsyncAction } from "@/components/ui/use-async-action";
-import type { ApiClient, IndexStatus, NeedsAttentionEntry } from "@/lib/api";
+import type { ApiClient, IndexStatusPublic, NeedsAttentionEntry } from "@/lib/api";
 import { canActOnNeedsAttention, canSeeNeedsAttention } from "@/lib/permissions";
 import { displayName, formatDate } from "@/lib/utils";
 
@@ -50,7 +50,7 @@ export default function NeedsAttentionPage() {
   const tryAgain = (entry: NeedsAttentionEntry) => (client: ApiClient) =>
     entry.attachment_id === null
       ? client.pages.tryAgain(hubId, entry.page_id, entry.version_id)
-      : client.attachments.tryAgain(hubId, entry.page_id, entry.attachment_id, entry.version_number);
+      : client.attachments.tryAgain(hubId, entry.page_id, entry.attachment_id, entry.version_id);
 
   return (
     <>
@@ -100,7 +100,7 @@ export default function NeedsAttentionPage() {
                     </p>
                     {entry.state === "held" ? (
                       <div className="mt-1 space-y-1">
-                        <IndexStatusPill status={heldStatus(entry.saved_at)} />
+                        <IndexStatusPill status={heldStatus(entry)} />
                         {entry.fragments.map((fragment, i) => (
                           <ScanFragmentInContext key={i} fragment={fragment} />
                         ))}
@@ -166,9 +166,10 @@ export default function NeedsAttentionPage() {
 }
 
 /** The pill of a held entry: the list serves its state and its fragments, not a whole index status. */
-const heldStatus = (savedAt: string): IndexStatus => ({
+const heldStatus = (entry: NeedsAttentionEntry): IndexStatusPublic => ({
   state: "held",
-  saved_at: savedAt,
+  version_id: entry.version_id,
+  saved_at: entry.saved_at,
   reason: null,
   delayed: false,
   next_attempt_at: null,
