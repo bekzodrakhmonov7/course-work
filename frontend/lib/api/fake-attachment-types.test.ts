@@ -78,6 +78,18 @@ describe("uploading to the fake API, as to the server", () => {
     expect(api.state.attachments).toEqual([]);
   });
 
+  it("accepts a Markdown file that opens with HTML, which the other text types are refused for", async () => {
+    const { api, upload } = editorOfAPage();
+
+    for (const opening of ['<p align="center">\n  <img src="logo.png">\n</p>', "<div>\n\n# Tea\n</div>", "<!-- generated -->"]) {
+      expect(await upload("README.md", `${opening}\n# Tea`)).toMatchObject({ content_type: "text/markdown" });
+    }
+    for (const name of ["tea.csv", "tea.json", "tea.yaml"]) {
+      await expect(upload(name, "<html><body>tea</body></html>"), name).rejects.toMatchObject(DOES_NOT_MATCH);
+    }
+    expect(api.state.attachments.map((a) => a.filename)).toEqual(["README.md"]);
+  });
+
   it("refuses a file name that is not valid, before its type, and keeps a valid one trimmed", async () => {
     const { api, upload } = editorOfAPage();
 
@@ -87,6 +99,15 @@ describe("uploading to the fake API, as to the server", () => {
     expect(api.state.attachments).toEqual([]);
 
     expect(await upload("  notes.txt ", "tea")).toMatchObject({ filename: "notes.txt" });
+  });
+
+  it("counts a name's length in characters, as the server does, not in UTF-16 units", async () => {
+    const { upload } = editorOfAPage();
+    // 255 characters, of which 251 take two UTF-16 units each.
+    const longest = "🍵".repeat(251) + ".txt";
+
+    expect(await upload(longest, "tea")).toMatchObject({ filename: longest });
+    await expect(upload("🍵" + longest, "tea")).rejects.toMatchObject(NAME_NOT_VALID);
   });
 });
 

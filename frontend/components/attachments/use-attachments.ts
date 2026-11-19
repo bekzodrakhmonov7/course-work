@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useApi } from "@/components/auth-provider";
 import type { AttachmentPublic } from "@/lib/api";
 import { downloadAttachment } from "./download";
@@ -23,6 +23,10 @@ const SCAN_DELAY_MS = 50;
  * links download through the backend when clicked, and references the page
  * does not own are marked `data-unavailable`. Watches the container itself,
  * so callers never schedule a rescan.
+ *
+ * An attachment that gains a new current version (its `current_version_number`
+ * in `attachments` changes) is fetched again, and every image of it already
+ * shown shows the new version.
  *
  * Returns a callback ref to put on the container. A callback ref, not a
  * RefObject, because the container often mounts after the first render
@@ -52,7 +56,12 @@ export function useAttachments({
     return () => resolver.dispose();
   }, [resolver]);
 
-  const attachmentsKey = attachments.map((a) => a.id).join("\n");
+  // The images shown so far, with the attachment each shows: once shown, its `src` no longer names it.
+  const shown = useRef(new Map<HTMLElement, string>());
+  // The current version of each attachment as last seen, to tell when one gains a new version.
+  const versions = useRef(new Map<string, number>());
+
+  const attachmentsKey = attachments.map((a) => `${a.id}:${a.current_version_number}`).join("\n");
 
   useLayoutEffect(() => {
     if (!container || !api || !hubId || !pageId || !resolver) return;
@@ -60,18 +69,23 @@ export function useAttachments({
 
     const byId = new Map(attachments.map((a) => [a.id, a]));
     const knownIds = new Set(byId.keys());
+    for (const { id, current_version_number: version } of attachments) {
+      const seen = versions.current.get(id);
+      if (seen !== undefined && seen !== version) resolver.forget(id);
+      versions.current.set(id, version);
+    }
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
 
     function scan() {
       if (cancelled) return;
-      const found = findRefs(root);
+      const found = findRefs(root, shown.current);
       if (found.length === 0) return;
       const plan = resolver!.plan(
         found.map(({ id, kind }) => ({ id, kind })),
         knownIds
       );
-      applyPlan(found, plan, byId);
+      applyPlan(found, plan, byId, shown.current);
       if (plan.fetch.length > 0) {
         void resolver!.fetch(plan.fetch).then(() => {
           if (!cancelled) scan();
@@ -130,7 +144,8 @@ interface FoundElement extends FoundRef {
   el: HTMLElement;
 }
 
-function findRefs(container: HTMLElement): FoundElement[] {
+/** The attachment references in the container: those whose attribute names them, and the images shown. */
+function findRefs(container: HTMLElement, shown: Map<HTMLElement, string>): FoundElement[] {
   const els = container.querySelectorAll<HTMLElement>(
     `img[src^="${ATTACHMENT_REF_PREFIX}"], a[href^="${ATTACHMENT_REF_PREFIX}"]`
   );
@@ -140,13 +155,18 @@ function findRefs(container: HTMLElement): FoundElement[] {
     const id = parseAttachmentRef(el.getAttribute(kind === "image" ? "src" : "href"));
     if (id) found.push({ el, id, kind });
   }
+  for (const [el, id] of shown) {
+    if (!container.contains(el)) shown.delete(el);
+    else if (!parseAttachmentRef(el.getAttribute("src"))) found.push({ el, id, kind: "image" });
+  }
   return found;
 }
 
 function applyPlan(
   found: FoundElement[],
   plan: ResolvePlan,
-  byId: Map<string, AttachmentPublic>
+  byId: Map<string, AttachmentPublic>,
+  shown: Map<HTMLElement, string>
 ) {
   const urlById = new Map(plan.setSrc.map((s) => [s.id, s.url]));
   // By kind as well as id: an image reference can be unavailable while a file
@@ -163,7 +183,10 @@ function applyPlan(
 
     if (kind === "image") {
       const url = urlById.get(id);
-      if (url) showImage(el, url, byId.get(id));
+      if (url) {
+        showImage(el, url, byId.get(id));
+        shown.set(el, id);
+      }
     }
   }
 }

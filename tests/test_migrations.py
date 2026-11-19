@@ -179,3 +179,41 @@ async def test_every_attachment_becomes_an_attachment_with_one_current_version_a
     assert [tuple(row[1:]) for row in downgraded] == [
         (row[2], row[5], row[6], row[7]) for row in upgraded
     ]
+
+
+async def test_undone_an_attachment_of_several_versions_keeps_its_current_version(empty_schema):
+    def migrate(connection):
+        config = _alembic(connection)
+        command.upgrade(config, "head")
+        run = lambda sql, **values: connection.execute(text(sql), values)  # noqa: E731
+        run("INSERT INTO hubs (id, name) VALUES (gen_random_uuid(), 'Research')")
+        run("INSERT INTO pages (id, hub_id, title) SELECT gen_random_uuid(), id, 'Plans' FROM hubs")
+        attachment_id = run(
+            "INSERT INTO attachments (id, page_id, filename, folded_name, current_version_id) "
+            "SELECT gen_random_uuid(), id, 'Report.pdf', 'report.pdf', gen_random_uuid() FROM pages RETURNING id"
+        ).scalar()
+        # Version 2 is current: the one kept is the current version, neither the first nor the newest.
+        for number, size in ((1, 100), (2, 200), (3, 300)):
+            version_id = run(
+                "INSERT INTO attachment_versions (id, attachment_id, version_number, content_type, file_size, storage_path) "
+                "VALUES (gen_random_uuid(), :attachment_id, :number, 'application/pdf', :size, :path) RETURNING id",
+                attachment_id=attachment_id, number=number, size=size, path=f"hub/page/v{number}",
+            ).scalar()
+            if number == 2:
+                run("UPDATE attachments SET current_version_id = :version_id", version_id=version_id)
+
+        command.downgrade(config, "0014")
+        downgraded = run("SELECT id, filename, file_size, storage_path FROM attachments").all()
+        command.upgrade(config, "head")
+        upgraded_again = run(
+            "SELECT a.id, v.version_number, v.file_size, v.storage_path FROM attachments a "
+            "JOIN attachment_versions v ON v.attachment_id = a.id"
+        ).all()
+        return attachment_id, downgraded, upgraded_again
+
+    async with empty_schema.begin() as connection:
+        attachment_id, downgraded, upgraded_again = await connection.run_sync(migrate)
+
+    assert [tuple(row) for row in downgraded] == [(attachment_id, "Report.pdf", 200, "hub/page/v2")]
+    # Brought back, it is an attachment of one version again: the one it kept.
+    assert [tuple(row) for row in upgraded_again] == [(attachment_id, 1, 200, "hub/page/v2")]

@@ -209,7 +209,7 @@ Editor uses a **minimal full-width** layout:
 ### Wiki Editor (`/hubs/[hubId]/pages/[pageId]/edit`)
 - Minimal top bar: `h-12`, back arrow, hub name, Cancel/Save/Close buttons
 - Formatting toolbar: Bold, Italic, H1-H3, Lists, Blockquote, Code Block, Link, Attach (`p-1.5` icon buttons)
-- Attach opens the "Attach File" dialog. A picked file whose name the page already has, in any letter case, is announced under it on Primary Container (Body XS, On Surface Variant): "This file will become version N of report.pdf."; after such an upload the dialog says "Uploaded as version N of Report.pdf." with a "Done" button
+- Attach opens the "Attach File" dialog. A picked file whose name the page already has, in any letter case, is announced under it on Primary Container (Body XS, On Surface Variant): "This file will become version N of report.pdf."; after such an upload the dialog says "Uploaded as version N of Report.pdf." with a "Done" button. The dialog's button says "Upload & Insert", and the uploaded attachment is inserted at the cursor; when the picked file will become a new version of an attachment the content already shows or links, it says "Upload" instead, nothing is inserted, and the image or link already there shows the new version at once
 - The Attach dialog, once a file of a type that is not searchable is picked, says "The assistant will not answer from this file." under it (Body XS, On Surface Variant, with an info icon in Secondary); when both apply, both notices show
 - Single-pane Tiptap editor: `max-w-5xl`, 13px body, compact heading scale
 - Footer: word count (no Draft badge — no publish workflow in backend)

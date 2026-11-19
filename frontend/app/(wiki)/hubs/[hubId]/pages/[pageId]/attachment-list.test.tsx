@@ -203,6 +203,22 @@ describe("the page's list of attachments", () => {
     expect(downloadVersion).toHaveBeenCalledTimes(1);
   });
 
+  it("saves a version of a long name under the name the server gives it, shortened to 255 characters", async () => {
+    // 247 characters, each one character to the server though two UTF-16 units here.
+    const stem = "🍵".repeat(247);
+    const long = { ...REPORT, filename: `${stem}.pdf` };
+    renderThePage("viewer", { attachments: [long] });
+    const saved = savedFiles();
+    await attachmentList();
+
+    fireEvent.click(screen.getByRole("button", { name: long.filename }));
+    const versions = await screen.findByRole("list", { name: `Versions of ${long.filename}` });
+    fireEvent.click(within(versions).getByRole("button", { name: "Download version 2" }));
+
+    // The server keeps 255 - len(" (version 2)") - len(".pdf") = 239 characters of the stem.
+    await waitFor(() => expect(saved).toEqual([`${"🍵".repeat(239)} (version 2).pdf`]));
+  });
+
   it.each<HubRole>(["viewer", "editor"])(
     "lists and downloads attachments and their versions in an archived hub for a member with hub role %s",
     async (role) => {

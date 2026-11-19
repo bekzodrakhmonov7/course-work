@@ -7,10 +7,11 @@ import { Icon } from "@/components/ui/icon";
 import { Spinner } from "@/components/ui/spinner";
 import { useAsyncAction } from "@/components/ui/use-async-action";
 import { useResource } from "@/components/ui/use-resource";
-import { ApiError, type AttachmentPublic, type AttachmentVersionPublic } from "@/lib/api";
+import type { AttachmentPublic, AttachmentVersionPublic } from "@/lib/api";
 import { parseApiDate, timeAgo } from "@/lib/utils";
 import { formatSize } from "./allow-list";
 import { downloadAttachment, downloadAttachmentVersion } from "./download";
+import { signedIn } from "./signed-in";
 
 export interface AttachmentListProps {
   hubId: string;
@@ -29,7 +30,7 @@ export interface AttachmentListProps {
  * than one, how many attachment versions. Opening an entry lists its versions, newest first, each with a
  * download; the attachment itself downloads through its own route, which serves the current version.
  *
- * DESIGN.md: a card (white, Outline Variant border, lg radius) under a Label SM heading; names and metadata
+ * DESIGN.md: a card (white, Outline Variant border, lg radius, soft shadow) under a Label SM heading; names and metadata
  * in Body XS, On Surface and Secondary; the current version marked with a Tertiary badge.
  */
 export function AttachmentList({ hubId, pageId, mark, action }: AttachmentListProps) {
@@ -39,7 +40,7 @@ export function AttachmentList({ hubId, pageId, mark, action }: AttachmentListPr
 
   return (
     <section aria-labelledby="page-attachments" className="mt-8">
-      <h2 id="page-attachments" className="mb-2 text-[12px] font-semibold uppercase tracking-wider text-[#565E74]">
+      <h2 id="page-attachments" className="mb-2 text-[12px] font-semibold uppercase text-[#565E74]">
         Attachments
       </h2>
       {list.status === "loading" ? (
@@ -51,7 +52,7 @@ export function AttachmentList({ hubId, pageId, mark, action }: AttachmentListPr
       ) : (
         <ul
           aria-label="Attachments"
-          className="divide-y divide-[#D3E4FE] rounded-lg border border-[#C3C6D7] bg-white"
+          className="divide-y divide-[#D3E4FE] rounded-lg border border-[#C3C6D7] bg-white shadow-[0_4px_6px_-1px_rgba(0,0,0,0.1),0_2px_4px_-1px_rgba(0,0,0,0.06)]"
         >
           {list.data.map((attachment) => (
             <AttachmentEntry
@@ -80,7 +81,7 @@ interface EntryProps {
 function AttachmentEntry({ hubId, pageId, attachment, mark, action }: EntryProps & { mark: ReactNode; action: ReactNode }) {
   const api = useApi();
   const [open, setOpen] = useState(false);
-  const download = useDownload(() => downloadAttachment(requireApi(api), hubId, pageId, attachment.id, attachment.filename));
+  const download = useDownload(() => downloadAttachment(signedIn(api), hubId, pageId, attachment.id, attachment.filename));
 
   return (
     <li>
@@ -143,7 +144,7 @@ function VersionList({ hubId, pageId, attachment }: EntryProps) {
 function VersionEntry({ hubId, pageId, attachment, version }: EntryProps & { version: AttachmentVersionPublic }) {
   const api = useApi();
   const download = useDownload(() =>
-    downloadAttachmentVersion(requireApi(api), hubId, pageId, attachment, version.version_number)
+    downloadAttachmentVersion(signedIn(api), hubId, pageId, attachment, version.version_number)
   );
 
   return (
@@ -186,12 +187,7 @@ export function NotSearchableMark({ attachment }: { attachment: AttachmentPublic
 
 /** One download: pending while it runs, the refusal in its own words when it fails. */
 function useDownload(fetchAndSave: () => Promise<void>) {
-  return useAsyncAction(fetchAndSave, { fallback: "Could not download the file" });
-}
-
-function requireApi<T>(api: T | null): T {
-  if (!api) throw new ApiError("Authentication required", 401);
-  return api;
+  return useAsyncAction(fetchAndSave, { fallback: "Could not download the attachment" });
 }
 
 function DownloadButton({ label, pending, onClick }: { label: string; pending: boolean; onClick: () => void }) {

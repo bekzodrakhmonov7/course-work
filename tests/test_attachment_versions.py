@@ -7,6 +7,7 @@ from urllib.parse import unquote
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from tests.api import add_system_administrator
 from tests.fakes import FakeStorageService
@@ -301,6 +302,49 @@ async def test_two_uploads_of_one_name_arriving_together_end_as_two_versions_of_
     numbers = [1, 2, 3] if already_attached else [1, 2]
     assert sorted(v["version_number"] for v in versions) == numbers
     assert sorted((first.json()["current_version_number"], second.json()["current_version_number"])) == numbers[-2:]
+
+
+def _answer_only_once_both_are_committed(monkeypatch) -> None:
+    """Of the next two commits, the first returns only once the second is done, as an upload slow to answer."""
+    commit = AsyncSession.commit
+    committed = 0
+    both = asyncio.Event()
+
+    async def held(self: AsyncSession) -> None:
+        nonlocal committed
+        await commit(self)
+        committed += 1
+        if committed == 2:
+            both.set()
+        await both.wait()
+
+    monkeypatch.setattr(AsyncSession, "commit", held)
+
+
+@pytest.mark.parametrize("already_attached", [False, True])
+async def test_each_of_two_uploads_arriving_together_answers_the_number_of_the_version_it_created(
+    client: AsyncClient, fake_storage: FakeStorageService, monkeypatch, already_attached: bool
+):
+    ctx = await _hub_with_an_attachment(client, ("notes.txt", b"other file", "text/plain"))
+    if already_attached:
+        assert (await _upload(client, ctx, "report.pdf", PDF)).status_code == 201
+    _hold_uploads_until_all_are_stored(fake_storage, monkeypatch, uploads=2)
+    _answer_only_once_both_are_committed(monkeypatch)
+    sent = {"first": b"%PDF-1.4\n%first", "second": b"%PDF-1.4\n%second"}
+
+    answers = await asyncio.gather(
+        *(_upload(client, ctx, "report.pdf", data) for data in sent.values()), return_exceptions=True
+    )
+
+    monkeypatch.undo()
+    assert all(not isinstance(a, BaseException) and a.status_code == 201 for a in answers), answers
+    numbers = [answer.json()["current_version_number"] for answer in answers]
+    assert sorted(numbers) == ([2, 3] if already_attached else [1, 2])
+    # The version an answer names holds the bytes that upload sent.
+    attachment_url = f"{ctx['attachments_url']}/{answers[0].json()['id']}"
+    for number, data in zip(numbers, sent.values()):
+        fetched = await client.get(f"{attachment_url}/versions/{number}/download", headers=auth_header(ctx["editor_token"]))
+        assert fetched.content == data
 
 
 async def test_the_attachments_own_route_shows_the_current_version_of_an_image_inline_with_an_etag_that_changes(

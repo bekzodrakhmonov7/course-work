@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { FormModal } from "@/components/ui/form-modal";
 import { Modal } from "@/components/ui/modal";
 import { Icon } from "@/components/ui/icon";
 import { ErrorBanner } from "@/components/ui/error-banner";
 import { useApi } from "@/components/auth-provider";
+import { useResource } from "@/components/ui/use-resource";
 import type { AttachmentPublic } from "@/lib/api";
 import { attachmentTypeOf, foldedName } from "@/lib/attachment-types";
 import { checkFile, formatSize } from "./allow-list";
@@ -15,6 +16,8 @@ interface AttachFileModalProps {
   onClose: () => void;
   hubId: string;
   pageId: string;
+  /** The attachments the content being edited already shows or links: a new version of one is not inserted. */
+  shownOrLinked: ReadonlySet<string>;
   onUploaded: (attachment: AttachmentPublic) => void;
 }
 
@@ -28,12 +31,15 @@ interface ChosenFile {
  *
  * A file whose name the page already has becomes the next attachment version
  * of that attachment: the dialog says so once the file is picked, and after
- * the upload it stays open to say which version was created.
+ * the upload it stays open to say which version was created. When the content
+ * already shows or links that attachment, the button says "Upload": the
+ * reference there shows the new version, and nothing is inserted.
  */
 export function AttachFileModal({
   onClose,
   hubId,
   pageId,
+  shownOrLinked,
   onUploaded,
 }: AttachFileModalProps) {
   const api = useApi();
@@ -41,28 +47,19 @@ export function AttachFileModal({
   // Allow-list verdict for the picked file; a field error, not a submit error.
   const [pickError, setPickError] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
-  // The page's attachments, to tell a new version from a new attachment; none until they arrive.
-  const [onPage, setOnPage] = useState<AttachmentPublic[]>([]);
+  // The page's attachments, to tell a new version from a new attachment. Only to say what will happen:
+  // the server decides, and says afterwards what did.
+  const onPage = useResource((client) => client.attachments.list(hubId, pageId), [hubId, pageId], {
+    fallback: "Could not load the attachments",
+  });
   // The upload that made a new version of an attachment, said once the form is done.
   const newVersion = useRef<AttachmentPublic | null>(null);
   const [created, setCreated] = useState<AttachmentPublic | null>(null);
 
-  useEffect(() => {
-    if (!api) return;
-    let cancelled = false;
-    // Only to say what will happen: the server decides, and says afterwards what did.
-    api.attachments.list(hubId, pageId).then(
-      (attachments) => !cancelled && setOnPage(attachments),
-      () => {}
-    );
-    return () => {
-      cancelled = true;
-    };
-  }, [api, hubId, pageId]);
-
-  const sameName = chosen
-    ? onPage.find((a) => foldedName(a.filename) === foldedName(chosen.file.name))
-    : undefined;
+  const sameName =
+    chosen && onPage.status === "ready"
+      ? onPage.data.find((a) => foldedName(a.filename) === foldedName(chosen.file.name))
+      : undefined;
 
   function clearChoice() {
     setChosen(null);
@@ -120,13 +117,15 @@ export function AttachFileModal({
       isOpen
       onClose={closeOrSayWhichVersion}
       onSubmit={upload}
-      submitLabel="Upload & Insert"
+      submitLabel={sameName && shownOrLinked.has(sameName.id) ? "Upload" : "Upload & Insert"}
       pendingLabel="Uploading..."
       submitIcon="upload"
       disabled={!api || !chosen}
       errorFallback="Failed to upload file"
     >
       <ErrorBanner message={pickError} />
+      {/* Without the page's attachments the dialog cannot tell a new version; the upload still can. */}
+      <ErrorBanner message={onPage.status === "error" ? onPage.error.message : ""} />
 
       <input
         ref={inputRef}

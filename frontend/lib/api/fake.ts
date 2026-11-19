@@ -63,6 +63,11 @@ export interface FakeApiState {
    * any has one: version 1, current, as large as the attachment.
    */
   attachmentVersions: Record<string, AttachmentVersionPublic[]>;
+  /**
+   * The bytes of each uploaded attachment version, by `attachmentBytesKey`. A version seeded without any
+   * downloads as the attachment's name.
+   */
+  attachmentBytes: Record<string, Blob>;
   sessions: ChatSessionPublic[];
   messages: ChatMessagePublic[];
   /** Events the assistant streams back for every sent message. */
@@ -95,6 +100,9 @@ export interface FakeApiState {
 export interface FakeApi extends ApiClient {
   state: FakeApiState;
 }
+
+/** Where `FakeApiState.attachmentBytes` keeps the bytes of one attachment version. */
+export const attachmentBytesKey = (attachmentId: string, versionNumber: number) => `${attachmentId}/${versionNumber}`;
 
 const now = () => new Date().toISOString();
 let seq = 0;
@@ -204,6 +212,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     archivedBy: {},
     attachments: [],
     attachmentVersions: {},
+    attachmentBytes: {},
     sessions: [],
     messages: [],
     chatReplies: [{ type: "token", content: "Hello" }, { type: "done" }],
@@ -312,15 +321,25 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
       },
     ];
   /**
-   * Refuse a change of a page or an attachment in an archived hub, as the server does: the hub role first, so
+   * Refuse a change of a page in an archived hub, as the server does: the hub role first, so
    * someone who may not change pages anyway is answered as in any hub, then "Hub is read-only".
-   * shortcut: in a hub that is not archived the fake still accepts a change from anyone signed in.
+   * shortcut: in a hub that is not archived the fake still accepts a change of a page from anyone signed in.
    */
   const requireChangeable = (hubId: string): void => {
-    if (!isArchived(hubId)) return;
-    if (requireMember(hubId).role === "viewer") throw new ApiError("Insufficient hub role", 403);
-    throw new ApiError("Hub is read-only", 403);
+    if (isArchived(hubId)) requireToChange(hubId);
   };
+  /**
+   * Refuse a change of an attachment as the server does (`require_to_change`): membership, then a hub role
+   * that changes pages and attachments, then a hub that is not archived.
+   */
+  const requireToChange = (hubId: string): void => {
+    if (requireMember(hubId).role === "viewer") throw new ApiError("Insufficient hub role", 403);
+    if (isArchived(hubId)) throw new ApiError("Hub is read-only", 403);
+  };
+  /** The bytes of one version of the attachment; one seeded without any downloads as the attachment's name. */
+  const bytesOf = (attachment: AttachmentPublic, versionNumber: number): Blob =>
+    state.attachmentBytes[attachmentBytesKey(attachment.id, versionNumber)] ??
+    new Blob([attachment.filename], { type: attachment.content_type });
 
   /** Whether the hub has a hub administrator who is not deactivated, optionally one besides `otherThan`. */
   const hasActiveHubAdministrator = (hubId: string, otherThan?: string) =>
@@ -763,11 +782,13 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     attachments: {
       upload: async (hubId, pageId, file) => {
         const user = requireUser();
-        requireChangeable(hubId);
+        requireToChange(hubId);
         const target = page(hubId, pageId);
         // As the server does: the name's extension tells the type, whatever type the browser gave the file.
         const { filename, kind } = await judgeUpload(file);
         const at = now();
+        // Kept as the server stores it: under the type its name tells, whatever type the browser gave the file.
+        const bytes = new Blob([file], { type: kind.contentType });
         const version = (number: number): AttachmentVersionPublic => ({
           version_number: number,
           file_size: file.size,
@@ -783,6 +804,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
           const earlier = versionsOf(named).map((v) => ({ ...v, is_current: false }));
           const added = version(Math.max(...earlier.map((v) => v.version_number)) + 1);
           state.attachmentVersions[named.id] = [added, ...earlier];
+          state.attachmentBytes[attachmentBytesKey(named.id, added.version_number)] = bytes;
           const changed: Partial<AttachmentPublic> = {
             filename,
             file_size: file.size,
@@ -812,6 +834,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         state.attachments.push(created);
         target.attachments.push(created);
         state.attachmentVersions[created.id] = [version(1)];
+        state.attachmentBytes[attachmentBytesKey(created.id, 1)] = bytes;
         return created;
       },
       list: async (hubId, pageId) => {
@@ -824,7 +847,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
       download: async (hubId, pageId, attachmentId) => {
         // As the backend does: the bytes are for the hub's current members, image or not.
         const att = attachmentToRead(hubId, pageId, attachmentId);
-        return new Blob([att.filename], { type: att.content_type });
+        return bytesOf(att, att.current_version_number);
       },
       versions: async (hubId, pageId, attachmentId) => [
         ...versionsOf(attachmentToRead(hubId, pageId, attachmentId)),
@@ -832,12 +855,11 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
       downloadVersion: async (hubId, pageId, attachmentId, versionNumber) => {
         const att = attachmentToRead(hubId, pageId, attachmentId);
         if (!versionsOf(att).some((v) => v.version_number === versionNumber)) throw notFound("Attachment version");
-        return new Blob([att.filename], { type: att.content_type });
+        return bytesOf(att, versionNumber);
       },
       remove: async (hubId, pageId, attachmentId) => {
         // As the server does: membership, then the hub role, then an archived hub, then the attachment.
-        if (requireMember(hubId).role === "viewer") throw new ApiError("Insufficient hub role", 403);
-        requireChangeable(hubId);
+        requireToChange(hubId);
         const onPage = state.pages.find((p) => p.hub_id === hubId && p.id === pageId);
         const doomed =
           state.attachments.find((a) => a.id === attachmentId && a.page_id === onPage?.id) ??
@@ -845,6 +867,9 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         // Every version goes with it.
         state.attachments = state.attachments.filter((a) => a !== doomed);
         onPage!.attachments = onPage!.attachments.filter((a) => a.id !== doomed.id);
+        for (const { version_number } of versionsOf(doomed)) {
+          delete state.attachmentBytes[attachmentBytesKey(doomed.id, version_number)];
+        }
         delete state.attachmentVersions[doomed.id];
       },
     },

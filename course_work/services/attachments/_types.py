@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from course_work.config import Settings
+
 MB = 1024 * 1024
 
 
@@ -20,6 +22,11 @@ class AttachmentLimits:
     """The largest attachment."""
     largest_unpacked_mb: int
     """The largest a Word, Excel or PowerPoint file may unpack to, by the sizes its archive declares."""
+
+    @classmethod
+    def from_settings(cls, settings: Settings) -> AttachmentLimits:
+        """The limits the installation's configuration sets."""
+        return cls(settings.largest_attachment_mb, settings.largest_unpacked_attachment_mb)
 
     @property
     def largest_bytes(self) -> int:
@@ -42,6 +49,8 @@ class AttachmentType:
     is_image: bool = False
     is_text: bool = False
     """Whether it is text, checked as UTF-8; the others are checked against a signature."""
+    may_open_with_markup: bool = False
+    """For text: whether it may open as HTML does, as Markdown may. The other text types are refused when they do."""
     archive_folder: str | None = None
     """For Word, Excel and PowerPoint, which share the ZIP signature: the folder
     of the archive that tells them apart ("word/")."""
@@ -59,8 +68,10 @@ def _office(content_type: str, extension: str, archive_folder: str) -> Attachmen
     return AttachmentType(content_type, (extension,), searchable=True, archive_folder=archive_folder)
 
 
-def _text(content_type: str, *extensions: str) -> AttachmentType:
-    return AttachmentType(content_type, extensions, searchable=True, is_text=True)
+def _text(content_type: str, *extensions: str, may_open_with_markup: bool = False) -> AttachmentType:
+    return AttachmentType(
+        content_type, extensions, searchable=True, is_text=True, may_open_with_markup=may_open_with_markup
+    )
 
 
 # SVG, HTML and XML are left out on purpose: a browser runs what they carry.
@@ -72,7 +83,8 @@ ATTACHMENT_TYPES: tuple[AttachmentType, ...] = (
     _office("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "xlsx", "xl/"),
     _office("application/vnd.openxmlformats-officedocument.presentationml.presentation", "pptx", "ppt/"),
     _document("application/rtf", "rtf", searchable=False),
-    _text("text/markdown", "md"),
+    # Markdown may hold HTML, and a README often opens with it.
+    _text("text/markdown", "md", may_open_with_markup=True),
     _text("text/plain", "txt"),
     _text("text/csv", "csv"),
     _text("application/json", "json"),
@@ -104,11 +116,16 @@ def attachment_type(filename: str) -> AttachmentType | None:
 
 def is_image(content_type: str | None) -> bool:
     """Whether an attachment stored with this content type is shown as an image."""
-    kind = _BY_CONTENT_TYPE.get((content_type or "").lower())
+    kind = _stored_as(content_type)
     return kind is not None and kind.is_image
 
 
 def is_searchable(content_type: str | None) -> bool:
     """Whether the search index takes passages from an attachment stored with this content type."""
-    kind = _BY_CONTENT_TYPE.get((content_type or "").lower())
+    kind = _stored_as(content_type)
     return kind is not None and kind.searchable
+
+
+def _stored_as(content_type: str | None) -> AttachmentType | None:
+    """The attachment type an attachment stored with this content type is of; None for one the table lacks."""
+    return _BY_CONTENT_TYPE.get((content_type or "").lower())

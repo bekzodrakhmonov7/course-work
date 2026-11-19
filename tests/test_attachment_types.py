@@ -212,6 +212,34 @@ async def test_a_file_named_as_text_that_holds_markup_or_is_not_utf_8_text_is_re
     assert await listed() == []
 
 
+@pytest.mark.parametrize("name", ["tea.csv", "tea.json", "tea.yaml"])
+async def test_csv_json_and_yaml_that_open_as_markup_are_refused_as_plain_text_is(client: AsyncClient, name: str):
+    upload, listed = await _upload_place(client)
+
+    _refused(await upload(name, b"<html><body>tea</body></html>"), 415, DOES_NOT_MATCH)
+    assert await listed() == []
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        b'<p align="center">\n  <img src="logo.png">\n</p>\n\n# Tea',
+        b"<div>\n\n# Tea\n\n</div>",
+        b"<!-- generated -->\n# Tea",
+        b"<a name=\"top\"></a>\n# Tea",
+    ],
+    ids=["centred paragraph", "div", "comment", "anchor"],
+)
+async def test_a_markdown_file_that_opens_with_html_is_accepted(client: AsyncClient, data: bytes):
+    upload, listed = await _upload_place(client)
+
+    uploaded = await upload("README.md", data)
+
+    assert uploaded.status_code == 201, uploaded.text
+    assert uploaded.json()["content_type"] == "text/markdown"
+    assert len(await listed()) == 1
+
+
 @pytest.mark.parametrize(
     "name, data",
     [

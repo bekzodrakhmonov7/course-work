@@ -14,29 +14,44 @@ export interface AttachmentType {
   searchable: boolean;
   isImage: boolean;
   isText: boolean;
+  /** For text: whether it may open as HTML does, as Markdown may. The other text types are refused when they do. */
+  mayOpenWithMarkup: boolean;
+  /**
+   * For Word, Excel and PowerPoint, which share the ZIP signature: the folder of the archive that tells them
+   * apart ("word/"); null for the others.
+   */
+  archiveFolder: string | null;
 }
 
 const type = (
   contentType: string,
   extensions: string[],
-  kind: "document" | "text" | "image" = "document",
+  kind: "document" | "text" | "markdown" | "image" = "document",
   searchable = kind !== "image"
-) => ({
+): AttachmentType => ({
   contentType,
   extensions,
   searchable,
   isImage: kind === "image",
-  isText: kind === "text",
+  isText: kind === "text" || kind === "markdown",
+  mayOpenWithMarkup: kind === "markdown",
+  archiveFolder: null,
+});
+
+const office = (contentType: string, extension: string, archiveFolder: string): AttachmentType => ({
+  ...type(contentType, [extension]),
+  archiveFolder,
 });
 
 export const ATTACHMENT_TYPES: readonly AttachmentType[] = [
   type("application/pdf", ["pdf"]),
-  type("application/vnd.openxmlformats-officedocument.wordprocessingml.document", ["docx"]),
+  office("application/vnd.openxmlformats-officedocument.wordprocessingml.document", "docx", "word/"),
   type("application/msword", ["doc"], "document", false),
-  type("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", ["xlsx"]),
-  type("application/vnd.openxmlformats-officedocument.presentationml.presentation", ["pptx"]),
+  office("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "xlsx", "xl/"),
+  office("application/vnd.openxmlformats-officedocument.presentationml.presentation", "pptx", "ppt/"),
   type("application/rtf", ["rtf"], "document", false),
-  type("text/markdown", ["md"], "text"),
+  // Markdown may hold HTML, and a README often opens with it.
+  type("text/markdown", ["md"], "markdown"),
   type("text/plain", ["txt"], "text"),
   type("text/csv", ["csv"], "text"),
   type("application/json", ["json"], "text"),
@@ -47,13 +62,20 @@ export const ATTACHMENT_TYPES: readonly AttachmentType[] = [
   type("image/webp", ["webp"], "image"),
 ];
 
+/** The longest name an attachment may have, in characters (Unicode code points), as the server counts them. */
+export const LONGEST_NAME = 255;
+
+/** The characters of `text` as the server counts them: code points, not UTF-16 units. */
+export const characters = (text: string): string[] => Array.from(text);
+
 export const ACCEPTED_EXTENSIONS: readonly string[] = ATTACHMENT_TYPES.flatMap((t) => t.extensions);
 
 /** The reasons the server refuses a file, word for word. */
 export const NOT_ACCEPTED = `This type of file is not accepted. Accepted: ${ACCEPTED_EXTENSIONS.join(", ")}.`;
 export const DOES_NOT_MATCH = "The content of this file does not match its name.";
 export const NAME_NOT_VALID = "This file name is not valid.";
-export const tooLarge = (megabytes: number) => `This file is too large. The limit is ${megabytes} MB.`;
+export const tooLarge = (megabytes: number, { whenUnpacked = false } = {}) =>
+  `This file is too large${whenUnpacked ? " when unpacked" : ""}. The limit is ${megabytes} MB.`;
 
 /** What follows the last dot of the name, lower case; "" when there is no extension. */
 export function extensionOf(name: string): string {

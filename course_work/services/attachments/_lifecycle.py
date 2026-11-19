@@ -21,7 +21,7 @@ from sqlalchemy.orm import aliased
 
 from course_work.models import Attachment, AttachmentVersion, Page, User
 
-from ._names import folded, with_version
+from ._names import LONGEST_NAME, folded, with_version
 from ._types import ACCEPTED_EXTENSIONS, AttachmentLimits, AttachmentType, attachment_type, extension_of
 
 logger = logging.getLogger(__name__)
@@ -149,9 +149,9 @@ class Attachments:
         accepted attachment type; it is no larger than the largest attachment,
         whatever its type, and its bytes are what the extension says. The Content-Type an upload
         declares plays no part. The attachment types (`ATTACHMENT_TYPES`) are
-        the one table of what may be an attachment. Which of them have text
-        to search is not kept there: the search index's extractor knows what
-        it can read, and an attachment it cannot read simply has no passages;
+        the one table of what may be an attachment, and of which of them are
+        searchable: the search index asks it (`is_searchable`), and an
+        attachment of a type that is not searchable has no passages;
       - an attachment never exists without its bytes: adding stores the bytes
         before the row, deleting removes the row before the bytes. Bytes may
         outlive their row (they are logged, and nothing refers to them);
@@ -261,7 +261,8 @@ class Attachments:
         filename: str | None,
         data: bytes,
     ) -> Attachment:
-        """Attach `data` to the page under `filename`, trimmed, and return the attachment as it now is.
+        """Attach `data` to the page under `filename`, trimmed, and return the attachment as this upload left
+        it: its current version is the one this upload created, whatever upload commits after it.
 
         The name must be valid (`FileNameNotValid`), its extension must tell an
         accepted attachment type (`UnsupportedType`), the file must be no larger
@@ -311,6 +312,9 @@ class Attachments:
                             created_by_id=author_id,
                         ),
                     )
+                    # Read while the attachment is still locked: the answer names the version this upload
+                    # created, though another upload may make a newer one current once this one commits.
+                    await self._session.refresh(attachment)
                     await self._session.commit()
                     break
                 except IntegrityError:
@@ -322,7 +326,6 @@ class Attachments:
             await self._session.rollback()
             await _erase_bytes(self._storage, [path])
             raise
-        await self._session.refresh(attachment)
         self._defer(self._search_index.sync_attachment, attachment.id)
         return attachment
 
@@ -477,7 +480,7 @@ def _accepted(filename: str, data: bytes, limits: AttachmentLimits) -> Attachmen
 def _holds(kind: AttachmentType, data: bytes) -> bool:
     """Whether `data` is content of the attachment type `kind`."""
     if kind.is_text:
-        return _is_plain_text(data)
+        return _is_text(data, may_open_with_markup=kind.may_open_with_markup)
     if kind.archive_folder is not None:
         return _is_office_file(data, kind.archive_folder)
     seen = filetype.guess(data[:4096])
@@ -494,8 +497,9 @@ _MARKUP_OPENINGS = (
 _AFTER_A_TAG = (" ", "\t", "\n", "\r", "\f", ">", "/")
 
 
-def _is_plain_text(data: bytes) -> bool:
-    """Whether `data` is text as the text types hold it: UTF-8, no NUL byte, not markup.
+def _is_text(data: bytes, *, may_open_with_markup: bool) -> bool:
+    """Whether `data` is text as the text types hold it: UTF-8, no NUL byte and, unless it
+    `may_open_with_markup` as Markdown may, not opening as markup.
 
     A leading byte-order mark is allowed. Nothing else is parsed: JSON or YAML
     that is not well-formed is still text.
@@ -506,7 +510,9 @@ def _is_plain_text(data: bytes) -> bool:
         text = data.decode("utf-8-sig")
     except UnicodeDecodeError:
         return False
-    start = text.lstrip(" \t\n\r\f")[:32].lower()
+    if may_open_with_markup:
+        return True
+    start =text.lstrip(" \t\n\r\f")[:32].lower()
     if start.startswith("<?xml"):
         return False
     return not any(
@@ -540,13 +546,13 @@ def _valid_name(raw: str | None) -> str:
     The name is shown to readers and sent in the Content-Disposition header.
     It is never part of a path in storage. A name that is not valid is
     refused (`FileNameNotValid`): one that, trimmed, is empty, has no
-    extension, is longer than 255 characters, or holds a path separator or a
+    extension, is longer than `LONGEST_NAME` characters, or holds a path separator or a
     control character.
     """
     name = (raw or "").strip()
     if (
         not extension_of(name)
-        or len(name) > 255
+        or len(name) > LONGEST_NAME
         or any(c in "/\\" or unicodedata.category(c) == "Cc" for c in name)
     ):
         raise FileNameNotValid()
