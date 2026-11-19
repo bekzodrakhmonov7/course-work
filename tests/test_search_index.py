@@ -12,9 +12,7 @@ from datetime import datetime, timezone
 import pytest
 from sqlalchemy import delete, func, select, update
 
-from course_work.models import Attachment, AttachmentVersion, Deletion, Hub, Page, PageVersion
-from course_work.services.ai.factory import Use
-from course_work.services.ai.model_policy import GivenModel
+from course_work.models import Attachment, AttachmentVersion, Deletion, Hub, HubModelPolicy, Page, PageVersion
 from tests.api import add_first_system_administrator, auth_header, login, run_the_worker, wiki_client
 from tests.fakes import (
     FailingEmbedding,
@@ -659,26 +657,22 @@ async def test_the_rarity_of_a_word_is_counted_over_passages_of_the_hubs_embeddi
     assert [p.text for p in await index.word_search("tea", [hub_id], limit=50)] == ["tea"]
 
 
-class HubsOfTheCloudEmbeddingModel:
-    """The module that gives a model, giving the cloud provider's embedding model to the hubs in `hubs`.
-
-    shortcut: stands in for a hub's own embedding model until hubs have one (ticket 03); then set the hub's own."""
-
-    def __init__(self, providers: FakeProviders, hubs: set[uuid.UUID]):
-        self._policy, self._cloud, self._hubs = providers.policy, providers.cloud, hubs
-
-    async def model(self, hub_id: uuid.UUID, use: Use) -> GivenModel:
-        if use is Use.embedding and hub_id in self._hubs:
-            return GivenModel(self._cloud.embedding, "cloud", "cloud-embedding", "cloud")
-        return await self._policy.model(hub_id, use)
-
-
 async def hubs_of_two_embedding_models(sessions):
     """A search index, a hub of the on-premises embedding model and one of the cloud one, both of 16 dimensions, each
     holding "oolong"; and the fake registry."""
     providers = FakeProviders(sessions)
     local_hub, cloud_hub = await add_hub(sessions, "Local"), await add_hub(sessions, "Cloud")
-    providers.policy = HubsOfTheCloudEmbeddingModel(providers, {cloud_hub})
+    async with sessions() as session:
+        await session.execute(
+            update(Hub)
+            .where(Hub.id == cloud_hub)
+            .values(
+                model_policy=HubModelPolicy.any_configured_provider,
+                embedding_provider="cloud",
+                embedding_model="cloud-embedding",
+            )
+        )
+        await session.commit()
     index = make_search_index(sessions, providers=providers)
     for hub_id in (local_hub, cloud_hub):
         await index_page(index, sessions, await add_page(sessions, hub_id, "oolong"))

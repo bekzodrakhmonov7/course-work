@@ -132,6 +132,7 @@ async def test_a_new_hub_is_local_only_with_the_installations_defaults_and_may_c
             {**LOCAL_ANSWERING, "purpose": "answering", "location": "on_premises"},
             {**LOCAL_EMBEDDING, "purpose": "embedding", "location": "on_premises"},
         ],
+        "maintenance": None,
     }
 
 
@@ -227,6 +228,14 @@ async def test_setting_the_policy_to_any_configured_provider_changes_no_model(cl
         ),
         ({"answering_model": LOCAL_EMBEDDING}, '"fake-embedding" of provider "local" is not a registered answering model'),
         ({"scan_model": LOCAL_EMBEDDING}, '"fake-embedding" of provider "local" is not a registered answering model'),
+        (
+            {"embedding_model": {"provider": "cloud", "name": "cloud-embedding"}},
+            '"cloud-embedding" of provider "cloud" is not permitted by the hub\'s model policy',
+        ),
+        (
+            {"embedding_model": LOCAL_ANSWERING},
+            '"local-answering" of provider "local" is not a registered embedding model',
+        ),
     ],
 )
 async def test_a_model_the_policy_does_not_permit_or_not_registered_for_the_use_is_refused_and_nothing_changes(
@@ -352,10 +361,15 @@ async def test_each_change_is_written_as_a_security_event_with_who_and_when(clie
     await _change(hub, scan_model=LOCAL_ANSWERING)
     second_at = client.clock.now.isoformat()
     await _change(hub, answering_model={"provider": "local", "name": "no-such-model"})
+    client.clock.pass_(hours=1)
+    await _change(hub, embedding_model={"provider": "cloud", "name": "cloud-embedding"})
+    third_at = client.clock.now.isoformat()
 
     assert [r.getMessage() for r in caplog.records if r.getMessage().startswith("Model settings")] == [
         f"Model settings of hub {hub.id} changed by 'admin@example.com' at {first_at}: policy any_configured_provider, "
-        "answering model cloud/cloud-answering, scan's model the answering model",
+        "answering model cloud/cloud-answering, embedding model local/fake-embedding, scan's model the answering model",
         f"Model settings of hub {hub.id} changed by 'admin@example.com' at {second_at}: policy any_configured_provider, "
-        "answering model cloud/cloud-answering, scan's model local/local-answering",
+        "answering model cloud/cloud-answering, embedding model local/fake-embedding, scan's model local/local-answering",
+        f"Model settings of hub {hub.id} changed by 'admin@example.com' at {third_at}: policy any_configured_provider, "
+        "answering model cloud/cloud-answering, embedding model cloud/cloud-embedding, scan's model local/local-answering",
     ]

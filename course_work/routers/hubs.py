@@ -11,6 +11,8 @@ from course_work.deps import get_current_user, get_db, get_hub_access, get_model
 from course_work.hub_access import HubAccess
 from course_work.services.ai.factory import Use
 from course_work.services.ai.model_policy import ModelPolicy, ModelRefused
+from course_work.services.indexing import write_rebuild_work
+from course_work.services.maintenance import under_maintenance
 from course_work.hub_administrators import (
     get_user_to_add_by_email,
     get_user_to_name_hub_administrator,
@@ -88,12 +90,14 @@ async def my_hub_role(
 @router.get("/{hub_id}/models", response_model=HubModels)
 async def read_hub_models(
     hub_id: UUID,
+    session: AsyncSession = Depends(get_db),
     hub_access: HubAccess = Depends(get_hub_access),
     model_policy: ModelPolicy = Depends(get_model_policy),
 ) -> HubModels:
-    """The hub's model policy and models, and the models it may choose among: for its hub administrators, archived
-    hub or not."""
-    return HubModels.of((await hub_access.administer(hub_id)).hub, model_policy)
+    """The hub's model policy and models, the models it may choose among, and how far the rebuild of a hub under
+    maintenance has come: for its hub administrators, archived hub or not."""
+    hub = (await hub_access.administer(hub_id)).hub
+    return HubModels.of(hub, model_policy, (await under_maintenance(session, model_policy, [hub_id])).get(hub_id))
 
 
 @router.patch("/{hub_id}/models", response_model=HubModels)
@@ -106,32 +110,46 @@ async def change_hub_models(
     current_user: User = Depends(get_current_user),
     now: Callable[[], datetime] = Depends(get_now),
 ) -> HubModels:
-    """Change the hub's model policy, its answering model or its scan's model: a hub administrator, in a hub that is
-    not archived. A model the policy does not permit, or not registered for the use, is refused with 400. It takes
-    effect with the next question and the next scan; an answer that is arriving finishes."""
+    """Change the hub's model policy, its answering model, its embedding model or its scan's model: a hub
+    administrator, in a hub that is not archived. A model the policy does not permit, or not registered for the use,
+    is refused with 400. A change of the answering or the scan's model takes effect with the next question and the
+    next scan, and an answer that is arriving finishes. A change of the embedding model, by choosing another or by
+    returning to "local only" from a cloud one, writes rebuild work for every current version of the hub, which puts
+    it under maintenance, in the same act; so does another one chosen during the maintenance."""
     hub = (await hub_access.attend_to(hub_id)).hub
+    embedding = model_policy.chosen(hub, Use.embedding)
     try:
         if payload.policy is not None:
             model_policy.set_policy(hub, payload.policy)
         if payload.answering_model is not None:
             model_policy.choose(hub, Use.answering, (payload.answering_model.provider, payload.answering_model.name))
+        if payload.embedding_model is not None:
+            model_policy.choose(hub, Use.embedding, (payload.embedding_model.provider, payload.embedding_model.name))
         if "scan_model" in payload.model_fields_set:
             scan = payload.scan_model
             model_policy.choose(hub, Use.scan, scan and (scan.provider, scan.name))
     except ModelRefused as refused:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(refused)) from refused
-    models = HubModels.of(hub, model_policy)
+    if model_policy.chosen(hub, Use.embedding) != embedding:
+        # The hub's row first: a worker making passages by the old model holds it until they are committed, and the
+        # versions read after it include whatever that worker made current.
+        await session.flush()
+        await write_rebuild_work(session, now(), hub_id)
+    models = HubModels.of(hub, model_policy, (await under_maintenance(session, model_policy, [hub_id])).get(hub_id))
     by = current_user.email  # read before the commit
     await session.commit()
     # A security event, written as the others are until the wiki keeps a record of them (FR-21).
     logger.warning(
-        "Model settings of hub %s changed by %r at %s: policy %s, answering model %s/%s, scan's model %s",
+        "Model settings of hub %s changed by %r at %s: policy %s, answering model %s/%s, embedding model %s/%s, "
+        "scan's model %s",
         hub_id,
         by,
         now().isoformat(),
         models.policy.value,
         models.answering_model.provider,
         models.answering_model.name,
+        models.embedding_model.provider,
+        models.embedding_model.name,
         f"{models.scan_model.provider}/{models.scan_model.name}" if models.scan_model else "the answering model",
     )
     return models

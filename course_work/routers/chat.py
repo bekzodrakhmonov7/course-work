@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from course_work.deps import get_current_user, get_db, get_hub_access, get_model_policy, get_search_index
-from course_work.hub_access import HubAccess
+from course_work.hub_access import HubAccess, HubAccessRefused, HubUnderMaintenance
 from course_work.models import ChatMessage, ChatMessageRole, ChatSession, HubMembership, User
 from course_work.schemas import (
     ChatMessageCreate,
@@ -33,8 +33,11 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/chat", tags=["chat"])
 
 
-# Ends an answer whose asker was removed from the hub, or whose hub was archived, while it was arriving.
-NO_LONGER_A_MEMBER = f"data: {json.dumps({'type': 'error', 'content': 'You no longer have access to this hub'})}\n\n"
+def _stopped(refusal: HubAccessRefused) -> str:
+    """The note that ends an answer stopped while it was arriving: its asker was removed from the hub or the hub
+    archived, or the hub went under maintenance."""
+    note = str(refusal) if isinstance(refusal, HubUnderMaintenance) else "You no longer have access to this hub"
+    return f"data: {json.dumps({'type': 'error', 'content': note})}\n\n"
 
 
 def _chat_sessions_of(user: User):
@@ -87,8 +90,8 @@ async def _stream_chat_response(
             hub_id=chat_session.hub_id,
         )
 
-        if not await hub_access.answer_may_go_on(hub_id):
-            yield NO_LONGER_A_MEMBER
+        if stopped := await hub_access.answer_stopped_by(hub_id):
+            yield _stopped(stopped)
             return
         yield f"data: {json.dumps({'type': 'sources','sources': [s.model_dump(mode='json') for s in sources]})}\n\n"
 
@@ -116,8 +119,8 @@ async def _stream_chat_response(
             # Asked immediately before the request; a model that is not given or fails is never replaced by another.
             answering = await model_policy.model(hub_id, Use.answering)
             async for token in stream_answer(answering.model, passages, history):
-                if not await hub_access.answer_may_go_on(hub_id):
-                    yield NO_LONGER_A_MEMBER
+                if stopped := await hub_access.answer_stopped_by(hub_id):
+                    yield _stopped(stopped)
                     return
                 full_response += token
                 event = ChatStreamEvent(type="token", content=token)
@@ -128,9 +131,10 @@ async def _stream_chat_response(
             yield f"data: {json.dumps({'type': 'error', 'content': 'The AI provider returned an error. Please try again.'})}\n\n"
             return
 
-        # The unfinished answer of someone removed meanwhile, or of a hub archived meanwhile, is not kept.
-        if not await hub_access.answer_may_go_on(hub_id):
-            yield NO_LONGER_A_MEMBER
+        # The unfinished answer of someone removed meanwhile, or of a hub archived or under maintenance meanwhile, is
+        # not kept.
+        if stopped := await hub_access.answer_stopped_by(hub_id):
+            yield _stopped(stopped)
             return
         assistant_msg = ChatMessage(
             session_id=chat_session.id,

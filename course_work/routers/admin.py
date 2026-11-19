@@ -11,7 +11,7 @@ from sqlalchemy.orm import aliased
 
 from course_work import archived_hubs
 from course_work.config import get_settings
-from course_work.deps import get_db, get_hub_or_404, get_now, get_two_step_sign_in, require_admin
+from course_work.deps import get_db, get_hub_or_404, get_model_policy, get_now, get_two_step_sign_in, require_admin
 from course_work.hub_administrators import (
     active_hub_administrator_exists,
     get_user_to_name_hub_administrator,
@@ -29,6 +29,7 @@ from course_work.schemas import (
     IndexingOverview,
     IndexingOverviewHub,
     IndexingRebuildProgress,
+    MaintenanceProgress,
     PeriodOfRestoringPublic,
     ReindexResponse,
     TwoStepSignInSettingsChange,
@@ -41,6 +42,8 @@ from course_work.services.indexing import (
     indexing_by_hub,
     write_rebuild_work,
 )
+from course_work.services.ai.model_policy import ModelPolicy
+from course_work.services.maintenance import under_maintenance
 from course_work.services.pages import restorable_days, set_restorable_days
 from course_work.services.two_step_sign_in import TwoStepSignIn
 
@@ -71,11 +74,14 @@ async def indexing_overview(
     _: User = Depends(require_admin),
     session: AsyncSession = Depends(get_db),
     now: Callable[[], datetime] = Depends(get_now),
+    model_policy: ModelPolicy = Depends(get_model_policy),
 ) -> IndexingOverview:
     """The indexing overview: for every hub, in the order of the hub directory, how many versions wait, how many
-    are delayed and why, and how far a rebuild has come. Numbers and causes only, nothing of a hub's content
-    (ADR 0008); and whether a version has been delayed for longer than the installation's setting since its save."""
+    are delayed and why, how far a rebuild has come, and how far the rebuild of a hub under maintenance has come.
+    Numbers and causes only, nothing of a hub's content (ADR 0008); and whether a version has been delayed for longer
+    than the installation's setting since its save."""
     by_hub = await indexing_by_hub(session)
+    maintenance = await under_maintenance(session, model_policy)
     notice_minutes = get_settings().indexing_delay_notice_minutes
     hubs = []
     for hub_id, name in await session.execute(select(Hub.id, Hub.name).order_by(Hub.name, Hub.id)):
@@ -94,6 +100,7 @@ async def indexing_overview(
                 rebuild=IndexingRebuildProgress(done=hub.rebuild_done, left=hub.rebuild_left)
                 if hub.rebuild_left
                 else None,
+                maintenance=MaintenanceProgress(**vars(maintenance[hub_id])) if hub_id in maintenance else None,
             )
         )
     return IndexingOverview(

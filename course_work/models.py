@@ -551,6 +551,9 @@ class PageChunk(TimestampMixin, Base):
     # The name of the embedding model that made the passage (docs/adr/0014); empty for passages made before
     # passages named it, until a rebuild replaces them.
     embedding_model: Mapped[str | None] = mapped_column(String(255))
+    # The registered provider of that model, since two providers may have models of one name; empty for passages made
+    # before passages named it, which are then of another model than any hub's until a rebuild replaces them.
+    embedding_provider: Mapped[str | None] = mapped_column(String(200))
     # The distinct words of `content`, for word search (services/search_index/_words.py).
     words: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list)
 

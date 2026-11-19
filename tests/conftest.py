@@ -36,7 +36,7 @@ from course_work.services.attachments import Attachments
 from course_work.services.indexing import IndexingWorker
 from course_work.services.pages import Pages
 from tests.api import wiki_client
-from tests.fakes import Clock, Deferred, FakeStorageService, make_search_index
+from tests.fakes import Clock, Deferred, FakeProviders, FakeStorageService, make_search_index
 from tests.wiki import Wiki
 
 # Every test fails when it opens a connection other than to the database and the local addresses.
@@ -129,7 +129,8 @@ async def wiki(sessions):
     storage = FakeStorageService()
     clock = Clock()
     deferred = Deferred()
-    search_index = make_search_index(sessions, storage=storage)
+    providers = FakeProviders(sessions)
+    search_index = make_search_index(sessions, storage=storage, providers=providers)
     async with sessions() as session:
         author = User(email="author@example.com", password_hash="x", full_name="Author")
         hub = Hub(name="Hub")
@@ -151,6 +152,7 @@ async def wiki(sessions):
             clock=clock,
             deferred=deferred,
             search_index=search_index,
+            providers=providers,
             worker=IndexingWorker(session_factory=sessions, search_index=search_index, now=clock),
             sessions=sessions,
             session=session,
