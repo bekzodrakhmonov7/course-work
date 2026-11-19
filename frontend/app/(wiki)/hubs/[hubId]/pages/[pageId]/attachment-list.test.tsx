@@ -421,6 +421,22 @@ describe("deleting an attachment from the page", () => {
     for (const spy of fetchedAgain) expect(spy).not.toHaveBeenCalled();
   });
 
+  it("stands below the page's path and its Edit, Add child page, Move page and Delete, for the page's creator", async () => {
+    const { api, hub, page } = seedThePage("editor");
+    const guides = fakePage({ hub_id: hub.id, title: "Guides" });
+    api.state.pages.push(guides);
+    Object.assign(page, { parent_id: guides.id, created_by_id: api.state.currentUser!.id });
+    renderSeeded(api);
+
+    const list = await attachmentList();
+    expect(within(list).getByRole("button", { name: "Delete report.pdf" })).toBeTruthy();
+    const path = screen.getByRole("navigation", { name: "Page path" });
+    expect(within(path).getByRole("link", { name: "Guides" })).toBeTruthy();
+    for (const control of ["Edit page", "Add child page", "Move page", "Delete page"]) {
+      expect(screen.getByTitle(control)).toBeTruthy();
+    }
+  });
+
   it("shows the server's refusal of a hub archived meanwhile, and leaves the list as it was", async () => {
     const { api, hub } = renderThePage("editor", { content: SHOWING_BOTH });
     const dialog = await askToDelete("report.pdf");
