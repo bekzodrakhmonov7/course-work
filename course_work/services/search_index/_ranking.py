@@ -2,6 +2,7 @@
 
 The database ranks with pgvector: cosine distance, nearest first, over the
 passages in the given hubs whose stored vector has the query vector's real length.
+Of a page's text, only the passages of its current version are found (docs/adr/0005).
 Passages of a deleted page stay in the index but are never found.
 """
 
@@ -88,6 +89,7 @@ async def _rank(
         WHERE hub_id IN ({hub_id_placeholders})
           AND dimension = :dim
           AND page_id IN (SELECT id FROM pages WHERE deletion_id IS NULL)
+          AND (source_type = 'attachment' OR page_version_id IN (SELECT current_version_id FROM pages))
         ORDER BY embedding <=> :query_vec
         LIMIT :limit
     """)

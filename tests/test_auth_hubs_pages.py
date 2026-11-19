@@ -174,6 +174,8 @@ async def test_document_pages_hierarchy(client: AsyncClient):
     )
     assert rename_response.status_code == 200
     assert rename_response.json()["parent_id"] == parent_id
+    # and, a rename, adds no version
+    assert rename_response.json()["latest_version_number"] == 1
 
     # 9. An explicit null parent_id moves the page to the top of the hub, without a new version
     to_top_response = await client.patch(
@@ -183,7 +185,7 @@ async def test_document_pages_hierarchy(client: AsyncClient):
     )
     assert to_top_response.status_code == 200
     assert to_top_response.json()["parent_id"] is None
-    assert to_top_response.json()["latest_version_number"] == 2
+    assert to_top_response.json()["latest_version_number"] == 1
 
 
 async def test_starter_page_has_a_latest_version_that_cannot_be_restored(client: AsyncClient):

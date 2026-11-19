@@ -252,6 +252,11 @@ class Page(TimestampMixin, Base):
     updated_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     # The deletion the page belongs to; empty for a page that is not deleted.
     deletion_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("deletions.id"), index=True)
+    # The version answers come from (docs/adr/0005): moved by the last step of a version's indexing,
+    # and empty until the page's first version is indexed.
+    current_version_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("page_versions.id", name="fk_pages_current_version_id", use_alter=True)
+    )
 
     # Read-only: attachments are added and removed as rows of their own, and an
     # erased page takes them along through the foreign key's ON DELETE CASCADE.
@@ -274,6 +279,8 @@ class PageVersion(Base):
     content: Mapped[str] = mapped_column(Text, default="", server_default="")
     created_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     is_latest: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    # Whether the version has been its page's current version; set when it becomes current, never cleared.
+    has_been_current: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     created_by: Mapped["User | None"] = relationship()
@@ -292,6 +299,8 @@ class IndexingState(str, enum.Enum):
     done = "done"
     # The content cannot be indexed; never tried again on its own.
     failed = "failed"
+    # Overtaken by a newer version of the page before it became current; it never becomes current.
+    skipped = "skipped"
 
 
 class IndexingWork(Base):
@@ -420,6 +429,10 @@ class PageChunk(TimestampMixin, Base):
     )
     attachment_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("attachments.id", ondelete="CASCADE"), index=True, nullable=True
+    )
+    # The page version a passage of a page's text was taken from.
+    page_version_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("page_versions.id", ondelete="CASCADE"), index=True, nullable=True
     )
     # The attachment version a passage of an attachment was taken from.
     attachment_version_id: Mapped[uuid.UUID | None] = mapped_column(

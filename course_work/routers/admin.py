@@ -43,7 +43,7 @@ async def admin_reindex(
     _: User = Depends(require_admin),
     search_index: SearchIndex = Depends(get_search_index),
 ) -> ReindexResponse:
-    """Reindex all page content + attachments with the current embedding model."""
+    """Reindex the current version of every page, and every attachment, with the current embedding model."""
     pages = await search_index.rebuild()
     failed = sum(1 for page in pages if not page.ok)
     return ReindexResponse(

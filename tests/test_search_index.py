@@ -1,4 +1,4 @@
-"""The search index, tested through its interface: sync_page, sync_attachment, rebuild, search.
+"""The search index, tested through its interface: make_current, sync_page, sync_attachment, rebuild, search.
 
 The `sessions` fixture is in tests/conftest.py.
 """
@@ -8,9 +8,9 @@ import uuid
 from datetime import datetime, timezone
 
 import pytest
-from sqlalchemy import delete, update
+from sqlalchemy import delete, func, select, update
 
-from course_work.models import Attachment, AttachmentVersion, Hub, Page
+from course_work.models import Attachment, AttachmentVersion, Hub, Page, PageVersion
 from tests.api import add_first_system_administrator, auth_header, login, run_the_worker, wiki_client
 from tests.fakes import (
     FailingEmbedding,
@@ -34,11 +34,31 @@ async def add_hub(sessions, name: str = "Hub") -> uuid.UUID:
 
 
 async def add_page(sessions, hub_id: uuid.UUID, content: str, title: str = "Page") -> uuid.UUID:
+    """A page with one version, which is current, as the migration leaves a page; no passages are made yet."""
     async with sessions() as session:
         page = Page(hub_id=hub_id, title=title, content=content)
         session.add(page)
+        await session.flush()
+        version = PageVersion(
+            page_id=page.id, version_number=1, title=title, content=content, is_latest=True, has_been_current=True
+        )
+        session.add(version)
+        await session.flush()
+        page.current_version_id = version.id
         await session.commit()
         return page.id
+
+
+async def index_page(index, sessions, page_id: uuid.UUID):
+    """Make the page's newest version current, as the worker does; the outcome."""
+    async with sessions() as session:
+        version_id = await session.scalar(
+            select(PageVersion.id)
+            .where(PageVersion.page_id == page_id)
+            .order_by(PageVersion.version_number.desc())
+            .limit(1)
+        )
+    return await index.make_current(version_id)
 
 
 async def add_attachment(
@@ -106,7 +126,13 @@ async def add_version(
 
 
 async def set_page_content(sessions, page_id: uuid.UUID, content: str) -> None:
+    """The page is saved: it gains a newest version of `content`, not current until it is indexed (`index_page`)."""
     async with sessions() as session:
+        number = await session.scalar(select(func.max(PageVersion.version_number)).where(PageVersion.page_id == page_id))
+        await session.execute(update(PageVersion).where(PageVersion.page_id == page_id).values(is_latest=False))
+        session.add(
+            PageVersion(page_id=page_id, version_number=number + 1, title="Page", content=content, is_latest=True)
+        )
         await session.execute(update(Page).where(Page.id == page_id).values(content=content))
         await session.commit()
 
@@ -129,7 +155,7 @@ async def indexed_texts(index, hub_id: uuid.UUID) -> list[str]:
     return sorted(p.text for p in await index.search("anything", [hub_id], limit=50))
 
 
-# ---------- sync_page ----------
+# ---------- make_current and sync_page ----------
 
 
 async def test_a_synced_page_is_found_by_its_text(sessions):
@@ -151,17 +177,32 @@ async def test_a_synced_page_is_found_by_its_text(sessions):
     assert nearest.position == 1
 
 
-async def test_syncing_again_replaces_the_old_passages(sessions):
+async def test_a_new_version_made_current_replaces_the_old_passages(sessions):
     index = make_search_index(sessions)
     hub_id = await add_hub(sessions)
     page_id = await add_page(sessions, hub_id, "first|second")
     await index.sync_page(page_id)
 
     await set_page_content(sessions, page_id, "only")
-    outcome = await index.sync_page(page_id)
+    assert await indexed_texts(index, hub_id) == ["first", "second"]
+    outcome = await index_page(index, sessions, page_id)
 
     assert (outcome.status, outcome.passages) == ("indexed", 1)
     assert await indexed_texts(index, hub_id) == ["only"]
+
+
+async def test_syncing_a_page_makes_the_passages_of_its_current_version_again(sessions):
+    index = make_search_index(sessions)
+    hub_id = await add_hub(sessions)
+    page_id = await add_page(sessions, hub_id, "first|second")
+    await index.sync_page(page_id)
+    # Saved, and not indexed yet.
+    await set_page_content(sessions, page_id, "only")
+
+    outcome = await index.sync_page(page_id)
+
+    assert (outcome.status, outcome.passages) == ("indexed", 2)
+    assert await indexed_texts(index, hub_id) == ["first", "second"]
 
 
 async def test_a_page_with_no_text_is_cleared_from_the_index(sessions):
@@ -171,7 +212,7 @@ async def test_a_page_with_no_text_is_cleared_from_the_index(sessions):
     await index.sync_page(page_id)
 
     await set_page_content(sessions, page_id, "")
-    outcome = await index.sync_page(page_id)
+    outcome = await index_page(index, sessions, page_id)
 
     assert outcome.status == "cleared"
     assert await indexed_texts(index, hub_id) == []
@@ -186,7 +227,7 @@ async def test_failed_extraction_keeps_the_old_passages(sessions):
 
     await set_page_content(sessions, page_id, "new text")
     extractor.fail = True
-    outcome = await index.sync_page(page_id)
+    outcome = await index_page(index, sessions, page_id)
 
     assert outcome.status == "failed"
     assert outcome.reason
@@ -200,7 +241,7 @@ async def test_a_rate_limited_embedding_provider_keeps_the_old_passages(sessions
 
     await set_page_content(sessions, page_id, "new text")
     limited = make_search_index(sessions, embedding=FailingEmbedding(size=16))
-    outcome = await limited.sync_page(page_id)
+    outcome = await index_page(limited, sessions, page_id)
 
     assert outcome.status == "failed"
     assert outcome.passages == 0
@@ -237,29 +278,34 @@ async def test_syncing_a_deleted_page_removes_all_its_passages(sessions):
     assert await indexed_texts(index, hub_id) == ["survivor"]
 
 
-async def test_a_page_saved_again_during_a_sync_is_left_to_the_newer_sync(sessions):
+async def test_a_version_older_than_one_made_current_while_it_was_indexed_never_becomes_current(sessions):
     hub_id = await add_hub(sessions)
     page_id = await add_page(sessions, hub_id, "version one")
     await make_search_index(sessions).sync_page(page_id)
     await set_page_content(sessions, page_id, "version two")
 
     class SavedAgainWhileEmbedding:
-        """Stands in for a slow provider: the page is saved again before it answers."""
+        """Stands in for a slow provider: the page is saved again, and that version made current, before it answers."""
 
         inner = fake_embedding()
 
         async def aembed_documents(self, texts):
             await set_page_content(sessions, page_id, "version three")
+            await index_page(make_search_index(sessions), sessions, page_id)
             return await self.inner.aembed_documents(texts)
 
         async def aembed_query(self, query):
             return await self.inner.aembed_query(query)
 
     slow = make_search_index(sessions, embedding=SavedAgainWhileEmbedding())
-    outcome = await slow.sync_page(page_id)
+    async with sessions() as session:
+        version_two = await session.scalar(
+            select(PageVersion.id).where(PageVersion.page_id == page_id, PageVersion.version_number == 2)
+        )
+    outcome = await slow.make_current(version_two)
 
     assert outcome.status == "superseded"
-    assert await indexed_texts(slow, hub_id) == ["version one"]
+    assert await indexed_texts(slow, hub_id) == ["version three"]
 
 
 async def test_syncing_a_page_does_not_touch_its_attachments(sessions):
@@ -272,7 +318,7 @@ async def test_syncing_a_page_does_not_touch_its_attachments(sessions):
     downloads_before = storage.downloads
 
     await set_page_content(sessions, page_id, "page text edited")
-    await index.sync_page(page_id)
+    await index_page(index, sessions, page_id)
 
     assert storage.downloads == downloads_before
     assert await indexed_texts(index, hub_id) == ["file text", "page text edited"]
@@ -685,7 +731,7 @@ async def test_syncing_a_page_of_an_archived_hub_changes_nothing_in_the_index(se
     never_indexed_id = await add_page(sessions, hub_id, "created just before the archiving")
     await set_archived(sessions, hub_id)
 
-    outcomes = [await index.sync_page(page_id), await index.sync_page(never_indexed_id)]
+    outcomes = [await index_page(index, sessions, page_id), await index.sync_page(never_indexed_id)]
 
     assert [o.status for o in outcomes] == ["archived", "archived"]
     assert await indexed_texts(index, hub_id) == ["indexed before"]
@@ -732,7 +778,7 @@ async def test_a_hub_archived_while_a_sync_runs_is_left_as_it_was(sessions):
             return await self.inner.aembed_query(query)
 
     slow = make_search_index(sessions, storage=storage, embedding=ArchivedWhileEmbedding())
-    assert (await slow.sync_page(page_id)).status == "archived"
+    assert (await index_page(slow, sessions, page_id)).status == "archived"
     await set_archived(sessions, hub_id, False)
     assert (await slow.sync_attachment(attachment_id)).status == "archived"
 
@@ -777,7 +823,8 @@ async def _hub_with_indexing_cut_off(client, sessions) -> tuple[dict, uuid.UUID,
         f"{pages_url}/{page_id}/attachments", headers=headers, files={"file": ("old.txt", b"kiwi", "text/plain")}
     )
     assert uploaded.status_code == 201, uploaded.text
-    await set_page_content(sessions, page_id, "blue")
+    saved = await client.patch(f"{pages_url}/{page_id}", headers=headers, json={"content": "blue"})
+    assert saved.status_code == 200, saved.text
     await add_attachment(sessions, client.storage, page_id, b"plum")
     assert await indexed_texts(client.search_index, uuid.UUID(hub_id)) == ["green", "kiwi", "red"]
     return headers, uuid.UUID(hub_id), page_id
@@ -793,7 +840,7 @@ async def test_archiving_a_hub_removes_no_passages_and_bringing_it_back_indexes_
         assert await indexed_texts(index, hub) == ["green", "kiwi", "red"]
 
         # The indexing that was waiting comes to run only now.
-        await index.sync_page(page_id)
+        await run_the_worker(client)
         assert await indexed_texts(index, hub) == ["green", "kiwi", "red"]
 
         brought_back = await client.post(f"/admin/hubs/{hub}/bring-back", headers=headers)
@@ -813,7 +860,8 @@ async def test_the_system_administrators_rebuild_covers_an_archived_hub(sessions
 
         assert reindex.status_code == 200, reindex.text
         assert (reindex.json()["total_pages"], reindex.json()["failed"]) == (2, 0)
-        assert await indexed_texts(index, hub) == ["blue", "kiwi", "plum"]
+        # The page's text is made again from its current version; the saved one still waits for the worker.
+        assert await indexed_texts(index, hub) == ["green", "kiwi", "plum", "red"]
 
 
 # ---------- internal seams: vector padding and file-kind routing ----------

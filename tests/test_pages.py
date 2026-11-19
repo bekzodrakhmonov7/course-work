@@ -129,10 +129,13 @@ async def test_a_save_that_changes_the_text_adds_a_version(wiki: Wiki):
 async def test_a_save_may_change_the_title_or_the_content_alone(wiki: Wiki):
     page = await wiki.pages.create(wiki.hub_id, wiki.author, "Title", "content")
 
-    await wiki.pages.save(wiki.hub_id, page.id, wiki.author, title="New title")
+    renamed = await wiki.pages.save(wiki.hub_id, page.id, wiki.author, title="New title")
+    # Renaming adds no version.
+    assert (renamed.title, renamed.content, renamed.latest_version_number) == ("New title", "content", 1)
+
     saved = await wiki.pages.save(wiki.hub_id, page.id, wiki.author, content="new content")
 
-    assert (saved.title, saved.content, saved.latest_version_number) == ("New title", "new content", 3)
+    assert (saved.title, saved.content, saved.latest_version_number) == ("New title", "new content", 2)
 
 
 async def test_a_save_that_changes_nothing_writes_nothing(wiki: Wiki):
