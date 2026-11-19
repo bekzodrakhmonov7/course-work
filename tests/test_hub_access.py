@@ -53,6 +53,11 @@ TABLE = [
     ("administer", EDITOR, ANY, ANY, ANY, InsufficientHubRole, None),
     ("administer", VIEWER, ANY, ANY, ANY, InsufficientHubRole, None),
     ("administer", NONE, ANY, ANY, ANY, NotAMember, None),
+    ("attend to", ADMIN, False, ANY, ANY, OK, None),
+    ("attend to", ADMIN, True, ANY, ANY, HubReadOnly, None),
+    ("attend to", EDITOR, ANY, ANY, ANY, InsufficientHubRole, "hub role before the archive"),
+    ("attend to", VIEWER, ANY, ANY, ANY, InsufficientHubRole, "hub role before the archive"),
+    ("attend to", NONE, ANY, ANY, ANY, NotAMember, None),
     ("list deleted", ADMIN, ANY, ANY, ANY, OK, "no archive on listing deleted pages"),
     ("list deleted", EDITOR, ANY, ANY, ANY, OK, "no archive on listing deleted pages"),
     ("list deleted", VIEWER, ANY, ANY, ANY, InsufficientHubRole, None),
@@ -81,7 +86,7 @@ TABLE = [
 ]
 
 ROLES = [ADMIN, EDITOR, VIEWER, NONE]
-ACTS = ["read", "change", "ask", "administer", "list deleted", "dispose of", "read deleted", "restore deleted"]
+ACTS = ["read", "change", "ask", "administer", "attend to", "list deleted", "dispose of", "read deleted", "restore deleted"]
 
 
 def _expected(act, role, archived, creator, by_hub_administrator):
@@ -137,6 +142,8 @@ async def _ask(wiki: Wiki, hub: _Hub, act: str, creator: bool, by_hub_administra
             return await access.ask(hub_id)
         case "administer":
             return await access.administer(hub_id)
+        case "attend to":
+            return await access.attend_to(hub_id)
         case "list deleted":
             return await access.list_deleted(hub_id)
         case "dispose of":
@@ -168,6 +175,7 @@ async def test_the_table_of_who_may_do_what(wiki: Wiki, role, archived):
         assert answer.membership.user_id == hub.asker.id
         assert answer.hub_role == role
         assert answer.is_hub_administrator == (role == ADMIN)
+        assert answer.every_version == (role != VIEWER)
         if act == "dispose of":
             assert answer.page.id == hub.in_view[creator]
         if act in ("read deleted", "restore deleted"):

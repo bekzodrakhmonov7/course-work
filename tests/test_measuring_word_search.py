@@ -79,8 +79,8 @@ async def test_a_question_is_embedded_once_for_all_variants_and_a_spent_quota_is
 @cache
 def passages(document: str) -> dict[int, str]:
     """The passages the extractor makes of a corpus document, as the measurement indexes them."""
-    title, html = word_search.load_corpus()[document]
-    return dict(enumerate(DoclingExtractor().html(html, title)))
+    _, html = word_search.load_corpus()[document]
+    return dict(enumerate(DoclingExtractor().html(html)))
 
 
 def test_the_kept_questions_are_of_three_kinds_of_about_ten_each_in_both_languages():

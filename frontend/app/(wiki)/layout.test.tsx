@@ -1,7 +1,7 @@
 import "@/test/dialog-polyfills";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen } from "@testing-library/react";
-import { createFakeApi, fakeUser } from "@/lib/api/fake";
+import { createFakeApi, fakeHub, fakeUser } from "@/lib/api/fake";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
 import WikiShellLayout from "./layout";
 
@@ -103,6 +103,57 @@ describe("the shell", () => {
     expect(await screen.findByText("That code is not correct.")).toBeTruthy();
     expect(nina.has_authenticator).toBe(false);
     expect(screen.queryByText("the page")).toBeNull();
+  });
+
+  describe("the notice of delayed indexing", () => {
+    const NOTICE = "Indexing has been delayed for longer than 15 minutes.";
+    const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+    /** The shell as a user with global role `role` sees it, in a wiki whose hub Tea was delayed `minutes` ago. */
+    function renderDelayedFor(minutes: number | null, role: "admin" | "user" = "admin") {
+      const tea = fakeHub({ name: "Tea" });
+      const delayed = {
+        waiting: 1,
+        delayed: 1,
+        delay_reasons: [{ reason: "embedding provider failed (ConnectionError)", versions: 1 }],
+        oldest_delayed_saved_at: minutes === null ? null : minutesAgo(minutes),
+        rebuild: null,
+      };
+      const { api } = signedInFakeApi({
+        currentUser: fakeUser({ role }),
+        hubs: [tea],
+        indexing: minutes === null ? {} : { [tea.id]: delayed },
+      });
+      renderWithApi(<WikiShellLayout>the page</WikiShellLayout>, api);
+    }
+
+    it("is shown to a system administrator once a delay is older than the threshold, and leads to the overview", async () => {
+      renderDelayedFor(16);
+
+      const notice = await screen.findByRole("link", { name: new RegExp(NOTICE) });
+      expect(notice.getAttribute("href")).toBe("/admin/indexing");
+      expect(screen.getByText("the page")).toBeTruthy();
+    });
+
+    it("is not shown while the delay is younger than the threshold, nor while nothing is delayed", async () => {
+      renderDelayedFor(14);
+      expect(await screen.findByText("the page")).toBeTruthy();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(screen.queryByText(NOTICE)).toBeNull();
+
+      cleanup();
+      renderDelayedFor(null);
+      expect(await screen.findByText("the page")).toBeTruthy();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(screen.queryByText(NOTICE)).toBeNull();
+    });
+
+    it("is never shown to a user who is not a system administrator", async () => {
+      renderDelayedFor(60, "user");
+
+      expect(await screen.findByText("the page")).toBeTruthy();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(screen.queryByText(NOTICE)).toBeNull();
+    });
   });
 
   it("lets a set-up session sign out", async () => {

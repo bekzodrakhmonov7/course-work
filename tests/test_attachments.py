@@ -44,8 +44,8 @@ async def test_an_added_attachment_belongs_to_the_page_and_its_bytes_can_be_read
 
     assert (added.filename, added.content_type, added.file_size) == ("notes.txt", "text/plain", 13)
     assert added.created_by_id == wiki.author.id
-    assert [a.id for a in await wiki.attachments.of_page(wiki.hub_id, page.id)] == [added.id]
-    download = await wiki.attachments.read(wiki.hub_id, page.id, added.id)
+    assert [a.id for a in await wiki.attachments.of_page(wiki.hub_id, page.id, every_version=True)] == [added.id]
+    download = await wiki.attachments.read(wiki.hub_id, page.id, added.id, every_version=True)
     assert (download.filename, download.content_type, download.data) == (
         "notes.txt",
         "text/plain",
@@ -76,7 +76,7 @@ async def test_a_refused_file_leaves_nothing_behind(wiki: Wiki, filename, data, 
     with pytest.raises(refusal):
         await wiki.attachments.add(wiki.hub_id, page.id, wiki.author, filename, data)
 
-    assert await wiki.attachments.of_page(wiki.hub_id, page.id) == []
+    assert await wiki.attachments.of_page(wiki.hub_id, page.id, every_version=True) == []
     assert wiki.storage.paths == []
 
 
@@ -114,7 +114,7 @@ async def test_nothing_is_added_when_storage_cannot_take_the_bytes(wiki: Wiki):
     with pytest.raises(StorageFailed):
         await wiki.attachments.add(wiki.hub_id, page.id, wiki.author, "a.txt", b"x")
 
-    assert await wiki.attachments.of_page(wiki.hub_id, page.id) == []
+    assert await wiki.attachments.of_page(wiki.hub_id, page.id, every_version=True) == []
     assert wiki.deferred.pending == 0
 
 
@@ -134,10 +134,10 @@ async def test_no_bytes_stay_behind_when_the_page_is_deleted_while_they_upload(w
     storage = DeletesThePageDuringUpload()
     attachments = Attachments(
         wiki.session,
-        search_index=wiki.search_index,
         storage=storage,
         defer=wiki.deferred,
         limits=attachment_limits(),
+        now=wiki.clock,
     )
 
     # The row cannot be written, which is a failure rather than a refusal.
@@ -148,7 +148,7 @@ async def test_no_bytes_stay_behind_when_the_page_is_deleted_while_they_upload(w
     assert wiki.deferred.pending == 0
     # The session is still good for the next operation.
     with pytest.raises(PageNotFound):
-        await attachments.of_page(hub_id, page_id)
+        await attachments.of_page(hub_id, page_id, every_version=True)
 
 
 # ---------- what the client is told about an attachment ----------
@@ -192,11 +192,11 @@ async def test_a_page_lists_its_own_attachments_only(wiki: Wiki):
     sencha = await wiki.attachments.add(wiki.hub_id, tea.id, wiki.author, "sencha.txt", b"x")
     await wiki.attachments.add(wiki.hub_id, coffee.id, wiki.author, "arabica.txt", b"x")
 
-    listed = await wiki.attachments.of_page(wiki.hub_id, tea.id)
+    listed = await wiki.attachments.of_page(wiki.hub_id, tea.id, every_version=True)
 
     assert {a.id for a in listed} == {oolong.id, sencha.id}
     with pytest.raises(PageNotFound):
-        await wiki.attachments.of_page(await add_hub(wiki), tea.id)
+        await wiki.attachments.of_page(await add_hub(wiki), tea.id, every_version=True)
 
 
 # ---------- read ----------
@@ -210,7 +210,7 @@ async def test_reading_gives_the_bytes_with_the_name_and_type_to_hand_them_over_
     page = await wiki.pages.create(wiki.hub_id, wiki.author, "Tea")
     image = await add_image(wiki, page.id)
 
-    download = await wiki.attachments.read(wiki.hub_id, page.id, image.id)
+    download = await wiki.attachments.read(wiki.hub_id, page.id, image.id, every_version=True)
 
     assert (download.filename, download.content_type, download.data) == ("pic.png", "image/png", PNG)
 
@@ -221,7 +221,7 @@ async def test_reading_is_refused_when_storage_cannot_give_the_bytes(wiki: Wiki)
     wiki.storage.fail_downloads = True
 
     with pytest.raises(StorageFailed) as refusal:
-        await wiki.attachments.read(wiki.hub_id, page.id, added.id)
+        await wiki.attachments.read(wiki.hub_id, page.id, added.id, every_version=True)
 
     assert str(refusal.value) == "Failed to retrieve file from storage"
 
@@ -235,7 +235,10 @@ async def test_an_attachment_is_found_only_on_its_own_page_in_its_own_hub(wiki: 
     coffee = await wiki.pages.create(wiki.hub_id, wiki.author, "Coffee")
     added = await add_image(wiki, tea.id)
     other_hub = await add_hub(wiki)
-    operate = getattr(wiki.attachments, operation)
+    operate = {
+        "read": lambda *where: wiki.attachments.read(*where, every_version=True),
+        "delete": wiki.attachments.delete,
+    }[operation]
 
     with pytest.raises(AttachmentNotFound):
         await operate(wiki.hub_id, coffee.id, added.id)
@@ -244,7 +247,7 @@ async def test_an_attachment_is_found_only_on_its_own_page_in_its_own_hub(wiki: 
     with pytest.raises(PageNotFound):
         await operate(other_hub, tea.id, added.id)
 
-    assert (await wiki.attachments.read(wiki.hub_id, tea.id, added.id)).data == PNG
+    assert (await wiki.attachments.read(wiki.hub_id, tea.id, added.id, every_version=True)).data == PNG
 
 
 # ---------- delete ----------
@@ -261,8 +264,8 @@ async def test_a_deleted_attachment_is_gone_at_once_and_its_bytes_and_passages_s
 
     # The row goes first: the attachment is already gone while its bytes still wait to be erased.
     with pytest.raises(AttachmentNotFound):
-        await wiki.attachments.read(wiki.hub_id, page.id, doomed.id)
-    assert [a.id for a in await wiki.attachments.of_page(wiki.hub_id, page.id)] == [kept.id]
+        await wiki.attachments.read(wiki.hub_id, page.id, doomed.id, every_version=True)
+    assert [a.id for a in await wiki.attachments.of_page(wiki.hub_id, page.id, every_version=True)] == [kept.id]
     assert wiki.storage.has(doomed_path)
 
     assert await wiki.found("oolong") == ["sencha"]
@@ -279,7 +282,7 @@ async def test_an_attachment_is_deleted_even_when_storage_cannot_erase_its_bytes
     await wiki.attachments.delete(wiki.hub_id, page.id, added.id)
 
     assert await wiki.found("oolong") == []
-    assert await wiki.attachments.of_page(wiki.hub_id, page.id) == []
+    assert await wiki.attachments.of_page(wiki.hub_id, page.id, every_version=True) == []
     # The bytes left behind are named in a warning, so they can be erased by hand.
     assert len(warnings_naming(caplog, path)) == 1
 
@@ -290,7 +293,7 @@ async def test_an_attachment_is_deleted_even_when_storage_cannot_erase_its_bytes
 async def add_version(wiki: Wiki, attachment_id: uuid.UUID, data: bytes, uploader) -> None:
     """Give the attachment a further version, current, as uploading its name again will.
 
-    Written straight to the database: no operation adds a version yet.
+    Written straight to the database, as made current by the indexing worker.
     """
     async with wiki.sessions() as session:
         attachment = await session.get(Attachment, attachment_id)
@@ -302,6 +305,7 @@ async def add_version(wiki: Wiki, attachment_id: uuid.UUID, data: bytes, uploade
             file_size=len(data),
             storage_path=f"{page.hub_id}/{page.id}/{uuid.uuid4()}",
             created_by_id=uploader.id,
+            has_been_current=True,
         )
         await wiki.storage.upload_file(version.storage_path, data)
         session.add(version)
@@ -316,25 +320,27 @@ async def test_the_versions_of_an_attachment_are_listed_newest_first_and_each_is
     reviser = await add_user(wiki, "reviser@example.com")
     await add_version(wiki, added.id, b"sencha!", reviser)
 
-    listed = await wiki.attachments.versions(wiki.hub_id, page.id, added.id)
-    [attachment] = await wiki.attachments.of_page(wiki.hub_id, page.id)
+    listed = await wiki.attachments.versions(wiki.hub_id, page.id, added.id, every_version=True)
+    [attachment] = await wiki.attachments.of_page(wiki.hub_id, page.id, every_version=True)
 
     assert [(v.version_number, v.file_size, v.uploaded_by_name, v.is_current) for v in listed] == [
         (2, 7, "reviser", True),
         (1, 6, "Author", False),
     ]
     assert (attachment.version_count, attachment.current_version_number, attachment.file_size) == (2, 2, 7)
-    assert (await wiki.attachments.read(wiki.hub_id, page.id, added.id)).data == b"sencha!"
-    first = await wiki.attachments.read_version(wiki.hub_id, page.id, added.id, 1)
+    assert (await wiki.attachments.read(wiki.hub_id, page.id, added.id, every_version=True)).data == b"sencha!"
+    first = await wiki.attachments.read_version(wiki.hub_id, page.id, added.id, 1, every_version=True)
     assert (first.filename, first.data) == ("notes (version 1).txt", b"oolong")
-    assert (await wiki.attachments.read_version(wiki.hub_id, page.id, added.id, 2)).data == b"sencha!"
+    assert (await wiki.attachments.read_version(wiki.hub_id, page.id, added.id, 2, every_version=True)).data == b"sencha!"
 
 
 async def test_deleting_an_attachment_takes_every_version_with_its_bytes_and_passages(wiki: Wiki):
     page = await wiki.pages.create(wiki.hub_id, wiki.author, "Tea")
     added = await wiki.attachments.add(wiki.hub_id, page.id, wiki.author, "notes.txt", b"oolong")
     await add_version(wiki, added.id, b"sencha", wiki.author)
-    await wiki.search_index.sync_attachment(added.id)
+    async with wiki.sessions() as session:
+        current_version_id = (await session.get(Attachment, added.id)).current_version_id
+    await wiki.search_index.make_attachment_current(current_version_id)
     assert await wiki.found("sencha") == ["sencha"]
 
     await wiki.attachments.delete(wiki.hub_id, page.id, added.id)
@@ -342,7 +348,7 @@ async def test_deleting_an_attachment_takes_every_version_with_its_bytes_and_pas
     # The passages go with the rows, before the deferred work runs.
     assert await wiki.search_index.search("sencha", [wiki.hub_id]) == []
     with pytest.raises(AttachmentNotFound):
-        await wiki.attachments.read_version(wiki.hub_id, page.id, added.id, 1)
+        await wiki.attachments.read_version(wiki.hub_id, page.id, added.id, 1, every_version=True)
     await wiki.deferred.run()
     assert wiki.storage.paths == []
 

@@ -17,12 +17,15 @@ import type {
   HubMembershipAssignPayload,
   HubMembershipPublic,
   HubPublic,
+  IndexStatusPublic,
+  IndexingOverview,
   InvitationAcceptPayload,
   InvitationCreatePayload,
   InvitationListed,
   InvitationPublic,
   Me,
   MyHubRole,
+  NeedsAttentionEntry,
   PageCreatePayload,
   PagePublic,
   PageUpdatePayload,
@@ -157,6 +160,8 @@ export interface ApiClient {
     remove(hubId: string, pageId: string): Promise<void>;
     versions(hubId: string, pageId: string): Promise<PageVersionPublic[]>;
     restoreVersion(hubId: string, pageId: string, versionId: string): Promise<PagePublic>;
+    /** Indexes a failed version again while it is the newest of its page, for an editor or a hub administrator. */
+    tryAgain(hubId: string, pageId: string, versionId: string): Promise<IndexStatusPublic>;
   };
   deletedPages: {
     /** The deleted pages of the hub the caller may restore, most recently deleted first. */
@@ -165,6 +170,19 @@ export interface ApiClient {
     get(hubId: string, pageId: string): Promise<DeletedPageRead>;
     /** Brings a listed deleted page back with the pages that went with it; answers with the page. */
     restore(hubId: string, pageId: string): Promise<PagePublic>;
+  };
+  needsAttention: {
+    /** The hub's failed and held versions that are the newest of their page or attachment, newest saved first; hub administrators only. */
+    list(hubId: string): Promise<NeedsAttentionEntry[]>;
+    /** Takes a failed version off the list; its index status stays failed. Refused in an archived hub. */
+    takeOff(hubId: string, versionId: string): Promise<void>;
+    /**
+     * Approves a held version as a whole: it becomes current once the worker has run, and its fragments hold no later
+     * version of its page or attachment. Refused in an archived hub, and with 409 once a newer save overtook it.
+     */
+    approve(hubId: string, versionId: string): Promise<void>;
+    /** Rejects a held version as a whole, with a short note to its editor or none: it never becomes current. Refused in an archived hub. */
+    reject(hubId: string, versionId: string, note: string | null): Promise<void>;
   };
   attachments: {
     upload(hubId: string, pageId: string, file: File): Promise<AttachmentPublic>;
@@ -183,6 +201,8 @@ export interface ApiClient {
      * an image included, under a name that carries the version's number.
      */
     downloadVersion(hubId: string, pageId: string, attachmentId: string, versionNumber: number): Promise<Blob>;
+    /** Indexes a failed version again while it is the newest of its attachment, for an editor or a hub administrator. */
+    tryAgain(hubId: string, pageId: string, attachmentId: string, versionId: string): Promise<IndexStatusPublic>;
     /** Deletes the attachment with every version, for an editor or a hub administrator. No call deletes one version. */
     remove(hubId: string, pageId: string, attachmentId: string): Promise<void>;
   };
@@ -204,6 +224,12 @@ export interface ApiClient {
      * 1 to 30 days, or null to switch remembering off. Resolves with the settings as they are now.
      */
     changeSettings(settings: Partial<TwoStepSignInSettings>): Promise<TwoStepSignInSettings>;
+  };
+  indexing: {
+    /** The indexing overview, for system administrators only. */
+    overview(): Promise<IndexingOverview>;
+    /** Makes every delayed row of indexing work across the wiki due now, for system administrators only. */
+    hurry(): Promise<{ hurried: number }>;
   };
   periodOfRestoring: {
     /** For how many days a deleted page can be restored, for system administrators only. */
@@ -434,12 +460,22 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
       versions: (hubId, pageId) => request<PageVersionPublic[]>(`/hubs/${hubId}/pages/${pageId}/versions`),
       restoreVersion: (hubId, pageId, versionId) =>
         request<PagePublic>(`/hubs/${hubId}/pages/${pageId}/versions/${versionId}/restore`, { method: "POST" }),
+      tryAgain: (hubId, pageId, versionId) =>
+        request<IndexStatusPublic>(`/hubs/${hubId}/pages/${pageId}/versions/${versionId}/try-again`, { method: "POST" }),
     },
     deletedPages: {
       list: (hubId) => request<DeletedPagePublic[]>(`/hubs/${hubId}/deleted-pages`),
       get: (hubId, pageId) => request<DeletedPageRead>(`/hubs/${hubId}/deleted-pages/${pageId}`),
       restore: (hubId, pageId) =>
         request<PagePublic>(`/hubs/${hubId}/deleted-pages/${pageId}/restore`, { method: "POST" }),
+    },
+    needsAttention: {
+      list: (hubId) => request<NeedsAttentionEntry[]>(`/hubs/${hubId}/needs-attention`),
+      takeOff: (hubId, versionId) => request<void>(`/hubs/${hubId}/needs-attention/${versionId}`, { method: "DELETE" }),
+      approve: (hubId, versionId) =>
+        request<void>(`/hubs/${hubId}/needs-attention/${versionId}/approve`, { method: "POST" }),
+      reject: (hubId, versionId, note) =>
+        request<void>(`/hubs/${hubId}/needs-attention/${versionId}/reject`, { method: "POST", body: json({ note }) }),
     },
     attachments: {
       upload: (hubId, pageId, file) => {
@@ -463,6 +499,11 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
         );
         return res.blob();
       },
+      tryAgain: (hubId, pageId, attachmentId, versionId) =>
+        request<IndexStatusPublic>(
+          `/hubs/${hubId}/pages/${pageId}/attachments/${attachmentId}/versions/${versionId}/try-again`,
+          { method: "POST" }
+        ),
       remove: (hubId, pageId, attachmentId) =>
         request<void>(`/hubs/${hubId}/pages/${pageId}/attachments/${attachmentId}`, { method: "DELETE" }),
     },
@@ -476,6 +517,10 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
       settings: () => request<TwoStepSignInSettings>("/admin/two-step-sign-in"),
       changeSettings: (settings) =>
         request<TwoStepSignInSettings>("/admin/two-step-sign-in", { method: "PUT", body: json(settings) }),
+    },
+    indexing: {
+      overview: () => request<IndexingOverview>("/admin/indexing"),
+      hurry: () => request<{ hurried: number }>("/admin/indexing/hurry", { method: "POST" }),
     },
     periodOfRestoring: {
       get: () => request<PeriodOfRestoring>("/admin/period-of-restoring"),

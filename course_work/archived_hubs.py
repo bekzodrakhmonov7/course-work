@@ -9,11 +9,11 @@ from collections.abc import Callable
 from datetime import datetime
 
 from fastapi import HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import and_
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from course_work.models import Attachment, Hub, Page, User
-from course_work.services.search_index import SearchIndex
+from course_work.models import Hub, Page, User
+from course_work.services.indexing import cancel_waiting_work, queue_the_newest
 
 
 def is_archived(hub: Hub) -> bool:
@@ -21,35 +21,28 @@ def is_archived(hub: Hub) -> bool:
 
 
 async def archive_hub(session: AsyncSession, hub: Hub, *, by: User, at: datetime) -> None:
-    """Archive the hub, recording who did it and when. 409 for a hub that is already archived."""
+    """Archive the hub, recording who did it and when, and cancel its waiting indexing work.
+
+    409 for a hub that is already archived.
+    """
     if is_archived(hub):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This hub is already archived.")
     hub.archived_at = at
     hub.archived_by_id = by.id
+    await cancel_waiting_work(session, Page.hub_id == hub.id)
     await session.commit()
 
 
-async def bring_hub_back(
-    session: AsyncSession, hub: Hub, *, search_index: SearchIndex, defer: Callable[..., None]
-) -> None:
+async def bring_hub_back(session: AsyncSession, hub: Hub, *, now: Callable[[], datetime]) -> None:
     """Bring the archived hub back; who archived it and when is not kept. 409 for a hub that is not archived.
 
-    Indexing that came to run while the hub was archived did nothing, so the
-    indexing of every page and attachment of the hub is handed to `defer`
-    (FastAPI's `background_tasks.add_task`) again and what was cut off catches up.
+    The indexing work archiving cancelled catches up: work for every newest version of a page of the hub that is
+    not deleted, and of each of its attachments, that is not current is written with the change.
     """
     if not is_archived(hub):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This hub is not archived.")
     hub.archived_at = None
     hub.archived_by_id = None
-    page_ids = list(await session.scalars(select(Page.id).where(Page.hub_id == hub.id)))
-    attachment_ids = list(
-        await session.scalars(
-            select(Attachment.id).join(Page, Page.id == Attachment.page_id).where(Page.hub_id == hub.id)
-        )
-    )
+    in_view = and_(Page.hub_id == hub.id, Page.deletion_id.is_(None))
+    await queue_the_newest(session, pages=in_view, attachments=in_view, at=now())
     await session.commit()
-    for page_id in page_ids:
-        defer(search_index.sync_page, page_id)
-    for attachment_id in attachment_ids:
-        defer(search_index.sync_attachment, attachment_id)

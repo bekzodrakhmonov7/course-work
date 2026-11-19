@@ -2,6 +2,7 @@
 
 import { useState, type ReactNode } from "react";
 import { useApi } from "@/components/auth-provider";
+import { IndexStatusPill } from "@/components/index-status";
 import { ErrorBanner } from "@/components/ui/error-banner";
 import { Icon } from "@/components/ui/icon";
 import { Spinner } from "@/components/ui/spinner";
@@ -16,8 +17,11 @@ import { signedIn } from "./signed-in";
 export interface AttachmentListProps {
   hubId: string;
   pageId: string;
-  /** What an entry shows beside its name, for some readers only (such as "not searchable"). */
-  mark?: (attachment: AttachmentPublic) => ReactNode;
+  /**
+   * What an entry shows beside its name, for some readers only (such as its index status). `replaceInTheList` puts
+   * the attachment as it now is in the list without asking the server again.
+   */
+  mark?: (attachment: AttachmentPublic, replaceInTheList: (changed: AttachmentPublic) => void) => ReactNode;
   /**
    * What an entry offers beside its download, for some readers only (such as deleting it). `leaveTheList`
    * takes the entry off the list without asking the server again.
@@ -60,7 +64,9 @@ export function AttachmentList({ hubId, pageId, mark, action }: AttachmentListPr
               hubId={hubId}
               pageId={pageId}
               attachment={attachment}
-              mark={mark?.(attachment)}
+              mark={mark?.(attachment, (changed) =>
+                list.setData((listed) => listed.map((a) => (a.id === changed.id ? changed : a)))
+              )}
               action={action?.(attachment, () =>
                 list.setData((listed) => listed.filter((a) => a.id !== attachment.id))
               )}
@@ -156,6 +162,7 @@ function VersionEntry({ hubId, pageId, attachment, version }: EntryProps & { ver
             Current
           </span>
         )}
+        <IndexStatusPill status={version.index_status} />
         <span className="truncate">
           {version.uploaded_by_name ?? "Unknown"} ·{" "}
           <time dateTime={version.created_at} title={parseApiDate(version.created_at).toLocaleString()}>{timeAgo(version.created_at)}</time>
@@ -169,19 +176,6 @@ function VersionEntry({ hubId, pageId, attachment, version }: EntryProps & { ver
       </div>
       {download.error && <DownloadError message={download.error} />}
     </li>
-  );
-}
-
-/**
- * The mark of an attachment whose attachment type gives no passages, for the readers who see index status.
- * DESIGN.md: a pill in Label SM, Secondary on Surface Container High.
- */
-export function NotSearchableMark({ attachment }: { attachment: AttachmentPublic }) {
-  if (attachment.is_searchable) return null;
-  return (
-    <span className="inline-flex shrink-0 items-center rounded-full bg-[#DCE9FF] px-2 py-0.5 text-[12px] font-semibold text-[#565E74]">
-      not searchable
-    </span>
   );
 }
 

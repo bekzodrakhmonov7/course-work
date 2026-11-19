@@ -7,6 +7,7 @@ from tests.api import (
     add_user,
     auth_header,
     login,
+    run_the_worker,
     wiki_client,
 )
 from tests.fakes import FakeStorageService
@@ -59,6 +60,8 @@ async def test_hub_membership_controls_page_access_and_versions(client: AsyncCli
     page_id = page_response.json()["id"]
     assert page_response.json()["created_by"]["email"] == "editor@example.com"
     assert page_response.json()["created_by"]["full_name"] == "editor"
+    # A viewer reads a page once it is current.
+    await run_the_worker(client)
 
     # Read page should also include the author
     read_response = await client.get(
@@ -89,6 +92,7 @@ async def test_hub_membership_controls_page_access_and_versions(client: AsyncCli
         json={"content": "Version 2"},
     )
     assert editor_update_response.status_code == 200, editor_update_response.text
+    await run_the_worker(client)
 
     versions_response = await client.get(
         f"/hubs/{hub_id}/pages/{page_id}/versions", headers=auth_header(viewer_token)
@@ -174,6 +178,8 @@ async def test_document_pages_hierarchy(client: AsyncClient):
     )
     assert rename_response.status_code == 200
     assert rename_response.json()["parent_id"] == parent_id
+    # and, a rename, adds no version
+    assert rename_response.json()["latest_version_number"] == 1
 
     # 9. An explicit null parent_id moves the page to the top of the hub, without a new version
     to_top_response = await client.patch(
@@ -183,7 +189,7 @@ async def test_document_pages_hierarchy(client: AsyncClient):
     )
     assert to_top_response.status_code == 200
     assert to_top_response.json()["parent_id"] is None
-    assert to_top_response.json()["latest_version_number"] == 2
+    assert to_top_response.json()["latest_version_number"] == 1
 
 
 async def test_starter_page_has_a_latest_version_that_cannot_be_restored(client: AsyncClient):
@@ -254,7 +260,9 @@ async def test_attachments_feature(client: AsyncClient):
     assert attachment["content_type"] == "application/pdf"
     assert attachment["file_size"] == len(b"%PDF-1.4\n%test pdf content here")
     attachment_id = attachment["id"]
-    
+    # The viewer reads it once the worker has made it current.
+    await run_the_worker(client)
+
     # 3. Upload file: viewer fails (403 Forbidden)
     upload_viewer_resp = await client.post(
         f"/hubs/{hub_id}/pages/{page_id}/attachments",
@@ -539,6 +547,8 @@ async def test_page_public_includes_attachments(client: AsyncClient):
     )
     assert upload.status_code == 201, upload.text
     attachment_id = upload.json()["id"]
+    # The page carries the attachments its references show: those with a current version.
+    await run_the_worker(client)
 
     page_resp = await client.get(
         f"/hubs/{hub_id}/pages/{page_id}", headers=auth_header(token)
@@ -1207,6 +1217,8 @@ async def test_a_system_administrator_who_is_a_viewer_reads_the_hub_and_no_more(
     )
     assert resp.status_code == 200, resp.text
     headers = auth_header(ctx["outsider_token"])
+    # A viewer reads a page once it is current.
+    await run_the_worker(client)
 
     my_role = await client.get(f"{ctx['hub_url']}/my-role", headers=headers)
     assert my_role.json() == {"role": "viewer"}
@@ -1292,4 +1304,4 @@ async def test_admin_can_access_admin_endpoints(client: AsyncClient):
 
     # admin can trigger reindex
     resp = await client.post("/admin/reindex", headers=auth_header(admin_token))
-    assert resp.status_code == 200
+    assert resp.status_code == 202

@@ -9,17 +9,20 @@ body is read (`_SizeGuardedRoute`).
 
 import hashlib
 import re
+from collections.abc import Callable
+from datetime import datetime
 from urllib.parse import quote
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, Request, Response, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile, status
 from fastapi.routing import APIRoute
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from course_work.deps import attachment_limits, get_attachments, get_current_user, get_hub_access
+from course_work.deps import attachment_limits, get_attachments, get_current_user, get_db, get_hub_access, get_now
 from course_work.hub_access import HubAccess
 from course_work.models import Attachment, User
 from course_work.rate_limit import limiter
-from course_work.schemas import AttachmentPublic, AttachmentVersionPublic
+from course_work.schemas import AttachmentPublic, AttachmentVersionPublic, IndexStatusPublic
 from course_work.services.attachments import (
     MB,
     Attachments,
@@ -28,6 +31,13 @@ from course_work.services.attachments import (
     PageNotFound,
     TooLarge,
     is_image,
+)
+from course_work.services.indexing import (
+    TryAgainRefused,
+    VersionIndexStatus,
+    index_statuses_of_attachments,
+    newest,
+    try_again,
 )
 
 # What a multipart request may weigh beyond its file: boundaries and part headers.
@@ -62,6 +72,18 @@ router = APIRouter(tags=["attachments"])
 _upload_router = APIRouter(route_class=_SizeGuardedRoute)
 
 
+async def _for_editors(session: AsyncSession, attachments: list[Attachment]) -> list[AttachmentPublic]:
+    """The attachments as editors and hub administrators are served them: with the index status of their newest
+    version."""
+    statuses = await index_statuses_of_attachments(session, [attachment.id for attachment in attachments])
+    return [
+        AttachmentPublic.model_validate(attachment).model_copy(
+            update={"index_status": IndexStatusPublic.model_validate(newest(statuses[attachment.id]))}
+        )
+        for attachment in attachments
+    ]
+
+
 def encode_content_disposition(filename: str, disposition: str = "attachment") -> str:
     """RFC 6266 compliant Content-Disposition with percent-encoded filename*.
 
@@ -84,16 +106,18 @@ async def upload_attachment(
     hub_id: UUID,
     page_id: UUID,
     file: UploadFile = File(...),
+    session: AsyncSession = Depends(get_db),
     attachments: Attachments = Depends(get_attachments),
     hub_access: HubAccess = Depends(get_hub_access),
     current_user: User = Depends(get_current_user),
-) -> Attachment:
+) -> AttachmentPublic:
     await hub_access.change(hub_id)
     # One byte past the limit is enough for `Attachments` to refuse the file as
     # too large, whatever length the request declared, or none.
     data = await file.read(attachment_limits().largest_bytes + 1)
     # The Content-Type the upload declares is not passed on: the file name tells what the file is.
-    return await attachments.add(hub_id, page_id, current_user, file.filename, data)
+    [added] = await _for_editors(session, [await attachments.add(hub_id, page_id, current_user, file.filename, data)])
+    return added
 
 
 router.include_router(_upload_router)
@@ -106,11 +130,13 @@ router.include_router(_upload_router)
 async def list_attachments(
     hub_id: UUID,
     page_id: UUID,
+    session: AsyncSession = Depends(get_db),
     attachments: Attachments = Depends(get_attachments),
     hub_access: HubAccess = Depends(get_hub_access),
-) -> list[Attachment]:
-    await hub_access.read(hub_id)
-    return await attachments.of_page(hub_id, page_id)
+) -> list[Attachment] | list[AttachmentPublic]:
+    if not (await hub_access.read(hub_id)).every_version:
+        return await attachments.of_page(hub_id, page_id, every_version=False)
+    return await _for_editors(session, await attachments.of_page(hub_id, page_id, every_version=True))
 
 
 @router.get(
@@ -121,16 +147,46 @@ async def list_attachment_versions(
     hub_id: UUID,
     page_id: UUID,
     attachment_id: UUID,
+    session: AsyncSession = Depends(get_db),
     attachments: Attachments = Depends(get_attachments),
     hub_access: HubAccess = Depends(get_hub_access),
-) -> list[ListedVersion]:
-    """The attachment's versions, newest first, for every member who reads the page.
-
-    Until a version can be newer than the current one (FR-08), every version has been current, so
-    viewers list them all (docs/adr/0005).
+) -> list[ListedVersion] | list[AttachmentVersionPublic]:
+    """The attachment's versions, newest first, for every member who reads the page: editors and hub
+    administrators list every version with its index status, viewers those that have been current (docs/adr/0005).
     """
-    await hub_access.read(hub_id)
-    return await attachments.versions(hub_id, page_id, attachment_id)
+    if not (await hub_access.read(hub_id)).every_version:
+        return await attachments.versions(hub_id, page_id, attachment_id, every_version=False)
+    versions = await attachments.versions(hub_id, page_id, attachment_id, every_version=True)
+    statuses = (await index_statuses_of_attachments(session, [attachment_id]))[attachment_id]
+    return [
+        AttachmentVersionPublic.model_validate(version).model_copy(
+            update={"index_status": IndexStatusPublic.model_validate(statuses[version.version_number])}
+        )
+        for version in versions
+    ]
+
+
+@router.post(
+    "/hubs/{hub_id}/pages/{page_id}/attachments/{attachment_id}/versions/{version_id}/try-again",
+    response_model=IndexStatusPublic,
+)
+async def try_attachment_version_again(
+    hub_id: UUID,
+    page_id: UUID,
+    attachment_id: UUID,
+    version_id: UUID,
+    session: AsyncSession = Depends(get_db),
+    attachments: Attachments = Depends(get_attachments),
+    hub_access: HubAccess = Depends(get_hub_access),
+    now: Callable[[], datetime] = Depends(get_now),
+) -> VersionIndexStatus:
+    """Index a failed version again, while it is the newest of its attachment; 409 for any other version."""
+    await hub_access.change(hub_id)
+    version = await attachments.version(hub_id, page_id, attachment_id, version_id)
+    try:
+        return await try_again(session, version, now=now())
+    except TryAgainRefused as refused:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(refused)) from refused
 
 
 # What every response carrying an attachment's bytes says, whatever the global
@@ -168,10 +224,13 @@ async def download_attachment(
     whose copy is good is answered "not modified", anyone else is refused.
     Everything else comes back as a download and is never kept. Of a deleted
     page, an image is served to whoever may read that page, and nothing else to anyone.
+
+    The bytes are those of the current version, for everyone; while there is none, a viewer finds no
+    attachment and an editor or a hub administrator is served the newest version.
     """
-    await hub_access.read(hub_id)
+    access = await hub_access.read(hub_id)
     try:
-        download = await attachments.read(hub_id, page_id, attachment_id)
+        download = await attachments.read(hub_id, page_id, attachment_id, every_version=access.every_version)
     except PageNotFound:
         # An image of a deleted page is for whoever may read that page; a document of one is for nobody.
         await hub_access.read_deleted(hub_id, page_id)
@@ -201,13 +260,16 @@ async def download_attachment_version(
     attachments: Attachments = Depends(get_attachments),
     hub_access: HubAccess = Depends(get_hub_access),
 ) -> Response:
-    """The bytes of one attachment version, checked as the attachment's own route checks them.
+    """The bytes of one attachment version, checked as the attachment's own route checks them; a viewer
+    is served only a version that has been current.
 
     Always a download, an image included, under a name that carries the version's number:
     an image is shown in a page through the attachment's own route only.
     """
-    await hub_access.read(hub_id)
-    return _as_a_download(await attachments.read_version(hub_id, page_id, attachment_id, version_number))
+    access = await hub_access.read(hub_id)
+    return _as_a_download(
+        await attachments.read_version(hub_id, page_id, attachment_id, version_number, every_version=access.every_version)
+    )
 
 
 def _as_a_download(download: Download) -> Response:

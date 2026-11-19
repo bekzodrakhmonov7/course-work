@@ -157,6 +157,68 @@ export type HubMembershipAssignPayload = { role: HubRole } & (
   | { email: string; user_id?: never }
 );
 
+/** How far a version has come on its way to being answerable (GLOSSARY "Index status"). */
+export type IndexStatus =
+  | "queued"
+  | "indexing"
+  | "done"
+  | "failed"
+  | "held"
+  | "rejected"
+  | "skipped"
+  | "not_searchable";
+
+/** Text the content scan matched, with the passage it stood in. */
+export interface ScanFragment {
+  fragment: string;
+  passage: string;
+}
+
+/** The index status of a version, served to editors and hub administrators only; null for a viewer. */
+export interface IndexStatusPublic {
+  state: IndexStatus;
+  /** The version it is the index status of, which trying it again names. */
+  version_id: string;
+  /** When the version was saved. */
+  saved_at: string;
+  /** Why it failed, in words its editor can act on; null unless failed. */
+  reason: string | null;
+  /** Queued or indexing after an attempt that did not succeed: the wiki keeps trying. */
+  delayed: boolean;
+  /** When it is tried again; null unless delayed and queued. */
+  next_attempt_at: string | null;
+  /** What the content scan matched; empty unless held. */
+  fragments: ScanFragment[];
+  /** The note of the hub administrator who rejected it; null unless rejected. */
+  note: string | null;
+}
+
+/** A hub as the indexing overview shows it: numbers and causes, nothing of its content (ADR-0008). */
+export interface IndexingOverviewHub {
+  id: string;
+  /** As in the hub directory. */
+  name: string;
+  /** Versions whose indexing waits for a worker or is in one's hands, the delayed ones included. */
+  waiting: number;
+  /** Of those, the ones after an attempt that did not succeed. */
+  delayed: number;
+  /** Why the delayed ones are, with how many versions each reason holds back. */
+  delay_reasons: { reason: string; versions: number }[];
+  /** When the oldest delayed version was saved; null while none is delayed. */
+  oldest_delayed_saved_at: string | null;
+  /** How far a rebuild of the hub's current versions has come; null while none is in progress. */
+  rebuild: { done: number; left: number } | null;
+}
+
+/** What system administrators see of indexing across the wiki (GLOSSARY "Indexing overview"). */
+export interface IndexingOverview {
+  /** Every hub, in the order of the hub directory. */
+  hubs: IndexingOverviewHub[];
+  /** Whether a version has been delayed for longer than `delay_notice_minutes` since its save: the notice is due. */
+  delayed_too_long: boolean;
+  delay_notice_minutes: number;
+}
+
 export interface AttachmentPublic {
   id: string;
   page_id: string;
@@ -169,13 +231,20 @@ export interface AttachmentPublic {
   is_image: boolean;
   /** Whether its attachment type gives passages; follows from the type, nothing is stored for it. */
   is_searchable: boolean;
-  /** How many attachment versions it has, and the number of the one answers come from. */
+  /**
+   * How many attachment versions it has (for a viewer, those that have been current), and the number of
+   * the one answers come from; null until a version is current. Its type and size are those of its current
+   * version, or of its newest while none is current.
+   */
   version_count: number;
-  current_version_number: number;
+  current_version_number: number | null;
+  /** Of its newest version, for editors and hub administrators; null for a viewer. */
+  index_status?: IndexStatusPublic | null;
 }
 
 /** One attachment version, as the list of an attachment's versions shows it. */
 export interface AttachmentVersionPublic {
+  id: string;
   version_number: number;
   file_size: number;
   /** The uploader's name, their email address when they have no name; null when that user is gone. */
@@ -183,6 +252,8 @@ export interface AttachmentVersionPublic {
   created_at: string;
   /** Whether it is the version answers come from. */
   is_current: boolean;
+  /** For editors and hub administrators; null for a viewer. */
+  index_status?: IndexStatusPublic | null;
 }
 
 export interface PagePublic {
@@ -198,7 +269,39 @@ export interface PagePublic {
   created_at: string;
   updated_at: string;
   attachments: AttachmentPublic[];
+  /**
+   * The number of the version served. To editors and hub administrators that is the newest version, and
+   * `current_version_number` the one answers come from, null while there is none. A viewer is served the current one.
+   */
   latest_version_number?: number | null;
+  current_version_number?: number | null;
+  /** Of the newest version, for editors and hub administrators; null for a viewer. */
+  index_status?: IndexStatusPublic | null;
+  /**
+   * For editors and hub administrators, while the page's last version was rejected: they are served, and edit from,
+   * the last version not rejected. Null otherwise, and for a viewer.
+   */
+  rejection?: { version_number: number; note: string | null } | null;
+}
+
+/** A failed or held version on the hub's "needs attention" list, as its hub administrators are served it. */
+export interface NeedsAttentionEntry {
+  page_id: string;
+  page_title: string;
+  /** The attachment the version is of; null for a page version. */
+  attachment_id: string | null;
+  attachment_name: string | null;
+  /** Of the page version or the attachment version: what taking it off the list names. */
+  version_id: string;
+  version_number: number;
+  /** Null when that user is gone. */
+  saved_by: UserBrief | null;
+  saved_at: string;
+  state: "failed" | "held";
+  /** Why it failed, in words its editor can act on; null for a held version. */
+  reason: string | null;
+  /** What the content scan matched, each with the passage it stood in; empty for a failed version. */
+  fragments: ScanFragment[];
 }
 
 /** A deleted page as the list of deleted pages shows it. */
@@ -257,6 +360,8 @@ export interface PageVersionPublic {
   created_by: UserBrief | null;
   is_latest: boolean;
   created_at: string;
+  /** For editors and hub administrators; null for a viewer. */
+  index_status?: IndexStatusPublic | null;
 }
 
 export interface InvitationCreatePayload {

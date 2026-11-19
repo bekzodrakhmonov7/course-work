@@ -126,30 +126,26 @@ def attachment_limits() -> AttachmentLimits:
 def get_attachments(
     background_tasks: BackgroundTasks,
     session: AsyncSession = Depends(get_db),
-    search_index: SearchIndex = Depends(get_search_index),
     storage: Storage = Depends(get_storage),
+    now: Callable[[], datetime] = Depends(get_now),
 ) -> Attachments:
-    """The attachments, for this request: its session, and its background tasks for follow-up work."""
+    """The attachments, for this request: its session, its background tasks for follow-up work, and the clock."""
     return Attachments(
         session,
-        search_index=search_index,
         storage=storage,
         defer=background_tasks.add_task,
         limits=attachment_limits(),
+        now=now,
     )
 
 
 def get_pages(
-    background_tasks: BackgroundTasks,
     session: AsyncSession = Depends(get_db),
-    search_index: SearchIndex = Depends(get_search_index),
     attachments: Attachments = Depends(get_attachments),
     now: Callable[[], datetime] = Depends(get_now),
 ) -> Pages:
-    """The pages, for this request: its session, its background tasks for follow-up work, and the clock."""
-    return Pages(
-        session, search_index=search_index, attachments=attachments, defer=background_tasks.add_task, now=now
-    )
+    """The pages, for this request: its session, its attachments and the clock."""
+    return Pages(session, attachments=attachments, now=now)
 
 
 @dataclass(frozen=True)

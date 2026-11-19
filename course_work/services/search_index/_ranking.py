@@ -2,7 +2,9 @@
 
 Both searches look only at the passages in the given hubs whose stored vector has
 the query vector's real length, so a passage of another embedding model is never
-found. The database ranks with pgvector: cosine distance, nearest first.
+found, and of a page's text and of an attachment only at the passages of its
+current version (docs/adr/0005), so that both switch to a new version at the same
+moment. The database ranks with pgvector: cosine distance, nearest first.
 Passages of a deleted page stay in the index but are never found.
 """
 
@@ -18,7 +20,7 @@ from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import defer
 
-from course_work.models import MAX_EMBEDDING_DIM, ChunkSourceType, Page, PageChunk
+from course_work.models import MAX_EMBEDDING_DIM, Attachment, ChunkSourceType, Page, PageChunk
 
 
 @dataclass(frozen=True)
@@ -108,6 +110,8 @@ async def passages_holding_words(
             PageChunk.hub_id.in_(hub_ids),
             PageChunk.dimension == dimension,
             PageChunk.page_id.in_(select(Page.id).where(Page.deletion_id.is_(None))),
+            PageChunk.page_version_id.in_(select(Page.current_version_id))
+            | PageChunk.attachment_version_id.in_(select(Attachment.current_version_id)),
         )
         .cte("live")
     )
@@ -198,6 +202,10 @@ async def _rank(
         WHERE hub_id IN ({hub_id_placeholders})
           AND dimension = :dim
           AND page_id IN (SELECT id FROM pages WHERE deletion_id IS NULL)
+          AND (
+              page_version_id IN (SELECT current_version_id FROM pages)
+              OR attachment_version_id IN (SELECT current_version_id FROM attachments)
+          )
         ORDER BY embedding <=> :query_vec
         LIMIT :limit
     """)

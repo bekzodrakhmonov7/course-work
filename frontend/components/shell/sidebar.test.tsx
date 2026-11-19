@@ -133,6 +133,25 @@ describe("WikiSidebar", () => {
     expect(screen.queryByTitle("Period of restoring")).toBeNull();
   });
 
+  it("links a system administrator to the indexing overview, and a hub administrator to nothing of the kind", async () => {
+    const { api } = signedInFakeApi({ currentUser: fakeUser({ role: "admin" }) });
+    renderWithApi(
+      <WikiProviders>
+        <WikiSidebar />
+      </WikiProviders>,
+      api
+    );
+
+    expect((await screen.findByTitle("Indexing")).getAttribute("href")).toBe("/admin/indexing");
+
+    cleanup();
+    localStorage.clear();
+    renderSidebar("admin");
+
+    expect(await screen.findByTitle("Docs")).toBeTruthy();
+    expect(screen.queryByTitle("Indexing")).toBeNull();
+  });
+
   it("offers the chat of the hub one is in, and no chat outside a hub", async () => {
     renderSidebar("viewer");
 

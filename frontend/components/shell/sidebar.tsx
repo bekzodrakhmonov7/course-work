@@ -11,12 +11,13 @@ import { Spinner } from "@/components/ui/spinner";
 import { ArchivedBadge } from "@/components/ui/archived-badge";
 import { Icon } from "@/components/ui/icon";
 import { cn } from "@/lib/utils";
-import { canEditPages, canSeeAdminArea, canSeeDeletedPages, isArchived } from "@/lib/permissions";
+import { canEditPages, canSeeAdminArea, canSeeDeletedPages, canSeeNeedsAttention, isArchived } from "@/lib/permissions";
 import { pagePath, pageTree } from "@/lib/page-tree";
 import { PageTree, useOpenBranches } from "@/components/page-tree";
 import { useHubs } from "./hub-list-provider";
 import { useHub } from "./hub-provider";
 import { useChatSessions } from "./chat-sessions-provider";
+import { useNeedsAttention } from "./needs-attention-provider";
 
 /**
  * Persistent navigation column. Derives the active hub and page from the URL
@@ -42,6 +43,9 @@ export function WikiSidebar() {
   const showNewPage = hubReady && canEditPages(activeHub.myRole, activeHub.hub);
   const showDeletedPages = hubReady && canSeeDeletedPages(activeHub.myRole);
   const onDeletedPages = hubId ? pathname?.startsWith(`/hubs/${hubId}/deleted-pages`) : false;
+  const showNeedsAttention = hubReady && canSeeNeedsAttention(activeHub.myRole);
+  const onNeedsAttention = hubId ? pathname?.startsWith(`/hubs/${hubId}/needs-attention`) : false;
+  const needsAttention = useNeedsAttention();
   const { sessions: chatSessions, remove: removeChatSession, rename: renameChatSession } = useChatSessions();
   // The chat session whose title is being typed anew in its row, if any.
   const [renamingSessionId, setRenamingSessionId] = useState<string | null>(null);
@@ -267,6 +271,27 @@ export function WikiSidebar() {
             </Link>
           )}
 
+          {/* The active hub's failed versions: only for its hub administrators, with the number of them */}
+          {showNeedsAttention && (
+            <Link
+              href={`/hubs/${hubId}/needs-attention`}
+              title="Needs attention"
+              className={cn(
+                "flex items-center gap-3 transition-all px-3 py-1.5 rounded-lg",
+                collapsed ? "justify-center px-2" : "",
+                onNeedsAttention ? "text-[#2563EB] font-medium bg-[#EAEDFF]" : "text-[#737686] hover:bg-[#EAEDFF]"
+              )}
+            >
+              <Icon name="report" className="text-[18px]" />
+              {!collapsed && <span className="text-[13px] font-medium">Needs attention</span>}
+              {!collapsed && needsAttention.status === "ready" && (
+                <span className="ml-auto rounded-full bg-[#3E3FCC] px-2 py-0.5 text-[12px] font-semibold text-white">
+                  {needsAttention.data.length}
+                </span>
+              )}
+            </Link>
+          )}
+
           {/* Hubs Section */}
           <div className="mt-4">
             {!collapsed && (
@@ -402,6 +427,17 @@ export function WikiSidebar() {
                 >
                   <Icon name="restore_from_trash" className="text-[18px]" />
                   {!collapsed && <span className="text-[13px] font-medium">Period of restoring</span>}
+                </Link>
+                <Link
+                  href="/admin/indexing"
+                  title="Indexing"
+                  className={cn(
+                    "flex items-center gap-3 text-[#737686] hover:bg-[#EAEDFF] transition-all px-3 py-1.5 rounded-lg",
+                    collapsed && "justify-center px-2"
+                  )}
+                >
+                  <Icon name="manage_search" className="text-[18px]" />
+                  {!collapsed && <span className="text-[13px] font-medium">Indexing</span>}
                 </Link>
               </div>
             </div>

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { IndexStatusPill } from "@/components/index-status";
 import { Icon } from "@/components/ui/icon";
 import { Spinner } from "@/components/ui/spinner";
 import { displayName, timeAgo } from "@/lib/utils";
@@ -74,6 +75,7 @@ export function VersionHistory({ latestNumber, versions, loading, open, onOpenCh
                             Latest
                           </span>
                         )}
+                        <IndexStatusPill status={v.index_status} />
                       </div>
                       <div className="text-xs text-[#737686] truncate">
                         {displayName(v.created_by)} • {timeAgo(v.created_at)}

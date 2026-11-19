@@ -10,7 +10,7 @@ from uuid import UUID
 
 from course_work.deps import get_search_index
 from course_work.models import ChatMessage, ChatMessageRole, ChatSession
-from tests.api import add_first_system_administrator, add_user, auth_header, login
+from tests.api import add_first_system_administrator, add_user, auth_header, login, run_the_worker
 from tests.fakes import make_search_index
 from tests.hubs import add_member, create_hub, remove_member
 
@@ -141,6 +141,7 @@ async def add_indexed_page(client: AsyncClient, token: str, title: str, text: st
         f"/hubs/{hub_id}/pages", headers=auth_header(token), json={"title": title, "content": text}
     )
     assert page_resp.status_code == 201, page_resp.text
+    await run_the_worker(client)
     return hub_id, page_resp.json()["id"]
 
 
@@ -442,7 +443,8 @@ async def test_an_answer_in_a_hub_of_more_than_eight_passages_comes_from_the_eig
     assert [e["type"] for e in events] == ["sources", "token", "done"]
     assert [s["content"] for s in events[0]["sources"]] == best_first
     (prompt,) = prompts
-    assert re.findall(r"\[Source (\d+)\]: (.+)", prompt) == [(str(i), text) for i, text in enumerate(best_first, 1)]
+    numbered = re.findall(r'<source id="(\d+)">\n(.*?)\n</source>', prompt, flags=re.DOTALL)
+    assert numbered == [(str(i), text) for i, text in enumerate(best_first, 1)]
     kept = (await client.get(f"/chat/sessions/{session_id}", headers=auth_header(token))).json()["messages"]
     assert [s["content"] for s in kept[-1]["sources"]] == best_first
 

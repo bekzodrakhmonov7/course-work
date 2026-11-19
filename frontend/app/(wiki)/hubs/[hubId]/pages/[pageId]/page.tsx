@@ -4,12 +4,14 @@ import { useMemo, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { useAuth } from "@/components/auth-provider";
 import { useActiveHub, useActivePage, useApiClient, useHubPermissions, WikiTopbar } from "@/components/shell";
-import { AttachmentList, DeleteAttachment, NotSearchableMark, attachmentsReferencedIn } from "@/components/attachments";
+import { AttachmentList, DeleteAttachment, attachmentsReferencedIn } from "@/components/attachments";
+import { IndexStatusNote, IndexStatusPill } from "@/components/index-status";
 import { Icon } from "@/components/ui/icon";
 import { PageContent, VersionHistory, ViewingVersionBanner, useVersionHistory } from "@/components/page-content";
 import { PagePath, PagePicker } from "@/components/page-tree";
 import { deletingSays, RESTORABLE_DAYS } from "@/lib/deleted-pages";
 import { pageAndPagesUnder } from "@/lib/page-tree";
+import type { PagePublic } from "@/lib/api";
 import { displayName, timeAgo } from "@/lib/utils";
 import { DeletePageButton } from "./delete-page-button";
 
@@ -47,6 +49,11 @@ export default function PageReaderPage() {
     } finally {
       await refreshPages();
     }
+  }
+
+  /** Indexes the newest version again, after its indexing failed: the version the page's index status is of. */
+  async function tryTheNewestAgain() {
+    replace({ ...page, index_status: await api.pages.tryAgain(hubId, pageId, page.index_status!.version_id) });
   }
 
   async function deletePage() {
@@ -116,7 +123,33 @@ export default function PageReaderPage() {
           <AttachmentList
             hubId={hubId}
             pageId={pageId}
-            mark={canSeeIndexStatus ? (attachment) => <NotSearchableMark attachment={attachment} /> : undefined}
+            mark={
+              canSeeIndexStatus
+                ? (attachment, replaceInTheList) => (
+                    <>
+                      <IndexStatusPill status={attachment.index_status} />
+                      <IndexStatusNote
+                        status={attachment.index_status}
+                        onTryAgain={
+                          canEditPages
+                            ? async () =>
+                                replaceInTheList({
+                                  ...attachment,
+                                  // The version the attachment's index status is of, its newest.
+                                  index_status: await api.attachments.tryAgain(
+                                    hubId,
+                                    pageId,
+                                    attachment.id,
+                                    attachment.index_status!.version_id
+                                  ),
+                                })
+                            : undefined
+                        }
+                      />
+                    </>
+                  )
+                : undefined
+            }
             action={
               canEditPages
                 ? (attachment, leaveTheList) => (
@@ -167,6 +200,11 @@ export default function PageReaderPage() {
               </>
             ) : null}
           </div>
+          {canSeeIndexStatus && <RejectedVersion page={page} />}
+          {canSeeIndexStatus && <AnswersComeFrom page={page} />}
+          {canSeeIndexStatus && (
+            <NewestVersionStatus page={page} onTryAgain={canEditPages ? tryTheNewestAgain : undefined} />
+          )}
         </header>
 
         {viewing && !viewing.is_latest && (
@@ -200,5 +238,64 @@ export default function PageReaderPage() {
         />
       )}
     </>
+  );
+}
+
+/**
+ * For editors and hub administrators, while the newest version is not current: its index status, with the delayed mark
+ * or the reason of a failure and "Try again".
+ */
+function NewestVersionStatus({ page, onTryAgain }: { page: PagePublic; onTryAgain?: () => Promise<void> }) {
+  if (!page.index_status || page.current_version_number === page.latest_version_number) return null;
+  return (
+    <div
+      role="status"
+      aria-label="Index status of the newest version"
+      className="mt-2 flex flex-wrap items-center gap-1.5 text-[13px] text-[#434655]"
+    >
+      <IndexStatusPill status={page.index_status} />
+      <IndexStatusNote status={page.index_status} onTryAgain={onTryAgain} />
+    </div>
+  );
+}
+
+/**
+ * For editors and hub administrators, while the newest version is not current: the version answers come from
+ * (docs/adr/0005). DESIGN.md: Body XS, On Surface Variant, with an info icon in Secondary.
+ */
+function AnswersComeFrom({ page }: { page: PagePublic }) {
+  const current = page.current_version_number;
+  if (current === undefined || current === page.latest_version_number) return null;
+  return (
+    <p className="mt-2 flex items-center gap-1.5 text-[13px] text-[#434655]">
+      <Icon name="info" className="text-[16px] text-[#565E74] shrink-0" />
+      {current === null
+        ? "The assistant does not answer from this page yet."
+        : `The assistant still answers from version ${current}.`}
+    </p>
+  );
+}
+
+/**
+ * For editors and hub administrators, while the page's last version was rejected: that the next edit starts from the
+ * newest version not rejected, and the note of the hub administrator who rejected it. DESIGN.md: Body XS, On Surface
+ * Variant, with an info icon in Error; the note in a quote.
+ */
+function RejectedVersion({ page }: { page: PagePublic }) {
+  const rejection = page.rejection;
+  if (!rejection) return null;
+  const from = page.latest_version_number ? `version ${page.latest_version_number}` : "an empty page";
+  return (
+    <div role="status" aria-label="Rejected version" className="mt-2 text-[13px] text-[#434655]">
+      <p className="flex items-center gap-1.5">
+        <Icon name="block" className="text-[16px] text-[#BA1A1A] shrink-0" />
+        <span>
+          Version {rejection.version_number} was rejected by a hub administrator. Your next edit starts from {from}.
+        </span>
+      </p>
+      {rejection.note && (
+        <blockquote className="mt-1 border-l-2 border-[#C3C6D7] pl-2">{rejection.note}</blockquote>
+      )}
+    </div>
   );
 }

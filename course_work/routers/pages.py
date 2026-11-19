@@ -4,17 +4,46 @@ The rules about pages live in `course_work.services.pages`; a refusal raised
 there (`PageError`) is turned into 404 or 400 by the handler in `create_app`.
 """
 
+from collections.abc import Callable
+from datetime import datetime
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from course_work.deps import get_current_user, get_hub_access, get_pages
+from course_work.deps import get_current_user, get_db, get_hub_access, get_now, get_pages
 from course_work.hub_access import HubAccess
-from course_work.models import Page, PageVersion, User
-from course_work.schemas import PageCreate, PagePublic, PageUpdate, PageVersionPublic
-from course_work.services.pages import Pages
+from course_work.models import Page, User
+from course_work.schemas import (
+    IndexStatusPublic,
+    PageCreate,
+    PagePublic,
+    PageUpdate,
+    PageVersionPublic,
+    RejectionPublic,
+)
+from course_work.services.indexing import (
+    TryAgainRefused,
+    VersionIndexStatus,
+    index_statuses_of_pages,
+    last_rejected,
+    newest,
+    try_again,
+)
+from course_work.services.pages import Pages, VersionNotFound
 
 router = APIRouter(prefix="/hubs/{hub_id}/pages", tags=["pages"])
+
+
+async def _for_editors(session: AsyncSession, page: Page) -> PagePublic:
+    """The page as editors and hub administrators are served it: with the index status of its newest version, and the
+    rejection of its last version if a hub administrator rejected it."""
+    statuses = (await index_statuses_of_pages(session, [page.id]))[page.id]
+    rejected = last_rejected(statuses)
+    rejection = None if rejected is None else RejectionPublic(version_number=rejected, note=statuses[rejected].note)
+    return PagePublic.model_validate(page).model_copy(
+        update={"index_status": IndexStatusPublic.model_validate(newest(statuses)), "rejection": rejection}
+    )
 
 
 @router.post("", response_model=PagePublic, status_code=status.HTTP_201_CREATED)
@@ -22,11 +51,13 @@ async def create_page(
     hub_id: UUID,
     payload: PageCreate,
     hub_access: HubAccess = Depends(get_hub_access),
+    session: AsyncSession = Depends(get_db),
     pages: Pages = Depends(get_pages),
     current_user: User = Depends(get_current_user),
-) -> Page:
+) -> PagePublic:
     await hub_access.change(hub_id)
-    return await pages.create(hub_id, current_user, payload.title, payload.content, payload.parent_id)
+    page = await pages.create(hub_id, current_user, payload.title, payload.content, payload.parent_id)
+    return await _for_editors(session, page)
 
 
 @router.get("", response_model=list[PagePublic])
@@ -34,8 +65,10 @@ async def list_pages(
     hub_id: UUID,
     hub_access: HubAccess = Depends(get_hub_access),
     pages: Pages = Depends(get_pages),
-) -> list[Page]:
-    await hub_access.read(hub_id)
+) -> list[Page] | list[PagePublic]:
+    # A viewer is served pages at their current version, editors and hub administrators at their newest (docs/adr/0005).
+    if not (await hub_access.read(hub_id)).every_version:
+        return [PagePublic.of_current(current) for current in await pages.current_of_hub(hub_id)]
     return await pages.of_hub(hub_id)
 
 
@@ -44,10 +77,12 @@ async def read_page(
     hub_id: UUID,
     page_id: UUID,
     hub_access: HubAccess = Depends(get_hub_access),
+    session: AsyncSession = Depends(get_db),
     pages: Pages = Depends(get_pages),
-) -> Page:
-    await hub_access.read(hub_id)
-    return await pages.get(hub_id, page_id)
+) -> PagePublic:
+    if not (await hub_access.read(hub_id)).every_version:
+        return PagePublic.of_current(await pages.current(hub_id, page_id))
+    return await _for_editors(session, await pages.get(hub_id, page_id))
 
 
 @router.patch("/{page_id}", response_model=PagePublic)
@@ -56,9 +91,10 @@ async def update_page(
     page_id: UUID,
     payload: PageUpdate,
     hub_access: HubAccess = Depends(get_hub_access),
+    session: AsyncSession = Depends(get_db),
     pages: Pages = Depends(get_pages),
     current_user: User = Depends(get_current_user),
-) -> Page:
+) -> PagePublic:
     # A parent_id that was sent, null included, is a move (null: to the top of
     # the hub), which not every editor may make. The move goes first: if it is
     # refused, nothing is saved.
@@ -67,7 +103,7 @@ async def update_page(
         await pages.move(hub_id, page_id, payload.parent_id)
     else:
         await hub_access.change(hub_id)
-    return await pages.save(hub_id, page_id, current_user, payload.title, payload.content)
+    return await _for_editors(session, await pages.save(hub_id, page_id, current_user, payload.title, payload.content))
 
 
 @router.get("/{page_id}/versions", response_model=list[PageVersionPublic])
@@ -75,10 +111,24 @@ async def list_page_versions(
     hub_id: UUID,
     page_id: UUID,
     hub_access: HubAccess = Depends(get_hub_access),
+    session: AsyncSession = Depends(get_db),
     pages: Pages = Depends(get_pages),
-) -> list[PageVersion]:
-    await hub_access.read(hub_id)
-    return await pages.versions(hub_id, page_id)
+) -> list[PageVersionPublic]:
+    if (await hub_access.read(hub_id)).every_version:
+        versions = await pages.versions(hub_id, page_id, every_version=True)
+        statuses = (await index_statuses_of_pages(session, [page_id]))[page_id]
+        return [
+            PageVersionPublic.model_validate(version).model_copy(
+                update={"index_status": IndexStatusPublic.model_validate(statuses[version.version_number])}
+            )
+            for version in versions
+        ]
+    # A viewer lists the versions that have been current, the current one as the latest they can see.
+    current = await pages.current(hub_id, page_id)
+    return [
+        PageVersionPublic.model_validate(version).model_copy(update={"is_latest": version.id == current.version.id})
+        for version in await pages.versions(hub_id, page_id, every_version=False)
+    ]
 
 
 @router.post("/{page_id}/versions/{version_id}/restore", response_model=PagePublic)
@@ -87,11 +137,34 @@ async def restore_page_version(
     page_id: UUID,
     version_id: UUID,
     hub_access: HubAccess = Depends(get_hub_access),
+    session: AsyncSession = Depends(get_db),
     pages: Pages = Depends(get_pages),
     current_user: User = Depends(get_current_user),
-) -> Page:
+) -> PagePublic:
     await hub_access.change(hub_id)
-    return await pages.restore(hub_id, page_id, version_id, current_user)
+    return await _for_editors(session, await pages.restore(hub_id, page_id, version_id, current_user))
+
+
+@router.post("/{page_id}/versions/{version_id}/try-again", response_model=IndexStatusPublic)
+async def try_page_version_again(
+    hub_id: UUID,
+    page_id: UUID,
+    version_id: UUID,
+    hub_access: HubAccess = Depends(get_hub_access),
+    session: AsyncSession = Depends(get_db),
+    pages: Pages = Depends(get_pages),
+    now: Callable[[], datetime] = Depends(get_now),
+) -> VersionIndexStatus:
+    """Index a failed version again, while it is the newest of its page; 409 for any other version."""
+    await hub_access.change(hub_id)
+    versions = await pages.versions(hub_id, page_id, every_version=True)
+    version = next((v for v in versions if v.id == version_id), None)
+    if version is None:
+        raise VersionNotFound()
+    try:
+        return await try_again(session, version, now=now())
+    except TryAgainRefused as refused:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(refused)) from refused
 
 
 @router.delete("/{page_id}", status_code=status.HTTP_204_NO_CONTENT)

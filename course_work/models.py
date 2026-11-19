@@ -1,11 +1,12 @@
 import enum
 import uuid
 from datetime import datetime
+from typing import Any
 
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import JSON, BigInteger, Boolean, DateTime, Enum, ForeignKey, Index, Integer, String, Text, UniqueConstraint, Uuid, func, select, text
+from sqlalchemy import JSON, BigInteger, Boolean, CheckConstraint, DateTime, Enum, ForeignKey, Index, Integer, ScalarSelect, String, Text, UniqueConstraint, Uuid, func, select, text
 from sqlalchemy.dialects.postgresql import ARRAY
-from sqlalchemy.orm import Mapped, column_property, mapped_column, relationship
+from sqlalchemy.orm import Mapped, column_property, mapped_column, query_expression, relationship
 
 from course_work.config import get_settings
 from course_work.database import Base
@@ -253,15 +254,26 @@ class Page(TimestampMixin, Base):
     updated_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     # The deletion the page belongs to; empty for a page that is not deleted.
     deletion_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("deletions.id"), index=True)
+    # The version answers come from (docs/adr/0005): moved by the last step of a version's indexing,
+    # and empty until the page's first version is indexed.
+    current_version_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("page_versions.id", name="fk_pages_current_version_id", use_alter=True)
+    )
 
+    # The attachments the page's attachment references show: those with a current version, for everyone
+    # (docs/adr/0005); one whose first version is not current yet is unavailable there.
     # Read-only: attachments are added and removed as rows of their own, and an
     # erased page takes them along through the foreign key's ON DELETE CASCADE.
     attachments: Mapped[list["Attachment"]] = relationship(
-        "Attachment", foreign_keys="Attachment.page_id", viewonly=True
+        "Attachment",
+        primaryjoin="and_(Attachment.page_id == Page.id, Attachment.current_version_id.is_not(None))",
+        foreign_keys="Attachment.page_id",
+        viewonly=True,
     )
     created_by: Mapped["User | None"] = relationship(foreign_keys=[created_by_id])
     updated_by: Mapped["User | None"] = relationship(foreign_keys=[updated_by_id])
     deletion: Mapped[Deletion | None] = relationship()
+    current_version: Mapped["PageVersion | None"] = relationship(foreign_keys=[current_version_id], viewonly=True)
 
 
 class PageVersion(Base):
@@ -275,6 +287,8 @@ class PageVersion(Base):
     content: Mapped[str] = mapped_column(Text, default="", server_default="")
     created_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     is_latest: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    # Whether the version has been its page's current version; set when it becomes current, never cleared.
+    has_been_current: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     created_by: Mapped["User | None"] = relationship()
@@ -282,18 +296,114 @@ class PageVersion(Base):
 
 Index("ix_page_versions_page_is_latest", PageVersion.page_id, PageVersion.is_latest)
 
-# The number of the page's newest version (0 if it has none), read in the same
-# SELECT as the page. Taken from the numbers, not from the is_latest flag.
-Page.latest_version_number = column_property(
-    select(func.coalesce(func.max(PageVersion.version_number), 0))
-    .where(PageVersion.page_id == Page.id)
+
+class WorkState(str, enum.Enum):
+    """How far a version's indexing work has come."""
+
+    # Waiting for a worker, until `due_at`.
+    queued = "queued"
+    # Taken by a worker; taken again by another if it is not finished by `due_at`.
+    indexing = "indexing"
+    done = "done"
+    # The content cannot be indexed; never tried again on its own.
+    failed = "failed"
+    # Overtaken by a newer version of its page or attachment before it became current; it never becomes current.
+    skipped = "skipped"
+    # Ended while waiting or in a worker's hands, because its page or attachment was deleted or its hub archived;
+    # restoring the page or bringing the hub back writes new work.
+    cancelled = "cancelled"
+    # The content scan flagged the version: it waits, without limit, until a hub administrator approves it, which
+    # queues the work again, or rejects it.
+    held = "held"
+    # A hub administrator rejected the held version: it never becomes current (GLOSSARY "Flagged version").
+    rejected = "rejected"
+
+
+class IndexingWork(Base):
+    """The indexing of one page version or attachment version: written in the transaction that writes the
+    version, done by the worker.
+
+    It goes with its version (docs/adr/0013).
+    """
+
+    __tablename__ = "indexing_work"
+    __table_args__ = (
+        CheckConstraint(
+            "(page_version_id IS NULL) <> (attachment_version_id IS NULL)", name="ck_indexing_work_one_version"
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    # The version it indexes: of a page or of an attachment, never both.
+    page_version_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("page_versions.id", ondelete="CASCADE"), index=True
+    )
+    attachment_version_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("attachment_versions.id", ondelete="CASCADE"), index=True
+    )
+    state: Mapped[WorkState] = mapped_column(
+        Enum(WorkState, native_enum=False, length=16), default=WorkState.queued
+    )
+    # A rebuild: work for a version that is already current, which makes its passages again and leaves it
+    # current; otherwise the work makes a new version current.
+    rebuild: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    # How many times a worker took it.
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    # When a worker may take it: the next attempt, or the end of the time a worker that took it has to finish.
+    due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # Why the last attempt did not succeed; empty while none has failed.
+    failure: Mapped[str | None] = mapped_column(Text)
+    # Whether a hub administrator took the failure off the "needs attention" list; a later failure is on it again.
+    taken_off_the_list: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    # What the content scan matched, each fragment with the passage it stood in (`{"fragment", "passage"}`); empty
+    # unless the scan flagged the version. Kept after the decision on it.
+    fragments: Mapped[list | None] = mapped_column(JSON)
+    # Whether a hub administrator approved the held version: the work then resumes at embedding, unscanned.
+    approved: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    # The note of the hub administrator who rejected the version, for its editor; empty if they left none.
+    note: Mapped[str | None] = mapped_column(Text)
+
+    page_version: Mapped[PageVersion | None] = relationship()
+
+
+Index("ix_indexing_work_state_due_at", IndexingWork.state, IndexingWork.due_at)
+
+
+def newest_version_number(kind: type["PageVersion | AttachmentVersion"], owner_id: Any) -> ScalarSelect:
+    """The number of the newest version of a page (`kind` PageVersion) or an attachment (`kind` AttachmentVersion),
+    `owner_id` being its id, a column or a value: the last version not rejected, since a rejected one never becomes
+    current; None while it has none. Read in the same SELECT as whatever `owner_id` is a column of."""
+    if kind is PageVersion:
+        of_owner, its_work = kind.page_id == owner_id, IndexingWork.page_version_id
+    else:
+        of_owner, its_work = kind.attachment_id == owner_id, IndexingWork.attachment_version_id
+    rejected = select(its_work).where(IndexingWork.state == WorkState.rejected, its_work.is_not(None))
+    return (
+        select(func.max(kind.version_number))
+        .where(of_owner, kind.id.not_in(rejected))
+        .correlate_except(kind)
+        .scalar_subquery()
+    )
+
+
+# The number of the page's newest version (0 if it has none), read in the same SELECT as the page.
+Page.latest_version_number = column_property(func.coalesce(newest_version_number(PageVersion, Page.id), 0))
+
+# The number of the version answers come from (None while the page has none), read in the same SELECT as the page.
+Page.current_version_number = column_property(
+    select(PageVersion.version_number)
+    .where(PageVersion.id == Page.current_version_id)
     .correlate_except(PageVersion)
     .scalar_subquery()
 )
 
 
 class Attachment(TimestampMixin, Base):
-    """A file of a page, kept as attachment versions. Its type and size are those of its current version."""
+    """A file of a page, kept as attachment versions.
+
+    Its type, size and bytes are those of its current version or, while it has none, of its newest
+    version, which only editors and hub administrators are served.
+    """
 
     __tablename__ = "attachments"
     __table_args__ = (UniqueConstraint("page_id", "folded_name", name="uq_attachments_page_folded_name"),)
@@ -304,9 +414,10 @@ class Attachment(TimestampMixin, Base):
     filename: Mapped[str] = mapped_column(String(255))
     # The name trimmed and folded to one letter case: what tells two names on one page apart.
     folded_name: Mapped[str] = mapped_column(Text)
-    # The version answers come from (docs/adr/0005). Checked at commit, so that an attachment and
-    # its first version are written together.
-    current_version_id: Mapped[uuid.UUID] = mapped_column(
+    # The version answers come from and viewers are served (docs/adr/0005): moved by the last step of a
+    # version's indexing, or as a version of a type that gives no passages is stored; empty until then.
+    # Checked at commit, so that an attachment and its first version are written together.
+    current_version_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey(
             "attachment_versions.id",
             name="fk_attachments_current_version_id",
@@ -336,31 +447,54 @@ class AttachmentVersion(Base):
     file_size: Mapped[int] = mapped_column(Integer)
     storage_path: Mapped[str] = mapped_column(String(500))
     created_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
+    # Whether the version has been its attachment's current version; set when it becomes current, never cleared.
+    has_been_current: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     created_by: Mapped[User | None] = relationship()
 
 
-def _of_current_version(column):
-    """A column of the attachment's current version, read in the same SELECT as the attachment."""
+def _of_shown_version(column):
+    """A column of the attachment's current version, or of its newest while it has none, read in the same
+    SELECT as the attachment."""
     return column_property(
         select(column)
-        .where(AttachmentVersion.id == Attachment.current_version_id)
+        .where(AttachmentVersion.attachment_id == Attachment.id)
+        .order_by(
+            func.coalesce(AttachmentVersion.id == Attachment.current_version_id, False).desc(),
+            AttachmentVersion.version_number.desc(),
+        )
+        .limit(1)
         .correlate_except(AttachmentVersion)
         .scalar_subquery()
     )
 
 
-Attachment.content_type = _of_current_version(AttachmentVersion.content_type)
-Attachment.file_size = _of_current_version(AttachmentVersion.file_size)
-Attachment.storage_path = _of_current_version(AttachmentVersion.storage_path)
-Attachment.current_version_number = _of_current_version(AttachmentVersion.version_number)
-Attachment.version_count = column_property(
+Attachment.content_type = _of_shown_version(AttachmentVersion.content_type)
+Attachment.file_size = _of_shown_version(AttachmentVersion.file_size)
+Attachment.storage_path = _of_shown_version(AttachmentVersion.storage_path)
+# Empty while no version is current.
+Attachment.current_version_number = column_property(
+    select(AttachmentVersion.version_number)
+    .where(AttachmentVersion.id == Attachment.current_version_id)
+    .correlate_except(AttachmentVersion)
+    .scalar_subquery()
+)
+# How many versions it has; a query for viewers counts those that have been current
+# instead, with `with_expression(Attachment.version_count, VERSIONS_BEEN_CURRENT)`.
+Attachment.version_count = query_expression(
     select(func.count(AttachmentVersion.id))
     .where(AttachmentVersion.attachment_id == Attachment.id)
     .correlate_except(AttachmentVersion)
     .scalar_subquery()
 )
+VERSIONS_BEEN_CURRENT = (
+    select(func.count(AttachmentVersion.id))
+    .where(AttachmentVersion.attachment_id == Attachment.id, AttachmentVersion.has_been_current.is_(True))
+    .correlate_except(AttachmentVersion)
+    .scalar_subquery()
+)
+IndexingWork.attachment_version = relationship(AttachmentVersion)
 
 
 class ChunkSourceType(str, enum.Enum):
@@ -384,12 +518,19 @@ class PageChunk(TimestampMixin, Base):
     attachment_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("attachments.id", ondelete="CASCADE"), index=True, nullable=True
     )
+    # The page version a passage of a page's text was taken from.
+    page_version_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("page_versions.id", ondelete="CASCADE"), index=True, nullable=True
+    )
     # The attachment version a passage of an attachment was taken from.
     attachment_version_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("attachment_versions.id", ondelete="CASCADE"), index=True, nullable=True
     )
     embedding = mapped_column(Vector(MAX_EMBEDDING_DIM), nullable=True)
     dimension: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # The name of the embedding model that made the passage (docs/adr/0014); empty for passages made before
+    # passages named it, until a rebuild replaces them.
+    embedding_model: Mapped[str | None] = mapped_column(String(255))
     # The distinct words of `content`, for word search (services/search_index/_words.py).
     words: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list)
 

@@ -9,12 +9,22 @@ from dataclasses import dataclass
 from typing import Any, Literal
 from uuid import UUID
 
-from sqlalchemy import delete, select
+from sqlalchemy import ColumnElement, delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from course_work.models import Attachment, ChunkSourceType, Hub, Page, PageChunk
+from course_work.models import (
+    Attachment,
+    AttachmentVersion,
+    ChunkSourceType,
+    Hub,
+    IndexingWork,
+    Page,
+    PageChunk,
+    PageVersion,
+)
 from course_work.services.attachments import is_searchable
+from course_work.services.content_scan import Fragment, ask_the_model, not_approved, scan
 
 from ._extractor import ExtractionError
 from ._ranking import Passage, joined_by_place, nearest_passages, passages_holding_words
@@ -22,6 +32,21 @@ from ._vectors import pad_vector
 from ._words import words
 
 logger = logging.getLogger(__name__)
+
+# Why the indexing of a version whose text cannot be read, or of a file that holds none, failed, in words its editor
+# can act on.
+UNREADABLE_FILE = (
+    "The file could not be read. It may be damaged or protected by a password: "
+    "upload a copy that opens on your computer as a new version."
+)
+NO_TEXT_IN_FILE = (
+    "The file holds no text to search: it may be a scan or a picture of a page. "
+    "Upload a copy whose text can be selected as a new version."
+)
+UNREADABLE_PAGE = (
+    "The text of this version could not be read. Save the page again, "
+    "and if it fails again, tell a system administrator."
+)
 
 CANDIDATES = 20  # the best passages of each search that go into the joining
 PASSAGES_GIVEN = 8  # the passages a search returns, and the assistant is given
@@ -32,57 +57,62 @@ class SyncOutcome:
     """What a sync did to the index.
 
     indexed     the passages were replaced with `passages` new ones
-    cleared     the content has no text; its passages were removed
-    removed     the page or attachment no longer exists; its passages were removed
-    superseded  the page was saved again, or the attachment gained a newer version,
-                while this sync ran; nothing was written, the sync scheduled by
-                that save or upload will write
+    cleared     the page version has no text; its passages were removed (a file
+                of a searchable type with no text is a permanent `failed`)
+    removed     the version, its page or its attachment no longer exists; its
+                passages went with it
+    superseded  a newer version of the page or the attachment became current
+                while this sync ran; nothing was written
     failed      extraction, the embedding provider or the download failed (see
-                `reason`); the passages already in the index were kept
+                `reason`); the passages already in the index were kept.
+                `permanent` when the content itself cannot be read, so that
+                trying again cannot help
     archived    the hub is archived; nothing was written, the passages already
                 in the index were kept
+    held        the content scan flagged the text (see `fragments`); nothing
+                was written, the passages already in the index were kept.
+                The scan's model unreachable, or answering outside its
+                structure, is a `failed` outcome that is not `permanent`
     """
 
-    status: Literal["indexed", "cleared", "removed", "superseded", "failed", "archived"]
+    status: Literal["indexed", "cleared", "removed", "superseded", "failed", "archived", "held"]
     passages: int = 0
     reason: str | None = None
-
-
-@dataclass(frozen=True)
-class PageRebuild:
-    """The result of rebuilding one page and its attachments."""
-
-    page_id: UUID
-    ok: bool
-    passages: int = 0
-    error: str | None = None
+    permanent: bool = False
+    fragments: tuple[Fragment, ...] = ()
 
 
 class _SyncFailed(Exception):
     """An expected failure inside a sync; becomes a `failed` outcome."""
 
-    def __init__(self, reason: str):
+    def __init__(self, reason: str, *, permanent: bool = False):
         super().__init__(reason)
         self.reason = reason
+        self.permanent = permanent
 
 
 class SearchIndex:
     """Keeps passages in step with pages and attachments, and finds them.
 
-    Call `sync_page` / `sync_attachment` after the change is committed (a
-    background task is the usual place): each makes the index match what is
-    stored now, so the same call serves create, save, restore and delete. Sync
-    never raises for extraction, provider or storage failures; it returns a
+    The indexing worker calls `make_current` for a page version and
+    `make_attachment_current` for an attachment version, which makes the
+    version its page's or attachment's current version (docs/adr/0005). None
+    of them raises for extraction, provider or storage failures; each returns a
     `failed` outcome, logs it, and leaves the existing passages in place.
+
+    Only passages of current versions are found, so a question is answered
+    from one version of a page's text or of an attachment: never from two, and
+    never from none while it has a current version.
 
     The index opens its own database sessions. It does not check access:
     `search` looks in exactly the hubs it is given (see docs/adr/0002).
 
     Dependencies, handed in once:
       session_factory  opens a database session
-      extractor        `.html(html, title)` and `.file(bytes, content_type, filename)`
+      extractor        `.html(html)` and `.file(bytes, content_type, filename)`
                        return passage texts and raise ExtractionError
       embeddings       returns the embedding model, or None when none is configured
+      scan_model       returns the content scan's chat model, or None when none is configured
       storage          the attachment storage (`.download_file(path)`)
     """
 
@@ -92,73 +122,81 @@ class SearchIndex:
         session_factory: async_sessionmaker[AsyncSession],
         extractor: Any,
         embeddings: Callable[[], Any | None],
+        scan_model: Callable[[], Any | None],
         storage: Any,
     ):
         self._sessions = session_factory
         self._extractor = extractor
         self._embeddings = embeddings
+        self._scan_model = scan_model
         self._storage = storage
 
     # ----- keeping the index in step with content -----
 
-    async def sync_page(self, page_id: UUID) -> SyncOutcome:
-        """Make the index match the page's current title and text.
+    async def make_current(
+        self,
+        version_id: UUID,
+        *,
+        finish: Callable[[AsyncSession], Awaitable[Any]] | None = None,
+        rebuild: bool = False,
+        scanned: bool = False,
+    ) -> SyncOutcome:
+        """Index the page version and make it its page's current version.
 
-        Covers the page's own text only; its attachments are synced one by one
-        with `sync_attachment`. If the page is gone, every passage that belonged
-        to it (attachments included) is removed.
+        Covers the page's own text only, never its title; each attachment's
+        versions are made current with `make_attachment_current`. The last step is one
+        transaction: the passages of the page's previous current version are
+        deleted, the version's own inserted, the page's pointer moved to it, the
+        version marked as having been current, and `finish(session)`, if given,
+        awaited for the caller to write what goes with it (the worker ends its
+        work there).
 
-        In an archived hub nothing is written: work that was waiting when the
-        hub was archived does nothing, and whoever brings the hub back syncs
-        its pages and attachments again.
-        """
-        return await _outcome("page", page_id, self._sync_page(page_id, skip_archived=True))
+        A version older than one that became current meanwhile is `superseded`:
+        nothing is written, and it never becomes current. In an archived hub
+        nothing is written: work that was waiting when the hub was archived does
+        nothing, and bringing the hub back writes indexing work for its pages
+        and attachments.
 
-    async def sync_attachment(self, attachment_id: UUID) -> SyncOutcome:
-        """Make the index match the attachment's file, or forget it if it is gone.
+        A `rebuild` is of a version that is already current, which stays so: its
+        passages are made again and replace the old ones in the last step, in an
+        archived hub too, so that the hub brought back answers at once.
 
-        In an archived hub nothing is written, as with `sync_page`.
+        With `scanned`, the text passes the content scan between extraction and
+        embedding, both its patterns and its model, but only the passages whose
+        text is not among the current version's passages: text the scan flags is
+        `held`, and nothing is written. A fragment a hub administrator approved
+        for the page, at an earlier version of it, does not hold it, whichever
+        part of the scan found it. While the scan's model cannot be reached, or
+        answers outside its structure, the outcome is a `failed` one that is not
+        `permanent`: the version waits, and is never made current unscanned.
         """
         return await _outcome(
-            "attachment", attachment_id, self._sync_attachment(attachment_id, skip_archived=True)
+            "page version",
+            version_id,
+            self._make_current(version_id, skip_archived=not rebuild, scanned=scanned, finish=finish),
         )
 
-    async def rebuild(self) -> list[PageRebuild]:
-        """Sync every page and every attachment; one page failing does not stop the rest.
+    async def make_attachment_current(
+        self,
+        version_id: UUID,
+        *,
+        finish: Callable[[AsyncSession], Awaitable[Any]] | None = None,
+        rebuild: bool = False,
+        scanned: bool = False,
+    ) -> SyncOutcome:
+        """Index the attachment version and make it its attachment's current version, as `make_current` does
+        for a page version: the attachment's passages are replaced, its pointer moved and the version
+        marked as having been current in one transaction, with `finish(session)`.
 
-        Archived hubs are rebuilt like the others, so that a hub brought back
-        is answerable at once.
+        A version older than one that became current meanwhile is `superseded`, in an archived hub
+        nothing is written, a `rebuild` makes the passages of a current version again, and text `scanned`
+        and flagged is `held`, as with `make_current`.
         """
-        async with self._sessions() as session:
-            page_ids = list(await session.scalars(select(Page.id).order_by(Page.created_at)))
-            attachments: dict[UUID, list[UUID]] = {}
-            for attachment_id, page_id in await session.execute(select(Attachment.id, Attachment.page_id)):
-                attachments.setdefault(page_id, []).append(attachment_id)
-
-        results = []
-        for page_id in page_ids:
-            try:
-                outcomes = [await _outcome("page", page_id, self._sync_page(page_id, skip_archived=False))]
-                for attachment_id in attachments.get(page_id, []):
-                    outcomes.append(
-                        await _outcome(
-                            "attachment", attachment_id, self._sync_attachment(attachment_id, skip_archived=False)
-                        )
-                    )
-            except Exception:
-                logger.exception("Search index: rebuild failed for page %s", page_id)
-                results.append(PageRebuild(page_id, ok=False, error="internal error"))
-                continue
-            failures = [o.reason for o in outcomes if o.status == "failed"]
-            results.append(
-                PageRebuild(
-                    page_id,
-                    ok=not failures,
-                    passages=sum(o.passages for o in outcomes),
-                    error="; ".join(failures) or None,
-                )
-            )
-        return results
+        return await _outcome(
+            "attachment version",
+            version_id,
+            self._make_attachment_current(version_id, skip_archived=not rebuild, scanned=scanned, finish=finish),
+        )
 
     # ----- finding passages -----
 
@@ -227,35 +265,70 @@ class SearchIndex:
 
     # ----- implementation -----
 
-    # `_sync_page` and `_sync_attachment` raise `_SyncFailed`, which `_outcome`
-    # turns into a `failed` outcome. With `skip_archived` they write nothing in
-    # an archived hub; the hub is asked about again just before writing, since
-    # it may be archived while the text is extracted and embedded.
+    # `_make_current` and `_make_attachment_current` raise `_SyncFailed`, which
+    # `_outcome` turns into a `failed` outcome. With `skip_archived` they write
+    # nothing in an archived hub; the hub is asked about again just before
+    # writing, since it may be archived while the text is extracted and embedded.
 
-    async def _sync_page(self, page_id: UUID, *, skip_archived: bool) -> SyncOutcome:
-        whole_page = PageChunk.page_id == page_id
+    async def _make_current(
+        self,
+        version_id: UUID,
+        *,
+        skip_archived: bool,
+        scanned: bool,
+        finish: Callable[[AsyncSession], Awaitable[Any]] | None,
+    ) -> SyncOutcome:
         async with self._sessions() as session:
-            page = await session.get(Page, page_id)
-            if page is None:
-                return await self._forget(session, whole_page)
+            version = await session.get(PageVersion, version_id)
+            page = await session.get(Page, version.page_id) if version else None
+            if version is None or page is None:
+                return SyncOutcome("removed")
             if skip_archived and await _hub_is_archived(session, page.hub_id):
                 return SyncOutcome("archived")
-            title, content, hub_id = page.title, page.content, page.hub_id
+            page_id, hub_id, number, content = page.id, page.hub_id, version.version_number, version.content
+            its_versions = select(PageVersion.id).where(PageVersion.page_id == page_id)
+            of_it = IndexingWork.page_version_id.in_(its_versions)
+            approved = await _approved(session, of_it) if scanned else []
 
-        texts = await self._extract(self._extractor.html, content, title)
-        vectors, dimension = await self._embed(texts)
+        of_page = (PageChunk.page_id == page_id, PageChunk.source_type == ChunkSourceType.page)
+        texts = await self._extract(UNREADABLE_PAGE, self._extractor.html, content)
+        if scanned and (fragments := await self._scan(texts, of_page, approved)):
+            return SyncOutcome("held", fragments=fragments)
+        vectors, dimension, model_name = await self._embed(texts)
 
         async with self._sessions() as session:
-            page = await session.get(Page, page_id)
+            # Locked until the passages are committed, as a save locks it: two versions of one page are
+            # made current one after the other, and the later sees whether the earlier became current.
+            page = await session.get(Page, page_id, with_for_update=True)
             if page is None:
-                return await self._forget(session, whole_page)
-            if (page.title, page.content) != (title, content):
+                return SyncOutcome("removed")
+            newer_has_been_current = await session.scalar(
+                select(PageVersion.id)
+                .where(
+                    PageVersion.page_id == page_id,
+                    PageVersion.version_number > number,
+                    PageVersion.has_been_current.is_(True),
+                )
+                .limit(1)
+            )
+            if newer_has_been_current is not None:
                 return SyncOutcome("superseded")
             if skip_archived and await _hub_is_archived(session, hub_id):
                 return SyncOutcome("archived")
+            # Moving the pointer is not a change of the page: it keeps its place among the recently changed.
+            await session.execute(
+                update(Page)
+                .where(Page.id == page_id)
+                .values(current_version_id=version_id, updated_at=Page.updated_at)
+            )
+            await session.execute(
+                update(PageVersion).where(PageVersion.id == version_id).values(has_been_current=True)
+            )
+            if finish is not None:
+                await finish(session)
             return await self._replace(
                 session,
-                (whole_page, PageChunk.source_type == ChunkSourceType.page),
+                of_page,
                 [
                     PageChunk(
                         page_id=page_id,
@@ -264,39 +337,74 @@ class SearchIndex:
                         content=passage_text,
                         words=words(passage_text),
                         source_type=ChunkSourceType.page,
+                        page_version_id=version_id,
                         embedding=vector,
                         dimension=dimension,
+                        embedding_model=model_name,
                     )
                     for position, (passage_text, vector) in enumerate(zip(texts, vectors))
                 ],
             )
 
-    async def _sync_attachment(self, attachment_id: UUID, *, skip_archived: bool) -> SyncOutcome:
-        of_attachment = PageChunk.attachment_id == attachment_id
+    async def _make_attachment_current(
+        self,
+        version_id: UUID,
+        *,
+        skip_archived: bool,
+        scanned: bool,
+        finish: Callable[[AsyncSession], Awaitable[Any]] | None,
+    ) -> SyncOutcome:
         async with self._sessions() as session:
-            attachment = await session.get(Attachment, attachment_id)
+            version = await session.get(AttachmentVersion, version_id)
+            attachment = await session.get(Attachment, version.attachment_id) if version else None
             page = await session.get(Page, attachment.page_id) if attachment else None
-            if attachment is None or page is None:
-                return await self._forget(session, of_attachment)
+            if version is None or attachment is None or page is None:
+                return SyncOutcome("removed")
             if skip_archived and await _hub_is_archived(session, page.hub_id):
                 return SyncOutcome("archived")
-            page_id, hub_id, version_id = page.id, page.hub_id, attachment.current_version_id
+            attachment_id, page_id, hub_id, number = attachment.id, page.id, page.hub_id, version.version_number
+            path, content_type, filename = version.storage_path, version.content_type, attachment.filename
+            its_versions = select(AttachmentVersion.id).where(AttachmentVersion.attachment_id == attachment_id)
+            of_it = IndexingWork.attachment_version_id.in_(its_versions)
+            approved = await _approved(session, of_it) if scanned else []
 
-        # The passages come from the attachment's current version; a type that
-        # is not searchable (the table of attachment types says which) gives none.
-        texts = await self._read_attachment(attachment) if is_searchable(attachment.content_type) else []
-        vectors, dimension = await self._embed(texts)
+        of_attachment = PageChunk.attachment_id == attachment_id
+        # A type that is not searchable (the table of attachment types says which) gives no passages.
+        texts = await self._read_file(path, content_type, filename) if is_searchable(content_type) else []
+        if scanned and (fragments := await self._scan(texts, (of_attachment,), approved)):
+            return SyncOutcome("held", fragments=fragments)
+        vectors, dimension, model_name = await self._embed(texts)
 
         async with self._sessions() as session:
-            # Locked as an upload locks it, until the passages are committed: a version being written
-            # now is either committed before this check, and supersedes this sync, or waits for it.
+            # Locked until the passages are committed, as an upload locks it: two versions of one attachment
+            # are made current one after the other, and the later sees whether the earlier became current.
             attachment = await session.get(Attachment, attachment_id, with_for_update=True)
             if attachment is None:
-                return await self._forget(session, of_attachment)
-            if attachment.current_version_id != version_id:
+                return SyncOutcome("removed")
+            newer_has_been_current = await session.scalar(
+                select(AttachmentVersion.id)
+                .where(
+                    AttachmentVersion.attachment_id == attachment_id,
+                    AttachmentVersion.version_number > number,
+                    AttachmentVersion.has_been_current.is_(True),
+                )
+                .limit(1)
+            )
+            if newer_has_been_current is not None:
                 return SyncOutcome("superseded")
             if skip_archived and await _hub_is_archived(session, hub_id):
                 return SyncOutcome("archived")
+            # Moving the pointer is not a change of the attachment.
+            await session.execute(
+                update(Attachment)
+                .where(Attachment.id == attachment_id)
+                .values(current_version_id=version_id, updated_at=Attachment.updated_at)
+            )
+            await session.execute(
+                update(AttachmentVersion).where(AttachmentVersion.id == version_id).values(has_been_current=True)
+            )
+            if finish is not None:
+                await finish(session)
             return await self._replace(
                 session,
                 (of_attachment,),
@@ -312,30 +420,57 @@ class SearchIndex:
                         attachment_version_id=version_id,
                         embedding=vector,
                         dimension=dimension,
+                        embedding_model=model_name,
                     )
                     for position, (passage_text, vector) in enumerate(zip(texts, vectors))
                 ],
             )
 
-    async def _read_attachment(self, attachment: Attachment) -> list[str]:
+    async def _read_file(self, path: str, content_type: str, filename: str) -> list[str]:
         try:
-            data = await self._storage.download_file(attachment.storage_path)
+            data = await self._storage.download_file(path)
         except Exception as exc:
             raise _SyncFailed(f"download failed ({type(exc).__name__})") from exc
-        return await self._extract(self._extractor.file, data, attachment.content_type, attachment.filename)
+        texts = await self._extract(UNREADABLE_FILE, self._extractor.file, data, content_type, filename)
+        if not texts:
+            # A file of a searchable type that holds no text cannot be indexed, as a damaged one cannot.
+            raise _SyncFailed(NO_TEXT_IN_FILE, permanent=True)
+        return texts
 
-    async def _extract(self, extract: Callable[..., list[str]], *args: Any) -> list[str]:
+    async def _extract(self, unreadable: str, extract: Callable[..., list[str]], *args: Any) -> list[str]:
+        """The passage texts `extract` gives; a permanent failure, with the reason `unreadable`, when it cannot read
+        them."""
         # Docling is synchronous and slow to warm up; run it off the event loop
         # so other requests are served meanwhile.
         try:
             return await asyncio.to_thread(extract, *args)
         except ExtractionError as exc:
-            raise _SyncFailed(str(exc)) from exc
+            # What Docling said is logged with the failure; the editor is told what they can do.
+            raise _SyncFailed(unreadable, permanent=True) from exc
 
-    async def _embed(self, texts: list[str]) -> tuple[list[list[float]], int]:
-        """Padded vectors for `texts` and their real length; nothing to embed gives ([], 0)."""
+    async def _scan(self, texts: list[str], current: tuple, approved: list[str]) -> tuple[Fragment, ...]:
+        """What the content scan, its patterns and its model, finds in those of `texts` that are not among the
+        passages in `current`, the current version's, other than the `approved` fragments; a transient failure while
+        its model cannot be reached or answers outside its structure, approved fragments or not."""
+        async with self._sessions() as session:
+            known = set(await session.scalars(select(PageChunk.content).where(*current)))
+        new = [text for text in dict.fromkeys(texts) if text not in known]
+        if not new:
+            return ()
+        model = self._scan_model()
+        if model is None:
+            raise _SyncFailed("no model configured for the content scan")
+        try:
+            by_model = await ask_the_model(model, new)
+        except Exception as exc:
+            raise _SyncFailed(f"content scan model failed ({type(exc).__name__})") from exc
+        return tuple(dict.fromkeys(not_approved(scan(new) + by_model, approved)))
+
+    async def _embed(self, texts: list[str]) -> tuple[list[list[float]], int, str | None]:
+        """Padded vectors for `texts`, their real length and the name of the model that made them; nothing to
+        embed gives ([], 0, None)."""
         if not texts:
-            return [], 0
+            return [], 0, None
         model = self._embeddings()
         if model is None:
             raise _SyncFailed("no embedding model configured")
@@ -345,7 +480,9 @@ class SearchIndex:
             raise _SyncFailed(f"embedding provider failed ({type(exc).__name__})") from exc
         if len(vectors) != len(texts):
             raise _SyncFailed(f"embedding provider returned {len(vectors)} vectors for {len(texts)} passages")
-        return [pad_vector(vector) for vector in vectors], len(vectors[0])
+        # A model is named as its provider names it; LangChain's embedding models keep that name in `model`.
+        name = getattr(model, "model", None) or type(model).__name__
+        return [pad_vector(vector) for vector in vectors], len(vectors[0]), name
 
     async def _replace(self, session: AsyncSession, scope: tuple, passages: list[PageChunk]) -> SyncOutcome:
         """Swap the passages in `scope` for `passages` in one transaction."""
@@ -360,17 +497,19 @@ class SearchIndex:
             return SyncOutcome("removed")
         return SyncOutcome("indexed", passages=len(passages)) if passages else SyncOutcome("cleared")
 
-    async def _forget(self, session: AsyncSession, scope: Any) -> SyncOutcome:
-        await session.execute(delete(PageChunk).where(scope))
-        await session.commit()
-        return SyncOutcome("removed")
-
 
 async def _hub_is_archived(session: AsyncSession, hub_id: UUID) -> bool:
     # Read from the hub's row: the index does not depend on the request-level
     # module `course_work.archived_hubs`, which raises HTTPException (docs/adr/0002).
     hub = await session.get(Hub, hub_id)
     return hub is not None and hub.archived_at is not None
+
+
+async def _approved(session: AsyncSession, of_versions: ColumnElement[bool]) -> list[str]:
+    """The fragments approved for a page or an attachment: those of every version of it, `of_versions` selects their
+    work, that a hub administrator approved. An approval is never taken back."""
+    found = await session.scalars(select(IndexingWork.fragments).where(IndexingWork.approved.is_(True), of_versions))
+    return [f["fragment"] for fragments in found for f in fragments or ()]
 
 
 async def _outcome(kind: str, subject_id: UUID, sync: Awaitable[SyncOutcome]) -> SyncOutcome:
@@ -385,4 +524,4 @@ async def _outcome(kind: str, subject_id: UUID, sync: Awaitable[SyncOutcome]) ->
             failure.reason,
             exc_info=failure.__cause__,
         )
-        return SyncOutcome("failed", reason=failure.reason)
+        return SyncOutcome("failed", reason=failure.reason, permanent=failure.permanent)

@@ -34,7 +34,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from course_work.config import get_settings
 from course_work.database import Base
-from course_work.models import Hub, Page, PageChunk
+from course_work.models import Hub, Page, PageChunk, PageVersion
 from course_work.services.ai.factory import get_embedding
 from course_work.services.search_index import DoclingExtractor, SearchIndex, words
 
@@ -159,7 +159,11 @@ async def _measure(model, questions: list[Question]) -> list[tuple[Question, dic
 
 async def _ask(sessions, model, questions: list[Question]) -> list[tuple[Question, dict[str, bool]]]:
     index = SearchIndex(
-        session_factory=sessions, extractor=DoclingExtractor(), embeddings=lambda: model, storage=None
+        session_factory=sessions,
+        extractor=DoclingExtractor(),
+        embeddings=lambda: model,
+        scan_model=lambda: None,
+        storage=None,
     )
     async with sessions() as session:
         hub = Hub(name="Measuring word search")
@@ -169,9 +173,18 @@ async def _ask(sessions, model, questions: list[Question]) -> list[tuple[Questio
             name: Page(hub_id=hub.id, title=title, content=html) for name, (title, html) in load_corpus().items()
         }
         session.add_all(pages.values())
+        await session.flush()
+        versions = {
+            name: PageVersion(
+                page_id=page.id, version_number=1, title=page.title, content=page.content, is_latest=True
+            )
+            for name, page in pages.items()
+        }
+        session.add_all(versions.values())
         await session.commit()
-    for name, page in pages.items():
-        outcome = await index.sync_page(page.id)
+    for name, version in versions.items():
+        # Made current as the indexing worker makes a saved page's version current, with no content scan.
+        outcome = await index.make_current(version.id)
         if outcome.status != "indexed":
             raise Unusable(f"the document {name} could not be indexed ({outcome.reason or outcome.status})")
 

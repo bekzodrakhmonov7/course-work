@@ -1,6 +1,6 @@
 from collections.abc import Callable
 from datetime import datetime
-from typing import Annotated, Self
+from typing import Annotated, Literal, Self
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, StringConstraints, computed_field, model_validator
@@ -14,7 +14,14 @@ from course_work.models import (
     User,
 )
 from course_work.services.attachments import is_image, is_searchable
-from course_work.services.pages import RESTORABLE_DAYS_AT_LEAST, RESTORABLE_DAYS_AT_MOST, DeletedPage, DeletedTree
+from course_work.services.indexing import IndexStatus
+from course_work.services.pages import (
+    RESTORABLE_DAYS_AT_LEAST,
+    RESTORABLE_DAYS_AT_MOST,
+    CurrentPage,
+    DeletedPage,
+    DeletedTree,
+)
 from course_work.services.two_step_sign_in import REMEMBERED_BROWSER_DAYS_AT_LEAST, REMEMBERED_BROWSER_DAYS_AT_MOST
 
 
@@ -295,6 +302,50 @@ class PageUpdate(BaseModel):
     parent_id: UUID | None = None
 
 
+class FragmentPublic(BaseModel):
+    """Text the content scan matched, with the passage it stood in."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    fragment: str
+    passage: str
+
+
+class IndexStatusPublic(BaseModel):
+    """How far a version has come on its way to being answerable; served to editors and hub administrators only."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    state: IndexStatus
+    # The version it is the index status of, which trying it again names.
+    version_id: UUID
+    # When the version was saved.
+    saved_at: datetime
+    # Why it failed, in words its editor can act on; null unless failed.
+    reason: str | None = None
+    # Queued or indexing after an attempt that did not succeed: the wiki keeps trying.
+    delayed: bool = False
+    # When it is tried again; null unless delayed and queued.
+    next_attempt_at: datetime | None = None
+    # What the content scan matched; empty unless held.
+    fragments: list[FragmentPublic] = Field(default_factory=list)
+    # The note of the hub administrator who rejected it; null unless rejected.
+    note: str | None = None
+
+
+class RejectionPublic(BaseModel):
+    """A version of a page that a hub administrator rejected after the version an editor is served."""
+
+    version_number: int
+    note: str | None
+
+
+class HeldVersionRejection(BaseModel):
+    """What a hub administrator rejecting a held version sends: a short note to its editor, if they wish."""
+
+    note: str | None = Field(default=None, max_length=500)
+
+
 class PagePublic(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -310,7 +361,31 @@ class PagePublic(BaseModel):
     created_at: datetime
     updated_at: datetime
     attachments: list["AttachmentPublic"] = Field(default_factory=list)
+    # The number of the version served. To editors and hub administrators that is the newest version,
+    # and `current_version_number` is the one answers come from (None while there is none).
     latest_version_number: int | None = None
+    current_version_number: int | None = None
+    # Of the newest version, for editors and hub administrators; null for a viewer.
+    index_status: IndexStatusPublic | None = None
+    # For editors and hub administrators, while the page's last version was rejected: they are served, and edit
+    # from, the last version not rejected. Null otherwise, and for a viewer.
+    rejection: RejectionPublic | None = None
+
+    @classmethod
+    def of_current(cls, current: CurrentPage) -> Self:
+        """The page as a viewer is served it: its current version, saved when and by whom it was, and nothing of a
+        newer one."""
+        version = current.version
+        return cls.model_validate(current.page).model_copy(
+            update={
+                "content": version.content,
+                "updated_at": version.created_at,
+                "updated_by_id": version.created_by_id,
+                "updated_by": UserBrief.model_validate(version.created_by) if version.created_by else None,
+                "latest_version_number": version.version_number,
+                "parent_id": None if current.top_level else current.page.parent_id,
+            }
+        )
 
 
 class DeletedPagePublic(BaseModel):
@@ -357,6 +432,8 @@ class PageVersionPublic(BaseModel):
     created_by: UserBrief | None = None
     is_latest: bool
     created_at: datetime
+    # For editors and hub administrators; null for a viewer.
+    index_status: IndexStatusPublic | None = None
 
 
 class AttachmentPublic(BaseModel):
@@ -370,9 +447,13 @@ class AttachmentPublic(BaseModel):
     created_by_id: UUID | None
     created_at: datetime
     updated_at: datetime
-    # How many attachment versions it has, and the number of the one answers come from.
+    # Its type and size are those of its current version, or of its newest while none is current.
+    # How many attachment versions it has (for a viewer, those that have been current), and the
+    # number of the one answers come from; null until a version is current.
     version_count: int
-    current_version_number: int
+    current_version_number: int | None
+    # Of the newest version, for editors and hub administrators; null for a viewer.
+    index_status: IndexStatusPublic | None = None
 
     @computed_field  # type: ignore[misc]
     @property
@@ -391,6 +472,7 @@ class AttachmentVersionPublic(BaseModel):
 
     model_config = ConfigDict(from_attributes=True)
 
+    id: UUID
     version_number: int
     file_size: int
     # The uploader's name, their email address when they have no name; null when that user is gone.
@@ -398,6 +480,31 @@ class AttachmentVersionPublic(BaseModel):
     created_at: datetime
     # Whether it is the version answers come from.
     is_current: bool
+    # For editors and hub administrators; null for a viewer.
+    index_status: IndexStatusPublic | None = None
+
+
+class NeedsAttentionEntry(BaseModel):
+    """A failed or held version on the hub's "needs attention" list, as its hub administrators are served it."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    page_id: UUID
+    page_title: str
+    # The attachment the version is of; null for a page version.
+    attachment_id: UUID | None
+    attachment_name: str | None
+    # Of the page version or the attachment version: what taking it off the list names.
+    version_id: UUID
+    version_number: int
+    # Null when that user is gone.
+    saved_by: UserBrief | None
+    saved_at: datetime
+    state: Literal[IndexStatus.failed, IndexStatus.held]
+    # Why it failed, in words its editor can act on; null for a held version.
+    reason: str | None
+    # What the content scan matched, each with the passage it stood in; empty for a failed version.
+    fragments: list[FragmentPublic]
 
 
 class DeletedPageInTree(BaseModel):
@@ -503,18 +610,51 @@ class ChatStreamEvent(BaseModel):
     sources: list[ChatSource] | None = None
 
 
-class ReindexResult(BaseModel):
-    page_id: UUID
-    status: str  # "ok" | "error"
-    chunks: int | None = None
-    error: str | None = None
-
-
 class ReindexResponse(BaseModel):
-    total_pages: int
-    reindexed: int
-    failed: int
-    results: list[ReindexResult]
+    # How many current versions rebuild work was written for.
+    versions: int
+
+
+class IndexingDelayReason(BaseModel):
+    # Why the last attempt did not succeed.
+    reason: str
+    # How many delayed versions it holds back.
+    versions: int
+
+
+class IndexingRebuildProgress(BaseModel):
+    # Current versions whose rebuild is done, or that no rebuild waits for.
+    done: int
+    # Current versions a rebuild still waits for.
+    left: int
+
+
+class IndexingOverviewHub(BaseModel):
+    """A hub as the indexing overview shows it: numbers and causes, nothing of its content (ADR 0008)."""
+
+    id: UUID
+    name: str
+    # Versions whose indexing waits for a worker or is in one's hands, the delayed ones included.
+    waiting: int
+    # Of those, the ones after an attempt that did not succeed.
+    delayed: int
+    delay_reasons: list[IndexingDelayReason]
+    # When the oldest delayed version was saved; null while none is delayed.
+    oldest_delayed_saved_at: datetime | None
+    # How far a rebuild of the hub's current versions has come; null while none is in progress.
+    rebuild: IndexingRebuildProgress | None
+
+
+class IndexingOverview(BaseModel):
+    hubs: list[IndexingOverviewHub]
+    # Whether a version has been delayed for longer than `delay_notice_minutes` since it was saved.
+    delayed_too_long: bool
+    delay_notice_minutes: int
+
+
+class HurryResponse(BaseModel):
+    # How many delayed rows of indexing work were made due now.
+    hurried: int
 
 
 # Resolve forward references (PagePublic references AttachmentPublic above).

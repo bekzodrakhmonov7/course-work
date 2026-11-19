@@ -72,6 +72,13 @@ class Access:
     def is_hub_administrator(self) -> bool:
         return self.hub_role == HubRole.admin
 
+    @property
+    def every_version(self) -> bool:
+        """Whether the asker is served every version of a page and an attachment, the newest among them, or only
+        those that have been current, the current one as the latest: editors and hub administrators are, viewers
+        are not (docs/adr/0005)."""
+        return self.hub_role != HubRole.viewer
+
 
 @dataclass(frozen=True)
 class DisposingAccess(Access):
@@ -173,6 +180,16 @@ class HubAccess:
         access = await self._member(hub_id)
         if not access.is_hub_administrator:
             raise InsufficientHubRole()
+        return access
+
+    async def attend_to(self, hub_id: UUID) -> Access:
+        """Take a version off the "needs attention" list, or approve or reject a held one: a hub administrator, in a
+        hub that is not archived.
+
+        The hub role is checked before the archive. Listing the versions that need attention is `administer`.
+        """
+        access = await self.administer(hub_id)
+        _require_not_archived(access.hub)
         return access
 
     async def answer_may_go_on(self, hub_id: UUID) -> bool:

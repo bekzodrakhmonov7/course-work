@@ -4,7 +4,7 @@ import { Suspense, useEffect, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/components/auth-provider";
 import { AuthenticatorSetUpDue } from "@/components/authenticator-set-up-due";
-import { WikiProviders, WikiSidebar, WikiSkeleton } from "@/components/shell";
+import { IndexingDelayNotice, WikiProviders, WikiSidebar, WikiSkeleton } from "@/components/shell";
 
 /**
  * Shell for every signed-in route: the session gate, shell-level state and
@@ -30,7 +30,10 @@ export default function WikiShellLayout({ children }: { children: ReactNode }) {
         <Suspense fallback={null}>
           <WikiSidebar />
         </Suspense>
-        <div className="flex flex-1 flex-col overflow-hidden">{children}</div>
+        <div className="flex flex-1 flex-col overflow-hidden">
+          <IndexingDelayNotice />
+          {children}
+        </div>
       </div>
     </WikiProviders>
   );

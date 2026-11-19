@@ -8,7 +8,7 @@ import uuid
 
 from httpx import AsyncClient, Response
 
-from tests.api import add_first_system_administrator, auth_header, login
+from tests.api import add_first_system_administrator, auth_header, login, run_the_worker
 from tests.hubs import create_hub
 
 
@@ -61,9 +61,11 @@ async def test_moving_adds_no_version_and_changes_no_answer(client: AsyncClient)
     hub_id, token = await _hub(client)
     shelf = await _create(client, token, hub_id, "Shelf")
     book = await _create(client, token, hub_id, "Book", "<p>The kettle boils at noon.</p>")
+    await run_the_worker(client)
     found_before = await client.search_index.search("The kettle boils at noon.", [uuid.UUID(hub_id)])
 
     assert (await _move(client, token, hub_id, book, shelf)).status_code == 200
+    await run_the_worker(client)
 
     versions = await client.get(f"/hubs/{hub_id}/pages/{book}/versions", headers=auth_header(token))
     assert [version["version_number"] for version in versions.json()] == [1]

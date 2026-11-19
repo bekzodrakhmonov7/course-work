@@ -8,13 +8,13 @@ from datetime import datetime, timedelta
 from typing import NamedTuple
 from uuid import UUID
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, select, true, update
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import selectinload, with_expression
 
-from course_work.models import Deletion, Page, PageVersion, User
+from course_work.models import VERSIONS_BEEN_CURRENT, Attachment, Deletion, IndexingWork, Page, PageVersion, User
 from course_work.services.attachments import Attachments
-from course_work.services.search_index import SearchIndex
+from course_work.services.indexing import cancel_waiting_work, queue_the_newest
 
 from ._content import sanitize_html
 from ._period import restorable_days
@@ -57,9 +57,29 @@ _FOR_DISPLAY = (
     selectinload(Page.updated_by),
     selectinload(Page.attachments),
 )
+# As a viewer is served a page (`CurrentPage`): with the author of its current version, and its attachments counting
+# the versions that have been current, so that nothing of a newer version shows.
+_FOR_VIEWERS = (
+    selectinload(Page.created_by),
+    selectinload(Page.updated_by),
+    selectinload(Page.attachments).options(with_expression(Attachment.version_count, VERSIONS_BEEN_CURRENT)),
+    selectinload(Page.current_version).selectinload(PageVersion.created_by),
+)
 
 # A page that is not deleted. Every operation but those on deleted pages sees only these.
 _IN_VIEW = Page.deletion_id.is_(None)
+# A page that has a current version, and so is shown to viewers.
+_IS_CURRENT = Page.current_version_id.is_not(None)
+
+
+@dataclass(frozen=True)
+class CurrentPage:
+    """A page as a viewer is served it: at its current version (docs/adr/0005)."""
+
+    page: Page
+    version: PageVersion
+    # Whether it stands at the top of the hub for a viewer: its parent has no current version yet.
+    top_level: bool
 
 
 @dataclass(frozen=True)
@@ -90,8 +110,8 @@ class Pages:
 
     Rules kept here, and nowhere else:
       - content is stored sanitized to the content schema;
-      - a page always has exactly one latest version; a save that changes
-        neither title nor content writes nothing, and moving never writes a version;
+      - a page always has exactly one latest version; only a save that changes
+        the content writes a version, and renaming or moving a page never does;
       - pages of a hub form a tree: a page cannot go under itself or its child pages,
         and moving, deleting and restoring a deleted page in one hub are judged one at a
         time, so changes at once make no cycle and leave no page in view under a deleted one;
@@ -99,6 +119,9 @@ class Pages:
         point at one new deletion, restorable for the period of restoring in force then; nothing is erased;
       - a deleted page is out of view: every operation but those on deleted pages
         answers for it as for a page that does not exist;
+      - a viewer reads a page at its current version and lists only the versions that
+        have been current; a page with no current version is to a viewer as a page that
+        does not exist, and a page under it stands at the top of the hub for them;
       - restoring a deleted page brings it back with every page under it of the same
         deletion; a page whose parent is still deleted comes back at the top of the hub;
       - a deleted page whose time to be restored has passed is erased for good, in
@@ -109,34 +132,32 @@ class Pages:
     a broken rule); who may do what is the caller's business.
 
     Each writing operation commits the session it was given, which also commits
-    whatever else the caller had pending in it, and then defers the follow-up
-    work: syncing the search index. Deleting and restoring a page defer nothing for
-    that page: the passages of a deleted page stay in the index and searching leaves
-    them out. Erasing defers erasing the bytes, then syncing the index.
+    whatever else the caller had pending in it. Every version is committed with
+    its indexing work, which the worker does (docs/adr/0013). Deleting a page cancels
+    the indexing work of its versions and its attachments' versions, so that nothing
+    runs for it while it is deleted; its passages stay in the index and searching
+    leaves them out. Restoring it brings its current versions back into answers at
+    once and writes work for each newest version, of the page and of its attachments,
+    that is not current. Erasing takes the passages along with the rows, and defers
+    erasing the bytes.
 
     Dependencies, handed in once:
       session       the request's database session
-      search_index  told about every page whose text changed or that was erased
       attachments   erases the bytes of the attachments on erased pages;
                     must work over the same session
-      defer         `defer(func, *args)` runs `await func(*args)` after the
-                    response is sent (FastAPI's `background_tasks.add_task`)
-      now           the clock deletions are dated and restoring is refused by
+      now           the clock deletions are dated, restoring is refused and
+                    indexing work is made due by
     """
 
     def __init__(
         self,
         session: AsyncSession,
         *,
-        search_index: SearchIndex,
         attachments: Attachments,
-        defer: Callable[..., None],
         now: Callable[[], datetime],
     ):
         self._session = session
-        self._search_index = search_index
         self._attachments = attachments
-        self._defer = defer
         self._now = now
 
     # ----- reading -----
@@ -165,17 +186,60 @@ class Pages:
         )
         return list(result)
 
-    async def versions(self, hub_id: UUID, page_id: UUID) -> list[PageVersion]:
-        """The page's versions, newest first."""
-        await self._require(hub_id, page_id)
+    async def versions(self, hub_id: UUID, page_id: UUID, *, every_version: bool) -> list[PageVersion]:
+        """The page's versions, newest first.
+
+        Without `every_version`, as a viewer is served them: only the versions that
+        have been current, of a page that has a current version (`PageNotFound` otherwise).
+        """
+        if every_version:
+            await self._require(hub_id, page_id)
+        else:
+            await self.current(hub_id, page_id)
+        shown = true() if every_version else PageVersion.has_been_current.is_(True)
         result = await self._session.scalars(
             select(PageVersion)
             .options(selectinload(PageVersion.created_by))
-            .where(PageVersion.page_id == page_id)
+            .where(PageVersion.page_id == page_id, shown)
             .order_by(PageVersion.version_number.desc())
             .execution_options(populate_existing=True)
         )
         return list(result)
+
+    async def current(self, hub_id: UUID, page_id: UUID) -> CurrentPage:
+        """The page at its current version; `PageNotFound` while it has none."""
+        page = await self._session.scalar(
+            select(Page)
+            .options(*_FOR_VIEWERS)
+            .where(Page.id == page_id, Page.hub_id == hub_id, _IN_VIEW, _IS_CURRENT)
+            .execution_options(populate_existing=True)
+        )
+        if page is None or page.current_version is None:
+            raise PageNotFound()
+        parent_is_current = page.parent_id is None or (
+            await self._session.scalar(select(Page.id).where(Page.id == page.parent_id, _IS_CURRENT)) is not None
+        )
+        return CurrentPage(page, page.current_version, top_level=not parent_is_current)
+
+    async def current_of_hub(self, hub_id: UUID) -> list[CurrentPage]:
+        """Every page of the hub that has a current version, at it, the one whose current version was saved last
+        first."""
+        pages = list(
+            await self._session.scalars(
+                select(Page)
+                .options(*_FOR_VIEWERS)
+                .join(PageVersion, PageVersion.id == Page.current_version_id)
+                .where(Page.hub_id == hub_id, _IN_VIEW)
+                .order_by(PageVersion.created_at.desc())
+                .execution_options(populate_existing=True)
+            )
+        )
+        # A page in view stands under a page in view, so a parent left out has no current version.
+        listed = {page.id for page in pages}
+        return [
+            CurrentPage(page, page.current_version, top_level=page.parent_id not in listed | {None})
+            for page in pages
+        ]
 
     # ----- writing -----
 
@@ -214,8 +278,11 @@ class Pages:
     ) -> Page:
         """Set the page's title and/or content (None leaves that one as it is).
 
-        Adds a version only if the title or the sanitized content differs from
-        what is stored; otherwise nothing is written and the page is returned as is.
+        Adds a version, with its indexing work, only if the sanitized content
+        differs from what is stored. A save that changes the title alone renames
+        the page: no version and no work are written, and the passages and the
+        version answers come from stay as they are. A save that changes neither
+        writes nothing and returns the page as is.
         """
         page = await self.get(hub_id, page_id)
         new_title = page.title if title is None else title
@@ -224,9 +291,10 @@ class Pages:
             return page
 
         page.title = new_title
-        page.content = new_content
         page.updated_by_id = editor.id
-        await self._append_version(page, editor)
+        if new_content != page.content:
+            page.content = new_content
+            await self._append_version(page, editor)
         return await self._committed(hub_id, page.id)
 
     async def move(self, hub_id: UUID, page_id: UUID, parent_id: UUID | None) -> Page:
@@ -283,8 +351,8 @@ class Pages:
         person was a hub administrator of the hub, when, and until when the pages can
         be restored, by the period of restoring in force now. A page under it deleted
         earlier keeps its own deletion. Versions, attachments, their bytes and passages
-        stay as they are. Deleting then erases every deleted page of the wiki whose
-        time has passed.
+        stay as they are; their waiting indexing work is cancelled. Deleting then erases
+        every deleted page of the wiki whose time has passed.
 
         It holds the hub's tree, as a move does, so that a page moved meanwhile goes
         with it if it was put under it, and stays if it was taken out from under it.
@@ -307,6 +375,7 @@ class Pages:
             # Deleting is not a change of the page: it keeps its place among the recently changed.
             .values(deletion_id=deletion.id, updated_at=Page.updated_at)
         )
+        await cancel_waiting_work(self._session, Page.deletion_id == deletion.id)
         await self._session.commit()
         await self._erase_past_their_time()
 
@@ -365,7 +434,9 @@ class Pages:
 
         The rest of its deletion stays deleted, and so does a page under it deleted
         earlier, on its own. If the page's parent is deleted, the page comes back at
-        the top of the hub. The deletion goes once no page is left in it.
+        the top of the hub. The deletion goes once no page is left in it. Each page that
+        comes back answers from its current version at once, and indexing work is written
+        for its newest version, and its attachments', that is not current.
         `PageNotFound` for a page that is not a `deleted_page`, one whose time to be
         restored has passed included.
 
@@ -377,7 +448,9 @@ class Pages:
         tree = await self._tree(hub_id)
         # Restoring is not a change of the page: it keeps its place among the recently changed.
         values: dict = {"deletion_id": None, "updated_at": Page.updated_at}
-        await self._session.execute(update(Page).where(Page.id.in_(_comes_back_with(page_id, tree))).values(**values))
+        coming_back = Page.id.in_(_comes_back_with(page_id, tree))
+        await self._session.execute(update(Page).where(coming_back).values(**values))
+        await queue_the_newest(self._session, pages=coming_back, attachments=coming_back, at=self._now())
         if entry.parent_is_deleted:
             await self._session.execute(update(Page).where(Page.id == page_id).values(parent_id=None, **values))
         if await self._session.scalar(select(Page.id).where(Page.deletion_id == entry.deletion.id).limit(1)) is None:
@@ -434,11 +507,7 @@ class Pages:
         await self._session.execute(delete(Deletion).where(Deletion.id.in_(past_their_time)))
         await self._session.commit()
 
-        # Erasing goes first: deferred work stops at the first error, and
-        # erasing never raises, while a sync can.
         self._attachments.erase_later(erased_bytes)
-        for gone in erased:
-            self._defer(self._search_index.sync_page, gone)
 
     async def _tree(self, hub_id: UUID) -> _Tree:
         """Every page of the hub, deleted or not: its parent and its deletion, by its id."""
@@ -501,21 +570,20 @@ class Pages:
             .where(PageVersion.page_id == page.id, PageVersion.is_latest.is_(True))
             .values(is_latest=False)
         )
-        self._session.add(
-            PageVersion(
-                page_id=page.id,
-                version_number=(highest or 0) + 1,
-                title=page.title,
-                content=page.content,
-                created_by_id=author.id,
-                is_latest=True,
-            )
+        version = PageVersion(
+            page_id=page.id,
+            version_number=(highest or 0) + 1,
+            title=page.title,
+            content=page.content,
+            created_by_id=author.id,
+            is_latest=True,
         )
+        # Committed with the version or not at all: a version is never without its indexing work (docs/adr/0013).
+        self._session.add_all([version, IndexingWork(page_version=version, due_at=self._now())])
 
     async def _committed(self, hub_id: UUID, page_id: UUID) -> Page:
-        """Commit a change to the page's text, tell the search index, and return the page as stored."""
+        """Commit a change to the page's text, with its indexing work, and return the page as stored."""
         await self._session.commit()
-        self._defer(self._search_index.sync_page, page_id)
         return await self.get(hub_id, page_id)
 
 

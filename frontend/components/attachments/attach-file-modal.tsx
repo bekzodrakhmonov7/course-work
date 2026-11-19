@@ -86,7 +86,8 @@ export function AttachFileModal({
   async function upload() {
     if (!api || !chosen) throw new Error("Choose a file first");
     const attachment = await api.attachments.upload(hubId, pageId, chosen.file);
-    if (attachment.current_version_number > 1) newVersion.current = attachment;
+    // The answer counts every version, so the count is the number of the version this upload created.
+    if (attachment.version_count > 1) newVersion.current = attachment;
     onUploaded(attachment);
   }
 
@@ -101,7 +102,7 @@ export function AttachFileModal({
       <Modal title="Attach File" isOpen onClose={onClose}>
         <div className="space-y-4">
           <p className="text-sm text-[#0B1C30]">
-            Uploaded as version {created.current_version_number} of {created.filename}.
+            Uploaded as version {created.version_count} of {created.filename}.
           </p>
           <Button type="button" onClick={onClose} className="w-full">
             Done

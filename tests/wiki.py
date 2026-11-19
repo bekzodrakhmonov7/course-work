@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from course_work.hub_access import HubAccess
 from course_work.models import Hub, User
 from course_work.services.attachments import Attachments
+from course_work.services.indexing import IndexingWorker
 from course_work.services.pages import Pages
 from course_work.services.search_index import SearchIndex
 from tests.fakes import Clock, Deferred, FakeStorageService
@@ -28,12 +29,16 @@ class Wiki:
     clock: Clock
     deferred: Deferred
     search_index: SearchIndex
+    # The indexing worker, over the same database and clock; `found` steps it.
+    worker: IndexingWorker
     sessions: async_sessionmaker
     session: AsyncSession
 
     async def found(self, question: str) -> list[str]:
-        """Run the deferred work, then return the passage texts a search finds in the hub."""
+        """Run the deferred work and the worker, then return the passage texts a search finds in the hub."""
         await self.deferred.run()
+        while await self.worker.step() is not None:
+            pass
         passages = await self.search_index.search(question, [self.hub_id])
         return [passage.text for passage in passages]
 

@@ -15,7 +15,7 @@ from httpx import AsyncClient, Response
 from sqlalchemy import func, select
 
 from course_work.models import Attachment, Page, PageChunk, PageVersion
-from tests.api import WikiClient, add_first_system_administrator, add_user, auth_header, login
+from tests.api import WikiClient, add_first_system_administrator, add_user, auth_header, login, run_the_worker
 from tests.hubs import add_member, create_hub
 from tests.test_chat import sse_events, start_session
 
@@ -50,13 +50,15 @@ async def _create(client: AsyncClient, token: str, hub_id: str, title: str, pare
 async def _attach(
     client: AsyncClient, token: str, hub_id: str, page_id: str, filename: str = "notes.txt", data: bytes = b"some notes"
 ) -> str:
-    """Upload the file; a name the page already has becomes the attachment's next version."""
+    """Upload the file and have the worker make it current; a name the page already has becomes the
+    attachment's next version."""
     resp = await client.post(
         f"/hubs/{hub_id}/pages/{page_id}/attachments",
         headers=auth_header(token),
         files={"file": (filename, data, "text/plain")},
     )
     assert resp.status_code == 201, resp.text
+    await run_the_worker(client)
     return resp.json()["id"]
 
 
@@ -90,6 +92,8 @@ async def test_a_deleted_page_and_the_pages_under_it_answer_not_found_on_every_r
     attachment = await _attach(client, ann, hub_id, child)
     await _attach(client, ann, hub_id, child, data=b"newer notes")
     stored_bytes = client.storage.paths
+    # Current, so that the viewer is served them too until they are deleted.
+    await run_the_worker(client)
 
     await _delete(client, admin, hub_id, top)
 
@@ -133,6 +137,7 @@ async def test_a_question_the_page_answered_finds_nothing_while_it_is_deleted_an
     hub_id, admin, ann = ctx["hub_id"], ctx["tokens"]["admin"], ctx["tokens"]["ann"]
     top = await _create(client, ann, hub_id, "Tea", content="tea ceremony")
     await _create(client, ann, hub_id, "Leaves", parent_id=top, content="green leaves")
+    await run_the_worker(client)
     session_id = await start_session(client, ann, hub_id)
     assert await _ask(client, ann, session_id, "tea ceremony") == ["tea ceremony", "green leaves"]
     before = (await client.get(f"/chat/sessions/{session_id}", headers=auth_header(ann))).json()["messages"]
@@ -144,9 +149,10 @@ async def test_a_question_the_page_answered_finds_nothing_while_it_is_deleted_an
     after = (await client.get(f"/chat/sessions/{session_id}", headers=auth_header(ann))).json()["messages"]
     assert after[: len(before)] == before
 
-    with patch.object(client.search_index, "sync_page", side_effect=AssertionError("no indexing")):
-        assert (await _restore(client, admin, hub_id, top)).status_code == 200
-        assert await _ask(client, ann, session_id, "tea ceremony") == ["tea ceremony", "green leaves"]
+    assert (await _restore(client, admin, hub_id, top)).status_code == 200
+    # Without indexing: restoring writes no work.
+    assert await client.worker.step() is None
+    assert await _ask(client, ann, session_id, "tea ceremony") == ["tea ceremony", "green leaves"]
 
 
 async def test_a_hub_administrator_lists_the_deletion_with_its_facts(client: WikiClient):

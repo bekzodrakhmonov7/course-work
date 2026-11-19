@@ -4,13 +4,14 @@ from collections.abc import Callable
 from datetime import datetime
 from uuid import UUID
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from course_work import archived_hubs
-from course_work.deps import get_db, get_hub_or_404, get_now, get_search_index, get_two_step_sign_in, require_admin
+from course_work.config import get_settings
+from course_work.deps import get_db, get_hub_or_404, get_now, get_two_step_sign_in, require_admin
 from course_work.hub_administrators import (
     active_hub_administrator_exists,
     get_user_to_name_hub_administrator,
@@ -23,40 +24,94 @@ from course_work.schemas import (
     HubAdministratorNomination,
     HubDirectoryEntry,
     HubMembershipPublic,
+    HurryResponse,
+    IndexingDelayReason,
+    IndexingOverview,
+    IndexingOverviewHub,
+    IndexingRebuildProgress,
     PeriodOfRestoringPublic,
     ReindexResponse,
-    ReindexResult,
     TwoStepSignInSettingsChange,
     TwoStepSignInSettingsPublic,
 )
+from course_work.services.indexing import (
+    HubIndexing,
+    delayed_too_long,
+    hurry_delayed_work,
+    indexing_by_hub,
+    write_rebuild_work,
+)
 from course_work.services.pages import restorable_days, set_restorable_days
-from course_work.services.search_index import SearchIndex
 from course_work.services.two_step_sign_in import TwoStepSignIn
 
 router = APIRouter(tags=["admin"])
 
 
-@router.post("/admin/reindex", response_model=ReindexResponse)
+@router.post("/admin/reindex", response_model=ReindexResponse, status_code=status.HTTP_202_ACCEPTED)
 @limiter.limit("1/10minute")
 async def admin_reindex(
     request: Request,
     _: User = Depends(require_admin),
-    search_index: SearchIndex = Depends(get_search_index),
+    session: AsyncSession = Depends(get_db),
+    now: Callable[[], datetime] = Depends(get_now),
 ) -> ReindexResponse:
-    """Reindex all page content + attachments with the current embedding model."""
-    pages = await search_index.rebuild()
-    failed = sum(1 for page in pages if not page.ok)
-    return ReindexResponse(
-        total_pages=len(pages),
-        reindexed=len(pages) - failed,
-        failed=failed,
-        results=[
-            ReindexResult(page_id=page.page_id, status="ok", chunks=page.passages)
-            if page.ok
-            else ReindexResult(page_id=page.page_id, status="error", error=page.error)
-            for page in pages
-        ],
+    """Rebuild the passages of every current version of a searchable type, archived hubs and deleted pages
+    included, with the current embedding model.
+
+    Answers at once: the worker does the rebuild, and each version stays current, answering from its old
+    passages until its new ones replace them.
+    """
+    versions = await write_rebuild_work(session, now())
+    await session.commit()
+    return ReindexResponse(versions=versions)
+
+
+@router.get("/admin/indexing", response_model=IndexingOverview)
+async def indexing_overview(
+    _: User = Depends(require_admin),
+    session: AsyncSession = Depends(get_db),
+    now: Callable[[], datetime] = Depends(get_now),
+) -> IndexingOverview:
+    """The indexing overview: for every hub, in the order of the hub directory, how many versions wait, how many
+    are delayed and why, and how far a rebuild has come. Numbers and causes only, nothing of a hub's content
+    (ADR 0008); and whether a version has been delayed for longer than the installation's setting since its save."""
+    by_hub = await indexing_by_hub(session)
+    notice_minutes = get_settings().indexing_delay_notice_minutes
+    hubs = []
+    for hub_id, name in await session.execute(select(Hub.id, Hub.name).order_by(Hub.name, Hub.id)):
+        hub = by_hub.get(hub_id, HubIndexing())
+        hubs.append(
+            IndexingOverviewHub(
+                id=hub_id,
+                name=name,
+                waiting=hub.waiting,
+                delayed=hub.delayed,
+                delay_reasons=[
+                    IndexingDelayReason(reason=reason, versions=versions)
+                    for reason, versions in sorted(hub.delay_reasons.items(), key=lambda item: (-item[1], item[0]))
+                ],
+                oldest_delayed_saved_at=hub.oldest_delayed_saved_at,
+                rebuild=IndexingRebuildProgress(done=hub.rebuild_done, left=hub.rebuild_left)
+                if hub.rebuild_left
+                else None,
+            )
+        )
+    return IndexingOverview(
+        hubs=hubs,
+        delayed_too_long=delayed_too_long(by_hub, now(), notice_minutes),
+        delay_notice_minutes=notice_minutes,
     )
+
+
+@router.post("/admin/indexing/hurry", response_model=HurryResponse)
+async def hurry_indexing(
+    _: User = Depends(require_admin),
+    session: AsyncSession = Depends(get_db),
+    now: Callable[[], datetime] = Depends(get_now),
+) -> HurryResponse:
+    """Make every delayed row of indexing work across the wiki due now, so that once the cause of the delays is
+    repaired the worker tries it again without waiting out its pause."""
+    return HurryResponse(hurried=await hurry_delayed_work(session, now()))
 
 
 @router.get("/admin/hubs", response_model=list[HubDirectoryEntry])
@@ -83,15 +138,12 @@ async def archive_hub(
 @router.post("/admin/hubs/{hub_id}/bring-back", response_model=HubDirectoryEntry)
 async def bring_hub_back(
     hub_id: UUID,
-    background_tasks: BackgroundTasks,
     _: User = Depends(require_admin),
     session: AsyncSession = Depends(get_db),
-    search_index: SearchIndex = Depends(get_search_index),
+    now: Callable[[], datetime] = Depends(get_now),
 ) -> HubDirectoryEntry:
-    """Bring an archived hub back, whoever archived it. Its pages and attachments are indexed again afterwards."""
-    await archived_hubs.bring_hub_back(
-        session, await get_hub_or_404(session, hub_id), search_index=search_index, defer=background_tasks.add_task
-    )
+    """Bring an archived hub back, whoever archived it. Its pages and attachments are indexed again by the worker."""
+    await archived_hubs.bring_hub_back(session, await get_hub_or_404(session, hub_id), now=now)
     return await _hub_directory_entry(session, hub_id)
 
 

@@ -31,6 +31,7 @@ from course_work.database import Base
 from course_work.deps import attachment_limits
 from course_work.models import Hub, User
 from course_work.services.attachments import Attachments
+from course_work.services.indexing import IndexingWorker
 from course_work.services.pages import Pages
 from tests.api import wiki_client
 from tests.fakes import Clock, Deferred, FakeStorageService, make_search_index
@@ -131,13 +132,13 @@ async def wiki(sessions):
         await session.commit()
         attachments = Attachments(
             session,
-            search_index=search_index,
             storage=storage,
             defer=deferred,
             limits=attachment_limits(),
+            now=clock,
         )
         yield Wiki(
-            pages=Pages(session, search_index=search_index, attachments=attachments, defer=deferred, now=clock),
+            pages=Pages(session, attachments=attachments, now=clock),
             attachments=attachments,
             author=author,
             hub_id=hub.id,
@@ -145,6 +146,7 @@ async def wiki(sessions):
             clock=clock,
             deferred=deferred,
             search_index=search_index,
+            worker=IndexingWorker(session_factory=sessions, search_index=search_index, now=clock),
             sessions=sessions,
             session=session,
         )

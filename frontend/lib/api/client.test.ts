@@ -123,6 +123,66 @@ describe("createApiClient: requests", () => {
     expect(blob.type).toBe("application/pdf");
   });
 
+  it("tries a failed version of a page and of an attachment again with the session, each on its own path", async () => {
+    const queued = { state: "queued", saved_at: "2026-11-19T10:00:00Z", reason: null, delayed: false, next_attempt_at: null };
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => Response.json(queued));
+    const { client } = makeClient(fetchMock);
+
+    expect(await client.pages.tryAgain("h1", "p1", "v2")).toEqual(queued);
+    expect(lastRequest(fetchMock)).toMatchObject({ url: "/api/hubs/h1/pages/p1/versions/v2/try-again", init: { method: "POST" } });
+    expect(await client.attachments.tryAgain("h1", "p1", "a1", "av3")).toEqual(queued);
+    const { url, init } = lastRequest(fetchMock);
+    expect(url).toBe("/api/hubs/h1/pages/p1/attachments/a1/versions/av3/try-again");
+    expect(init.method).toBe("POST");
+    expect(init.headers).toMatchObject({ Authorization: "Bearer tok-1" });
+  });
+
+  it("reads the hub's needs attention list and takes a version off it with the session", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => Response.json([]));
+    const { client } = makeClient(fetchMock);
+
+    expect(await client.needsAttention.list("h1")).toEqual([]);
+    expect(lastRequest(fetchMock).url).toBe("/api/hubs/h1/needs-attention");
+    fetchMock.mockResolvedValue(new Response(null, { status: 204 }));
+    await expect(client.needsAttention.takeOff("h1", "v2")).resolves.toBeUndefined();
+    const { url, init } = lastRequest(fetchMock);
+    expect(url).toBe("/api/hubs/h1/needs-attention/v2");
+    expect(init.method).toBe("DELETE");
+    expect(init.headers).toMatchObject({ Authorization: "Bearer tok-1" });
+  });
+
+  it("approves a held version and rejects one with a note, with the session", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => new Response(null, { status: 204 }));
+    const { client } = makeClient(fetchMock);
+
+    await expect(client.needsAttention.approve("h1", "v2")).resolves.toBeUndefined();
+    expect(lastRequest(fetchMock)).toMatchObject({
+      url: "/api/hubs/h1/needs-attention/v2/approve",
+      init: { method: "POST", headers: { Authorization: "Bearer tok-1" } },
+    });
+    await expect(client.needsAttention.reject("h1", "v3", "Quote it instead.")).resolves.toBeUndefined();
+    const { url, init } = lastRequest(fetchMock);
+    expect(url).toBe("/api/hubs/h1/needs-attention/v3/reject");
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(init.body as string)).toEqual({ note: "Quote it instead." });
+  });
+
+  it("reads the indexing overview and hurries delayed work with the session", async () => {
+    const overview = { hubs: [], delayed_too_long: false, delay_notice_minutes: 15 };
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => Response.json(overview));
+    const { client } = makeClient(fetchMock);
+
+    expect(await client.indexing.overview()).toEqual(overview);
+    expect(lastRequest(fetchMock).url).toBe("/api/admin/indexing");
+
+    fetchMock.mockImplementation(async () => Response.json({ hurried: 2 }));
+    expect(await client.indexing.hurry()).toEqual({ hurried: 2 });
+    const { url, init } = lastRequest(fetchMock);
+    expect(url).toBe("/api/admin/indexing/hurry");
+    expect(init.method).toBe("POST");
+    expect(init.headers).toMatchObject({ Authorization: "Bearer tok-1" });
+  });
+
   it("returns undefined for 204 responses", async () => {
     const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 204 }));
     const { client } = makeClient(fetchMock);

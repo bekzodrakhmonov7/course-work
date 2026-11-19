@@ -45,10 +45,16 @@ uv run fastapi dev course_work/main.py
 ```
 
 ```bash
+uv run python -m course_work.worker
+```
+
+```bash
 npm run dev --prefix frontend
 ```
 
 The wiki is at http://localhost:3000; the frontend proxies `/api` to the backend on port 8000.
+
+The second command is the indexing worker, the backend's second process. Saving a page or uploading a searchable attachment writes its indexing work in the database, and the worker does it: it extracts the text, passes the passages that are new since the current version through the content scan (a fixed list of patterns, and a chat model asked about each passage: `WIKI_AI_SCAN_MODEL` of the answering provider, or else the model that answers), has the embedding model embed it, and puts the passages in the search index. Pages are saved and files uploaded while it is stopped, and become searchable once it runs again; nothing waiting is lost. Until the worker has finished with a saved version, questions are answered from the version before it, and viewers are served an attachment's version before it; when two saves or uploads wait, only the newer one is indexed. Images and the other types that give no passages need no worker. While the AI provider or the scan's model is unreachable, it tries again after a minute, then less and less often, at least once an hour, for as long as it takes. In production run it beside the API, with the same `.env`; more than one may run at once.
 
 ## Where the data is
 
