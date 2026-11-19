@@ -113,7 +113,7 @@ describe("the fake API keeps a hub's model policy and models, as the server does
     ]);
   });
 
-  it("returns every model to the local default on local only, and under maintenance when a cloud model indexed it", async () => {
+  it("returns every model not on-premises to the installation's default on local only, and under maintenance when a cloud model indexed it", async () => {
     const { api, hub } = hubWithAPage();
     await api.hubs.changeModels(hub.id, {
       policy: "any_configured_provider",
@@ -131,6 +131,35 @@ describe("the fake API keeps a hub's model policy and models, as the server does
       embedding_model: LOCAL_EMBEDDING,
       scan_model: LOCAL_ANSWERING,
       maintenance: { rebuilt: 0, left: 1 },
+    });
+  });
+
+  it("gives a hub the installation's defaults when its provider is switched off, marking what was replaced", async () => {
+    const { api, as, hub, systemAdministrator } = hubWithAPage();
+    api.state.providers = [
+      { name: "cloud", location: "cloud", models: [], switched_on: true, hubs: { answering: 1, scan: 1, embedding: 1 } },
+    ];
+    await api.hubs.changeModels(hub.id, {
+      policy: "any_configured_provider",
+      answering_model: CLOUD_ANSWERING,
+      embedding_model: CLOUD_EMBEDDING,
+      scan_model: CLOUD_ANSWERING,
+    });
+    api.makeCurrent();
+
+    await as(systemAdministrator).providers.switchOff("cloud");
+
+    expect(api.state.hubModels[hub.id]).toEqual({
+      policy: "any_configured_provider",
+      answering_model: LOCAL_ANSWERING,
+      embedding_model: LOCAL_EMBEDDING,
+      scan_model: LOCAL_ANSWERING,
+      maintenance: { rebuilt: 0, left: 1 },
+      replaced_models: [
+        { use: "answering", ...CLOUD_ANSWERING },
+        { use: "scan", ...CLOUD_ANSWERING },
+        { use: "embedding", ...CLOUD_EMBEDDING },
+      ],
     });
   });
 
