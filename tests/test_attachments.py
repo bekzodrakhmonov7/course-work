@@ -338,7 +338,9 @@ async def test_deleting_an_attachment_takes_every_version_with_its_bytes_and_pas
     page = await wiki.pages.create(wiki.hub_id, wiki.author, "Tea")
     added = await wiki.attachments.add(wiki.hub_id, page.id, wiki.author, "notes.txt", b"oolong")
     await add_version(wiki, added.id, b"sencha", wiki.author)
-    await wiki.search_index.sync_attachment(added.id)
+    async with wiki.sessions() as session:
+        current_version_id = (await session.get(Attachment, added.id)).current_version_id
+    await wiki.search_index.make_attachment_current(current_version_id)
     assert await wiki.found("sencha") == ["sencha"]
 
     await wiki.attachments.delete(wiki.hub_id, page.id, added.id)

@@ -55,7 +55,8 @@ class SyncOutcome:
     indexed     the passages were replaced with `passages` new ones
     cleared     the page version has no text; its passages were removed (a file
                 of a searchable type with no text is a permanent `failed`)
-    removed     the page or attachment no longer exists; its passages were removed
+    removed     the version, its page or its attachment no longer exists; its
+                passages went with it
     superseded  a newer version of the page or the attachment became current
                 while this sync ran; nothing was written
     failed      extraction, the embedding provider or the download failed (see
@@ -193,26 +194,6 @@ class SearchIndex:
             self._make_attachment_current(version_id, skip_archived=not rebuild, scanned=scanned, finish=finish),
         )
 
-    async def sync_page(self, page_id: UUID) -> SyncOutcome:
-        """Make the passages again from the page's current version, which stays current.
-
-        A page with no current version has no passages and is `cleared`. If the
-        page is gone, every passage that belonged to it (attachments included)
-        is removed. In an archived hub nothing is written, as with `make_current`.
-        """
-        return await _outcome("page", page_id, self._sync_page(page_id, skip_archived=True))
-
-    async def sync_attachment(self, attachment_id: UUID) -> SyncOutcome:
-        """Make the passages again from the attachment's current version, which stays current, or forget
-        the attachment if it is gone.
-
-        An attachment with no current version has no passages and is `cleared`. In an archived hub
-        nothing is written, as with `sync_page`.
-        """
-        return await _outcome(
-            "attachment", attachment_id, self._sync_attachment(attachment_id, skip_archived=True)
-        )
-
     # ----- finding passages -----
 
     async def search(self, question: str, hub_ids: Iterable[UUID], limit: int = 5) -> list[Passage]:
@@ -239,22 +220,10 @@ class SearchIndex:
 
     # ----- implementation -----
 
-    # `_sync_page` and `_sync_attachment` raise `_SyncFailed`, which `_outcome`
-    # turns into a `failed` outcome. With `skip_archived` they write nothing in
-    # an archived hub; the hub is asked about again just before writing, since
-    # it may be archived while the text is extracted and embedded.
-
-    async def _sync_page(self, page_id: UUID, *, skip_archived: bool) -> SyncOutcome:
-        async with self._sessions() as session:
-            page = await session.get(Page, page_id)
-            if page is None:
-                return await self._forget(session, PageChunk.page_id == page_id)
-            if skip_archived and await _hub_is_archived(session, page.hub_id):
-                return SyncOutcome("archived")
-            if page.current_version_id is None:
-                return SyncOutcome("cleared")
-            version_id = page.current_version_id
-        return await self._make_current(version_id, skip_archived=skip_archived, scanned=False, finish=None)
+    # `_make_current` and `_make_attachment_current` raise `_SyncFailed`, which
+    # `_outcome` turns into a `failed` outcome. With `skip_archived` they write
+    # nothing in an archived hub; the hub is asked about again just before
+    # writing, since it may be archived while the text is extracted and embedded.
 
     async def _make_current(
         self,
@@ -330,19 +299,6 @@ class SearchIndex:
                     for position, (passage_text, vector) in enumerate(zip(texts, vectors))
                 ],
             )
-
-    async def _sync_attachment(self, attachment_id: UUID, *, skip_archived: bool) -> SyncOutcome:
-        async with self._sessions() as session:
-            attachment = await session.get(Attachment, attachment_id)
-            page = await session.get(Page, attachment.page_id) if attachment else None
-            if attachment is None or page is None:
-                return await self._forget(session, PageChunk.attachment_id == attachment_id)
-            if skip_archived and await _hub_is_archived(session, page.hub_id):
-                return SyncOutcome("archived")
-            if attachment.current_version_id is None:
-                return SyncOutcome("cleared")
-            version_id = attachment.current_version_id
-        return await self._make_attachment_current(version_id, skip_archived=skip_archived, scanned=False, finish=None)
 
     async def _make_attachment_current(
         self,
@@ -493,11 +449,6 @@ class SearchIndex:
             await session.rollback()
             return SyncOutcome("removed")
         return SyncOutcome("indexed", passages=len(passages)) if passages else SyncOutcome("cleared")
-
-    async def _forget(self, session: AsyncSession, scope: Any) -> SyncOutcome:
-        await session.execute(delete(PageChunk).where(scope))
-        await session.commit()
-        return SyncOutcome("removed")
 
 
 async def _hub_is_archived(session: AsyncSession, hub_id: UUID) -> bool:
