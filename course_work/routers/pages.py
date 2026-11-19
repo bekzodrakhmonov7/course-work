@@ -32,10 +32,10 @@ from course_work.schemas import (
     RejectionPublic,
 )
 from course_work.services.indexing import (
-    IndexStatus,
     TryAgainRefused,
     VersionIndexStatus,
     index_statuses_of_pages,
+    last_rejected,
     newest,
     try_again,
 )
@@ -53,8 +53,8 @@ async def _for_editors(session: AsyncSession, page: Page) -> PagePublic:
     """The page as editors and hub administrators are served it: with the index status of its newest version, and the
     rejection of its last version if a hub administrator rejected it."""
     statuses = (await index_statuses_of_pages(session, [page.id]))[page.id]
-    last = statuses[max(statuses)]
-    rejection = RejectionPublic(version_number=max(statuses), note=last.note) if last.state == IndexStatus.rejected else None
+    rejected = last_rejected(statuses)
+    rejection = None if rejected is None else RejectionPublic(version_number=rejected, note=statuses[rejected].note)
     return PagePublic.model_validate(page).model_copy(
         update={"index_status": IndexStatusPublic.model_validate(newest(statuses)), "rejection": rejection}
     )

@@ -499,6 +499,13 @@ def newest(statuses: dict[int, VersionIndexStatus]) -> VersionIndexStatus:
     return statuses[newest_number(statuses)]
 
 
+def last_rejected(statuses: dict[int, VersionIndexStatus]) -> int | None:
+    """The number of the last of the versions while a hub administrator rejected it, which its editors are told of,
+    with its note, until they save again; None otherwise."""
+    last = max(statuses)
+    return last if statuses[last].state == IndexStatus.rejected else None
+
+
 async def try_again(
     session: AsyncSession, version: PageVersion | AttachmentVersion, *, now: datetime
 ) -> VersionIndexStatus:
@@ -700,6 +707,13 @@ async def indexing_by_hub(session: AsyncSession) -> dict[UUID, HubIndexing]:
         for hub_id in rebuilding:
             found[hub_id].rebuild_done = current.get(hub_id, 0) - found[hub_id].rebuild_left
     return found
+
+
+def delayed_too_long(by_hub: dict[UUID, HubIndexing], now: datetime, notice_minutes: int) -> bool:
+    """Whether a version of any hub of `by_hub` (`indexing_by_hub`) has been delayed for longer than `notice_minutes`
+    since its save, so that the notice is due."""
+    delayed_since = [hub.oldest_delayed_saved_at for hub in by_hub.values() if hub.oldest_delayed_saved_at]
+    return bool(delayed_since) and now - min(delayed_since) > timedelta(minutes=notice_minutes)
 
 
 async def hurry_delayed_work(session: AsyncSession, now: datetime) -> int:
