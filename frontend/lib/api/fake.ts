@@ -130,6 +130,11 @@ export interface FakeApiState {
   /** The period of restoring: for how many days a page deleted now can be restored. */
   restorableDays: number;
   /**
+   * For how many days a question record is kept.
+   * shortcut: the fake keeps no question records, only the period; give it records when a page shows them.
+   */
+  questionRecordsKeptDays: number;
+  /**
    * What the indexing overview says of each hub, by the hub's id; a hub not named here has nothing waiting. Seed it:
    * the fake keeps no indexing work. The notice is due once an `oldest_delayed_saved_at` is over 15 minutes ago.
    */
@@ -322,6 +327,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     rememberedBrowserDays: 7,
     requirement: "optional",
     restorableDays: RESTORABLE_DAYS,
+    questionRecordsKeptDays: 180,
     indexing: {},
     hurried: 0,
     setUpSession: false,
@@ -1544,6 +1550,17 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         }
         state.restorableDays = days;
         return { restorable_days: days };
+      },
+    },
+    questionRecordsPeriod: {
+      get: async () => (requireSystemAdministrator(), { kept_days: state.questionRecordsKeptDays }),
+      set: async (days) => {
+        requireSystemAdministrator();
+        if (!(Number.isInteger(days) && days >= 1 && days <= 3650)) {
+          throw new ApiError("Input should be a whole number of days from 1 to 3650", 422);
+        }
+        state.questionRecordsKeptDays = days;
+        return { kept_days: days };
       },
     },
     invitations: {
