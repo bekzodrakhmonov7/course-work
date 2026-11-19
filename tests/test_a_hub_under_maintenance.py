@@ -13,7 +13,10 @@ import asyncio
 import json
 
 from course_work.models import WorkState
+from course_work.services.maintenance import rebuild_hubs_under_maintenance
+from course_work.services.search_index import UNREADABLE_PAGE
 from tests.api import run_the_worker, wiki_client
+from tests.fakes import FakeExtractor
 from tests.test_a_hubs_model_policy import CLOUD_ANSWERING, LOCAL_EMBEDDING, _change, _models
 from tests.test_every_model_is_asked_of_one_module import ask
 from tests.test_index_status import _archive_and_bring_back, _hub
@@ -263,6 +266,43 @@ async def test_with_the_new_model_unavailable_the_hub_stays_under_maintenance_an
     await run_the_worker(client)
     assert (await _models(hub)).json()["maintenance"] is None
     assert await hub.states(page_id, hub.editor) == [(2, "done"), (1, "done")]
+
+
+async def test_a_version_whose_rebuild_fails_for_good_ends_the_maintenance_and_shows_as_failed_until_tried_again(
+    sessions,
+):
+    extractor = FakeExtractor()
+    async with wiki_client(sessions, extractor=extractor) as client:
+        hub = await _hub(client)
+        page_id = await hub.create("Oolong is steeped at 90 degrees")
+        await run_the_worker(client)
+        await _change(hub, policy="any_configured_provider", embedding_model=CLOUD_EMBEDDING)
+        # As a converter that can no longer read the text.
+        extractor.fail = True
+
+        await run_the_worker(client)
+
+        assert (await _models(hub)).json()["maintenance"] is None
+        assert (await _refusal_of_a_new_chat_session(hub))[0] == 201
+        status = (await hub.page(page_id, hub.editor))["index_status"]
+        assert (status["state"], status["reason"]) == ("failed", UNREADABLE_PAGE)
+        listed = (await client.get(f"/hubs/{hub.id}/needs-attention", headers=hub.admin)).json()
+        assert [(entry["version_id"], entry["state"]) for entry in listed] == [(status["version_id"], "failed")]
+        # Its old passages are by the model the hub left, and no search finds them.
+        assert [e["type"] for e in await ask(client, hub, "How hot is oolong steeped?")] == ["sources", "token", "done"]
+        assert client.providers.local.answering.received == []
+        # A later start of the worker writes no rebuild for it again.
+        async with client.sessions() as session:
+            assert await rebuild_hubs_under_maintenance(session, client.providers.model_giver, client.clock()) == []
+
+        extractor.fail = False
+        tried = await client.post(
+            f"/hubs/{hub.id}/pages/{page_id}/versions/{status['version_id']}/try-again", headers=hub.editor
+        )
+        assert tried.status_code == 200, tried.text
+        await run_the_worker(client)
+        assert (await hub.page(page_id, hub.editor))["index_status"]["state"] == "done"
+        assert "Oolong is steeped at 90 degrees" in client.providers.cloud.embedding.received
 
 
 async def test_returning_to_local_only_from_a_cloud_embedding_model_puts_the_hub_under_maintenance_and_sends_nothing_more(

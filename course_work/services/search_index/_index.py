@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from typing import Any, Literal
 from uuid import UUID
 
-from sqlalchemy import ColumnElement, delete, select, update
+from sqlalchemy import ColumnElement, delete, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -164,7 +164,10 @@ class SearchIndex:
 
         A `rebuild` is of a version that is already current, which stays so: its
         passages are made again and replace the old ones in the last step, in an
-        archived hub too, so that the hub brought back answers at once.
+        archived hub too, so that the hub brought back answers at once. A
+        rebuild that fails for good, the text no longer readable, deletes the
+        version's passages that another model than the hub's made: none of
+        them is found, and the hub is not left under maintenance by them.
 
         With `scanned`, the text passes the content scan between extraction and
         embedding, both its patterns and its model, but only the passages whose
@@ -306,7 +309,12 @@ class SearchIndex:
             approved = await _approved(session, of_it) if scanned else []
 
         of_page = (PageChunk.page_id == page_id, PageChunk.source_type == ChunkSourceType.page)
-        texts = await self._extract(UNREADABLE_PAGE, self._extractor.html, content)
+        try:
+            texts = await self._extract(UNREADABLE_PAGE, self._extractor.html, content)
+        except _SyncFailed as failure:
+            if failure.permanent and not skip_archived:  # a rebuild
+                await self._take_out_passages_of_another_model(hub_id, of_page)
+            raise
         if scanned and (fragments := await self._scan(hub_id, texts, of_page, approved)):
             return SyncOutcome("held", fragments=fragments)
         vectors, dimension, made_by = await self._embed(hub_id, texts)
@@ -387,7 +395,12 @@ class SearchIndex:
 
         of_attachment = PageChunk.attachment_id == attachment_id
         # A type that is not searchable (the table of attachment types says which) gives no passages.
-        texts = await self._read_file(path, content_type, filename) if is_searchable(content_type) else []
+        try:
+            texts = await self._read_file(path, content_type, filename) if is_searchable(content_type) else []
+        except _SyncFailed as failure:
+            if failure.permanent and not skip_archived:  # a rebuild
+                await self._take_out_passages_of_another_model(hub_id, (of_attachment,))
+            raise
         if scanned and (fragments := await self._scan(hub_id, texts, (of_attachment,), approved)):
             return SyncOutcome("held", fragments=fragments)
         vectors, dimension, made_by = await self._embed(hub_id, texts)
@@ -511,6 +524,27 @@ class SearchIndex:
         hub = await session.get(Hub, hub_id, with_for_update={"read": True})
         if hub is not None and self._model_giver.chosen(hub, Use.embedding) != made_by:
             raise _SyncFailed("the hub's embedding model changed while the passages were made")
+
+    async def _take_out_passages_of_another_model(self, hub_id: UUID, scope: tuple) -> None:
+        """Delete the passages in `scope` that another model than the hub's embedding model made, once their rebuild by
+        the hub's model has failed for good: no search finds them, and kept they would keep the hub under maintenance
+        for ever. Its version then reads failed (`indexing.index_statuses_of_pages`). The hub's row is locked against a
+        change of its model meanwhile."""
+        async with self._sessions() as session:
+            hub = await session.get(Hub, hub_id, with_for_update={"read": True})
+            if hub is None:
+                return
+            provider, name = self._model_giver.chosen(hub, Use.embedding)
+            await session.execute(
+                delete(PageChunk).where(
+                    *scope,
+                    or_(
+                        PageChunk.embedding_provider.is_distinct_from(provider),
+                        PageChunk.embedding_model.is_distinct_from(name),
+                    ),
+                )
+            )
+            await session.commit()
 
     async def _replace(self, session: AsyncSession, scope: tuple, passages: list[PageChunk]) -> SyncOutcome:
         """Swap the passages in `scope` for `passages` in one transaction."""

@@ -2,8 +2,9 @@
 model than the hub's embedding model (GLOSSARY "Hub under maintenance", docs/adr/0014).
 
 Nothing is stored of it: it begins when the hub's embedding model changes and rebuild work is written for its current
-versions (`indexing.write_rebuild_work`), and ends on its own once the worker has rebuilt the last of them. A hub with
-no passages is never under maintenance.
+versions (`indexing.write_rebuild_work`), and ends on its own once the worker has rebuilt the last of them; a version
+whose rebuild fails for good loses the passages of the other model (`SearchIndex.make_current`) and reads failed. A hub
+with no passages is never under maintenance.
 """
 
 from dataclasses import dataclass
