@@ -10,9 +10,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from course_work.deps import get_current_user, get_db, get_hub_access, get_model_policy, get_now, require_admin
 from course_work.hub_access import HubAccess
 from course_work.services.ai.factory import Use
-from course_work.services.ai.model_policy import ModelPolicy, ModelRefused
+from course_work.services.ai.model_policy import ModelPolicy, ModelRefused, switched_off
 from course_work.services.indexing import write_rebuild_work
-from course_work.services.maintenance import under_maintenance
 from course_work.hub_administrators import (
     get_user_to_add_by_email,
     get_user_to_name_hub_administrator,
@@ -97,7 +96,7 @@ async def read_hub_models(
     """The hub's model policy and models, the models it may choose among, and how far the rebuild of a hub under
     maintenance has come: for its hub administrators, archived hub or not."""
     hub = (await hub_access.administer(hub_id)).hub
-    return HubModels.of(hub, model_policy, (await under_maintenance(session, model_policy, [hub_id])).get(hub_id))
+    return await HubModels.of(session, hub, model_policy)
 
 
 @router.patch("/{hub_id}/models", response_model=HubModels)
@@ -117,25 +116,29 @@ async def change_hub_models(
     returning to "local only" from a cloud one, writes rebuild work for every current version of the hub, which puts
     it under maintenance, in the same act; so does another one chosen during the maintenance."""
     hub = (await hub_access.attend_to(hub_id)).hub
+    # Locked before the switched-off providers are read: a provider switched off meanwhile resets the hub after this
+    # change is committed, or is read here and refused.
+    await session.refresh(hub, with_for_update=True)
+    off = await switched_off(session)
     embedding = model_policy.chosen(hub, Use.embedding)
     try:
         if payload.policy is not None:
             model_policy.set_policy(hub, payload.policy)
-        if payload.answering_model is not None:
-            model_policy.choose(hub, Use.answering, (payload.answering_model.provider, payload.answering_model.name))
-        if payload.embedding_model is not None:
-            model_policy.choose(hub, Use.embedding, (payload.embedding_model.provider, payload.embedding_model.name))
+        for use, chosen in [(Use.answering, payload.answering_model), (Use.embedding, payload.embedding_model)]:
+            if chosen is not None:
+                model_policy.choose(hub, use, (chosen.provider, chosen.name), off)
         if "scan_model" in payload.model_fields_set:
             scan = payload.scan_model
-            model_policy.choose(hub, Use.scan, scan and (scan.provider, scan.name))
+            model_policy.choose(hub, Use.scan, scan and (scan.provider, scan.name), off)
     except ModelRefused as refused:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(refused)) from refused
+    hub.replaced_models = []
     if model_policy.chosen(hub, Use.embedding) != embedding:
         # The hub's row first: a worker making passages by the old model holds it until they are committed, and the
         # versions read after it include whatever that worker made current.
         await session.flush()
         await write_rebuild_work(session, now(), hub_id)
-    models = HubModels.of(hub, model_policy, (await under_maintenance(session, model_policy, [hub_id])).get(hub_id))
+    models = await HubModels.of(session, hub, model_policy)
     by = current_user.email  # read before the commit
     await session.commit()
     # A security event, written as the others are until the wiki keeps a record of them (FR-21).
