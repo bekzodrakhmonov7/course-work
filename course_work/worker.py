@@ -2,9 +2,10 @@
 
     uv run python -m course_work.worker
 
-It takes the indexing work that saving a page writes and does it, until it is
-stopped. Several may run at once over the same database; none is needed for
-pages to be saved, only for them to become searchable.
+It takes the indexing work that saving a page or uploading an attachment writes
+and does it, until it is stopped. Several may run at once over the same
+database; none is needed for pages to be saved or files uploaded, only for them
+to become current and searchable.
 """
 
 import asyncio

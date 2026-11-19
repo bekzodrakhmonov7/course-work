@@ -92,6 +92,7 @@ async def add_attachment(
                 content_type=content_type,
                 file_size=len(data),
                 storage_path=path,
+                has_been_current=True,
             )
         )
         await session.commit()
@@ -104,8 +105,8 @@ async def add_version(
     attachment_id: uuid.UUID,
     data: bytes,
     content_type: str = "text/plain",
-) -> None:
-    """A new version of the attachment, which becomes its current version."""
+) -> uuid.UUID:
+    """A new version of the attachment, uploaded and not current until it is indexed (`make_attachment_current`)."""
     version_id = uuid.uuid4()
     path = f"{attachment_id}/{version_id}"
     await storage.upload_file(path, data)
@@ -121,8 +122,8 @@ async def add_version(
                 storage_path=path,
             )
         )
-        attachment.current_version_id = version_id
         await session.commit()
+    return version_id
 
 
 async def set_page_content(sessions, page_id: uuid.UUID, content: str) -> None:
@@ -435,7 +436,7 @@ async def test_once_a_new_version_is_indexed_a_search_finds_passages_of_that_ver
     page_id = await add_page(sessions, hub_id, "")
     attachment_id = await add_attachment(sessions, storage, page_id, b"tea is green|kiwi is green")
     await make_search_index(sessions, storage=storage).sync_attachment(attachment_id)
-    await add_version(sessions, storage, attachment_id, b"tea is black")
+    version_id = await add_version(sessions, storage, attachment_id, b"tea is black")
     found_while_reading = []
 
     class SearchedWhileEmbedding:
@@ -451,7 +452,7 @@ async def test_once_a_new_version_is_indexed_a_search_finds_passages_of_that_ver
             return await self.inner.aembed_query(query)
 
     index = make_search_index(sessions, storage=storage, embedding=SearchedWhileEmbedding())
-    outcome = await index.sync_attachment(attachment_id)
+    outcome = await index.make_attachment_current(version_id)
 
     assert (outcome.status, outcome.passages) == ("indexed", 1)
     # Until the swap the earlier version answers, after it the new one alone: never both.
@@ -467,10 +468,10 @@ async def test_if_reading_a_new_version_fails_the_passages_of_the_previous_versi
     page_id = await add_page(sessions, hub_id, "")
     attachment_id = await add_attachment(sessions, storage, page_id, b"tea is green")
     await index.sync_attachment(attachment_id)
-    await add_version(sessions, storage, attachment_id, b"tea is black")
+    version_id = await add_version(sessions, storage, attachment_id, b"tea is black")
 
     extractor.fail = True
-    outcome = await index.sync_attachment(attachment_id)
+    outcome = await index.make_attachment_current(version_id)
 
     assert outcome.status == "failed"
     assert await indexed_texts(index, hub_id) == ["tea is green"]
@@ -483,69 +484,76 @@ async def test_a_new_version_of_a_type_that_is_not_searchable_leaves_no_passages
     page_id = await add_page(sessions, hub_id, "")
     attachment_id = await add_attachment(sessions, storage, page_id, b"tea is green")
     await index.sync_attachment(attachment_id)
-    await add_version(sessions, storage, attachment_id, b"{\\rtf1 tea is black}", content_type="application/rtf")
+    version_id = await add_version(
+        sessions, storage, attachment_id, b"{\\rtf1 tea is black}", content_type="application/rtf"
+    )
 
-    outcome = await index.sync_attachment(attachment_id)
+    outcome = await index.make_attachment_current(version_id)
 
     assert outcome.status == "cleared"
     assert await indexed_texts(index, hub_id) == []
 
 
-async def test_a_sync_that_ends_after_a_newer_version_became_current_writes_nothing(sessions):
+async def test_a_version_indexed_after_a_newer_version_became_current_writes_nothing(sessions):
     storage = FakeStorageService()
     hub_id = await add_hub(sessions)
     page_id = await add_page(sessions, hub_id, "")
     attachment_id = await add_attachment(sessions, storage, page_id, b"tea is green")
     await make_search_index(sessions, storage=storage).sync_attachment(attachment_id)
-    await add_version(sessions, storage, attachment_id, b"tea is black")
+    second_id = await add_version(sessions, storage, attachment_id, b"tea is black")
 
-    class VersionAddedWhileEmbedding:
-        """Stands in for a slow provider: a third version is uploaded before it answers."""
+    class VersionMadeCurrentWhileEmbedding:
+        """Stands in for a slow provider: a third version is uploaded and made current before it answers."""
 
         inner = fake_embedding()
 
         async def aembed_documents(self, texts):
-            await add_version(sessions, storage, attachment_id, b"tea is white")
+            third_id = await add_version(sessions, storage, attachment_id, b"tea is white")
+            await make_search_index(sessions, storage=storage).make_attachment_current(third_id)
             return await self.inner.aembed_documents(texts)
 
         async def aembed_query(self, query):
             return await self.inner.aembed_query(query)
 
-    slow = make_search_index(sessions, storage=storage, embedding=VersionAddedWhileEmbedding())
-    outcome = await slow.sync_attachment(attachment_id)
+    slow = make_search_index(sessions, storage=storage, embedding=VersionMadeCurrentWhileEmbedding())
+    outcome = await slow.make_attachment_current(second_id)
 
-    # The sync scheduled by the third version writes; this one must not put the second version back.
+    # The second version must not put itself back over the third.
     assert outcome.status == "superseded"
-    assert await indexed_texts(slow, hub_id) == ["tea is green"]
-    await make_search_index(sessions, storage=storage).sync_attachment(attachment_id)
     assert await indexed_texts(slow, hub_id) == ["tea is white"]
 
 
-async def test_a_version_being_written_while_a_sync_writes_its_passages_supersedes_the_sync(sessions):
+async def test_a_version_made_current_while_another_writes_its_passages_supersedes_the_other(sessions):
     storage = FakeStorageService()
     hub_id = await add_hub(sessions)
     page_id = await add_page(sessions, hub_id, "")
     attachment_id = await add_attachment(sessions, storage, page_id, b"tea is green")
     index = make_search_index(sessions, storage=storage)
     await index.sync_attachment(attachment_id)
-    await add_version(sessions, storage, attachment_id, b"tea is black")
+    second_id = await add_version(sessions, storage, attachment_id, b"tea is black")
 
-    # An upload of a third version has locked the attachment and written the version, and not yet committed.
+    # A third version is being made current: the attachment is locked and the pointer moved, not yet committed.
     async with sessions() as upload:
         third = AttachmentVersion(
-            attachment_id=attachment_id, version_number=3, content_type="text/plain", file_size=12, storage_path="x"
+            attachment_id=attachment_id,
+            version_number=3,
+            content_type="text/plain",
+            file_size=12,
+            storage_path="x",
+            has_been_current=True,
         )
         upload.add(third)
         await upload.flush()
         await upload.execute(update(Attachment).where(Attachment.id == attachment_id).values(current_version_id=third.id))
-        sync = asyncio.create_task(index.sync_attachment(attachment_id))
+        sync = asyncio.create_task(index.make_attachment_current(second_id))
         await asyncio.wait({sync}, timeout=1)
         await upload.commit()
     outcome = await sync
 
-    # The sync waits for the upload and leaves the passages to the third version's own sync.
+    # The second waits for it and writes nothing: the passages are the third version's own indexing's to write,
+    # and those of the first, no longer current, answer no question.
     assert outcome.status == "superseded"
-    assert await indexed_texts(index, hub_id) == ["tea is green"]
+    assert await indexed_texts(index, hub_id) == []
 
 
 # ---------- rebuild ----------
@@ -634,7 +642,7 @@ async def test_passages_from_another_embedding_model_are_not_candidates(sessions
     assert [p.text for p in await same_model.search("old model passage", [hub_id])] == ["old model passage"]
 
 
-# ---------- wiring: content changes made over HTTP reach the index (pages through the worker) ----------
+# ---------- wiring: content changes made over HTTP reach the index through the worker ----------
 
 
 async def test_saving_and_deleting_content_over_http_keeps_the_index_in_step(sessions):
@@ -676,6 +684,7 @@ async def test_saving_and_deleting_content_over_http_keeps_the_index_in_step(ses
         )
         assert uploaded.status_code == 201, uploaded.text
         attachment_id = uploaded.json()["id"]
+        await run_the_worker(client)
         assert await indexed_texts(index, hub) == ["green", "kiwi", "plum", "red"]
 
         removed = await client.delete(f"{pages_url}/{page_id}/attachments/{attachment_id}", headers=headers)
@@ -708,6 +717,7 @@ async def test_uploading_a_name_the_page_has_over_http_swaps_the_passages_for_th
         for name, text in (("notes.txt", b"kiwi|plum"), ("NOTES.txt", b"pear")):
             uploaded = await client.post(attachments_url, headers=headers, files={"file": (name, text, "text/plain")})
             assert uploaded.status_code == 201, uploaded.text
+            await run_the_worker(client)
 
         assert await indexed_texts(client.search_index, uuid.UUID(hub_id)) == ["pear"]
 
@@ -823,6 +833,7 @@ async def _hub_with_indexing_cut_off(client, sessions) -> tuple[dict, uuid.UUID,
         f"{pages_url}/{page_id}/attachments", headers=headers, files={"file": ("old.txt", b"kiwi", "text/plain")}
     )
     assert uploaded.status_code == 201, uploaded.text
+    await run_the_worker(client)
     saved = await client.patch(f"{pages_url}/{page_id}", headers=headers, json={"content": "blue"})
     assert saved.status_code == 200, saved.text
     await add_attachment(sessions, client.storage, page_id, b"plum")

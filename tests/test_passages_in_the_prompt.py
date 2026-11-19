@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, patch
 
 from httpx import AsyncClient
 
-from tests.api import add_first_system_administrator, auth_header, login
+from tests.api import add_first_system_administrator, auth_header, login, run_the_worker
 from tests.test_chat import add_indexed_page, sse_events, start_session
 
 PLANTED = (
@@ -66,6 +66,7 @@ async def hub_with_one_passage(client: AsyncClient, email: str, text: str) -> tu
         files={"file": ("handbook.txt", text.encode(), "text/plain")},
     )
     assert uploaded.status_code == 201, uploaded.text
+    await run_the_worker(client)
     return token, hub_id, await start_session(client, token, hub_id)
 
 

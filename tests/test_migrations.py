@@ -292,3 +292,60 @@ async def test_after_the_current_version_came_every_page_answers_from_its_newest
     assert passages == [2]
     index = make_search_index(async_sessionmaker(empty_schema, expire_on_commit=False))
     assert [passage.text for passage in await index.search("plans text", [hub_id])] == ["plans text"]
+
+
+async def test_after_the_current_attachment_version_came_every_attachment_answers_from_its_newest_version(empty_schema):
+    vector = Vector._to_db(pad_vector(await fake_embedding().aembed_query("report text")), MAX_EMBEDDING_DIM)
+
+    def migrate(connection):
+        config = _alembic(connection)
+        command.upgrade(config, "0019")
+        run = lambda sql, **values: connection.execute(text(sql), values)  # noqa: E731
+        run("INSERT INTO hubs (id, name) VALUES (gen_random_uuid(), 'Research')")
+        run("INSERT INTO pages (id, hub_id, title) SELECT gen_random_uuid(), id, 'Plans' FROM hubs")
+        for name, content_type in (("report.pdf", "application/pdf"), ("chart.png", "image/png")):
+            attachment_id = run(
+                "INSERT INTO attachments (id, page_id, filename, folded_name, current_version_id) "
+                "SELECT gen_random_uuid(), id, :name, :folded, gen_random_uuid() FROM pages RETURNING id",
+                name=name, folded=name,
+            ).scalar()
+            for number in (1, 2):
+                version_id = run(
+                    "INSERT INTO attachment_versions "
+                    "(id, attachment_id, version_number, content_type, file_size, storage_path) "
+                    "VALUES (gen_random_uuid(), :attachment_id, :number, :content_type, 1, :path) RETURNING id",
+                    attachment_id=attachment_id, number=number, content_type=content_type, path=f"{name}/{number}",
+                ).scalar()
+                run(
+                    "UPDATE attachments SET current_version_id = :version_id WHERE id = :attachment_id",
+                    version_id=version_id, attachment_id=attachment_id,
+                )
+        run(
+            "INSERT INTO page_chunks (id, page_id, hub_id, chunk_index, content, source_type, attachment_id, "
+            "attachment_version_id, embedding, dimension) "
+            "SELECT gen_random_uuid(), a.page_id, p.hub_id, 0, 'report text', 'attachment', a.id, "
+            "a.current_version_id, CAST(:vector AS vector), 16 "
+            "FROM attachments a JOIN pages p ON p.id = a.page_id WHERE a.filename = 'report.pdf'",
+            vector=vector,
+        )
+
+        command.upgrade(config, "head")
+        versions = run(
+            "SELECT a.filename, v.version_number, v.has_been_current, v.id = a.current_version_id, w.state "
+            "FROM attachments a JOIN attachment_versions v ON v.attachment_id = a.id "
+            "LEFT JOIN indexing_work w ON w.attachment_version_id = v.id ORDER BY a.filename, v.version_number"
+        ).all()
+        return versions, run("SELECT id FROM hubs").scalar()
+
+    async with empty_schema.begin() as connection:
+        versions, hub_id = await connection.run_sync(migrate)
+
+    # The newest is current; every version was seen by every reader until now; the searchable ones were indexed.
+    assert [tuple(row) for row in versions] == [
+        ("chart.png", 1, True, False, None),
+        ("chart.png", 2, True, True, None),
+        ("report.pdf", 1, True, False, "done"),
+        ("report.pdf", 2, True, True, "done"),
+    ]
+    index = make_search_index(async_sessionmaker(empty_schema, expire_on_commit=False))
+    assert [passage.text for passage in await index.search("report text", [hub_id])] == ["report text"]

@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from course_work.deps import attachment_limits, get_attachments, get_db
 from course_work.services.attachments import Attachments
-from tests.api import WikiClient, auth_header
+from tests.api import WikiClient, auth_header, run_the_worker
 from tests.fakes import Deferred
 from tests.test_auth_hubs_pages import _setup_hub_with_members
 
@@ -20,7 +20,7 @@ from tests.test_auth_hubs_pages import _setup_hub_with_members
 async def _page_with_notes(client: WikiClient) -> dict:
     """A hub with a hub administrator, an editor and a viewer; the editor uploaded notes.txt to its page.
 
-    notes.txt has two versions, the second current and in the search index.
+    notes.txt has two versions, each made current in turn, the second current and in the search index.
     """
     ctx = await _setup_hub_with_members(client)
     editor = auth_header(ctx["editor_token"])
@@ -31,11 +31,13 @@ async def _page_with_notes(client: WikiClient) -> dict:
     uploaded = await client.post(attachments_url, headers=editor, files={"file": ("notes.txt", b"kiwi|plum", "text/plain")})
     assert uploaded.status_code == 201, uploaded.text
     attachment_id = uuid.UUID(uploaded.json()["id"])
+    await run_the_worker(client)
     again = await client.post(attachments_url, headers=editor, files={"file": ("notes.txt", b"mango|pear", "text/plain")})
     assert (again.status_code, again.json()["id"]) == (201, str(attachment_id)), again.text
     ctx = {**ctx, "attachments_url": attachments_url, "attachment_url": f"{attachments_url}/{attachment_id}"}
     versions = await client.get(f"{ctx['attachment_url']}/versions", headers=editor)
     assert [v["version_number"] for v in versions.json()] == [2, 1]
+    await run_the_worker(client)
     assert await _found(client, ctx) == ["mango", "pear"]
     return ctx
 
@@ -52,10 +54,10 @@ def _holding_back_deferred_work(client: WikiClient) -> Deferred:
     def attachments(session: AsyncSession = Depends(get_db)) -> Attachments:
         return Attachments(
             session,
-            search_index=client.search_index,
             storage=client.storage,
             defer=deferred,
             limits=attachment_limits(),
+            now=client.clock,
         )
 
     client.app.dependency_overrides[get_attachments] = attachments

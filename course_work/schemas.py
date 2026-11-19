@@ -390,9 +390,11 @@ class AttachmentPublic(BaseModel):
     created_by_id: UUID | None
     created_at: datetime
     updated_at: datetime
-    # How many attachment versions it has, and the number of the one answers come from.
+    # Its type and size are those of its current version, or of its newest while none is current.
+    # How many attachment versions it has (for a viewer, those that have been current), and the
+    # number of the one answers come from; null until a version is current.
     version_count: int
-    current_version_number: int
+    current_version_number: int | None
 
     @computed_field  # type: ignore[misc]
     @property

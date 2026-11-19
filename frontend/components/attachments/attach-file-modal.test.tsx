@@ -207,6 +207,23 @@ describe("AttachFileModal", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
+  it("says which version the upload created while answers still come from an earlier one", async () => {
+    await openDialog([["report.pdf", PDF]], (api) => {
+      // The new version waits for the indexing worker: the attachment's current version is still the first.
+      const send = api.attachments.upload.bind(api.attachments);
+      vi.spyOn(api.attachments, "upload").mockImplementation(async (...args) => ({
+        ...(await send(...args)),
+        current_version_number: 1,
+      }));
+    });
+
+    pick("Report.PDF", PDF);
+    await screen.findByText("This file will become version 2 of report.pdf.");
+    upload();
+
+    expect(await screen.findByText("Uploaded as version 2 of Report.PDF.")).toBeTruthy();
+  });
+
   it("says when it could not load the page's attachments, and uploads all the same", async () => {
     const { onUploaded } = await openDialog([["report.pdf", PDF]], (api) => {
       vi.spyOn(api.attachments, "list").mockRejectedValue(new ApiError("Service unavailable", 503));

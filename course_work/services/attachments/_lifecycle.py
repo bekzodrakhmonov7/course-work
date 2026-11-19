@@ -17,12 +17,20 @@ import filetype
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import aliased
+from sqlalchemy.orm import aliased, with_expression
 
-from course_work.models import Attachment, AttachmentVersion, Page, User
+from course_work.models import VERSIONS_BEEN_CURRENT, Attachment, AttachmentVersion, IndexingWork, Page, User
 
 from ._names import LONGEST_NAME, folded, with_version
-from ._types import ACCEPTED_EXTENSIONS, AttachmentLimits, AttachmentType, attachment_type, extension_of, is_image
+from ._types import (
+    ACCEPTED_EXTENSIONS,
+    AttachmentLimits,
+    AttachmentType,
+    attachment_type,
+    extension_of,
+    is_image,
+    is_searchable,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -44,16 +52,6 @@ class Storage(Protocol):
     async def download_file(self, path: str) -> bytes: ...
 
     async def delete_file(self, path: str) -> None: ...
-
-
-class SearchIndex(Protocol):
-    """The search index, as attachments tell it about a change (course_work.services.search_index).
-
-    Named by its shape and not imported: the search index reads the table of
-    attachment types from this package, so this package does not import it.
-    """
-
-    async def sync_attachment(self, attachment_id: UUID) -> object: ...
 
 
 class AttachmentError(Exception):
@@ -159,10 +157,21 @@ class Attachments:
       - where the bytes of an attachment are kept in storage: under a path
         made of ids, never of the filename;
       - an attachment is kept as numbered attachment versions, counted from 1,
-        and points at its current one; a version is never changed and goes
-        only with its attachment. Each version's bytes have a path of their
-        own, which names the version. What is said of an attachment's type,
-        size and bytes is said of its current version;
+        and points at its current one (docs/adr/0005); a version is never
+        changed and goes only with its attachment. Each version's bytes have a
+        path of their own, which names the version. What is said of an
+        attachment's type, size and bytes is said of its current version, or
+        of its newest while none is current;
+      - a version of a searchable type is stored with its indexing work, in one
+        transaction, and becomes current when the worker has indexed it
+        (course_work.services.indexing); a version of a type that gives no
+        passages is current as soon as it is stored, and has no work;
+      - viewers are served the current version: they list and fetch only versions
+        that have been current, and an attachment with none is not found for
+        them. Editors and hub administrators list and fetch every version, which
+        the caller says with `every_version`. The attachment's own bytes are its
+        current version for everyone, or its newest for whoever is served every
+        version while it has none;
       - no two attachments of one page have the same name, compared trimmed
         and folded to one letter case.
 
@@ -172,53 +181,57 @@ class Attachments:
     do what is the caller's business.
 
     `add` and `delete` commit the session they were given, which also commits
-    whatever else the caller had pending in it, and then defer the follow-up
-    work: erasing bytes and syncing the search index.
+    whatever else the caller had pending in it; `delete` then defers erasing the bytes.
+    Nothing here extracts or embeds: the worker does.
 
     Dependencies, handed in once:
       session       the request's database session
-      search_index  told about every attachment added or deleted
       storage       the attachment storage (a `Storage`)
       defer         `defer(func, *args)` runs `await func(*args)` after the
                     response is sent (FastAPI's `background_tasks.add_task`)
       limits        the sizes no attachment may exceed (`AttachmentLimits`)
+      now           the clock indexing work is made due by
     """
 
     def __init__(
         self,
         session: AsyncSession,
         *,
-        search_index: SearchIndex,
         storage: Storage,
         defer: Callable[..., None],
         limits: AttachmentLimits,
+        now: Callable[[], datetime],
     ):
         self._session = session
         self._limits = limits
-        self._search_index = search_index
         self._storage = storage
         self._defer = defer
+        self._now = now
 
     # ----- reading -----
 
-    async def of_page(self, hub_id: UUID, page_id: UUID) -> list[Attachment]:
-        """The page's attachments, newest first."""
+    async def of_page(self, hub_id: UUID, page_id: UUID, *, every_version: bool) -> list[Attachment]:
+        """The page's attachments, newest first; without `every_version`, those with a current version,
+        each counting the versions that have been current."""
         await self._require_page(hub_id, page_id)
-        result = await self._session.scalars(
-            select(Attachment)
-            .where(Attachment.page_id == page_id)
-            .order_by(Attachment.created_at.desc())
-        )
-        return list(result)
+        query = select(Attachment).where(Attachment.page_id == page_id).order_by(Attachment.created_at.desc())
+        if not every_version:
+            query = query.where(Attachment.current_version_id.is_not(None)).options(
+                with_expression(Attachment.version_count, VERSIONS_BEEN_CURRENT)
+            )
+        return list(await self._session.scalars(query.execution_options(populate_existing=True)))
 
-    async def read(self, hub_id: UUID, page_id: UUID, attachment_id: UUID) -> Download:
-        """The bytes of the attachment's current version, whole, under the attachment's name."""
-        attachment = await self._find(hub_id, page_id, attachment_id)
+    async def read(self, hub_id: UUID, page_id: UUID, attachment_id: UUID, *, every_version: bool) -> Download:
+        """The bytes of the attachment's current version, or with `every_version` of its newest while none is
+        current, whole, under the attachment's name."""
+        attachment = await self._find(hub_id, page_id, attachment_id, every_version=every_version)
         return await self._download(attachment.id, attachment.storage_path, attachment.content_type, attachment.filename)
 
-    async def versions(self, hub_id: UUID, page_id: UUID, attachment_id: UUID) -> list[ListedVersion]:
-        """The attachment's versions, newest first."""
-        attachment = await self._find(hub_id, page_id, attachment_id)
+    async def versions(
+        self, hub_id: UUID, page_id: UUID, attachment_id: UUID, *, every_version: bool
+    ) -> list[ListedVersion]:
+        """The attachment's versions, newest first; without `every_version`, those that have been current."""
+        attachment = await self._find(hub_id, page_id, attachment_id, every_version=every_version)
         uploader = aliased(User)
         rows = await self._session.execute(
             select(
@@ -229,7 +242,7 @@ class Attachments:
                 AttachmentVersion.created_at,
             )
             .outerjoin(uploader, uploader.id == AttachmentVersion.created_by_id)
-            .where(AttachmentVersion.attachment_id == attachment.id)
+            .where(AttachmentVersion.attachment_id == attachment.id, *_been_current(every_version))
             .order_by(AttachmentVersion.version_number.desc())
         )
         return [
@@ -237,12 +250,19 @@ class Attachments:
             for version_id, number, size, uploaded_by, created_at in rows
         ]
 
-    async def read_version(self, hub_id: UUID, page_id: UUID, attachment_id: UUID, number: int) -> Download:
-        """The bytes of one version, whole, under the attachment's name with the version's number in it."""
-        attachment = await self._find(hub_id, page_id, attachment_id)
+    async def read_version(
+        self, hub_id: UUID, page_id: UUID, attachment_id: UUID, number: int, *, every_version: bool
+    ) -> Download:
+        """The bytes of one version, whole, under the attachment's name with the version's number in it.
+
+        Without `every_version`, a version that has not been current is not found.
+        """
+        attachment = await self._find(hub_id, page_id, attachment_id, every_version=every_version)
         version = await self._session.scalar(
             select(AttachmentVersion).where(
-                AttachmentVersion.attachment_id == attachment.id, AttachmentVersion.version_number == number
+                AttachmentVersion.attachment_id == attachment.id,
+                AttachmentVersion.version_number == number,
+                *_been_current(every_version),
             )
         )
         if version is None:
@@ -254,9 +274,10 @@ class Attachments:
     async def read_image_of_deleted_page(self, hub_id: UUID, page_id: UUID, attachment_id: UUID) -> Download:
         """The bytes of an image on a deleted page, whole; who may have them is the caller's business.
 
-        A document on a deleted page is refused as on a page that does not exist.
+        A document on a deleted page is refused as on a page that does not exist. An image is current as
+        soon as it is stored.
         """
-        attachment = await self._find(hub_id, page_id, attachment_id, deleted=True)
+        attachment = await self._find(hub_id, page_id, attachment_id, every_version=False, deleted=True)
         if not is_image(attachment.content_type):
             raise PageNotFound()
         return await self._download(attachment.id, attachment.storage_path, attachment.content_type, attachment.filename)
@@ -283,11 +304,14 @@ class Attachments:
         never cleaned or replaced.
 
         When the page has an attachment of that name, compared trimmed and
-        folded (`folded`), the file becomes its next version, current at once,
-        and the attachment takes the name as uploaded. Otherwise it is a new
-        attachment with version 1. Two uploads of one name arriving together
-        are told apart by the unique constraints: the one that loses is tried
-        again, and so becomes the next version.
+        folded (`folded`), the file becomes its next version, and the attachment
+        takes the name as uploaded. Otherwise it is a new attachment with version
+        1. Two uploads of one name arriving together are told apart by the unique
+        constraints: the one that loses is tried again, and so becomes the next
+        version. The version is current at once if its type gives no passages;
+        otherwise it is written with its indexing work and becomes current once
+        the worker has indexed it. The answer counts every version, so its
+        `version_count` is the number of the version this upload created.
 
         The bytes are stored first, under a path of their own. If storage
         fails, `StorageFailed` is raised and nothing was added; if the rows
@@ -336,18 +360,17 @@ class Attachments:
             await self._session.rollback()
             await _erase_bytes(self._storage, [path])
             raise
-        self._defer(self._search_index.sync_attachment, attachment.id)
         return attachment
 
     async def delete(self, hub_id: UUID, page_id: UUID, attachment_id: UUID) -> None:
         """Delete the attachment with every version; there is no deleting one version.
 
-        The rows, the passages of every version among them, are deleted and committed first; the bytes are erased
-        afterwards, as deferred work. Storage failing does not undo or fail the
+        The rows, the passages and the indexing work of every version among them, are deleted and committed
+        first; the bytes are erased afterwards, as deferred work. Storage failing does not undo or fail the
         delete: bytes that could not be erased are logged and stay behind in
         storage, where nothing refers to them.
         """
-        attachment = await self._find(hub_id, page_id, attachment_id)
+        attachment = await self._find(hub_id, page_id, attachment_id, every_version=True)
         doomed = DoomedBytes(
             tuple(
                 await self._session.scalars(
@@ -355,12 +378,11 @@ class Attachments:
                 )
             )
         )
-        # Its versions and their passages go with it, by the foreign keys' ON DELETE CASCADE.
+        # Its versions, their passages and their work go with it, by the foreign keys' ON DELETE CASCADE.
         await self._session.delete(attachment)
         await self._session.commit()
 
         self.erase_later(doomed)
-        self._defer(self._search_index.sync_attachment, attachment_id)
 
     # ----- for whoever deletes pages -----
 
@@ -398,13 +420,15 @@ class Attachments:
         )
 
     async def _write_version(self, page_id: UUID, filename: str, version: AttachmentVersion) -> Attachment:
-        """Write `version` as the current version of the page's attachment named `filename`, or of a new
-        attachment of that name, numbering it; uncommitted.
+        """Write `version` as the newest version of the page's attachment named `filename`, or of a new
+        attachment of that name, numbering it, with its indexing work or as the current version; uncommitted.
 
         The attachment found is locked until the commit, so two versions of it are numbered one after
         the other. Two new attachments of one name are left to the unique constraint on the folded name,
         and so is the attachment's version number: either raises `IntegrityError`.
         """
+        # A type that gives no passages has nothing to index: the version is current at once.
+        current_at_once = not is_searchable(version.content_type)
         attachment = await self._session.scalar(
             select(Attachment)
             .where(Attachment.page_id == page_id, Attachment.folded_name == folded(filename))
@@ -417,7 +441,7 @@ class Attachments:
                 page_id=page_id,
                 filename=filename,
                 folded_name=folded(filename),
-                current_version_id=version.id,
+                current_version_id=version.id if current_at_once else None,
                 created_by_id=version.created_by_id,
             )
             self._session.add(attachment)
@@ -431,9 +455,14 @@ class Attachments:
             )
             version.version_number = (newest or 0) + 1
             attachment.filename = filename
-            attachment.current_version_id = version.id
+            if current_at_once:
+                attachment.current_version_id = version.id
         version.attachment_id = attachment.id
+        version.has_been_current = current_at_once
         self._session.add(version)
+        if not current_at_once:
+            # Committed with the version or not at all: a version is never without its indexing work (docs/adr/0013).
+            self._session.add(IndexingWork(attachment_version=version, due_at=self._now()))
         await self._session.flush()
         return attachment
 
@@ -462,17 +491,29 @@ class Attachments:
         if found is None:
             raise PageNotFound()
 
-    async def _find(self, hub_id: UUID, page_id: UUID, attachment_id: UUID, *, deleted: bool = False) -> Attachment:
+    async def _find(
+        self, hub_id: UUID, page_id: UUID, attachment_id: UUID, *, every_version: bool, deleted: bool = False
+    ) -> Attachment:
+        """The attachment; without `every_version`, one with no current version is not found."""
         await self._require_page(hub_id, page_id, deleted=deleted)
         attachment = await self._session.scalar(
             select(Attachment)
-            .where(Attachment.id == attachment_id, Attachment.page_id == page_id)
+            .where(
+                Attachment.id == attachment_id,
+                Attachment.page_id == page_id,
+                *(() if every_version else (Attachment.current_version_id.is_not(None),)),
+            )
             # The session may hold this attachment from before a new version; read it afresh.
             .execution_options(populate_existing=True)
         )
         if attachment is None:
             raise AttachmentNotFound()
         return attachment
+
+
+def _been_current(every_version: bool) -> tuple:
+    """The condition on attachment versions that limits them to those that have been current, unless `every_version`."""
+    return () if every_version else (AttachmentVersion.has_been_current.is_(True),)
 
 
 def _accepted(filename: str, data: bytes, limits: AttachmentLimits) -> AttachmentType:

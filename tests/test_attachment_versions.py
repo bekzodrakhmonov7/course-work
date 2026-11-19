@@ -9,7 +9,7 @@ import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tests.api import add_system_administrator
+from tests.api import add_system_administrator, run_the_worker
 from tests.fakes import FakeStorageService
 from tests.hubs import hub_roles, remove_member
 from tests.test_archiving_hubs import archive
@@ -26,7 +26,8 @@ PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
 
 
 async def _hub_with_an_attachment(client: AsyncClient, file=("report.pdf", PDF, "application/pdf")) -> dict:
-    """A hub with a hub administrator, an editor, a viewer and an outsider; the editor uploaded `file` to its page."""
+    """A hub with a hub administrator, an editor, a viewer and an outsider; the editor uploaded `file` to its page,
+    and the worker has made it current."""
     ctx = await _setup_hub_with_members(client)
     pages_url = f"/hubs/{ctx['hub_id']}/pages"
     page = await client.post(pages_url, headers=auth_header(ctx["editor_token"]), json={"title": "Plans", "content": ""})
@@ -34,6 +35,8 @@ async def _hub_with_an_attachment(client: AsyncClient, file=("report.pdf", PDF, 
     attachments_url = f"{pages_url}/{page.json()['id']}/attachments"
     uploaded = await client.post(attachments_url, headers=auth_header(ctx["editor_token"]), files={"file": file})
     assert uploaded.status_code == 201, uploaded.text
+    # Its first version is current, so that a viewer reads it too.
+    await run_the_worker(client)
     return {
         **ctx,
         "attachments_url": attachments_url,
@@ -53,7 +56,8 @@ async def test_an_uploaded_attachment_has_one_version_which_is_current(client: A
     [entry] = listed.json()
     assert (entry["filename"], entry["file_size"], entry["content_type"]) == ("report.pdf", len(PDF), "application/pdf")
     assert (entry["version_count"], entry["current_version_number"]) == (1, 1)
-    assert (ctx["uploaded"]["version_count"], ctx["uploaded"]["current_version_number"]) == (1, 1)
+    # The upload answered before the worker made its version current.
+    assert (ctx["uploaded"]["version_count"], ctx["uploaded"]["current_version_number"]) == (1, None)
     assert versions.status_code == 200, versions.text
     [version] = versions.json()
     assert version["version_number"] == 1
@@ -208,11 +212,11 @@ async def test_the_same_name_uploaded_again_in_another_letter_case_adds_a_versio
     uploaded = await _upload(client, ctx, "Report.PDF", PDF_2)
 
     assert uploaded.status_code == 201, uploaded.text
-    # The answer is the attachment as it now is, with the number of the version just created.
+    # The answer is the attachment as it now is: the version just created counted, the first still current.
     assert uploaded.json()["id"] == ctx["uploaded"]["id"]
     assert uploaded.json()["filename"] == "Report.PDF"
-    assert (uploaded.json()["version_count"], uploaded.json()["current_version_number"]) == (2, 2)
-    assert uploaded.json()["file_size"] == len(PDF_2)
+    assert (uploaded.json()["version_count"], uploaded.json()["current_version_number"]) == (2, 1)
+    await run_the_worker(client)
     [entry] = (await client.get(ctx["attachments_url"], headers=headers)).json()
     assert (entry["id"], entry["filename"], entry["version_count"], entry["current_version_number"]) == (
         ctx["uploaded"]["id"], "Report.PDF", 2, 2
@@ -257,7 +261,7 @@ async def test_names_are_compared_trimmed_and_with_full_unicode_case_folding(cli
 
     assert uploaded.status_code == 201, uploaded.text
     assert (uploaded.json()["id"], uploaded.json()["filename"]) == (ctx["uploaded"]["id"], again.strip())
-    assert uploaded.json()["current_version_number"] == 2
+    assert uploaded.json()["version_count"] == 2
 
 
 def _hold_uploads_until_all_are_stored(storage: FakeStorageService, monkeypatch, uploads: int) -> None:
@@ -301,7 +305,8 @@ async def test_two_uploads_of_one_name_arriving_together_end_as_two_versions_of_
     versions = (await client.get(f"{ctx['attachments_url']}/{first.json()['id']}/versions", headers=auth_header(ctx["editor_token"]))).json()
     numbers = [1, 2, 3] if already_attached else [1, 2]
     assert sorted(v["version_number"] for v in versions) == numbers
-    assert sorted((first.json()["current_version_number"], second.json()["current_version_number"])) == numbers[-2:]
+    # Each answer counts the versions up to the one it created.
+    assert sorted((first.json()["version_count"], second.json()["version_count"])) == numbers[-2:]
 
 
 def _answer_only_once_both_are_committed(monkeypatch) -> None:
@@ -338,7 +343,8 @@ async def test_each_of_two_uploads_arriving_together_answers_the_number_of_the_v
 
     monkeypatch.undo()
     assert all(not isinstance(a, BaseException) and a.status_code == 201 for a in answers), answers
-    numbers = [answer.json()["current_version_number"] for answer in answers]
+    # An answer counts every version, so its count is the number of the version it created.
+    numbers = [answer.json()["version_count"] for answer in answers]
     assert sorted(numbers) == ([2, 3] if already_attached else [1, 2])
     # The version an answer names holds the bytes that upload sent.
     attachment_url = f"{ctx['attachments_url']}/{answers[0].json()['id']}"

@@ -1116,7 +1116,8 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         const att =
           state.attachments.find((a) => a.id === attachmentId && a.page_id === pageId) ?? raise(notFound("Attachment"));
         if (deleted && !att.is_image) throw notFound("Page");
-        return bytesOf(att, att.current_version_number);
+        // The current version; while there is none, the newest, as the backend serves an editor.
+        return bytesOf(att, att.current_version_number ?? att.version_count);
       },
       versions: async (hubId, pageId, attachmentId) => [
         ...versionsOf(attachmentToRead(hubId, pageId, attachmentId)),

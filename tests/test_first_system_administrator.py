@@ -51,13 +51,12 @@ def search_index(sessions, storage):
 
 
 @pytest.fixture
-def run_command(sessions, search_index, storage):
+def run_command(sessions, storage):
     """Run the command against the test database with this terminal."""
 
     async def run(terminal: Terminal) -> User:
         return await create_first_system_administrator(
             sessions,
-            search_index=search_index,
             storage=storage,
             ask=terminal.ask,
             ask_secret=terminal.ask_secret,

@@ -9,12 +9,21 @@ from datetime import datetime
 from uuid import UUID
 
 from fastapi import HTTPException, status
-from sqlalchemy import exists, select
+from sqlalchemy import exists, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from course_work.deps import HUB_WRITE_ROLES, get_hub_or_404, require_hub_role
-from course_work.models import Attachment, Hub, HubMembership, IndexingWork, Page, PageVersion, User
-from course_work.services.search_index import SearchIndex
+from course_work.models import (
+    Attachment,
+    AttachmentVersion,
+    Hub,
+    HubMembership,
+    IndexingWork,
+    Page,
+    PageVersion,
+    User,
+)
+from course_work.services.attachments import is_searchable
 
 
 def is_archived(hub: Hub) -> bool:
@@ -61,20 +70,12 @@ async def archive_hub(session: AsyncSession, hub: Hub, *, by: User, at: datetime
     await session.commit()
 
 
-async def bring_hub_back(
-    session: AsyncSession,
-    hub: Hub,
-    *,
-    search_index: SearchIndex,
-    defer: Callable[..., None],
-    now: Callable[[], datetime],
-) -> None:
+async def bring_hub_back(session: AsyncSession, hub: Hub, *, now: Callable[[], datetime]) -> None:
     """Bring the archived hub back; who archived it and when is not kept. 409 for a hub that is not archived.
 
     Indexing that came to run while the hub was archived did nothing, so what was
     cut off catches up: indexing work for the newest version of every page of the
-    hub is written with the change, and the indexing of every attachment is handed
-    to `defer` (FastAPI's `background_tasks.add_task`) again.
+    hub, and of every attachment of a searchable type, is written with the change.
     """
     if not is_archived(hub):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This hub is not archived.")
@@ -86,11 +87,21 @@ async def bring_hub_back(
         )
     )
     session.add_all(IndexingWork(page_version_id=version_id, due_at=now()) for version_id in newest_versions)
-    attachment_ids = list(
-        await session.scalars(
-            select(Attachment.id).join(Page, Page.id == Attachment.page_id).where(Page.hub_id == hub.id)
-        )
+    newest_number = (
+        select(func.max(AttachmentVersion.version_number))
+        .where(AttachmentVersion.attachment_id == Attachment.id)
+        .correlate_except(AttachmentVersion)
+        .scalar_subquery()
+    )
+    newest_attachment_versions = await session.execute(
+        select(AttachmentVersion.id, AttachmentVersion.content_type)
+        .join(Attachment, Attachment.id == AttachmentVersion.attachment_id)
+        .join(Page, Page.id == Attachment.page_id)
+        .where(Page.hub_id == hub.id, AttachmentVersion.version_number == newest_number)
+    )
+    session.add_all(
+        IndexingWork(attachment_version_id=version_id, due_at=now())
+        for version_id, content_type in newest_attachment_versions
+        if is_searchable(content_type)
     )
     await session.commit()
-    for attachment_id in attachment_ids:
-        defer(search_index.sync_attachment, attachment_id)

@@ -129,16 +129,16 @@ def attachment_limits() -> AttachmentLimits:
 def get_attachments(
     background_tasks: BackgroundTasks,
     session: AsyncSession = Depends(get_db),
-    search_index: SearchIndex = Depends(get_search_index),
     storage: Storage = Depends(get_storage),
+    now: Callable[[], datetime] = Depends(get_now),
 ) -> Attachments:
-    """The attachments, for this request: its session, and its background tasks for follow-up work."""
+    """The attachments, for this request: its session, its background tasks for follow-up work, and the clock."""
     return Attachments(
         session,
-        search_index=search_index,
         storage=storage,
         defer=background_tasks.add_task,
         limits=attachment_limits(),
+        now=now,
     )
 
 

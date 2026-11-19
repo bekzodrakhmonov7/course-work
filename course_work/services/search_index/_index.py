@@ -13,7 +13,7 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from course_work.models import Attachment, ChunkSourceType, Hub, Page, PageChunk, PageVersion
+from course_work.models import Attachment, AttachmentVersion, ChunkSourceType, Hub, Page, PageChunk, PageVersion
 from course_work.services.attachments import is_searchable
 
 from ._extractor import ExtractionError
@@ -30,8 +30,8 @@ class SyncOutcome:
     indexed     the passages were replaced with `passages` new ones
     cleared     the content has no text; its passages were removed
     removed     the page or attachment no longer exists; its passages were removed
-    superseded  a newer version of the page became current, or the attachment
-                gained a newer version, while this sync ran; nothing was written
+    superseded  a newer version of the page or the attachment became current
+                while this sync ran; nothing was written
     failed      extraction, the embedding provider or the download failed (see
                 `reason`); the passages already in the index were kept.
                 `permanent` when the content itself cannot be read, so that
@@ -68,16 +68,15 @@ class _SyncFailed(Exception):
 class SearchIndex:
     """Keeps passages in step with pages and attachments, and finds them.
 
-    The indexing worker calls `make_current` for a page version, which makes
-    the version its page's current version (docs/adr/0005). A background task
-    calls `sync_attachment` after an upload or a deletion is committed, which
-    makes the index match what is stored now. Neither raises for extraction,
-    provider or storage failures; each returns a `failed` outcome, logs it,
-    and leaves the existing passages in place.
+    The indexing worker calls `make_current` for a page version and
+    `make_attachment_current` for an attachment version, which makes the
+    version its page's or attachment's current version (docs/adr/0005). None
+    of them raises for extraction, provider or storage failures; each returns a
+    `failed` outcome, logs it, and leaves the existing passages in place.
 
-    Only passages of a page's current version are found, so a question is
-    answered from one version of the page's text: never from two, and never
-    from none while the page has a current version.
+    Only passages of current versions are found, so a question is answered
+    from one version of a page's text or of an attachment: never from two, and
+    never from none while it has a current version.
 
     The index opens its own database sessions. It does not check access:
     `search` looks in exactly the hubs it is given (see docs/adr/0002).
@@ -110,8 +109,8 @@ class SearchIndex:
     ) -> SyncOutcome:
         """Index the page version and make it its page's current version.
 
-        Covers the page's own text only, never its title; its attachments are
-        synced one by one with `sync_attachment`. The last step is one
+        Covers the page's own text only, never its title; each attachment's
+        versions are made current with `make_attachment_current`. The last step is one
         transaction: the passages of the page's previous current version are
         deleted, the version's own inserted, the page's pointer moved to it, the
         version marked as having been current, and `finish(session)`, if given,
@@ -121,10 +120,27 @@ class SearchIndex:
         A version older than one that became current meanwhile is `superseded`:
         nothing is written, and it never becomes current. In an archived hub
         nothing is written: work that was waiting when the hub was archived does
-        nothing, and bringing the hub back writes indexing work for its pages.
+        nothing, and bringing the hub back writes indexing work for its pages
+        and attachments.
         """
         return await _outcome(
             "page version", version_id, self._make_current(version_id, skip_archived=True, finish=finish)
+        )
+
+    async def make_attachment_current(
+        self, version_id: UUID, *, finish: Callable[[AsyncSession], Awaitable[Any]] | None = None
+    ) -> SyncOutcome:
+        """Index the attachment version and make it its attachment's current version, as `make_current` does
+        for a page version: the attachment's passages are replaced, its pointer moved and the version
+        marked as having been current in one transaction, with `finish(session)`.
+
+        A version older than one that became current meanwhile is `superseded`, and in an archived hub
+        nothing is written, as with `make_current`.
+        """
+        return await _outcome(
+            "attachment version",
+            version_id,
+            self._make_attachment_current(version_id, skip_archived=True, finish=finish),
         )
 
     async def sync_page(self, page_id: UUID) -> SyncOutcome:
@@ -137,9 +153,11 @@ class SearchIndex:
         return await _outcome("page", page_id, self._sync_page(page_id, skip_archived=True))
 
     async def sync_attachment(self, attachment_id: UUID) -> SyncOutcome:
-        """Make the index match the attachment's file, or forget it if it is gone.
+        """Make the passages again from the attachment's current version, which stays current, or forget
+        the attachment if it is gone.
 
-        In an archived hub nothing is written, as with `sync_page`.
+        An attachment with no current version has no passages and is `cleared`. In an archived hub
+        nothing is written, as with `sync_page`.
         """
         return await _outcome(
             "attachment", attachment_id, self._sync_attachment(attachment_id, skip_archived=True)
@@ -295,31 +313,71 @@ class SearchIndex:
             )
 
     async def _sync_attachment(self, attachment_id: UUID, *, skip_archived: bool) -> SyncOutcome:
-        of_attachment = PageChunk.attachment_id == attachment_id
         async with self._sessions() as session:
             attachment = await session.get(Attachment, attachment_id)
             page = await session.get(Page, attachment.page_id) if attachment else None
             if attachment is None or page is None:
-                return await self._forget(session, of_attachment)
+                return await self._forget(session, PageChunk.attachment_id == attachment_id)
             if skip_archived and await _hub_is_archived(session, page.hub_id):
                 return SyncOutcome("archived")
-            page_id, hub_id, version_id = page.id, page.hub_id, attachment.current_version_id
+            if attachment.current_version_id is None:
+                return SyncOutcome("cleared")
+            version_id = attachment.current_version_id
+        return await self._make_attachment_current(version_id, skip_archived=skip_archived, finish=None)
 
-        # The passages come from the attachment's current version; a type that
-        # is not searchable (the table of attachment types says which) gives none.
-        texts = await self._read_attachment(attachment) if is_searchable(attachment.content_type) else []
+    async def _make_attachment_current(
+        self,
+        version_id: UUID,
+        *,
+        skip_archived: bool,
+        finish: Callable[[AsyncSession], Awaitable[Any]] | None,
+    ) -> SyncOutcome:
+        async with self._sessions() as session:
+            version = await session.get(AttachmentVersion, version_id)
+            attachment = await session.get(Attachment, version.attachment_id) if version else None
+            page = await session.get(Page, attachment.page_id) if attachment else None
+            if version is None or attachment is None or page is None:
+                return SyncOutcome("removed")
+            if skip_archived and await _hub_is_archived(session, page.hub_id):
+                return SyncOutcome("archived")
+            attachment_id, page_id, hub_id, number = attachment.id, page.id, page.hub_id, version.version_number
+            path, content_type, filename = version.storage_path, version.content_type, attachment.filename
+
+        # A type that is not searchable (the table of attachment types says which) gives no passages.
+        texts = await self._read_file(path, content_type, filename) if is_searchable(content_type) else []
         vectors, dimension = await self._embed(texts)
 
+        of_attachment = PageChunk.attachment_id == attachment_id
         async with self._sessions() as session:
-            # Locked as an upload locks it, until the passages are committed: a version being written
-            # now is either committed before this check, and supersedes this sync, or waits for it.
+            # Locked until the passages are committed, as an upload locks it: two versions of one attachment
+            # are made current one after the other, and the later sees whether the earlier became current.
             attachment = await session.get(Attachment, attachment_id, with_for_update=True)
             if attachment is None:
-                return await self._forget(session, of_attachment)
-            if attachment.current_version_id != version_id:
+                return SyncOutcome("removed")
+            newer_has_been_current = await session.scalar(
+                select(AttachmentVersion.id)
+                .where(
+                    AttachmentVersion.attachment_id == attachment_id,
+                    AttachmentVersion.version_number > number,
+                    AttachmentVersion.has_been_current.is_(True),
+                )
+                .limit(1)
+            )
+            if newer_has_been_current is not None:
                 return SyncOutcome("superseded")
             if skip_archived and await _hub_is_archived(session, hub_id):
                 return SyncOutcome("archived")
+            # Moving the pointer is not a change of the attachment.
+            await session.execute(
+                update(Attachment)
+                .where(Attachment.id == attachment_id)
+                .values(current_version_id=version_id, updated_at=Attachment.updated_at)
+            )
+            await session.execute(
+                update(AttachmentVersion).where(AttachmentVersion.id == version_id).values(has_been_current=True)
+            )
+            if finish is not None:
+                await finish(session)
             return await self._replace(
                 session,
                 (of_attachment,),
@@ -339,12 +397,12 @@ class SearchIndex:
                 ],
             )
 
-    async def _read_attachment(self, attachment: Attachment) -> list[str]:
+    async def _read_file(self, path: str, content_type: str, filename: str) -> list[str]:
         try:
-            data = await self._storage.download_file(attachment.storage_path)
+            data = await self._storage.download_file(path)
         except Exception as exc:
             raise _SyncFailed(f"download failed ({type(exc).__name__})") from exc
-        return await self._extract(self._extractor.file, data, attachment.content_type, attachment.filename)
+        return await self._extract(self._extractor.file, data, content_type, filename)
 
     async def _extract(self, extract: Callable[..., list[str]], *args: Any) -> list[str]:
         # Docling is synchronous and slow to warm up; run it off the event loop

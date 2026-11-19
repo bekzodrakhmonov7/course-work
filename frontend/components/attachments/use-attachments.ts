@@ -59,7 +59,7 @@ export function useAttachments({
   // The images shown so far, with the attachment each shows: once shown, its `src` no longer names it.
   const shown = useRef(new Map<HTMLElement, string>());
   // The current version of each attachment as last seen, to tell when one gains a new version.
-  const versions = useRef(new Map<string, number>());
+  const versions = useRef(new Map<string, number | null>());
 
   const attachmentsKey = attachments.map((a) => `${a.id}:${a.current_version_number}`).join("\n");
 

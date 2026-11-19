@@ -46,7 +46,7 @@ async def _hub_with_content(client: AsyncClient) -> dict:
         f"{page_url}/attachments", headers=headers, files={"file": ("notes.pdf", PDF, "application/pdf")}
     )
     assert uploaded.status_code == 201, uploaded.text
-    # Its pages are current, so that a viewer reads them too.
+    # Its pages and its attachment are current, so that a viewer reads them too.
     await run_the_worker(client)
     return {
         **ctx,
