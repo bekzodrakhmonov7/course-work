@@ -413,6 +413,7 @@ class IndexStatus:
 
     state            queued, indexing, done, failed, held (by the content scan), rejected, skipped, or
                      `NOT_SEARCHABLE`
+    version_id       the version it is the index status of, which trying it again names
     saved_at         when the version was saved
     reason           why it failed, in words its editor can act on; None unless failed
     delayed          queued or indexing after at least one attempt that did not succeed: the wiki keeps trying
@@ -422,6 +423,7 @@ class IndexStatus:
     """
 
     state: str
+    version_id: UUID
     saved_at: datetime
     reason: str | None = None
     delayed: bool = False
@@ -438,8 +440,14 @@ async def index_statuses_of_pages(session: AsyncSession, page_ids: list[UUID]) -
     """The index status of every version of these pages, by page and version number."""
     return await _statuses(
         session,
-        select(PageVersion.page_id, PageVersion.version_number, PageVersion.created_at, PageVersion.has_been_current)
-        .add_columns(true())
+        select(
+            PageVersion.page_id,
+            PageVersion.id,
+            PageVersion.version_number,
+            PageVersion.created_at,
+            PageVersion.has_been_current,
+            true(),
+        )
         .outerjoin(IndexingWork, and_(IndexingWork.page_version_id == PageVersion.id, IndexingWork.rebuild.is_(False)))
         .where(PageVersion.page_id.in_(page_ids)),
     )
@@ -451,6 +459,7 @@ async def index_statuses_of_attachments(
     """The index status of every version of these attachments, by attachment and version number."""
     rows = select(
         AttachmentVersion.attachment_id,
+        AttachmentVersion.id,
         AttachmentVersion.version_number,
         AttachmentVersion.created_at,
         AttachmentVersion.has_been_current,
@@ -491,12 +500,12 @@ async def try_again(session: AsyncSession, version: PageVersion | AttachmentVers
         raise TryAgainRefused("A newer version has been saved since. Only the newest version can be tried again.")
     session.add(work)
     await session.commit()
-    return IndexStatus(WorkState.queued.value, status.saved_at)
+    return IndexStatus(WorkState.queued.value, version.id, status.saved_at)
 
 
 async def _statuses(session: AsyncSession, versions: Select) -> dict[UUID, dict[int, IndexStatus]]:
-    """The index status of each version `versions` selects (owner, number, saved at, has been current, whether its type
-    is searchable or its content type), each joined to its work, by owner and number. Rebuild work is not joined: a
+    """The index status of each version `versions` selects (owner, id, number, saved at, has been current, whether its
+    type is searchable or its content type), each joined to its work, by owner and number. Rebuild work is not joined: a
     version under rebuild is current, and so done, and its rebuild never marks it delayed nor lets it be tried again.
 
     A version that has been current is done, whatever later work it has; one of a type that gives no passages is not
@@ -514,26 +523,26 @@ async def _statuses(session: AsyncSession, versions: Select) -> dict[UUID, dict[
         )
     )
     found: dict[UUID, dict[int, IndexStatus]] = {}
-    for owner_id, number, saved_at, been_current, searchable, work in rows:
+    for owner_id, version_id, number, saved_at, been_current, searchable, work in rows:
         of_owner = found.setdefault(owner_id, {})
         if number in of_owner:
             continue
         if isinstance(searchable, str):
             searchable = is_searchable(searchable)
         if not searchable:
-            of_owner[number] = IndexStatus(NOT_SEARCHABLE, saved_at)
+            of_owner[number] = IndexStatus(NOT_SEARCHABLE, version_id, saved_at)
         elif been_current or work is None:
-            of_owner[number] = IndexStatus(WorkState.done.value, saved_at)
+            of_owner[number] = IndexStatus(WorkState.done.value, version_id, saved_at)
         else:
-            of_owner[number] = _status_of(work, saved_at)
+            of_owner[number] = _status_of(work, version_id, saved_at)
     for of_owner in found.values():
         newest_of_owner = newest_number(of_owner)
         for number, status in of_owner.items():
             if status.state == WorkState.cancelled:
                 state = WorkState.queued if number == newest_of_owner else WorkState.skipped
-                of_owner[number] = IndexStatus(state.value, status.saved_at)
+                of_owner[number] = IndexStatus(state.value, status.version_id, status.saved_at)
             elif status.state == WorkState.held and number != newest_of_owner:
-                of_owner[number] = IndexStatus(WorkState.skipped.value, status.saved_at)
+                of_owner[number] = IndexStatus(WorkState.skipped.value, status.version_id, status.saved_at)
     return found
 
 
@@ -544,10 +553,11 @@ def _is_delayed(work: IndexingWork) -> bool:
     )
 
 
-def _status_of(work: IndexingWork, saved_at: datetime) -> IndexStatus:
+def _status_of(work: IndexingWork, version_id: UUID, saved_at: datetime) -> IndexStatus:
     delayed = _is_delayed(work)
     return IndexStatus(
         work.state.value,
+        version_id,
         saved_at,
         reason=work.failure if work.state == WorkState.failed else None,
         delayed=delayed,

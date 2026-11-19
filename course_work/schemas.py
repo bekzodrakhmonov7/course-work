@@ -316,6 +316,8 @@ class IndexStatusPublic(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     state: Literal["queued", "indexing", "done", "failed", "held", "rejected", "skipped", "not_searchable"]
+    # The version it is the index status of, which trying it again names.
+    version_id: UUID
     # When the version was saved.
     saved_at: datetime
     # Why it failed, in words its editor can act on; null unless failed.
@@ -469,6 +471,7 @@ class AttachmentVersionPublic(BaseModel):
 
     model_config = ConfigDict(from_attributes=True)
 
+    id: UUID
     version_number: int
     file_size: int
     # The uploader's name, their email address when they have no name; null when that user is gone.

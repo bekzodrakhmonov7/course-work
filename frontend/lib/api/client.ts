@@ -202,7 +202,7 @@ export interface ApiClient {
      */
     downloadVersion(hubId: string, pageId: string, attachmentId: string, versionNumber: number): Promise<Blob>;
     /** Indexes a failed version again while it is the newest of its attachment, for an editor or a hub administrator. */
-    tryAgain(hubId: string, pageId: string, attachmentId: string, versionNumber: number): Promise<IndexStatusPublic>;
+    tryAgain(hubId: string, pageId: string, attachmentId: string, versionId: string): Promise<IndexStatusPublic>;
     /** Deletes the attachment with every version, for an editor or a hub administrator. No call deletes one version. */
     remove(hubId: string, pageId: string, attachmentId: string): Promise<void>;
   };
@@ -497,9 +497,9 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
         );
         return res.blob();
       },
-      tryAgain: (hubId, pageId, attachmentId, versionNumber) =>
+      tryAgain: (hubId, pageId, attachmentId, versionId) =>
         request<IndexStatusPublic>(
-          `/hubs/${hubId}/pages/${pageId}/attachments/${attachmentId}/versions/${versionNumber}/try-again`,
+          `/hubs/${hubId}/pages/${pageId}/attachments/${attachmentId}/versions/${versionId}/try-again`,
           { method: "POST" }
         ),
       remove: (hubId, pageId, attachmentId) =>

@@ -124,6 +124,7 @@ class Download:
 class ListedVersion:
     """An attachment version as the list of an attachment's versions shows it."""
 
+    id: UUID
     version_number: int
     file_size: int
     uploaded_by_name: str | None
@@ -246,7 +247,9 @@ class Attachments:
             .order_by(AttachmentVersion.version_number.desc())
         )
         return [
-            ListedVersion(number, size, uploaded_by, created_at, is_current=version_id == attachment.current_version_id)
+            ListedVersion(
+                version_id, number, size, uploaded_by, created_at, is_current=version_id == attachment.current_version_id
+            )
             for version_id, number, size, uploaded_by, created_at in rows
         ]
 
@@ -271,12 +274,12 @@ class Attachments:
             attachment.id, version.storage_path, version.content_type, with_version(attachment.filename, number)
         )
 
-    async def version(self, hub_id: UUID, page_id: UUID, attachment_id: UUID, number: int) -> AttachmentVersion:
-        """One version of the attachment, whether or not it has been current."""
+    async def version(self, hub_id: UUID, page_id: UUID, attachment_id: UUID, version_id: UUID) -> AttachmentVersion:
+        """One version of the attachment, by its id, whether or not it has been current."""
         attachment = await self._find(hub_id, page_id, attachment_id, every_version=True)
         version = await self._session.scalar(
             select(AttachmentVersion).where(
-                AttachmentVersion.attachment_id == attachment.id, AttachmentVersion.version_number == number
+                AttachmentVersion.attachment_id == attachment.id, AttachmentVersion.id == version_id
             )
         )
         if version is None:

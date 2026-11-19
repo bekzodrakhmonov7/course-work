@@ -51,11 +51,9 @@ export default function PageReaderPage() {
     }
   }
 
-  /** Indexes the newest version again, after its indexing failed. */
+  /** Indexes the newest version again, after its indexing failed: the version the page's index status is of. */
   async function tryTheNewestAgain() {
-    const newest = (await api.pages.versions(hubId, pageId)).find((v) => v.version_number === page.latest_version_number);
-    if (!newest) throw new Error("The newest version could not be found");
-    replace({ ...page, index_status: await api.pages.tryAgain(hubId, pageId, newest.id) });
+    replace({ ...page, index_status: await api.pages.tryAgain(hubId, pageId, page.index_status!.version_id) });
   }
 
   async function deletePage() {
@@ -137,12 +135,12 @@ export default function PageReaderPage() {
                             ? async () =>
                                 replaceInTheList({
                                   ...attachment,
-                                  // Every version is listed to editors, so the count is the newest's number.
+                                  // The version the attachment's index status is of, its newest.
                                   index_status: await api.attachments.tryAgain(
                                     hubId,
                                     pageId,
                                     attachment.id,
-                                    attachment.version_count
+                                    attachment.index_status!.version_id
                                   ),
                                 })
                             : undefined

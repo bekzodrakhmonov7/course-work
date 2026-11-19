@@ -143,7 +143,7 @@ describe("the fake API serves editors the index status of every version, as the 
     failed.index_status = { ...failed.index_status!, state: "failed", reason: "The file could not be read." };
     await api.attachments.upload(hubId, "sencha", pdf("sencha"));
 
-    await expect(api.attachments.tryAgain(hubId, "sencha", report.id, 1)).rejects.toMatchObject({
+    await expect(api.attachments.tryAgain(hubId, "sencha", report.id, failed.id)).rejects.toMatchObject({
       status: 409,
       message: "A newer version has been saved since. Only the newest version can be tried again.",
     });

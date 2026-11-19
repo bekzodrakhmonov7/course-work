@@ -177,6 +177,8 @@ export interface ScanFragment {
 /** The index status of a version, served to editors and hub administrators only; null for a viewer. */
 export interface IndexStatusPublic {
   state: IndexStatus;
+  /** The version it is the index status of, which trying it again names. */
+  version_id: string;
   /** When the version was saved. */
   saved_at: string;
   /** Why it failed, in words its editor can act on; null unless failed. */
@@ -242,6 +244,7 @@ export interface AttachmentPublic {
 
 /** One attachment version, as the list of an attachment's versions shows it. */
 export interface AttachmentVersionPublic {
+  id: string;
   version_number: number;
   file_size: number;
   /** The uploader's name, their email address when they have no name; null when that user is gone. */

@@ -130,9 +130,9 @@ describe("createApiClient: requests", () => {
 
     expect(await client.pages.tryAgain("h1", "p1", "v2")).toEqual(queued);
     expect(lastRequest(fetchMock)).toMatchObject({ url: "/api/hubs/h1/pages/p1/versions/v2/try-again", init: { method: "POST" } });
-    expect(await client.attachments.tryAgain("h1", "p1", "a1", 3)).toEqual(queued);
+    expect(await client.attachments.tryAgain("h1", "p1", "a1", "av3")).toEqual(queued);
     const { url, init } = lastRequest(fetchMock);
-    expect(url).toBe("/api/hubs/h1/pages/p1/attachments/a1/versions/3/try-again");
+    expect(url).toBe("/api/hubs/h1/pages/p1/attachments/a1/versions/av3/try-again");
     expect(init.method).toBe("POST");
     expect(init.headers).toMatchObject({ Authorization: "Bearer tok-1" });
   });

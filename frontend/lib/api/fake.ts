@@ -165,10 +165,11 @@ const NOTHING_WAITING: Omit<IndexingOverviewHub, "id" | "name"> = {
 };
 /** After how many minutes of a delay system administrators see the notice: the installation's default. */
 const DELAY_NOTICE_MINUTES = 15;
-/** The index status of a version saved at `savedAt` that has come as far as `state`, never delayed. */
-const indexStatus = (state: IndexStatus, savedAt: string): IndexStatusPublic => ({
+/** The index status of the version `of` names, saved when it says, that has come as far as `state`, never delayed. */
+const indexStatus = (state: IndexStatus, of: { version_id: string; saved_at: string }): IndexStatusPublic => ({
   state,
-  saved_at: savedAt,
+  version_id: of.version_id,
+  saved_at: of.saved_at,
   reason: null,
   delayed: false,
   next_attempt_at: null,
@@ -411,16 +412,18 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
       state.attachments.find((a) => a.id === attachmentId && a.page_id === pageId) ?? raise(notFound("Attachment"))
     );
   };
+  // An attachment seeded without versions is given its one version, with an id of its own, when first read.
   const versionsOf = (attachment: AttachmentPublic): AttachmentVersionPublic[] =>
-    state.attachmentVersions[attachment.id] ?? [
+    (state.attachmentVersions[attachment.id] ??= [
       {
+        id: nextId("attachment-version"),
         version_number: 1,
         file_size: attachment.file_size,
         uploaded_by_name: null,
         created_at: attachment.created_at,
         is_current: true,
       },
-    ];
+    ]);
   /** Whether the attachment version has been current: none that waits, failed, is held, was rejected or skipped. */
   const hasBeenCurrent = (v: AttachmentVersionPublic): boolean =>
     !["queued", "indexing", "failed", "held", "rejected", "skipped"].includes(v.index_status?.state ?? "done");
@@ -437,9 +440,12 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
    * the fake knows it: a seeded version has none, unless its type gives no passages.
    */
   const attachmentWithIndexStatus = (attachment: AttachmentPublic): AttachmentPublic => {
+    const newest = newestVersionOf(attachment);
     const status =
-      newestVersionOf(attachment).index_status ??
-      (attachment.is_searchable ? null : indexStatus("not_searchable", attachment.created_at));
+      newest.index_status ??
+      (attachment.is_searchable
+        ? null
+        : indexStatus("not_searchable", { version_id: newest.id, saved_at: attachment.created_at }));
     return status ? { ...attachment, index_status: status } : attachment;
   };
   /**
@@ -453,7 +459,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     if (!isNewest) {
       throw new ApiError("A newer version has been saved since. Only the newest version can be tried again.", 409);
     }
-    version.index_status = indexStatus("queued", version.index_status.saved_at);
+    version.index_status = indexStatus("queued", version.index_status);
     return version.index_status;
   };
   /** Refuse a parent that is not a page of the hub in view, deleted or missing, as the server does. */
@@ -530,7 +536,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
       created_by: briefOf(author),
       is_latest: true,
     });
-    version.index_status = indexStatus("queued", version.created_at);
+    version.index_status = indexStatus("queued", { version_id: version.id, saved_at: version.created_at });
     state.versions.push(version);
     state.neverCurrent.push(version.id);
     p.latest_version_number = number;
@@ -859,7 +865,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
           ...of,
           attachment_id: attachment.id,
           attachment_name: attachment.filename,
-          version_id: `${attachment.id}/${version.version_number}`,
+          version_id: version.id,
           version_number: version.version_number,
           saved_by: uploader ? briefOf(uploader) : null,
           ...listed(version.index_status),
@@ -905,11 +911,14 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
    * current, held or waiting already.
    */
   const queueIfLeft = (
-    newest: { index_status?: IndexStatusPublic | null; created_at: string } | undefined,
+    newest: { id: string; index_status?: IndexStatusPublic | null; created_at: string } | undefined,
     isCurrent: boolean
   ): void => {
     if (!newest || isCurrent || isWaiting(newest.index_status) || newest.index_status?.state === "held") return;
-    newest.index_status = indexStatus("queued", newest.index_status?.saved_at ?? newest.created_at);
+    newest.index_status = indexStatus(
+      "queued",
+      newest.index_status ?? { version_id: newest.id, saved_at: newest.created_at }
+    );
   };
 
   let browsersRemembered = 0;
@@ -929,7 +938,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         for (const v of versions) {
           if (v !== newest && isWaiting(v.index_status)) v.index_status = { ...v.index_status!, state: "skipped" };
         }
-        if (newest?.index_status) newest.index_status = indexStatus("done", newest.index_status.saved_at);
+        if (newest?.index_status) newest.index_status = indexStatus("done", newest.index_status);
         state.neverCurrent = state.neverCurrent.filter((id) => id !== newest?.id);
         p.current_version_number = p.latest_version_number;
         delete state.currentVersions[p.id];
@@ -938,7 +947,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         const newest = newestVersionOf(attachment);
         const earlier = versionsOf(attachment).filter((v) => v !== newest);
         if (!isWaiting(newest.index_status)) continue;
-        newest.index_status = indexStatus("done", newest.index_status!.saved_at);
+        newest.index_status = indexStatus("done", newest.index_status!);
         newest.is_current = true;
         for (const v of earlier) {
           v.is_current = false;
@@ -1311,7 +1320,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
               inHub(a.page_id) &&
               versionsOf(a).some(
                 (v) =>
-                  `${a.id}/${v.version_number}` === id &&
+                  v.id === id &&
                   v.index_status?.state === "held" &&
                   v.version_number !== newestVersionOf(a).version_number
               )
@@ -1322,11 +1331,11 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         }
         // It waits for the worker again, and `makeCurrent` makes it current.
         const { version, status } = onTheList(hubId, versionId, "held");
-        version.index_status = indexStatus("queued", status.saved_at);
+        version.index_status = indexStatus("queued", status);
       },
       reject: async (hubId, versionId, note) => {
         const { entry, version, status } = onTheList(hubId, versionId, "held");
-        version.index_status = { ...indexStatus("rejected", status.saved_at), note };
+        version.index_status = { ...indexStatus("rejected", status), note };
         if (entry.attachment_id === null) {
           const newest = withdraw(entry.page_id);
           queueIfLeft(newest, !(entry.page_id in state.currentVersions));
@@ -1348,14 +1357,18 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         const bytes = new Blob([file], { type: kind.contentType });
         // A version of a searchable type waits for the worker (`makeCurrent`); any other is current at once.
         const waits = kind.searchable;
-        const version = (number: number): AttachmentVersionPublic => ({
-          version_number: number,
-          file_size: file.size,
-          uploaded_by_name: displayName(user),
-          created_at: at,
-          is_current: !waits,
-          index_status: indexStatus(waits ? "queued" : "not_searchable", at),
-        });
+        const version = (number: number): AttachmentVersionPublic => {
+          const id = nextId("attachment-version");
+          return {
+            id,
+            version_number: number,
+            file_size: file.size,
+            uploaded_by_name: displayName(user),
+            created_at: at,
+            is_current: !waits,
+            index_status: indexStatus(waits ? "queued" : "not_searchable", { version_id: id, saved_at: at }),
+          };
+        };
         // A name the page has, in any letter case, takes a new version, under the name as uploaded.
         const named = state.attachments.find(
           (a) => a.page_id === target.id && foldedName(a.filename) === foldedName(filename)
@@ -1428,12 +1441,11 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         // A viewer lists the versions that have been current.
         return versions.filter(hasBeenCurrent).map(withoutIndexStatus);
       },
-      tryAgain: async (hubId, pageId, attachmentId, versionNumber) => {
+      tryAgain: async (hubId, pageId, attachmentId, versionId) => {
         requireToChange(hubId);
-        const versions = versionsOf(attachmentToRead(hubId, pageId, attachmentId));
-        const version =
-          versions.find((v) => v.version_number === versionNumber) ?? raise(notFound("Attachment version"));
-        return tryAgain(version, version === versions[0]);
+        const attachment = attachmentToRead(hubId, pageId, attachmentId);
+        const version = versionsOf(attachment).find((v) => v.id === versionId) ?? raise(notFound("Attachment version"));
+        return tryAgain(version, version === newestVersionOf(attachment));
       },
       downloadVersion: async (hubId, pageId, attachmentId, versionNumber) => {
         const att = attachmentToRead(hubId, pageId, attachmentId);
