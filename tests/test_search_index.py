@@ -812,6 +812,28 @@ async def test_word_search_returns_no_more_passages_than_the_limit(sessions):
     assert await ranked_by_words(index, "report", [hub_id], limit=0) == []
 
 
+async def test_a_word_most_of_a_large_hub_holds_finds_nothing_by_itself(sessions):
+    index = make_search_index(sessions)
+    hub_id = await add_hub(sessions)
+    common = [f"at desk {i}" for i in range(21)]
+    await index.sync_page(await add_page(sessions, hub_id, "|".join(common + ["QX-17 at night"] + notes(60))))
+
+    # 22 of 82 passages hold "at": more than 20 and more than a fifth of the hub.
+    assert await ranked_by_words(index, "at", [hub_id]) == []
+    assert await ranked_by_words(index, "where at night", [hub_id]) == ["QX-17 at night"]
+
+
+async def test_a_word_a_fifth_of_the_hub_or_twenty_passages_hold_still_finds_them(sessions):
+    index = make_search_index(sessions)
+    small = await add_hub(sessions, "small")
+    await index.sync_page(await add_page(sessions, small, "|".join(f"at desk {i}" for i in range(20))))
+    large = await add_hub(sessions, "large")
+    await index.sync_page(await add_page(sessions, large, "|".join([f"at desk {i}" for i in range(21)] + notes(84))))
+
+    assert len(await ranked_by_words(index, "at", [small])) == 20  # every passage of the hub, but only 20
+    assert len(await ranked_by_words(index, "at", [large])) == 21  # 21 of 105 is a fifth, not more
+
+
 # ---------- search: both searches joined by place ----------
 
 
@@ -905,7 +927,9 @@ async def test_a_passage_first_in_both_lists_is_given_first(sessions):
 
 
 async def test_only_the_twenty_best_of_each_list_take_part_in_the_joining(sessions):
-    index, hub_id = await hub_in_meaning_order(sessions, notes(25) + reports(25))
+    # The 100 passages after them keep "report" from being a common word of the hub.
+    texts = notes(25) + reports(25)
+    index, hub_id = await hub_in_meaning_order(sessions, texts, page=texts + [f"memo m{i}" for i in range(100)])
 
     joined = sorted(p.text for p in await index.search("report", [hub_id], limit=100))
 

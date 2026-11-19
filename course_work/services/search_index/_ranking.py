@@ -63,6 +63,14 @@ def joined_by_place(by_meaning: list[Passage], by_words: list[Passage], limit: i
     return sorted(joined.values(), key=weight, reverse=True)[:limit]
 
 
+# A word is common in a hub, and finds nothing there, when more passages hold it than
+# COMMON_FROM and they are more than 1 / COMMON_SHARE of the hub's passages. Without it a
+# question's "at" or "per" fills the word list, and the passages it shares with the meaning
+# list push out the nearest by meaning. Measured on measurement/word_search.
+COMMON_FROM = 20
+COMMON_SHARE = 5
+
+
 async def nearest_passages(
     session: AsyncSession,
     hub_ids: list[UUID],
@@ -90,8 +98,9 @@ async def passages_holding_words(
     A passage weighs the sum of the rarity of the question's words it holds. A word's
     rarity in a hub is the BM25 idf, ln(1 + (N - n + 0.5) / (n + 0.5)), where N is the
     number of the hub's passages taking part in search and n how many of them hold
-    the word; it is always above 0. Ties are broken by page, source and position, so
-    the order is the same on every call.
+    the word; it is always above 0. A word common in a hub (see COMMON_FROM) counts
+    for nothing there, and a passage holding only such words is not found. Ties are
+    broken by page, source and position, so the order is the same on every call.
     """
     live = (
         select(PageChunk.id, PageChunk.hub_id, PageChunk.words)
@@ -119,6 +128,7 @@ async def passages_holding_words(
         )
         .join(hub_size, hub_size.c.hub_id == holding.c.hub_id)
         .group_by(holding.c.hub_id, holding.c.word, hub_size.c.passages)
+        .having((holders <= COMMON_FROM) | (holders * COMMON_SHARE <= hub_size.c.passages))
         .cte("rarity")
     )
     weight = (
