@@ -646,6 +646,21 @@ describe("createApiClient: auth", () => {
   });
 });
 
+describe("createApiClient: renaming a chat session", () => {
+  it("sends the new title to the session and returns the session as renamed", async () => {
+    const renamed = { id: "s1", title: "Holiday rules" };
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(jsonResponse(renamed));
+    const { client } = makeClient(fetchMock);
+
+    expect(await client.chat.renameSession("s1", "Holiday rules")).toEqual(renamed);
+
+    const { url, init } = lastRequest(fetchMock);
+    expect(url).toBe("/api/chat/sessions/s1");
+    expect(init.method).toBe("PATCH");
+    expect(JSON.parse(String(init.body))).toEqual({ title: "Holiday rules" });
+  });
+});
+
 describe("createApiClient: chat streaming", () => {
   function sseResponse(chunks: string[]): Response {
     const encoder = new TextEncoder();

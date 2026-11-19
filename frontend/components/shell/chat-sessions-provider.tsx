@@ -12,6 +12,8 @@ export interface ChatSessionsState {
   add: (session: ChatSessionPublic) => void;
   /** Delete a session on the server and drop it from the list. */
   remove: (sessionId: string) => Promise<void>;
+  /** Give a session a new title on the server and in the list, where it keeps its place. */
+  rename: (sessionId: string, title: string) => Promise<void>;
   refresh: () => Promise<void>;
 }
 
@@ -65,9 +67,18 @@ export function ChatSessionsProvider({ hubId, children }: { hubId: string | null
     [api]
   );
 
+  const rename = useCallback(
+    async (sessionId: string, title: string) => {
+      if (!api) return;
+      const renamed = await api.chat.renameSession(sessionId, title);
+      setSessions((prev) => prev.map((s) => (s.id === sessionId ? renamed : s)));
+    },
+    [api]
+  );
+
   const value = useMemo<ChatSessionsState>(
-    () => ({ sessions, status, add, remove, refresh }),
-    [sessions, status, add, remove, refresh]
+    () => ({ sessions, status, add, remove, rename, refresh }),
+    [sessions, status, add, remove, rename, refresh]
   );
   return <ChatSessionsContext.Provider value={value}>{children}</ChatSessionsContext.Provider>;
 }

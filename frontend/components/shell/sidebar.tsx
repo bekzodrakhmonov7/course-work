@@ -42,7 +42,9 @@ export function WikiSidebar() {
   const showNewPage = hubReady && canEditPages(activeHub.myRole, activeHub.hub);
   const showDeletedPages = hubReady && canSeeDeletedPages(activeHub.myRole);
   const onDeletedPages = hubId ? pathname?.startsWith(`/hubs/${hubId}/deleted-pages`) : false;
-  const { sessions: chatSessions, remove: removeChatSession } = useChatSessions();
+  const { sessions: chatSessions, remove: removeChatSession, rename: renameChatSession } = useChatSessions();
+  // The chat session whose title is being typed anew in its row, if any.
+  const [renamingSessionId, setRenamingSessionId] = useState<string | null>(null);
   const loading = hubsStatus === "loading" && hubs.length === 0;
   // Hubs start expanded; this holds the ones the user folded.
   const [collapsedHubs, setCollapsedHubs] = useState<Set<string>>(new Set());
@@ -91,6 +93,24 @@ export function WikiSidebar() {
       }
     } catch (err) {
       console.error("Failed to delete chat session:", err);
+    }
+  }
+
+  function handleStartRenaming(sessionId: string, e: React.MouseEvent) {
+    e.preventDefault();
+    e.stopPropagation();
+    setRenamingSessionId(sessionId);
+  }
+
+  /** An empty title, or the one the session already has, changes nothing. */
+  async function handleRenameChatSession(sessionId: string, currentTitle: string | null, typed: string) {
+    setRenamingSessionId(null);
+    const title = typed.trim();
+    if (!title || title === currentTitle) return;
+    try {
+      await renameChatSession(sessionId, title);
+    } catch (err) {
+      console.error("Failed to rename chat session:", err);
     }
   }
 
@@ -180,6 +200,16 @@ export function WikiSidebar() {
             <div className="ml-6 border-l border-[#C3C6D7]">
               {chatSessions.length > 0 ? (
                 chatSessions.map((session) => {
+                  if (session.id === renamingSessionId) {
+                    return (
+                      <ChatSessionTitleForm
+                        key={session.id}
+                        title={session.title ?? ""}
+                        onSubmit={(typed) => void handleRenameChatSession(session.id, session.title, typed)}
+                        onCancel={() => setRenamingSessionId(null)}
+                      />
+                    );
+                  }
                   return (
                     <Link
                       key={session.id}
@@ -194,6 +224,14 @@ export function WikiSidebar() {
                       <span className="truncate flex-1">
                         {session.title || "New chat"}
                       </span>
+                      <button
+                        onClick={(e) => handleStartRenaming(session.id, e)}
+                        title="Rename chat"
+                        aria-label={`Rename chat: ${session.title || "New chat"}`}
+                        className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 p-0.5 hover:bg-[#E2E8F0] rounded transition-opacity shrink-0"
+                      >
+                        <Icon name="edit" className="text-[14px] text-[#94A3B8]" />
+                      </button>
                       <button
                         onClick={(e) => handleDeleteChatSession(session.id, e)}
                         title="Delete chat"
@@ -422,5 +460,41 @@ export function WikiSidebar() {
       {changingPassword && <ChangePasswordModal onClose={() => setChangingPassword(false)} />}
       {showingAuthenticator && <AuthenticatorModal onClose={() => setShowingAuthenticator(false)} />}
     </aside>
+  );
+}
+
+/** A chat session's row while it is renamed: Enter keeps the title typed; Escape or leaving the field gives up. */
+function ChatSessionTitleForm({
+  title,
+  onSubmit,
+  onCancel,
+}: {
+  title: string;
+  onSubmit: (typed: string) => void;
+  onCancel: () => void;
+}) {
+  const [typed, setTyped] = useState(title);
+  return (
+    <form
+      className="px-2 py-0.5"
+      onSubmit={(e) => {
+        e.preventDefault();
+        onSubmit(typed);
+      }}
+    >
+      <input
+        autoFocus
+        aria-label="Chat session title"
+        value={typed}
+        maxLength={255}
+        onChange={(e) => setTyped(e.target.value)}
+        onFocus={(e) => e.target.select()}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") onCancel();
+        }}
+        onBlur={onCancel}
+        className="w-full rounded-lg border border-[#C3C6D7] bg-white px-1 py-0.5 text-[13px] text-[#0B1C30] outline-none focus:border-transparent focus:ring-2 focus:ring-[#2563EB]"
+      />
+    </form>
   );
 }

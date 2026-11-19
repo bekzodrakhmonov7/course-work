@@ -17,13 +17,14 @@ function session(overrides: Partial<ChatSessionPublic>): ChatSessionPublic {
 }
 
 function Probe() {
-  const { sessions, status, add, remove } = useChatSessions();
+  const { sessions, status, add, remove, rename } = useChatSessions();
   return (
     <div>
       <span data-testid="status">{status}</span>
       <span data-testid="sessions">{sessions.map((s) => s.title).join(",")}</span>
       <button onClick={() => add(session({ id: "new", title: "New" }))}>add</button>
       <button onClick={() => void remove(sessions[0].id)}>remove-first</button>
+      <button onClick={() => void rename(sessions[sessions.length - 1].id, "Renamed")}>rename-last</button>
     </div>
   );
 }
@@ -104,5 +105,22 @@ describe("ChatSessionsProvider", () => {
     fireEvent.click(screen.getByText("remove-first"));
     await waitFor(() => expect(screen.getByTestId("sessions").textContent).toBe("Hub one"));
     expect(api.state.sessions.some((s) => s.id === "new")).toBe(false);
+  });
+
+  it("rename gives a session its new title on the server and in the list, where it keeps its place", async () => {
+    const { api } = signedInFakeApi({ sessions: seeded });
+    renderWithApi(
+      <ChatSessionsProvider hubId="hub-1">
+        <Probe />
+      </ChatSessionsProvider>,
+      api
+    );
+    await screen.findByText("ready");
+    fireEvent.click(screen.getByText("add"));
+
+    fireEvent.click(screen.getByText("rename-last"));
+
+    await waitFor(() => expect(screen.getByTestId("sessions").textContent).toBe("New,Renamed"));
+    expect(api.state.sessions.find((s) => s.id === "h1")?.title).toBe("Renamed");
   });
 });

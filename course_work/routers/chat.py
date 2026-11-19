@@ -20,6 +20,7 @@ from course_work.schemas import (
     ChatSessionCreate,
     ChatSessionDetailPublic,
     ChatSessionPublic,
+    ChatSessionRename,
     ChatStreamEvent,
 )
 from course_work.services.rag.ai_retrieval import NO_RESULTS_MESSAGE, retrieve_context, stream_answer
@@ -190,6 +191,23 @@ async def get_chat_session(
     user: User = Depends(get_current_user),
 ):
     return await _chat_session_or_404(db, session_id, user, selectinload(ChatSession.messages))
+
+
+@router.patch("/sessions/{session_id}", response_model=ChatSessionPublic)
+async def rename_chat_session(
+    session_id: uuid.UUID,
+    payload: ChatSessionRename,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """The owner's own, like deleting it: an archived hub does not stand in the way."""
+    session = await _chat_session_or_404(db, session_id, user)
+    session.title = payload.title
+    # The list is ordered by updated_at; a new title is not a reason to move the session up in it.
+    session.updated_at = ChatSession.updated_at
+    await db.commit()
+    await db.refresh(session)
+    return session
 
 
 @router.delete("/sessions/{session_id}", status_code=status.HTTP_204_NO_CONTENT)

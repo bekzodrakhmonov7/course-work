@@ -450,6 +450,10 @@ class ChatSessionCreate(BaseModel):
     hub_id: UUID
 
 
+class ChatSessionRename(BaseModel):
+    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
+
+
 class ChatSessionPublic(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

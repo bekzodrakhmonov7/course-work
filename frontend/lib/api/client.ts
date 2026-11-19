@@ -234,6 +234,8 @@ export interface ApiClient {
     listSessions(hubId: string): Promise<ChatSessionPublic[]>;
     createSession(payload: ChatSessionCreatePayload): Promise<ChatSessionPublic>;
     getSession(sessionId: string): Promise<ChatSessionDetailPublic>;
+    /** The owner gives the session a new title; the session keeps its place in the list. */
+    renameSession(sessionId: string, title: string): Promise<ChatSessionPublic>;
     deleteSession(sessionId: string): Promise<void>;
     /** Streams server-sent events until a `done` or `error` event arrives. */
     sendMessage(
@@ -496,6 +498,8 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
       createSession: (payload) =>
         request<ChatSessionPublic>("/chat/sessions", { method: "POST", body: json(payload) }),
       getSession: (sessionId) => request<ChatSessionDetailPublic>(`/chat/sessions/${sessionId}`),
+      renameSession: (sessionId, title) =>
+        request<ChatSessionPublic>(`/chat/sessions/${sessionId}`, { method: "PATCH", body: json({ title }) }),
       deleteSession: (sessionId) => request<void>(`/chat/sessions/${sessionId}`, { method: "DELETE" }),
       sendMessage: (sessionId, payload, options) => ({
         async *[Symbol.asyncIterator]() {
