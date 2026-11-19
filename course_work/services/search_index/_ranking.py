@@ -42,6 +42,25 @@ class Passage:
     word_place: int | None
 
 
+class Found(list[Passage]):
+    """The passages a search gives, best first, and beside them what the two searches found before the joining:
+    the smallest distance of the meaning list (None when it was empty) and whether the word list held any passage.
+    """
+
+    def __init__(self, passages: list[Passage], *, nearest: float | None, by_words: bool):
+        super().__init__(passages)
+        self.nearest = nearest
+        self.by_words = by_words
+
+    def beyond(self, closeness_limit: float | None) -> bool:
+        """Whether the question ends "not found", unrelated, before any model reads it (docs/adr/0016): the nearest
+        passage by meaning lies farther than `closeness_limit`, or there is none, and word search found nothing.
+        Without a limit, never."""
+        if closeness_limit is None or self.by_words:
+            return False
+        return self.nearest is None or self.nearest > closeness_limit
+
+
 # A passage gets 1 / (PLACE_OFFSET + place) from each list it stands in.
 PLACE_OFFSET = 60
 

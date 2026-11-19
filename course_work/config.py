@@ -65,6 +65,8 @@ class Settings(BaseSettings):
     ai_llm_takes_no_temperature: bool = False
     ai_embedding_provider: str | None = None
     ai_embedding_model: str | None = None
+    # The closeness limit of the embedding model above (docs/adr/0016); without it the answering model alone decides.
+    ai_embedding_closeness_limit: float | None = None
     ai_embedding_api_key: str | None = None
     ai_embedding_base_url: str | None = None
     ai_chunk_tokenizer: str = "sentence-transformers/all-MiniLM-L6-v2"

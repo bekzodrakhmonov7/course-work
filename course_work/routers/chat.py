@@ -125,7 +125,10 @@ async def _stream_chat_response(
 
         reason = None
         full_response = ""
-        if not passages:
+        # The closeness limit is the first question's only: the history holds just the question asked now. A later
+        # one is searched without the earlier exchanges and would lie far from every passage for that alone.
+        first_question = len(history) == 1
+        if not passages or (first_question and passages.beyond(get_settings().ai_embedding_closeness_limit)):
             reason = NotFoundReason.unrelated
         else:
             record.model = get_settings().ai_llm_model
