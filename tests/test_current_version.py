@@ -6,6 +6,7 @@ question is answered from is read from the sources the answer lists.
 """
 
 import asyncio
+import uuid
 from unittest.mock import AsyncMock, patch
 
 from course_work.models import WorkState
@@ -50,6 +51,11 @@ class Hub:
             )
         assert response.status_code == 200, response.text
         return sorted(source["content"] for source in sse_events(response.text)[0]["sources"])
+
+    async def found_by_words(self, question: str) -> list[str]:
+        """The texts of the passages of the hub word search finds for `question`, sorted."""
+        found = await self.client.search_index.word_search(question, [uuid.UUID(self.id)], limit=50)
+        return sorted(passage.text for passage in found)
 
 
 async def _hub(client: WikiClient) -> Hub:
@@ -130,6 +136,23 @@ async def test_a_version_saved_over_while_it_was_indexed_still_becomes_current_u
         assert await hub.answered_from() == ["matcha"]
 
 
+async def test_word_search_finds_the_words_of_the_current_version_only_and_switches_with_the_search_by_meaning(
+    client,
+):
+    hub = await _hub(client)
+    page_id = await hub.create("oolong")
+    assert await hub.found_by_words("oolong") == []
+    await run_the_worker(client)
+    assert await hub.found_by_words("oolong") == ["oolong"]
+
+    await hub.save(page_id, content="sencha")
+
+    assert await hub.found_by_words("oolong sencha") == ["oolong"]
+    await run_the_worker(client)
+    assert await hub.found_by_words("oolong sencha") == ["sencha"]
+    assert await hub.answered_from("oolong sencha") == ["sencha"]
+
+
 # ---------- two saves before the worker runs ----------
 
 
@@ -143,6 +166,8 @@ async def test_two_saves_before_the_worker_runs_the_second_becomes_current_and_t
 
     assert sorted(await _attempts(client)) == [WorkState.done, WorkState.skipped]
     assert await hub.answered_from() == ["matcha"]
+    # The skipped version is not found by its words either.
+    assert await hub.found_by_words("oolong sencha matcha") == ["matcha"]
 
 
 async def test_work_for_a_version_older_than_the_current_one_is_skipped_and_the_current_one_stays(sessions):
@@ -208,3 +233,5 @@ async def test_the_title_of_a_page_is_in_no_passage_and_in_no_prompt(client):
     assert asked.status_code == 200, asked.text
     assert await hub.answered_from() == ["sencha"]
     assert prompts and not any("Zanzibar" in prompt or "Kilimanjaro" in prompt for prompt in prompts)
+    # Nor in the words of any passage.
+    assert await hub.found_by_words("Zanzibar Kilimanjaro") == []

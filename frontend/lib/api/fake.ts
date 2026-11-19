@@ -1638,6 +1638,15 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         const session = state.sessions.find((s) => s.id === sessionId) ?? raise(notFound("Chat session"));
         return { ...session, messages: state.messages.filter((m) => m.session_id === sessionId) };
       },
+      renameSession: async (sessionId, title) => {
+        requireUser();
+        const session = state.sessions.find((s) => s.id === sessionId) ?? raise(notFound("Chat session"));
+        // Its updated_at stays, as on the server: a new title does not move the session in the list.
+        title = title.trim();
+        if (!title || title.length > 255) throw new ApiError("A title has from 1 to 255 characters", 422);
+        session.title = title;
+        return { ...session };
+      },
       deleteSession: async (sessionId) => {
         requireUser();
         state.sessions = state.sessions.filter((s) => s.id !== sessionId);

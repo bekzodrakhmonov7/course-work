@@ -1,22 +1,26 @@
-"""Passages, and ranking them by nearness to a query vector.
+"""Passages, ranking them by nearness to a query vector, finding them by their words, and joining the two lists.
 
-The database ranks with pgvector: cosine distance, nearest first, over the
-passages in the given hubs whose stored vector has the query vector's real length.
-Of a page's text and of an attachment, only the passages of its current version are found (docs/adr/0005).
+Both searches look only at the passages in the given hubs whose stored vector has
+the query vector's real length, so a passage of another embedding model is never
+found, and of a page's text and of an attachment only at the passages of its
+current version (docs/adr/0005), so that both switch to a new version at the same
+moment. The database ranks with pgvector: cosine distance, nearest first.
 Passages of a deleted page stay in the index but are never found.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 from uuid import UUID
 
 from pgvector import Vector
-from sqlalchemy import text
+from sqlalchemy import Text, any_, cast, func, select, text, true
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import defer
 
-from course_work.models import MAX_EMBEDDING_DIM
+from course_work.models import MAX_EMBEDDING_DIM, Attachment, ChunkSourceType, Page, PageChunk
 
 
 @dataclass(frozen=True)
@@ -31,7 +35,42 @@ class Passage:
     source_type: str  # "page" or "attachment"
     position: int  # 0-based order within its page text or attachment
     text: str
-    distance: float  # cosine distance to the question; 0 is an exact match
+    distance: float | None  # cosine distance to the question, 0 an exact match; None when found by words
+    # Places counted from 1 in the list of each search; None when the passage was not in that list.
+    meaning_place: int | None
+    word_place: int | None
+
+
+# A passage gets 1 / (PLACE_OFFSET + place) from each list it stands in.
+PLACE_OFFSET = 60
+
+
+def joined_by_place(by_meaning: list[Passage], by_words: list[Passage], limit: int) -> list[Passage]:
+    """The `limit` best passages of both lists, best first; each list must be best first.
+
+    The lists are joined by place, not by score, and weigh the same; the sums are
+    sorted from the largest. Ties keep the order of the meaning list, then of the word list.
+    """
+    joined = {passage.id: passage for passage in by_meaning}
+    for passage in by_words:
+        found_by_meaning = joined.get(passage.id)
+        joined[passage.id] = (
+            replace(found_by_meaning, word_place=passage.word_place) if found_by_meaning else passage
+        )
+
+    def weight(passage: Passage) -> float:
+        places = (passage.meaning_place, passage.word_place)
+        return sum(1 / (PLACE_OFFSET + place) for place in places if place is not None)
+
+    return sorted(joined.values(), key=weight, reverse=True)[:limit]
+
+
+# A word is common in a hub, and finds nothing there, when more passages hold it than
+# COMMON_FROM and they are more than 1 / COMMON_SHARE of the hub's passages. Without it a
+# question's "at" or "per" fills the word list, and the passages it shares with the meaning
+# list push out the nearest by meaning. Measured on measurement/word_search.
+COMMON_FROM = 20
+COMMON_SHARE = 5
 
 
 async def nearest_passages(
@@ -47,24 +86,98 @@ async def nearest_passages(
     """
     rows = await _rank(session, hub_ids, query_vector, dimension, limit)
     return [
-        Passage(
-            id=row["id"],
-            page_id=row["page_id"],
-            hub_id=row["hub_id"],
-            attachment_id=row["attachment_id"],
-            attachment_version_id=row["attachment_version_id"],
-            source_type=row["source_type"],
-            position=row["chunk_index"],
-            text=row["content"],
-            distance=float(row["score"]),
-        )
-        for row in rows
+        _passage(row, distance=float(row.score), meaning_place=place, word_place=None)
+        for place, row in enumerate(rows, start=1)
     ]
+
+
+async def passages_holding_words(
+    session: AsyncSession, hub_ids: list[UUID], question_words: list[str], dimension: int, limit: int
+) -> list[Passage]:
+    """Up to `limit` passages within `hub_ids` holding at least one of `question_words`, best first.
+
+    `dimension` is the real length of the query vector, as for `nearest_passages`.
+    A passage weighs the sum of the rarity of the question's words it holds. A word's
+    rarity in a hub is the BM25 idf, ln(1 + (N - n + 0.5) / (n + 0.5)), where N is the
+    number of the hub's passages taking part in search and n how many of them hold
+    the word; it is always above 0. A word common in a hub (see COMMON_FROM) counts
+    for nothing there, and a passage holding only such words is not found. Ties are
+    broken by page, source and position, so the order is the same on every call.
+    """
+    live = (
+        select(PageChunk.id, PageChunk.hub_id, PageChunk.words)
+        .where(
+            PageChunk.hub_id.in_(hub_ids),
+            PageChunk.dimension == dimension,
+            PageChunk.page_id.in_(select(Page.id).where(Page.deletion_id.is_(None))),
+            PageChunk.page_version_id.in_(select(Page.current_version_id))
+            | PageChunk.attachment_version_id.in_(select(Attachment.current_version_id)),
+        )
+        .cte("live")
+    )
+    hub_size = select(live.c.hub_id, func.count().label("passages")).group_by(live.c.hub_id).cte("hub_size")
+    held = func.unnest(live.c.words).table_valued("word").render_derived()
+    holding = (
+        select(live.c.id, live.c.hub_id, held.c.word)
+        .select_from(live.join(held, true()))
+        .where(live.c.words.overlap(question_words), held.c.word == any_(cast(question_words, ARRAY(Text))))
+        .cte("holding")
+    )
+    holders = func.count()
+    rarity = (
+        select(
+            holding.c.hub_id,
+            holding.c.word,
+            func.ln(1 + (hub_size.c.passages - holders + 0.5) / (holders + 0.5)).label("rarity"),
+        )
+        .join(hub_size, hub_size.c.hub_id == holding.c.hub_id)
+        .group_by(holding.c.hub_id, holding.c.word, hub_size.c.passages)
+        .having((holders <= COMMON_FROM) | (holders * COMMON_SHARE <= hub_size.c.passages))
+        .cte("rarity")
+    )
+    weight = (
+        select(holding.c.id, func.sum(rarity.c.rarity).label("weight"))
+        .join(rarity, (rarity.c.hub_id == holding.c.hub_id) & (rarity.c.word == holding.c.word))
+        .group_by(holding.c.id)
+        .subquery("weight")
+    )
+    found = await session.scalars(
+        select(PageChunk)
+        .options(defer(PageChunk.embedding))
+        .join(weight, weight.c.id == PageChunk.id)
+        .order_by(
+            weight.c.weight.desc(),
+            PageChunk.page_id,
+            PageChunk.source_type,
+            PageChunk.attachment_id,
+            PageChunk.chunk_index,
+            PageChunk.id,
+        )
+        .limit(limit)
+    )
+    return [
+        _passage(row, distance=None, meaning_place=None, word_place=place) for place, row in enumerate(found, start=1)
+    ]
+
+
+def _passage(row: Any, **found: Any) -> Passage:
+    """A row of page_chunks as a passage; `found` is its distance and its places in the two searches."""
+    return Passage(
+        id=row.id,
+        page_id=row.page_id,
+        hub_id=row.hub_id,
+        attachment_id=row.attachment_id,
+        attachment_version_id=row.attachment_version_id,
+        source_type=ChunkSourceType(row.source_type).value,
+        position=row.chunk_index,
+        text=row.content,
+        **found,
+    )
 
 
 async def _rank(
     session: AsyncSession, hub_ids: list[UUID], query_vector: list[float], dimension: int, limit: int
-) -> list[dict[str, Any]]:
+) -> list[Any]:
     hub_id_placeholders = ", ".join(f":hub_{i}" for i in range(len(hub_ids)))
     params: dict[str, Any] = {f"hub_{i}": str(hub_id) for i, hub_id in enumerate(hub_ids)}
     # The pgvector asyncpg codec is not registered, so the vector travels as
@@ -97,6 +210,4 @@ async def _rank(
         LIMIT :limit
     """)
 
-    result = await session.execute(sql, params)
-    return [dict(row) for row in result.mappings().all()]
-
+    return list(await session.execute(sql, params))

@@ -107,6 +107,30 @@ describe("createFakeApi", () => {
     expect((await api.chat.getSession(session.id)).messages).toHaveLength(1);
   });
 
+  it("refuses a chat session a title that is empty or over 255 characters, as the server does", async () => {
+    const user = fakeUser();
+    const api = createFakeApi({ users: [user], currentUser: user });
+    const session = await api.chat.createSession({ title: "Kept", hub_id: "hub-1" });
+
+    for (const title of ["", "   ", "x".repeat(256)]) {
+      await expect(api.chat.renameSession(session.id, title)).rejects.toMatchObject({ status: 422 });
+    }
+
+    expect((await api.chat.getSession(session.id)).title).toBe("Kept");
+    expect(await api.chat.renameSession(session.id, "x".repeat(255))).toMatchObject({ title: "x".repeat(255) });
+  });
+
+  it("renames a chat session, keeping the title without the spaces around it, and finds no session to rename that is not there", async () => {
+    const user = fakeUser();
+    const api = createFakeApi({ users: [user], currentUser: user });
+    const session = await api.chat.createSession({ title: "Before", hub_id: "hub-1" });
+
+    expect(await api.chat.renameSession(session.id, "  After ")).toMatchObject({ id: session.id, title: "After" });
+
+    expect((await api.chat.listSessions("hub-1")).map((s) => s.title)).toEqual(["After"]);
+    await expect(api.chat.renameSession("missing", "After")).rejects.toMatchObject({ kind: "not_found" });
+  });
+
   it("builds a page without attachments", () => {
     expect(fakePage().attachments).toEqual([]);
   });

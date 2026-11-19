@@ -27,8 +27,9 @@ from course_work.services.attachments import is_searchable
 from course_work.services.content_scan import Fragment, ask_the_model, not_approved, scan
 
 from ._extractor import ExtractionError
-from ._ranking import Passage, nearest_passages
+from ._ranking import Passage, joined_by_place, nearest_passages, passages_holding_words
 from ._vectors import pad_vector
+from ._words import words
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +47,9 @@ UNREADABLE_PAGE = (
     "The text of this version could not be read. Save the page again, "
     "and if it fails again, tell a system administrator."
 )
+
+CANDIDATES = 20  # the best passages of each search that go into the joining
+PASSAGES_GIVEN = 8  # the passages a search returns, and the assistant is given
 
 
 @dataclass(frozen=True)
@@ -196,27 +200,68 @@ class SearchIndex:
 
     # ----- finding passages -----
 
-    async def search(self, question: str, hub_ids: Iterable[UUID], limit: int = 5) -> list[Passage]:
-        """The passages nearest to `question` within `hub_ids`, nearest first.
+    async def search(self, question: str, hub_ids: Iterable[UUID], limit: int = PASSAGES_GIVEN) -> list[Passage]:
+        """The `limit` best passages within `hub_ids` by meaning and by words together, best first.
 
-        The caller decides which hubs the asker may read. Returns nothing for an
-        empty hub set or when no embedding model is configured. Unlike sync, a
-        provider or database error here is raised: the caller must be able to
-        tell "nothing relevant" from "could not look".
+        Both searches get `question` as it is; the `CANDIDATES` best of each are
+        joined by place (`_ranking.joined_by_place`). Each passage tells its place
+        in each list. The caller decides which hubs the asker may read. Returns
+        nothing for an empty hub set or when no embedding model is configured.
+        Unlike sync, a provider or database error here is raised, so nothing is
+        ever given from word search alone: the caller must be able to tell
+        "nothing relevant" from "could not look".
         """
         hub_ids = list(hub_ids)
-        if not hub_ids:
+        query = await self._query(question, hub_ids)
+        if query is None:
             return []
-        model = self._embeddings()
-        if model is None:
-            return []
+        async with self._sessions() as session:
+            by_meaning = await nearest_passages(session, hub_ids, *query, CANDIDATES)
+            by_words = await passages_holding_words(session, hub_ids, words(question), query[1], CANDIDATES)
+        return joined_by_place(by_meaning, by_words, limit)
 
+    async def meaning_search(self, question: str, hub_ids: Iterable[UUID], limit: int) -> list[Passage]:
+        """The `limit` passages nearest in meaning to `question` within `hub_ids`, nearest first.
+
+        Returns nothing for an empty hub set or when no embedding model is
+        configured; a provider or database error is raised.
+        """
+        hub_ids = list(hub_ids)
+        query = await self._query(question, hub_ids)
+        if query is None:
+            return []
+        async with self._sessions() as session:
+            return await nearest_passages(session, hub_ids, *query, limit)
+
+    async def word_search(self, question: str, hub_ids: Iterable[UUID], limit: int) -> list[Passage]:
+        """Up to `limit` passages within `hub_ids` that hold at least one word of `question`, best first.
+
+        A word few passages of its hub hold counts for more than one many hold
+        (`_ranking.passages_holding_words`).
+
+        Words are made by the same rule that made the passages' words when they
+        were indexed (`words`). Only the text of passages is looked at, never a
+        page's title or a file's name. It covers the same passages as the search
+        by meaning, so the question is embedded to learn which embedding model's
+        passages those are, and nothing is found without an embedding model. The
+        passages carry no distance.
+        """
+        hub_ids, question_words = list(hub_ids), words(question)
+        query = await self._query(question, hub_ids) if question_words else None
+        if query is None:
+            return []
+        async with self._sessions() as session:
+            return await passages_holding_words(session, hub_ids, question_words, query[1], limit)
+
+    async def _query(self, question: str, hub_ids: list[UUID]) -> tuple[list[float], int] | None:
+        """The question's vector and its real length; None for an empty hub set or with no embedding model."""
+        model = self._embeddings()
+        if not hub_ids or model is None:
+            return None
         raw_vector = await model.aembed_query(question)
         # Stored vectors are padded to one width and remember their real length,
         # so the query is padded the same way and matched on its real length.
-        query_vector, dimension = pad_vector(raw_vector), len(raw_vector)
-        async with self._sessions() as session:
-            return await nearest_passages(session, hub_ids, query_vector, dimension, limit)
+        return pad_vector(raw_vector), len(raw_vector)
 
     # ----- implementation -----
 
@@ -290,6 +335,7 @@ class SearchIndex:
                         hub_id=hub_id,
                         chunk_index=position,
                         content=passage_text,
+                        words=words(passage_text),
                         source_type=ChunkSourceType.page,
                         page_version_id=version_id,
                         embedding=vector,
@@ -368,6 +414,7 @@ class SearchIndex:
                         hub_id=hub_id,
                         chunk_index=position,
                         content=passage_text,
+                        words=words(passage_text),
                         source_type=ChunkSourceType.attachment,
                         attachment_id=attachment_id,
                         attachment_version_id=version_id,

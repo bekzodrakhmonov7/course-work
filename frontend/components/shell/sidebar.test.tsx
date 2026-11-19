@@ -1,6 +1,6 @@
 import "@/test/dialog-polyfills";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, screen } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import type { HubRole } from "@/lib/api";
 import { fakeHub, fakeMembership, fakePage, fakeUser } from "@/lib/api/fake";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
@@ -9,10 +9,12 @@ import { WikiProviders } from "./wiki-providers";
 
 // The sidebar derives everything from the route; New Page navigates through the router.
 const params: { hubId?: string; pageId?: string } = {};
+// The hub's chat sessions are listed only on its chat page.
+const route = { onChat: false };
 const push = vi.fn();
 vi.mock("next/navigation", () => ({
   useParams: () => params,
-  usePathname: () => (params.hubId ? `/hubs/${params.hubId}` : "/dashboard"),
+  usePathname: () => (params.hubId ? `/hubs/${params.hubId}${route.onChat ? "/chat" : ""}` : "/dashboard"),
   useRouter: () => ({ push, replace: vi.fn(), back: vi.fn() }),
   useSearchParams: () => new URLSearchParams(),
 }));
@@ -23,6 +25,7 @@ afterEach(() => {
   push.mockClear();
   delete params.hubId;
   delete params.pageId;
+  route.onChat = false;
 });
 
 /**
@@ -161,6 +164,66 @@ describe("WikiSidebar", () => {
 
     expect(await screen.findByTitle("Docs")).toBeTruthy();
     expect(screen.queryByTitle("Chat")).toBeNull();
+  });
+
+  describe("renaming a chat session", () => {
+    /** The sidebar on the chat page of "Docs", where the user has the chat sessions "Holidays" and "Expenses". */
+    function renderChatSessions() {
+      const hub = fakeHub({ name: "Docs" });
+      params.hubId = hub.id;
+      route.onChat = true;
+      const { api, user } = signedInFakeApi({ hubs: [hub] });
+      api.state.members.push(fakeMembership(hub.id, user.id, "viewer"));
+      for (const [id, title] of [["s1", "Holidays"], ["s2", "Expenses"]]) {
+        api.state.sessions.push({ id, user_id: user.id, hub_id: hub.id, title, created_at: "", updated_at: "" });
+      }
+      renderWithApi(
+        <WikiProviders>
+          <WikiSidebar />
+        </WikiProviders>,
+        api
+      );
+      return api;
+    }
+
+    // A row holds the title and, after it, the icons of its controls.
+    const sessionTitles = () =>
+      screen
+        .getAllByRole("link")
+        .filter((a) => a.getAttribute("href")?.includes("?session="))
+        .map((a) => a.firstElementChild?.textContent?.trim());
+
+    it("gives the session the title typed in its place and leaves the other sessions as they were", async () => {
+      const api = renderChatSessions();
+
+      fireEvent.click(await screen.findByRole("button", { name: "Rename chat: Holidays" }));
+      const input = screen.getByLabelText<HTMLInputElement>("Chat session title");
+      expect(input.value).toBe("Holidays");
+      fireEvent.change(input, { target: { value: "Holiday rules" } });
+      fireEvent.submit(input.closest("form")!);
+
+      await waitFor(() => expect(sessionTitles()).toEqual(["Holiday rules", "Expenses"]));
+      expect(screen.queryByLabelText("Chat session title")).toBeNull();
+      expect(api.state.sessions.map((s) => s.title)).toEqual(["Holiday rules", "Expenses"]);
+    });
+
+    it("keeps the title when renaming is given up with Escape, or the title typed is empty", async () => {
+      const api = renderChatSessions();
+      const renameSession = vi.spyOn(api.chat, "renameSession");
+
+      fireEvent.click(await screen.findByRole("button", { name: "Rename chat: Holidays" }));
+      fireEvent.change(screen.getByLabelText("Chat session title"), { target: { value: "Given up" } });
+      fireEvent.keyDown(screen.getByLabelText("Chat session title"), { key: "Escape" });
+      expect(screen.queryByLabelText("Chat session title")).toBeNull();
+
+      fireEvent.click(screen.getByRole("button", { name: "Rename chat: Holidays" }));
+      fireEvent.change(screen.getByLabelText("Chat session title"), { target: { value: "   " } });
+      fireEvent.submit(screen.getByLabelText("Chat session title").closest("form")!);
+
+      await waitFor(() => expect(screen.queryByLabelText("Chat session title")).toBeNull());
+      expect(sessionTitles()).toEqual(["Holidays", "Expenses"]);
+      expect(renameSession).not.toHaveBeenCalled();
+    });
   });
 
   it("marks an archived hub Archived in the list of hubs, and no other hub", async () => {

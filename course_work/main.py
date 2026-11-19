@@ -7,6 +7,7 @@ from slowapi.middleware import SlowAPIMiddleware
 
 from course_work.config import get_settings
 from course_work.database import AsyncSessionLocal
+from course_work.hub_access import HubAccessRefused, HubNotFound
 from course_work.password_rule import PasswordRefused
 from course_work.rate_limit import limiter
 from course_work.routers import admin, attachments, auth, chat, deleted_pages, invitations, needs_attention, pages, hubs, users
@@ -106,6 +107,11 @@ def create_app() -> FastAPI:
             status_code=404 if isinstance(exc, NotFound) else 400,
             content={"detail": str(exc)},
         )
+
+    @app.exception_handler(HubAccessRefused)
+    async def hub_access_refused_handler(request: Request, exc: HubAccessRefused):
+        # An act refused in a hub: 404 for a hub that does not exist, 403 for every other refusal.
+        return JSONResponse(status_code=404 if isinstance(exc, HubNotFound) else 403, content={"detail": str(exc)})
 
     @app.exception_handler(attachment_rules.AttachmentError)
     async def attachment_error_handler(request: Request, exc: attachment_rules.AttachmentError):

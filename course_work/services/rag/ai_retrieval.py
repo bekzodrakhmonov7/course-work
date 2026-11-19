@@ -101,9 +101,11 @@ async def retrieve_context(
     session: AsyncSession,
     query: str,
     hub_id: UUID,
-    top_k: int = 5,
 ) -> tuple[list[Passage], list[ChatSource]]:
-    """AI Retrieval Logic: find the passages of one hub relevant to `query`.
+    """AI Retrieval Logic: find the passages of one hub relevant to `query`, best first.
+
+    They are what the search index gives: the best of the search by meaning and
+    the word search joined (`SearchIndex.search`).
 
     Access is the caller's to decide: the question comes from a chat session,
     which is only found while its owner is a member of its hub. The search
@@ -111,7 +113,7 @@ async def retrieve_context(
     sources), where sources are the same passages as ChatSource schemas with
     page titles and file names added.
     """
-    passages = await search_index.search(query, [hub_id], limit=top_k)
+    passages = await search_index.search(query, [hub_id])
     sources = await _passages_to_sources(session, passages)
     return passages, sources
 

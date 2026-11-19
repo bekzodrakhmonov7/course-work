@@ -8,8 +8,8 @@ which is the text they were made from, and keep answering.
 Undone, a page forgets its current version and its versions whether they were
 current; the passages stay. Work that was skipped is recorded as done.
 
-Revision ID: 0019
-Revises: 0018
+Revision ID: 0021
+Revises: 0020
 Create Date: 2026-11-19
 """
 
@@ -17,8 +17,8 @@ import sqlalchemy as sa
 from alembic import op
 
 
-revision = '0019'
-down_revision = '0018'
+revision = '0021'
+down_revision = '0020'
 branch_labels = None
 depends_on = None
 

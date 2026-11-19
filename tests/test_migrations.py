@@ -12,14 +12,15 @@ from alembic.autogenerate import compare_metadata
 from alembic.config import Config
 from alembic.migration import MigrationContext
 from pgvector import Vector
-from sqlalchemy import inspect, text
+from sqlalchemy import inspect, select, text
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from course_work.database import Base
-from course_work.models import MAX_EMBEDDING_DIM
+from course_work.models import MAX_EMBEDDING_DIM, PageChunk
 from course_work.services.indexing import IndexingWorker
 from course_work.services.search_index._vectors import pad_vector
 from tests.fakes import FakeStorageService, fake_embedding, make_search_index
+from tests.test_search_index import add_hub, add_page, index_page
 
 
 def _alembic(connection) -> Config:
@@ -228,7 +229,7 @@ async def test_undone_an_attachment_of_several_versions_keeps_its_current_versio
 async def test_every_page_version_that_existed_before_indexing_work_has_its_work_done(empty_schema):
     def migrate(connection):
         config = _alembic(connection)
-        command.upgrade(config, "0017")
+        command.upgrade(config, "0019")
         run = lambda sql, **values: connection.execute(text(sql), values)  # noqa: E731
         run("INSERT INTO hubs (id, name) VALUES (gen_random_uuid(), 'Research')")
         run("INSERT INTO pages (id, hub_id, title) SELECT gen_random_uuid(), id, 'Plans' FROM hubs")
@@ -257,7 +258,7 @@ async def test_after_the_current_version_came_every_page_answers_from_its_newest
 
     def migrate(connection):
         config = _alembic(connection)
-        command.upgrade(config, "0018")
+        command.upgrade(config, "0020")
         run = lambda sql, **values: connection.execute(text(sql), values)  # noqa: E731
         run("INSERT INTO hubs (id, name) VALUES (gen_random_uuid(), 'Research')")
         run("INSERT INTO pages (id, hub_id, title, content) SELECT gen_random_uuid(), id, 'Plans', 'plans text' FROM hubs")
@@ -268,8 +269,9 @@ async def test_after_the_current_version_came_every_page_answers_from_its_newest
                 number=number, content="old text" if number == 1 else "plans text", is_latest=number == 2,
             )
         run(
-            "INSERT INTO page_chunks (id, page_id, hub_id, chunk_index, content, source_type, embedding, dimension) "
-            "SELECT gen_random_uuid(), id, hub_id, 0, 'plans text', 'page', CAST(:vector AS vector), 16 FROM pages",
+            "INSERT INTO page_chunks (id, page_id, hub_id, chunk_index, content, words, source_type, embedding, dimension) "
+            "SELECT gen_random_uuid(), id, hub_id, 0, 'plans text', '{plans,text}', 'page', CAST(:vector AS vector), 16 "
+            "FROM pages",
             vector=vector,
         )
 
@@ -293,6 +295,7 @@ async def test_after_the_current_version_came_every_page_answers_from_its_newest
     assert passages == [2]
     index = make_search_index(async_sessionmaker(empty_schema, expire_on_commit=False))
     assert [passage.text for passage in await index.search("plans text", [hub_id])] == ["plans text"]
+    assert [passage.text for passage in await index.word_search("plans", [hub_id], limit=10)] == ["plans text"]
 
 
 async def test_after_the_current_attachment_version_came_every_attachment_answers_from_its_newest_version(empty_schema):
@@ -300,7 +303,7 @@ async def test_after_the_current_attachment_version_came_every_attachment_answer
 
     def migrate(connection):
         config = _alembic(connection)
-        command.upgrade(config, "0019")
+        command.upgrade(config, "0021")
         run = lambda sql, **values: connection.execute(text(sql), values)  # noqa: E731
         run("INSERT INTO hubs (id, name) VALUES (gen_random_uuid(), 'Research')")
         run("INSERT INTO pages (id, hub_id, title) SELECT gen_random_uuid(), id, 'Plans' FROM hubs")
@@ -322,9 +325,9 @@ async def test_after_the_current_attachment_version_came_every_attachment_answer
                     version_id=version_id, attachment_id=attachment_id,
                 )
         run(
-            "INSERT INTO page_chunks (id, page_id, hub_id, chunk_index, content, source_type, attachment_id, "
+            "INSERT INTO page_chunks (id, page_id, hub_id, chunk_index, content, words, source_type, attachment_id, "
             "attachment_version_id, embedding, dimension) "
-            "SELECT gen_random_uuid(), a.page_id, p.hub_id, 0, 'report text', 'attachment', a.id, "
+            "SELECT gen_random_uuid(), a.page_id, p.hub_id, 0, 'report text', '{report,text}', 'attachment', a.id, "
             "a.current_version_id, CAST(:vector AS vector), 16 "
             "FROM attachments a JOIN pages p ON p.id = a.page_id WHERE a.filename = 'report.pdf'",
             vector=vector,
@@ -350,6 +353,7 @@ async def test_after_the_current_attachment_version_came_every_attachment_answer
     ]
     index = make_search_index(async_sessionmaker(empty_schema, expire_on_commit=False))
     assert [passage.text for passage in await index.search("report text", [hub_id])] == ["report text"]
+    assert [passage.text for passage in await index.word_search("report", [hub_id], limit=10)] == ["report text"]
 
 
 async def test_after_the_migration_rebuild_work_waits_for_every_current_version_and_then_no_passage_carries_a_title(
@@ -362,7 +366,7 @@ async def test_after_the_migration_rebuild_work_waits_for_every_current_version_
 
     def migrate(connection):
         config = _alembic(connection)
-        command.upgrade(config, "0020")
+        command.upgrade(config, "0022")
         run = lambda sql, **values: connection.execute(text(sql), values)  # noqa: E731
         run("INSERT INTO hubs (id, name) VALUES (gen_random_uuid(), 'Research')")
         page_id = run(
@@ -381,9 +385,9 @@ async def test_after_the_migration_rebuild_work_waits_for_every_current_version_
         run("UPDATE pages SET current_version_id = :version_id", version_id=version_id)
         # Made before the title was kept out of passages: the title leads the first passage.
         run(
-            "INSERT INTO page_chunks (id, page_id, hub_id, chunk_index, content, source_type, page_version_id, "
-            "embedding, dimension) SELECT gen_random_uuid(), id, hub_id, 0, :content, 'page', current_version_id, "
-            "CAST(:vector AS vector), 16 FROM pages",
+            "INSERT INTO page_chunks (id, page_id, hub_id, chunk_index, content, words, source_type, page_version_id, "
+            "embedding, dimension) SELECT gen_random_uuid(), id, hub_id, 0, :content, '{plans,text}', 'page', "
+            "current_version_id, CAST(:vector AS vector), 16 FROM pages",
             content="# Plans\n\nplans text", vector=vectors["# Plans\n\nplans text"],
         )
         for name, content_type in (("report.pdf", "application/pdf"), ("chart.png", "image/png")):
@@ -401,9 +405,9 @@ async def test_after_the_migration_rebuild_work_waits_for_every_current_version_
             run("UPDATE attachments SET current_version_id = :version_id WHERE id = :attachment_id",
                 version_id=version_id, attachment_id=attachment_id)
         run(
-            "INSERT INTO page_chunks (id, page_id, hub_id, chunk_index, content, source_type, attachment_id, "
+            "INSERT INTO page_chunks (id, page_id, hub_id, chunk_index, content, words, source_type, attachment_id, "
             "attachment_version_id, embedding, dimension) "
-            "SELECT gen_random_uuid(), a.page_id, p.hub_id, 0, 'report text', 'attachment', a.id, "
+            "SELECT gen_random_uuid(), a.page_id, p.hub_id, 0, 'report text', '{report,text}', 'attachment', a.id, "
             "a.current_version_id, CAST(:vector AS vector), 16 "
             "FROM attachments a JOIN pages p ON p.id = a.page_id WHERE a.filename = 'report.pdf'",
             vector=vectors["report text"],
@@ -435,6 +439,87 @@ async def test_after_the_migration_rebuild_work_waits_for_every_current_version_
         pass
 
     assert sorted(p.text for p in await index.search("plans text", [hub_id])) == ["plans text", "report text"]
+    assert sorted(p.text for p in await index.word_search("text", [hub_id], limit=10)) == ["plans text", "report text"]
     async with empty_schema.connect() as connection:
-        passages = (await connection.execute(text("SELECT content FROM page_chunks"))).scalars().all()
-    assert sorted(passages) == ["plans text", "report text"]
+        passages = (await connection.execute(text("SELECT content, words FROM page_chunks"))).all()
+    # The rebuilt passages have their words, made from their text.
+    assert sorted(tuple(row) for row in passages) == [
+        ("plans text", ["plans", "text"]),
+        ("report text", ["report", "text"]),
+    ]
+
+
+OLD_PASSAGES = ["Invoice INV-2024/07 is paid", "Įmonė pateikia ataskaitą", "МОЙ отчёт", "naïve_café, 3½ — ok", "— … —"]
+
+
+def _passages_written_before_word_search(connection) -> None:
+    """Upgrades to 0017, before passages had words, and writes OLD_PASSAGES there, each with a vector, on one page of
+    hub 'Old' whose one version holds them."""
+    command.upgrade(_alembic(connection), "0017")
+    run = lambda sql, **values: connection.execute(text(sql), values)  # noqa: E731
+    run("INSERT INTO hubs (id, name) VALUES (gen_random_uuid(), 'Old')")
+    run("INSERT INTO pages (id, hub_id, title) SELECT gen_random_uuid(), id, 'Old page' FROM hubs")
+    run(
+        "INSERT INTO page_versions (id, page_id, version_number, title, content, is_latest) "
+        "SELECT gen_random_uuid(), id, 1, 'Old page', :content, true FROM pages",
+        content="|".join(OLD_PASSAGES),
+    )
+    for position, content in enumerate(OLD_PASSAGES):
+        run(
+            "INSERT INTO page_chunks (id, page_id, hub_id, chunk_index, content, source_type, embedding, dimension) "
+            "SELECT gen_random_uuid(), id, hub_id, :position, :content, 'page', "
+            "array_fill(CAST(:value AS real), ARRAY[4096])::vector, 4096 FROM pages",
+            position=position, content=content, value=position + 0.5,
+        )
+
+
+async def test_upgraded_a_passage_written_before_word_search_is_found_by_its_words_as_a_fresh_indexing_would_be(
+    empty_schema,
+):
+    def migrate(connection):
+        _passages_written_before_word_search(connection)
+        command.upgrade(_alembic(connection), "head")
+        return connection.execute(text("SELECT id FROM hubs")).scalar()
+
+    async with empty_schema.begin() as connection:
+        old_hub = await connection.run_sync(migrate)
+
+    sessions = async_sessionmaker(empty_schema, expire_on_commit=False)
+    index = make_search_index(sessions, embedding=fake_embedding(size=4096))  # the model of OLD_PASSAGES
+    for question, found in [
+        ("inv 2024", ["Invoice INV-2024/07 is paid"]),
+        ("IMONE", ["Įmonė pateikia ataskaitą"]),
+        ("мой", ["МОЙ отчёт"]),
+        ("cafe", ["naïve_café, 3½ — ok"]),
+    ]:
+        assert [p.text for p in await index.word_search(question, [old_hub], limit=10)] == found, question
+
+    # The same text made current afresh gets the same words.
+    fresh_hub = await add_hub(sessions, "Fresh")
+    await index_page(index, sessions, await add_page(sessions, fresh_hub, "|".join(OLD_PASSAGES), title="Fresh page"))
+    async with sessions() as session:
+        rows = (await session.execute(select(PageChunk.hub_id, PageChunk.content, PageChunk.words))).all()
+    migrated = {content: words for hub_id, content, words in rows if hub_id == old_hub}
+    synced = {content: words for hub_id, content, words in rows if hub_id == fresh_hub}
+    assert migrated == synced
+    assert set(migrated) == set(OLD_PASSAGES)
+
+
+async def test_undone_the_words_of_passages_are_dropped_and_the_passages_and_their_vectors_stay(empty_schema):
+    def migrate(connection):
+        _passages_written_before_word_search(connection)
+        passages = "SELECT id, page_id, hub_id, chunk_index, content, embedding::text, dimension FROM page_chunks ORDER BY id"
+        before = connection.execute(text(passages)).all()
+        config = _alembic(connection)
+        command.upgrade(config, "head")
+        command.downgrade(config, "0018")
+        after = connection.execute(text(passages)).all()
+        words = connection.execute(text("SELECT DISTINCT words FROM page_chunks")).scalars().all()
+        return before, after, words
+
+    async with empty_schema.begin() as connection:
+        before, after, words = await connection.run_sync(migrate)
+
+    assert after == before
+    assert len(before) == len(OLD_PASSAGES)
+    assert words == [[]]

@@ -12,8 +12,8 @@ done: it was indexed by the background task that did this until now.
 Undone, the work of attachment versions is forgotten, an attachment with no
 current version takes its newest, and versions forget whether they were current.
 
-Revision ID: 0020
-Revises: 0019
+Revision ID: 0022
+Revises: 0021
 Create Date: 2026-11-19
 """
 
@@ -21,8 +21,8 @@ import sqlalchemy as sa
 from alembic import op
 
 
-revision = '0020'
-down_revision = '0019'
+revision = '0022'
+down_revision = '0021'
 branch_labels = None
 depends_on = None
 

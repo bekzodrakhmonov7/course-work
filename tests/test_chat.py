@@ -1,4 +1,5 @@
 import json
+import re
 
 import pytest
 from httpx import AsyncClient
@@ -7,8 +8,10 @@ from sqlalchemy.exc import IntegrityError
 from unittest.mock import AsyncMock, patch
 from uuid import UUID
 
+from course_work.deps import get_search_index
 from course_work.models import ChatMessage, ChatMessageRole, ChatSession
 from tests.api import add_first_system_administrator, add_user, auth_header, login, run_the_worker
+from tests.fakes import make_search_index
 from tests.hubs import add_member, create_hub, remove_member
 
 
@@ -409,6 +412,67 @@ async def test_send_message_no_results_returns_canned_message(client: AsyncClien
     assert len(assistant_msgs) == 1
     assert "couldn't find any relevant information" in assistant_msgs[0]["content"]
     assert assistant_msgs[0]["sources"] == []
+
+
+async def test_an_answer_in_a_hub_of_more_than_eight_passages_comes_from_the_eight_best_first(client: AsyncClient):
+    await add_first_system_administrator(client, "chat-eight@test.com")
+    token = await login(client, "chat-eight@test.com")
+    hub_id, _ = await add_indexed_page(client, token, "Notes", "|".join(f"note {i}" for i in range(12)))
+    session_id = await start_session(client, token, hub_id)
+    question = "note 7"
+    best_first = [p.text for p in await client.search_index.search(question, [UUID(hub_id)])]
+    prompts = []
+
+    with patch("course_work.services.rag.ai_retrieval.get_llm") as mock_get_llm:
+        mock_llm = AsyncMock()
+
+        async def mock_astream(msgs):
+            prompts.append(msgs[0].content)
+            yield type("Chunk", (), {"content": "Answer"})()
+
+        mock_llm.astream = mock_astream
+        mock_get_llm.return_value = mock_llm
+        resp = await client.post(
+            f"/chat/sessions/{session_id}/messages",
+            headers={**auth_header(token), "Accept": "text/event-stream"},
+            json={"content": question},
+        )
+
+    assert len(best_first) == 8 and best_first[0] == "note 7"
+    events = sse_events(resp.text)
+    assert [e["type"] for e in events] == ["sources", "token", "done"]
+    assert [s["content"] for s in events[0]["sources"]] == best_first
+    (prompt,) = prompts
+    numbered = re.findall(r'<source id="(\d+)">\n(.*?)\n</source>', prompt, flags=re.DOTALL)
+    assert numbered == [(str(i), text) for i, text in enumerate(best_first, 1)]
+    kept = (await client.get(f"/chat/sessions/{session_id}", headers=auth_header(token))).json()["messages"]
+    assert [s["content"] for s in kept[-1]["sources"]] == best_first
+
+
+async def test_a_failing_embedding_model_ends_the_question_with_an_error_and_keeps_no_answer(client: AsyncClient):
+    await add_first_system_administrator(client, "chat-embedding-down@test.com")
+    token = await login(client, "chat-embedding-down@test.com")
+    hub_id, _ = await add_indexed_page(client, token, "Notes", "note one|note two")
+    session_id = await start_session(client, token, hub_id)
+
+    class Unreachable:
+        async def aembed_query(self, query):
+            raise RuntimeError("503 the embedding model is unreachable")
+
+    client.app.dependency_overrides[get_search_index] = lambda: make_search_index(
+        client.sessions, embedding=Unreachable()
+    )
+    with patch("course_work.services.rag.ai_retrieval.get_llm") as mock_get_llm:
+        mock_get_llm.side_effect = AssertionError("no answer is built from word search alone")
+        resp = await client.post(
+            f"/chat/sessions/{session_id}/messages",
+            headers={**auth_header(token), "Accept": "text/event-stream"},
+            json={"content": "note one"},
+        )
+
+    assert [e["type"] for e in sse_events(resp.text)] == ["error"]
+    kept = (await client.get(f"/chat/sessions/{session_id}", headers=auth_header(token))).json()["messages"]
+    assert [m["role"] for m in kept] == ["user"]
 
 
 async def test_create_chat_session_with_nonexistent_hub_returns_404(client: AsyncClient):

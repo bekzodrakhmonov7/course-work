@@ -5,6 +5,7 @@ from typing import Any
 
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import JSON, BigInteger, Boolean, CheckConstraint, DateTime, Enum, ForeignKey, Index, Integer, ScalarSelect, String, Text, UniqueConstraint, Uuid, func, select, text
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Mapped, column_property, mapped_column, query_expression, relationship
 
 from course_work.config import get_settings
@@ -530,6 +531,8 @@ class PageChunk(TimestampMixin, Base):
     # The name of the embedding model that made the passage (docs/adr/0014); empty for passages made before
     # passages named it, until a rebuild replaces them.
     embedding_model: Mapped[str | None] = mapped_column(String(255))
+    # The distinct words of `content`, for word search (services/search_index/_words.py).
+    words: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list)
 
 
 class ChatSession(TimestampMixin, Base):

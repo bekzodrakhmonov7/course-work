@@ -27,6 +27,11 @@ async def _answered_from(client: WikiClient, hub: Hub) -> list[str]:
     return sorted(passage.text for passage in await client.search_index.search("tea", [UUID(hub.id)], limit=50))
 
 
+async def _found_by_words(client: WikiClient, hub: Hub, question: str) -> list[str]:
+    """The texts of the passages of the hub word search finds for `question`, sorted."""
+    return sorted(passage.text for passage in await client.search_index.word_search(question, [UUID(hub.id)], limit=50))
+
+
 async def _list(hub: Hub) -> list[dict]:
     listed = await hub.client.get(f"/hubs/{hub.id}/needs-attention", headers=hub.admin)
     assert listed.status_code == 200, listed.text
@@ -77,6 +82,17 @@ async def test_a_page_save_with_a_planted_instruction_is_held_and_the_previous_v
         await run_the_worker(client)
         assert await hub.states(page_id, hub.editor) == [(2, "held"), (1, "done")]
         assert await _answered_from(client, hub) == ["oolong"]
+
+
+async def test_no_word_of_a_held_or_a_rejected_version_finds_it(sessions):
+    async with wiki_client(sessions) as client:
+        hub = await _hub(client)
+        _, held = await _a_page_with_a_held_second_version(client, hub)
+
+        assert await _found_by_words(client, hub, "oolong sencha office closed") == ["oolong"]
+        assert (await _reject(hub, held["id"])).status_code == 204
+        await run_the_worker(client)
+        assert await _found_by_words(client, hub, "oolong sencha office closed") == ["oolong"]
 
 
 async def test_a_held_first_version_of_a_page_is_not_shown_to_a_viewer_at_all(sessions):

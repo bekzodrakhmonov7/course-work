@@ -7,9 +7,9 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from course_work.archived_hubs import require_changeable
-from course_work.deps import get_current_user, get_db, get_hub_or_404, get_now, require_hub_role
-from course_work.models import HubRole, User
+from course_work.deps import get_current_user, get_db, get_hub_access, get_now
+from course_work.hub_access import HubAccess
+from course_work.models import User
 from course_work.schemas import HeldVersionRejection, NeedsAttentionEntry
 from course_work.services.needs_attention import (
     Entry,
@@ -27,13 +27,12 @@ router = APIRouter(prefix="/hubs/{hub_id}/needs-attention", tags=["needs attenti
 @router.get("", response_model=list[NeedsAttentionEntry])
 async def list_needs_attention(
     hub_id: UUID,
+    hub_access: HubAccess = Depends(get_hub_access),
     session: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
 ) -> list[Entry]:
     """The hub's failed and held versions that are the newest of their page or attachment, newest saved first;
     archived hub or not."""
-    await get_hub_or_404(session, hub_id)
-    await require_hub_role(session, hub_id, current_user, {HubRole.admin})
+    await hub_access.administer(hub_id)
     return await needs_attention(session, hub_id)
 
 
@@ -41,12 +40,12 @@ async def list_needs_attention(
 async def take_version_off_the_list(
     hub_id: UUID,
     version_id: UUID,
+    hub_access: HubAccess = Depends(get_hub_access),
     session: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
 ) -> None:
     """Take a failed version off the list; its index status stays failed. Refused in an archived hub, as every
     change is."""
-    await _require_to_decide(session, hub_id, current_user)
+    await hub_access.attend_to(hub_id)
     try:
         await take_off_the_list(session, hub_id, version_id)
     except NotOnTheList as refused:
@@ -57,6 +56,7 @@ async def take_version_off_the_list(
 async def approve_held_version(
     hub_id: UUID,
     version_id: UUID,
+    hub_access: HubAccess = Depends(get_hub_access),
     session: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
     now: Callable[[], datetime] = Depends(get_now),
@@ -64,7 +64,7 @@ async def approve_held_version(
     """Approve a held version as a whole, the hub administrator's own included: it becomes current once the worker
     has run, and its fragments hold no later version of its page or attachment. Refused with 409 once a newer save
     overtook it, and in an archived hub, as every change is."""
-    await _require_to_decide(session, hub_id, current_user)
+    await hub_access.attend_to(hub_id)
     try:
         await approve(session, hub_id, version_id, by=current_user, now=now())
     except Overtaken as refused:
@@ -81,24 +81,18 @@ async def reject_held_version(
     hub_id: UUID,
     version_id: UUID,
     payload: HeldVersionRejection,
+    hub_access: HubAccess = Depends(get_hub_access),
     session: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
     now: Callable[[], datetime] = Depends(get_now),
 ) -> None:
     """Reject a held version as a whole, with a short note to its editor if the hub administrator wishes: it never
     becomes current. Refused in an archived hub, as every change is."""
-    await _require_to_decide(session, hub_id, current_user)
+    await hub_access.attend_to(hub_id)
     try:
         await reject(session, hub_id, version_id, payload.note, by=current_user, now=now())
     except NotOnTheList as refused:
         raise _not_on_the_list() from refused
-
-
-async def _require_to_decide(session: AsyncSession, hub_id: UUID, user: User) -> None:
-    """Require a hub administrator of the hub, in a hub that can be changed."""
-    hub = await get_hub_or_404(session, hub_id)
-    await require_hub_role(session, hub_id, user, {HubRole.admin})
-    require_changeable(hub)
 
 
 def _not_on_the_list() -> HTTPException:
