@@ -12,6 +12,7 @@ from uuid import UUID
 from sqlalchemy import exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from course_work.archived_hubs import is_archived
 from course_work.models import Hub, HubMembership, HubRole, Page, User
 from course_work.services.pages import DeletedPage, PageNotFound, Pages
 
@@ -162,7 +163,7 @@ class HubAccess:
     async def ask(self, hub_id: UUID) -> Access:
         """Start a chat session or ask a question: any member, in a hub that is not archived."""
         access = await self._member(hub_id)
-        if access.hub.archived_at is not None:
+        if is_archived(access.hub):
             raise HubArchived()
         return access
 
@@ -204,7 +205,5 @@ class HubAccess:
 
 
 def _require_not_archived(hub: Hub) -> None:
-    # shortcut: not `archived_hubs.is_archived`, which imports `deps`, which builds this module;
-    # use it once `archived_hubs` loses its access checks and no longer imports `deps`.
-    if hub.archived_at is not None:
+    if is_archived(hub):
         raise HubReadOnly()

@@ -6,13 +6,12 @@ from uuid import UUID
 import jwt
 from fastapi import BackgroundTasks, Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from course_work.config import get_settings
 from course_work.database import get_session
 from course_work.hub_access import HubAccess
-from course_work.models import GlobalRole, Hub, HubMembership, HubRole, User
+from course_work.models import GlobalRole, Hub, User
 from course_work.security import authenticator_secret_key, decode_access_token
 from course_work.services.attachments import AttachmentLimits, Attachments, Storage
 from course_work.services.invitations import Invitations
@@ -25,9 +24,6 @@ from course_work.services.storage import get_storage_service
 from course_work.services.two_step_sign_in import SetUpDue, TwoStepSignIn
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/token")
-
-HUB_READ_ROLES = {HubRole.admin, HubRole.editor, HubRole.viewer}
-HUB_WRITE_ROLES = {HubRole.admin, HubRole.editor}
 
 
 async def get_db() -> AsyncIterator[AsyncSession]:
@@ -210,38 +206,8 @@ async def require_admin(current_user: User = Depends(get_current_user)) -> User:
 
 
 async def get_hub_or_404(session: AsyncSession, hub_id: UUID) -> Hub:
+    """The hub, for the routes of a system administrator; members are asked of the module of hub access."""
     hub = await session.get(Hub, hub_id)
     if hub is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Hub not found")
     return hub
-
-
-async def get_hub_membership(
-    session: AsyncSession, hub_id: UUID, user_id: UUID
-) -> HubMembership | None:
-    return await session.scalar(
-        select(HubMembership).where(
-            HubMembership.hub_id == hub_id,
-            HubMembership.user_id == user_id,
-        )
-    )
-
-
-async def require_hub_access(session: AsyncSession, hub_id: UUID, user: User) -> HubMembership:
-    """Require a member of the hub. The global role gives nothing here (docs/adr/0008)."""
-    membership = await get_hub_membership(session, hub_id, user.id)
-    if membership is None:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Hub access required")
-    return membership
-
-
-async def require_hub_role(
-    session: AsyncSession,
-    hub_id: UUID,
-    user: User,
-    allowed_roles: set[HubRole],
-) -> HubMembership:
-    membership = await require_hub_access(session, hub_id, user)
-    if membership.role not in allowed_roles:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient hub role")
-    return membership
