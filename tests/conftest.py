@@ -39,6 +39,9 @@ from tests.api import wiki_client
 from tests.fakes import Clock, Deferred, FakeStorageService, make_search_index
 from tests.wiki import Wiki
 
+# Every test fails when it opens a connection other than to the database and the local addresses.
+pytest_plugins = ["pytester", "tests.connection_guard"]
+
 _test_database_ready = False
 
 

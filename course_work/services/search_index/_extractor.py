@@ -27,14 +27,23 @@ _chunker: Any = None
 def _get_converter() -> Any:
     global _converter
     if _converter is None:
+        from docling.datamodel.base_models import InputFormat
         from docling.datamodel.pipeline_options import PdfPipelineOptions
-        from docling.document_converter import DocumentConverter
+        from docling.datamodel.settings import settings as docling_settings
+        from docling.document_converter import DocumentConverter, PdfFormatOption
 
-        pipeline_options = PdfPipelineOptions()
-        pipeline_options.do_ocr = False
-        _converter = DocumentConverter(allowed_formats=[
-            "pdf", "docx", "xlsx", "pptx", "html", "md"
-        ])
+        # Read from the folder `docling-tools models download` fills at installation, never fetched while the wiki
+        # runs. OCR is off: it would need models of its own, and a scan is told to its editor as holding no text.
+        pipeline_options = PdfPipelineOptions(
+            do_ocr=False,
+            artifacts_path=docling_settings.artifacts_path or docling_settings.cache_dir / "models",
+        )
+        _converter = DocumentConverter(
+            allowed_formats=[
+                InputFormat.PDF, InputFormat.DOCX, InputFormat.XLSX, InputFormat.PPTX, InputFormat.HTML, InputFormat.MD
+            ],
+            format_options={InputFormat.PDF: PdfFormatOption(pipeline_options=pipeline_options)},
+        )
     return _converter
 
 
@@ -45,10 +54,12 @@ def _get_chunker() -> Any:
         from docling_core.transforms.chunker.tokenizer.huggingface import HuggingFaceTokenizer
 
         settings = get_settings()
-        # `ai_chunk_tokenizer` is a model name; the class itself wants a loaded tokenizer.
+        # `ai_chunk_tokenizer` is a model name; the class itself wants a loaded tokenizer. It was fetched at
+        # installation and is read offline.
         tokenizer = HuggingFaceTokenizer.from_pretrained(
             model_name=settings.ai_chunk_tokenizer,
             max_tokens=settings.ai_chunk_size,
+            local_files_only=True,
         )
         _chunker = HybridChunker(tokenizer=tokenizer)
     return _chunker
@@ -109,6 +120,13 @@ def _cleanup(path: Path) -> None:
 
 def _convert_and_chunk(content: bytes | str, suffix: str, what: str) -> list[str]:
     """Run Docling over `content` as a temp file; any Docling failure becomes ExtractionError."""
+    # A model that is not in place is the wiki's failure, not the content's: raised as itself, the version waits
+    # and is tried again (ADR 0013).
+    _get_chunker()
+    if suffix == ".pdf":
+        from docling.datamodel.base_models import InputFormat
+
+        _get_converter().initialize_pipeline(InputFormat.PDF)
     path = _write_temp(content, suffix)
     try:
         return _chunk_document(_docling_convert(path))

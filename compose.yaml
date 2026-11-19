@@ -1,5 +1,6 @@
 # What the wiki needs beside it in development: its only database (PostgreSQL 18
-# with pgvector) and a mail catcher (Mailpit), both on pinned images.
+# with pgvector), a mail catcher (Mailpit) and a local model runtime (Ollama),
+# all on pinned images.
 #
 #   docker compose up -d --wait
 #
@@ -34,5 +35,16 @@ services:
       - "127.0.0.1:${WIKI_SMTP_PORT:-1025}:1025"
       - "127.0.0.1:${WIKI_MAILPIT_UI_PORT:-8025}:8025"
 
+  # The on-premises provider of models (providers.example.toml): the default answering model and BGE-M3 run
+  # here, on the CPU. Its models are fetched once by hand (README, "Models") into the volume `ollama-models`. Set
+  # WIKI_OLLAMA_PORT if 11434 is taken, and the address in providers.toml to match.
+  ollama:
+    image: ollama/ollama:0.40.16
+    ports:
+      - "127.0.0.1:${WIKI_OLLAMA_PORT:-11434}:11434"
+    volumes:
+      - ollama-models:/root/.ollama
+
 volumes:
   postgres-data:
+  ollama-models:
