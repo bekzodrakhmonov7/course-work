@@ -1,4 +1,5 @@
-"""The search index, tested through its interface: sync_page, sync_attachment, rebuild, search.
+"""The search index, tested through its interface: sync_page, sync_attachment, rebuild,
+search, meaning_search and word_search.
 
 The `sessions` fixture is in tests/conftest.py.
 """
@@ -577,7 +578,7 @@ async def test_search_by_meaning_returns_at_most_the_requested_number_nearest_fi
     assert [p.distance for p in found] == sorted(p.distance for p in found)
 
 
-async def test_passages_from_another_embedding_model_are_not_candidates_by_meaning(sessions):
+async def test_passages_from_another_embedding_model_are_not_candidates(sessions):
     hub_id = await add_hub(sessions)
     page_id = await add_page(sessions, hub_id, "old model passage")
     await make_search_index(sessions, embedding=fake_embedding(size=32)).sync_page(page_id)
@@ -585,10 +586,21 @@ async def test_passages_from_another_embedding_model_are_not_candidates_by_meani
     other_model = make_search_index(sessions, embedding=fake_embedding(size=16))
     same_model = make_search_index(sessions, embedding=fake_embedding(size=32))
 
-    assert await other_model.meaning_search("old model passage", [hub_id], limit=8) == []
-    assert [p.text for p in await same_model.meaning_search("old model passage", [hub_id], limit=8)] == [
-        "old model passage"
-    ]
+    assert await other_model.search("old model passage", [hub_id]) == []
+    assert [p.text for p in await same_model.search("old model passage", [hub_id])] == ["old model passage"]
+
+
+async def test_passages_from_another_embedding_model_are_not_found_by_words_nor_make_a_word_common(sessions):
+    hub_id = await add_hub(sessions)
+    other_model_page = await add_page(sessions, hub_id, "budget a|budget b|budget c|budget d|budget e")
+    await make_search_index(sessions, embedding=fake_embedding(size=32)).sync_page(other_model_page)
+    index = make_search_index(sessions)
+    await index.sync_page(await add_page(sessions, hub_id, "invoice memo|invoice note|budget plan|invoice plan"))
+
+    ranked = [p.text for p in await index.word_search("invoice budget", [hub_id], limit=50)]
+
+    assert ranked[0] == "budget plan"
+    assert sorted(ranked) == ["budget plan", "invoice memo", "invoice note", "invoice plan"]
 
 
 # ---------- word search ----------
@@ -784,11 +796,11 @@ async def test_passages_of_equal_weight_come_back_in_the_same_order_every_time(s
     for i in range(4):
         await index.sync_page(await add_page(sessions, hub_id, f"report {i}a|report {i}b"))
 
-    first = await ranked_by_words(index, "report", [hub_id])
+    ranked = [(p.page_id, p.position) for p in await index.word_search("report", [hub_id], limit=50)]
 
-    assert len(first) == 8
-    for _ in range(3):
-        assert await ranked_by_words(index, "report", [hub_id]) == first
+    # By page, then by position: the pages' ids are random, so the order of writing does not give this one.
+    assert len(ranked) == 8
+    assert ranked == sorted(ranked)
 
 
 async def test_word_search_returns_no_more_passages_than_the_limit(sessions):

@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from course_work.database import Base
 from course_work.models import Hub, Page, PageChunk
-from tests.fakes import make_search_index
+from tests.fakes import fake_embedding, make_search_index
 
 
 def _alembic(connection) -> Config:
@@ -252,7 +252,7 @@ async def test_upgraded_a_passage_written_before_word_search_is_found_by_its_wor
         old_hub = await connection.run_sync(migrate)
 
     sessions = async_sessionmaker(empty_schema, expire_on_commit=False)
-    index = make_search_index(sessions)
+    index = make_search_index(sessions, embedding=fake_embedding(size=4096))  # the model of OLD_PASSAGES
     for question, found in [
         ("inv 2024", ["Invoice INV-2024/07 is paid"]),
         ("IMONE", ["Įmonė pateikia ataskaitą"]),

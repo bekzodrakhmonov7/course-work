@@ -174,10 +174,12 @@ class SearchIndex:
         "nothing relevant" from "could not look".
         """
         hub_ids = list(hub_ids)
-        if self._embeddings() is None:
+        query = await self._query(question, hub_ids)
+        if query is None:
             return []
-        by_meaning = await self.meaning_search(question, hub_ids, CANDIDATES)
-        by_words = await self.word_search(question, hub_ids, CANDIDATES)
+        async with self._sessions() as session:
+            by_meaning = await nearest_passages(session, hub_ids, *query, CANDIDATES)
+            by_words = await passages_holding_words(session, hub_ids, words(question), query[1], CANDIDATES)
         return joined_by_place(by_meaning, by_words, limit)
 
     async def meaning_search(self, question: str, hub_ids: Iterable[UUID], limit: int) -> list[Passage]:
@@ -187,18 +189,11 @@ class SearchIndex:
         configured; a provider or database error is raised.
         """
         hub_ids = list(hub_ids)
-        if not hub_ids:
+        query = await self._query(question, hub_ids)
+        if query is None:
             return []
-        model = self._embeddings()
-        if model is None:
-            return []
-
-        raw_vector = await model.aembed_query(question)
-        # Stored vectors are padded to one width and remember their real length,
-        # so the query is padded the same way and matched on its real length.
-        query_vector, dimension = pad_vector(raw_vector), len(raw_vector)
         async with self._sessions() as session:
-            return await nearest_passages(session, hub_ids, query_vector, dimension, limit)
+            return await nearest_passages(session, hub_ids, *query, limit)
 
     async def word_search(self, question: str, hub_ids: Iterable[UUID], limit: int) -> list[Passage]:
         """Up to `limit` passages within `hub_ids` that hold at least one word of `question`, best first.
@@ -207,15 +202,28 @@ class SearchIndex:
         (`_ranking.passages_holding_words`).
 
         Words are made by the same rule that made the passages' words when they
-        were indexed (`_words.words`). Only the text of passages is looked at,
-        never a page's title or a file's name, and never a passage of a deleted
-        page. No embedding model is needed. The passages carry no distance.
+        were indexed (`words`). Only the text of passages is looked at, never a
+        page's title or a file's name. It covers the same passages as the search
+        by meaning, so the question is embedded to learn which embedding model's
+        passages those are, and nothing is found without an embedding model. The
+        passages carry no distance.
         """
         hub_ids, question_words = list(hub_ids), words(question)
-        if not hub_ids or not question_words:
+        query = await self._query(question, hub_ids) if question_words else None
+        if query is None:
             return []
         async with self._sessions() as session:
-            return await passages_holding_words(session, hub_ids, question_words, limit)
+            return await passages_holding_words(session, hub_ids, question_words, query[1], limit)
+
+    async def _query(self, question: str, hub_ids: list[UUID]) -> tuple[list[float], int] | None:
+        """The question's vector and its real length; None for an empty hub set or with no embedding model."""
+        model = self._embeddings()
+        if not hub_ids or model is None:
+            return None
+        raw_vector = await model.aembed_query(question)
+        # Stored vectors are padded to one width and remember their real length,
+        # so the query is padded the same way and matched on its real length.
+        return pad_vector(raw_vector), len(raw_vector)
 
     # ----- implementation -----
 
