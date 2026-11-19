@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from course_work.deps import get_current_user, get_db, get_hub_access, get_model_giver, get_now, require_admin
 from course_work.hub_access import HubAccess
 from course_work.services.ai.factory import Use
-from course_work.services.ai.model_giver import ModelGiver, ModelRefused, switched_off
+from course_work.services.ai.model_giver import Choice, ModelGiver, ModelRefused, switched_off
 from course_work.services.indexing import write_rebuild_work
 from course_work.services.maintenance import under_maintenance
 from course_work.hub_administrators import (
@@ -133,10 +133,10 @@ async def change_hub_models(
             model_giver.set_policy(hub, payload.policy)
         for use, chosen in [(Use.answering, payload.answering_model), (Use.embedding, payload.embedding_model)]:
             if chosen is not None:
-                model_giver.choose(hub, use, (chosen.provider, chosen.name), off)
+                model_giver.choose(hub, use, Choice(chosen.provider, chosen.name), off)
         if "scan_model" in payload.model_fields_set:
             scan = payload.scan_model
-            model_giver.choose(hub, Use.scan, scan and (scan.provider, scan.name), off)
+            model_giver.choose(hub, Use.scan, scan and Choice(scan.provider, scan.name), off)
     except ModelRefused as refused:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(refused)) from refused
     hub.replaced_models = []

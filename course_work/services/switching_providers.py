@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from course_work.models import Hub, SwitchedOffProvider, User
 from course_work.services.ai.factory import Use
-from course_work.services.ai.model_giver import ModelGiver
+from course_work.services.ai.model_giver import Choice, ModelGiver, store_choice, stored_choice
 from course_work.services.ai.providers import Provider, default
 from course_work.services.indexing import write_rebuild_work
 
@@ -41,16 +41,15 @@ async def switch_off(session: AsyncSession, model_giver: ModelGiver, provider: P
     # Locked: a hub administrator's change of a hub's models reads the switched-off providers once it holds its hub.
     for hub in await session.scalars(select(Hub).with_for_update()):
         replaced = []
-        if hub.answering_provider == provider.name:
-            replaced.append({"use": "answering", "provider": provider.name, "name": hub.answering_model})
-            hub.answering_provider = hub.answering_model = None
-        if hub.scan_provider == provider.name:
-            replaced.append({"use": "scan", "provider": provider.name, "name": hub.scan_model})
-            hub.scan_provider, hub.scan_model = answering.name, answering_model.name
-        if hub.embedding_provider == provider.name:
-            replaced.append({"use": "embedding", "provider": provider.name, "name": hub.embedding_model})
-            hub.embedding_provider = hub.embedding_model = None
-            rebuilt.append(hub.id)
+        for use in (Use.answering, Use.scan, Use.embedding):
+            stored = stored_choice(hub, use)
+            if stored is None or stored.provider != provider.name:
+                continue
+            replaced.append({"use": use.value, **stored._asdict()})
+            # The scan's model stays a model of its own: the default answering model, not the hub's answering model.
+            store_choice(hub, use, Choice(answering.name, answering_model.name) if use is Use.scan else None)
+            if use is Use.embedding:
+                rebuilt.append(hub.id)
         if replaced:
             hub.replaced_models = [*hub.replaced_models, *replaced]
     # The hubs' rows first, as a change of a hub's embedding model does (`routers.hubs.change_hub_models`).

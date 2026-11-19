@@ -348,8 +348,8 @@ class SearchIndex:
                         page_version_id=version_id,
                         embedding=vector,
                         dimension=dimension,
-                        embedding_model=made_by and made_by[1],
-                        embedding_provider=made_by and made_by[0],
+                        embedding_model=made_by and made_by.name,
+                        embedding_provider=made_by and made_by.provider,
                     )
                     for position, (passage_text, vector) in enumerate(zip(texts, vectors))
                 ],
@@ -430,8 +430,8 @@ class SearchIndex:
                         attachment_version_id=version_id,
                         embedding=vector,
                         dimension=dimension,
-                        embedding_model=made_by and made_by[1],
-                        embedding_provider=made_by and made_by[0],
+                        embedding_model=made_by and made_by.name,
+                        embedding_provider=made_by and made_by.provider,
                     )
                     for position, (passage_text, vector) in enumerate(zip(texts, vectors))
                 ],
@@ -490,7 +490,7 @@ class SearchIndex:
             raise _SyncFailed(f"embedding provider failed ({type(exc).__name__})") from exc
         if len(vectors) != len(texts):
             raise _SyncFailed(f"embedding provider returned {len(vectors)} vectors for {len(texts)} passages")
-        return [pad_vector(vector) for vector in vectors], len(vectors[0]), (given.provider, given.name)
+        return [pad_vector(vector) for vector in vectors], len(vectors[0]), Choice(given.provider, given.name)
 
     async def _still_the_hubs_model(self, session: AsyncSession, hub_id: UUID, made_by: Choice | None) -> None:
         """A transient failure when the hub's embedding model is no longer `made_by`, which embedded the passages: the
