@@ -60,6 +60,9 @@ class Settings(BaseSettings):
     # The model the content scan asks about each new passage, of the same provider as the model that answers;
     # when it is not set, the model that answers is asked.
     ai_scan_model: str | None = None
+    # The model that answers, and the scan's, refuse a request that names a temperature: none is sent to either.
+    # Otherwise both run at 0. Said by the installation; the wiki does not guess it from a model's name.
+    ai_llm_takes_no_temperature: bool = False
     ai_embedding_provider: str | None = None
     ai_embedding_model: str | None = None
     ai_embedding_api_key: str | None = None
