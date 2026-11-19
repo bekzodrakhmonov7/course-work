@@ -77,10 +77,15 @@ export interface FakeApiState {
   deletedPages: Record<string, string>;
   versions: PageVersionPublic[];
   /**
-   * What a viewer is served of each page whose newest version is not current yet: its current version, or null
-   * while it has none. A page not named here is current at its newest version. `makeCurrent` empties it.
+   * What a viewer is served of each page whose newest version is not current yet: its current version, when and by
+   * whom it was saved, or null while it has none. A page not named here is current at its newest version.
+   * `makeCurrent` empties it.
    */
-  currentVersions: Record<string, { version_number: number; content: string } | null>;
+  currentVersions: Record<
+    string,
+    | ({ version_number: number; content: string } & Partial<Pick<PagePublic, "updated_at" | "updated_by_id" | "updated_by">>)
+    | null
+  >;
   /** The ids of the page versions that have not been current: saved since the last `makeCurrent`, or skipped. */
   neverCurrent: string[];
   members: HubMembershipPublic[];
@@ -416,6 +421,14 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         is_current: true,
       },
     ];
+  /** Whether the attachment version has been current: none that waits, failed, is held, was rejected or skipped. */
+  const hasBeenCurrent = (v: AttachmentVersionPublic): boolean =>
+    !["queued", "indexing", "failed", "held", "rejected", "skipped"].includes(v.index_status?.state ?? "done");
+  /** The attachment as a viewer is served it: no index status, and counting the versions that have been current. */
+  const asCurrentAttachment = (attachment: AttachmentPublic): AttachmentPublic => ({
+    ...withoutIndexStatus(attachment),
+    version_count: versionsOf(attachment).filter(hasBeenCurrent).length,
+  });
   /** The attachment's newest version (`newestOf`), or its last while each was rejected. */
   const newestVersionOf = (attachment: AttachmentPublic): AttachmentVersionPublic =>
     newestOf(versionsOf(attachment)) ?? versionsOf(attachment)[0];
@@ -461,6 +474,10 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     return {
       ...p,
       content: current?.content ?? p.content,
+      updated_at: current?.updated_at ?? p.updated_at,
+      updated_by_id: current ? current.updated_by_id ?? null : p.updated_by_id,
+      updated_by: current ? current.updated_by ?? null : p.updated_by,
+      attachments: p.attachments.map(asCurrentAttachment),
       latest_version_number: current?.version_number ?? p.latest_version_number,
       current_version_number: current?.version_number ?? p.latest_version_number,
       parent_id: parent && isShownToViewers(parent) ? p.parent_id : null,
@@ -491,9 +508,16 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
   /** Make `content` the page's text, as its newest version by `author`; the version it had stays current until `makeCurrent`. */
   const appendVersion = (p: PagePublic, author: UserPublic, content: string): void => {
     if (!(p.id in state.currentVersions)) {
-      state.currentVersions[p.id] = { version_number: p.latest_version_number ?? 0, content: p.content };
+      const { latest_version_number, updated_at, updated_by_id, updated_by } = p;
+      state.currentVersions[p.id] = {
+        version_number: latest_version_number ?? 0,
+        content: p.content,
+        updated_at,
+        updated_by_id,
+        updated_by,
+      };
     }
-    p.content = content;
+    Object.assign(p, { content, updated_at: now(), updated_by_id: author.id, updated_by: briefOf(author) });
     const pageVersions = state.versions.filter((v) => v.page_id === p.id);
     const number = Math.max(p.latest_version_number ?? 0, ...pageVersions.map((v) => v.version_number)) + 1;
     pageVersions.forEach((v) => (v.is_latest = false));
@@ -1184,9 +1208,10 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
           }
         }
         const { content, ...rest } = payload;
-        Object.assign(target, rest, { updated_at: now() });
+        Object.assign(target, rest);
         // As on the server, only a change of the text writes a version; a rename or a move does not.
         if (content !== undefined && content !== target.content) appendVersion(target, requireUser(), content);
+        else target.updated_at = now();
         return withIndexStatus(target);
       },
       remove: async (hubId, pageId) => {
@@ -1222,7 +1247,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         const target = page(hubId, pageId);
         const version = state.versions.find((v) => v.id === versionId) ?? raise(notFound("Version"));
         // Restoring creates a new version rather than rewriting history.
-        Object.assign(target, { title: version.title, updated_at: now() });
+        target.title = version.title;
         appendVersion(target, user, version.content);
         return withIndexStatus(target);
       },
@@ -1381,7 +1406,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
           .sort((a, b) => b.created_at.localeCompare(a.created_at));
         // A viewer is served the attachments that have a current version, and no index status.
         if (isViewer(hubId)) {
-          return listed.filter((a) => a.current_version_number !== null).map(withoutIndexStatus);
+          return listed.filter((a) => a.current_version_number !== null).map(asCurrentAttachment);
         }
         return listed.map(attachmentWithIndexStatus);
       },
@@ -1400,13 +1425,8 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
       versions: async (hubId, pageId, attachmentId) => {
         const versions = versionsOf(attachmentToRead(hubId, pageId, attachmentId));
         if (!isViewer(hubId)) return [...versions];
-        // A viewer lists the versions that have been current: none that waits, failed, is held, was rejected or skipped.
-        return versions
-          .filter(
-            (v) =>
-              !["queued", "indexing", "failed", "held", "rejected", "skipped"].includes(v.index_status?.state ?? "done")
-          )
-          .map(withoutIndexStatus);
+        // A viewer lists the versions that have been current.
+        return versions.filter(hasBeenCurrent).map(withoutIndexStatus);
       },
       tryAgain: async (hubId, pageId, attachmentId, versionNumber) => {
         requireToChange(hubId);

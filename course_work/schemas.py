@@ -370,11 +370,16 @@ class PagePublic(BaseModel):
 
     @classmethod
     def of_current(cls, current: CurrentPage) -> Self:
-        """The page as a viewer is served it: its current version, and nothing of a newer one."""
+        """The page as a viewer is served it: its current version, saved when and by whom it was, and nothing of a
+        newer one."""
+        version = current.version
         return cls.model_validate(current.page).model_copy(
             update={
-                "content": current.version.content,
-                "latest_version_number": current.version.version_number,
+                "content": version.content,
+                "updated_at": version.created_at,
+                "updated_by_id": version.created_by_id,
+                "updated_by": UserBrief.model_validate(version.created_by) if version.created_by else None,
+                "latest_version_number": version.version_number,
                 "parent_id": None if current.top_level else current.page.parent_id,
             }
         )

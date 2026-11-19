@@ -10,9 +10,9 @@ from uuid import UUID
 
 from sqlalchemy import delete, func, select, true, update
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import selectinload, with_expression
 
-from course_work.models import Deletion, IndexingWork, Page, PageVersion, User
+from course_work.models import VERSIONS_BEEN_CURRENT, Attachment, Deletion, IndexingWork, Page, PageVersion, User
 from course_work.services.attachments import Attachments
 from course_work.services.indexing import cancel_waiting_work, queue_the_newest
 
@@ -56,6 +56,14 @@ _FOR_DISPLAY = (
     selectinload(Page.created_by),
     selectinload(Page.updated_by),
     selectinload(Page.attachments),
+)
+# As a viewer is served a page (`CurrentPage`): with the author of its current version, and its attachments counting
+# the versions that have been current, so that nothing of a newer version shows.
+_FOR_VIEWERS = (
+    selectinload(Page.created_by),
+    selectinload(Page.updated_by),
+    selectinload(Page.attachments).options(with_expression(Attachment.version_count, VERSIONS_BEEN_CURRENT)),
+    selectinload(Page.current_version).selectinload(PageVersion.created_by),
 )
 
 # A page that is not deleted. Every operation but those on deleted pages sees only these.
@@ -202,7 +210,7 @@ class Pages:
         """The page at its current version; `PageNotFound` while it has none."""
         page = await self._session.scalar(
             select(Page)
-            .options(*_FOR_DISPLAY, selectinload(Page.current_version))
+            .options(*_FOR_VIEWERS)
             .where(Page.id == page_id, Page.hub_id == hub_id, _IN_VIEW, _IS_CURRENT)
             .execution_options(populate_existing=True)
         )
@@ -214,13 +222,15 @@ class Pages:
         return CurrentPage(page, page.current_version, top_level=not parent_is_current)
 
     async def current_of_hub(self, hub_id: UUID) -> list[CurrentPage]:
-        """Every page of the hub that has a current version, at it, most recently changed first."""
+        """Every page of the hub that has a current version, at it, the one whose current version was saved last
+        first."""
         pages = list(
             await self._session.scalars(
                 select(Page)
-                .options(*_FOR_DISPLAY, selectinload(Page.current_version))
-                .where(Page.hub_id == hub_id, _IN_VIEW, _IS_CURRENT)
-                .order_by(Page.updated_at.desc())
+                .options(*_FOR_VIEWERS)
+                .join(PageVersion, PageVersion.id == Page.current_version_id)
+                .where(Page.hub_id == hub_id, _IN_VIEW)
+                .order_by(PageVersion.created_at.desc())
                 .execution_options(populate_existing=True)
             )
         )

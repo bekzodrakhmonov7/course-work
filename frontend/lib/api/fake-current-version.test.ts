@@ -35,4 +35,33 @@ describe("the fake API serves a viewer the current version of a page, as the ser
     api.makeCurrent();
     expect(await tree(vic)).toEqual({ Sencha: "Green teas", "Green teas": null });
   });
+
+  it("serves a viewer nothing from which to tell that a newer version waits", async () => {
+    const { api, hub, ann, vic } = hubWithAViewer();
+    const pdf = (text: string) => new File([`%PDF-1.4\n${text}`], "report.pdf", { type: "application/pdf" });
+    await api.attachments.upload(hub.id, "sencha", pdf("oolong"));
+    api.makeCurrent();
+    async function asVicIsServedIt() {
+      api.state.currentUser = vic;
+      const read = await api.pages.get(hub.id, "sencha");
+      const [listed] = await api.attachments.list(hub.id, "sencha");
+      api.state.currentUser = ann;
+      return {
+        updated: [read.updated_at, read.updated_by_id, read.updated_by],
+        versionCounts: [read.attachments.map((a) => a.version_count), listed.version_count],
+      };
+    }
+    const before = await asVicIsServedIt();
+
+    await new Promise((resolve) => setTimeout(resolve, 2));
+    await api.pages.update(hub.id, "sencha", { content: "<p>gyokuro</p>" });
+    await api.attachments.upload(hub.id, "sencha", pdf("sencha"));
+
+    expect(await asVicIsServedIt()).toEqual(before);
+    api.makeCurrent();
+    const after = await asVicIsServedIt();
+    expect(after.updated[1]).toBe(ann.id);
+    expect(after.updated[0]).not.toBe(before.updated[0]);
+    expect(after.versionCounts).toEqual([[2], 2]);
+  });
 });
