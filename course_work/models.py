@@ -5,7 +5,7 @@ from typing import Any
 
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import JSON, BigInteger, Boolean, CheckConstraint, DateTime, Enum, ForeignKey, Index, Integer, ScalarSelect, String, Text, UniqueConstraint, Uuid, func, select, text
-from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, column_property, mapped_column, query_expression, relationship
 
 from course_work.config import get_settings
@@ -29,6 +29,13 @@ class InvitationStatus(str, enum.Enum):
     pending = "pending"
     accepted = "accepted"
     revoked = "revoked"
+
+
+class ModelPolicy(str, enum.Enum):
+    """Which providers' models a hub may use (FR-18, docs/adr/0014)."""
+
+    local_only = "local_only"
+    any_configured_provider = "any_configured_provider"
 
 
 class TwoStepSignInRequirement(str, enum.Enum):
@@ -204,6 +211,33 @@ class Hub(TimestampMixin, Base):
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # The system administrator who archived it. The hub stays archived if that user is deleted.
     archived_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    # Its model policy and models, each a registered provider's name and the model's name there (FR-18). An empty
+    # answering or embedding model is the installation's default; an empty scan's model is the answering model.
+    model_policy: Mapped[ModelPolicy] = mapped_column(
+        Enum(ModelPolicy, name="model_policy"),
+        default=ModelPolicy.local_only,
+        server_default=ModelPolicy.local_only.value,
+    )
+    answering_provider: Mapped[str | None] = mapped_column(String(200))
+    answering_model: Mapped[str | None] = mapped_column(String(200))
+    embedding_provider: Mapped[str | None] = mapped_column(String(200))
+    embedding_model: Mapped[str | None] = mapped_column(String(200))
+    scan_provider: Mapped[str | None] = mapped_column(String(200))
+    scan_model: Mapped[str | None] = mapped_column(String(200))
+    # The models replaced because their provider was switched off, each {"use", "provider", "name"} as it was named;
+    # emptied when its hub administrator next changes the hub's models.
+    replaced_models: Mapped[list[dict]] = mapped_column(JSONB, default=list, server_default="[]")
+
+
+class SwitchedOffProvider(Base):
+    """A registered provider a system administrator switched off (FR-17). A provider with no row is switched on."""
+
+    __tablename__ = "switched_off_providers"
+
+    provider: Mapped[str] = mapped_column(String(200), primary_key=True)
+    # Who switched it off. The provider stays switched off if that user is deleted.
+    switched_off_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    switched_off_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class HubMembership(TimestampMixin, Base):
@@ -531,6 +565,9 @@ class PageChunk(TimestampMixin, Base):
     # The name of the embedding model that made the passage (docs/adr/0014); empty for passages made before
     # passages named it, until a rebuild replaces them.
     embedding_model: Mapped[str | None] = mapped_column(String(255))
+    # The registered provider of that model, since two providers may have models of one name; empty for passages made
+    # before passages named it, which are then of another model than any hub's until a rebuild replaces them.
+    embedding_provider: Mapped[str | None] = mapped_column(String(200))
     # The distinct words of `content`, for word search (services/search_index/_words.py).
     words: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list)
 

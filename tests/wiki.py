@@ -14,7 +14,7 @@ from course_work.services.attachments import Attachments
 from course_work.services.indexing import IndexingWorker
 from course_work.services.pages import Pages
 from course_work.services.search_index import SearchIndex
-from tests.fakes import Clock, Deferred, FakeStorageService
+from tests.fakes import Clock, Deferred, FakeProviders, FakeStorageService
 
 
 @dataclass
@@ -29,6 +29,8 @@ class Wiki:
     clock: Clock
     deferred: Deferred
     search_index: SearchIndex
+    # The fake registry the search index's models come from.
+    providers: FakeProviders
     # The indexing worker, over the same database and clock; `found` steps it.
     worker: IndexingWorker
     sessions: async_sessionmaker
@@ -44,7 +46,7 @@ class Wiki:
 
     def hub_access(self, user: User) -> HubAccess:
         """Who may do what in a hub, as a request by `user` would ask it."""
-        return HubAccess(self.session, self.pages, user)
+        return HubAccess(self.session, self.pages, user, self.providers.model_giver)
 
 
 async def add_hub(wiki: Wiki, name: str = "Other hub") -> uuid.UUID:

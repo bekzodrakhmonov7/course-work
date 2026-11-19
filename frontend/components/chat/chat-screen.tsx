@@ -1,10 +1,14 @@
 "use client";
 
+import { useEffect } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useActiveHub, WikiTopbar } from "@/components/shell";
 import { isArchived } from "@/lib/permissions";
 import { ChatPanel } from "./chat-panel";
 import { useChatSession } from "./use-chat-session";
+
+/** The server's refusal of a question, and the note an answer stops with, while the hub is under maintenance. */
+const HUB_IS_UNDER_MAINTENANCE = "Hub is under maintenance";
 
 /**
  * The chat page's content, for `/hubs/[hubId]/chat`: a chat exists only inside
@@ -13,7 +17,7 @@ import { useChatSession } from "./use-chat-session";
  * (useSearchParams).
  */
 export function ChatScreen() {
-  const { hub, hubId } = useActiveHub();
+  const { hub, hubId, refreshHub } = useActiveHub();
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -22,6 +26,12 @@ export function ChatScreen() {
   const chat = useChatSession(sessionId, hubId, {
     onSessionCreated: (session) => router.replace(`${pathname}?session=${session.id}`),
   });
+
+  // A question refused, or an answer stopped, because the hub went under maintenance: the note takes the question
+  // box's place until it ends.
+  useEffect(() => {
+    if (chat.error === HUB_IS_UNDER_MAINTENANCE) void refreshHub();
+  }, [chat.error, refreshHub]);
 
   return (
     <>
@@ -40,6 +50,7 @@ export function ChatScreen() {
           error={chat.error}
           onSend={(content) => void chat.send(content)}
           archived={isArchived(hub)}
+          underMaintenance={hub.under_maintenance}
         />
       </div>
     </>

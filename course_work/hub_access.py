@@ -14,6 +14,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from course_work.archived_hubs import is_archived
 from course_work.models import Hub, HubMembership, HubRole, Page, User
+from course_work.services.ai.model_giver import ModelGiver
+from course_work.services.maintenance import under_maintenance
 from course_work.services.pages import DeletedPage, PageNotFound, Pages
 
 
@@ -48,6 +50,13 @@ class HubArchived(HubAccessRefused):
 
     def __init__(self):
         super().__init__("Hub is archived")
+
+
+class HubUnderMaintenance(HubAccessRefused):
+    """A chat session started, or a question asked, in a hub whose passages another model is rebuilding."""
+
+    def __init__(self):
+        super().__init__("Hub is under maintenance")
 
 
 class NotCreatorOrHubAdministrator(HubAccessRefused):
@@ -113,10 +122,12 @@ class DeletedPageAccess(DeletedPagesAccess):
 class HubAccess:
     """Who may do what in a hub, asked for one user."""
 
-    def __init__(self, session: AsyncSession, pages: Pages, user: User):
+    def __init__(self, session: AsyncSession, pages: Pages, user: User, model_giver: ModelGiver):
         self._session = session
         self._pages = pages
         self._user_id = user.id
+        # Which embedding model a hub's passages must be by for it not to be under maintenance.
+        self._model_giver = model_giver
 
     async def read(self, hub_id: UUID) -> Access:
         """Read the hub, its pages, their versions and its attachments: any member."""
@@ -169,10 +180,13 @@ class HubAccess:
         return access
 
     async def ask(self, hub_id: UUID) -> Access:
-        """Start a chat session or ask a question: any member, in a hub that is not archived."""
+        """Start a chat session or ask a question: any member, in a hub that is not archived, then not under
+        maintenance."""
         access = await self._member(hub_id)
         if is_archived(access.hub):
             raise HubArchived()
+        if await self.is_under_maintenance(hub_id):
+            raise HubUnderMaintenance()
         return access
 
     async def administer(self, hub_id: UUID) -> Access:
@@ -183,8 +197,8 @@ class HubAccess:
         return access
 
     async def attend_to(self, hub_id: UUID) -> Access:
-        """Take a version off the "needs attention" list, or approve or reject a held one: a hub administrator, in a
-        hub that is not archived.
+        """Take a version off the "needs attention" list, approve or reject a held one, or change the hub's model
+        policy and models: a hub administrator, in a hub that is not archived.
 
         The hub role is checked before the archive. Listing the versions that need attention is `administer`.
         """
@@ -192,17 +206,26 @@ class HubAccess:
         _require_not_archived(access.hub)
         return access
 
-    async def answer_may_go_on(self, hub_id: UUID) -> bool:
-        """Whether an answer that is arriving may go on: the asker is still a member, then the hub is not archived.
+    async def answer_stopped_by(self, hub_id: UUID) -> HubAccessRefused | None:
+        """What stops an answer that is arriving, or None while it may go on: the asker is no longer a member, then
+        the hub is archived, then it is under maintenance.
 
-        Both are read from the database at this moment, not from a hub loaded earlier. Never refuses.
+        Each is read from the database at this moment, not from a hub loaded earlier. Never raises.
         """
         is_member = await self._session.scalar(
             select(exists().where(HubMembership.hub_id == hub_id, HubMembership.user_id == self._user_id))
         )
-        return bool(is_member) and not await self._session.scalar(
-            select(exists().where(Hub.id == hub_id, Hub.archived_at.is_not(None)))
-        )
+        if not is_member:
+            return NotAMember()
+        if await self._session.scalar(select(exists().where(Hub.id == hub_id, Hub.archived_at.is_not(None)))):
+            return HubArchived()
+        if await self.is_under_maintenance(hub_id):
+            return HubUnderMaintenance()
+        return None
+
+    async def is_under_maintenance(self, hub_id: UUID) -> bool:
+        """Whether the hub is under maintenance now; checks no access."""
+        return hub_id in await under_maintenance(self._session, self._model_giver, [hub_id])
 
     async def _changer(self, hub_id: UUID) -> Access:
         access = await self._member(hub_id)

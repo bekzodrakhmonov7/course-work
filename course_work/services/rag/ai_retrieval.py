@@ -7,13 +7,13 @@ message persistence.
 from typing import AsyncGenerator
 from uuid import UUID
 
+from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from course_work.models import Attachment, ChatMessage, ChatMessageRole, Page
 from course_work.schemas import ChatSource
-from course_work.services.ai.factory import get_llm
 from course_work.services.search_index import Passage, SearchIndex
 
 SYSTEM_PROMPT_TEMPLATE = """You are a helpful AI assistant for a knowledge management system. Use the following retrieved context from the user's knowledge base to answer their question. If the context doesn't contain enough information, say so honestly.
@@ -119,24 +119,20 @@ async def retrieve_context(
 
 
 async def stream_answer(
+    answering_model: BaseChatModel,
     passages: list[Passage],
     history: list[ChatMessage],
 ) -> AsyncGenerator[str, None]:
-    """AI Retrieval Logic: send prompt+context to LLM, yield answer tokens.
+    """AI Retrieval Logic: send prompt+context to the answering model `answering_model`, yield answer tokens.
 
-    Yields raw token strings (one per LLM chunk). Raises RuntimeError if
-    no LLM is configured.
+    Yields raw token strings (one per LLM chunk); raises whatever reaching the model raises.
     """
-    llm = get_llm()
-    if llm is None:
-        raise RuntimeError("No LLM configured. Set WIKI_AI_LLM_* env vars.")
-
     context = _format_passages(passages)
     system_msg = SystemMessage(content=SYSTEM_PROMPT_TEMPLATE.format(context=context))
     lc_history = _messages_to_lc(history)
     messages = [system_msg] + lc_history
 
-    async for chunk in llm.astream(messages):
+    async for chunk in answering_model.astream(messages):
         content = chunk.content if hasattr(chunk, "content") else str(chunk)
         # Some providers (e.g. Google Gemini) return content as a list of
         # content blocks: [{"type": "text", "text": "...", ...}]. Extract text.

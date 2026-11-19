@@ -15,7 +15,8 @@ import { parseApiDate, timeAgo } from "@/lib/utils";
 
 /**
  * The indexing overview, for system administrators: for every hub, how many versions wait, how many are delayed
- * and why, and how far a rebuild has come. Numbers and causes only, nothing of a hub's content (ADR-0008).
+ * and why, how far a rebuild has come, and how far the rebuild of a hub under maintenance has come. Numbers and
+ * causes only, nothing of a hub's content (ADR-0008).
  * "Try delayed work now" makes every delayed version due at once, for when the cause has been repaired.
  */
 export default function IndexingPage() {
@@ -91,6 +92,7 @@ export default function IndexingPage() {
                   <Th>Why</Th>
                   <Th>Delayed since</Th>
                   <Th>Rebuild</Th>
+                  <Th>Maintenance</Th>
                 </Tr>
               </Thead>
               <Tbody>
@@ -127,6 +129,14 @@ export default function IndexingPage() {
                     <Td className="text-[13px] text-[#434655]">
                       {hub.rebuild
                         ? `${hub.rebuild.done} of ${howMany(hub.rebuild.done + hub.rebuild.left, "version")} done`
+                        : "—"}
+                    </Td>
+                    <Td className={hub.maintenance ? "text-[13px] font-semibold text-[#0B1C30]" : "text-[13px] text-[#434655]"}>
+                      {hub.maintenance
+                        ? `Under maintenance: ${hub.maintenance.rebuilt} of ${howMany(
+                            hub.maintenance.rebuilt + hub.maintenance.left,
+                            "version"
+                          )} rebuilt`
                         : "—"}
                     </Td>
                   </Tr>

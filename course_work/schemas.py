@@ -10,9 +10,12 @@ from course_work.models import (
     HubMembership,
     HubRole,
     InvitationStatus,
+    ModelPolicy,
     TwoStepSignInRequirement,
     User,
 )
+from course_work.services.ai.factory import Use
+from course_work.services.ai.providers import Location, Purpose
 from course_work.services.attachments import is_image, is_searchable
 from course_work.services.indexing import IndexStatus
 from course_work.services.pages import (
@@ -229,6 +232,97 @@ class HubPublic(BaseModel):
     archived_at: datetime | None
     created_at: datetime
     updated_at: datetime
+
+
+class HubRead(HubPublic):
+    """A hub as a member reads it: with whether it is under maintenance, which every member is shown."""
+
+    under_maintenance: bool
+
+
+class ModelChoice(BaseModel):
+    """A registered model as a hub names it: its provider's name and its own."""
+
+    provider: str
+    name: str
+
+
+class RegisteredModel(ModelChoice):
+    purpose: Purpose
+    location: Location
+
+
+class ReplacedModel(ModelChoice):
+    """A hub's model replaced because its provider was switched off: for what it was used, and its name then."""
+
+    use: Use
+
+
+class MaintenanceProgress(BaseModel):
+    """How far the rebuild of a hub under maintenance has come, in current versions that have passages."""
+
+    # Those whose passages are by the hub's embedding model.
+    rebuilt: int
+    # Those whose passages are by another model.
+    left: int
+
+
+class HubModels(BaseModel):
+    """A hub's model policy and models, as its hub administrator reads them (FR-18)."""
+
+    policy: ModelPolicy
+    answering_model: ModelChoice
+    embedding_model: ModelChoice
+    # Null: the scan is made by the answering model.
+    scan_model: ModelChoice | None
+    # The registered models the hub may choose among under its policy.
+    models: list[RegisteredModel]
+    # How far the rebuild by the embedding model has come; null while the hub is not under maintenance.
+    maintenance: MaintenanceProgress | None
+    # The models replaced by the installation's defaults because their provider was switched off, as they were named,
+    # since its hub administrator last changed these settings.
+    replaced_models: list[ReplacedModel]
+
+
+class HubModelsChange(BaseModel):
+    """What a hub administrator changes of the hub's model policy and models; what is left out stays.
+
+    The policy is applied first, and the models are chosen under it.
+    """
+
+    policy: ModelPolicy | None = None
+    answering_model: ModelChoice | None = None
+    # Another one puts the hub under maintenance.
+    embedding_model: ModelChoice | None = None
+    # Null sets it to the answering model.
+    scan_model: ModelChoice | None = None
+
+
+class HubsByUse(BaseModel):
+    """How many hubs answer by a provider, scan by it and are indexed by it: counts only, no hub (ADR 0008)."""
+
+    answering: int
+    scan: int
+    embedding: int
+
+    @classmethod
+    def of(cls, counts: dict[Use, int]) -> Self:
+        return cls(**{use.value: count for use, count in counts.items()})
+
+
+class ProviderModelPublic(BaseModel):
+    name: str
+    purpose: Purpose
+
+
+class ProviderPublic(BaseModel):
+    """A registered provider as system administrators see it: never its key, the path of its key file or its address."""
+
+    name: str
+    location: Location
+    models: list[ProviderModelPublic]
+    switched_on: bool
+    hubs: HubsByUse
 
 
 class HubDirectoryEntry(BaseModel):
@@ -643,6 +737,8 @@ class IndexingOverviewHub(BaseModel):
     oldest_delayed_saved_at: datetime | None
     # How far a rebuild of the hub's current versions has come; null while none is in progress.
     rebuild: IndexingRebuildProgress | None
+    # How far the rebuild of a hub under maintenance has come; null while the hub is not under maintenance.
+    maintenance: MaintenanceProgress | None
 
 
 class IndexingOverview(BaseModel):

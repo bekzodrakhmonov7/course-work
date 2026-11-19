@@ -1,6 +1,6 @@
 """Measures how often the right passage reaches the assistant, with and without word search.
 
-Run by hand, with the embedding model from the usual settings (`.env`):
+Run by hand, with the embedding model it names (`EMBEDDING_MODEL` of `PROVIDER`), whatever the wiki is configured with:
 
     uv run python -m measurement.word_search
 
@@ -35,10 +35,24 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from course_work.config import get_settings
 from course_work.database import Base
 from course_work.models import Hub, Page, PageChunk, PageVersion
-from course_work.services.ai.factory import get_embedding
+from course_work.services.ai.factory import Use, build_client
+from course_work.services.ai.model_giver import ModelGiver
+from course_work.services.ai.providers import Model, Provider
 from course_work.services.search_index import DoclingExtractor, SearchIndex, words
 
 HERE = Path(__file__).parent
+
+# The model the measurement is made with, named here so that its numbers say what made them: BGE-M3 on the local
+# model runtime of the development setup.
+EMBEDDING_MODEL = Model("bge-m3", "embedding", dimensions=1024, default=True)
+PROVIDER = Provider(
+    name="ollama",
+    kind="ollama",
+    address="http://127.0.0.1:11434",
+    location="on_premises",
+    key_file=None,
+    models=(EMBEDDING_MODEL,),
+)
 SCRATCH_DATABASE = "word_search_measurement"
 KINDS = ("code", "abbreviation", "meaning")
 VARIANTS = ("meaning, 5", "meaning, 8", "both, 8")
@@ -161,8 +175,8 @@ async def _ask(sessions, model, questions: list[Question]) -> list[tuple[Questio
     index = SearchIndex(
         session_factory=sessions,
         extractor=DoclingExtractor(),
-        embeddings=lambda: model,
-        scan_model=lambda: None,
+        # Asked for the embedding model only: the measurement neither answers nor scans.
+        model_giver=ModelGiver((PROVIDER,), sessions, build=lambda *_: model),
         storage=None,
     )
     async with sessions() as session:
@@ -215,18 +229,10 @@ async def _ask(sessions, model, questions: list[Question]) -> list[tuple[Questio
 
 def main() -> int:
     """Run the measurement in this terminal. Returns the process's exit status."""
-    model = get_embedding()
-    if model is None:
-        print(
-            "No embedding model is configured, so nothing was measured: "
-            "set WIKI_AI_EMBEDDING_PROVIDER and WIKI_AI_EMBEDDING_MODEL (see .env.example).",
-            file=sys.stderr,
-        )
-        return 1
-    settings = get_settings()
-    print(f"Embedding model: {settings.ai_embedding_provider} {settings.ai_embedding_model}")
+    print(f"Embedding model: {EMBEDDING_MODEL.name} of {PROVIDER.name} at {PROVIDER.address}")
+    model = CachingQuotaWaitingEmbedding(build_client(PROVIDER, EMBEDDING_MODEL.name, Use.embedding))
     try:
-        results = asyncio.run(_measure(CachingQuotaWaitingEmbedding(model), load_questions()))
+        results = asyncio.run(_measure(model, load_questions()))
     except Unusable as unusable:
         print(f"Nothing was measured: {unusable}.", file=sys.stderr)
         return 1

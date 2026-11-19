@@ -9,7 +9,6 @@ an editor restores is in `test_an_editor_restores_a_deleted_page`.
 
 import uuid
 from datetime import datetime, timedelta
-from unittest.mock import patch
 
 from httpx import AsyncClient, Response
 from sqlalchemy import func, select
@@ -118,13 +117,12 @@ async def test_a_deleted_page_and_the_pages_under_it_answer_not_found_on_every_r
 
 
 async def _ask(client: AsyncClient, token: str, session_id: str, question: str) -> list[str]:
-    """Ask in the chat session with no language model; the texts of the sources the answer cites."""
-    with patch("course_work.services.rag.ai_retrieval.get_llm", return_value=None):
-        resp = await client.post(
-            f"/chat/sessions/{session_id}/messages",
-            headers={**auth_header(token), "Accept": "text/event-stream"},
-            json={"content": question},
-        )
+    """Ask in the chat session; the texts of the sources the answer cites."""
+    resp = await client.post(
+        f"/chat/sessions/{session_id}/messages",
+        headers={**auth_header(token), "Accept": "text/event-stream"},
+        json={"content": question},
+    )
     assert resp.status_code == 200, resp.text
     (sources,) = [event["sources"] for event in sse_events(resp.text) if event["type"] == "sources"]
     return [source["content"] for source in sources]

@@ -206,7 +206,11 @@ describe("createFakeApi: who may do what, as the server decides it", () => {
     expect(await as(systemAdministrator).hubs.directory()).toEqual([archived]);
     // The member's list of hubs and the hub itself say since when, and not who.
     expect(await as(hubAdministrator).hubs.list()).toEqual([{ ...hub, archived_at: archived.archived_at }]);
-    expect(await as(hubAdministrator).hubs.get(hub.id)).toEqual({ ...hub, archived_at: archived.archived_at });
+    expect(await as(hubAdministrator).hubs.get(hub.id)).toEqual({
+      ...hub,
+      archived_at: archived.archived_at,
+      under_maintenance: false,
+    });
 
     expect(await as(systemAdministrator).hubs.bringBack(hub.id)).toEqual(notArchived);
     expect(await as(systemAdministrator).hubs.directory()).toEqual([notArchived]);

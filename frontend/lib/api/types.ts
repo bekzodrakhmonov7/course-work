@@ -137,6 +137,66 @@ export interface MyHubRole {
   role: HubRole;
 }
 
+// ---- The hub's model policy and models (FR-18) ----
+
+/** A hub as a member reads it: with whether it is under maintenance, which every member is shown. */
+export interface HubRead extends HubPublic {
+  under_maintenance: boolean;
+}
+
+export type ModelPolicy = "local_only" | "any_configured_provider";
+/** What a registered model is for. */
+export type ModelPurpose = "answering" | "embedding";
+/** Where a provider runs, as the configuration declares it. */
+export type ProviderLocation = "on_premises" | "cloud";
+
+/** A registered model as a hub names it: its provider's name and its own. */
+export interface ModelChoice {
+  provider: string;
+  name: string;
+}
+
+export interface RegisteredModel extends ModelChoice {
+  purpose: ModelPurpose;
+  location: ProviderLocation;
+}
+
+/** A hub's model replaced by the installation's default because its provider was switched off, as it was named. */
+export interface ReplacedModel extends ModelChoice {
+  use: "answering" | "embedding" | "scan";
+}
+
+/** How far the rebuild of a hub under maintenance has come, in current versions that have passages. */
+export interface MaintenanceProgress {
+  rebuilt: number;
+  left: number;
+}
+
+/** A hub's model policy and models, as its hub administrators read them. */
+export interface HubModels {
+  policy: ModelPolicy;
+  answering_model: ModelChoice;
+  embedding_model: ModelChoice;
+  /** Null: the scan is made by the answering model. */
+  scan_model: ModelChoice | null;
+  /** The models the hub may choose among under its policy, switched-off providers' left out. */
+  models: RegisteredModel[];
+  /** Null while the hub is not under maintenance. */
+  maintenance: MaintenanceProgress | null;
+  /** Emptied by the hub administrator's next change. */
+  replaced_models: ReplacedModel[];
+}
+
+/** What a hub administrator changes; what is left out stays. The policy is applied first. */
+export interface HubModelsChange {
+  policy?: ModelPolicy;
+  answering_model?: ModelChoice;
+  /** Another one puts the hub under maintenance. */
+  embedding_model?: ModelChoice;
+  /** Null: the scan is made by the answering model. */
+  scan_model?: ModelChoice | null;
+}
+
 export interface HubMembershipPublic {
   hub_id: string;
   user_id: string;
@@ -208,6 +268,11 @@ export interface IndexingOverviewHub {
   oldest_delayed_saved_at: string | null;
   /** How far a rebuild of the hub's current versions has come; null while none is in progress. */
   rebuild: { done: number; left: number } | null;
+  /**
+   * How far the rebuild of a hub under maintenance has come, in current versions with passages; null while the hub
+   * is not under maintenance.
+   */
+  maintenance: MaintenanceProgress | null;
 }
 
 /** What system administrators see of indexing across the wiki (GLOSSARY "Indexing overview"). */
@@ -217,6 +282,24 @@ export interface IndexingOverview {
   /** Whether a version has been delayed for longer than `delay_notice_minutes` since its save: the notice is due. */
   delayed_too_long: boolean;
   delay_notice_minutes: number;
+}
+
+/** How many hubs answer by a provider, scan by it and are indexed by it: counts only, no hub (ADR-0008). */
+export interface HubsByUse {
+  answering: number;
+  /** A scan that follows the answering model counts for the answering model's provider. */
+  scan: number;
+  embedding: number;
+}
+
+/** A provider registered in the installation's configuration, as system administrators see it: no key, no path. */
+export interface ProviderPublic {
+  name: string;
+  location: ProviderLocation;
+  models: { name: string; purpose: ModelPurpose }[];
+  switched_on: boolean;
+  /** The hubs that use it now. */
+  hubs: HubsByUse;
 }
 
 export interface AttachmentPublic {
