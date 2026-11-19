@@ -41,8 +41,10 @@ NOT_FOUND_SENTENCE = 'I couldn\'t find an answer to this in the "{hub}" hub.'
 
 # The beginning of the mark the prompt teaches; its reason follows, then "]]".
 MARK = "[[NOT FOUND:"
+# At the beginning a mark is also told without the colon, in any letter case and with any spaces (`_loose`).
+_LOOSE_MARK = "[[NOTFOUND"
 _WHOLE_MARK = re.compile(r"\[\[NOT FOUND:.*?\]\]", re.S)
-_ONLY_A_MARK = re.compile(r"\s*\[\[NOT FOUND:(.*?)\]\]\s*", re.S)
+_ONLY_A_MARK = re.compile(r"\s*\[\[\s*NOT\s*FOUND\s*:?(.*?)\]\]\s*", re.S | re.I)
 
 
 class NotFound(Exception):
@@ -56,14 +58,18 @@ class NotFound(Exception):
 def _reason_of(written: str) -> NotFoundReason:
     """The reason of an answer that began with the mark; a reason not one of the two, or text after it, is unanswered."""
     whole = _ONLY_A_MARK.fullmatch(written)
-    reason = whole.group(1).strip() if whole else ""
+    reason = whole.group(1).strip().lower() if whole else ""
     return NotFoundReason(reason) if reason in {r.value for r in NotFoundReason} else NotFoundReason.unanswered
+
+
+def _loose(beginning: str) -> str:
+    """The beginning of an answer without spaces and in capitals, to be compared with `_LOOSE_MARK`."""
+    return re.sub(r"\s+", "", beginning).upper()
 
 
 def _without_marks(text: str) -> tuple[str, str]:
     """`text` with every whole mark cut out, split where a mark may yet begin: (what may be sent, what is held)."""
     text = _WHOLE_MARK.sub("", text)
-    # shortcut: a mark never closed holds back the rest of the answer until it ends; bound it if a model does that.
     held_from = text.find(MARK)
     if held_from < 0:
         held_from = next(
@@ -164,8 +170,8 @@ async def stream_answer(
 
     The beginning is held back until it is either text or the mark. On the mark
     nothing is yielded and NotFound is raised, once the model has finished. A
-    mark later in the answer is cut out of it. Raises RuntimeError if no LLM is
-    configured.
+    mark later in the answer is cut out of it, to the end if it is never closed.
+    Raises RuntimeError if no LLM is configured.
     """
     llm = get_llm()
     if llm is None:
@@ -193,13 +199,13 @@ async def stream_answer(
     pending = ""
     async for token in tokens:
         pending += token
-        beginning = pending.lstrip()
-        if beginning.startswith(MARK):
+        beginning = _loose(pending)
+        if beginning.startswith(_LOOSE_MARK):
             # The rest is read only to tell a mark with text after it.
             async for token in tokens:
                 pending += token
             raise NotFound(_reason_of(pending))
-        if not MARK.startswith(beginning):
+        if not _LOOSE_MARK.startswith(beginning):
             break
 
     # An answer: the loop above stopped where it began, and the same tokens go on here.
@@ -211,5 +217,6 @@ async def stream_answer(
             pending += await anext(tokens)
         except StopAsyncIteration:
             break
-    if pending:  # held back as a possible mark, but the answer ended before it became one
+    # Held back as the possible beginning of a mark, but the answer ended before it became one; a mark is never sent.
+    if pending and not pending.startswith(MARK):
         yield pending

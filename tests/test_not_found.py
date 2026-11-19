@@ -83,8 +83,9 @@ async def test_an_answer_that_begins_with_the_mark_reaches_the_asker_as_the_sent
         ["[[NOT FOUND: no idea]]"],
         ["[[NOT FOUND: unrelated]]", " The handbook says nothing of it."],
         ["[[NOT FOUND: unrelated"],
+        ["[[NOT FOUND]]"],
     ],
-    ids=["unanswered", "another reason", "text after it", "never closed"],
+    ids=["unanswered", "another reason", "text after it", "never closed", "no reason"],
 )
 async def test_a_mark_naming_unanswered_or_malformed_ends_not_found_unanswered_and_nothing_the_model_wrote_arrives(
     client: WikiClient, chunks: list[str]
@@ -96,6 +97,46 @@ async def test_a_mark_naming_unanswered_or_malformed_ends_not_found_unanswered_a
     assert [(e["type"], e["content"]) for e in events] == [("token", SENTENCE), ("done", None)]
     [record] = await records(client)
     assert (record.end, record.reason, record.model) == ("not_found", "unanswered", "fake-answering-model")
+
+
+@pytest.mark.parametrize(
+    "chunks",
+    [["[[NOT FOUND : unrelated]]"], ["[[Not ", "found: unrelated]]"], ["[[ not  FOUND:UNRELATED ]]"]],
+    ids=["space before the colon", "other letter case", "spaces and capitals"],
+)
+async def test_a_mark_written_loosely_at_the_beginning_ends_not_found_with_the_reason_it_names(
+    client: WikiClient, chunks: list[str]
+):
+    token, _, session_id = await handbook(client)
+
+    events, _ = await ask(client, token, session_id, "What about holidays?", chunks)
+
+    assert [(e["type"], e["content"]) for e in events] == [("token", SENTENCE), ("done", None)]
+    [record] = await records(client)
+    assert (record.end, record.reason) == ("not_found", "unrelated")
+
+
+async def test_a_mark_later_in_the_answer_never_closed_is_cut_out_to_the_end(client: WikiClient):
+    token, _, session_id = await handbook(client)
+
+    events, _ = await ask(client, token, session_id, "handbook", ["The handbook says", " [[NOT FOUND: unr", "elated"])
+
+    answer = "".join(e["content"] for e in events if e["type"] == "token")
+    assert answer == "The handbook says "
+    assert (await stored(client, token, session_id))[1][:2] == ("assistant", answer)
+    [record] = await records(client)
+    assert (record.end, record.answer) == ("answered", answer)
+
+
+async def test_a_model_that_writes_nothing_leaves_a_stored_message_without_the_sources_it_never_sent(
+    client: WikiClient,
+):
+    token, _, session_id = await handbook(client)
+
+    events, _ = await ask(client, token, session_id, "handbook", [])
+
+    assert [e["type"] for e in events] == ["done"]
+    assert (await stored(client, token, session_id))[1] == ("assistant", "", [])
 
 
 async def test_a_mark_after_the_answer_has_begun_is_cut_out_and_the_question_is_answered(client: WikiClient):

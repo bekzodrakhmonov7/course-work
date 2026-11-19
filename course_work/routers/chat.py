@@ -126,6 +126,7 @@ async def _stream_chat_response(
 
         reason = None
         full_response = ""
+        sent_sources = []  # the stored message keeps the sources the asker was sent, none if no answer came
         # The closeness limit is the first question's only: the history holds just the question asked now. A later
         # one is searched without the earlier exchanges and would lie far from every passage for that alone.
         first_question = len(history) == 1
@@ -139,8 +140,8 @@ async def _stream_chat_response(
                         yield NO_LONGER_A_MEMBER
                         return
                     if not full_response:  # only now is it known that an answer follows
-                        sources_json = [s.model_dump(mode="json") for s in sources]
-                        yield f"data: {json.dumps({'type': 'sources', 'sources': sources_json})}\n\n"
+                        sent_sources = [s.model_dump(mode="json") for s in sources]
+                        yield f"data: {json.dumps({'type': 'sources', 'sources': sent_sources})}\n\n"
                     full_response += token
                     record.answer = full_response
                     event = ChatStreamEvent(type="token", content=token)
@@ -165,7 +166,7 @@ async def _stream_chat_response(
             session_id=chat_session.id,
             role=ChatMessageRole.assistant,
             content=full_response,
-            sources=[] if reason else [s.model_dump(mode="json") for s in sources],
+            sources=sent_sources,
         )
         session.add(assistant_msg)
         await session.commit()
