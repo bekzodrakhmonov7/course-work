@@ -6,7 +6,7 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Any, Literal, NamedTuple
 from uuid import UUID
 
 from sqlalchemy import ColumnElement, delete, or_, select, update
@@ -82,6 +82,15 @@ class SyncOutcome:
     reason: str | None = None
     permanent: bool = False
     fragments: tuple[Fragment, ...] = ()
+
+
+class _Query(NamedTuple):
+    """A question in searchable form: its vector padded to the stored width, its real length, and the embedding model
+    that made it."""
+
+    vector: list[float]
+    dimension: int
+    model: Choice
 
 
 class QuestionNotEmbedded(Exception):
@@ -229,8 +238,12 @@ class SearchIndex:
         if query is None:
             return []
         async with self._sessions() as session:
-            by_meaning = await nearest_passages(session, hub_ids, *query, CANDIDATES)
-            by_words = await passages_holding_words(session, hub_ids, words(question), *query[1:], CANDIDATES)
+            by_meaning = await nearest_passages(
+                session, hub_ids, query.vector, query.dimension, query.model, CANDIDATES
+            )
+            by_words = await passages_holding_words(
+                session, hub_ids, words(question), query.dimension, query.model, CANDIDATES
+            )
         return joined_by_place(by_meaning, by_words, limit)
 
     async def meaning_search(self, question: str, hub_ids: Iterable[UUID], limit: int) -> list[Passage]:
@@ -244,7 +257,7 @@ class SearchIndex:
         if query is None:
             return []
         async with self._sessions() as session:
-            return await nearest_passages(session, hub_ids, *query, limit)
+            return await nearest_passages(session, hub_ids, query.vector, query.dimension, query.model, limit)
 
     async def word_search(self, question: str, hub_ids: Iterable[UUID], limit: int) -> list[Passage]:
         """Up to `limit` passages within `hub_ids` that hold at least one word of `question`, best first.
@@ -263,9 +276,9 @@ class SearchIndex:
         if query is None:
             return []
         async with self._sessions() as session:
-            return await passages_holding_words(session, hub_ids, question_words, *query[1:], limit)
+            return await passages_holding_words(session, hub_ids, question_words, query.dimension, query.model, limit)
 
-    async def _query(self, question: str, hub_ids: list[UUID]) -> tuple[list[float], int, Choice] | None:
+    async def _query(self, question: str, hub_ids: list[UUID]) -> _Query | None:
         """The question's vector by the hubs' embedding model, its real length and the model's provider and name; None
         for an empty hub set. Raises ValueError, asking no model, when the hubs have more than one embedding model (docs/adr/0014)."""
         if not hub_ids:
@@ -279,7 +292,7 @@ class SearchIndex:
             raise QuestionNotEmbedded(f"embedding provider failed ({type(exc).__name__})") from None
         # Stored vectors are padded to one width and remember their real length,
         # so the query is padded the same way and matched on its real length.
-        return pad_vector(raw_vector), len(raw_vector), Choice(given[0].provider, given[0].name)
+        return _Query(pad_vector(raw_vector), len(raw_vector), Choice(given[0].provider, given[0].name))
 
     # ----- implementation -----
 
