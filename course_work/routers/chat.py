@@ -7,12 +7,12 @@ from typing import AsyncGenerator
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
-from sqlalchemy import exists, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from course_work.archived_hubs import is_archived_now, require_takes_questions
-from course_work.deps import get_current_user, get_db, get_hub_or_404, get_search_index, require_hub_access
+from course_work.deps import get_current_user, get_db, get_hub_access, get_search_index
+from course_work.hub_access import HubAccess
 from course_work.models import ChatMessage, ChatMessageRole, ChatSession, HubMembership, User
 from course_work.schemas import (
     ChatMessageCreate,
@@ -61,21 +61,13 @@ async def _chat_session_or_404(db: AsyncSession, session_id: uuid.UUID, user: Us
 async def _stream_chat_response(
     search_index: SearchIndex,
     session: AsyncSession,
+    hub_access: HubAccess,
     chat_session: ChatSession,
     user_message: ChatMessage,
 ) -> AsyncGenerator[str, None]:
     # Flow: load history → retrieve context → stream LLM answer (or canned no-results)
-    hub_id, user_id = chat_session.hub_id, chat_session.user_id
-    is_member_now = select(
-        exists().where(HubMembership.hub_id == hub_id, HubMembership.user_id == user_id)
-    )
-
-    async def may_go_on() -> bool:
-        """Whether the asker is still a member of the hub and the hub is not archived.
-
-        Asked before each part of the answer is sent or kept.
-        """
-        return bool(await session.scalar(is_member_now)) and not await is_archived_now(session, hub_id)
+    # Whether the answer may go on is asked before each part of it is sent or kept.
+    hub_id = chat_session.hub_id
 
     try:
         result = await session.scalars(
@@ -92,7 +84,7 @@ async def _stream_chat_response(
             hub_id=chat_session.hub_id,
         )
 
-        if not await may_go_on():
+        if not await hub_access.answer_may_go_on(hub_id):
             yield NO_LONGER_A_MEMBER
             return
         yield f"data: {json.dumps({'type': 'sources','sources': [s.model_dump(mode='json') for s in sources]})}\n\n"
@@ -119,7 +111,7 @@ async def _stream_chat_response(
         full_response = ""
         try:
             async for token in stream_answer(passages, history):
-                if not await may_go_on():
+                if not await hub_access.answer_may_go_on(hub_id):
                     yield NO_LONGER_A_MEMBER
                     return
                 full_response += token
@@ -131,7 +123,7 @@ async def _stream_chat_response(
             return
 
         # The unfinished answer of someone removed meanwhile, or of a hub archived meanwhile, is not kept.
-        if not await may_go_on():
+        if not await hub_access.answer_may_go_on(hub_id):
             yield NO_LONGER_A_MEMBER
             return
         assistant_msg = ChatMessage(
@@ -169,10 +161,9 @@ async def create_chat_session(
     payload: ChatSessionCreate,
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
+    hub_access: HubAccess = Depends(get_hub_access),
 ):
-    hub = await get_hub_or_404(db, payload.hub_id)
-    await require_hub_access(db, payload.hub_id, user)
-    require_takes_questions(hub)
+    await hub_access.ask(payload.hub_id)
     session = ChatSession(
         user_id=user.id,
         title=payload.title,
@@ -230,11 +221,12 @@ async def create_chat_message(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
     search_index: SearchIndex = Depends(get_search_index),
+    hub_access: HubAccess = Depends(get_hub_access),
 ):
     # Refused before anything is stored: the owner must be a member of the chat session's hub now.
     chat_session = await _chat_session_or_404(db, session_id, user)
     # Nor is anything searched: no passage of an archived hub is found for a new question (docs/adr/0002).
-    require_takes_questions(await get_hub_or_404(db, chat_session.hub_id))
+    await hub_access.ask(chat_session.hub_id)
 
     # Save user message to Chat History DB
     user_msg = ChatMessage(
@@ -253,6 +245,6 @@ async def create_chat_message(
 
     # Return SSE stream
     return StreamingResponse(
-        _stream_chat_response(search_index, db, chat_session, user_msg),
+        _stream_chat_response(search_index, db, hub_access, chat_session, user_msg),
         media_type="text/event-stream",
     )

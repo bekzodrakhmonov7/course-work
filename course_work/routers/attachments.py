@@ -14,21 +14,10 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Request, Response, UploadFile, status
 from fastapi.routing import APIRoute
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from course_work.archived_hubs import require_to_change
-from course_work.deleted_pages import may_read
-from course_work.deps import (
-    HUB_READ_ROLES,
-    attachment_limits,
-    get_attachments,
-    get_current_user,
-    get_db,
-    get_hub_or_404,
-    get_pages,
-    require_hub_role,
-)
-from course_work.models import Attachment, HubMembership, HubRole, User
+from course_work.deps import attachment_limits, get_attachments, get_current_user, get_hub_access
+from course_work.hub_access import HubAccess
+from course_work.models import Attachment, User
 from course_work.rate_limit import limiter
 from course_work.schemas import AttachmentPublic, AttachmentVersionPublic
 from course_work.services.attachments import (
@@ -40,7 +29,6 @@ from course_work.services.attachments import (
     TooLarge,
     is_image,
 )
-from course_work.services.pages import Pages
 
 # What a multipart request may weigh beyond its file: boundaries and part headers.
 _FORM_MARGIN = 1 * MB
@@ -74,13 +62,6 @@ router = APIRouter(tags=["attachments"])
 _upload_router = APIRouter(route_class=_SizeGuardedRoute)
 
 
-async def _require_role(
-    session: AsyncSession, hub_id: UUID, user: User, roles: set[HubRole]
-) -> HubMembership:
-    await get_hub_or_404(session, hub_id)
-    return await require_hub_role(session, hub_id, user, roles)
-
-
 def encode_content_disposition(filename: str, disposition: str = "attachment") -> str:
     """RFC 6266 compliant Content-Disposition with percent-encoded filename*.
 
@@ -103,11 +84,11 @@ async def upload_attachment(
     hub_id: UUID,
     page_id: UUID,
     file: UploadFile = File(...),
-    session: AsyncSession = Depends(get_db),
     attachments: Attachments = Depends(get_attachments),
+    hub_access: HubAccess = Depends(get_hub_access),
     current_user: User = Depends(get_current_user),
 ) -> Attachment:
-    await require_to_change(session, hub_id, current_user)
+    await hub_access.change(hub_id)
     # One byte past the limit is enough for `Attachments` to refuse the file as
     # too large, whatever length the request declared, or none.
     data = await file.read(attachment_limits().largest_bytes + 1)
@@ -125,11 +106,10 @@ router.include_router(_upload_router)
 async def list_attachments(
     hub_id: UUID,
     page_id: UUID,
-    session: AsyncSession = Depends(get_db),
     attachments: Attachments = Depends(get_attachments),
-    current_user: User = Depends(get_current_user),
+    hub_access: HubAccess = Depends(get_hub_access),
 ) -> list[Attachment]:
-    await _require_role(session, hub_id, current_user, HUB_READ_ROLES)
+    await hub_access.read(hub_id)
     return await attachments.of_page(hub_id, page_id)
 
 
@@ -141,16 +121,15 @@ async def list_attachment_versions(
     hub_id: UUID,
     page_id: UUID,
     attachment_id: UUID,
-    session: AsyncSession = Depends(get_db),
     attachments: Attachments = Depends(get_attachments),
-    current_user: User = Depends(get_current_user),
+    hub_access: HubAccess = Depends(get_hub_access),
 ) -> list[ListedVersion]:
     """The attachment's versions, newest first, for every member who reads the page.
 
     Until a version can be newer than the current one (FR-08), every version has been current, so
     viewers list them all (docs/adr/0005).
     """
-    await _require_role(session, hub_id, current_user, HUB_READ_ROLES)
+    await hub_access.read(hub_id)
     return await attachments.versions(hub_id, page_id, attachment_id)
 
 
@@ -178,10 +157,8 @@ async def download_attachment(
     hub_id: UUID,
     page_id: UUID,
     attachment_id: UUID,
-    session: AsyncSession = Depends(get_db),
     attachments: Attachments = Depends(get_attachments),
-    pages: Pages = Depends(get_pages),
-    current_user: User = Depends(get_current_user),
+    hub_access: HubAccess = Depends(get_hub_access),
 ) -> Response:
     """The attachment's bytes: the one route they leave the wiki by (docs/adr/0004).
 
@@ -192,13 +169,12 @@ async def download_attachment(
     Everything else comes back as a download and is never kept. Of a deleted
     page, an image is served to whoever may read that page, and nothing else to anyone.
     """
-    membership = await _require_role(session, hub_id, current_user, HUB_READ_ROLES)
+    await hub_access.read(hub_id)
     try:
         download = await attachments.read(hub_id, page_id, attachment_id)
     except PageNotFound:
         # An image of a deleted page is for whoever may read that page; a document of one is for nobody.
-        if not await may_read(pages, hub_id, page_id, current_user, membership.role):
-            raise
+        await hub_access.read_deleted(hub_id, page_id)
         download = await attachments.read_image_of_deleted_page(hub_id, page_id, attachment_id)
     if not is_image(download.content_type):
         return _as_a_download(download)
@@ -222,16 +198,15 @@ async def download_attachment_version(
     page_id: UUID,
     attachment_id: UUID,
     version_number: int,
-    session: AsyncSession = Depends(get_db),
     attachments: Attachments = Depends(get_attachments),
-    current_user: User = Depends(get_current_user),
+    hub_access: HubAccess = Depends(get_hub_access),
 ) -> Response:
     """The bytes of one attachment version, checked as the attachment's own route checks them.
 
     Always a download, an image included, under a name that carries the version's number:
     an image is shown in a page through the attachment's own route only.
     """
-    await _require_role(session, hub_id, current_user, HUB_READ_ROLES)
+    await hub_access.read(hub_id)
     return _as_a_download(await attachments.read_version(hub_id, page_id, attachment_id, version_number))
 
 
@@ -256,9 +231,8 @@ async def delete_attachment(
     hub_id: UUID,
     page_id: UUID,
     attachment_id: UUID,
-    session: AsyncSession = Depends(get_db),
     attachments: Attachments = Depends(get_attachments),
-    current_user: User = Depends(get_current_user),
+    hub_access: HubAccess = Depends(get_hub_access),
 ) -> None:
-    await require_to_change(session, hub_id, current_user)
+    await hub_access.change(hub_id)
     await attachments.delete(hub_id, page_id, attachment_id)

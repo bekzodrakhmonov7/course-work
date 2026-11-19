@@ -1,17 +1,16 @@
-"""HTTP routes for the deleted pages of a hub: who may do what, and nothing else.
+"""HTTP routes for the deleted pages of a hub.
 
-Who may list, read and restore is decided in `course_work.deleted_pages`; the rules about
+Who may list, read and restore is asked of `course_work.hub_access`; the rules about
 deleted pages live in `course_work.services.pages`.
 """
 
 from uuid import UUID
 
 from fastapi import APIRouter, Depends
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from course_work.deleted_pages import may_restore, require_to_list, require_to_read, require_to_restore
-from course_work.deps import get_current_user, get_db, get_pages
-from course_work.models import Page, User
+from course_work.deps import get_hub_access, get_pages
+from course_work.hub_access import HubAccess
+from course_work.models import Page
 from course_work.schemas import DeletedPagePublic, DeletedPageRead, PagePublic
 from course_work.services.pages import Pages
 
@@ -21,39 +20,30 @@ router = APIRouter(prefix="/hubs/{hub_id}/deleted-pages", tags=["deleted pages"]
 @router.get("", response_model=list[DeletedPagePublic])
 async def list_deleted_pages(
     hub_id: UUID,
-    session: AsyncSession = Depends(get_db),
     pages: Pages = Depends(get_pages),
-    current_user: User = Depends(get_current_user),
+    hub_access: HubAccess = Depends(get_hub_access),
 ) -> list[DeletedPagePublic]:
-    membership = await require_to_list(session, hub_id, current_user)
-    return [
-        DeletedPagePublic.of(deleted)
-        for deleted in await pages.deleted(hub_id, lambda deleted: may_restore(deleted, current_user, membership.role))
-    ]
+    access = await hub_access.list_deleted(hub_id)
+    return [DeletedPagePublic.of(deleted) for deleted in await pages.deleted(hub_id, access.may_restore)]
 
 
 @router.get("/{page_id}", response_model=DeletedPageRead)
 async def read_deleted_page(
     hub_id: UUID,
     page_id: UUID,
-    session: AsyncSession = Depends(get_db),
     pages: Pages = Depends(get_pages),
-    current_user: User = Depends(get_current_user),
+    hub_access: HubAccess = Depends(get_hub_access),
 ) -> DeletedPageRead:
-    membership = await require_to_read(session, pages, hub_id, page_id, current_user)
-    return DeletedPageRead.of_tree(
-        await pages.read_deleted(hub_id, page_id),
-        lambda deleted: may_restore(deleted, current_user, membership.role),
-    )
+    access = await hub_access.read_deleted(hub_id, page_id)
+    return DeletedPageRead.of_tree(await pages.read_deleted(hub_id, page_id), access.may_restore)
 
 
 @router.post("/{page_id}/restore", response_model=PagePublic)
 async def restore_deleted_page(
     hub_id: UUID,
     page_id: UUID,
-    session: AsyncSession = Depends(get_db),
     pages: Pages = Depends(get_pages),
-    current_user: User = Depends(get_current_user),
+    hub_access: HubAccess = Depends(get_hub_access),
 ) -> Page:
-    await require_to_restore(session, pages, hub_id, page_id, current_user)
+    await hub_access.restore_deleted(hub_id, page_id)
     return await pages.restore_deleted(hub_id, page_id)
