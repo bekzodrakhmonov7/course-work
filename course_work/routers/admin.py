@@ -87,10 +87,15 @@ async def bring_hub_back(
     _: User = Depends(require_admin),
     session: AsyncSession = Depends(get_db),
     search_index: SearchIndex = Depends(get_search_index),
+    now: Callable[[], datetime] = Depends(get_now),
 ) -> HubDirectoryEntry:
     """Bring an archived hub back, whoever archived it. Its pages and attachments are indexed again afterwards."""
     await archived_hubs.bring_hub_back(
-        session, await get_hub_or_404(session, hub_id), search_index=search_index, defer=background_tasks.add_task
+        session,
+        await get_hub_or_404(session, hub_id),
+        search_index=search_index,
+        defer=background_tasks.add_task,
+        now=now,
     )
     return await _hub_directory_entry(session, hub_id)
 

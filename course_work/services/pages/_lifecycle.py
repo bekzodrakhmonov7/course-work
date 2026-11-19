@@ -12,9 +12,8 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from course_work.models import Deletion, Page, PageVersion, User
+from course_work.models import Deletion, IndexingWork, Page, PageVersion, User
 from course_work.services.attachments import Attachments
-from course_work.services.search_index import SearchIndex
 
 from ._content import sanitize_html
 from ._period import restorable_days
@@ -109,34 +108,29 @@ class Pages:
     a broken rule); who may do what is the caller's business.
 
     Each writing operation commits the session it was given, which also commits
-    whatever else the caller had pending in it, and then defers the follow-up
-    work: syncing the search index. Deleting and restoring a page defer nothing for
-    that page: the passages of a deleted page stay in the index and searching leaves
-    them out. Erasing defers erasing the bytes, then syncing the index.
+    whatever else the caller had pending in it. Every version is committed with
+    its indexing work, which the worker does (docs/adr/0013); nothing else is
+    written for the search index. Deleting and restoring a page write no work: the
+    passages of a deleted page stay in the index and searching leaves them out, and
+    erasing takes them along with the rows. Erasing defers erasing the bytes.
 
     Dependencies, handed in once:
       session       the request's database session
-      search_index  told about every page whose text changed or that was erased
       attachments   erases the bytes of the attachments on erased pages;
                     must work over the same session
-      defer         `defer(func, *args)` runs `await func(*args)` after the
-                    response is sent (FastAPI's `background_tasks.add_task`)
-      now           the clock deletions are dated and restoring is refused by
+      now           the clock deletions are dated, restoring is refused and
+                    indexing work is made due by
     """
 
     def __init__(
         self,
         session: AsyncSession,
         *,
-        search_index: SearchIndex,
         attachments: Attachments,
-        defer: Callable[..., None],
         now: Callable[[], datetime],
     ):
         self._session = session
-        self._search_index = search_index
         self._attachments = attachments
-        self._defer = defer
         self._now = now
 
     # ----- reading -----
@@ -434,11 +428,7 @@ class Pages:
         await self._session.execute(delete(Deletion).where(Deletion.id.in_(past_their_time)))
         await self._session.commit()
 
-        # Erasing goes first: deferred work stops at the first error, and
-        # erasing never raises, while a sync can.
         self._attachments.erase_later(erased_bytes)
-        for gone in erased:
-            self._defer(self._search_index.sync_page, gone)
 
     async def _tree(self, hub_id: UUID) -> _Tree:
         """Every page of the hub, deleted or not: its parent and its deletion, by its id."""
@@ -501,21 +491,20 @@ class Pages:
             .where(PageVersion.page_id == page.id, PageVersion.is_latest.is_(True))
             .values(is_latest=False)
         )
-        self._session.add(
-            PageVersion(
-                page_id=page.id,
-                version_number=(highest or 0) + 1,
-                title=page.title,
-                content=page.content,
-                created_by_id=author.id,
-                is_latest=True,
-            )
+        version = PageVersion(
+            page_id=page.id,
+            version_number=(highest or 0) + 1,
+            title=page.title,
+            content=page.content,
+            created_by_id=author.id,
+            is_latest=True,
         )
+        # Committed with the version or not at all: a version is never without its indexing work (docs/adr/0013).
+        self._session.add_all([version, IndexingWork(page_version=version, due_at=self._now())])
 
     async def _committed(self, hub_id: UUID, page_id: UUID) -> Page:
-        """Commit a change to the page's text, tell the search index, and return the page as stored."""
+        """Commit a change to the page's text, with its indexing work, and return the page as stored."""
         await self._session.commit()
-        self._defer(self._search_index.sync_page, page_id)
         return await self.get(hub_id, page_id)
 
 

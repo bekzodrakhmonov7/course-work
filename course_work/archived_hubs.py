@@ -13,7 +13,7 @@ from sqlalchemy import exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from course_work.deps import HUB_WRITE_ROLES, get_hub_or_404, require_hub_role
-from course_work.models import Attachment, Hub, HubMembership, Page, User
+from course_work.models import Attachment, Hub, HubMembership, IndexingWork, Page, PageVersion, User
 from course_work.services.search_index import SearchIndex
 
 
@@ -62,26 +62,35 @@ async def archive_hub(session: AsyncSession, hub: Hub, *, by: User, at: datetime
 
 
 async def bring_hub_back(
-    session: AsyncSession, hub: Hub, *, search_index: SearchIndex, defer: Callable[..., None]
+    session: AsyncSession,
+    hub: Hub,
+    *,
+    search_index: SearchIndex,
+    defer: Callable[..., None],
+    now: Callable[[], datetime],
 ) -> None:
     """Bring the archived hub back; who archived it and when is not kept. 409 for a hub that is not archived.
 
-    Indexing that came to run while the hub was archived did nothing, so the
-    indexing of every page and attachment of the hub is handed to `defer`
-    (FastAPI's `background_tasks.add_task`) again and what was cut off catches up.
+    Indexing that came to run while the hub was archived did nothing, so what was
+    cut off catches up: indexing work for the newest version of every page of the
+    hub is written with the change, and the indexing of every attachment is handed
+    to `defer` (FastAPI's `background_tasks.add_task`) again.
     """
     if not is_archived(hub):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This hub is not archived.")
     hub.archived_at = None
     hub.archived_by_id = None
-    page_ids = list(await session.scalars(select(Page.id).where(Page.hub_id == hub.id)))
+    newest_versions = await session.scalars(
+        select(PageVersion.id).join(Page, Page.id == PageVersion.page_id).where(
+            Page.hub_id == hub.id, PageVersion.is_latest.is_(True)
+        )
+    )
+    session.add_all(IndexingWork(page_version_id=version_id, due_at=now()) for version_id in newest_versions)
     attachment_ids = list(
         await session.scalars(
             select(Attachment.id).join(Page, Page.id == Attachment.page_id).where(Page.hub_id == hub.id)
         )
     )
     await session.commit()
-    for page_id in page_ids:
-        defer(search_index.sync_page, page_id)
     for attachment_id in attachment_ids:
         defer(search_index.sync_attachment, attachment_id)

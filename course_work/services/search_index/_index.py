@@ -34,7 +34,9 @@ class SyncOutcome:
                 while this sync ran; nothing was written, the sync scheduled by
                 that save or upload will write
     failed      extraction, the embedding provider or the download failed (see
-                `reason`); the passages already in the index were kept
+                `reason`); the passages already in the index were kept.
+                `permanent` when the content itself cannot be read, so that
+                trying again cannot help
     archived    the hub is archived; nothing was written, the passages already
                 in the index were kept
     """
@@ -42,6 +44,7 @@ class SyncOutcome:
     status: Literal["indexed", "cleared", "removed", "superseded", "failed", "archived"]
     passages: int = 0
     reason: str | None = None
+    permanent: bool = False
 
 
 @dataclass(frozen=True)
@@ -57,17 +60,19 @@ class PageRebuild:
 class _SyncFailed(Exception):
     """An expected failure inside a sync; becomes a `failed` outcome."""
 
-    def __init__(self, reason: str):
+    def __init__(self, reason: str, *, permanent: bool = False):
         super().__init__(reason)
         self.reason = reason
+        self.permanent = permanent
 
 
 class SearchIndex:
     """Keeps passages in step with pages and attachments, and finds them.
 
-    Call `sync_page` / `sync_attachment` after the change is committed (a
-    background task is the usual place): each makes the index match what is
-    stored now, so the same call serves create, save, restore and delete. Sync
+    Call `sync_page` / `sync_attachment` after the change is committed (the
+    indexing worker calls `sync_page`, a background task `sync_attachment`):
+    each makes the index match what is stored now, so the same call serves
+    create, save, restore and delete. Sync
     never raises for extraction, provider or storage failures; it returns a
     `failed` outcome, logs it, and leaves the existing passages in place.
 
@@ -105,8 +110,8 @@ class SearchIndex:
         to it (attachments included) is removed.
 
         In an archived hub nothing is written: work that was waiting when the
-        hub was archived does nothing, and whoever brings the hub back syncs
-        its pages and attachments again.
+        hub was archived does nothing, and bringing the hub back writes indexing
+        work for its pages and syncs its attachments again.
         """
         return await _outcome("page", page_id, self._sync_page(page_id, skip_archived=True))
 
@@ -283,7 +288,7 @@ class SearchIndex:
         try:
             return await asyncio.to_thread(extract, *args)
         except ExtractionError as exc:
-            raise _SyncFailed(str(exc)) from exc
+            raise _SyncFailed(str(exc), permanent=True) from exc
 
     async def _embed(self, texts: list[str]) -> tuple[list[list[float]], int]:
         """Padded vectors for `texts` and their real length; nothing to embed gives ([], 0)."""
@@ -338,4 +343,4 @@ async def _outcome(kind: str, subject_id: UUID, sync: Awaitable[SyncOutcome]) ->
             failure.reason,
             exc_info=failure.__cause__,
         )
-        return SyncOutcome("failed", reason=failure.reason)
+        return SyncOutcome("failed", reason=failure.reason, permanent=failure.permanent)
