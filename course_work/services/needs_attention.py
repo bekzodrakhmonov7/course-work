@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import Update, and_, or_, select, update
+from sqlalchemy import Update, and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from course_work.models import (
@@ -55,6 +55,10 @@ class Entry:
 
 class NotOnTheList(Exception):
     """The version is not on the hub's list."""
+
+
+class Overtaken(Exception):
+    """The held version is no longer the newest of its page or attachment: a newer save overtook it."""
 
 
 async def needs_attention(session: AsyncSession, hub_id: UUID) -> list[Entry]:
@@ -132,8 +136,16 @@ async def take_off_the_list(session: AsyncSession, hub_id: UUID, version_id: UUI
 
 async def approve(session: AsyncSession, hub_id: UUID, version_id: UUID, *, by: User, now: datetime) -> None:
     """Approve the held version as a whole, and commit: its work is due `now` again, to resume at embedding without
-    being scanned. `NotOnTheList` unless it is on the list as held."""
-    entry = await _on_the_list(session, hub_id, version_id, IndexingState.held)
+    being scanned, and its fragments are approved for its page or attachment, so that they hold no later version of
+    it. `Overtaken` if a newer save overtook it, and nothing is approved; `NotOnTheList` unless it is on the list as
+    held."""
+    try:
+        entry = await _on_the_list(session, hub_id, version_id, IndexingState.held)
+    except NotOnTheList:
+        if await _is_held_in(session, hub_id, version_id):
+            raise Overtaken() from None
+        raise
+    # The fragments stay on the work, and its being approved approves them (`SearchIndex.make_current`).
     await session.execute(
         _held_work_of(version_id).values(state=IndexingState.queued, approved=True, attempts=0, due_at=now)
     )
@@ -175,6 +187,26 @@ async def _on_the_list(session: AsyncSession, hub_id: UUID, version_id: UUID, st
         if entry.version_id == version_id and entry.state == state:
             return entry
     raise NotOnTheList()
+
+
+async def _is_held_in(session: AsyncSession, hub_id: UUID, version_id: UUID) -> bool:
+    """Whether the version's work is held, on a page of the hub that is not deleted, whether it is the newest of its
+    page or attachment or not."""
+    held = await session.scalar(
+        select(IndexingWork.id)
+        .outerjoin(PageVersion, PageVersion.id == IndexingWork.page_version_id)
+        .outerjoin(AttachmentVersion, AttachmentVersion.id == IndexingWork.attachment_version_id)
+        .outerjoin(Attachment, Attachment.id == AttachmentVersion.attachment_id)
+        .join(Page, Page.id == func.coalesce(PageVersion.page_id, Attachment.page_id))
+        .where(
+            IndexingWork.state == IndexingState.held,
+            or_(IndexingWork.page_version_id == version_id, IndexingWork.attachment_version_id == version_id),
+            Page.hub_id == hub_id,
+            Page.deletion_id.is_(None),
+        )
+        .limit(1)
+    )
+    return held is not None
 
 
 def _held_work_of(version_id: UUID) -> Update:
