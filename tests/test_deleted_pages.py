@@ -90,6 +90,8 @@ async def test_a_deleted_page_and_the_pages_under_it_answer_not_found_on_every_r
     attachment = await _attach(client, ann, hub_id, child)
     await _attach(client, ann, hub_id, child, data=b"newer notes")
     stored_bytes = client.storage.paths
+    # Current, so that the viewer is served them too until they are deleted.
+    await run_the_worker(client)
 
     await _delete(client, admin, hub_id, top)
 

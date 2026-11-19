@@ -6,6 +6,7 @@ whose names start with an underscore are its implementation.
 
 from ._lifecycle import (
     AlreadyLatest,
+    CurrentPage,
     DeletedPage,
     DeletedTree,
     InvalidMove,
@@ -22,6 +23,7 @@ __all__ = [
     "RESTORABLE_DAYS_AT_LEAST",
     "RESTORABLE_DAYS_AT_MOST",
     "AlreadyLatest",
+    "CurrentPage",
     "DeletedPage",
     "DeletedTree",
     "InvalidMove",

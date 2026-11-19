@@ -14,7 +14,13 @@ from course_work.models import (
     User,
 )
 from course_work.services.attachments import is_image, is_searchable
-from course_work.services.pages import RESTORABLE_DAYS_AT_LEAST, RESTORABLE_DAYS_AT_MOST, DeletedPage, DeletedTree
+from course_work.services.pages import (
+    RESTORABLE_DAYS_AT_LEAST,
+    RESTORABLE_DAYS_AT_MOST,
+    CurrentPage,
+    DeletedPage,
+    DeletedTree,
+)
 from course_work.services.two_step_sign_in import REMEMBERED_BROWSER_DAYS_AT_LEAST, REMEMBERED_BROWSER_DAYS_AT_MOST
 
 
@@ -310,7 +316,21 @@ class PagePublic(BaseModel):
     created_at: datetime
     updated_at: datetime
     attachments: list["AttachmentPublic"] = Field(default_factory=list)
+    # The number of the version served. To editors and hub administrators that is the newest version,
+    # and `current_version_number` is the one answers come from (None while there is none).
     latest_version_number: int | None = None
+    current_version_number: int | None = None
+
+    @classmethod
+    def of_current(cls, current: CurrentPage) -> Self:
+        """The page as a viewer is served it: its current version, and nothing of a newer one."""
+        return cls.model_validate(current.page).model_copy(
+            update={
+                "content": current.version.content,
+                "latest_version_number": current.version.version_number,
+                "parent_id": None if current.top_level else current.page.parent_id,
+            }
+        )
 
 
 class DeletedPagePublic(BaseModel):

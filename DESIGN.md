@@ -201,6 +201,7 @@ Editor uses a **minimal full-width** layout:
 - Page path above the title: the pages above this one from the top of the hub, each a link, `text-[13px]`, separated by chevron_right; it leaves out the current page and is absent on a top-level page
 - Page title (h1, `text-2xl`)
 - Metadata line: last updated time, author, version history dropdown (`text-[13px]`)
+- Under it, for editors and hub administrators while the newest version is not current: "The assistant still answers from version N.", or "The assistant does not answer from this page yet." while the page has no current version (Body XS, On Surface Variant, with an info icon in Secondary). Viewers read the current version and see nothing of it
 - HTML rendered content: `max-w-5xl`, 13px body, compact heading scale
 - Under the content, the page's attachments, for every member: the heading "Attachments" (Label SM, Secondary, uppercase), then a card with one row per attachment: the name (Body XS, On Surface), the size and, for more than one, "N versions" (Body XS, Secondary), and a download icon button. A row opens to its attachment versions on Surface Container Low, newest first: "Version N", a Tertiary "Current" badge on the current one, uploader, time, size and a download. A page without attachments says "This page has no attachments."; a refused request shows its message in the error banner
 - Beside the name of an attachment whose attachment type is not searchable, editors and hub administrators (not viewers) see a "not searchable" pill: Label SM, Secondary on Surface Container High

@@ -26,9 +26,9 @@ from course_work.services.pages import Pages
 router = APIRouter(prefix="/hubs/{hub_id}/pages", tags=["pages"])
 
 
-async def _require(session: AsyncSession, hub_id: UUID, user: User, roles: set[HubRole]) -> None:
+async def _require(session: AsyncSession, hub_id: UUID, user: User, roles: set[HubRole]) -> HubRole:
     await get_hub_or_404(session, hub_id)
-    await require_hub_role(session, hub_id, user, roles)
+    return (await require_hub_role(session, hub_id, user, roles)).role
 
 
 @router.post("", response_model=PagePublic, status_code=status.HTTP_201_CREATED)
@@ -49,8 +49,10 @@ async def list_pages(
     session: AsyncSession = Depends(get_db),
     pages: Pages = Depends(get_pages),
     current_user: User = Depends(get_current_user),
-) -> list[Page]:
-    await _require(session, hub_id, current_user, HUB_READ_ROLES)
+) -> list[Page] | list[PagePublic]:
+    # A viewer is served pages at their current version, editors and hub administrators at their newest (docs/adr/0005).
+    if await _require(session, hub_id, current_user, HUB_READ_ROLES) == HubRole.viewer:
+        return [PagePublic.of_current(current) for current in await pages.current_of_hub(hub_id)]
     return await pages.of_hub(hub_id)
 
 
@@ -61,8 +63,9 @@ async def read_page(
     session: AsyncSession = Depends(get_db),
     pages: Pages = Depends(get_pages),
     current_user: User = Depends(get_current_user),
-) -> Page:
-    await _require(session, hub_id, current_user, HUB_READ_ROLES)
+) -> Page | PagePublic:
+    if await _require(session, hub_id, current_user, HUB_READ_ROLES) == HubRole.viewer:
+        return PagePublic.of_current(await pages.current(hub_id, page_id))
     return await pages.get(hub_id, page_id)
 
 
@@ -93,9 +96,15 @@ async def list_page_versions(
     session: AsyncSession = Depends(get_db),
     pages: Pages = Depends(get_pages),
     current_user: User = Depends(get_current_user),
-) -> list[PageVersion]:
-    await _require(session, hub_id, current_user, HUB_READ_ROLES)
-    return await pages.versions(hub_id, page_id)
+) -> list[PageVersion] | list[PageVersionPublic]:
+    if await _require(session, hub_id, current_user, HUB_READ_ROLES) != HubRole.viewer:
+        return await pages.versions(hub_id, page_id)
+    # A viewer lists the versions that have been current, the current one as the latest they can see.
+    current = await pages.current(hub_id, page_id)
+    return [
+        PageVersionPublic.model_validate(version).model_copy(update={"is_latest": version.id == current.version.id})
+        for version in await pages.versions(hub_id, page_id, been_current_only=True)
+    ]
 
 
 @router.post("/{page_id}/versions/{version_id}/restore", response_model=PagePublic)

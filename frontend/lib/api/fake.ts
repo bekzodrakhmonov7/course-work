@@ -72,6 +72,13 @@ export interface FakeApiState {
   /** The id of the deletion each deleted page belongs to, by the page's id. */
   deletedPages: Record<string, string>;
   versions: PageVersionPublic[];
+  /**
+   * What a viewer is served of each page whose newest version is not current yet: its current version, or null
+   * while it has none. A page not named here is current at its newest version. `makeCurrent` empties it.
+   */
+  currentVersions: Record<string, { version_number: number; content: string } | null>;
+  /** The ids of the page versions that have not been current: saved since the last `makeCurrent`, or skipped. */
+  neverCurrent: string[];
   members: HubMembershipPublic[];
   /** The id of the user who archived each archived hub, by the hub's id. */
   archivedBy: Record<string, string>;
@@ -119,6 +126,11 @@ export interface FakeApiState {
 
 export interface FakeApi extends ApiClient {
   state: FakeApiState;
+  /**
+   * The worker's step: the newest version of every page becomes current. A version saved before it on the same page
+   * and not current yet is skipped: it never becomes current.
+   */
+  makeCurrent: () => void;
 }
 
 /** Where `FakeApiState.attachmentBytes` keeps the bytes of one attachment version. */
@@ -181,6 +193,8 @@ export function fakeMembership(hubId: string, userId: string, role: HubRole = "v
 }
 
 export function fakePage(overrides: Partial<PagePublic> = {}): PagePublic {
+  // Seeded current at its newest version unless told otherwise.
+  const latest = overrides.latest_version_number ?? 1;
   return {
     id: nextId("page"),
     hub_id: "hub-1",
@@ -194,7 +208,8 @@ export function fakePage(overrides: Partial<PagePublic> = {}): PagePublic {
     created_at: now(),
     updated_at: now(),
     attachments: [],
-    latest_version_number: 1,
+    latest_version_number: latest,
+    current_version_number: latest,
     ...overrides,
   };
 }
@@ -230,6 +245,8 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     deletions: [],
     deletedPages: {},
     versions: [],
+    currentVersions: {},
+    neverCurrent: [],
     members: [],
     archivedBy: {},
     attachments: [],
@@ -351,6 +368,52 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     if (!state.pages.some((p) => p.hub_id === hubId && p.id === parentId && !isDeleted(p))) {
       throw new ApiError("Parent page not found in this hub", 404);
     }
+  };
+  /** Whether the caller is a viewer of the hub. shortcut: a caller who is no member of it reads as an editor. */
+  const isViewer = (hubId: string): boolean =>
+    state.members.some((m) => m.hub_id === hubId && m.user_id === state.currentUser?.id && m.role === "viewer");
+  /** Whether a viewer is served the page: it has a current version. */
+  const isShownToViewers = (p: PagePublic): boolean => state.currentVersions[p.id] !== null;
+  /** The page as a viewer is served it: at its current version, at the top of the hub while its parent has none. */
+  const asCurrent = (p: PagePublic): PagePublic => {
+    const current = state.currentVersions[p.id];
+    const parent = state.pages.find((q) => q.id === p.parent_id);
+    return {
+      ...p,
+      content: current?.content ?? p.content,
+      latest_version_number: current?.version_number ?? p.latest_version_number,
+      current_version_number: current?.version_number ?? p.latest_version_number,
+      parent_id: parent && isShownToViewers(parent) ? p.parent_id : null,
+    };
+  };
+  /** The page as the caller is served it: a viewer at its current version, anyone else at its newest. */
+  const pageFor = (hubId: string, id: string): PagePublic => {
+    const p = page(hubId, id);
+    if (!isViewer(hubId)) return p;
+    return isShownToViewers(p) ? asCurrent(p) : raise(notFound("Page"));
+  };
+  /** Make `content` the page's text, as its newest version by `author`; the version it had stays current until `makeCurrent`. */
+  const appendVersion = (p: PagePublic, author: UserPublic, content: string): void => {
+    if (!(p.id in state.currentVersions)) {
+      state.currentVersions[p.id] = { version_number: p.latest_version_number ?? 0, content: p.content };
+    }
+    p.content = content;
+    const pageVersions = state.versions.filter((v) => v.page_id === p.id);
+    const number = Math.max(p.latest_version_number ?? 0, ...pageVersions.map((v) => v.version_number)) + 1;
+    pageVersions.forEach((v) => (v.is_latest = false));
+    const version = fakeVersion({
+      page_id: p.id,
+      version_number: number,
+      title: p.title,
+      content: p.content,
+      created_by_id: author.id,
+      created_by: briefOf(author),
+      is_latest: true,
+    });
+    state.versions.push(version);
+    state.neverCurrent.push(version.id);
+    p.latest_version_number = number;
+    p.current_version_number = state.currentVersions[p.id]?.version_number ?? null;
   };
   /** The page's id and the ids of every page below it, deleted or not. */
   const withPagesUnder = (pageId: string): string[] => [pageId, ...pagesUnder(state.pages, pageId)];
@@ -641,6 +704,15 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
 
   const api: FakeApi = {
     state,
+    makeCurrent: () => {
+      for (const p of state.pages) {
+        if (!(p.id in state.currentVersions)) continue;
+        const newest = state.versions.find((v) => v.page_id === p.id && v.version_number === p.latest_version_number);
+        state.neverCurrent = state.neverCurrent.filter((id) => id !== newest?.id);
+        p.current_version_number = p.latest_version_number;
+        delete state.currentVersions[p.id];
+      }
+    },
     auth: {
       signIn: async ({ email, password, code, remember_browser, remembered_browser_token }) => {
         const address = email.toLowerCase();
@@ -859,8 +931,13 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
       },
     },
     pages: {
-      list: async (hubId) => (requireUser(), hub(hubId), state.pages.filter((p) => p.hub_id === hubId && !isDeleted(p))),
-      get: async (hubId, pageId) => (requireUser(), page(hubId, pageId)),
+      list: async (hubId) => {
+        requireUser();
+        hub(hubId);
+        const inView = state.pages.filter((p) => p.hub_id === hubId && !isDeleted(p));
+        return isViewer(hubId) ? inView.filter(isShownToViewers).map(asCurrent) : inView;
+      },
+      get: async (hubId, pageId) => (requireUser(), pageFor(hubId, pageId)),
       create: async (hubId, payload) => {
         const user = requireUser();
         requireToChange(hubId);
@@ -871,7 +948,10 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
           content: payload.content ?? "",
           parent_id: payload.parent_id ?? null,
           created_by_id: user.id,
+          latest_version_number: 0,
         });
+        state.currentVersions[created.id] = null;
+        appendVersion(created, user, created.content);
         state.pages.push(created);
         return created;
       },
@@ -888,7 +968,10 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
             throw new ApiError("Cannot set a descendant page as parent", 400);
           }
         }
-        Object.assign(target, payload, { updated_at: now() });
+        const { content, ...rest } = payload;
+        Object.assign(target, rest, { updated_at: now() });
+        // As on the server, only a change of the text writes a version; a rename or a move does not.
+        if (content !== undefined && content !== target.content) appendVersion(target, requireUser(), content);
         return target;
       },
       remove: async (hubId, pageId) => {
@@ -908,33 +991,24 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         for (const id of withPagesUnder(target.id)) state.deletedPages[id] ??= deletion.id;
         erasePastTheirTime();
       },
-      versions: async (hubId, pageId) => (requireUser(), page(hubId, pageId), state.versions.filter((v) => v.page_id === pageId)),
+      versions: async (hubId, pageId) => {
+        requireUser();
+        const served = pageFor(hubId, pageId);
+        const versions = state.versions.filter((v) => v.page_id === pageId);
+        if (!isViewer(hubId)) return versions;
+        // A viewer lists the versions that have been current, the current one as the latest they can see.
+        return versions
+          .filter((v) => !state.neverCurrent.includes(v.id))
+          .map((v) => ({ ...v, is_latest: v.version_number === served.latest_version_number }));
+      },
       restoreVersion: async (hubId, pageId, versionId) => {
         const user = requireUser();
         requireChangeable(hubId);
         const target = page(hubId, pageId);
         const version = state.versions.find((v) => v.id === versionId) ?? raise(notFound("Version"));
         // Restoring creates a new version rather than rewriting history.
-        const pageVersions = state.versions.filter((v) => v.page_id === pageId);
-        const nextNumber = Math.max(0, ...pageVersions.map((v) => v.version_number)) + 1;
-        pageVersions.forEach((v) => (v.is_latest = false));
-        state.versions.push(
-          fakeVersion({
-            page_id: pageId,
-            version_number: nextNumber,
-            title: version.title,
-            content: version.content,
-            created_by_id: user.id,
-            created_by: { id: user.id, email: user.email, full_name: user.full_name },
-            is_latest: true,
-          })
-        );
-        Object.assign(target, {
-          title: version.title,
-          content: version.content,
-          latest_version_number: nextNumber,
-          updated_at: now(),
-        });
+        Object.assign(target, { title: version.title, updated_at: now() });
+        appendVersion(target, user, version.content);
         return target;
       },
     },

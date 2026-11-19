@@ -6,7 +6,7 @@ Who may read it is still decided by its hub administrators, and bringing the hub
 import pytest
 from httpx import AsyncClient, Response
 
-from tests.api import add_user
+from tests.api import add_user, run_the_worker
 from tests.hubs import add_member, assign_member, create_hub, hub_roles, remove_member
 from tests.test_archiving_hubs import archive, bring_back
 from tests.test_auth_hubs_pages import (  # noqa: F401  (client and fake_storage are fixtures)
@@ -28,7 +28,7 @@ PDF = b"%PDF-1.4\n%notes"
 async def _hub_with_content(client: AsyncClient) -> dict:
     """A hub with a hub administrator (a system administrator too), an editor, a viewer and an outsider.
 
-    It holds a page "Doc" in two versions with an attachment, and a page "Other".
+    It holds a page "Doc" in two versions with an attachment, and a page "Other", all indexed.
     """
     ctx = await _setup_hub_with_members(client)
     hub_id, headers = ctx["hub_id"], auth_header(ctx["editor_token"])
@@ -46,6 +46,8 @@ async def _hub_with_content(client: AsyncClient) -> dict:
         f"{page_url}/attachments", headers=headers, files={"file": ("notes.pdf", PDF, "application/pdf")}
     )
     assert uploaded.status_code == 201, uploaded.text
+    # Its pages are current, so that a viewer reads them too.
+    await run_the_worker(client)
     return {
         **ctx,
         "pages_url": pages_url,
