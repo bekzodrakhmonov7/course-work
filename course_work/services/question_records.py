@@ -1,0 +1,64 @@
+"""How long question records are kept: one period for the whole wiki, and the removal of records past their time."""
+
+import asyncio
+import logging
+from collections.abc import Callable
+from datetime import datetime
+
+from sqlalchemy import delete, select
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from course_work.models import QuestionRecord, QuestionRecordsPeriod, User
+
+logger = logging.getLogger(__name__)
+
+# For how many days a question record is kept, counted from when the question was asked,
+# until a system administrator sets another period.
+KEPT_DAYS = 180
+# The bounds of the period a system administrator sets.
+KEPT_DAYS_AT_LEAST = 1
+KEPT_DAYS_AT_MOST = 3650
+# How often the worker removes the records whose time has passed.
+REMOVING_EVERY_SECONDS = 3600
+_ID = 1
+
+
+async def kept_days(session: AsyncSession) -> int:
+    """The period in force: what a system administrator set, or `KEPT_DAYS` until one does."""
+    days = await session.scalar(select(QuestionRecordsPeriod.days).where(QuestionRecordsPeriod.id == _ID))
+    return KEPT_DAYS if days is None else days
+
+
+async def set_kept_days(session: AsyncSession, days: int, *, by: User) -> None:
+    """Set the period for records made from now on. Commits.
+
+    A record already made keeps the time it was given. The caller has checked
+    that `by` is a system administrator and that `days` is within its bounds.
+    """
+    email = by.email
+    await session.execute(
+        insert(QuestionRecordsPeriod)
+        .values(id=_ID, days=days)
+        .on_conflict_do_update(index_elements=[QuestionRecordsPeriod.id], set_={"days": days})
+    )
+    await session.commit()
+    logger.warning("Period of keeping question records set to %d days by %r", days, email)
+
+
+async def remove_past_their_time(session: AsyncSession, now: datetime) -> None:
+    """Remove for good every question record of the wiki whose time has passed, archived hubs included. Commits."""
+    await session.execute(delete(QuestionRecord).where(QuestionRecord.kept_until <= now))
+    await session.commit()
+
+
+async def keep_removing(sessions: async_sessionmaker[AsyncSession], now: Callable[[], datetime]) -> None:
+    """Remove the records past their time every `REMOVING_EVERY_SECONDS`, for ever: the worker's second job."""
+    while True:
+        try:
+            async with sessions() as session:
+                await remove_past_their_time(session, now())
+        except Exception:
+            # The database is out of reach: tried again next time.
+            logger.exception("Question records: removing those past their time failed")
+        await asyncio.sleep(REMOVING_EVERY_SECONDS)

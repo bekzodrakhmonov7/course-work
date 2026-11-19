@@ -5,14 +5,17 @@
 It takes the indexing work that saving a page or uploading an attachment writes
 and does it, until it is stopped. Several may run at once over the same
 database; none is needed for pages to be saved or files uploaded, only for them
-to become current and searchable.
+to become current and searchable. Beside it, every hour, it removes the question
+records whose time to be kept has passed.
 """
 
 import asyncio
 import logging
 from datetime import UTC, datetime
+from functools import partial
 
 from course_work.services.indexing import IndexingWorker
+from course_work.services.question_records import keep_removing
 
 
 async def _run() -> None:
@@ -29,11 +32,10 @@ async def _run() -> None:
         scan_model=get_scan_model,
         storage=get_storage_service(),
     )
-    worker = IndexingWorker(
-        session_factory=AsyncSessionLocal, search_index=search_index, now=lambda: datetime.now(UTC)
-    )
+    now = partial(datetime.now, UTC)
+    worker = IndexingWorker(session_factory=AsyncSessionLocal, search_index=search_index, now=now)
     try:
-        await worker.run()
+        await asyncio.gather(worker.run(), keep_removing(AsyncSessionLocal, now))
     finally:
         await engine.dispose()
 

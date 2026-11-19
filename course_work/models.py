@@ -580,7 +580,7 @@ class QuestionRecord(Base):
     """The organisation's account of one question asked in a chat session (GLOSSARY "Question record").
 
     Written once, when the question ends, and never changed. It points at no chat session: it stays when the
-    asker deletes theirs, leaves the hub or is deactivated.
+    asker deletes theirs, leaves the hub or is deactivated. The worker removes it for good once `kept_until` has passed.
     """
 
     __tablename__ = "question_records"
@@ -599,3 +599,14 @@ class QuestionRecord(Base):
     asked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     took_ms: Mapped[int] = mapped_column(Integer)
     end: Mapped[QuestionEnd] = mapped_column(Enum(QuestionEnd, native_enum=False, length=16))
+    # Until when it is kept: the period in force when it is made, counted from `asked_at`, and never changed.
+    kept_until: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+
+
+class QuestionRecordsPeriod(Base):
+    """For how many days a question record is kept, wiki-wide. One row at most, with id 1; none means it was never set."""
+
+    __tablename__ = "question_records_period"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    days: Mapped[int] = mapped_column(Integer)

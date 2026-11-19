@@ -4,7 +4,7 @@ import json
 import logging
 import time
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import AsyncGenerator, Callable
 
 import anyio
@@ -27,6 +27,7 @@ from course_work.schemas import (
     ChatSessionRename,
     ChatStreamEvent,
 )
+from course_work.services.question_records import kept_days
 from course_work.services.rag.ai_retrieval import NO_RESULTS_MESSAGE, retrieve_context, stream_answer
 from course_work.services.search_index import SearchIndex
 
@@ -180,6 +181,7 @@ async def _stream_chat_response(
         with anyio.CancelScope(shield=True):
             record.took_ms = round((time.monotonic() - started) * 1000)
             await session.rollback()  # a failure may have left the transaction unusable
+            record.kept_until = asked_at + timedelta(days=await kept_days(session))
             session.add(record)
             await session.commit()
 
