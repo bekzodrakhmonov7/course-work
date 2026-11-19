@@ -7,7 +7,7 @@ from typing import Any
 from langchain_core.embeddings import Embeddings
 from langchain_core.language_models.chat_models import BaseChatModel
 
-from course_work.config import get_settings
+from course_work.config import Settings, get_settings
 
 from .providers import get_provider
 
@@ -111,6 +111,12 @@ def build_embedding(
     return instance
 
 
+def _temperature(settings: Settings) -> float | None:
+    """0, so the same question over the same sources is answered, and the same passage judged, the same way each
+    time; none for a model that refuses a request naming one, which the installation says rather than the wiki guess."""
+    return None if settings.ai_llm_takes_no_temperature else 0
+
+
 def get_llm() -> BaseChatModel | None:
     """Build the LLM from WIKI_AI_LLM_* env vars. Returns None if not configured."""
     settings = get_settings()
@@ -122,7 +128,7 @@ def get_llm() -> BaseChatModel | None:
         settings.ai_llm_model or "",
         api_key=settings.ai_llm_api_key,
         base_url=settings.ai_llm_base_url or provider.default_base_url,
-        temperature=provider.default_temperature,
+        temperature=_temperature(settings),
     )
 
 
@@ -138,8 +144,7 @@ def get_scan_model() -> BaseChatModel | None:
         settings.ai_scan_model or settings.ai_llm_model or "",
         api_key=settings.ai_llm_api_key,
         base_url=settings.ai_llm_base_url or provider.default_base_url,
-        # A verdict, not prose: the same passage is judged the same way each time.
-        temperature=0,
+        temperature=_temperature(settings),
     )
 
 
