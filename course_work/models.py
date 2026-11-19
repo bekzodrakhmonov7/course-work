@@ -5,7 +5,7 @@ from typing import Any
 
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import JSON, BigInteger, Boolean, CheckConstraint, DateTime, Enum, ForeignKey, Index, Integer, ScalarSelect, String, Text, UniqueConstraint, Uuid, func, select, text
-from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, column_property, mapped_column, query_expression, relationship
 
 from course_work.config import get_settings
@@ -224,6 +224,20 @@ class Hub(TimestampMixin, Base):
     embedding_model: Mapped[str | None] = mapped_column(String(200))
     scan_provider: Mapped[str | None] = mapped_column(String(200))
     scan_model: Mapped[str | None] = mapped_column(String(200))
+    # The models replaced because their provider was switched off, each {"use", "provider", "name"} as it was named;
+    # emptied when its hub administrator next changes the hub's models.
+    replaced_models: Mapped[list[dict]] = mapped_column(JSONB, default=list, server_default="[]")
+
+
+class SwitchedOffProvider(Base):
+    """A registered provider a system administrator switched off (FR-17). A provider with no row is switched on."""
+
+    __tablename__ = "switched_off_providers"
+
+    provider: Mapped[str] = mapped_column(String(200), primary_key=True)
+    # Who switched it off. The provider stays switched off if that user is deleted.
+    switched_off_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    switched_off_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class HubMembership(TimestampMixin, Base):

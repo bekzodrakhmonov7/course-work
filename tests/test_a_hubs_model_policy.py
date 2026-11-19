@@ -133,6 +133,7 @@ async def test_a_new_hub_is_local_only_with_the_installations_defaults_and_may_c
             {**LOCAL_EMBEDDING, "purpose": "embedding", "location": "on_premises"},
         ],
         "maintenance": None,
+        "replaced_models": [],
     }
 
 
