@@ -857,7 +857,9 @@ async def test_archiving_a_hub_removes_no_passages_and_bringing_it_back_indexes_
         brought_back = await client.post(f"/admin/hubs/{hub}/bring-back", headers=headers)
         assert brought_back.status_code == 200, brought_back.text
         await run_the_worker(client)
-        assert await indexed_texts(index, hub) == ["blue", "kiwi", "plum"]
+        # The waiting save is indexed. "plum" was written current, straight into the database, with no passages:
+        # bringing the hub back writes no work for a current version; only a rebuild makes its passages.
+        assert await indexed_texts(index, hub) == ["blue", "kiwi"]
         assert [p.text for p in await index.search("blue", [hub], limit=1)] == ["blue"]
 
 

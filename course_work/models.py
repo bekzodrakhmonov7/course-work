@@ -307,6 +307,9 @@ class IndexingState(str, enum.Enum):
     failed = "failed"
     # Overtaken by a newer version of its page or attachment before it became current; it never becomes current.
     skipped = "skipped"
+    # Ended while waiting or in a worker's hands, because its page or attachment was deleted or its hub archived;
+    # restoring the page or bringing the hub back writes new work.
+    cancelled = "cancelled"
 
 
 class IndexingWork(Base):
