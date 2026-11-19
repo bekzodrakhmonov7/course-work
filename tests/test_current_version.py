@@ -50,7 +50,9 @@ class Hub:
                 json={"content": question},
             )
         assert response.status_code == 200, response.text
-        return sorted(source["content"] for source in sse_events(response.text)[0]["sources"])
+        # No `sources` event when the question ends "not found".
+        events = sse_events(response.text)
+        return sorted(source["content"] for e in events if e["type"] == "sources" for source in e["sources"])
 
     async def found_by_words(self, question: str) -> list[str]:
         """The texts of the passages of the hub word search finds for `question`, sorted."""

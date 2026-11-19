@@ -570,10 +570,21 @@ class QuestionEnd(str, enum.Enum):
     """How a question ended."""
 
     answered = "answered"
+    # The hub's content does not answer it; the record keeps the reason.
+    not_found = "not_found"
     # The search or the answering model failed.
     failed = "failed"
     # The answer was cut short before it was whole.
     stopped = "stopped"
+
+
+class NotFoundReason(str, enum.Enum):
+    """Why a question ended "not found"."""
+
+    # Nothing found relates to the question.
+    unrelated = "unrelated"
+    # What was found relates to it but does not answer it.
+    unanswered = "unanswered"
 
 
 class QuestionRecord(Base):
@@ -599,3 +610,5 @@ class QuestionRecord(Base):
     asked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     took_ms: Mapped[int] = mapped_column(Integer)
     end: Mapped[QuestionEnd] = mapped_column(Enum(QuestionEnd, native_enum=False, length=16))
+    # Set exactly when the question ended "not found".
+    reason: Mapped[NotFoundReason | None] = mapped_column(Enum(NotFoundReason, native_enum=False, length=16))
