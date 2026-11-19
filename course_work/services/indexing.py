@@ -571,7 +571,8 @@ class HubIndexing:
     delay_reasons            why the delayed ones are, with how many versions each reason holds back
     oldest_delayed_saved_at  when the oldest delayed version was saved; None while none is delayed
     rebuild_left             current versions a rebuild still waits for
-    rebuild_done             current versions of a searchable type no rebuild waits for; 0 while none is in progress
+    rebuild_done             current versions of a searchable type no rebuild waits for and whose last rebuild did not
+                             fail; 0 while none is in progress
     """
 
     waiting: int = 0
@@ -628,7 +629,8 @@ async def indexing_by_hub(session: AsyncSession) -> dict[UUID, HubIndexing]:
                     hub.oldest_delayed_saved_at = saved_at
     rebuilding = [hub_id for hub_id, hub in found.items() if hub.rebuild_left]
     if rebuilding:
-        # Every current version of a searchable type is rebuilt; the ones no rebuild waits for are done.
+        # Every current version of a searchable type is rebuilt; the ones no rebuild waits for are done, but for those
+        # whose rebuild failed.
         current: dict[UUID, int] = dict(
             (
                 await session.execute(
@@ -645,6 +647,24 @@ async def indexing_by_hub(session: AsyncSession) -> dict[UUID, HubIndexing]:
             .where(Page.hub_id.in_(rebuilding))
         ):
             current[hub_id] = current.get(hub_id, 0) + is_searchable(content_type)
+        # Nor is one whose last rebuild failed, and which no rebuild waits for: it answers from its old passages. The
+        # last is the one taken last, which is due last.
+        last_rebuilt: dict[UUID, tuple[datetime, UUID, bool]] = {}
+        for query in (page_work, attachment_work):
+            for hub_id, work, _, is_current in await session.execute(
+                query.where(
+                    Page.hub_id.in_(rebuilding),
+                    IndexingWork.rebuild.is_(True),
+                    IndexingWork.state.in_((WorkState.done, WorkState.failed)),
+                )
+            ):
+                version_id = work.page_version_id or work.attachment_version_id
+                if not is_current or (True, version_id) in seen:
+                    continue
+                if version_id not in last_rebuilt or work.due_at > last_rebuilt[version_id][0]:
+                    last_rebuilt[version_id] = (work.due_at, hub_id, work.state == WorkState.failed)
+        for _, hub_id, failed in last_rebuilt.values():
+            current[hub_id] -= failed
         for hub_id in rebuilding:
             found[hub_id].rebuild_done = current.get(hub_id, 0) - found[hub_id].rebuild_left
     return found

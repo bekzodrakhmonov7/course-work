@@ -19,7 +19,7 @@ from tests.api import (
     signed_in,
     wiki_client,
 )
-from tests.fakes import UnreliableEmbedding
+from tests.fakes import FakeExtractor, UnreliableEmbedding
 from tests.hubs import add_member, create_hub
 
 MODEL_DOWN = "embedding provider failed (ConnectionError)"
@@ -268,3 +268,25 @@ async def test_a_rebuild_in_progress_shows_how_many_versions_are_done_and_how_ma
         await run_the_worker(client)
         hubs = await wiki.of_hubs()
         assert (hubs["Tea"]["rebuild"], hubs[STARTER_HUB]["rebuild"]) == (None, None)
+
+
+async def test_a_rebuild_that_failed_for_a_version_does_not_count_it_as_done(sessions):
+    extractor = FakeExtractor()
+    async with wiki_client(sessions, extractor=extractor) as client:
+        wiki = await _wiki(client)
+        tea = await wiki.hub("Tea")
+        for content in ("oolong", "sencha", "assam"):
+            await wiki.create(tea, content)
+        await run_the_worker(client)
+        reindexed = await client.post("/admin/reindex", headers=wiki.admin)
+        assert reindexed.status_code == 202, reindexed.text
+
+        # The text of the first version the rebuild takes cannot be read now: its rebuild fails.
+        extractor.fail = True
+        while (await wiki.of_hubs())["Tea"]["rebuild"] == {"done": 0, "left": 3}:
+            assert await client.worker.step() is not None
+        assert (await wiki.of_hubs())["Tea"]["rebuild"] == {"done": 0, "left": 2}
+
+        extractor.fail = False
+        assert await client.worker.step() is not None
+        assert (await wiki.of_hubs())["Tea"]["rebuild"] == {"done": 1, "left": 1}
