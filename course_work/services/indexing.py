@@ -376,22 +376,24 @@ async def queue_the_newest(
 
 
 
-async def write_rebuild_work(session: AsyncSession, now: datetime) -> int:
-    """Write rebuild work for every current version of a searchable type, in archived hubs and of deleted
-    pages too; the number of versions. Committed by the caller.
+async def write_rebuild_work(session: AsyncSession, now: datetime, hub_id: UUID | None = None) -> int:
+    """Write rebuild work for every current version of a searchable type, of the hub `hub_id` or of the whole wiki, in
+    archived hubs and of deleted pages too; the number of versions. Committed by the caller.
 
-    The worker makes each version's passages again, and the version stays current throughout: its old
-    passages answer until the last step of its work replaces them.
+    The worker makes each version's passages again, by its hub's embedding model, and the version stays current
+    throughout: its old passages answer until the last step of its work replaces them.
     """
+    of_hub = Page.hub_id == hub_id if hub_id is not None else true()
     page_versions = list(
-        await session.scalars(select(Page.current_version_id).where(Page.current_version_id.is_not(None)))
+        await session.scalars(select(Page.current_version_id).where(Page.current_version_id.is_not(None), of_hub))
     )
     attachment_versions = [
         version_id
         for version_id, content_type in await session.execute(
-            select(AttachmentVersion.id, AttachmentVersion.content_type).join(
-                Attachment, Attachment.current_version_id == AttachmentVersion.id
-            )
+            select(AttachmentVersion.id, AttachmentVersion.content_type)
+            .join(Attachment, Attachment.current_version_id == AttachmentVersion.id)
+            .join(Page, Page.id == Attachment.page_id)
+            .where(of_hub)
         )
         if is_searchable(content_type)
     ]

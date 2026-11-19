@@ -195,9 +195,10 @@ def get_hub_access(
     session: AsyncSession = Depends(get_db),
     pages: Pages = Depends(get_pages),
     current_user: User = Depends(get_current_user),
+    models: ModelPolicy = Depends(get_model_policy),
 ) -> HubAccess:
     """Who may do what in a hub, for the signed-in user of this request (docs/adr/0015)."""
-    return HubAccess(session, pages, current_user)
+    return HubAccess(session, pages, current_user, models)
 
 
 async def require_admin(current_user: User = Depends(get_current_user)) -> User:

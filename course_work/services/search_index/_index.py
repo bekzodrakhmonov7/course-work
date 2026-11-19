@@ -24,7 +24,7 @@ from course_work.models import (
     PageVersion,
 )
 from course_work.services.ai.factory import Use
-from course_work.services.ai.model_policy import ModelPolicy
+from course_work.services.ai.model_policy import Choice, ModelPolicy
 from course_work.services.attachments import is_searchable
 from course_work.services.content_scan import Fragment, ask_the_model, not_approved, scan
 
@@ -169,6 +169,10 @@ class SearchIndex:
         part of the scan found it. While the scan's model cannot be reached, or
         answers outside its structure, the outcome is a `failed` one that is not
         `permanent`: the version waits, and is never made current unscanned.
+
+        Passages made by an embedding model the hub left while they were made
+        are a `failed` outcome that is not `permanent`, so that the version is
+        tried again by the hub's new model (a hub under maintenance).
         """
         return await _outcome(
             "page version",
@@ -297,7 +301,7 @@ class SearchIndex:
         texts = await self._extract(UNREADABLE_PAGE, self._extractor.html, content)
         if scanned and (fragments := await self._scan(hub_id, texts, of_page, approved)):
             return SyncOutcome("held", fragments=fragments)
-        vectors, dimension, model_name = await self._embed(hub_id, texts)
+        vectors, dimension, made_by = await self._embed(hub_id, texts)
 
         async with self._sessions() as session:
             # Locked until the passages are committed, as a save locks it: two versions of one page are
@@ -316,6 +320,7 @@ class SearchIndex:
             )
             if newer_has_been_current is not None:
                 return SyncOutcome("superseded")
+            await self._still_the_hubs_model(session, hub_id, made_by)
             if skip_archived and await _hub_is_archived(session, hub_id):
                 return SyncOutcome("archived")
             # Moving the pointer is not a change of the page: it keeps its place among the recently changed.
@@ -343,7 +348,8 @@ class SearchIndex:
                         page_version_id=version_id,
                         embedding=vector,
                         dimension=dimension,
-                        embedding_model=model_name,
+                        embedding_model=made_by and made_by[1],
+                        embedding_provider=made_by and made_by[0],
                     )
                     for position, (passage_text, vector) in enumerate(zip(texts, vectors))
                 ],
@@ -376,7 +382,7 @@ class SearchIndex:
         texts = await self._read_file(path, content_type, filename) if is_searchable(content_type) else []
         if scanned and (fragments := await self._scan(hub_id, texts, (of_attachment,), approved)):
             return SyncOutcome("held", fragments=fragments)
-        vectors, dimension, model_name = await self._embed(hub_id, texts)
+        vectors, dimension, made_by = await self._embed(hub_id, texts)
 
         async with self._sessions() as session:
             # Locked until the passages are committed, as an upload locks it: two versions of one attachment
@@ -395,6 +401,7 @@ class SearchIndex:
             )
             if newer_has_been_current is not None:
                 return SyncOutcome("superseded")
+            await self._still_the_hubs_model(session, hub_id, made_by)
             if skip_archived and await _hub_is_archived(session, hub_id):
                 return SyncOutcome("archived")
             # Moving the pointer is not a change of the attachment.
@@ -423,7 +430,8 @@ class SearchIndex:
                         attachment_version_id=version_id,
                         embedding=vector,
                         dimension=dimension,
-                        embedding_model=model_name,
+                        embedding_model=made_by and made_by[1],
+                        embedding_provider=made_by and made_by[0],
                     )
                     for position, (passage_text, vector) in enumerate(zip(texts, vectors))
                 ],
@@ -470,9 +478,9 @@ class SearchIndex:
             raise _SyncFailed(f"content scan model failed ({type(exc).__name__})") from exc
         return tuple(dict.fromkeys(not_approved(scan(new) + by_model, approved)))
 
-    async def _embed(self, hub_id: UUID, texts: list[str]) -> tuple[list[list[float]], int, str | None]:
-        """Padded vectors for `texts` by the hub's embedding model, their real length and the model's name; nothing
-        to embed gives ([], 0, None). A model not given or failing is a transient failure."""
+    async def _embed(self, hub_id: UUID, texts: list[str]) -> tuple[list[list[float]], int, Choice | None]:
+        """Padded vectors for `texts` by the hub's embedding model, their real length and the model's provider and
+        name; nothing to embed gives ([], 0, None). A model not given or failing is a transient failure."""
         if not texts:
             return [], 0, None
         try:
@@ -482,7 +490,17 @@ class SearchIndex:
             raise _SyncFailed(f"embedding provider failed ({type(exc).__name__})") from exc
         if len(vectors) != len(texts):
             raise _SyncFailed(f"embedding provider returned {len(vectors)} vectors for {len(texts)} passages")
-        return [pad_vector(vector) for vector in vectors], len(vectors[0]), given.name
+        return [pad_vector(vector) for vector in vectors], len(vectors[0]), (given.provider, given.name)
+
+    async def _still_the_hubs_model(self, session: AsyncSession, hub_id: UUID, made_by: Choice | None) -> None:
+        """A transient failure when the hub's embedding model is no longer `made_by`, which embedded the passages: the
+        work is tried again by the new one, so no current version is left with passages of the model the hub left.
+        The hub's row is locked against a change of its model until the passages are committed."""
+        if made_by is None:
+            return
+        hub = await session.get(Hub, hub_id, with_for_update={"read": True})
+        if hub is not None and self._models.chosen(hub, Use.embedding) != made_by:
+            raise _SyncFailed("the hub's embedding model changed while the passages were made")
 
     async def _replace(self, session: AsyncSession, scope: tuple, passages: list[PageChunk]) -> SyncOutcome:
         """Swap the passages in `scope` for `passages` in one transaction."""

@@ -23,7 +23,14 @@ from tests.fakes import FakeExtractor, UnreliableEmbedding
 from tests.hubs import add_member, create_hub
 
 MODEL_DOWN = "embedding provider failed (ConnectionError)"
-NOTHING = {"waiting": 0, "delayed": 0, "delay_reasons": [], "oldest_delayed_saved_at": None, "rebuild": None}
+NOTHING = {
+    "waiting": 0,
+    "delayed": 0,
+    "delay_reasons": [],
+    "oldest_delayed_saved_at": None,
+    "rebuild": None,
+    "maintenance": None,
+}
 STARTER_HUB = "Starter Hub"
 
 

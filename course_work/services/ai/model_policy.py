@@ -113,7 +113,8 @@ class ModelPolicy:
 
     def choose(self, hub: Hub, use: Use, choice: Choice | None) -> None:
         """Set the hub's model for `use` to `choice`, a registered model of its purpose that the hub's policy
-        permits, or `ModelRefused`. `None` sets the scan's model to the answering model."""
+        permits, or `ModelRefused`. `None` sets the scan's model to the answering model. A new embedding model puts the
+        hub under maintenance once its caller writes the rebuild work (`services.maintenance`)."""
         if choice is not None:
             self._permitted(hub.model_policy, choice, use)
         provider, model = choice or (None, None)
@@ -122,7 +123,7 @@ class ModelPolicy:
         elif use is Use.scan:
             hub.scan_provider, hub.scan_model = provider, model
         else:
-            raise ValueError("The embedding model of a hub is not changed here")
+            hub.embedding_provider, hub.embedding_model = provider, model
 
     def _on_premises(self, hub: Hub, use: Use) -> bool:
         provider = self._registered(self.chosen(hub, use), use)

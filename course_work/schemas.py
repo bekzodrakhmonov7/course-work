@@ -19,6 +19,7 @@ from course_work.services.ai.factory import Use
 from course_work.services.ai.model_policy import ModelPolicy
 from course_work.services.attachments import is_image, is_searchable
 from course_work.services.indexing import IndexStatus
+from course_work.services.maintenance import Maintenance
 from course_work.services.pages import (
     RESTORABLE_DAYS_AT_LEAST,
     RESTORABLE_DAYS_AT_MOST,
@@ -247,6 +248,15 @@ class RegisteredModel(ModelChoice):
     location: Literal["on_premises", "cloud"]
 
 
+class MaintenanceProgress(BaseModel):
+    """How far the rebuild of a hub under maintenance has come, in current versions that have passages."""
+
+    # Those whose passages are by the hub's embedding model.
+    rebuilt: int
+    # Those whose passages are by another model.
+    left: int
+
+
 class HubModels(BaseModel):
     """A hub's model policy and models, as its hub administrator reads them (FR-18)."""
 
@@ -257,9 +267,11 @@ class HubModels(BaseModel):
     scan_model: ModelChoice | None
     # The registered models the hub may choose among under its policy.
     models: list[RegisteredModel]
+    # How far the rebuild by the embedding model has come; null while the hub is not under maintenance.
+    maintenance: MaintenanceProgress | None
 
     @classmethod
-    def of(cls, hub: Hub, model_policy: ModelPolicy) -> Self:
+    def of(cls, hub: Hub, model_policy: ModelPolicy, maintenance: Maintenance | None) -> Self:
         def named(use: Use) -> ModelChoice:
             provider, name = model_policy.chosen(hub, use)
             return ModelChoice(provider=provider, name=name)
@@ -273,6 +285,7 @@ class HubModels(BaseModel):
                 RegisteredModel(provider=p.name, name=m.name, purpose=m.purpose, location=p.location)
                 for p, m in model_policy.choosable(hub.model_policy)
             ],
+            maintenance=maintenance and MaintenanceProgress(rebuilt=maintenance.rebuilt, left=maintenance.left),
         )
 
 
@@ -284,6 +297,8 @@ class HubModelsChange(BaseModel):
 
     policy: HubModelPolicy | None = None
     answering_model: ModelChoice | None = None
+    # Another one puts the hub under maintenance.
+    embedding_model: ModelChoice | None = None
     # Null sets it to the answering model.
     scan_model: ModelChoice | None = None
 
@@ -700,6 +715,8 @@ class IndexingOverviewHub(BaseModel):
     oldest_delayed_saved_at: datetime | None
     # How far a rebuild of the hub's current versions has come; null while none is in progress.
     rebuild: IndexingRebuildProgress | None
+    # How far the rebuild of a hub under maintenance has come; null while the hub is not under maintenance.
+    maintenance: MaintenanceProgress | None
 
 
 class IndexingOverview(BaseModel):
