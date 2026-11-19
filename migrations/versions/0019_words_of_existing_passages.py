@@ -57,8 +57,8 @@ def upgrade() -> None:
     connection = op.get_bind()
     set_words = (
         sa.update(_page_chunks)
-        .where(_page_chunks.c.id == sa.bindparam('chunk_id'))
-        .values(words=sa.bindparam('chunk_words'))
+        .where(_page_chunks.c.id == sa.bindparam('passage_id'))
+        .values(words=sa.bindparam('passage_words'))
     )
     last_id = None
     while True:
@@ -68,7 +68,7 @@ def upgrade() -> None:
         rows = connection.execute(batch).all()
         if not rows:
             return
-        connection.execute(set_words, [{'chunk_id': id, 'chunk_words': _words(content)} for id, content in rows])
+        connection.execute(set_words, [{'passage_id': id, 'passage_words': _words(content)} for id, content in rows])
         last_id = rows[-1].id
 
 
