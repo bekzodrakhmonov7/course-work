@@ -10,6 +10,7 @@ import uuid
 from urllib.parse import unquote
 
 from course_work.models import IndexingState
+from course_work.services.search_index import UNREADABLE_FILE
 from tests.api import WikiClient, auth_header, login, run_the_worker, wiki_client
 from tests.fakes import FakeExtractor, FakeStorageService, UnreliableEmbedding
 from tests.test_auth_hubs_pages import _setup_hub_with_members
@@ -203,7 +204,7 @@ async def test_an_unreadable_pdf_fails_at_once_and_the_earlier_version_still_ans
         await hub.upload("report.pdf", SECOND)
         attempt = await client.worker.step()
 
-        assert (attempt.state, attempt.failure) == (IndexingState.failed, "extraction failed")
+        assert (attempt.state, attempt.failure) == (IndexingState.failed, UNREADABLE_FILE)
         client.clock.pass_(days=1)
         assert await _attempts(client) == []
         assert await hub.answered_from() == ["oolong"]

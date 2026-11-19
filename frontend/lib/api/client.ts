@@ -17,6 +17,7 @@ import type {
   HubMembershipAssignPayload,
   HubMembershipPublic,
   HubPublic,
+  IndexStatus,
   InvitationAcceptPayload,
   InvitationCreatePayload,
   InvitationListed,
@@ -157,6 +158,8 @@ export interface ApiClient {
     remove(hubId: string, pageId: string): Promise<void>;
     versions(hubId: string, pageId: string): Promise<PageVersionPublic[]>;
     restoreVersion(hubId: string, pageId: string, versionId: string): Promise<PagePublic>;
+    /** Indexes a failed version again while it is the newest of its page, for an editor or a hub administrator. */
+    tryAgain(hubId: string, pageId: string, versionId: string): Promise<IndexStatus>;
   };
   deletedPages: {
     /** The deleted pages of the hub the caller may restore, most recently deleted first. */
@@ -183,6 +186,8 @@ export interface ApiClient {
      * an image included, under a name that carries the version's number.
      */
     downloadVersion(hubId: string, pageId: string, attachmentId: string, versionNumber: number): Promise<Blob>;
+    /** Indexes a failed version again while it is the newest of its attachment, for an editor or a hub administrator. */
+    tryAgain(hubId: string, pageId: string, attachmentId: string, versionNumber: number): Promise<IndexStatus>;
     /** Deletes the attachment with every version, for an editor or a hub administrator. No call deletes one version. */
     remove(hubId: string, pageId: string, attachmentId: string): Promise<void>;
   };
@@ -432,6 +437,8 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
       versions: (hubId, pageId) => request<PageVersionPublic[]>(`/hubs/${hubId}/pages/${pageId}/versions`),
       restoreVersion: (hubId, pageId, versionId) =>
         request<PagePublic>(`/hubs/${hubId}/pages/${pageId}/versions/${versionId}/restore`, { method: "POST" }),
+      tryAgain: (hubId, pageId, versionId) =>
+        request<IndexStatus>(`/hubs/${hubId}/pages/${pageId}/versions/${versionId}/try-again`, { method: "POST" }),
     },
     deletedPages: {
       list: (hubId) => request<DeletedPagePublic[]>(`/hubs/${hubId}/deleted-pages`),
@@ -461,6 +468,11 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
         );
         return res.blob();
       },
+      tryAgain: (hubId, pageId, attachmentId, versionNumber) =>
+        request<IndexStatus>(
+          `/hubs/${hubId}/pages/${pageId}/attachments/${attachmentId}/versions/${versionNumber}/try-again`,
+          { method: "POST" }
+        ),
       remove: (hubId, pageId, attachmentId) =>
         request<void>(`/hubs/${hubId}/pages/${pageId}/attachments/${attachmentId}`, { method: "DELETE" }),
     },

@@ -36,6 +36,8 @@ async function openDialog(attached: [name: string, bytes: BlobPart][] = [], befo
     members: [fakeMembership(hub.id, editor.id, "editor")],
   });
   for (const [name, bytes] of attached) await api.attachments.upload(hub.id, page.id, new File([bytes], name));
+  // The worker has indexed what the page had.
+  api.makeCurrent();
   beforeOpening?.(api);
   const onUploaded = vi.fn();
   const onClose = vi.fn();
@@ -201,27 +203,22 @@ describe("AttachFileModal", () => {
     upload();
 
     expect(await screen.findByText("Uploaded as version 2 of Report.PDF.")).toBeTruthy();
-    expect(onUploaded.mock.calls[0][0]).toMatchObject({ filename: "Report.PDF", current_version_number: 2 });
+    expect(onUploaded.mock.calls[0][0]).toMatchObject({ filename: "Report.PDF", version_count: 2 });
     expect(onClose).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it("says which version the upload created while answers still come from an earlier one", async () => {
-    await openDialog([["report.pdf", PDF]], (api) => {
-      // The new version waits for the indexing worker: the attachment's current version is still the first.
-      const send = api.attachments.upload.bind(api.attachments);
-      vi.spyOn(api.attachments, "upload").mockImplementation(async (...args) => ({
-        ...(await send(...args)),
-        current_version_number: 1,
-      }));
-    });
+    // The new version waits for the indexing worker: the attachment's current version is still the first.
+    const { onUploaded } = await openDialog([["report.pdf", PDF]]);
 
     pick("Report.PDF", PDF);
     await screen.findByText("This file will become version 2 of report.pdf.");
     upload();
 
     expect(await screen.findByText("Uploaded as version 2 of Report.PDF.")).toBeTruthy();
+    expect(onUploaded.mock.calls[0][0]).toMatchObject({ current_version_number: 1 });
   });
 
   it("says when it could not load the page's attachments, and uploads all the same", async () => {
@@ -234,7 +231,7 @@ describe("AttachFileModal", () => {
     upload();
 
     await waitFor(() => expect(onUploaded).toHaveBeenCalledTimes(1));
-    expect(onUploaded.mock.calls[0][0]).toMatchObject({ current_version_number: 2 });
+    expect(onUploaded.mock.calls[0][0]).toMatchObject({ version_count: 2 });
   });
 
   it("closes at once after a first upload of a name", async () => {

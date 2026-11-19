@@ -4,7 +4,8 @@ import { useMemo, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { useAuth } from "@/components/auth-provider";
 import { useActiveHub, useActivePage, useApiClient, useHubPermissions, WikiTopbar } from "@/components/shell";
-import { AttachmentList, DeleteAttachment, NotSearchableMark, attachmentsReferencedIn } from "@/components/attachments";
+import { AttachmentList, DeleteAttachment, attachmentsReferencedIn } from "@/components/attachments";
+import { IndexStatusNote, IndexStatusPill } from "@/components/index-status";
 import { Icon } from "@/components/ui/icon";
 import { PageContent, VersionHistory, ViewingVersionBanner, useVersionHistory } from "@/components/page-content";
 import { PagePath, PagePicker } from "@/components/page-tree";
@@ -48,6 +49,13 @@ export default function PageReaderPage() {
     } finally {
       await refreshPages();
     }
+  }
+
+  /** Indexes the newest version again, after its indexing failed. */
+  async function tryTheNewestAgain() {
+    const newest = (await api.pages.versions(hubId, pageId)).find((v) => v.version_number === page.latest_version_number);
+    if (!newest) throw new Error("The newest version could not be found");
+    replace({ ...page, index_status: await api.pages.tryAgain(hubId, pageId, newest.id) });
   }
 
   async function deletePage() {
@@ -117,7 +125,33 @@ export default function PageReaderPage() {
           <AttachmentList
             hubId={hubId}
             pageId={pageId}
-            mark={canSeeIndexStatus ? (attachment) => <NotSearchableMark attachment={attachment} /> : undefined}
+            mark={
+              canSeeIndexStatus
+                ? (attachment, replaceInTheList) => (
+                    <>
+                      <IndexStatusPill status={attachment.index_status} />
+                      <IndexStatusNote
+                        status={attachment.index_status}
+                        onTryAgain={
+                          canEditPages
+                            ? async () =>
+                                replaceInTheList({
+                                  ...attachment,
+                                  // Every version is listed to editors, so the count is the newest's number.
+                                  index_status: await api.attachments.tryAgain(
+                                    hubId,
+                                    pageId,
+                                    attachment.id,
+                                    attachment.version_count
+                                  ),
+                                })
+                            : undefined
+                        }
+                      />
+                    </>
+                  )
+                : undefined
+            }
             action={
               canEditPages
                 ? (attachment, leaveTheList) => (
@@ -169,6 +203,9 @@ export default function PageReaderPage() {
             ) : null}
           </div>
           {canSeeIndexStatus && <AnswersComeFrom page={page} />}
+          {canSeeIndexStatus && (
+            <NewestVersionStatus page={page} onTryAgain={canEditPages ? tryTheNewestAgain : undefined} />
+          )}
         </header>
 
         {viewing && !viewing.is_latest && (
@@ -202,6 +239,24 @@ export default function PageReaderPage() {
         />
       )}
     </>
+  );
+}
+
+/**
+ * For editors and hub administrators, while the newest version is not current: its index status, with the delayed mark
+ * or the reason of a failure and "Try again".
+ */
+function NewestVersionStatus({ page, onTryAgain }: { page: PagePublic; onTryAgain?: () => Promise<void> }) {
+  if (!page.index_status || page.current_version_number === page.latest_version_number) return null;
+  return (
+    <div
+      role="status"
+      aria-label="Index status of the newest version"
+      className="mt-2 flex flex-wrap items-center gap-1.5 text-[13px] text-[#434655]"
+    >
+      <IndexStatusPill status={page.index_status} />
+      <IndexStatusNote status={page.index_status} onTryAgain={onTryAgain} />
+    </div>
   );
 }
 

@@ -271,6 +271,18 @@ class Attachments:
             attachment.id, version.storage_path, version.content_type, with_version(attachment.filename, number)
         )
 
+    async def version(self, hub_id: UUID, page_id: UUID, attachment_id: UUID, number: int) -> AttachmentVersion:
+        """One version of the attachment, whether or not it has been current."""
+        attachment = await self._find(hub_id, page_id, attachment_id, every_version=True)
+        version = await self._session.scalar(
+            select(AttachmentVersion).where(
+                AttachmentVersion.attachment_id == attachment.id, AttachmentVersion.version_number == number
+            )
+        )
+        if version is None:
+            raise AttachmentVersionNotFound()
+        return version
+
     async def read_image_of_deleted_page(self, hub_id: UUID, page_id: UUID, attachment_id: UUID) -> Download:
         """The bytes of an image on a deleted page, whole; who may have them is the caller's business.
 
