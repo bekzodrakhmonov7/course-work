@@ -87,6 +87,18 @@ uv run python -m measurement.word_search
 
 It needs the Compose database and the embedding model from `.env`, and stops with a sentence saying so when none is configured. It loads the invented documents of `measurement/word_search/corpus` into a scratch database `word_search_measurement`, made on the Postgres of `WIKI_DATABASE_URL` and dropped at the end, and asks the questions of `measurement/word_search/questions.toml` in three variants: meaning only with 5 passages, meaning only with 8, both searches joined with 8. It prints the share of questions whose expected passage was returned, overall and per kind of question, and the questions each variant missed. The working database is not touched.
 
+### Choosing the closeness limit
+
+The closeness limit of an embedding model is chosen by hand, not by the tests, with the embedding model from `.env`:
+
+```bash
+uv run python -m measurement.not_found.closeness_limit
+```
+
+It needs what the measurement of word search needs, and loads the same corpus into a scratch database `closeness_limit_measurement`, dropped at the end. It asks 70 questions, each searched as the first question of a chat session is: the 30 of the word search measurement, which have an answer, and the 40 of `measurement/not_found/questions.toml`, 20 whose subject the corpus does not hold (unrelated) and 20 whose subject it holds without the answer (unanswered). For every question it prints the smallest distance by meaning and whether word search found anything; then the strictest limit, with four decimals, that ends none of the questions with an answer, and the share of each kind that limit ends. It calls no answering model, so the same corpus and model print the same numbers.
+
+Enter the printed limit as `WIKI_AI_EMBEDDING_CLOSENESS_LIMIT` in `.env`, beside `WIKI_AI_EMBEDDING_MODEL`, and measure again whenever the embedding model changes.
+
 ## The first user
 
 Nobody registers themselves. A user appears in two ways only: the command below creates the first system administrator, and everyone else accepts an invitation.
