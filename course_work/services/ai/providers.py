@@ -36,7 +36,6 @@ _PROJECT_ROOT = Path(__file__).resolve().parents[3]
 class Kind:
     """A kind of provider: the LangChain classes the wiki builds its clients with, and their arguments."""
 
-    id: str
     llm_class_path: str | None = None
     embedding_class_path: str | None = None
     default_base_url: str | None = None
@@ -51,19 +50,16 @@ class Kind:
 
 KINDS: dict[str, Kind] = {
     "openai": Kind(
-        id="openai",
         llm_class_path="langchain_openai:ChatOpenAI",
         embedding_class_path="langchain_openai:OpenAIEmbeddings",
         default_base_url="https://api.openai.com/v1",
         default_temperature=0.7,
     ),
     "anthropic": Kind(
-        id="anthropic",
         llm_class_path="langchain_anthropic:ChatAnthropic",
         default_temperature=1.0,
     ),
     "google": Kind(
-        id="google",
         llm_class_path="langchain_google_genai:ChatGoogleGenerativeAI",
         embedding_class_path="langchain_google_genai:GoogleGenerativeAIEmbeddings",
         llm_key_kwarg="google_api_key",
@@ -71,7 +67,6 @@ KINDS: dict[str, Kind] = {
         default_temperature=1.0,
     ),
     "ollama": Kind(
-        id="ollama",
         llm_class_path="langchain_ollama:ChatOllama",
         embedding_class_path="langchain_ollama:OllamaEmbeddings",
         default_base_url="http://localhost:11434",
@@ -111,7 +106,11 @@ class ProvidersRefused(Exception):
 
 def default(providers: tuple[Provider, ...], purpose: Purpose) -> tuple[Provider, Model]:
     """The installation's default model for `purpose`, with its provider."""
-    return next((p, m) for p in providers for m in p.models if m.purpose == purpose and m.default)
+    return _defaults(providers, purpose)[0]
+
+
+def _defaults(providers: tuple[Provider, ...], purpose: Purpose) -> list[tuple[Provider, Model]]:
+    return [(p, m) for p in providers for m in p.models if m.purpose == purpose and m.default]
 
 
 def installation_providers() -> tuple[Provider, ...]:
@@ -140,7 +139,7 @@ def load_providers(path: Path) -> tuple[Provider, ...]:
         raise ProvidersRefused(f"The configuration of providers {path} cannot be read: {error}.") from None
     providers = tuple(_provider(entry, path.parent) for entry in entries)
     for purpose in PURPOSES:
-        defaults = [(p, m) for p in providers for m in p.models if m.purpose == purpose and m.default]
+        defaults = _defaults(providers, purpose)
         if len(defaults) != 1 or defaults[0][0].location != "on_premises":
             raise ProvidersRefused(
                 f"No on-premises default {purpose} model: mark exactly one {purpose} model of an on-premises "

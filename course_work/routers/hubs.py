@@ -26,6 +26,9 @@ from course_work.schemas import (
     HubMembershipAssign,
     HubModels,
     HubModelsChange,
+    MaintenanceProgress,
+    ModelChoice,
+    RegisteredModel,
     HubPublic,
     HubRead,
     MyHubRoleResponse,
@@ -75,14 +78,13 @@ async def list_hubs(
 @router.get("/{hub_id}", response_model=HubRead)
 async def read_hub(
     hub_id: UUID,
-    session: AsyncSession = Depends(get_db),
     hub_access: HubAccess = Depends(get_hub_access),
-    model_giver: ModelGiver = Depends(get_model_giver),
 ) -> HubRead:
     """The hub, for every member: with whether it is under maintenance, so that the question box can say so."""
     hub = (await hub_access.read(hub_id)).hub
-    maintenance = await under_maintenance(session, model_giver, [hub.id])
-    return HubRead(**HubPublic.model_validate(hub).model_dump(), under_maintenance=hub.id in maintenance)
+    return HubRead(
+        **HubPublic.model_validate(hub).model_dump(), under_maintenance=await hub_access.is_under_maintenance(hub.id)
+    )
 
 
 @router.get("/{hub_id}/my-role", response_model=MyHubRoleResponse)
@@ -103,7 +105,7 @@ async def read_hub_models(
     """The hub's model policy and models, the models it may choose among, and how far the rebuild of a hub under
     maintenance has come: for its hub administrators, archived hub or not."""
     hub = (await hub_access.administer(hub_id)).hub
-    return await HubModels.of(session, hub, model_giver)
+    return await _hub_models(session, hub, model_giver)
 
 
 @router.patch("/{hub_id}/models", response_model=HubModels)
@@ -145,7 +147,7 @@ async def change_hub_models(
         # versions read after it include whatever that worker made current.
         await session.flush()
         await write_rebuild_work(session, now(), hub_id)
-    models = await HubModels.of(session, hub, model_giver)
+    models = await _hub_models(session, hub, model_giver)
     by = current_user.email  # read before the commit
     await session.commit()
     # A security event, written as the others are until the wiki keeps a record of them (FR-21).
@@ -163,6 +165,27 @@ async def change_hub_models(
         f"{models.scan_model.provider}/{models.scan_model.name}" if models.scan_model else "the answering model",
     )
     return models
+
+
+async def _hub_models(session: AsyncSession, hub: Hub, model_giver: ModelGiver) -> HubModels:
+    """The hub's model policy and models as its hub administrator reads them."""
+
+    def named(use: Use) -> ModelChoice:
+        return ModelChoice(**model_giver.chosen(hub, use)._asdict())
+
+    maintenance = (await under_maintenance(session, model_giver, [hub.id])).get(hub.id)
+    return HubModels(
+        policy=hub.model_policy,
+        answering_model=named(Use.answering),
+        embedding_model=named(Use.embedding),
+        scan_model=named(Use.scan) if hub.scan_model is not None else None,
+        models=[
+            RegisteredModel(provider=p.name, name=m.name, purpose=m.purpose, location=p.location)
+            for p, m in model_giver.choosable(hub.model_policy, await switched_off(session))
+        ],
+        maintenance=maintenance and MaintenanceProgress(rebuilt=maintenance.rebuilt, left=maintenance.left),
+        replaced_models=hub.replaced_models,
+    )
 
 
 @router.post("/{hub_id}/members", response_model=HubMemberPublic)

@@ -185,7 +185,7 @@ class HubAccess:
         access = await self._member(hub_id)
         if is_archived(access.hub):
             raise HubArchived()
-        if await self._under_maintenance(hub_id):
+        if await self.is_under_maintenance(hub_id):
             raise HubUnderMaintenance()
         return access
 
@@ -219,11 +219,12 @@ class HubAccess:
             return NotAMember()
         if await self._session.scalar(select(exists().where(Hub.id == hub_id, Hub.archived_at.is_not(None)))):
             return HubArchived()
-        if await self._under_maintenance(hub_id):
+        if await self.is_under_maintenance(hub_id):
             return HubUnderMaintenance()
         return None
 
-    async def _under_maintenance(self, hub_id: UUID) -> bool:
+    async def is_under_maintenance(self, hub_id: UUID) -> bool:
+        """Whether the hub is under maintenance now; checks no access."""
         return hub_id in await under_maintenance(self._session, self._model_giver, [hub_id])
 
     async def _changer(self, hub_id: UUID) -> Access:

@@ -1,7 +1,7 @@
 """Admin router — admin-only operations."""
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import datetime
 from uuid import UUID
 
@@ -266,18 +266,7 @@ async def list_providers(
     """The registered providers in the order of their configuration: location, models, whether switched on, and how
     many hubs answer by each, scan by it and are indexed by it. Counts only, nothing of a hub (ADR 0008); no key, no
     path."""
-    off = await switched_off(session)
-    hubs = await hubs_by_provider(session, model_giver)
-    return [
-        ProviderPublic(
-            name=provider.name,
-            location=provider.location,
-            models=[ProviderModelPublic(name=model.name, purpose=model.purpose) for model in provider.models],
-            switched_on=provider.name not in off,
-            hubs=HubsByUse.of(hubs[provider.name]),
-        )
-        for provider in model_giver.providers
-    ]
+    return await _provider_entries(session, model_giver, model_giver.providers)
 
 
 @router.get("/admin/providers/{name}/switching-off", response_model=HubsByUse)
@@ -343,7 +332,25 @@ def _provider(model_giver: ModelGiver, name: str) -> Provider:
 
 
 async def _provider_entry(session: AsyncSession, model_giver: ModelGiver, name: str) -> ProviderPublic:
-    return next(entry for entry in await list_providers(None, session, model_giver) if entry.name == name)
+    [entry] = await _provider_entries(session, model_giver, [_provider(model_giver, name)])
+    return entry
+
+
+async def _provider_entries(
+    session: AsyncSession, model_giver: ModelGiver, providers: Iterable[Provider]
+) -> list[ProviderPublic]:
+    off = await switched_off(session)
+    hubs = await hubs_by_provider(session, model_giver)
+    return [
+        ProviderPublic(
+            name=provider.name,
+            location=provider.location,
+            models=[ProviderModelPublic(name=model.name, purpose=model.purpose) for model in provider.models],
+            switched_on=provider.name not in off,
+            hubs=HubsByUse.of(hubs[provider.name]),
+        )
+        for provider in providers
+    ]
 
 
 @router.get("/admin/period-of-restoring", response_model=PeriodOfRestoringPublic)
