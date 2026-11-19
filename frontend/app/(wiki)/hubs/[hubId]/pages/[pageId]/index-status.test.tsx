@@ -2,7 +2,7 @@ import "@/test/dialog-polyfills";
 import "@/test/tiptap-polyfills";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import type { HubRole, IndexStatus, UserPublic } from "@/lib/api";
+import type { HubRole, IndexStatusPublic, UserPublic } from "@/lib/api";
 import { fakeHub, fakeMembership, fakePage, fakeUser, fakeVersion, type FakeApi } from "@/lib/api/fake";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
 import { WikiProviders } from "@/components/shell";
@@ -64,7 +64,7 @@ async function saveSencha(api: FakeApi, me: UserPublic, hubId: string, pageId: s
 }
 
 /** The newest version's status, changed as the worker would leave it. */
-function workerLeaves(version: { index_status?: IndexStatus | null }, change: Partial<IndexStatus>) {
+function workerLeaves(version: { index_status?: IndexStatusPublic | null }, change: Partial<IndexStatusPublic>) {
   version.index_status = { ...version.index_status!, ...change };
 }
 

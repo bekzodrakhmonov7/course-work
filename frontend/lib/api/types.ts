@@ -158,7 +158,7 @@ export type HubMembershipAssignPayload = { role: HubRole } & (
 );
 
 /** How far a version has come on its way to being answerable (GLOSSARY "Index status"). */
-export type IndexState =
+export type IndexStatus =
   | "queued"
   | "indexing"
   | "done"
@@ -175,8 +175,8 @@ export interface ScanFragment {
 }
 
 /** The index status of a version, served to editors and hub administrators only; null for a viewer. */
-export interface IndexStatus {
-  state: IndexState;
+export interface IndexStatusPublic {
+  state: IndexStatus;
   /** When the version was saved. */
   saved_at: string;
   /** Why it failed, in words its editor can act on; null unless failed. */
@@ -237,7 +237,7 @@ export interface AttachmentPublic {
   version_count: number;
   current_version_number: number | null;
   /** Of its newest version, for editors and hub administrators; null for a viewer. */
-  index_status?: IndexStatus | null;
+  index_status?: IndexStatusPublic | null;
 }
 
 /** One attachment version, as the list of an attachment's versions shows it. */
@@ -250,7 +250,7 @@ export interface AttachmentVersionPublic {
   /** Whether it is the version answers come from. */
   is_current: boolean;
   /** For editors and hub administrators; null for a viewer. */
-  index_status?: IndexStatus | null;
+  index_status?: IndexStatusPublic | null;
 }
 
 export interface PagePublic {
@@ -273,7 +273,7 @@ export interface PagePublic {
   latest_version_number?: number | null;
   current_version_number?: number | null;
   /** Of the newest version, for editors and hub administrators; null for a viewer. */
-  index_status?: IndexStatus | null;
+  index_status?: IndexStatusPublic | null;
   /**
    * For editors and hub administrators, while the page's last version was rejected: they are served, and edit from,
    * the last version not rejected. Null otherwise, and for a viewer.
@@ -358,7 +358,7 @@ export interface PageVersionPublic {
   is_latest: boolean;
   created_at: string;
   /** For editors and hub administrators; null for a viewer. */
-  index_status?: IndexStatus | null;
+  index_status?: IndexStatusPublic | null;
 }
 
 export interface InvitationCreatePayload {

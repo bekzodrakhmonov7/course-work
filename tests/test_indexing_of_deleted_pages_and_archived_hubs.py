@@ -8,7 +8,7 @@ answered from is what the search index finds in the hub.
 import asyncio
 import uuid
 
-from course_work.models import IndexingState
+from course_work.models import WorkState
 from tests.api import WikiClient, run_the_worker, wiki_client
 from tests.test_indexing_work import HeldEmbedding, _attempts, _create, _found, _hub, _save
 
@@ -46,7 +46,7 @@ async def test_a_page_deleted_while_its_newest_version_waits_has_nothing_made_cu
         await _restore(client, headers, hub_id, page_id)
         # The current version answers at once; the unfinished newest one is not current yet.
         assert await _found(client, hub_id) == ["oolong"]
-        assert await _attempts(client) == [IndexingState.done]
+        assert await _attempts(client) == [WorkState.done]
         assert await _found(client, hub_id) == ["sencha"]
 
 
@@ -64,11 +64,11 @@ async def test_a_page_deleted_while_the_worker_embeds_its_newest_version_has_not
         await _delete(client, headers, hub_id, page_id)
         embedding.answer.set()
 
-        assert (await embedding_it).state == IndexingState.cancelled
+        assert (await embedding_it).state == WorkState.cancelled
         assert await _attempts(client) == []
         await _restore(client, headers, hub_id, page_id)
         assert await _found(client, hub_id) == ["oolong"]
-        assert await _attempts(client) == [IndexingState.done]
+        assert await _attempts(client) == [WorkState.done]
         assert await _found(client, hub_id) == ["sencha"]
 
 
@@ -111,7 +111,7 @@ async def test_restoring_a_page_queues_the_unfinished_newest_versions_of_the_pag
         await _restore(client, headers, hub_id, handbook_id)
 
         assert await _answered_from(client, hub_id) == ["darjeeling", "oolong"]
-        assert await _attempts(client) == [IndexingState.done] * 2
+        assert await _attempts(client) == [WorkState.done] * 2
         assert await _answered_from(client, hub_id) == ["keemun", "sencha"]
 
 
@@ -145,7 +145,7 @@ async def test_deleting_an_attachment_cancels_its_work_waiting_or_in_the_workers
         await delete(in_hand)
         embedding.answer.set()
 
-        assert (await embedding_it).state == IndexingState.cancelled
+        assert (await embedding_it).state == WorkState.cancelled
         assert await _attempts(client) == []
         assert await _found(client, hub_id) == []
 
@@ -167,7 +167,7 @@ async def test_work_waiting_when_the_hub_is_archived_is_cancelled_and_runs_after
         assert await _attempts(client) == []
         assert await _found(client, hub_id) == ["oolong"]
         assert (await client.post(f"/admin/hubs/{hub_id}/bring-back", headers=headers)).status_code == 200
-        assert await _attempts(client) == [IndexingState.done]
+        assert await _attempts(client) == [WorkState.done]
         assert await _found(client, hub_id) == ["sencha"]
 
 
@@ -191,5 +191,5 @@ async def test_bringing_a_hub_back_writes_no_work_for_current_versions_nor_for_d
         assert await _answered_from(client, hub_id) == ["assam", "oolong"]
         # Nothing runs for the deleted page until it is restored.
         await _restore(client, headers, hub_id, deleted_id)
-        assert await _attempts(client) == [IndexingState.done]
+        assert await _attempts(client) == [WorkState.done]
         assert await _answered_from(client, hub_id) == ["assam", "keemun", "oolong"]

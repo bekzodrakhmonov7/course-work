@@ -1,7 +1,7 @@
 import "@/test/dialog-polyfills";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import type { HubRole, IndexStatus } from "@/lib/api";
+import type { HubRole, IndexStatusPublic } from "@/lib/api";
 import { fakeHub, fakeMembership, fakePage, fakeUser, fakeVersion, type FakeApi } from "@/lib/api/fake";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
 import { WikiProviders, WikiSidebar } from "@/components/shell";
@@ -30,7 +30,7 @@ const edda = fakeUser({ email: "edda@example.com", full_name: "Edda Editor" });
 const PAGE_REASON = "The text of this version could not be read.";
 const FILE_REASON = "The file could not be read.";
 
-function fail(version: { index_status?: IndexStatus | null }, reason: string) {
+function fail(version: { index_status?: IndexStatusPublic | null }, reason: string) {
   version.index_status = { ...version.index_status!, state: "failed", reason };
 }
 

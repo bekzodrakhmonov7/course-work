@@ -9,7 +9,7 @@ question is answered from is what the search index finds in the hub.
 import uuid
 from urllib.parse import unquote
 
-from course_work.models import IndexingState
+from course_work.models import WorkState
 from course_work.services.search_index import NO_TEXT_IN_FILE, UNREADABLE_FILE
 from tests.api import WikiClient, auth_header, login, run_the_worker, wiki_client
 from tests.fakes import FakeExtractor, FakeStorageService, UnreliableEmbedding
@@ -70,7 +70,7 @@ async def _hub(client: WikiClient) -> Hub:
     return Hub(client, ctx, page.json()["id"])
 
 
-async def _attempts(client: WikiClient) -> list[IndexingState]:
+async def _attempts(client: WikiClient) -> list[WorkState]:
     """Run the worker until nothing is due; what came of each piece of work it took."""
     attempts = []
     while (attempt := await client.worker.step()) is not None:
@@ -158,7 +158,7 @@ async def test_two_uploads_before_the_worker_runs_the_second_becomes_current_and
     attachment = await hub.upload("report.pdf", FIRST)
     await hub.upload("report.pdf", SECOND)
 
-    assert sorted(await _attempts(client)) == [IndexingState.done, IndexingState.skipped]
+    assert sorted(await _attempts(client)) == [WorkState.done, WorkState.skipped]
 
     assert await hub.answered_from() == ["sencha"]
     # The skipped version never became current, so a viewer does not see it.
@@ -204,7 +204,7 @@ async def test_an_unreadable_pdf_fails_at_once_and_the_earlier_version_still_ans
         await hub.upload("report.pdf", SECOND)
         attempt = await client.worker.step()
 
-        assert (attempt.state, attempt.failure) == (IndexingState.failed, UNREADABLE_FILE)
+        assert (attempt.state, attempt.failure) == (WorkState.failed, UNREADABLE_FILE)
         client.clock.pass_(days=1)
         assert await _attempts(client) == []
         assert await hub.answered_from() == ["oolong"]
@@ -223,7 +223,7 @@ async def test_a_file_of_a_searchable_type_that_holds_no_text_fails_at_once_and_
     await hub.upload("notes.txt", b"|")
     attempt = await client.worker.step()
 
-    assert (attempt.state, attempt.failure) == (IndexingState.failed, NO_TEXT_IN_FILE)
+    assert (attempt.state, attempt.failure) == (WorkState.failed, NO_TEXT_IN_FILE)
     assert await _attempts(client) == []
     assert await hub.answered_from() == ["oolong"]
     assert (await hub.download(attachment["id"], hub.viewer)).content == b"oolong"
@@ -239,7 +239,7 @@ async def test_a_page_version_with_no_text_still_becomes_current_with_no_passage
     saved = await client.patch(f"/hubs/{hub.id}/pages/{hub.page_id}", headers=hub.editor, json={"content": ""})
     assert saved.status_code == 200, saved.text
 
-    assert await _attempts(client) == [IndexingState.done]
+    assert await _attempts(client) == [WorkState.done]
     read = (await client.get(f"/hubs/{hub.id}/pages/{hub.page_id}", headers=hub.viewer)).json()
     assert (read["content"], read["latest_version_number"]) == ("", 3)
     found = await client.search_index.search("anything", [uuid.UUID(hub.id)], limit=50)

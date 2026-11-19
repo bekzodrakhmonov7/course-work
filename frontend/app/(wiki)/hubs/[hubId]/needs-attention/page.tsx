@@ -11,7 +11,7 @@ import { FormModal } from "@/components/ui/form-modal";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { useAsyncAction } from "@/components/ui/use-async-action";
-import type { ApiClient, IndexStatus, NeedsAttentionEntry } from "@/lib/api";
+import type { ApiClient, IndexStatusPublic, NeedsAttentionEntry } from "@/lib/api";
 import { canActOnNeedsAttention, canSeeNeedsAttention } from "@/lib/permissions";
 import { displayName, formatDate } from "@/lib/utils";
 
@@ -166,7 +166,7 @@ export default function NeedsAttentionPage() {
 }
 
 /** The pill of a held entry: the list serves its state and its fragments, not a whole index status. */
-const heldStatus = (savedAt: string): IndexStatus => ({
+const heldStatus = (savedAt: string): IndexStatusPublic => ({
   state: "held",
   saved_at: savedAt,
   reason: null,

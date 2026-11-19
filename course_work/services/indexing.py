@@ -21,11 +21,11 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from course_work.models import (
     Attachment,
     AttachmentVersion,
-    IndexingState,
     IndexingWork,
     Page,
     PageVersion,
     User,
+    WorkState,
 )
 from course_work.services.attachments import is_searchable
 from course_work.services.content_scan import Fragment, described, record_flag
@@ -34,7 +34,7 @@ from course_work.services.search_index import SearchIndex
 logger = logging.getLogger(__name__)
 
 # The states of work that waits for a worker or is in one's hands.
-_WAITING = (IndexingState.queued, IndexingState.indexing)
+_WAITING = (WorkState.queued, WorkState.indexing)
 
 # How long a worker has to finish the work it took; then another worker takes it again.
 TAKEN_FOR = timedelta(minutes=10)
@@ -64,7 +64,7 @@ class Attempt:
     fragments        what the content scan matched; empty unless held
     """
 
-    state: IndexingState
+    state: WorkState
     failure: str | None = None
     next_attempt_at: datetime | None = None
     fragments: tuple[Fragment, ...] = ()
@@ -131,7 +131,7 @@ class IndexingWorker:
             return taken
         work_id, attempts, page_version_id, attachment_version_id, rebuild, approved = taken
         scanned = not rebuild and not approved
-        done = Attempt(IndexingState.done)
+        done = Attempt(WorkState.done)
 
         async def end_as_done(session: AsyncSession) -> None:
             if (await session.execute(self._recording(work_id, attempts, done))).rowcount == 0:
@@ -150,21 +150,21 @@ class IndexingWorker:
                     attachment_version_id, finish=end_as_done, rebuild=rebuild, scanned=scanned
                 )
         except _Abandoned:
-            return Attempt(IndexingState.cancelled)
+            return Attempt(WorkState.cancelled)
         except Exception as error:
             logger.exception("Indexing: the work %s will be tried again", work_id)
             return await self._finish(work_id, attempts, self._again(attempts, type(error).__name__))
         if outcome.status in ("indexed", "cleared"):
             return done
         if outcome.status in ("archived", "removed"):
-            attempt = Attempt(IndexingState.cancelled)
+            attempt = Attempt(WorkState.cancelled)
         elif outcome.status == "superseded":
-            attempt = Attempt(IndexingState.skipped)
+            attempt = Attempt(WorkState.skipped)
         elif outcome.status == "held":
-            attempt = Attempt(IndexingState.held, fragments=outcome.fragments)
+            attempt = Attempt(WorkState.held, fragments=outcome.fragments)
             await self._record_flag(page_version_id, attachment_version_id)
         elif outcome.permanent:
-            attempt = Attempt(IndexingState.failed, outcome.reason)
+            attempt = Attempt(WorkState.failed, outcome.reason)
         else:
             attempt = self._again(attempts, outcome.reason)
         return await self._finish(work_id, attempts, attempt)
@@ -225,10 +225,10 @@ class IndexingWorker:
             )
             work.attempts += 1
             if overtaken is not None:
-                work.state = IndexingState.skipped
+                work.state = WorkState.skipped
                 await session.commit()
-                return Attempt(IndexingState.skipped)
-            work.state = IndexingState.indexing
+                return Attempt(WorkState.skipped)
+            work.state = WorkState.indexing
             work.due_at = now + TAKEN_FOR
             await session.commit()
             return (
@@ -263,7 +263,7 @@ class IndexingWorker:
 
     def _again(self, attempts: int, failure: str | None) -> Attempt:
         pause = min(FIRST_PAUSE * 2 ** min(attempts - 1, 10), LONGEST_PAUSE)
-        return Attempt(IndexingState.queued, failure, self._now() + pause)
+        return Attempt(WorkState.queued, failure, self._now() + pause)
 
     async def _finish(self, work_id: UUID, attempts: int, attempt: Attempt) -> Attempt:
         """Record the attempt, unless the row was taken again meanwhile: then the later attempt records its own."""
@@ -276,7 +276,7 @@ class IndexingWorker:
     def _recording(work_id: UUID, attempts: int, attempt: Attempt) -> Update:
         """The statement that records the attempt, as `_finish` says."""
         values: dict = {"state": attempt.state, "failure": attempt.failure}
-        if attempt.state == IndexingState.held:
+        if attempt.state == WorkState.held:
             values["fragments"] = [{"fragment": f.fragment, "passage": f.passage} for f in attempt.fragments]
         if attempt.next_attempt_at is not None:
             values["due_at"] = attempt.next_attempt_at
@@ -285,7 +285,7 @@ class IndexingWorker:
             .where(
                 IndexingWork.id == work_id,
                 IndexingWork.attempts == attempts,
-                IndexingWork.state == IndexingState.indexing,
+                IndexingWork.state == WorkState.indexing,
             )
             .values(**values)
         )
@@ -315,7 +315,7 @@ async def cancel_waiting_work(session: AsyncSession, pages: ColumnElement[bool])
             IndexingWork.rebuild.is_(False),
             or_(IndexingWork.page_version_id.in_(of_pages), IndexingWork.attachment_version_id.in_(of_attachments)),
         )
-        .values(state=IndexingState.cancelled)
+        .values(state=WorkState.cancelled)
     )
 
 
@@ -325,7 +325,7 @@ async def queue_what_was_left(session: AsyncSession, pages: ColumnElement[bool],
 
     A held version stays held as it was, on the "needs attention" list, without being scanned again."""
     held_page_versions = select(IndexingWork.page_version_id).where(
-        IndexingWork.state == IndexingState.held, IndexingWork.page_version_id.is_not(None)
+        IndexingWork.state == WorkState.held, IndexingWork.page_version_id.is_not(None)
     )
     page_versions = await session.scalars(
         select(PageVersion.id)
@@ -340,7 +340,7 @@ async def queue_what_was_left(session: AsyncSession, pages: ColumnElement[bool],
     session.add_all(IndexingWork(page_version_id=version_id, due_at=at) for version_id in page_versions)
     # The newest is the last version not rejected; a rejected one never becomes current.
     rejected = select(IndexingWork.attachment_version_id).where(
-        IndexingWork.state == IndexingState.rejected, IndexingWork.attachment_version_id.is_not(None)
+        IndexingWork.state == WorkState.rejected, IndexingWork.attachment_version_id.is_not(None)
     )
     newest_number = (
         select(func.max(AttachmentVersion.version_number))
@@ -359,7 +359,7 @@ async def queue_what_was_left(session: AsyncSession, pages: ColumnElement[bool],
             Attachment.current_version_id.is_distinct_from(AttachmentVersion.id),
             AttachmentVersion.id.not_in(
                 select(IndexingWork.attachment_version_id).where(
-                    IndexingWork.state == IndexingState.held, IndexingWork.attachment_version_id.is_not(None)
+                    IndexingWork.state == WorkState.held, IndexingWork.attachment_version_id.is_not(None)
                 )
             ),
         )
@@ -460,7 +460,7 @@ async def index_statuses_of_attachments(
 
 def newest_number(statuses: dict[int, IndexStatus]) -> int:
     """The number of the newest of the versions: the last one not rejected, or the last of all if each was."""
-    return max((n for n, status in statuses.items() if status.state != IndexingState.rejected), default=max(statuses))
+    return max((n for n, status in statuses.items() if status.state != WorkState.rejected), default=max(statuses))
 
 
 def newest(statuses: dict[int, IndexStatus]) -> IndexStatus:
@@ -478,13 +478,13 @@ async def try_again(session: AsyncSession, version: PageVersion | AttachmentVers
         of_owner = (await index_statuses_of_attachments(session, [version.attachment_id]))[version.attachment_id]
         work = IndexingWork(attachment_version_id=version.id, due_at=now)
     status = of_owner[version.version_number]
-    if status.state != IndexingState.failed:
+    if status.state != WorkState.failed:
         raise TryAgainRefused("Only a version whose indexing failed can be tried again.")
     if newest_number(of_owner) != version.version_number:
         raise TryAgainRefused("A newer version has been saved since. Only the newest version can be tried again.")
     session.add(work)
     await session.commit()
-    return IndexStatus(IndexingState.queued.value, status.saved_at)
+    return IndexStatus(WorkState.queued.value, status.saved_at)
 
 
 async def _statuses(session: AsyncSession, versions: Select) -> dict[UUID, dict[int, IndexStatus]]:
@@ -500,7 +500,7 @@ async def _statuses(session: AsyncSession, versions: Select) -> dict[UUID, dict[
     save overtook it.
     """
     waiting_first = func.coalesce(IndexingWork.state.in_(_WAITING), False).desc()
-    cancelled_last = func.coalesce(IndexingWork.state == IndexingState.cancelled, False)
+    cancelled_last = func.coalesce(IndexingWork.state == WorkState.cancelled, False)
     rows = await session.execute(
         versions.add_columns(IndexingWork).order_by(
             waiting_first, cancelled_last, IndexingWork.due_at.desc().nulls_last()
@@ -516,24 +516,24 @@ async def _statuses(session: AsyncSession, versions: Select) -> dict[UUID, dict[
         if not searchable:
             of_owner[number] = IndexStatus(NOT_SEARCHABLE, saved_at)
         elif been_current or work is None:
-            of_owner[number] = IndexStatus(IndexingState.done.value, saved_at)
+            of_owner[number] = IndexStatus(WorkState.done.value, saved_at)
         else:
             of_owner[number] = _status_of(work, saved_at)
     for of_owner in found.values():
         newest_of_owner = newest_number(of_owner)
         for number, status in of_owner.items():
-            if status.state == IndexingState.cancelled:
-                state = IndexingState.queued if number == newest_of_owner else IndexingState.skipped
+            if status.state == WorkState.cancelled:
+                state = WorkState.queued if number == newest_of_owner else WorkState.skipped
                 of_owner[number] = IndexStatus(state.value, status.saved_at)
-            elif status.state == IndexingState.held and number != newest_of_owner:
-                of_owner[number] = IndexStatus(IndexingState.skipped.value, status.saved_at)
+            elif status.state == WorkState.held and number != newest_of_owner:
+                of_owner[number] = IndexStatus(WorkState.skipped.value, status.saved_at)
     return found
 
 
 def _is_delayed(work: IndexingWork) -> bool:
     # An attempt that did not succeed put the work back as queued, or left it taken by a worker that stopped.
-    return (work.state == IndexingState.queued and work.attempts >= 1) or (
-        work.state == IndexingState.indexing and work.attempts >= 2
+    return (work.state == WorkState.queued and work.attempts >= 1) or (
+        work.state == WorkState.indexing and work.attempts >= 2
     )
 
 
@@ -542,11 +542,11 @@ def _status_of(work: IndexingWork, saved_at: datetime) -> IndexStatus:
     return IndexStatus(
         work.state.value,
         saved_at,
-        reason=work.failure if work.state == IndexingState.failed else None,
+        reason=work.failure if work.state == WorkState.failed else None,
         delayed=delayed,
-        next_attempt_at=work.due_at if delayed and work.state == IndexingState.queued else None,
-        fragments=tuple(Fragment(**f) for f in work.fragments or ()) if work.state == IndexingState.held else (),
-        note=work.note if work.state == IndexingState.rejected else None,
+        next_attempt_at=work.due_at if delayed and work.state == WorkState.queued else None,
+        fragments=tuple(Fragment(**f) for f in work.fragments or ()) if work.state == WorkState.held else (),
+        note=work.note if work.state == WorkState.rejected else None,
     )
 
 
@@ -649,7 +649,7 @@ async def hurry_delayed_work(session: AsyncSession, now: datetime) -> int:
     For when the cause of the delays is repaired: the work is tried again without waiting out the pause."""
     hurried = await session.execute(
         update(IndexingWork)
-        .where(IndexingWork.state == IndexingState.queued, IndexingWork.attempts >= 1, IndexingWork.due_at > now)
+        .where(IndexingWork.state == WorkState.queued, IndexingWork.attempts >= 1, IndexingWork.due_at > now)
         .values(due_at=now)
     )
     await session.commit()

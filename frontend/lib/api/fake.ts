@@ -20,8 +20,8 @@ import type {
   HubMembershipPublic,
   HubPublic,
   HubRole,
-  IndexState,
   IndexStatus,
+  IndexStatusPublic,
   IndexingOverviewHub,
   InvitationPublic,
   Me,
@@ -161,7 +161,7 @@ const NOTHING_WAITING: Omit<IndexingOverviewHub, "id" | "name"> = {
 /** After how many minutes of a delay system administrators see the notice: the installation's default. */
 const DELAY_NOTICE_MINUTES = 15;
 /** The index status of a version saved at `savedAt` that has come as far as `state`, never delayed. */
-const indexStatus = (state: IndexState, savedAt: string): IndexStatus => ({
+const indexStatus = (state: IndexStatus, savedAt: string): IndexStatusPublic => ({
   state,
   saved_at: savedAt,
   reason: null,
@@ -171,12 +171,12 @@ const indexStatus = (state: IndexState, savedAt: string): IndexStatus => ({
   note: null,
 });
 /** What a viewer is served of a page, an attachment or a version: no index status. */
-function withoutIndexStatus<T extends { index_status?: IndexStatus | null }>(served: T): T {
+function withoutIndexStatus<T extends { index_status?: IndexStatusPublic | null }>(served: T): T {
   const { index_status: _left_out, ...rest } = served;
   return rest as T;
 }
 /** Whether the version's work waits for the worker. */
-const isWaiting = (status: IndexStatus | null | undefined): boolean =>
+const isWaiting = (status: IndexStatusPublic | null | undefined): boolean =>
   status?.state === "queued" || status?.state === "indexing";
 let seq = 0;
 const nextId = (prefix: string) => `${prefix}-${++seq}`;
@@ -425,7 +425,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
    * Refuse trying a version again unless its indexing failed and it is the newest of its page or attachment, as the
    * server does; then it waits for the worker again.
    */
-  const tryAgain = (version: { index_status?: IndexStatus | null }, isNewest: boolean): IndexStatus => {
+  const tryAgain = (version: { index_status?: IndexStatusPublic | null }, isNewest: boolean): IndexStatusPublic => {
     if (version.index_status?.state !== "failed") {
       throw new ApiError("Only a version whose indexing failed can be tried again.", 409);
     }
@@ -789,16 +789,16 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
    * The failures a hub administrator took off the "needs attention" list. Trying a version again gives it a new index
    * status, so a version that fails again is on the list again.
    */
-  const takenOffTheList = new WeakSet<IndexStatus>();
+  const takenOffTheList = new WeakSet<IndexStatusPublic>();
   /**
    * The hub's "needs attention" list as the server builds it: failed and held newest versions of pages that are not
    * deleted.
    */
   const needsAttentionOf = (hubId: string): NeedsAttentionEntry[] => {
     const entries: NeedsAttentionEntry[] = [];
-    const isOnTheList = (status?: IndexStatus | null): status is IndexStatus & { state: "failed" | "held" } =>
+    const isOnTheList = (status?: IndexStatusPublic | null): status is IndexStatusPublic & { state: "failed" | "held" } =>
       (status?.state === "failed" && !takenOffTheList.has(status)) || status?.state === "held";
-    const listed = (status: IndexStatus & { state: "failed" | "held" }) => ({
+    const listed = (status: IndexStatusPublic & { state: "failed" | "held" }) => ({
       saved_at: status.saved_at,
       state: status.state,
       reason: status.state === "failed" ? status.reason ?? "" : null,
@@ -845,7 +845,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     if (isArchived(hubId)) throw new ApiError("Hub is read-only", 403);
     const entry = needsAttentionOf(hubId).find((e) => e.version_id === versionId && e.state === listedAs);
     if (!entry) throw new ApiError("This version is not on the list.", 404);
-    const version: { index_status?: IndexStatus | null } =
+    const version: { index_status?: IndexStatusPublic | null } =
       entry.attachment_id === null
         ? state.versions.find((v) => v.id === versionId)!
         : newestOf(state.attachments.find((a) => a.id === entry.attachment_id)!);

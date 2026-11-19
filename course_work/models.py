@@ -295,7 +295,7 @@ class PageVersion(Base):
 Index("ix_page_versions_page_is_latest", PageVersion.page_id, PageVersion.is_latest)
 
 
-class IndexingState(str, enum.Enum):
+class WorkState(str, enum.Enum):
     """How far a version's indexing work has come."""
 
     # Waiting for a worker, until `due_at`.
@@ -339,8 +339,8 @@ class IndexingWork(Base):
     attachment_version_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("attachment_versions.id", ondelete="CASCADE"), index=True
     )
-    state: Mapped[IndexingState] = mapped_column(
-        Enum(IndexingState, native_enum=False, length=16), default=IndexingState.queued
+    state: Mapped[WorkState] = mapped_column(
+        Enum(WorkState, native_enum=False, length=16), default=WorkState.queued
     )
     # A rebuild: work for a version that is already current, which makes its passages again and leaves it
     # current; otherwise the work makes a new version current.
@@ -368,7 +368,7 @@ Index("ix_indexing_work_state_due_at", IndexingWork.state, IndexingWork.due_at)
 
 # The page versions a hub administrator rejected: none of them is ever current or the newest of its page.
 REJECTED_PAGE_VERSIONS = select(IndexingWork.page_version_id).where(
-    IndexingWork.state == IndexingState.rejected, IndexingWork.page_version_id.is_not(None)
+    IndexingWork.state == WorkState.rejected, IndexingWork.page_version_id.is_not(None)
 )
 
 # The number of the page's newest version, the last one not rejected (0 if it has none), read in the same

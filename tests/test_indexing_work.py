@@ -9,7 +9,7 @@ import asyncio
 import uuid
 from datetime import timedelta
 
-from course_work.models import IndexingState
+from course_work.models import WorkState
 from course_work.services.indexing import IndexingWorker
 from course_work.services.search_index import UNREADABLE_PAGE
 from tests.api import WikiClient, add_first_system_administrator, auth_header, login, run_the_worker, wiki_client
@@ -42,7 +42,7 @@ async def _restore_first_version(client: WikiClient, headers: dict, hub_id: str,
     assert restored.status_code == 200, restored.text
 
 
-async def _attempts(client: WikiClient) -> list[IndexingState]:
+async def _attempts(client: WikiClient) -> list[WorkState]:
     """Run the worker until nothing is due; what came of each piece of work it took."""
     attempts = []
     while (attempt := await client.worker.step()) is not None:
@@ -101,7 +101,7 @@ async def test_every_version_is_committed_with_its_indexing_work_and_nothing_els
         # Three versions of the page and one of the shelf: four pieces of work, each taken once.
         # The first two versions were overtaken before the worker ran.
         assert len(versions) == 3
-        assert sorted(await _attempts(client)) == [IndexingState.done] * 2 + [IndexingState.skipped] * 2
+        assert sorted(await _attempts(client)) == [WorkState.done] * 2 + [WorkState.skipped] * 2
         assert await _found(client, hub_id) == ["oolong"]
 
 
@@ -160,7 +160,7 @@ async def test_a_save_is_accepted_while_the_model_runtime_is_unavailable(session
         await _restore_first_version(client, headers, hub_id, page_id)
 
         # The newest version waits for the model; the two it overtook are skipped.
-        assert sorted(await _attempts(client)) == [IndexingState.queued] + [IndexingState.skipped] * 2
+        assert sorted(await _attempts(client)) == [WorkState.queued] + [WorkState.skipped] * 2
 
 
 async def test_the_api_process_neither_extracts_nor_embeds_for_a_page_save(sessions):
@@ -198,7 +198,7 @@ async def test_work_taken_by_a_worker_that_then_stops_is_taken_again_and_finishe
         # The work stays the stopped worker's for a while.
         assert await another.step() is None
         client.clock.pass_(minutes=10)
-        assert (await another.step()).state == IndexingState.done
+        assert (await another.step()).state == WorkState.done
         assert await _found(client, hub_id) == ["oolong"]
 
 
@@ -237,7 +237,7 @@ async def test_while_the_embedding_model_fails_the_work_is_tried_again_ever_late
         attempted_at = []
         for _ in range(12):
             attempt = await client.worker.step()
-            assert attempt.state == IndexingState.queued, attempt
+            assert attempt.state == WorkState.queued, attempt
             assert attempt.failure == "embedding provider failed (ConnectionError)"
             attempted_at.append(client.clock())
             # Nothing is tried before its time.
@@ -253,7 +253,7 @@ async def test_while_the_embedding_model_fails_the_work_is_tried_again_ever_late
 
         # The model works again, and nobody does anything but wait.
         embedding.fail = False
-        assert (await client.worker.step()).state == IndexingState.done
+        assert (await client.worker.step()).state == WorkState.done
         assert await _found(client, hub_id) == ["oolong"]
 
 
@@ -268,7 +268,7 @@ async def test_text_that_cannot_be_extracted_fails_after_one_attempt_and_the_ear
 
         attempt = await client.worker.step()
 
-        assert (attempt.state, attempt.failure) == (IndexingState.failed, UNREADABLE_PAGE)
+        assert (attempt.state, attempt.failure) == (WorkState.failed, UNREADABLE_PAGE)
         client.clock.pass_(days=1)
         assert await _attempts(client) == []
         assert await _found(client, hub_id) == ["oolong"]
