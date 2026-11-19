@@ -18,7 +18,8 @@ from uuid import UUID
 from sqlalchemy import Update, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from course_work.models import AttachmentVersion, IndexingState, IndexingWork, PageVersion
+from course_work.models import Attachment, AttachmentVersion, IndexingState, IndexingWork, Page, PageVersion
+from course_work.services.attachments import is_searchable
 from course_work.services.search_index import SearchIndex
 
 logger = logging.getLogger(__name__)
@@ -62,6 +63,10 @@ class IndexingWorker:
     indexed: work for a version that a newer one has overtaken, by waiting too
     or by having been current, ends as skipped, and that version never becomes current.
 
+    A rebuild (`write_rebuild_work`) is work for a version that is already current: it stays
+    current, answering from its old passages until the last step replaces them, and is
+    skipped only once a newer version has been current.
+
     A failure of the wiki's own means (the embedding model unavailable, a
     timeout, the database connection lost) puts the work back, due again after
     a pause that grows from `FIRST_PAUSE` to `LONGEST_PAUSE`, without a limit
@@ -95,18 +100,21 @@ class IndexingWorker:
             return None
         if isinstance(taken, Attempt):
             return taken
-        work_id, attempts, page_version_id, attachment_version_id = taken
+        work_id, attempts, page_version_id, attachment_version_id, rebuild = taken
         done = Attempt(IndexingState.done)
 
         async def end_as_done(session: AsyncSession) -> None:
             await session.execute(self._recording(work_id, attempts, done))
 
         try:
-            # The version becomes current in the transaction that ends the work as done.
+            # The version becomes current, or a rebuilt one gets its new passages, in the transaction that ends
+            # the work as done.
             if page_version_id is not None:
-                outcome = await self._search_index.make_current(page_version_id, finish=end_as_done)
+                outcome = await self._search_index.make_current(page_version_id, finish=end_as_done, rebuild=rebuild)
             else:
-                outcome = await self._search_index.make_attachment_current(attachment_version_id, finish=end_as_done)
+                outcome = await self._search_index.make_attachment_current(
+                    attachment_version_id, finish=end_as_done, rebuild=rebuild
+                )
         except Exception as error:
             logger.exception("Indexing: the work %s will be tried again", work_id)
             return await self._finish(work_id, attempts, self._again(attempts, type(error).__name__))
@@ -134,12 +142,13 @@ class IndexingWorker:
             if attempt is None:
                 await asyncio.sleep(IDLE_SECONDS)
 
-    async def _take(self) -> tuple[UUID, int, UUID | None, UUID | None] | Attempt | None:
-        """Mark the due row that has waited longest as taken; its id, its attempts with this one, and its
-        page version or attachment version.
+    async def _take(self) -> tuple[UUID, int, UUID | None, UUID | None, bool] | Attempt | None:
+        """Mark the due row that has waited longest as taken; its id, its attempts with this one, its
+        page version or attachment version, and whether it is a rebuild.
 
         Work for a version that a newer version of its page or attachment has overtaken, by
-        waiting for indexing too or by having been current, ends as skipped at once.
+        waiting for indexing too or by having been current, ends as skipped at once; a rebuild only
+        once a newer version has been current, since until then its version is the current one.
         """
         now = self._now()
         async with self._sessions() as session:
@@ -167,7 +176,9 @@ class IndexingWorker:
                 .where(
                     owner == this[0],
                     kind.version_number > this[1],
-                    or_(kind.has_been_current.is_(True), kind.id.in_(newer_waiting)),
+                    kind.has_been_current.is_(True)
+                    if work.rebuild
+                    else or_(kind.has_been_current.is_(True), kind.id.in_(newer_waiting)),
                 )
                 .limit(1)
             )
@@ -179,7 +190,7 @@ class IndexingWorker:
             work.state = IndexingState.indexing
             work.due_at = now + TAKEN_FOR
             await session.commit()
-            return work.id, work.attempts, work.page_version_id, work.attachment_version_id
+            return work.id, work.attempts, work.page_version_id, work.attachment_version_id, work.rebuild
 
     def _again(self, attempts: int, failure: str | None) -> Attempt:
         pause = min(FIRST_PAUSE * 2 ** min(attempts - 1, 10), LONGEST_PAUSE)
@@ -207,3 +218,29 @@ class IndexingWorker:
             )
             .values(**values)
         )
+
+
+async def write_rebuild_work(session: AsyncSession, now: datetime) -> int:
+    """Write rebuild work for every current version of a searchable type, in archived hubs and of deleted
+    pages too; the number of versions. Committed by the caller.
+
+    The worker makes each version's passages again, and the version stays current throughout: its old
+    passages answer until the last step of its work replaces them.
+    """
+    page_versions = list(
+        await session.scalars(select(Page.current_version_id).where(Page.current_version_id.is_not(None)))
+    )
+    attachment_versions = [
+        version_id
+        for version_id, content_type in await session.execute(
+            select(AttachmentVersion.id, AttachmentVersion.content_type).join(
+                Attachment, Attachment.current_version_id == AttachmentVersion.id
+            )
+        )
+        if is_searchable(content_type)
+    ]
+    session.add_all(IndexingWork(page_version_id=version_id, rebuild=True, due_at=now) for version_id in page_versions)
+    session.add_all(
+        IndexingWork(attachment_version_id=version_id, rebuild=True, due_at=now) for version_id in attachment_versions
+    )
+    return len(page_versions) + len(attachment_versions)

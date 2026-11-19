@@ -46,16 +46,6 @@ class SyncOutcome:
     permanent: bool = False
 
 
-@dataclass(frozen=True)
-class PageRebuild:
-    """The result of rebuilding one page and its attachments."""
-
-    page_id: UUID
-    ok: bool
-    passages: int = 0
-    error: str | None = None
-
-
 class _SyncFailed(Exception):
     """An expected failure inside a sync; becomes a `failed` outcome."""
 
@@ -105,7 +95,11 @@ class SearchIndex:
     # ----- keeping the index in step with content -----
 
     async def make_current(
-        self, version_id: UUID, *, finish: Callable[[AsyncSession], Awaitable[Any]] | None = None
+        self,
+        version_id: UUID,
+        *,
+        finish: Callable[[AsyncSession], Awaitable[Any]] | None = None,
+        rebuild: bool = False,
     ) -> SyncOutcome:
         """Index the page version and make it its page's current version.
 
@@ -122,25 +116,34 @@ class SearchIndex:
         nothing is written: work that was waiting when the hub was archived does
         nothing, and bringing the hub back writes indexing work for its pages
         and attachments.
+
+        A `rebuild` is of a version that is already current, which stays so: its
+        passages are made again and replace the old ones in the last step, in an
+        archived hub too, so that the hub brought back answers at once.
         """
         return await _outcome(
-            "page version", version_id, self._make_current(version_id, skip_archived=True, finish=finish)
+            "page version", version_id, self._make_current(version_id, skip_archived=not rebuild, finish=finish)
         )
 
     async def make_attachment_current(
-        self, version_id: UUID, *, finish: Callable[[AsyncSession], Awaitable[Any]] | None = None
+        self,
+        version_id: UUID,
+        *,
+        finish: Callable[[AsyncSession], Awaitable[Any]] | None = None,
+        rebuild: bool = False,
     ) -> SyncOutcome:
         """Index the attachment version and make it its attachment's current version, as `make_current` does
         for a page version: the attachment's passages are replaced, its pointer moved and the version
         marked as having been current in one transaction, with `finish(session)`.
 
-        A version older than one that became current meanwhile is `superseded`, and in an archived hub
-        nothing is written, as with `make_current`.
+        A version older than one that became current meanwhile is `superseded`, in an archived hub
+        nothing is written, and a `rebuild` makes the passages of a current version again, as with
+        `make_current`.
         """
         return await _outcome(
             "attachment version",
             version_id,
-            self._make_attachment_current(version_id, skip_archived=True, finish=finish),
+            self._make_attachment_current(version_id, skip_archived=not rebuild, finish=finish),
         )
 
     async def sync_page(self, page_id: UUID) -> SyncOutcome:
@@ -162,45 +165,6 @@ class SearchIndex:
         return await _outcome(
             "attachment", attachment_id, self._sync_attachment(attachment_id, skip_archived=True)
         )
-
-    async def rebuild(self) -> list[PageRebuild]:
-        """Sync every page and every attachment; one page failing does not stop the rest.
-
-        A page's passages are made again from its current version, as `sync_page` does.
-
-        Archived hubs are rebuilt like the others, so that a hub brought back
-        is answerable at once.
-        """
-        async with self._sessions() as session:
-            page_ids = list(await session.scalars(select(Page.id).order_by(Page.created_at)))
-            attachments: dict[UUID, list[UUID]] = {}
-            for attachment_id, page_id in await session.execute(select(Attachment.id, Attachment.page_id)):
-                attachments.setdefault(page_id, []).append(attachment_id)
-
-        results = []
-        for page_id in page_ids:
-            try:
-                outcomes = [await _outcome("page", page_id, self._sync_page(page_id, skip_archived=False))]
-                for attachment_id in attachments.get(page_id, []):
-                    outcomes.append(
-                        await _outcome(
-                            "attachment", attachment_id, self._sync_attachment(attachment_id, skip_archived=False)
-                        )
-                    )
-            except Exception:
-                logger.exception("Search index: rebuild failed for page %s", page_id)
-                results.append(PageRebuild(page_id, ok=False, error="internal error"))
-                continue
-            failures = [o.reason for o in outcomes if o.status == "failed"]
-            results.append(
-                PageRebuild(
-                    page_id,
-                    ok=not failures,
-                    passages=sum(o.passages for o in outcomes),
-                    error="; ".join(failures) or None,
-                )
-            )
-        return results
 
     # ----- finding passages -----
 
@@ -262,7 +226,7 @@ class SearchIndex:
             page_id, hub_id, number, content = page.id, page.hub_id, version.version_number, version.content
 
         texts = await self._extract(self._extractor.html, content)
-        vectors, dimension = await self._embed(texts)
+        vectors, dimension, model_name = await self._embed(texts)
 
         async with self._sessions() as session:
             # Locked until the passages are committed, as a save locks it: two versions of one page are
@@ -307,6 +271,7 @@ class SearchIndex:
                         page_version_id=version_id,
                         embedding=vector,
                         dimension=dimension,
+                        embedding_model=model_name,
                     )
                     for position, (passage_text, vector) in enumerate(zip(texts, vectors))
                 ],
@@ -345,7 +310,7 @@ class SearchIndex:
 
         # A type that is not searchable (the table of attachment types says which) gives no passages.
         texts = await self._read_file(path, content_type, filename) if is_searchable(content_type) else []
-        vectors, dimension = await self._embed(texts)
+        vectors, dimension, model_name = await self._embed(texts)
 
         of_attachment = PageChunk.attachment_id == attachment_id
         async with self._sessions() as session:
@@ -392,6 +357,7 @@ class SearchIndex:
                         attachment_version_id=version_id,
                         embedding=vector,
                         dimension=dimension,
+                        embedding_model=model_name,
                     )
                     for position, (passage_text, vector) in enumerate(zip(texts, vectors))
                 ],
@@ -412,10 +378,11 @@ class SearchIndex:
         except ExtractionError as exc:
             raise _SyncFailed(str(exc), permanent=True) from exc
 
-    async def _embed(self, texts: list[str]) -> tuple[list[list[float]], int]:
-        """Padded vectors for `texts` and their real length; nothing to embed gives ([], 0)."""
+    async def _embed(self, texts: list[str]) -> tuple[list[list[float]], int, str | None]:
+        """Padded vectors for `texts`, their real length and the name of the model that made them; nothing to
+        embed gives ([], 0, None)."""
         if not texts:
-            return [], 0
+            return [], 0, None
         model = self._embeddings()
         if model is None:
             raise _SyncFailed("no embedding model configured")
@@ -425,7 +392,9 @@ class SearchIndex:
             raise _SyncFailed(f"embedding provider failed ({type(exc).__name__})") from exc
         if len(vectors) != len(texts):
             raise _SyncFailed(f"embedding provider returned {len(vectors)} vectors for {len(texts)} passages")
-        return [pad_vector(vector) for vector in vectors], len(vectors[0])
+        # A model is named as its provider names it; LangChain's embedding models keep that name in `model`.
+        name = getattr(model, "model", None) or type(model).__name__
+        return [pad_vector(vector) for vector in vectors], len(vectors[0]), name
 
     async def _replace(self, session: AsyncSession, scope: tuple, passages: list[PageChunk]) -> SyncOutcome:
         """Swap the passages in `scope` for `passages` in one transaction."""

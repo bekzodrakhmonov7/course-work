@@ -5,13 +5,12 @@ whose names start with an underscore are its implementation.
 """
 
 from ._extractor import DoclingExtractor, ExtractionError
-from ._index import PageRebuild, SearchIndex, SyncOutcome
+from ._index import SearchIndex, SyncOutcome
 from ._ranking import Passage
 
 __all__ = [
     "DoclingExtractor",
     "ExtractionError",
-    "PageRebuild",
     "Passage",
     "SearchIndex",
     "SyncOutcome",

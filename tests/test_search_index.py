@@ -1,4 +1,4 @@
-"""The search index, tested through its interface: make_current, sync_page, sync_attachment, rebuild, search.
+"""The search index, tested through its interface: make_current, sync_page, sync_attachment, search.
 
 The `sessions` fixture is in tests/conftest.py.
 """
@@ -556,42 +556,6 @@ async def test_a_version_made_current_while_another_writes_its_passages_supersed
     assert await indexed_texts(index, hub_id) == []
 
 
-# ---------- rebuild ----------
-
-
-async def test_rebuild_syncs_every_page_and_its_attachments(sessions):
-    storage = FakeStorageService()
-    index = make_search_index(sessions, storage=storage)
-    hub_id = await add_hub(sessions)
-    first_id = await add_page(sessions, hub_id, "first page|more of it")
-    second_id = await add_page(sessions, hub_id, "second page")
-    await add_attachment(sessions, storage, second_id, b"its file")
-
-    outcomes = {o.page_id: o for o in await index.rebuild()}
-
-    assert set(outcomes) == {first_id, second_id}
-    assert (outcomes[first_id].ok, outcomes[first_id].passages) == (True, 2)
-    assert (outcomes[second_id].ok, outcomes[second_id].passages) == (True, 2)
-    assert await indexed_texts(index, hub_id) == ["first page", "its file", "more of it", "second page"]
-
-
-async def test_rebuild_reports_a_failing_page_and_carries_on(sessions):
-    storage = FakeStorageService()
-    index = make_search_index(sessions, storage=storage)
-    hub_id = await add_hub(sessions)
-    broken_id = await add_page(sessions, hub_id, "broken page")
-    await add_attachment(sessions, storage, broken_id, b"unreachable file")
-    storage._files.clear()  # the bytes are gone from storage; the row is not
-    healthy_id = await add_page(sessions, hub_id, "healthy page")
-
-    outcomes = {o.page_id: o for o in await index.rebuild()}
-
-    assert outcomes[broken_id].ok is False
-    assert outcomes[broken_id].error
-    assert outcomes[healthy_id].ok is True
-    assert await indexed_texts(index, hub_id) == ["broken page", "healthy page"]
-
-
 # ---------- search ----------
 
 
@@ -691,13 +655,12 @@ async def test_saving_and_deleting_content_over_http_keeps_the_index_in_step(ses
         assert removed.status_code == 204, removed.text
         assert await indexed_texts(index, hub) == ["green", "red"]
 
-        # admin reindex reports every page, including the starter page made with the first user
+        # admin reindex rebuilds every current version, the starter page made with the first user's among them
         reindex = await client.post("/admin/reindex", headers=headers)
-        assert reindex.status_code == 200, reindex.text
-        body = reindex.json()
-        assert body["total_pages"] == 2
-        assert (body["reindexed"], body["failed"]) == (2, 0)
-        assert {r["status"] for r in body["results"]} == {"ok"}
+        assert reindex.status_code == 202, reindex.text
+        assert reindex.json() == {"versions": 2}
+        await run_the_worker(client)
+        assert await indexed_texts(index, hub) == ["green", "red"]
 
         # delete the page
         deleted = await client.delete(f"{pages_url}/{page_id}", headers=headers)
@@ -795,24 +758,6 @@ async def test_a_hub_archived_while_a_sync_runs_is_left_as_it_was(sessions):
     assert await indexed_texts(slow, hub_id) == ["file before", "page before"]
 
 
-async def test_rebuild_rebuilds_the_passages_of_archived_hubs_too(sessions):
-    storage = FakeStorageService()
-    index = make_search_index(sessions, storage=storage)
-    live_hub = await add_hub(sessions, "Live")
-    archived_hub = await add_hub(sessions, "Archived")
-    live_page = await add_page(sessions, live_hub, "live page")
-    archived_page = await add_page(sessions, archived_hub, "archived page|more of it")
-    await add_attachment(sessions, storage, archived_page, b"its file")
-    await set_archived(sessions, archived_hub)
-
-    outcomes = {o.page_id: o for o in await index.rebuild()}
-
-    assert set(outcomes) == {live_page, archived_page}
-    assert (outcomes[archived_page].ok, outcomes[archived_page].passages) == (True, 3)
-    assert await indexed_texts(index, live_hub) == ["live page"]
-    assert await indexed_texts(index, archived_hub) == ["archived page", "its file", "more of it"]
-
-
 async def _hub_with_indexing_cut_off(client, sessions) -> tuple[dict, uuid.UUID, uuid.UUID]:
     """A hub whose index holds "red", "green" and "kiwi", while what is stored is by now "blue", "kiwi" and "plum".
 
@@ -869,9 +814,9 @@ async def test_the_system_administrators_rebuild_covers_an_archived_hub(sessions
 
         reindex = await client.post("/admin/reindex", headers=headers)
 
-        assert reindex.status_code == 200, reindex.text
-        assert (reindex.json()["total_pages"], reindex.json()["failed"]) == (2, 0)
-        # The page's text is made again from its current version; the saved one still waits for the worker.
+        assert reindex.status_code == 202, reindex.text
+        await run_the_worker(client)
+        # The current versions are rebuilt in the archived hub too; the saved page version is not made current there.
         assert await indexed_texts(index, hub) == ["green", "kiwi", "plum", "red"]
 
 

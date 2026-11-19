@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from course_work import archived_hubs
-from course_work.deps import get_db, get_hub_or_404, get_now, get_search_index, get_two_step_sign_in, require_admin
+from course_work.deps import get_db, get_hub_or_404, get_now, get_two_step_sign_in, require_admin
 from course_work.hub_administrators import (
     active_hub_administrator_exists,
     get_user_to_name_hub_administrator,
@@ -25,38 +25,33 @@ from course_work.schemas import (
     HubMembershipPublic,
     PeriodOfRestoringPublic,
     ReindexResponse,
-    ReindexResult,
     TwoStepSignInSettingsChange,
     TwoStepSignInSettingsPublic,
 )
+from course_work.services.indexing import write_rebuild_work
 from course_work.services.pages import restorable_days, set_restorable_days
-from course_work.services.search_index import SearchIndex
 from course_work.services.two_step_sign_in import TwoStepSignIn
 
 router = APIRouter(tags=["admin"])
 
 
-@router.post("/admin/reindex", response_model=ReindexResponse)
+@router.post("/admin/reindex", response_model=ReindexResponse, status_code=status.HTTP_202_ACCEPTED)
 @limiter.limit("1/10minute")
 async def admin_reindex(
     request: Request,
     _: User = Depends(require_admin),
-    search_index: SearchIndex = Depends(get_search_index),
+    session: AsyncSession = Depends(get_db),
+    now: Callable[[], datetime] = Depends(get_now),
 ) -> ReindexResponse:
-    """Reindex the current version of every page, and every attachment, with the current embedding model."""
-    pages = await search_index.rebuild()
-    failed = sum(1 for page in pages if not page.ok)
-    return ReindexResponse(
-        total_pages=len(pages),
-        reindexed=len(pages) - failed,
-        failed=failed,
-        results=[
-            ReindexResult(page_id=page.page_id, status="ok", chunks=page.passages)
-            if page.ok
-            else ReindexResult(page_id=page.page_id, status="error", error=page.error)
-            for page in pages
-        ],
-    )
+    """Rebuild the passages of every current version of a searchable type, archived hubs and deleted pages
+    included, with the current embedding model.
+
+    Answers at once: the worker does the rebuild, and each version stays current, answering from its old
+    passages until its new ones replace them.
+    """
+    versions = await write_rebuild_work(session, now())
+    await session.commit()
+    return ReindexResponse(versions=versions)
 
 
 @router.get("/admin/hubs", response_model=list[HubDirectoryEntry])

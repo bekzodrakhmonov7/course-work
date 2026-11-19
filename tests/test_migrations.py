@@ -5,7 +5,7 @@ would notice a model changed without a migration, or a migration that builds
 something the models do not describe.
 """
 
-from datetime import datetime
+from datetime import UTC, datetime
 
 from alembic import command
 from alembic.autogenerate import compare_metadata
@@ -17,8 +17,9 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from course_work.database import Base
 from course_work.models import MAX_EMBEDDING_DIM
+from course_work.services.indexing import IndexingWorker
 from course_work.services.search_index._vectors import pad_vector
-from tests.fakes import fake_embedding, make_search_index
+from tests.fakes import FakeStorageService, fake_embedding, make_search_index
 
 
 def _alembic(connection) -> Config:
@@ -240,7 +241,7 @@ async def test_every_page_version_that_existed_before_indexing_work_has_its_work
 
         command.upgrade(config, "head")
         return run(
-            "SELECT v.version_number, w.state FROM page_versions v JOIN indexing_work w ON w.page_version_id = v.id "
+            "SELECT v.version_number, w.state FROM page_versions v JOIN indexing_work w ON w.page_version_id = v.id AND NOT w.rebuild "
             "ORDER BY v.version_number"
         ).all()
 
@@ -333,7 +334,7 @@ async def test_after_the_current_attachment_version_came_every_attachment_answer
         versions = run(
             "SELECT a.filename, v.version_number, v.has_been_current, v.id = a.current_version_id, w.state "
             "FROM attachments a JOIN attachment_versions v ON v.attachment_id = a.id "
-            "LEFT JOIN indexing_work w ON w.attachment_version_id = v.id ORDER BY a.filename, v.version_number"
+            "LEFT JOIN indexing_work w ON w.attachment_version_id = v.id AND NOT w.rebuild ORDER BY a.filename, v.version_number"
         ).all()
         return versions, run("SELECT id FROM hubs").scalar()
 
@@ -349,3 +350,91 @@ async def test_after_the_current_attachment_version_came_every_attachment_answer
     ]
     index = make_search_index(async_sessionmaker(empty_schema, expire_on_commit=False))
     assert [passage.text for passage in await index.search("report text", [hub_id])] == ["report text"]
+
+
+async def test_after_the_migration_rebuild_work_waits_for_every_current_version_and_then_no_passage_carries_a_title(
+    empty_schema,
+):
+    vectors = {
+        words: Vector._to_db(pad_vector(await fake_embedding().aembed_query(words)), MAX_EMBEDDING_DIM)
+        for words in ("# Plans\n\nplans text", "report text")
+    }
+
+    def migrate(connection):
+        config = _alembic(connection)
+        command.upgrade(config, "0020")
+        run = lambda sql, **values: connection.execute(text(sql), values)  # noqa: E731
+        run("INSERT INTO hubs (id, name) VALUES (gen_random_uuid(), 'Research')")
+        page_id = run(
+            "INSERT INTO pages (id, hub_id, title, content) SELECT gen_random_uuid(), id, 'Plans', 'plans text' "
+            "FROM hubs RETURNING id"
+        ).scalar()
+        for number in (1, 2):
+            version_id = run(
+                "INSERT INTO page_versions (id, page_id, version_number, title, content, is_latest, has_been_current) "
+                "VALUES (gen_random_uuid(), :page_id, :number, 'Plans', :content, :is_latest, true) RETURNING id",
+                page_id=page_id, number=number, content="old text" if number == 1 else "plans text",
+                is_latest=number == 2,
+            ).scalar()
+            run("INSERT INTO indexing_work (id, page_version_id, state, attempts, due_at) "
+                "VALUES (gen_random_uuid(), :version_id, 'done', 1, now())", version_id=version_id)
+        run("UPDATE pages SET current_version_id = :version_id", version_id=version_id)
+        # Made before the title was kept out of passages: the title leads the first passage.
+        run(
+            "INSERT INTO page_chunks (id, page_id, hub_id, chunk_index, content, source_type, page_version_id, "
+            "embedding, dimension) SELECT gen_random_uuid(), id, hub_id, 0, :content, 'page', current_version_id, "
+            "CAST(:vector AS vector), 16 FROM pages",
+            content="# Plans\n\nplans text", vector=vectors["# Plans\n\nplans text"],
+        )
+        for name, content_type in (("report.pdf", "application/pdf"), ("chart.png", "image/png")):
+            attachment_id = run(
+                "INSERT INTO attachments (id, page_id, filename, folded_name) "
+                "VALUES (gen_random_uuid(), :page_id, :name, :folded) RETURNING id",
+                page_id=page_id, name=name, folded=name,
+            ).scalar()
+            version_id = run(
+                "INSERT INTO attachment_versions "
+                "(id, attachment_id, version_number, content_type, file_size, storage_path, has_been_current) "
+                "VALUES (gen_random_uuid(), :attachment_id, 1, :content_type, 1, :path, true) RETURNING id",
+                attachment_id=attachment_id, content_type=content_type, path=name,
+            ).scalar()
+            run("UPDATE attachments SET current_version_id = :version_id WHERE id = :attachment_id",
+                version_id=version_id, attachment_id=attachment_id)
+        run(
+            "INSERT INTO page_chunks (id, page_id, hub_id, chunk_index, content, source_type, attachment_id, "
+            "attachment_version_id, embedding, dimension) "
+            "SELECT gen_random_uuid(), a.page_id, p.hub_id, 0, 'report text', 'attachment', a.id, "
+            "a.current_version_id, CAST(:vector AS vector), 16 "
+            "FROM attachments a JOIN pages p ON p.id = a.page_id WHERE a.filename = 'report.pdf'",
+            vector=vectors["report text"],
+        )
+
+        command.upgrade(config, "head")
+        waiting = run(
+            "SELECT coalesce(pv.content, av.storage_path), w.state FROM indexing_work w "
+            "LEFT JOIN page_versions pv ON pv.id = w.page_version_id "
+            "LEFT JOIN attachment_versions av ON av.id = w.attachment_version_id "
+            "WHERE w.rebuild ORDER BY 1"
+        ).all()
+        return waiting, run("SELECT id FROM hubs").scalar()
+
+    async with empty_schema.begin() as connection:
+        waiting, hub_id = await connection.run_sync(migrate)
+
+    # Each current version of a searchable type waits for its rebuild; the image gives no passages to rebuild.
+    assert [tuple(row) for row in waiting] == [("plans text", "queued"), ("report.pdf", "queued")]
+    sessions = async_sessionmaker(empty_schema, expire_on_commit=False)
+    storage = FakeStorageService()
+    await storage.upload_file("report.pdf", b"report text")
+    index = make_search_index(sessions, storage=storage)
+    # Until it is rebuilt, every version answers from the passages it had.
+    assert sorted(p.text for p in await index.search("plans text", [hub_id])) == ["# Plans\n\nplans text", "report text"]
+
+    worker = IndexingWorker(session_factory=sessions, search_index=index, now=lambda: datetime.now(UTC))
+    while await worker.step() is not None:
+        pass
+
+    assert sorted(p.text for p in await index.search("plans text", [hub_id])) == ["plans text", "report text"]
+    async with empty_schema.connect() as connection:
+        passages = (await connection.execute(text("SELECT content FROM page_chunks"))).scalars().all()
+    assert sorted(passages) == ["plans text", "report text"]
