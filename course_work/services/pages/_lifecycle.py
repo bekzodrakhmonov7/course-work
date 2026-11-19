@@ -186,17 +186,17 @@ class Pages:
         )
         return list(result)
 
-    async def versions(self, hub_id: UUID, page_id: UUID, *, been_current_only: bool = False) -> list[PageVersion]:
+    async def versions(self, hub_id: UUID, page_id: UUID, *, every_version: bool) -> list[PageVersion]:
         """The page's versions, newest first.
 
-        With `been_current_only`, as a viewer is served them: only the versions that
+        Without `every_version`, as a viewer is served them: only the versions that
         have been current, of a page that has a current version (`PageNotFound` otherwise).
         """
-        if been_current_only:
-            await self.current(hub_id, page_id)
-        else:
+        if every_version:
             await self._require(hub_id, page_id)
-        shown = PageVersion.has_been_current.is_(True) if been_current_only else true()
+        else:
+            await self.current(hub_id, page_id)
+        shown = true() if every_version else PageVersion.has_been_current.is_(True)
         result = await self._session.scalars(
             select(PageVersion)
             .options(selectinload(PageVersion.created_by))

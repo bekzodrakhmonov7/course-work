@@ -128,7 +128,7 @@ async def list_page_versions(
     current_user: User = Depends(get_current_user),
 ) -> list[PageVersionPublic]:
     if await _require(session, hub_id, current_user, HUB_READ_ROLES) != HubRole.viewer:
-        versions = await pages.versions(hub_id, page_id)
+        versions = await pages.versions(hub_id, page_id, every_version=True)
         statuses = (await index_statuses_of_pages(session, [page_id]))[page_id]
         return [
             PageVersionPublic.model_validate(version).model_copy(
@@ -140,7 +140,7 @@ async def list_page_versions(
     current = await pages.current(hub_id, page_id)
     return [
         PageVersionPublic.model_validate(version).model_copy(update={"is_latest": version.id == current.version.id})
-        for version in await pages.versions(hub_id, page_id, been_current_only=True)
+        for version in await pages.versions(hub_id, page_id, every_version=False)
     ]
 
 
@@ -169,7 +169,8 @@ async def try_page_version_again(
 ) -> VersionIndexStatus:
     """Index a failed version again, while it is the newest of its page; 409 for any other version."""
     await require_to_change(session, hub_id, current_user)
-    version = next((v for v in await pages.versions(hub_id, page_id) if v.id == version_id), None)
+    versions = await pages.versions(hub_id, page_id, every_version=True)
+    version = next((v for v in versions if v.id == version_id), None)
     if version is None:
         raise VersionNotFound()
     try:
