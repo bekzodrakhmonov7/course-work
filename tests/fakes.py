@@ -1,14 +1,20 @@
-"""Test adapters for the seams behind the search index, attachment storage and email."""
+"""Test adapters for the seams behind the search index, the providers' models, attachment storage and email."""
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
 
 from langchain_core.embeddings import DeterministicFakeEmbedding
 from langchain_core.language_models.chat_models import BaseChatModel
-from langchain_core.messages import AIMessage
-from langchain_core.outputs import ChatGeneration, ChatResult
+from langchain_core.messages import AIMessage, AIMessageChunk
+from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
 from langchain_core.utils.function_calling import convert_to_openai_tool
 from pydantic import Field
 
+from course_work.services.ai.factory import Use
+from course_work.services.ai.model_policy import ModelPolicy
+from course_work.services.ai.providers import load_providers
 from course_work.services.mail import Email, MailError
 from course_work.services.search_index import ExtractionError, SearchIndex
 
@@ -152,10 +158,51 @@ class UnreliableEmbedding(DeterministicFakeEmbedding):
         return await super().aembed_documents(texts)
 
 
-class NamedFakeEmbedding(DeterministicFakeEmbedding):
-    """The fake embedding model under the name `model`, as a real one is named; a test may rename it."""
+class FakeEmbedding(DeterministicFakeEmbedding):
+    """The fake embedding model: `received` records every text it is given, passages and questions. Set `fail` to
+    make it unavailable, as a model runtime that is down."""
 
-    model: str = "fake-embedding"
+    received: list[str] = Field(default_factory=list)
+    fail: bool = False
+
+    async def aembed_documents(self, texts: list[str]) -> list[list[float]]:
+        self.received += texts
+        if self.fail:
+            raise ConnectionError("the embedding model is unavailable")
+        return await super().aembed_documents(texts)
+
+    async def aembed_query(self, text: str) -> list[float]:
+        self.received.append(text)
+        if self.fail:
+            raise ConnectionError("the embedding model is unavailable")
+        return await super().aembed_query(text)
+
+
+class FakeAnsweringModel(BaseChatModel):
+    """The answering model: streams the tokens of `answer`, awaiting any step of it that is not text, as something
+    that happens while the answer arrives. `received` records the text of every message it is given, the system
+    message with the passages first. Set `fail` to make it unavailable."""
+
+    answer: list[Any] = Field(default_factory=lambda: ["Answer"])
+    received: list[str] = Field(default_factory=list)
+    fail: bool = False
+
+    @property
+    def _llm_type(self) -> str:
+        return "fake-answering-model"
+
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs) -> ChatResult:
+        raise NotImplementedError("the answer is streamed")
+
+    async def _astream(self, messages, stop=None, run_manager=None, **kwargs):
+        self.received += [message.content for message in messages]
+        if self.fail:
+            raise ConnectionError("the answering model is unavailable")
+        for token in self.answer:
+            if isinstance(token, str):
+                yield ChatGenerationChunk(message=AIMessageChunk(content=token))
+            else:
+                await token()
 
 
 class FakeScanModel(BaseChatModel):
@@ -200,27 +247,65 @@ class FakeScanModel(BaseChatModel):
         return ChatResult(generations=[ChatGeneration(message=message)])
 
 
-def fake_embedding(size: int = 16) -> DeterministicFakeEmbedding:
+def fake_embedding(size: int = 16) -> FakeEmbedding:
     """Equal text gets equal vectors, so a passage is the nearest match for its own text."""
-    return NamedFakeEmbedding(size=size)
+    return FakeEmbedding(size=size)
+
+
+PROVIDERS_FILE = Path(__file__).parent / "providers.toml"
+
+
+class FakeProvider:
+    """A registered provider's models as fakes: `answering`, `embedding` and `scan`."""
+
+    def __init__(self, embedding=None, scan_model=None):
+        self.answering = FakeAnsweringModel()
+        self.embedding = embedding or fake_embedding()
+        self.scan = scan_model or FakeScanModel()
+
+    def model(self, use: Use):
+        return {Use.answering: self.answering, Use.embedding: self.embedding, Use.scan: self.scan}[use]
+
+    @property
+    def received(self) -> list[str]:
+        """Every text any of its models was given."""
+        return [*self.answering.received, *getattr(self.embedding, "received", []), *self.scan.asked]
+
+
+class FakeProviders:
+    """The fake registry: the providers of tests/providers.toml, "local" on-premises and "cloud", with fakes for their
+    models (`local`, `cloud`), and the module that gives a model over them (`policy`). A test may hand in the
+    on-premises provider's embedding model and scan's model."""
+
+    def __init__(self, *, embedding=None, scan_model=None):
+        self.local = FakeProvider(embedding, scan_model)
+        self.cloud = FakeProvider()
+        fakes = {"local": self.local, "cloud": self.cloud}
+        self.policy = ModelPolicy(
+            load_providers(PROVIDERS_FILE), build=lambda provider, model, use: fakes[provider.name].model(use)
+        )
+
+    def rename_default_embedding_model(self, name: str) -> None:
+        """As an installation restarted with another default embedding model: the name passages record changes, the
+        fake that embeds them does not."""
+        def renamed(model):
+            return replace(model, name=name) if model.default and model.purpose == "embedding" else model
+
+        self.policy.providers = tuple(
+            replace(provider, models=tuple(map(renamed, provider.models))) for provider in self.policy.providers
+        )
 
 
 def make_search_index(
-    session_factory, *, extractor=None, embedding="default", storage=None, scan_model=None
+    session_factory, *, extractor=None, embedding=None, storage=None, scan_model=None, providers=None
 ) -> SearchIndex:
-    """A real SearchIndex over the test database with fakes at its four seams; the scan's model flags nothing unless
-    `scan_model` is one the test holds.
-
-    Pass `embedding=None` for "no embedding model configured".
-    """
-    if embedding == "default":
-        embedding = fake_embedding()
-    storage = storage or FakeStorageService()
-    scan_model = scan_model or FakeScanModel()
+    """A real SearchIndex over the test database with fakes at its seams: the extractor, storage, and the fake
+    registry `providers`, made with `embedding` and `scan_model` as the on-premises provider's unless given. The scan's
+    model flags nothing unless `scan_model` is one the test holds."""
+    providers = providers or FakeProviders(embedding=embedding, scan_model=scan_model)
     return SearchIndex(
         session_factory=session_factory,
         extractor=extractor or FakeExtractor(),
-        embeddings=lambda: embedding,
-        scan_model=lambda: scan_model,
-        storage=storage,
+        models=providers.policy,
+        storage=storage or FakeStorageService(),
     )

@@ -1,0 +1,45 @@
+# The providers of models the wiki may use, and their models. Copy this file to providers.toml (or wherever
+# WIKI_PROVIDERS_FILE points) and restart the API and the worker after every change.
+#
+# For each provider:
+#   name                its name in the wiki
+#   kind                which client the wiki uses for it: ollama, openai, anthropic or google
+#   address             where it answers; left out, the kind's usual address
+#   location            on_premises or cloud. Declared, never guessed: on_premises is your statement that the
+#                       provider runs on the organisation's own infrastructure
+#   key_file            the file that holds its access key, supplied at deployment; a relative path is taken from
+#                       the folder of this file. The wiki keeps the path, never the key. Left out for none
+#   agreement           a cloud provider's only: the reference of its data-processing agreement (required)
+#   transfer_mechanism  a cloud provider outside the EEA: the transfer mechanism its agreement relies on
+#   models              each with its name, its purpose (answering or embedding) and, for an embedding model, its
+#                       dimensions. One answering model and one embedding model of an on-premises provider are
+#                       marked default = true: every hub uses them.
+#
+# The wiki refuses to start when a key file is named and missing, a cloud provider has no agreement, no on-premises
+# default exists for answering or for embedding, a model's purpose or dimensions are missing, or request tracing to
+# an outside service (LANGSMITH_TRACING, LANGCHAIN_TRACING_V2) is switched on.
+
+[[providers]]
+name = "ollama"
+kind = "ollama"
+address = "http://127.0.0.1:11434"
+location = "on_premises"
+models = [
+    { name = "qwen3:4b", purpose = "answering", default = true },
+    { name = "bge-m3", purpose = "embedding", dimensions = 1024, default = true },
+]
+
+# A cloud provider beside it. No hub uses it yet: every hub uses the defaults above.
+#
+# [[providers]]
+# name = "openai"
+# kind = "openai"
+# address = "https://api.openai.com/v1"
+# location = "cloud"
+# key_file = "secrets/openai.key"
+# agreement = "DPA-2026-001"
+# transfer_mechanism = "Standard contractual clauses (EU) 2021/914"
+# models = [
+#     { name = "gpt-4o-mini", purpose = "answering" },
+#     { name = "text-embedding-3-small", purpose = "embedding", dimensions = 1536 },
+# ]

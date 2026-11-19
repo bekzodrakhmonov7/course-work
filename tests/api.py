@@ -17,7 +17,15 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from course_work.bootstrap import bootstrap_starter_hub
-from course_work.deps import attachment_limits, get_db, get_mailer, get_now, get_search_index, get_storage
+from course_work.deps import (
+    attachment_limits,
+    get_db,
+    get_mailer,
+    get_model_policy,
+    get_now,
+    get_search_index,
+    get_storage,
+)
 from course_work.main import create_app
 from course_work.models import GlobalRole, User
 from course_work.schemas import UserPublic
@@ -27,7 +35,7 @@ from course_work.services.indexing import IndexingWorker
 from course_work.services.mail import Email
 from course_work.services.pages import Pages
 from course_work.services.search_index import SearchIndex
-from tests.fakes import Clock, Deferred, FakeStorageService, RecordingMailer, make_search_index
+from tests.fakes import Clock, Deferred, FakeProviders, FakeStorageService, RecordingMailer, make_search_index
 
 PASSWORD = "long-secure-password"
 WRONG_PASSWORD = "not-the-password-at-all"
@@ -48,6 +56,8 @@ class WikiClient(AsyncClient):
     app: FastAPI
     sessions: async_sessionmaker
     search_index: SearchIndex
+    # The fake registry every model of the wiki comes from, with what each model was given.
+    providers: FakeProviders
     worker: IndexingWorker
     storage: FakeStorageService
     mailer: RecordingMailer
@@ -60,16 +70,15 @@ async def wiki_client(
     *,
     storage: FakeStorageService | None = None,
     extractor=None,
-    embedding="default",
+    embedding=None,
     scan_model=None,
 ) -> AsyncIterator[WikiClient]:
     """The application over the test database, with no users yet.
 
-    The search index is a real one with fakes for Docling, the embedding
-    provider, the content scan's model and storage (`extractor`, `embedding` and
-    `scan_model` replace the first three, as `make_search_index` takes them), so background syncs stay inside the test
-    and an attachment uploaded over HTTP is searchable by the time the request
-    returns. A saved page is searchable once the worker has run: `run_the_worker`.
+    The search index is a real one with fakes for Docling and storage, and every model comes from the fake registry
+    `client.providers`: the on-premises provider's embedding model and scan's model are `embedding` and `scan_model`
+    when given, as `make_search_index` takes them. A saved page is searchable once the worker has run:
+    `run_the_worker`.
     """
 
     async def override_get_db():
@@ -77,12 +86,12 @@ async def wiki_client(
             yield session
 
     storage = storage or FakeStorageService()
-    search_index = make_search_index(
-        sessions, storage=storage, extractor=extractor, embedding=embedding, scan_model=scan_model
-    )
+    providers = FakeProviders(embedding=embedding, scan_model=scan_model)
+    search_index = make_search_index(sessions, storage=storage, extractor=extractor, providers=providers)
     app = create_app()
     app.dependency_overrides[get_db] = override_get_db
     app.dependency_overrides[get_search_index] = lambda: search_index
+    app.dependency_overrides[get_model_policy] = lambda: providers.policy
     app.dependency_overrides[get_storage] = lambda: storage
     # Email is recorded, never sent: read it from `client.mailer.sent`.
     mailer = RecordingMailer()
@@ -96,6 +105,7 @@ async def wiki_client(
         client.app = app
         client.sessions = sessions
         client.search_index = search_index
+        client.providers = providers
         # The wiki's second process, over the same database and clock; the test steps it.
         client.worker = IndexingWorker(session_factory=sessions, search_index=search_index, now=clock)
         client.storage = storage

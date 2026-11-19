@@ -20,6 +20,8 @@ TEST_DATABASE_URL = os.environ.get(
 os.environ["WIKI_DATABASE_URL"] = TEST_DATABASE_URL
 os.environ["WIKI_JWT_SECRET_KEY"] = "a" * 64
 os.environ["WIKI_PUBLIC_URL"] = "https://wiki.example.test"
+# One on-premises and one cloud provider; the tests put fakes in place of their models (`tests.fakes.FakeProviders`).
+os.environ["WIKI_PROVIDERS_FILE"] = os.path.join(os.path.dirname(__file__), "providers.toml")
 
 import asyncpg
 import pytest

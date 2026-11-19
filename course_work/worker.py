@@ -18,15 +18,15 @@ from course_work.services.indexing import IndexingWorker
 async def _run() -> None:
     # Imported here so that importing this module does not build the application's engine.
     from course_work.database import AsyncSessionLocal, engine
-    from course_work.services.ai.factory import get_embedding, get_scan_model
+    from course_work.services.ai.model_policy import ModelPolicy
+    from course_work.services.ai.providers import installation_providers
     from course_work.services.search_index import DoclingExtractor, SearchIndex
     from course_work.services.storage import get_storage_service
 
     search_index = SearchIndex(
         session_factory=AsyncSessionLocal,
         extractor=DoclingExtractor(),
-        embeddings=get_embedding,
-        scan_model=get_scan_model,
+        models=ModelPolicy(installation_providers()),
         storage=get_storage_service(),
     )
     worker = IndexingWorker(

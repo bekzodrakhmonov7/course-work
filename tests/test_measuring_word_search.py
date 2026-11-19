@@ -4,7 +4,7 @@ from functools import cache
 
 import pytest
 
-from course_work.config import get_settings
+from course_work.services.ai.factory import Use
 from course_work.services.search_index import DoclingExtractor, words
 from measurement import word_search
 
@@ -28,25 +28,27 @@ def test_a_text_no_passage_holds_or_several_hold_is_refused():
         word_search.the_passage_holding("Payment term", passages)
 
 
-@pytest.fixture
-def settings(monkeypatch):
-    """Lets a test set WIKI_* variables for the script; the settings are read afresh before and after."""
-    get_settings.cache_clear()
-    yield monkeypatch
-    monkeypatch.undo()
-    get_settings.cache_clear()
+def test_the_script_measures_with_the_embedding_model_it_names_and_says_which(monkeypatch, capsys):
+    built = []
+    measured_with = []
 
+    def build(provider, name, use):
+        built.append((provider.name, provider.location, name, use))
+        return "the client"
 
-def test_without_an_embedding_model_the_script_stops_before_touching_any_database(settings, capsys):
-    settings.setenv("WIKI_AI_EMBEDDING_PROVIDER", "")
-    settings.setenv("WIKI_DATABASE_URL", "postgresql+asyncpg://nobody:nothing@127.0.0.1:1/none")
+    async def measure(model, questions):
+        measured_with.append(model)
+        raise word_search.Unusable("stopped by the test")
+
+    monkeypatch.setattr(word_search, "build_client", build)
+    monkeypatch.setattr(word_search, "_measure", measure)
 
     assert word_search.main() == 1
 
-    assert capsys.readouterr().err.strip() == (
-        "No embedding model is configured, so nothing was measured: "
-        "set WIKI_AI_EMBEDDING_PROVIDER and WIKI_AI_EMBEDDING_MODEL (see .env.example)."
-    )
+    assert built == [("ollama", "on_premises", "bge-m3", Use.embedding)]
+    assert capsys.readouterr().out.splitlines()[0] == "Embedding model: bge-m3 of ollama at http://127.0.0.1:11434"
+    [model] = measured_with
+    assert isinstance(model, word_search.CachingQuotaWaitingEmbedding)
 
 
 class QuotaBoundEmbedding:

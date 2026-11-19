@@ -23,6 +23,8 @@ from course_work.models import (
     PageChunk,
     PageVersion,
 )
+from course_work.services.ai.factory import Use
+from course_work.services.ai.model_policy import ModelPolicy
 from course_work.services.attachments import is_searchable
 from course_work.services.content_scan import Fragment, ask_the_model, not_approved, scan
 
@@ -111,8 +113,8 @@ class SearchIndex:
       session_factory  opens a database session
       extractor        `.html(html)` and `.file(bytes, content_type, filename)`
                        return passage texts and raise ExtractionError
-      embeddings       returns the embedding model, or None when none is configured
-      scan_model       returns the content scan's chat model, or None when none is configured
+      models           the module that gives a model: asked for the hub's embedding model and its scan's model
+                       immediately before each request to them
       storage          the attachment storage (`.download_file(path)`)
     """
 
@@ -121,14 +123,12 @@ class SearchIndex:
         *,
         session_factory: async_sessionmaker[AsyncSession],
         extractor: Any,
-        embeddings: Callable[[], Any | None],
-        scan_model: Callable[[], Any | None],
+        models: ModelPolicy,
         storage: Any,
     ):
         self._sessions = session_factory
         self._extractor = extractor
-        self._embeddings = embeddings
-        self._scan_model = scan_model
+        self._models = models
         self._storage = storage
 
     # ----- keeping the index in step with content -----
@@ -206,7 +206,7 @@ class SearchIndex:
         Both searches get `question` as it is; the `CANDIDATES` best of each are
         joined by place (`_ranking.joined_by_place`). Each passage tells its place
         in each list. The caller decides which hubs the asker may read. Returns
-        nothing for an empty hub set or when no embedding model is configured.
+        nothing for an empty hub set, asking no model.
         Unlike sync, a provider or database error here is raised, so nothing is
         ever given from word search alone: the caller must be able to tell
         "nothing relevant" from "could not look".
@@ -223,8 +223,8 @@ class SearchIndex:
     async def meaning_search(self, question: str, hub_ids: Iterable[UUID], limit: int) -> list[Passage]:
         """The `limit` passages nearest in meaning to `question` within `hub_ids`, nearest first.
 
-        Returns nothing for an empty hub set or when no embedding model is
-        configured; a provider or database error is raised.
+        Returns nothing for an empty hub set, asking no model; a provider or
+        database error is raised.
         """
         hub_ids = list(hub_ids)
         query = await self._query(question, hub_ids)
@@ -243,8 +243,7 @@ class SearchIndex:
         were indexed (`words`). Only the text of passages is looked at, never a
         page's title or a file's name. It covers the same passages as the search
         by meaning, so the question is embedded to learn which embedding model's
-        passages those are, and nothing is found without an embedding model. The
-        passages carry no distance.
+        passages those are. The passages carry no distance.
         """
         hub_ids, question_words = list(hub_ids), words(question)
         query = await self._query(question, hub_ids) if question_words else None
@@ -254,11 +253,12 @@ class SearchIndex:
             return await passages_holding_words(session, hub_ids, question_words, query[1], limit)
 
     async def _query(self, question: str, hub_ids: list[UUID]) -> tuple[list[float], int] | None:
-        """The question's vector and its real length; None for an empty hub set or with no embedding model."""
-        model = self._embeddings()
-        if not hub_ids or model is None:
+        """The question's vector and its real length; None for an empty hub set."""
+        if not hub_ids:
             return None
-        raw_vector = await model.aembed_query(question)
+        # shortcut: the first hub's embedding model; every hub has the default until the search checks they share one.
+        given = await self._models.model(hub_ids[0], Use.embedding)
+        raw_vector = await given.model.aembed_query(question)
         # Stored vectors are padded to one width and remember their real length,
         # so the query is padded the same way and matched on its real length.
         return pad_vector(raw_vector), len(raw_vector)
@@ -292,9 +292,9 @@ class SearchIndex:
 
         of_page = (PageChunk.page_id == page_id, PageChunk.source_type == ChunkSourceType.page)
         texts = await self._extract(UNREADABLE_PAGE, self._extractor.html, content)
-        if scanned and (fragments := await self._scan(texts, of_page, approved)):
+        if scanned and (fragments := await self._scan(hub_id, texts, of_page, approved)):
             return SyncOutcome("held", fragments=fragments)
-        vectors, dimension, model_name = await self._embed(texts)
+        vectors, dimension, model_name = await self._embed(hub_id, texts)
 
         async with self._sessions() as session:
             # Locked until the passages are committed, as a save locks it: two versions of one page are
@@ -371,9 +371,9 @@ class SearchIndex:
         of_attachment = PageChunk.attachment_id == attachment_id
         # A type that is not searchable (the table of attachment types says which) gives no passages.
         texts = await self._read_file(path, content_type, filename) if is_searchable(content_type) else []
-        if scanned and (fragments := await self._scan(texts, (of_attachment,), approved)):
+        if scanned and (fragments := await self._scan(hub_id, texts, (of_attachment,), approved)):
             return SyncOutcome("held", fragments=fragments)
-        vectors, dimension, model_name = await self._embed(texts)
+        vectors, dimension, model_name = await self._embed(hub_id, texts)
 
         async with self._sessions() as session:
             # Locked until the passages are committed, as an upload locks it: two versions of one attachment
@@ -448,41 +448,38 @@ class SearchIndex:
             # What Docling said is logged with the failure; the editor is told what they can do.
             raise _SyncFailed(unreadable, permanent=True) from exc
 
-    async def _scan(self, texts: list[str], current: tuple, approved: list[str]) -> tuple[Fragment, ...]:
-        """What the content scan, its patterns and its model, finds in those of `texts` that are not among the
-        passages in `current`, the current version's, other than the `approved` fragments; a transient failure while
-        its model cannot be reached or answers outside its structure, approved fragments or not."""
+    async def _scan(
+        self, hub_id: UUID, texts: list[str], current: tuple, approved: list[str]
+    ) -> tuple[Fragment, ...]:
+        """What the content scan, its patterns and the hub's scan's model, finds in those of `texts` that are not
+        among the passages in `current`, the current version's, other than the `approved` fragments; a transient
+        failure while its model is not given, cannot be reached or answers outside its structure, approved fragments
+        or not."""
         async with self._sessions() as session:
             known = set(await session.scalars(select(PageChunk.content).where(*current)))
         new = [text for text in dict.fromkeys(texts) if text not in known]
         if not new:
             return ()
-        model = self._scan_model()
-        if model is None:
-            raise _SyncFailed("no model configured for the content scan")
         try:
-            by_model = await ask_the_model(model, new)
+            given = await self._models.model(hub_id, Use.scan)
+            by_model = await ask_the_model(given.model, new)
         except Exception as exc:
             raise _SyncFailed(f"content scan model failed ({type(exc).__name__})") from exc
         return tuple(dict.fromkeys(not_approved(scan(new) + by_model, approved)))
 
-    async def _embed(self, texts: list[str]) -> tuple[list[list[float]], int, str | None]:
-        """Padded vectors for `texts`, their real length and the name of the model that made them; nothing to
-        embed gives ([], 0, None)."""
+    async def _embed(self, hub_id: UUID, texts: list[str]) -> tuple[list[list[float]], int, str | None]:
+        """Padded vectors for `texts` by the hub's embedding model, their real length and the model's name; nothing
+        to embed gives ([], 0, None). A model not given or failing is a transient failure."""
         if not texts:
             return [], 0, None
-        model = self._embeddings()
-        if model is None:
-            raise _SyncFailed("no embedding model configured")
         try:
-            vectors = await model.aembed_documents(texts)
+            given = await self._models.model(hub_id, Use.embedding)
+            vectors = await given.model.aembed_documents(texts)
         except Exception as exc:
             raise _SyncFailed(f"embedding provider failed ({type(exc).__name__})") from exc
         if len(vectors) != len(texts):
             raise _SyncFailed(f"embedding provider returned {len(vectors)} vectors for {len(texts)} passages")
-        # A model is named as its provider names it; LangChain's embedding models keep that name in `model`.
-        name = getattr(model, "model", None) or type(model).__name__
-        return [pad_vector(vector) for vector in vectors], len(vectors[0]), name
+        return [pad_vector(vector) for vector in vectors], len(vectors[0]), given.name
 
     async def _replace(self, session: AsyncSession, scope: tuple, passages: list[PageChunk]) -> SyncOutcome:
         """Swap the passages in `scope` for `passages` in one transaction."""

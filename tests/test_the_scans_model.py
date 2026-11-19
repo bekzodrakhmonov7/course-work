@@ -12,8 +12,6 @@ text into passages at "|", and the clock is the one the test moves.
 
 import pytest
 
-from course_work.config import get_settings
-from course_work.services.ai.factory import get_scan_model
 from tests.api import run_the_worker, wiki_client
 from tests.fakes import FakeScanModel
 from tests.test_content_scan import IN_ENGLISH, _answered_from, _approve
@@ -260,35 +258,3 @@ async def test_with_the_scans_model_unreachable_a_page_with_approved_fragments_s
         await run_the_worker(client)
         assert await hub.states(page_id, hub.editor) == [(3, "done"), (2, "done"), (1, "done")]
         assert (await hub.page(page_id, hub.viewer))["content"] == f"sencha|{SUBTLE}|{REWORDED}"
-
-
-# ---------- which model ----------
-
-
-@pytest.fixture
-def answering_with(monkeypatch):
-    """Configure the installation's answering model, and the scan's model if given, as `.env` does."""
-
-    def configure(answering: str, scan: str | None = None) -> None:
-        monkeypatch.setenv("WIKI_AI_LLM_PROVIDER", "openai")
-        monkeypatch.setenv("WIKI_AI_LLM_MODEL", answering)
-        monkeypatch.setenv("WIKI_AI_LLM_API_KEY", "sk-test")
-        if scan is not None:
-            monkeypatch.setenv("WIKI_AI_SCAN_MODEL", scan)
-        else:
-            monkeypatch.delenv("WIKI_AI_SCAN_MODEL", raising=False)
-        get_settings.cache_clear()
-
-    yield configure
-    monkeypatch.undo()
-    get_settings.cache_clear()
-
-
-def test_with_the_scans_model_set_it_is_the_one_the_scan_asks(answering_with):
-    answering_with("gpt-answering", scan="gpt-scanning")
-    assert get_scan_model().model_name == "gpt-scanning"
-
-
-def test_with_the_scans_model_unset_the_model_that_answers_is_asked(answering_with):
-    answering_with("gpt-answering")
-    assert get_scan_model().model_name == "gpt-answering"
