@@ -15,10 +15,10 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from uuid import UUID
 
-from sqlalchemy import Update, or_, select, update
+from sqlalchemy import ColumnElement, Update, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from course_work.models import AttachmentVersion, IndexingState, IndexingWork, PageVersion
+from course_work.models import Attachment, AttachmentVersion, IndexingState, IndexingWork, Page, PageVersion
 from course_work.services.search_index import SearchIndex
 
 logger = logging.getLogger(__name__)
@@ -36,12 +36,18 @@ LONGEST_PAUSE = timedelta(hours=1)
 IDLE_SECONDS = 5
 
 
+class _Abandoned(Exception):
+    """The work was cancelled, or taken again, while a worker did it."""
+
+
 @dataclass(frozen=True)
 class Attempt:
     """What a worker did with the work it took.
 
     state            done, failed (the content cannot be indexed; not tried again),
-                     skipped (a newer version of the page or attachment overtook it), or queued
+                     skipped (a newer version of the page or attachment overtook it),
+                     cancelled (abandoned: its page or attachment was deleted or its hub archived
+                     meanwhile, and nothing was made current), or queued
                      (to be tried again at `next_attempt_at`)
     failure          why it did not succeed; None unless failed or queued
     next_attempt_at  when it is tried again; None unless queued
@@ -67,6 +73,10 @@ class IndexingWorker:
     a pause that grows from `FIRST_PAUSE` to `LONGEST_PAUSE`, without a limit
     on the attempts. A failure of the content
     itself (text that cannot be extracted) ends the work as failed at once.
+
+    Work cancelled while a worker does it, because its page or attachment was deleted or its hub archived
+    (`cancel_waiting_work`), is abandoned when the worker next looks, at the latest in the transaction that
+    would end it as done: nothing of it is written and nothing made current.
 
     Two workers never take the same row. A row a worker took and did not finish
     within `TAKEN_FOR`, because it stopped, is taken again.
@@ -99,7 +109,9 @@ class IndexingWorker:
         done = Attempt(IndexingState.done)
 
         async def end_as_done(session: AsyncSession) -> None:
-            await session.execute(self._recording(work_id, attempts, done))
+            if (await session.execute(self._recording(work_id, attempts, done))).rowcount == 0:
+                # Cancelled, or taken again, while it was done: nothing of it is written.
+                raise _Abandoned()
 
         try:
             # The version becomes current in the transaction that ends the work as done.
@@ -107,15 +119,17 @@ class IndexingWorker:
                 outcome = await self._search_index.make_current(page_version_id, finish=end_as_done)
             else:
                 outcome = await self._search_index.make_attachment_current(attachment_version_id, finish=end_as_done)
+        except _Abandoned:
+            return Attempt(IndexingState.cancelled)
         except Exception as error:
             logger.exception("Indexing: the work %s will be tried again", work_id)
             return await self._finish(work_id, attempts, self._again(attempts, type(error).__name__))
         if outcome.status in ("indexed", "cleared"):
             return done
-        if outcome.status == "superseded":
+        if outcome.status in ("archived", "removed"):
+            attempt = Attempt(IndexingState.cancelled)
+        elif outcome.status == "superseded":
             attempt = Attempt(IndexingState.skipped)
-        elif outcome.status != "failed":
-            attempt = done
         elif outcome.permanent:
             attempt = Attempt(IndexingState.failed, outcome.reason)
         else:
@@ -207,3 +221,56 @@ class IndexingWorker:
             )
             .values(**values)
         )
+
+
+# ----- for whoever deletes and restores pages and archives hubs -----
+
+
+async def cancel_waiting_work(session: AsyncSession, pages: ColumnElement[bool]) -> None:
+    """End as cancelled, uncommitted, the waiting work of every version of the pages `pages` selects and of their
+    attachments. Work in a worker's hands is cancelled too: the worker abandons it when it next looks, and makes
+    nothing current."""
+    of_pages = select(PageVersion.id).join(Page, Page.id == PageVersion.page_id).where(pages)
+    of_attachments = (
+        select(AttachmentVersion.id)
+        .join(Attachment, Attachment.id == AttachmentVersion.attachment_id)
+        .join(Page, Page.id == Attachment.page_id)
+        .where(pages)
+    )
+    await session.execute(
+        update(IndexingWork)
+        .where(
+            IndexingWork.state.in_(_WAITING),
+            or_(IndexingWork.page_version_id.in_(of_pages), IndexingWork.attachment_version_id.in_(of_attachments)),
+        )
+        .values(state=IndexingState.cancelled)
+    )
+
+
+async def queue_what_was_left(session: AsyncSession, pages: ColumnElement[bool], at: datetime) -> None:
+    """Write indexing work, uncommitted and due `at`, for the newest version of each page `pages` selects, and of
+    each of their attachments, that is not current."""
+    page_versions = await session.scalars(
+        select(PageVersion.id)
+        .join(Page, Page.id == PageVersion.page_id)
+        .where(pages, PageVersion.is_latest.is_(True), Page.current_version_id.is_distinct_from(PageVersion.id))
+    )
+    session.add_all(IndexingWork(page_version_id=version_id, due_at=at) for version_id in page_versions)
+    newest_number = (
+        select(func.max(AttachmentVersion.version_number))
+        .where(AttachmentVersion.attachment_id == Attachment.id)
+        .correlate_except(AttachmentVersion)
+        .scalar_subquery()
+    )
+    # A version of a type that gives no passages is current as soon as it is stored, so every one left is searchable.
+    attachment_versions = await session.scalars(
+        select(AttachmentVersion.id)
+        .join(Attachment, Attachment.id == AttachmentVersion.attachment_id)
+        .join(Page, Page.id == Attachment.page_id)
+        .where(
+            pages,
+            AttachmentVersion.version_number == newest_number,
+            Attachment.current_version_id.is_distinct_from(AttachmentVersion.id),
+        )
+    )
+    session.add_all(IndexingWork(attachment_version_id=version_id, due_at=at) for version_id in attachment_versions)

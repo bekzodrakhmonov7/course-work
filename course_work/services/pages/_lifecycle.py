@@ -14,6 +14,7 @@ from sqlalchemy.orm import selectinload
 
 from course_work.models import Deletion, IndexingWork, Page, PageVersion, User
 from course_work.services.attachments import Attachments
+from course_work.services.indexing import cancel_waiting_work, queue_what_was_left
 
 from ._content import sanitize_html
 from ._period import restorable_days
@@ -124,10 +125,13 @@ class Pages:
 
     Each writing operation commits the session it was given, which also commits
     whatever else the caller had pending in it. Every version is committed with
-    its indexing work, which the worker does (docs/adr/0013); nothing else is
-    written for the search index. Deleting and restoring a page write no work: the
-    passages of a deleted page stay in the index and searching leaves them out, and
-    erasing takes them along with the rows. Erasing defers erasing the bytes.
+    its indexing work, which the worker does (docs/adr/0013). Deleting a page cancels
+    the indexing work of its versions and its attachments' versions, so that nothing
+    runs for it while it is deleted; its passages stay in the index and searching
+    leaves them out. Restoring it brings its current versions back into answers at
+    once and writes work for each newest version, of the page and of its attachments,
+    that is not current. Erasing takes the passages along with the rows, and defers
+    erasing the bytes.
 
     Dependencies, handed in once:
       session       the request's database session
@@ -337,8 +341,8 @@ class Pages:
         person was a hub administrator of the hub, when, and until when the pages can
         be restored, by the period of restoring in force now. A page under it deleted
         earlier keeps its own deletion. Versions, attachments, their bytes and passages
-        stay as they are. Deleting then erases every deleted page of the wiki whose
-        time has passed.
+        stay as they are; their waiting indexing work is cancelled. Deleting then erases
+        every deleted page of the wiki whose time has passed.
 
         It holds the hub's tree, as a move does, so that a page moved meanwhile goes
         with it if it was put under it, and stays if it was taken out from under it.
@@ -361,6 +365,7 @@ class Pages:
             # Deleting is not a change of the page: it keeps its place among the recently changed.
             .values(deletion_id=deletion.id, updated_at=Page.updated_at)
         )
+        await cancel_waiting_work(self._session, Page.deletion_id == deletion.id)
         await self._session.commit()
         await self._erase_past_their_time()
 
@@ -419,7 +424,9 @@ class Pages:
 
         The rest of its deletion stays deleted, and so does a page under it deleted
         earlier, on its own. If the page's parent is deleted, the page comes back at
-        the top of the hub. The deletion goes once no page is left in it.
+        the top of the hub. The deletion goes once no page is left in it. Each page that
+        comes back answers from its current version at once, and indexing work is written
+        for its newest version, and its attachments', that is not current.
         `PageNotFound` for a page that is not a `deleted_page`, one whose time to be
         restored has passed included.
 
@@ -431,7 +438,9 @@ class Pages:
         tree = await self._tree(hub_id)
         # Restoring is not a change of the page: it keeps its place among the recently changed.
         values: dict = {"deletion_id": None, "updated_at": Page.updated_at}
-        await self._session.execute(update(Page).where(Page.id.in_(_comes_back_with(page_id, tree))).values(**values))
+        coming_back = Page.id.in_(_comes_back_with(page_id, tree))
+        await self._session.execute(update(Page).where(coming_back).values(**values))
+        await queue_what_was_left(self._session, coming_back, self._now())
         if entry.parent_is_deleted:
             await self._session.execute(update(Page).where(Page.id == page_id).values(parent_id=None, **values))
         if await self._session.scalar(select(Page.id).where(Page.deletion_id == entry.deletion.id).limit(1)) is None:

@@ -9,21 +9,12 @@ from datetime import datetime
 from uuid import UUID
 
 from fastapi import HTTPException, status
-from sqlalchemy import exists, func, select
+from sqlalchemy import and_, exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from course_work.deps import HUB_WRITE_ROLES, get_hub_or_404, require_hub_role
-from course_work.models import (
-    Attachment,
-    AttachmentVersion,
-    Hub,
-    HubMembership,
-    IndexingWork,
-    Page,
-    PageVersion,
-    User,
-)
-from course_work.services.attachments import is_searchable
+from course_work.models import Hub, HubMembership, Page, User
+from course_work.services.indexing import cancel_waiting_work, queue_what_was_left
 
 
 def is_archived(hub: Hub) -> bool:
@@ -62,46 +53,27 @@ def require_takes_questions(hub: Hub) -> None:
 
 
 async def archive_hub(session: AsyncSession, hub: Hub, *, by: User, at: datetime) -> None:
-    """Archive the hub, recording who did it and when. 409 for a hub that is already archived."""
+    """Archive the hub, recording who did it and when, and cancel its waiting indexing work.
+
+    409 for a hub that is already archived.
+    """
     if is_archived(hub):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This hub is already archived.")
     hub.archived_at = at
     hub.archived_by_id = by.id
+    await cancel_waiting_work(session, Page.hub_id == hub.id)
     await session.commit()
 
 
 async def bring_hub_back(session: AsyncSession, hub: Hub, *, now: Callable[[], datetime]) -> None:
     """Bring the archived hub back; who archived it and when is not kept. 409 for a hub that is not archived.
 
-    Indexing that came to run while the hub was archived did nothing, so what was
-    cut off catches up: indexing work for the newest version of every page of the
-    hub, and of every attachment of a searchable type, is written with the change.
+    The indexing work archiving cancelled catches up: work for every newest version of a page of the hub that is
+    not deleted, and of each of its attachments, that is not current is written with the change.
     """
     if not is_archived(hub):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This hub is not archived.")
     hub.archived_at = None
     hub.archived_by_id = None
-    newest_versions = await session.scalars(
-        select(PageVersion.id).join(Page, Page.id == PageVersion.page_id).where(
-            Page.hub_id == hub.id, PageVersion.is_latest.is_(True)
-        )
-    )
-    session.add_all(IndexingWork(page_version_id=version_id, due_at=now()) for version_id in newest_versions)
-    newest_number = (
-        select(func.max(AttachmentVersion.version_number))
-        .where(AttachmentVersion.attachment_id == Attachment.id)
-        .correlate_except(AttachmentVersion)
-        .scalar_subquery()
-    )
-    newest_attachment_versions = await session.execute(
-        select(AttachmentVersion.id, AttachmentVersion.content_type)
-        .join(Attachment, Attachment.id == AttachmentVersion.attachment_id)
-        .join(Page, Page.id == Attachment.page_id)
-        .where(Page.hub_id == hub.id, AttachmentVersion.version_number == newest_number)
-    )
-    session.add_all(
-        IndexingWork(attachment_version_id=version_id, due_at=now())
-        for version_id, content_type in newest_attachment_versions
-        if is_searchable(content_type)
-    )
+    await queue_what_was_left(session, and_(Page.hub_id == hub.id, Page.deletion_id.is_(None)), now())
     await session.commit()
