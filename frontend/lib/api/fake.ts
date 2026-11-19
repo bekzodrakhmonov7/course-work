@@ -30,6 +30,7 @@ import type {
   UserBrief,
   PagePublic,
   PageVersionPublic,
+  ProviderPublic,
   UserPublic,
 } from "./types";
 
@@ -136,6 +137,11 @@ export interface FakeApiState {
   indexing: Record<string, Omit<IndexingOverviewHub, "id" | "name">>;
   /** How many times delayed work was hurried. */
   hurried: number;
+  /**
+   * The registered providers, in the configuration's order, with the hubs using each. Seed it: the fake keeps no
+   * hub's models. Switching a cloud provider off moves its counts to the first on-premises provider, the defaults'.
+   */
+  providers: ProviderPublic[];
   /** Whether the session of `currentUser` is a set-up session: good for setting up an authenticator and nothing else. */
   setUpSession: boolean;
 }
@@ -162,6 +168,7 @@ const NOTHING_WAITING: Omit<IndexingOverviewHub, "id" | "name"> = {
   delay_reasons: [],
   oldest_delayed_saved_at: null,
   rebuild: null,
+  maintenance: null,
 };
 /** After how many minutes of a delay system administrators see the notice: the installation's default. */
 const DELAY_NOTICE_MINUTES = 15;
@@ -324,6 +331,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     restorableDays: RESTORABLE_DAYS,
     indexing: {},
     hurried: 0,
+    providers: [],
     setUpSession: false,
     ...seed,
   };
@@ -371,6 +379,8 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     if (user.role !== "admin") throw new ApiError("Administrator access required", 403);
     return user;
   };
+  const providerNamed = (name: string) =>
+    state.providers.find((p) => p.name === name) ?? raise(notFound("Provider"));
   const pendingInvitation = (id: string) =>
     state.invitations.find((i) => i.id === id && i.status === "pending") ??
     raise(new ApiError("This invitation does not exist or is no longer pending", 404));
@@ -1533,6 +1543,33 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         requireSystemAdministrator();
         state.hurried += 1;
         return { hurried: Object.values(state.indexing).reduce((sum, h) => sum + h.delayed, 0) };
+      },
+    },
+    providers: {
+      list: async () => (requireSystemAdministrator(), structuredClone(state.providers)),
+      switchingOff: async (name) => (requireSystemAdministrator(), { ...providerNamed(name).hubs }),
+      switchOff: async (name) => {
+        requireSystemAdministrator();
+        const provider = providerNamed(name);
+        if (provider.location !== "cloud") {
+          throw new ApiError("An on-premises provider cannot be switched off", 400);
+        }
+        // Its hubs get the installation's defaults, which are on-premises.
+        const defaults = state.providers.find((p) => p.location === "on_premises");
+        if (defaults) {
+          defaults.hubs.answering += provider.hubs.answering;
+          defaults.hubs.scan += provider.hubs.scan;
+          defaults.hubs.embedding += provider.hubs.embedding;
+        }
+        provider.switched_on = false;
+        provider.hubs = { answering: 0, scan: 0, embedding: 0 };
+        return structuredClone(provider);
+      },
+      switchOn: async (name) => {
+        requireSystemAdministrator();
+        const provider = providerNamed(name);
+        provider.switched_on = true;
+        return structuredClone(provider);
       },
     },
     periodOfRestoring: {
