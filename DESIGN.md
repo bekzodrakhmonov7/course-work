@@ -265,6 +265,12 @@ Editor uses a **minimal full-width** layout:
 - After a save: "A page deleted from now on can be restored for {n} days."
 - Errors in the banner above the form: "Enter a whole number of days from 1 to 365."
 
+### Admin: Indexing (`/admin/indexing`)
+- System administrators only, from "Indexing" (`manage_search` icon) in the Admin group of the sidebar; breadcrumbs Home / Admin / Indexing
+- Heading "Indexing" with a line saying a delayed version is tried again on its own and can be tried now once the cause is repaired; beside it a "Try delayed work now" primary button. After a press: "{n} delayed versions tried again now."; a refusal shows in the error banner
+- A table of every hub in the order of the hub directory: Hub, Waiting, Delayed (Error and semibold when not 0), Why (each reason with its count in brackets, one per line), Delayed since (the save of the oldest delayed version, as time ago) and Rebuild ("{done} of {n} versions done" while one is in progress); "—" where there is nothing. Numbers and causes only: no title, no attachment name, no text (ADR-0008)
+- While a version has been delayed for longer than the installation's threshold (15 minutes by default), every system administrator sees above every screen a full-width link to this screen on Error Container: a `warning` icon, "Indexing has been delayed for longer than 15 minutes." and "See the indexing overview" (Body SM, Error). It is read again at each change of address and goes once nothing is delayed
+
 ### Admin: Users (`/admin/users`)
 - The table of users has a column "Authenticator", reading "Set up" or "Not set up"
 - In the "Action" column, before the edit button, an icon button "Reset authenticator" (`phonelink_erase`, red on hover), only on the row of another user who has an authenticator

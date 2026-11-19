@@ -137,6 +137,22 @@ describe("createApiClient: requests", () => {
     expect(init.headers).toMatchObject({ Authorization: "Bearer tok-1" });
   });
 
+  it("reads the indexing overview and hurries delayed work with the session", async () => {
+    const overview = { hubs: [], delayed_too_long: false, delay_notice_minutes: 15 };
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => Response.json(overview));
+    const { client } = makeClient(fetchMock);
+
+    expect(await client.indexing.overview()).toEqual(overview);
+    expect(lastRequest(fetchMock).url).toBe("/api/admin/indexing");
+
+    fetchMock.mockImplementation(async () => Response.json({ hurried: 2 }));
+    expect(await client.indexing.hurry()).toEqual({ hurried: 2 });
+    const { url, init } = lastRequest(fetchMock);
+    expect(url).toBe("/api/admin/indexing/hurry");
+    expect(init.method).toBe("POST");
+    expect(init.headers).toMatchObject({ Authorization: "Bearer tok-1" });
+  });
+
   it("returns undefined for 204 responses", async () => {
     const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 204 }));
     const { client } = makeClient(fetchMock);
