@@ -8,7 +8,7 @@ from datetime import datetime, timedelta
 from typing import NamedTuple
 from uuid import UUID
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, select, true, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -59,6 +59,18 @@ _FOR_DISPLAY = (
 
 # A page that is not deleted. Every operation but those on deleted pages sees only these.
 _IN_VIEW = Page.deletion_id.is_(None)
+# A page that has a current version, and so is shown to viewers.
+_IS_CURRENT = Page.current_version_id.is_not(None)
+
+
+@dataclass(frozen=True)
+class CurrentPage:
+    """A page as a viewer is served it: at its current version (docs/adr/0005)."""
+
+    page: Page
+    version: PageVersion
+    # Whether it stands at the top of the hub for a viewer: its parent has no current version yet.
+    top_level: bool
 
 
 @dataclass(frozen=True)
@@ -98,6 +110,9 @@ class Pages:
         point at one new deletion, restorable for the period of restoring in force then; nothing is erased;
       - a deleted page is out of view: every operation but those on deleted pages
         answers for it as for a page that does not exist;
+      - a viewer reads a page at its current version and lists only the versions that
+        have been current; a page with no current version is to a viewer as a page that
+        does not exist, and a page under it stands at the top of the hub for them;
       - restoring a deleted page brings it back with every page under it of the same
         deletion; a page whose parent is still deleted comes back at the top of the hub;
       - a deleted page whose time to be restored has passed is erased for good, in
@@ -159,17 +174,58 @@ class Pages:
         )
         return list(result)
 
-    async def versions(self, hub_id: UUID, page_id: UUID) -> list[PageVersion]:
-        """The page's versions, newest first."""
-        await self._require(hub_id, page_id)
+    async def versions(self, hub_id: UUID, page_id: UUID, *, been_current_only: bool = False) -> list[PageVersion]:
+        """The page's versions, newest first.
+
+        With `been_current_only`, as a viewer is served them: only the versions that
+        have been current, of a page that has a current version (`PageNotFound` otherwise).
+        """
+        if been_current_only:
+            await self.current(hub_id, page_id)
+        else:
+            await self._require(hub_id, page_id)
+        shown = PageVersion.has_been_current.is_(True) if been_current_only else true()
         result = await self._session.scalars(
             select(PageVersion)
             .options(selectinload(PageVersion.created_by))
-            .where(PageVersion.page_id == page_id)
+            .where(PageVersion.page_id == page_id, shown)
             .order_by(PageVersion.version_number.desc())
             .execution_options(populate_existing=True)
         )
         return list(result)
+
+    async def current(self, hub_id: UUID, page_id: UUID) -> CurrentPage:
+        """The page at its current version; `PageNotFound` while it has none."""
+        page = await self._session.scalar(
+            select(Page)
+            .options(*_FOR_DISPLAY, selectinload(Page.current_version))
+            .where(Page.id == page_id, Page.hub_id == hub_id, _IN_VIEW, _IS_CURRENT)
+            .execution_options(populate_existing=True)
+        )
+        if page is None or page.current_version is None:
+            raise PageNotFound()
+        parent_is_current = page.parent_id is None or (
+            await self._session.scalar(select(Page.id).where(Page.id == page.parent_id, _IS_CURRENT)) is not None
+        )
+        return CurrentPage(page, page.current_version, top_level=not parent_is_current)
+
+    async def current_of_hub(self, hub_id: UUID) -> list[CurrentPage]:
+        """Every page of the hub that has a current version, at it, most recently changed first."""
+        pages = list(
+            await self._session.scalars(
+                select(Page)
+                .options(*_FOR_DISPLAY, selectinload(Page.current_version))
+                .where(Page.hub_id == hub_id, _IN_VIEW, _IS_CURRENT)
+                .order_by(Page.updated_at.desc())
+                .execution_options(populate_existing=True)
+            )
+        )
+        # A page in view stands under a page in view, so a parent left out has no current version.
+        listed = {page.id for page in pages}
+        return [
+            CurrentPage(page, page.current_version, top_level=page.parent_id not in listed | {None})
+            for page in pages
+        ]
 
     # ----- writing -----
 

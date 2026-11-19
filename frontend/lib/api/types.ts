@@ -202,7 +202,12 @@ export interface PagePublic {
   created_at: string;
   updated_at: string;
   attachments: AttachmentPublic[];
+  /**
+   * The number of the version served. To editors and hub administrators that is the newest version, and
+   * `current_version_number` the one answers come from, null while there is none. A viewer is served the current one.
+   */
   latest_version_number?: number | null;
+  current_version_number?: number | null;
 }
 
 /** A deleted page as the list of deleted pages shows it. */

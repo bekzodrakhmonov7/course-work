@@ -28,7 +28,7 @@ PDF = b"%PDF-1.4\n%notes"
 async def _hub_with_content(client: AsyncClient) -> dict:
     """A hub with a hub administrator (a system administrator too), an editor, a viewer and an outsider.
 
-    It holds a page "Doc" in two versions with an attachment, and a page "Other".
+    It holds a page "Doc" in two versions with an attachment, and a page "Other", all indexed.
     """
     ctx = await _setup_hub_with_members(client)
     hub_id, headers = ctx["hub_id"], auth_header(ctx["editor_token"])
@@ -46,7 +46,7 @@ async def _hub_with_content(client: AsyncClient) -> dict:
         f"{page_url}/attachments", headers=headers, files={"file": ("notes.pdf", PDF, "application/pdf")}
     )
     assert uploaded.status_code == 201, uploaded.text
-    # The attachment is current, so that a viewer reads it too.
+    # Its pages and its attachment are current, so that a viewer reads them too.
     await run_the_worker(client)
     return {
         **ctx,
