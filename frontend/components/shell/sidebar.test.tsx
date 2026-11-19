@@ -65,6 +65,20 @@ describe("WikiSidebar", () => {
     expect(screen.queryByTitle("Users")).toBeNull();
   });
 
+  it.each(["admin", "editor"] as const)("links a member with hub role %s to the hub's deleted pages", async (role) => {
+    renderSidebar(role);
+
+    const link = await screen.findByTitle("Deleted pages");
+    expect(link.getAttribute("href")).toBe(`/hubs/${params.hubId}/deleted-pages`);
+  });
+
+  it("does not link a viewer to the deleted pages", async () => {
+    renderSidebar("viewer");
+
+    expect(await screen.findByText("No pages yet")).toBeTruthy();
+    expect(screen.queryByTitle("Deleted pages")).toBeNull();
+  });
+
   it("shows New Page to an editor", async () => {
     renderSidebar("editor");
 
@@ -91,6 +105,25 @@ describe("WikiSidebar", () => {
 
     expect(await screen.findByTitle("Docs")).toBeTruthy();
     expect(screen.queryByTitle("Hub directory")).toBeNull();
+  });
+
+  it("links a system administrator to the period of restoring, and a hub administrator to nothing of the kind", async () => {
+    const { api } = signedInFakeApi({ currentUser: fakeUser({ role: "admin" }) });
+    renderWithApi(
+      <WikiProviders>
+        <WikiSidebar />
+      </WikiProviders>,
+      api
+    );
+
+    expect((await screen.findByTitle("Period of restoring")).getAttribute("href")).toBe("/admin/period-of-restoring");
+
+    cleanup();
+    localStorage.clear();
+    renderSidebar("admin");
+
+    expect(await screen.findByTitle("Docs")).toBeTruthy();
+    expect(screen.queryByTitle("Period of restoring")).toBeNull();
   });
 
   it("offers the chat of the hub one is in, and no chat outside a hub", async () => {

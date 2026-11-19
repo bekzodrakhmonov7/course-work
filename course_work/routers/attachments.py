@@ -17,24 +17,28 @@ from fastapi.routing import APIRoute
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from course_work.archived_hubs import require_to_change
+from course_work.deleted_pages import may_read
 from course_work.deps import (
     HUB_READ_ROLES,
     get_attachments,
     get_current_user,
     get_db,
     get_hub_or_404,
+    get_pages,
     require_hub_role,
 )
-from course_work.models import Attachment, HubRole, User
+from course_work.models import Attachment, HubMembership, HubRole, User
 from course_work.rate_limit import limiter
 from course_work.schemas import AttachmentPublic
 from course_work.services.attachments import (
     LARGEST_ATTACHMENT_BYTES,
     MB,
     Attachments,
+    PageNotFound,
     TooLarge,
     is_image,
 )
+from course_work.services.pages import Pages
 
 # The 1 MB is what a multipart request may weigh beyond its file: boundaries and part headers.
 _LARGEST_REQUEST = LARGEST_ATTACHMENT_BYTES + 1 * MB
@@ -71,9 +75,9 @@ _upload_router = APIRouter(route_class=_SizeGuardedRoute)
 
 async def _require_role(
     session: AsyncSession, hub_id: UUID, user: User, roles: set[HubRole]
-) -> None:
+) -> HubMembership:
     await get_hub_or_404(session, hub_id)
-    await require_hub_role(session, hub_id, user, roles)
+    return await require_hub_role(session, hub_id, user, roles)
 
 
 def encode_content_disposition(filename: str, disposition: str = "attachment") -> str:
@@ -155,6 +159,7 @@ async def download_attachment(
     attachment_id: UUID,
     session: AsyncSession = Depends(get_db),
     attachments: Attachments = Depends(get_attachments),
+    pages: Pages = Depends(get_pages),
     current_user: User = Depends(get_current_user),
 ) -> Response:
     """The attachment's bytes: the one route they leave the wiki by (docs/adr/0004).
@@ -163,10 +168,17 @@ async def download_attachment(
     request. An image comes back inline, so a page can show it, and may be kept
     by the browser, which must still ask here before each display: a member
     whose copy is good is answered "not modified", anyone else is refused.
-    Everything else comes back as a download and is never kept.
+    Everything else comes back as a download and is never kept. Of a deleted
+    page, an image is served to whoever may read that page, and nothing else to anyone.
     """
-    await _require_role(session, hub_id, current_user, HUB_READ_ROLES)
-    download = await attachments.read(hub_id, page_id, attachment_id)
+    membership = await _require_role(session, hub_id, current_user, HUB_READ_ROLES)
+    try:
+        download = await attachments.read(hub_id, page_id, attachment_id)
+    except PageNotFound:
+        # An image of a deleted page is for whoever may read that page; a document of one is for nobody.
+        if not await may_read(pages, hub_id, page_id, current_user, membership.role):
+            raise
+        download = await attachments.read_image_of_deleted_page(hub_id, page_id, attachment_id)
     if not is_image(download.content_type):
         return Response(
             content=download.data,

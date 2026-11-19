@@ -135,7 +135,7 @@ async def wiki(sessions):
             defer=deferred,
         )
         yield Wiki(
-            pages=Pages(session, search_index=search_index, attachments=attachments, defer=deferred),
+            pages=Pages(session, search_index=search_index, attachments=attachments, defer=deferred, now=clock),
             attachments=attachments,
             author=author,
             hub_id=hub.id,

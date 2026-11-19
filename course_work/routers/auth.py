@@ -37,6 +37,7 @@ from course_work.schemas import (
 )
 from course_work.security import create_access_token, hash_password, verify_password
 from course_work.services.lockouts import LockedOut, Lockouts
+from course_work.services.pages import restorable_days
 from course_work.services.password_resets import PasswordResets
 from course_work.services.two_step_sign_in import SetUpBegun, TwoStepSignIn, WrongCode, forget_remembered_browsers
 
@@ -163,12 +164,17 @@ async def use_unlock_link(
 async def read_me(
     signed_in: SignedIn = Depends(get_signed_in),
     two_step_sign_in: TwoStepSignIn = Depends(get_two_step_sign_in),
+    session: AsyncSession = Depends(get_db),
 ) -> Me:
-    """Who am I. A set-up session is answered too, and told that set-up is due."""
+    """Who am I. A set-up session is answered too, and told that set-up is due.
+
+    Also the period of restoring, so that the confirmation of deleting can say until when the page can be restored.
+    """
     return Me(
         **UserPublic.model_validate(signed_in.user).model_dump(),
         set_up_due=signed_in.for_set_up_only,
         two_step_sign_in_required=await two_step_sign_in.is_required(),
+        restorable_days=await restorable_days(session),
     )
 
 

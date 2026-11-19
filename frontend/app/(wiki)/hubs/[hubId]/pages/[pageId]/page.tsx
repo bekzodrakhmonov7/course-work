@@ -1,9 +1,11 @@
 "use client";
 
 import { useParams, useRouter } from "next/navigation";
+import { useAuth } from "@/components/auth-provider";
 import { useActiveHub, useActivePage, useApiClient, useHubPermissions, WikiTopbar } from "@/components/shell";
 import { Icon } from "@/components/ui/icon";
 import { PageContent, VersionHistory, ViewingVersionBanner, useVersionHistory } from "@/components/page-content";
+import { deletingSays, pagesUnder, RESTORABLE_DAYS } from "@/lib/deleted-pages";
 import { displayName, timeAgo } from "@/lib/utils";
 import { DeletePageButton } from "./delete-page-button";
 
@@ -11,8 +13,9 @@ export default function PageReaderPage() {
   const { hubId, pageId } = useParams<{ hubId: string; pageId: string }>();
   const router = useRouter();
   const api = useApiClient();
-  const { hub, refreshPages } = useActiveHub();
-  const { canEditPages } = useHubPermissions();
+  const { user, refreshUser } = useAuth();
+  const { hub, pages, refreshPages } = useActiveHub();
+  const { canEditPages, canDisposeOf } = useHubPermissions();
   const { page, replace } = useActivePage();
 
   const history = useVersionHistory({
@@ -52,7 +55,14 @@ export default function PageReaderPage() {
               >
                 <Icon name="edit" />
               </button>
-              <DeletePageButton onConfirm={deletePage} />
+              {canDisposeOf(page) && (
+                <DeletePageButton
+                  onConfirm={deletePage}
+                  // The period of restoring in force now, which a system administrator may have changed since.
+                  onOpen={refreshUser}
+                  consequence={deletingSays(pagesUnder(pages, page.id).length,user?.restorable_days ?? RESTORABLE_DAYS)}
+                />
+              )}
             </div>
           ) : undefined
         }

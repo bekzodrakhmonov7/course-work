@@ -11,7 +11,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { ArchivedBadge } from "@/components/ui/archived-badge";
 import { Icon } from "@/components/ui/icon";
 import { cn } from "@/lib/utils";
-import { canEditPages, canSeeAdminArea, isArchived } from "@/lib/permissions";
+import { canEditPages, canSeeAdminArea, canSeeDeletedPages, isArchived } from "@/lib/permissions";
 import { useHubs } from "./hub-list-provider";
 import { useHub } from "./hub-provider";
 import { useChatSessions } from "./chat-sessions-provider";
@@ -37,6 +37,8 @@ export function WikiSidebar() {
   const pages = hubReady ? activeHub.pages : [];
   // Above the hub gate, so the state is checked here instead of through useHubPermissions().
   const showNewPage = hubReady && canEditPages(activeHub.myRole, activeHub.hub);
+  const showDeletedPages = hubReady && canSeeDeletedPages(activeHub.myRole);
+  const onDeletedPages = hubId ? pathname?.startsWith(`/hubs/${hubId}/deleted-pages`) : false;
   const { sessions: chatSessions, remove: removeChatSession } = useChatSessions();
   const loading = hubsStatus === "loading" && hubs.length === 0;
   // Hubs start expanded; this holds the ones the user folded.
@@ -198,6 +200,22 @@ export function WikiSidebar() {
             </div>
           )}
 
+          {/* The active hub's deleted pages: only for those who may restore them */}
+          {showDeletedPages && (
+            <Link
+              href={`/hubs/${hubId}/deleted-pages`}
+              title="Deleted pages"
+              className={cn(
+                "flex items-center gap-3 transition-all px-3 py-1.5 rounded-lg",
+                collapsed ? "justify-center px-2" : "",
+                onDeletedPages ? "text-[#2563EB] font-medium bg-[#EAEDFF]" : "text-[#737686] hover:bg-[#EAEDFF]"
+              )}
+            >
+              <Icon name="restore_from_trash" className="text-[18px]" />
+              {!collapsed && <span className="text-[13px] font-medium">Deleted pages</span>}
+            </Link>
+          )}
+
           {/* Hubs Section */}
           <div className="mt-4">
             {!collapsed && (
@@ -314,6 +332,17 @@ export function WikiSidebar() {
                 >
                   <Icon name="security" className="text-[18px]" />
                   {!collapsed && <span className="text-[13px] font-medium">Two-step sign-in</span>}
+                </Link>
+                <Link
+                  href="/admin/period-of-restoring"
+                  title="Period of restoring"
+                  className={cn(
+                    "flex items-center gap-3 text-[#737686] hover:bg-[#EAEDFF] transition-all px-3 py-1.5 rounded-lg",
+                    collapsed && "justify-center px-2"
+                  )}
+                >
+                  <Icon name="restore_from_trash" className="text-[18px]" />
+                  {!collapsed && <span className="text-[13px] font-medium">Period of restoring</span>}
                 </Link>
               </div>
             </div>
