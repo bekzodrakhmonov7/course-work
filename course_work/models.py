@@ -281,6 +281,44 @@ class PageVersion(Base):
 
 Index("ix_page_versions_page_is_latest", PageVersion.page_id, PageVersion.is_latest)
 
+
+class IndexingState(str, enum.Enum):
+    """How far a version's indexing work has come."""
+
+    # Waiting for a worker, until `due_at`.
+    queued = "queued"
+    # Taken by a worker; taken again by another if it is not finished by `due_at`.
+    indexing = "indexing"
+    done = "done"
+    # The content cannot be indexed; never tried again on its own.
+    failed = "failed"
+
+
+class IndexingWork(Base):
+    """The indexing of one page version: written in the transaction that writes the version, done by the worker.
+
+    It goes with its version (docs/adr/0013).
+    """
+
+    __tablename__ = "indexing_work"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    page_version_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("page_versions.id", ondelete="CASCADE"), index=True)
+    state: Mapped[IndexingState] = mapped_column(
+        Enum(IndexingState, native_enum=False, length=16), default=IndexingState.queued
+    )
+    # How many times a worker took it.
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    # When a worker may take it: the next attempt, or the end of the time a worker that took it has to finish.
+    due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # Why the last attempt did not succeed; empty while none has failed.
+    failure: Mapped[str | None] = mapped_column(Text)
+
+    page_version: Mapped[PageVersion] = relationship()
+
+
+Index("ix_indexing_work_state_due_at", IndexingWork.state, IndexingWork.due_at)
+
 # The number of the page's newest version (0 if it has none), read in the same
 # SELECT as the page. Taken from the numbers, not from the is_latest flag.
 Page.latest_version_number = column_property(

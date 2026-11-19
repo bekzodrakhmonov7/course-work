@@ -15,7 +15,7 @@ from httpx import AsyncClient, Response
 from sqlalchemy import func, select
 
 from course_work.models import Attachment, Page, PageChunk, PageVersion
-from tests.api import WikiClient, add_first_system_administrator, add_user, auth_header, login
+from tests.api import WikiClient, add_first_system_administrator, add_user, auth_header, login, run_the_worker
 from tests.hubs import add_member, create_hub
 from tests.test_chat import sse_events, start_session
 
@@ -133,6 +133,7 @@ async def test_a_question_the_page_answered_finds_nothing_while_it_is_deleted_an
     hub_id, admin, ann = ctx["hub_id"], ctx["tokens"]["admin"], ctx["tokens"]["ann"]
     top = await _create(client, ann, hub_id, "Tea", content="tea ceremony")
     await _create(client, ann, hub_id, "Leaves", parent_id=top, content="green leaves")
+    await run_the_worker(client)
     session_id = await start_session(client, ann, hub_id)
     assert await _ask(client, ann, session_id, "tea ceremony") == ["tea ceremony", "green leaves"]
     before = (await client.get(f"/chat/sessions/{session_id}", headers=auth_header(ann))).json()["messages"]
@@ -144,9 +145,10 @@ async def test_a_question_the_page_answered_finds_nothing_while_it_is_deleted_an
     after = (await client.get(f"/chat/sessions/{session_id}", headers=auth_header(ann))).json()["messages"]
     assert after[: len(before)] == before
 
-    with patch.object(client.search_index, "sync_page", side_effect=AssertionError("no indexing")):
-        assert (await _restore(client, admin, hub_id, top)).status_code == 200
-        assert await _ask(client, ann, session_id, "tea ceremony") == ["tea ceremony", "green leaves"]
+    assert (await _restore(client, admin, hub_id, top)).status_code == 200
+    # Without indexing: restoring writes no work.
+    assert await client.worker.step() is None
+    assert await _ask(client, ann, session_id, "tea ceremony") == ["tea ceremony", "green leaves"]
 
 
 async def test_a_hub_administrator_lists_the_deletion_with_its_facts(client: WikiClient):

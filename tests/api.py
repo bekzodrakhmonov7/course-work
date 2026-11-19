@@ -23,6 +23,7 @@ from course_work.models import GlobalRole, User
 from course_work.schemas import UserPublic
 from course_work.security import create_access_token, hash_password
 from course_work.services.attachments import Attachments
+from course_work.services.indexing import IndexingWorker
 from course_work.services.mail import Email
 from course_work.services.pages import Pages
 from course_work.services.search_index import SearchIndex
@@ -47,6 +48,7 @@ class WikiClient(AsyncClient):
     app: FastAPI
     sessions: async_sessionmaker
     search_index: SearchIndex
+    worker: IndexingWorker
     storage: FakeStorageService
     mailer: RecordingMailer
     clock: Clock
@@ -54,13 +56,19 @@ class WikiClient(AsyncClient):
 
 @asynccontextmanager
 async def wiki_client(
-    sessions: async_sessionmaker, *, storage: FakeStorageService | None = None
+    sessions: async_sessionmaker,
+    *,
+    storage: FakeStorageService | None = None,
+    extractor=None,
+    embedding="default",
 ) -> AsyncIterator[WikiClient]:
     """The application over the test database, with no users yet.
 
     The search index is a real one with fakes for Docling, the embedding
-    provider and storage, so background syncs stay inside the test and a page
-    created over HTTP is searchable by the time the request returns.
+    provider and storage (`extractor` and `embedding` replace the first two, as
+    `make_search_index` takes them), so background syncs stay inside the test
+    and an attachment uploaded over HTTP is searchable by the time the request
+    returns. A saved page is searchable once the worker has run: `run_the_worker`.
     """
 
     async def override_get_db():
@@ -68,7 +76,7 @@ async def wiki_client(
             yield session
 
     storage = storage or FakeStorageService()
-    search_index = make_search_index(sessions, storage=storage)
+    search_index = make_search_index(sessions, storage=storage, extractor=extractor, embedding=embedding)
     app = create_app()
     app.dependency_overrides[get_db] = override_get_db
     app.dependency_overrides[get_search_index] = lambda: search_index
@@ -85,6 +93,8 @@ async def wiki_client(
         client.app = app
         client.sessions = sessions
         client.search_index = search_index
+        # The wiki's second process, over the same database and clock; the test steps it.
+        client.worker = IndexingWorker(session_factory=sessions, search_index=search_index, now=clock)
         client.storage = storage
         client.mailer = mailer
         client.clock = clock
@@ -134,9 +144,7 @@ async def add_first_system_administrator(client: WikiClient, email: str) -> dict
             defer=deferred,
             limits=attachment_limits(),
         )
-        pages = Pages(
-            session, search_index=client.search_index, attachments=attachments, defer=deferred, now=client.clock
-        )
+        pages = Pages(session, attachments=attachments, now=client.clock)
         user = _new_user(email, GlobalRole.admin)
         session.add(user)
         await session.flush()
@@ -145,7 +153,14 @@ async def add_first_system_administrator(client: WikiClient, email: str) -> dict
         await session.refresh(user)
         shown = _as_the_api_shows(user)
     await deferred.run()
+    await run_the_worker(client)
     return shown
+
+
+async def run_the_worker(client: WikiClient) -> None:
+    """Step the worker until no work is due: every page saved by now is searchable, unless its indexing failed."""
+    while await client.worker.step() is not None:
+        pass
 
 
 async def add_system_administrator(client: WikiClient, email: str, *, full_name: str | None = None) -> dict:

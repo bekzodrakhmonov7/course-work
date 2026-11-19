@@ -59,7 +59,7 @@ async def create_first_system_administrator(
     without; the password is only ever asked through `ask_secret`. Raises
     `Refused`, having stored nothing, when a user already exists or an answer
     is not acceptable. The starter hub and its page are created for the new
-    user, and the page is in the search index when this returns.
+    user; the page is in the search index once the indexing worker has run.
     """
     async with sessions() as session:
         await _refuse_if_a_user_exists(session)
@@ -102,9 +102,7 @@ async def create_first_system_administrator(
             defer=defer,
             limits=AttachmentLimits.from_settings(get_settings()),
         )
-        pages = Pages(
-            session, search_index=search_index, attachments=attachments, defer=defer, now=get_now()
-        )
+        pages = Pages(session, attachments=attachments, now=get_now())
         # Creating the starter page commits the session, the user with it.
         await bootstrap_starter_hub(session, user, pages)
         await session.commit()
@@ -113,8 +111,8 @@ async def create_first_system_administrator(
         try:
             await func(*args)
         except Exception:
-            # The user is stored; an index that could not be updated is rebuilt later.
-            logger.exception("The starter page could not be added to the search index")
+            # The user is stored; what failed here is follow-up work only.
+            logger.exception("Follow-up work of creating the first system administrator failed")
     return user
 
 

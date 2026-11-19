@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, patch
 from uuid import UUID
 
 from course_work.models import ChatMessage, ChatMessageRole, ChatSession
-from tests.api import add_first_system_administrator, add_user, auth_header, login
+from tests.api import add_first_system_administrator, add_user, auth_header, login, run_the_worker
 from tests.hubs import add_member, create_hub, remove_member
 
 
@@ -138,6 +138,7 @@ async def add_indexed_page(client: AsyncClient, token: str, title: str, text: st
         f"/hubs/{hub_id}/pages", headers=auth_header(token), json={"title": title, "content": text}
     )
     assert page_resp.status_code == 201, page_resp.text
+    await run_the_worker(client)
     return hub_id, page_resp.json()["id"]
 
 

@@ -103,8 +103,11 @@ class FakeExtractor:
 
     def __init__(self):
         self.fail = False
+        # How many times the text of a page was extracted.
+        self.pages_read = 0
 
     def html(self, html: str, title: str = "") -> list[str]:
+        self.pages_read += 1
         return self._split(html)
 
     def file(self, content: bytes, content_type: str, filename: str = "") -> list[str]:
@@ -123,6 +126,22 @@ class FailingEmbedding(DeterministicFakeEmbedding):
 
     async def aembed_documents(self, texts: list[str]) -> list[list[float]]:
         raise RuntimeError("429 rate limit exceeded")
+
+
+class UnreliableEmbedding(DeterministicFakeEmbedding):
+    """The fake embedding model, unavailable while `fail` is set, as a model runtime that is down.
+
+    `embedded` counts the requests to embed passages, answered or not.
+    """
+
+    fail: bool = False
+    embedded: int = 0
+
+    async def aembed_documents(self, texts: list[str]) -> list[list[float]]:
+        self.embedded += 1
+        if self.fail:
+            raise ConnectionError("the model runtime is unavailable")
+        return await super().aembed_documents(texts)
 
 
 def fake_embedding(size: int = 16) -> DeterministicFakeEmbedding:

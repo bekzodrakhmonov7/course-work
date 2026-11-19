@@ -217,3 +217,30 @@ async def test_undone_an_attachment_of_several_versions_keeps_its_current_versio
     assert [tuple(row) for row in downgraded] == [(attachment_id, "Report.pdf", 200, "hub/page/v2")]
     # Brought back, it is an attachment of one version again: the one it kept.
     assert [tuple(row) for row in upgraded_again] == [(attachment_id, 1, 200, "hub/page/v2")]
+
+
+async def test_every_page_version_that_existed_before_indexing_work_has_its_work_done(empty_schema):
+    def migrate(connection):
+        config = _alembic(connection)
+        command.upgrade(config, "0017")
+        run = lambda sql, **values: connection.execute(text(sql), values)  # noqa: E731
+        run("INSERT INTO hubs (id, name) VALUES (gen_random_uuid(), 'Research')")
+        run("INSERT INTO pages (id, hub_id, title) SELECT gen_random_uuid(), id, 'Plans' FROM hubs")
+        for number in (1, 2):
+            run(
+                "INSERT INTO page_versions (id, page_id, version_number, title, is_latest) "
+                "SELECT gen_random_uuid(), id, :number, 'Plans', :is_latest FROM pages",
+                number=number, is_latest=number == 2,
+            )
+
+        command.upgrade(config, "head")
+        return run(
+            "SELECT v.version_number, w.state FROM page_versions v JOIN indexing_work w ON w.page_version_id = v.id "
+            "ORDER BY v.version_number"
+        ).all()
+
+    async with empty_schema.begin() as connection:
+        work = await connection.run_sync(migrate)
+
+    # Nothing waits: those versions were indexed as they were saved.
+    assert [tuple(row) for row in work] == [(1, "done"), (2, "done")]

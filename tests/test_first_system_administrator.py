@@ -8,10 +8,11 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import func, select
 
-from course_work.deps import get_db, get_search_index, get_storage
+from course_work.deps import get_db, get_now, get_search_index, get_storage
 from course_work.first_system_administrator import Refused, create_first_system_administrator, main
 from course_work.main import create_app
 from course_work.models import Hub, User
+from course_work.services.indexing import IndexingWorker
 from tests.fakes import FakeStorageService, make_search_index
 
 PASSWORD = "river-stone-lantern"
@@ -130,10 +131,13 @@ async def test_the_first_system_administrator_has_the_starter_hub(run_command, c
     assert [page["title"] for page in pages] == ["Getting Started"]
 
 
-async def test_the_starter_page_is_in_the_search_index_when_the_command_returns(
+async def test_the_starter_page_is_in_the_search_index_once_the_indexing_worker_has_run(
     run_command, sessions, search_index
 ):
     await run_command(Terminal())
+    worker = IndexingWorker(session_factory=sessions, search_index=search_index, now=get_now())
+    while await worker.step() is not None:
+        pass
 
     async with sessions() as session:
         hub_ids = list(await session.scalars(select(Hub.id)))

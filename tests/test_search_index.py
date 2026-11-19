@@ -11,7 +11,7 @@ import pytest
 from sqlalchemy import delete, update
 
 from course_work.models import Attachment, AttachmentVersion, Hub, Page
-from tests.api import add_first_system_administrator, auth_header, login, wiki_client
+from tests.api import add_first_system_administrator, auth_header, login, run_the_worker, wiki_client
 from tests.fakes import (
     FailingEmbedding,
     FakeExtractor,
@@ -588,7 +588,7 @@ async def test_passages_from_another_embedding_model_are_not_candidates(sessions
     assert [p.text for p in await same_model.search("old model passage", [hub_id])] == ["old model passage"]
 
 
-# ---------- wiring: content changes made over HTTP reach the index ----------
+# ---------- wiring: content changes made over HTTP reach the index (pages through the worker) ----------
 
 
 async def test_saving_and_deleting_content_over_http_keeps_the_index_in_step(sessions):
@@ -605,11 +605,13 @@ async def test_saving_and_deleting_content_over_http_keeps_the_index_in_step(ses
         created = await client.post(pages_url, headers=headers, json={"title": "T", "content": "red|green"})
         assert created.status_code == 201, created.text
         page_id = created.json()["id"]
+        await run_the_worker(client)
         assert await indexed_texts(index, hub) == ["green", "red"]
 
         # save
         saved = await client.patch(f"{pages_url}/{page_id}", headers=headers, json={"content": "blue"})
         assert saved.status_code == 200, saved.text
+        await run_the_worker(client)
         assert await indexed_texts(index, hub) == ["blue"]
 
         # restore the first version
@@ -617,6 +619,7 @@ async def test_saving_and_deleting_content_over_http_keeps_the_index_in_step(ses
         first = next(v for v in versions if v["version_number"] == 1)
         restored = await client.post(f"{pages_url}/{page_id}/versions/{first['id']}/restore", headers=headers)
         assert restored.status_code == 200, restored.text
+        await run_the_worker(client)
         assert await indexed_texts(index, hub) == ["green", "red"]
 
         # upload and delete an attachment
@@ -769,6 +772,7 @@ async def _hub_with_indexing_cut_off(client, sessions) -> tuple[dict, uuid.UUID,
     created = await client.post(pages_url, headers=headers, json={"title": "T", "content": "red|green"})
     assert created.status_code == 201, created.text
     page_id = uuid.UUID(created.json()["id"])
+    await run_the_worker(client)
     uploaded = await client.post(
         f"{pages_url}/{page_id}/attachments", headers=headers, files={"file": ("old.txt", b"kiwi", "text/plain")}
     )
@@ -794,6 +798,7 @@ async def test_archiving_a_hub_removes_no_passages_and_bringing_it_back_indexes_
 
         brought_back = await client.post(f"/admin/hubs/{hub}/bring-back", headers=headers)
         assert brought_back.status_code == 200, brought_back.text
+        await run_the_worker(client)
         assert await indexed_texts(index, hub) == ["blue", "kiwi", "plum"]
         assert [p.text for p in await index.search("blue", [hub], limit=1)] == ["blue"]
 

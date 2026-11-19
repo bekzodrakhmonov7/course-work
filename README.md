@@ -45,10 +45,16 @@ uv run fastapi dev course_work/main.py
 ```
 
 ```bash
+uv run python -m course_work.worker
+```
+
+```bash
 npm run dev --prefix frontend
 ```
 
 The wiki is at http://localhost:3000; the frontend proxies `/api` to the backend on port 8000.
+
+The second command is the indexing worker, the backend's second process. Saving a page writes its indexing work in the database, and the worker does it: it extracts the text, has the embedding model embed it, and puts the passages in the search index. Pages are saved while it is stopped, and become searchable once it runs again; nothing waiting is lost. While the AI provider is unreachable, it tries again after a minute, then less and less often, at least once an hour, for as long as it takes. In production run it beside the API, with the same `.env`; more than one may run at once.
 
 ## Where the data is
 

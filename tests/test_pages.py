@@ -1,8 +1,9 @@
 """Pages, tested through the interface: create, save, move, restore, delete, get, of_hub, versions.
 
 Each test gets one `Pages` over one database session, as a request does, with
-a real search index (fake extractor, embeddings and storage) and a `Deferred`
-in place of FastAPI's background tasks. Nothing here goes through HTTP; the
+a real search index (fake extractor, embeddings and storage), the indexing
+worker, stepped by `wiki.found`, and a `Deferred` in place of FastAPI's
+background tasks. Nothing here goes through HTTP; the
 fixtures are in tests/conftest.py.
 """
 
@@ -15,7 +16,6 @@ from course_work.services.pages import (
     AlreadyLatest,
     InvalidMove,
     PageNotFound,
-    Pages,
     ParentNotFound,
     VersionNotFound,
 )
@@ -138,14 +138,14 @@ async def test_a_save_may_change_the_title_or_the_content_alone(wiki: Wiki):
 async def test_a_save_that_changes_nothing_writes_nothing(wiki: Wiki):
     editor = await add_user(wiki, "editor@example.com")
     page = await wiki.pages.create(wiki.hub_id, wiki.author, "Same", "<p>same</p>")
-    await wiki.deferred.run()
+    await wiki.found("same")
 
     saved = await wiki.pages.save(wiki.hub_id, page.id, editor, title="Same", content="<p>same</p>")
 
     assert saved.latest_version_number == 1
     assert saved.updated_by.id == wiki.author.id
     assert len(await wiki.pages.versions(wiki.hub_id, page.id)) == 1
-    assert wiki.deferred.pending == 0
+    assert await wiki.worker.step() is None
 
 
 async def test_saving_a_page_with_a_link_unchanged_adds_no_version(wiki: Wiki):
@@ -161,7 +161,7 @@ async def test_saving_a_page_with_a_link_unchanged_adds_no_version(wiki: Wiki):
 
 async def test_a_saved_page_is_found_by_its_new_text_only(wiki: Wiki):
     page = await wiki.pages.create(wiki.hub_id, wiki.author, "Notes", "tea ceremony")
-    await wiki.deferred.run()
+    await wiki.found("tea ceremony")
 
     await wiki.pages.save(wiki.hub_id, page.id, wiki.author, content="coffee roasting")
 
@@ -190,14 +190,14 @@ async def test_saving_a_missing_page_is_refused(wiki: Wiki):
 async def test_moving_a_page_changes_its_parent_and_nothing_else(wiki: Wiki):
     shelf = await wiki.pages.create(wiki.hub_id, wiki.author, "Shelf")
     page = await wiki.pages.create(wiki.hub_id, wiki.author, "Book", "text")
-    await wiki.deferred.run()
+    await wiki.found("text")
 
     moved = await wiki.pages.move(wiki.hub_id, page.id, shelf.id)
 
     assert moved.parent_id == shelf.id
     assert (moved.title, moved.content, moved.latest_version_number) == ("Book", "text", 1)
     assert len(await wiki.pages.versions(wiki.hub_id, page.id)) == 1
-    assert wiki.deferred.pending == 0
+    assert await wiki.worker.step() is None
 
 
 async def test_moving_a_page_to_where_it_already_is_changes_nothing(wiki: Wiki):
@@ -378,32 +378,6 @@ async def test_a_deletion_stands_even_when_storage_cannot_erase_the_bytes_of_a_p
     assert len(warnings_naming(caplog, path)) == 1
 
 
-async def test_the_bytes_of_an_erased_page_are_erased_even_when_the_search_index_breaks(wiki: Wiki):
-    class BrokenSearchIndex:
-        async def sync_page(self, page_id):
-            raise RuntimeError("the database went away")
-
-    past_its_time = await wiki.pages.create(wiki.hub_id, wiki.author, "Past its time")
-    path = await attach(wiki, past_its_time.id)
-    await delete(wiki, past_its_time.id)
-    await wiki.deferred.run()
-    wiki.clock.pass_(days=30)
-    pages = Pages(
-        wiki.session,
-        search_index=BrokenSearchIndex(),
-        attachments=wiki.attachments,
-        defer=wiki.deferred,
-        now=wiki.clock,
-    )
-
-    await pages.deleted(wiki.hub_id, lambda _: True)
-    # Deferred work stops at the first error, as FastAPI's background tasks do.
-    with pytest.raises(RuntimeError):
-        await wiki.deferred.run()
-
-    assert not wiki.storage.has(path)
-
-
 # ---------- the starter page ----------
 
 
@@ -416,7 +390,7 @@ async def test_the_starter_page_is_created_like_any_other_page(wiki: Wiki):
     assert [(v.version_number, v.is_latest) for v in versions] == [(1, True)]
     with pytest.raises(AlreadyLatest):
         await wiki.pages.restore(page.hub_id, page.id, versions[0].id, wiki.author)
-    await wiki.deferred.run()
+    await wiki.found("Welcome")
     assert await wiki.search_index.search("Welcome to the Wiki System!", [page.hub_id]) != []
 
 
