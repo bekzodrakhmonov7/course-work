@@ -482,8 +482,9 @@ async def test_upgraded_a_passage_written_before_word_search_is_found_by_its_wor
     def migrate(connection):
         _passages_written_before_word_search(connection)
         command.upgrade(_alembic(connection), "head")
-        # Their model is the index's below; a search finds only passages that record the model it searches by.
-        connection.execute(text("UPDATE page_chunks SET embedding_model = 'fake-embedding'"))
+        # Their model is the index's below; a search finds only passages that record the model it searches by, its
+        # provider and its name.
+        connection.execute(text("UPDATE page_chunks SET embedding_provider = 'local', embedding_model = 'fake-embedding'"))
         return connection.execute(text("SELECT id FROM hubs")).scalar()
 
     async with empty_schema.begin() as connection:
