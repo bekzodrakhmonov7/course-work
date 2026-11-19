@@ -1,16 +1,18 @@
-"""The search index, tested through its interface: sync_page, sync_attachment, rebuild, search.
+"""The search index, tested through its interface: sync_page, sync_attachment, rebuild,
+search, meaning_search and word_search.
 
 The `sessions` fixture is in tests/conftest.py.
 """
 
 import asyncio
+import math
 import uuid
 from datetime import datetime, timezone
 
 import pytest
 from sqlalchemy import delete, update
 
-from course_work.models import Attachment, AttachmentVersion, Hub, Page
+from course_work.models import Attachment, AttachmentVersion, Deletion, Hub, Page
 from tests.api import add_first_system_administrator, auth_header, login, wiki_client
 from tests.fakes import (
     FailingEmbedding,
@@ -126,7 +128,7 @@ async def remove_attachment(sessions, attachment_id: uuid.UUID) -> None:
 
 async def indexed_texts(index, hub_id: uuid.UUID) -> list[str]:
     """Every passage the index holds for a hub, as sorted text."""
-    return sorted(p.text for p in await index.search("anything", [hub_id], limit=50))
+    return sorted(p.text for p in await index.meaning_search("anything", [hub_id], limit=50))
 
 
 # ---------- sync_page ----------
@@ -564,12 +566,12 @@ async def test_search_in_no_hubs_finds_nothing_and_does_not_call_the_provider(se
     assert await index.search("anything", []) == []
 
 
-async def test_search_returns_at_most_the_requested_number_nearest_first(sessions):
+async def test_search_by_meaning_returns_at_most_the_requested_number_nearest_first(sessions):
     index = make_search_index(sessions)
     hub_id = await add_hub(sessions)
     await index.sync_page(await add_page(sessions, hub_id, "one|two|three|four"))
 
-    found = await index.search("three", [hub_id], limit=3)
+    found = await index.meaning_search("three", [hub_id], limit=3)
 
     assert len(found) == 3
     assert found[0].text == "three"
@@ -586,6 +588,361 @@ async def test_passages_from_another_embedding_model_are_not_candidates(sessions
 
     assert await other_model.search("old model passage", [hub_id]) == []
     assert [p.text for p in await same_model.search("old model passage", [hub_id])] == ["old model passage"]
+
+
+async def test_passages_from_another_embedding_model_are_not_found_by_words_nor_make_a_word_common(sessions):
+    hub_id = await add_hub(sessions)
+    other_model_page = await add_page(sessions, hub_id, "budget a|budget b|budget c|budget d|budget e")
+    await make_search_index(sessions, embedding=fake_embedding(size=32)).sync_page(other_model_page)
+    index = make_search_index(sessions)
+    await index.sync_page(await add_page(sessions, hub_id, "invoice memo|invoice note|budget plan|invoice plan"))
+
+    ranked = [p.text for p in await index.word_search("invoice budget", [hub_id], limit=50)]
+
+    assert ranked[0] == "budget plan"
+    assert sorted(ranked) == ["budget plan", "invoice memo", "invoice note", "invoice plan"]
+
+
+# ---------- word search ----------
+
+
+async def found_by_words(index, question: str, hub_ids) -> list[str]:
+    return sorted(p.text for p in await index.word_search(question, hub_ids, limit=50))
+
+
+async def test_a_code_is_found_by_any_of_its_words_in_any_case_and_with_any_separator(sessions):
+    index = make_search_index(sessions)
+    hub_id = await add_hub(sessions)
+    await index.sync_page(await add_page(sessions, hub_id, "Invoice INV-2024/07 is paid|Bananas are yellow"))
+
+    for question in ("inv 2024", "INV/2024", "07"):
+        assert await found_by_words(index, question, [hub_id]) == ["Invoice INV-2024/07 is paid"], question
+
+
+async def test_the_marks_on_latin_letters_are_ignored_both_ways(sessions):
+    index = make_search_index(sessions)
+    hub_id = await add_hub(sessions)
+    await index.sync_page(await add_page(sessions, hub_id, "Įmonė pateikia|Imone pays"))
+
+    for question in ("imone", "ĮMONĖ", "įmonė"):
+        assert await found_by_words(index, question, [hub_id]) == ["Imone pays", "Įmonė pateikia"], question
+
+
+async def test_cyrillic_letters_are_kept_as_they_are(sessions):
+    index = make_search_index(sessions)
+    hub_id = await add_hub(sessions)
+    await index.sync_page(await add_page(sessions, hub_id, "мой отчёт|мои отчет"))
+
+    assert await found_by_words(index, "МОЙ", [hub_id]) == ["мой отчёт"]
+    assert await found_by_words(index, "мои", [hub_id]) == ["мои отчет"]
+    assert await found_by_words(index, "отчёт", [hub_id]) == ["мой отчёт"]
+    assert await found_by_words(index, "отчет", [hub_id]) == ["мои отчет"]
+
+
+async def test_another_form_of_a_word_is_another_word(sessions):
+    index = make_search_index(sessions)
+    hub_id = await add_hub(sessions)
+    await index.sync_page(await add_page(sessions, hub_id, "All contracts are signed"))
+
+    assert await found_by_words(index, "contract", [hub_id]) == []
+
+
+async def test_a_passage_holding_one_word_of_the_question_is_found(sessions):
+    index = make_search_index(sessions)
+    hub_id = await add_hub(sessions)
+    await index.sync_page(await add_page(sessions, hub_id, "The warehouse opens at nine|Bananas are yellow"))
+
+    found = await found_by_words(index, "where is our spare warehouse key", [hub_id])
+
+    assert found == ["The warehouse opens at nine"]
+
+
+async def test_a_word_only_in_the_page_title_or_the_file_name_finds_nothing(sessions):
+    storage = FakeStorageService()
+    index = make_search_index(sessions, storage=storage)
+    hub_id = await add_hub(sessions)
+    page_id = await add_page(sessions, hub_id, "page text", title="Quillport handbook")
+    await index.sync_page(page_id)
+    await index.sync_attachment(await add_attachment(sessions, storage, page_id, b"file text", filename="zephyr.txt"))
+
+    assert await found_by_words(index, "quillport", [hub_id]) == []
+    assert await found_by_words(index, "zephyr", [hub_id]) == []
+    assert await found_by_words(index, "text", [hub_id]) == ["file text", "page text"]
+
+
+async def test_word_search_stays_inside_the_hubs_it_is_given_and_skips_deleted_pages(sessions):
+    index = make_search_index(sessions)
+    open_hub = await add_hub(sessions, "Open")
+    private_hub = await add_hub(sessions, "Private")
+    await index.sync_page(await add_page(sessions, open_hub, "open report"))
+    await index.sync_page(await add_page(sessions, private_hub, "secret report"))
+    deleted_id = await add_page(sessions, open_hub, "deleted report")
+    await index.sync_page(deleted_id)
+    await set_pages_deleted(sessions, open_hub, [deleted_id], deleted=True)
+
+    assert await found_by_words(index, "report", [open_hub]) == ["open report"]
+    assert await found_by_words(index, "report", [open_hub, private_hub]) == ["open report", "secret report"]
+    assert await found_by_words(index, "report", []) == []
+
+
+async def test_saving_a_page_again_or_a_new_attachment_version_replaces_their_words(sessions):
+    storage = FakeStorageService()
+    index = make_search_index(sessions, storage=storage)
+    hub_id = await add_hub(sessions)
+    page_id = await add_page(sessions, hub_id, "old page words")
+    attachment_id = await add_attachment(sessions, storage, page_id, b"old file words")
+    await index.sync_page(page_id)
+    await index.sync_attachment(attachment_id)
+
+    await set_page_content(sessions, page_id, "new page text")
+    await index.sync_page(page_id)
+    assert await found_by_words(index, "old", [hub_id]) == ["old file words"]
+
+    await add_version(sessions, storage, attachment_id, b"new file text")
+    await index.sync_attachment(attachment_id)
+    assert await found_by_words(index, "old words", [hub_id]) == []
+    assert await found_by_words(index, "new", [hub_id]) == ["new file text", "new page text"]
+
+
+async def test_a_question_with_no_letter_and_no_digit_finds_nothing(sessions):
+    index = make_search_index(sessions)
+    hub_id = await add_hub(sessions)
+    await index.sync_page(await add_page(sessions, hub_id, "a - b / c ?"))
+
+    assert await found_by_words(index, " -/?!… ", [hub_id]) == []
+
+
+# ---------- word search: a rare word counts for more than a common one ----------
+
+
+async def ranked_by_words(index, question: str, hub_ids, limit: int = 50) -> list[str]:
+    return [p.text for p in await index.word_search(question, hub_ids, limit=limit)]
+
+
+async def set_pages_deleted(sessions, hub_id: uuid.UUID, page_ids, deleted: bool) -> None:
+    """Pages put into one deletion of the hub, or taken out of it again (restored)."""
+    async with sessions() as session:
+        deletion_id = None
+        if deleted:
+            now = datetime(2026, 11, 19, tzinfo=timezone.utc)
+            deletion = Deletion(hub_id=hub_id, deleted_at=now, by_hub_administrator=True, restorable_until=now)
+            session.add(deletion)
+            await session.flush()
+            deletion_id = deletion.id
+        await session.execute(update(Page).where(Page.id.in_(page_ids)).values(deletion_id=deletion_id))
+        await session.commit()
+
+
+async def test_a_rare_code_stands_above_passages_sharing_only_a_common_word(sessions):
+    index = make_search_index(sessions)
+    hub_id = await add_hub(sessions)
+    await index.sync_page(
+        await add_page(sessions, hub_id, "the cat sat|the dog ran|the bird flew|the QX-17 manual|the end")
+    )
+
+    ranked = await ranked_by_words(index, "what is the QX-17", [hub_id])
+
+    assert ranked[0] == "the QX-17 manual"
+    assert len(ranked) == 5
+
+
+async def test_two_rare_words_stand_above_five_common_ones(sessions):
+    index = make_search_index(sessions)
+    hub_id = await add_hub(sessions)
+    common = "|".join(f"alpha beta gamma delta epsilon note{i}" for i in range(8))
+    await index.sync_page(await add_page(sessions, hub_id, f"{common}|zeta eta"))
+
+    ranked = await ranked_by_words(index, "alpha beta gamma delta epsilon zeta eta", [hub_id])
+
+    assert ranked[0] == "zeta eta"
+
+
+async def test_each_hub_counts_rarity_over_its_own_passages(sessions):
+    index = make_search_index(sessions)
+    hub_a = await add_hub(sessions, "A")
+    hub_b = await add_hub(sessions, "B")
+    await index.sync_page(await add_page(sessions, hub_a, "invoice one|invoice two|invoice three|budget plan"))
+    await index.sync_page(await add_page(sessions, hub_b, "budget one|budget two|budget three|invoice plan"))
+
+    assert (await ranked_by_words(index, "invoice budget", [hub_a]))[0] == "budget plan"
+    assert (await ranked_by_words(index, "invoice budget", [hub_b]))[0] == "invoice plan"
+    both = await ranked_by_words(index, "invoice budget", [hub_a, hub_b])
+    assert set(both[:2]) == {"budget plan", "invoice plan"}
+
+
+async def test_deleting_the_pages_that_made_a_word_common_makes_it_rare_and_restoring_undoes_it(sessions):
+    index = make_search_index(sessions)
+    hub_id = await add_hub(sessions)
+    await index.sync_page(await add_page(sessions, hub_id, "invoice plan|invoice memo|invoice note"))
+    await index.sync_page(await add_page(sessions, hub_id, "budget plan"))
+    common_maker = await add_page(sessions, hub_id, "budget one|budget two|budget three|budget four")
+    await index.sync_page(common_maker)
+
+    def budget_above_invoice(ranked):
+        return ranked.index("budget plan") < ranked.index("invoice plan")
+
+    assert not budget_above_invoice(await ranked_by_words(index, "invoice budget", [hub_id]))
+
+    await set_pages_deleted(sessions, hub_id, [common_maker], deleted=True)
+    assert budget_above_invoice(await ranked_by_words(index, "invoice budget", [hub_id]))
+
+    await set_pages_deleted(sessions, hub_id, [common_maker], deleted=False)
+    assert not budget_above_invoice(await ranked_by_words(index, "invoice budget", [hub_id]))
+
+
+async def test_passages_of_equal_weight_come_back_in_the_same_order_every_time(sessions):
+    index = make_search_index(sessions)
+    hub_id = await add_hub(sessions)
+    for i in range(4):
+        await index.sync_page(await add_page(sessions, hub_id, f"report {i}a|report {i}b"))
+
+    ranked = [(p.page_id, p.position) for p in await index.word_search("report", [hub_id], limit=50)]
+
+    # By page, then by position: the pages' ids are random, so the order of writing does not give this one.
+    assert len(ranked) == 8
+    assert ranked == sorted(ranked)
+
+
+async def test_word_search_returns_no_more_passages_than_the_limit(sessions):
+    index = make_search_index(sessions)
+    hub_id = await add_hub(sessions)
+    await index.sync_page(await add_page(sessions, hub_id, "report a|report b|report c|report QX-17"))
+
+    assert await ranked_by_words(index, "report QX-17", [hub_id], limit=2) == ["report QX-17", "report a"]
+    assert await ranked_by_words(index, "report", [hub_id], limit=0) == []
+
+
+async def test_a_word_most_of_a_large_hub_holds_finds_nothing_by_itself(sessions):
+    index = make_search_index(sessions)
+    hub_id = await add_hub(sessions)
+    common = [f"at desk {i}" for i in range(21)]
+    await index.sync_page(await add_page(sessions, hub_id, "|".join(common + ["QX-17 at night"] + notes(60))))
+
+    # 22 of 82 passages hold "at": more than 20 and more than a fifth of the hub.
+    assert await ranked_by_words(index, "at", [hub_id]) == []
+    assert await ranked_by_words(index, "where at night", [hub_id]) == ["QX-17 at night"]
+
+
+async def test_a_word_a_fifth_of_the_hub_or_twenty_passages_hold_still_finds_them(sessions):
+    index = make_search_index(sessions)
+    small = await add_hub(sessions, "small")
+    await index.sync_page(await add_page(sessions, small, "|".join(f"at desk {i}" for i in range(20))))
+    large = await add_hub(sessions, "large")
+    await index.sync_page(await add_page(sessions, large, "|".join([f"at desk {i}" for i in range(21)] + notes(84))))
+
+    assert len(await ranked_by_words(index, "at", [small])) == 20  # every passage of the hub, but only 20
+    assert len(await ranked_by_words(index, "at", [large])) == 21  # 21 of 105 is a fifth, not more
+
+
+# ---------- search: both searches joined by place ----------
+
+
+class NearestInOrder:
+    """An embedding model by which every question is nearest to `order[0]`, then to `order[1]`, and so on.
+
+    A text not in `order` is the farthest of all.
+    """
+
+    def __init__(self, order: list[str]):
+        self.place = {text: i for i, text in enumerate(order)}
+
+    async def aembed_query(self, query):
+        return [1.0, 0.0]
+
+    async def aembed_documents(self, texts):
+        def vector(text):
+            if text not in self.place:
+                return [-1.0, 0.0]
+            angle = math.radians(0.5 * (self.place[text] + 1))
+            return [math.cos(angle), math.sin(angle)]
+
+        return [vector(text) for text in texts]
+
+
+async def hub_in_meaning_order(sessions, texts: list[str], page: list[str] | None = None):
+    """A hub with one page whose passages are `texts`, nearest in meaning to any question in that order.
+
+    The page holds them in the order of `page`, `texts` when not given.
+    """
+    index = make_search_index(sessions, embedding=NearestInOrder(texts))
+    hub_id = await add_hub(sessions)
+    await index.sync_page(await add_page(sessions, hub_id, "|".join(page or texts)))
+    return index, hub_id
+
+
+async def test_a_passage_thirtieth_by_meaning_and_first_by_words_is_given(sessions):
+    texts = [f"note {i}" for i in range(29)] + ["the QX17 manual"]
+    index, hub_id = await hub_in_meaning_order(sessions, texts)
+
+    given = [p.text for p in await index.search("where is QX17", [hub_id])]
+
+    assert len(given) == 8
+    assert "the QX17 manual" in given
+
+
+def notes(count: int) -> list[str]:
+    return [f"note n{i}" for i in range(1, count + 1)]
+
+
+def reports(count: int) -> list[str]:
+    """Passages holding the word "report": asked "report", word search ranks them in this order."""
+    return [f"report r{i}" for i in range(1, count + 1)]
+
+
+async def test_two_middle_places_stand_above_one_better_place_in_a_single_list(sessions):
+    by_meaning = notes(11) + ["report r9"] + [r for r in reports(20) if r != "report r9"]
+    index, hub_id = await hub_in_meaning_order(sessions, by_meaning, page=notes(11) + reports(20))
+
+    joined = {p.text: p for p in await index.search("report", [hub_id], limit=40)}
+    order = list(joined)
+
+    assert (joined["report r9"].meaning_place, joined["report r9"].word_place) == (12, 9)
+    assert (joined["note n10"].meaning_place, joined["note n10"].word_place) == (10, None)
+    assert order.index("report r9") < order.index("note n10")
+
+
+async def test_every_passage_tells_its_place_in_each_list_or_that_it_was_not_there(sessions):
+    by_meaning = notes(3) + reports(3)
+    index, hub_id = await hub_in_meaning_order(sessions, by_meaning)
+
+    places = {p.text: (p.meaning_place, p.word_place) for p in await index.search("report r3", [hub_id])}
+
+    assert places == {
+        "note n1": (1, None),
+        "note n2": (2, None),
+        "note n3": (3, None),
+        "report r3": (6, 1),
+        "report r1": (4, 2),
+        "report r2": (5, 3),
+    }
+
+
+async def test_a_passage_first_in_both_lists_is_given_first(sessions):
+    by_meaning = ["report r2"] + notes(10) + reports(1)
+    index, hub_id = await hub_in_meaning_order(sessions, by_meaning)
+
+    given = await index.search("report r2", [hub_id])
+
+    assert (given[0].text, given[0].meaning_place, given[0].word_place) == ("report r2", 1, 1)
+
+
+async def test_only_the_twenty_best_of_each_list_take_part_in_the_joining(sessions):
+    # The 100 passages after them keep "report" from being a common word of the hub.
+    texts = notes(25) + reports(25)
+    index, hub_id = await hub_in_meaning_order(sessions, texts, page=texts + [f"memo m{i}" for i in range(100)])
+
+    joined = sorted(p.text for p in await index.search("report", [hub_id], limit=100))
+
+    assert joined == sorted(notes(20) + reports(20))
+
+
+async def test_a_question_sharing_no_word_with_the_hub_gets_the_eight_nearest_by_meaning_in_order(sessions):
+    index, hub_id = await hub_in_meaning_order(sessions, notes(12))
+
+    given = await index.search("what about zebras", [hub_id])
+
+    assert [p.text for p in given] == notes(8)
+    assert [(p.meaning_place, p.word_place) for p in given] == [(place, None) for place in range(1, 9)]
 
 
 # ---------- wiring: content changes made over HTTP reach the index ----------

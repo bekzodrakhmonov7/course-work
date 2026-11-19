@@ -1,0 +1,221 @@
+"""Measures how often the right passage reaches the assistant, with and without word search.
+
+Run by hand, with the embedding model from the usual settings (`.env`):
+
+    uv run python -m measurement.word_search
+
+It creates the scratch database `word_search_measurement` on the Postgres of
+WIKI_DATABASE_URL, loads the documents of `corpus/` into one hub of it through
+the search index, asks every question of `questions.toml` in three variants
+(meaning only with 5 passages, meaning only with 8, both searches joined with 8)
+and prints the share of questions whose expected passage was among those
+returned, overall and per kind of question, and the questions each variant
+missed. The scratch database is dropped at the end; the working database is
+never touched.
+
+A question names its expected passage by document and text: the passage of that
+document that holds the text. Passage ids change with every indexing, so they
+are worked out anew on every run.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import re
+import sys
+import tomllib
+from collections import defaultdict
+from dataclasses import dataclass
+from pathlib import Path
+
+from sqlalchemy import select, text
+from sqlalchemy.engine import make_url
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+from course_work.config import get_settings
+from course_work.database import Base
+from course_work.models import Hub, Page, PageChunk
+from course_work.services.ai.factory import get_embedding
+from course_work.services.search_index import DoclingExtractor, SearchIndex, words
+
+HERE = Path(__file__).parent
+SCRATCH_DATABASE = "word_search_measurement"
+KINDS = ("code", "abbreviation", "meaning")
+VARIANTS = ("meaning, 5", "meaning, 8", "both, 8")
+
+
+class Unusable(Exception):
+    """The corpus or the questions cannot be measured as they are; the message says why."""
+
+
+@dataclass(frozen=True)
+class Question:
+    kind: str  # one of KINDS
+    language: str  # "en" or "lt"
+    question: str
+    document: str  # the corpus file the expected passage is in, without ".html"
+    text: str  # words the expected passage holds, and no other passage of that document
+
+
+QUOTA_WAIT_SECONDS = 60  # free tiers count requests per minute (Gemini: 100), and the corpus alone is ~90
+
+
+class CachingQuotaWaitingEmbedding:
+    """The embedding model, asked once per question and asked again after a minute when its quota is spent.
+
+    The three variants of a question get the same vector, so they differ only in what the search does with it.
+    """
+
+    def __init__(self, model):
+        self._model = model
+        self._queries: dict[str, list[float]] = {}
+
+    async def aembed_documents(self, texts: list[str]) -> list[list[float]]:
+        return await self._patiently(self._model.aembed_documents, texts)
+
+    async def aembed_query(self, text: str) -> list[float]:
+        if text not in self._queries:
+            self._queries[text] = await self._patiently(self._model.aembed_query, text)
+        return self._queries[text]
+
+    async def _patiently(self, ask, argument):
+        for _ in range(5):
+            try:
+                return await ask(argument)
+            except Exception as error:
+                if "429" not in str(error):
+                    raise
+                print(f"The embedding provider's quota is spent; asking again in {QUOTA_WAIT_SECONDS} s")
+                await asyncio.sleep(QUOTA_WAIT_SECONDS)
+        return await ask(argument)
+
+
+def load_questions() -> list[Question]:
+    with (HERE / "questions.toml").open("rb") as file:
+        return [Question(**question) for question in tomllib.load(file)["questions"]]
+
+
+def load_corpus() -> dict[str, tuple[str, str]]:
+    """Every document of the corpus: its name (the file's, without ".html") -> (title, HTML)."""
+    documents = {}
+    for path in sorted((HERE / "corpus").glob("*.html")):
+        html = path.read_text(encoding="utf-8")
+        documents[path.stem] = (re.search(r"<h1>(.*?)</h1>", html).group(1), html)
+    return documents
+
+
+def the_passage_holding(text: str, passages: dict) -> object:
+    """The key of the one passage in `passages` (key -> passage text) that holds every word of `text`.
+
+    Only the words count: the extractor changes dashes, line breaks and list marks.
+    """
+    holding = [key for key, passage in passages.items() if set(words(text)) <= set(words(passage))]
+    if len(holding) != 1:
+        raise Unusable(f"{len(holding) or 'no'} passages hold {text!r}")
+    return holding[0]
+
+
+def report(results: list[tuple[Question, dict[str, bool]]]) -> str:
+    """The share of questions each variant found the expected passage for, overall and per kind, then the misses."""
+
+    def row(label: str, rows: list) -> str:
+        cells = []
+        for variant in VARIANTS:
+            found = sum(hits[variant] for _, hits in rows)
+            cells.append(f"{found}/{len(rows)} {round(100 * found / len(rows)):3d}%".ljust(14))
+        return (f"{label} ({len(rows)})".ljust(21) + "".join(cells)).rstrip()
+
+    lines = [(" " * 21 + "".join(variant.ljust(14) for variant in VARIANTS)).rstrip(), row("all", results)]
+    for kind in KINDS:
+        if of_kind := [result for result in results if result[0].kind == kind]:
+            lines.append(row(kind, of_kind))
+    lines.append("")
+    for variant in VARIANTS:
+        lines.append(f"Missed by {variant}:")
+        lines += [f"  [{q.kind}] {q.question}" for q, hits in results if not hits[variant]]
+    return "\n".join(lines)
+
+
+async def _measure(model, questions: list[Question]) -> list[tuple[Question, dict[str, bool]]]:
+    """Ask `questions` over the corpus in a scratch database made for this run and dropped after it."""
+    server = make_url(get_settings().sqlalchemy_database_url)
+    admin = create_async_engine(server.set(database="postgres"), isolation_level="AUTOCOMMIT")
+    async with admin.connect() as connection:
+        # Left behind only by a run that was killed.
+        await connection.execute(text(f'DROP DATABASE IF EXISTS "{SCRATCH_DATABASE}"'))
+        await connection.execute(text(f'CREATE DATABASE "{SCRATCH_DATABASE}"'))
+    engine = create_async_engine(server.set(database=SCRATCH_DATABASE))
+    try:
+        async with engine.begin() as connection:
+            await connection.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
+            await connection.run_sync(Base.metadata.create_all)
+        return await _ask(async_sessionmaker(engine, expire_on_commit=False), model, questions)
+    finally:
+        await engine.dispose()
+        async with admin.connect() as connection:
+            await connection.execute(text(f'DROP DATABASE IF EXISTS "{SCRATCH_DATABASE}"'))
+        await admin.dispose()
+
+
+async def _ask(sessions, model, questions: list[Question]) -> list[tuple[Question, dict[str, bool]]]:
+    index = SearchIndex(
+        session_factory=sessions, extractor=DoclingExtractor(), embeddings=lambda: model, storage=None
+    )
+    async with sessions() as session:
+        hub = Hub(name="Measuring word search")
+        session.add(hub)
+        await session.flush()
+        pages = {
+            name: Page(hub_id=hub.id, title=title, content=html) for name, (title, html) in load_corpus().items()
+        }
+        session.add_all(pages.values())
+        await session.commit()
+    for name, page in pages.items():
+        outcome = await index.sync_page(page.id)
+        if outcome.status != "indexed":
+            raise Unusable(f"the document {name} could not be indexed ({outcome.reason or outcome.status})")
+
+    passages_of = defaultdict(dict)
+    async with sessions() as session:
+        for passage_id, page_id, content in await session.execute(
+            select(PageChunk.id, PageChunk.page_id, PageChunk.content)
+        ):
+            passages_of[page_id][passage_id] = content
+    print(f"{sum(map(len, passages_of.values()))} passages in {len(pages)} documents, {len(questions)} questions")
+
+    results = []
+    for question in questions:
+        if question.document not in pages:
+            raise Unusable(f"the corpus has no document {question.document}")
+        try:
+            expected = the_passage_holding(question.text, passages_of[pages[question.document].id])
+        except Unusable as unusable:
+            raise Unusable(f"in the document {question.document}, {unusable}") from None
+        returned = {
+            "meaning, 5": await index.meaning_search(question.question, [hub.id], 5),
+            "meaning, 8": await index.meaning_search(question.question, [hub.id], 8),
+            "both, 8": await index.search(question.question, [hub.id]),
+        }
+        results.append((question, {variant: expected in {p.id for p in found} for variant, found in returned.items()}))
+    return results
+
+
+def main() -> int:
+    """Run the measurement in this terminal. Returns the process's exit status."""
+    model = get_embedding()
+    if model is None:
+        print(
+            "No embedding model is configured, so nothing was measured: "
+            "set WIKI_AI_EMBEDDING_PROVIDER and WIKI_AI_EMBEDDING_MODEL (see .env.example).",
+            file=sys.stderr,
+        )
+        return 1
+    settings = get_settings()
+    print(f"Embedding model: {settings.ai_embedding_provider} {settings.ai_embedding_model}")
+    try:
+        results = asyncio.run(_measure(CachingQuotaWaitingEmbedding(model), load_questions()))
+    except Unusable as unusable:
+        print(f"Nothing was measured: {unusable}.", file=sys.stderr)
+        return 1
+    print(report(results))
+    return 0
