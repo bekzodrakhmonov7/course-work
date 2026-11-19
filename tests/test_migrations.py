@@ -523,3 +523,25 @@ async def test_undone_the_words_of_passages_are_dropped_and_the_passages_and_the
     assert after == before
     assert len(before) == len(OLD_PASSAGES)
     assert words == [[]]
+
+
+async def test_a_hub_that_existed_before_hubs_had_a_model_policy_is_local_only_with_the_installations_defaults(
+    empty_schema,
+):
+    def migrate(connection):
+        config = _alembic(connection)
+        command.upgrade(config, "0025")
+        connection.execute(text("INSERT INTO hubs (id, name) VALUES (gen_random_uuid(), 'Research')"))
+        command.upgrade(config, "head")
+        return connection.execute(
+            text(
+                "SELECT name, model_policy::text, answering_provider, answering_model, embedding_provider, "
+                "embedding_model, scan_provider, scan_model FROM hubs"
+            )
+        ).all()
+
+    async with empty_schema.begin() as connection:
+        hubs = await connection.run_sync(migrate)
+
+    # An empty answering or embedding model is the installation's default; an empty scan's model the answering model.
+    assert [tuple(hub) for hub in hubs] == [("Research", "local_only", None, None, None, None, None, None)]

@@ -52,7 +52,7 @@ _INVITATION_REFUSALS = (
 def create_app() -> FastAPI:
     settings = get_settings()
     settings.validate_runtime_security()
-    model_policy = ModelPolicy(installation_providers())
+    model_policy = ModelPolicy(installation_providers(), AsyncSessionLocal)
 
     is_dev = settings.environment == "development"
     app = FastAPI(

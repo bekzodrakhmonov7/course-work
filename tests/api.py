@@ -86,7 +86,7 @@ async def wiki_client(
             yield session
 
     storage = storage or FakeStorageService()
-    providers = FakeProviders(embedding=embedding, scan_model=scan_model)
+    providers = FakeProviders(sessions, embedding=embedding, scan_model=scan_model)
     search_index = make_search_index(sessions, storage=storage, extractor=extractor, providers=providers)
     app = create_app()
     app.dependency_overrides[get_db] = override_get_db

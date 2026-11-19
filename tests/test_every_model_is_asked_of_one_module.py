@@ -8,11 +8,10 @@ are given; the worker is the wiki's second process, which the test steps itself.
 """
 
 import json
-import uuid
 
 from sqlalchemy import select
 
-from course_work.models import PageChunk
+from course_work.models import Hub as HubRow, PageChunk
 from course_work.services.ai.factory import Use
 from course_work.services.ai.model_policy import ModelPolicy
 from course_work.services.ai.providers import load_providers
@@ -35,9 +34,13 @@ async def ask(client: WikiClient, hub: Hub, question: str) -> list[dict]:
 # ---------- the module ----------
 
 
-async def test_the_module_gives_each_use_the_installations_default_with_its_provider_name_and_location():
-    policy = ModelPolicy(load_providers(PROVIDERS_FILE))
-    hub_id = uuid.uuid4()
+async def test_the_module_gives_each_use_the_installations_default_with_its_provider_name_and_location(sessions):
+    policy = ModelPolicy(load_providers(PROVIDERS_FILE), sessions)
+    async with sessions() as session:
+        hubs = [HubRow(name="Tea"), HubRow(name="Coffee")]
+        session.add_all(hubs)
+        await session.commit()
+    hub_id, other_hub_id = (hub.id for hub in hubs)
 
     answering = await policy.model(hub_id, Use.answering)
     embedding = await policy.model(hub_id, Use.embedding)
@@ -51,7 +54,7 @@ async def test_the_module_gives_each_use_the_installations_default_with_its_prov
     assert (embedding.model.model, embedding.model.base_url) == ("fake-embedding", "http://127.0.0.1:11434")
     assert (scan.model.model, scan.model.temperature) == ("local-answering", 0)
     # A built client is reused, for any hub.
-    assert (await policy.model(uuid.uuid4(), Use.answering)).model is answering.model
+    assert (await policy.model(other_hub_id, Use.answering)).model is answering.model
 
 
 # ---------- what reaches which provider ----------

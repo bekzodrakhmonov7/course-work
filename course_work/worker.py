@@ -26,7 +26,7 @@ async def _run() -> None:
     search_index = SearchIndex(
         session_factory=AsyncSessionLocal,
         extractor=DoclingExtractor(),
-        models=ModelPolicy(installation_providers()),
+        models=ModelPolicy(installation_providers(), AsyncSessionLocal),
         storage=get_storage_service(),
     )
     worker = IndexingWorker(

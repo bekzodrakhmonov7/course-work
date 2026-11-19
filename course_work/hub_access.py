@@ -183,8 +183,8 @@ class HubAccess:
         return access
 
     async def attend_to(self, hub_id: UUID) -> Access:
-        """Take a version off the "needs attention" list, or approve or reject a held one: a hub administrator, in a
-        hub that is not archived.
+        """Take a version off the "needs attention" list, approve or reject a held one, or change the hub's model
+        policy and models: a hub administrator, in a hub that is not archived.
 
         The hub role is checked before the archive. Listing the versions that need attention is `administer`.
         """
