@@ -57,6 +57,9 @@ class Settings(BaseSettings):
     ai_llm_model: str | None = None
     ai_llm_api_key: str | None = None
     ai_llm_base_url: str | None = None
+    # The model the content scan asks about each new passage, of the same provider as the model that answers;
+    # when it is not set, the model that answers is asked.
+    ai_scan_model: str | None = None
     ai_embedding_provider: str | None = None
     ai_embedding_model: str | None = None
     ai_embedding_api_key: str | None = None

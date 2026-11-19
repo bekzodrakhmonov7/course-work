@@ -61,12 +61,13 @@ async def wiki_client(
     storage: FakeStorageService | None = None,
     extractor=None,
     embedding="default",
+    scan_model=None,
 ) -> AsyncIterator[WikiClient]:
     """The application over the test database, with no users yet.
 
     The search index is a real one with fakes for Docling, the embedding
-    provider and storage (`extractor` and `embedding` replace the first two, as
-    `make_search_index` takes them), so background syncs stay inside the test
+    provider, the content scan's model and storage (`extractor`, `embedding` and
+    `scan_model` replace the first three, as `make_search_index` takes them), so background syncs stay inside the test
     and an attachment uploaded over HTTP is searchable by the time the request
     returns. A saved page is searchable once the worker has run: `run_the_worker`.
     """
@@ -76,7 +77,9 @@ async def wiki_client(
             yield session
 
     storage = storage or FakeStorageService()
-    search_index = make_search_index(sessions, storage=storage, extractor=extractor, embedding=embedding)
+    search_index = make_search_index(
+        sessions, storage=storage, extractor=extractor, embedding=embedding, scan_model=scan_model
+    )
     app = create_app()
     app.dependency_overrides[get_db] = override_get_db
     app.dependency_overrides[get_search_index] = lambda: search_index

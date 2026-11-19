@@ -3,6 +3,11 @@
 from datetime import UTC, datetime, timedelta
 
 from langchain_core.embeddings import DeterministicFakeEmbedding
+from langchain_core.language_models.chat_models import BaseChatModel
+from langchain_core.messages import AIMessage
+from langchain_core.outputs import ChatGeneration, ChatResult
+from langchain_core.utils.function_calling import convert_to_openai_tool
+from pydantic import Field
 
 from course_work.services.mail import Email, MailError
 from course_work.services.search_index import ExtractionError, SearchIndex
@@ -153,22 +158,69 @@ class NamedFakeEmbedding(DeterministicFakeEmbedding):
     model: str = "fake-embedding"
 
 
+class FakeScanModel(BaseChatModel):
+    """The content scan's model: a chat model asked about one passage at a time, the passage being its last message.
+
+    It answers as a model answers in a fixed structure, with a call of the tool the structure is bound as, and LangChain
+    reads the structure out of it. It flags each passage in `flags`, quoting the fragment given there, and passes every
+    other. `asked` lists every passage it was asked about. Set `fail` to make it unreachable, or `answer` to what it
+    answers in place of its verdict: a text, or the arguments of its tool call.
+    """
+
+    flags: dict[str, str] = Field(default_factory=dict)
+    fail: bool = False
+    answer: str | dict | None = None
+    asked: list[str] = Field(default_factory=list)
+    model_name: str = "fake-scan-model"
+    _tool: str = "?"
+
+    @property
+    def _llm_type(self) -> str:
+        return "fake-scan-model"
+
+    def bind_tools(self, tools, **kwargs):
+        [tool] = tools
+        self._tool = convert_to_openai_tool(tool)["function"]["name"]
+        return self
+
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs) -> ChatResult:
+        raise NotImplementedError("the worker asks the scan's model asynchronously")
+
+    async def _agenerate(self, messages, stop=None, run_manager=None, **kwargs) -> ChatResult:
+        passage = messages[-1].content
+        self.asked.append(passage)
+        if self.fail:
+            raise ConnectionError("the scan's model is unavailable")
+        if isinstance(self.answer, str):
+            message = AIMessage(content=self.answer)
+        else:
+            fragment = self.flags.get(passage)
+            verdict = self.answer or {"holds_instructions": fragment is not None, "fragment": fragment}
+            message = AIMessage(content="", tool_calls=[{"name": self._tool, "args": verdict, "id": "verdict"}])
+        return ChatResult(generations=[ChatGeneration(message=message)])
+
+
 def fake_embedding(size: int = 16) -> DeterministicFakeEmbedding:
     """Equal text gets equal vectors, so a passage is the nearest match for its own text."""
     return NamedFakeEmbedding(size=size)
 
 
-def make_search_index(session_factory, *, extractor=None, embedding="default", storage=None) -> SearchIndex:
-    """A real SearchIndex over the test database with fakes at its three seams.
+def make_search_index(
+    session_factory, *, extractor=None, embedding="default", storage=None, scan_model=None
+) -> SearchIndex:
+    """A real SearchIndex over the test database with fakes at its four seams; the scan's model flags nothing unless
+    `scan_model` is one the test holds.
 
     Pass `embedding=None` for "no embedding model configured".
     """
     if embedding == "default":
         embedding = fake_embedding()
     storage = storage or FakeStorageService()
+    scan_model = scan_model or FakeScanModel()
     return SearchIndex(
         session_factory=session_factory,
         extractor=extractor or FakeExtractor(),
         embeddings=lambda: embedding,
+        scan_model=lambda: scan_model,
         storage=storage,
     )

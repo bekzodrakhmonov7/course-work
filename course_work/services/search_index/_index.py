@@ -24,7 +24,7 @@ from course_work.models import (
     PageVersion,
 )
 from course_work.services.attachments import is_searchable
-from course_work.services.content_scan import Fragment, not_approved, scan
+from course_work.services.content_scan import Fragment, ask_the_model, not_approved, scan
 
 from ._extractor import ExtractionError
 from ._ranking import Passage, nearest_passages
@@ -59,7 +59,9 @@ class SyncOutcome:
     archived    the hub is archived; nothing was written, the passages already
                 in the index were kept
     held        the content scan flagged the text (see `fragments`); nothing
-                was written, the passages already in the index were kept
+                was written, the passages already in the index were kept.
+                The scan's model unreachable, or answering outside its
+                structure, is a `failed` outcome that is not `permanent`
     """
 
     status: Literal["indexed", "cleared", "removed", "superseded", "failed", "archived", "held"]
@@ -99,6 +101,7 @@ class SearchIndex:
       extractor        `.html(html)` and `.file(bytes, content_type, filename)`
                        return passage texts and raise ExtractionError
       embeddings       returns the embedding model, or None when none is configured
+      scan_model       returns the content scan's chat model, or None when none is configured
       storage          the attachment storage (`.download_file(path)`)
     """
 
@@ -108,11 +111,13 @@ class SearchIndex:
         session_factory: async_sessionmaker[AsyncSession],
         extractor: Any,
         embeddings: Callable[[], Any | None],
+        scan_model: Callable[[], Any | None],
         storage: Any,
     ):
         self._sessions = session_factory
         self._extractor = extractor
         self._embeddings = embeddings
+        self._scan_model = scan_model
         self._storage = storage
 
     # ----- keeping the index in step with content -----
@@ -146,9 +151,13 @@ class SearchIndex:
         archived hub too, so that the hub brought back answers at once.
 
         With `scanned`, the text passes the content scan between extraction and
-        embedding: text the scan flags is `held`, and nothing is written. A
-        fragment a hub administrator approved for the page, at an earlier
-        version of it, does not hold it.
+        embedding, both its patterns and its model, but only the passages whose
+        text is not among the current version's passages: text the scan flags is
+        `held`, and nothing is written. A fragment a hub administrator approved
+        for the page, at an earlier version of it, does not hold it, whichever
+        part of the scan found it. While the scan's model cannot be reached, or
+        answers outside its structure, the outcome is a `failed` one that is not
+        `permanent`: the version waits, and is never made current unscanned.
         """
         return await _outcome(
             "page version",
@@ -261,9 +270,10 @@ class SearchIndex:
             of_it = IndexingWork.page_version_id.in_(its_versions)
             approved = await _approved(session, of_it) if scanned else []
 
+        of_page = (PageChunk.page_id == page_id, PageChunk.source_type == ChunkSourceType.page)
         texts = await self._extract(UNREADABLE_PAGE, self._extractor.html, content)
-        if scanned and (fragments := not_approved(scan(texts), approved)):
-            return SyncOutcome("held", fragments=tuple(fragments))
+        if scanned and (fragments := await self._scan(texts, of_page, approved)):
+            return SyncOutcome("held", fragments=fragments)
         vectors, dimension, model_name = await self._embed(texts)
 
         async with self._sessions() as session:
@@ -298,7 +308,7 @@ class SearchIndex:
                 await finish(session)
             return await self._replace(
                 session,
-                (PageChunk.page_id == page_id, PageChunk.source_type == ChunkSourceType.page),
+                of_page,
                 [
                     PageChunk(
                         page_id=page_id,
@@ -350,13 +360,13 @@ class SearchIndex:
             of_it = IndexingWork.attachment_version_id.in_(its_versions)
             approved = await _approved(session, of_it) if scanned else []
 
+        of_attachment = PageChunk.attachment_id == attachment_id
         # A type that is not searchable (the table of attachment types says which) gives no passages.
         texts = await self._read_file(path, content_type, filename) if is_searchable(content_type) else []
-        if scanned and (fragments := not_approved(scan(texts), approved)):
-            return SyncOutcome("held", fragments=tuple(fragments))
+        if scanned and (fragments := await self._scan(texts, (of_attachment,), approved)):
+            return SyncOutcome("held", fragments=fragments)
         vectors, dimension, model_name = await self._embed(texts)
 
-        of_attachment = PageChunk.attachment_id == attachment_id
         async with self._sessions() as session:
             # Locked until the passages are committed, as an upload locks it: two versions of one attachment
             # are made current one after the other, and the later sees whether the earlier became current.
@@ -424,6 +434,24 @@ class SearchIndex:
         except ExtractionError as exc:
             # What Docling said is logged with the failure; the editor is told what they can do.
             raise _SyncFailed(unreadable, permanent=True) from exc
+
+    async def _scan(self, texts: list[str], current: tuple, approved: list[str]) -> tuple[Fragment, ...]:
+        """What the content scan, its patterns and its model, finds in those of `texts` that are not among the
+        passages in `current`, the current version's, other than the `approved` fragments; a transient failure while
+        its model cannot be reached or answers outside its structure, approved fragments or not."""
+        async with self._sessions() as session:
+            known = set(await session.scalars(select(PageChunk.content).where(*current)))
+        new = [text for text in dict.fromkeys(texts) if text not in known]
+        if not new:
+            return ()
+        model = self._scan_model()
+        if model is None:
+            raise _SyncFailed("no model configured for the content scan")
+        try:
+            by_model = await ask_the_model(model, new)
+        except Exception as exc:
+            raise _SyncFailed(f"content scan model failed ({type(exc).__name__})") from exc
+        return tuple(dict.fromkeys(not_approved(scan(new) + by_model, approved)))
 
     async def _embed(self, texts: list[str]) -> tuple[list[list[float]], int, str | None]:
         """Padded vectors for `texts`, their real length and the name of the model that made them; nothing to

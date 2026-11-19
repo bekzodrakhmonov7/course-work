@@ -126,6 +126,23 @@ def get_llm() -> BaseChatModel | None:
     )
 
 
+def get_scan_model() -> BaseChatModel | None:
+    """The content scan's model: WIKI_AI_SCAN_MODEL of the answering provider, else the model that answers (FR-08).
+    Returns None if no answering provider is configured."""
+    settings = get_settings()
+    if not settings.ai_llm_provider:
+        return None
+    provider = get_provider(settings.ai_llm_provider)
+    return build_llm(
+        settings.ai_llm_provider,
+        settings.ai_scan_model or settings.ai_llm_model or "",
+        api_key=settings.ai_llm_api_key,
+        base_url=settings.ai_llm_base_url or provider.default_base_url,
+        # A verdict, not prose: the same passage is judged the same way each time.
+        temperature=0,
+    )
+
+
 def get_embedding() -> Embeddings | None:
     """Build the embedding model from WIKI_AI_EMBEDDING_* env vars. Returns None if not configured."""
     settings = get_settings()
