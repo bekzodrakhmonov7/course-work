@@ -11,7 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from course_work.deps import get_current_user, get_db, get_hub_access, get_model_policy, get_search_index
+from course_work.deps import get_current_user, get_db, get_hub_access, get_model_giver, get_search_index
 from course_work.hub_access import HubAccess, HubAccessRefused, HubUnderMaintenance
 from course_work.models import ChatMessage, ChatMessageRole, ChatSession, HubMembership, User
 from course_work.schemas import (
@@ -24,7 +24,7 @@ from course_work.schemas import (
     ChatStreamEvent,
 )
 from course_work.services.ai.factory import Use
-from course_work.services.ai.model_policy import ModelPolicy
+from course_work.services.ai.model_giver import ModelGiver
 from course_work.services.rag.ai_retrieval import NO_RESULTS_MESSAGE, retrieve_context, stream_answer
 from course_work.services.search_index import SearchIndex
 
@@ -65,7 +65,7 @@ async def _chat_session_or_404(db: AsyncSession, session_id: uuid.UUID, user: Us
 
 async def _stream_chat_response(
     search_index: SearchIndex,
-    model_policy: ModelPolicy,
+    model_giver: ModelGiver,
     session: AsyncSession,
     hub_access: HubAccess,
     chat_session: ChatSession,
@@ -117,7 +117,7 @@ async def _stream_chat_response(
         full_response = ""
         try:
             # Asked immediately before the request; a model that is not given or fails is never replaced by another.
-            answering = await model_policy.model(hub_id, Use.answering)
+            answering = await model_giver.model(hub_id, Use.answering)
             async for token in stream_answer(answering.model, passages, history):
                 if stopped := await hub_access.answer_stopped_by(hub_id):
                     yield _stopped(stopped)
@@ -231,7 +231,7 @@ async def create_chat_message(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
     search_index: SearchIndex = Depends(get_search_index),
-    model_policy: ModelPolicy = Depends(get_model_policy),
+    model_giver: ModelGiver = Depends(get_model_giver),
     hub_access: HubAccess = Depends(get_hub_access),
 ):
     # Refused before anything is stored: the owner must be a member of the chat session's hub now.
@@ -256,6 +256,6 @@ async def create_chat_message(
 
     # Return SSE stream
     return StreamingResponse(
-        _stream_chat_response(search_index, model_policy, db, hub_access, chat_session, user_msg),
+        _stream_chat_response(search_index, model_giver, db, hub_access, chat_session, user_msg),
         media_type="text/event-stream",
     )

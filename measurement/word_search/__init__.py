@@ -36,7 +36,7 @@ from course_work.config import get_settings
 from course_work.database import Base
 from course_work.models import Hub, Page, PageChunk, PageVersion
 from course_work.services.ai.factory import Use, build_client
-from course_work.services.ai.model_policy import ModelPolicy
+from course_work.services.ai.model_giver import ModelGiver
 from course_work.services.ai.providers import Model, Provider
 from course_work.services.search_index import DoclingExtractor, SearchIndex, words
 
@@ -176,7 +176,7 @@ async def _ask(sessions, model, questions: list[Question]) -> list[tuple[Questio
         session_factory=sessions,
         extractor=DoclingExtractor(),
         # Asked for the embedding model only: the measurement neither answers nor scans.
-        models=ModelPolicy((PROVIDER,), sessions, build=lambda *_: model),
+        model_giver=ModelGiver((PROVIDER,), sessions, build=lambda *_: model),
         storage=None,
     )
     async with sessions() as session:

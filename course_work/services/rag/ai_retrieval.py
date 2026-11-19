@@ -119,11 +119,11 @@ async def retrieve_context(
 
 
 async def stream_answer(
-    llm: BaseChatModel,
+    answering_model: BaseChatModel,
     passages: list[Passage],
     history: list[ChatMessage],
 ) -> AsyncGenerator[str, None]:
-    """AI Retrieval Logic: send prompt+context to the answering model `llm`, yield answer tokens.
+    """AI Retrieval Logic: send prompt+context to the answering model `answering_model`, yield answer tokens.
 
     Yields raw token strings (one per LLM chunk); raises whatever reaching the model raises.
     """
@@ -132,7 +132,7 @@ async def stream_answer(
     lc_history = _messages_to_lc(history)
     messages = [system_msg] + lc_history
 
-    async for chunk in llm.astream(messages):
+    async for chunk in answering_model.astream(messages):
         content = chunk.content if hasattr(chunk, "content") else str(chunk)
         # Some providers (e.g. Google Gemini) return content as a list of
         # content blocks: [{"type": "text", "text": "...", ...}]. Extract text.

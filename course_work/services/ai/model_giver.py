@@ -17,7 +17,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from course_work.models import Hub, HubModelPolicy, SwitchedOffProvider
+from course_work.models import Hub, ModelPolicy, SwitchedOffProvider
 
 from .factory import Use, build_client
 from .providers import Location, Model, Provider, Purpose, default
@@ -43,11 +43,11 @@ class GivenModel:
     location: Location
 
 
-def permitted(policy: HubModelPolicy, provider: Provider, switched_off: frozenset[str]) -> bool:
+def permitted(policy: ModelPolicy, provider: Provider, switched_off: frozenset[str]) -> bool:
     """Whether a hub under `policy` may use the models of `provider`, the providers named in `switched_off` being
     switched off."""
     return provider.name not in switched_off and (
-        provider.location == "on_premises" or policy is HubModelPolicy.any_configured_provider
+        provider.location == "on_premises" or policy is ModelPolicy.any_configured_provider
     )
 
 
@@ -56,7 +56,7 @@ async def switched_off(session: AsyncSession) -> frozenset[str]:
     return frozenset(await session.scalars(select(SwitchedOffProvider.provider)))
 
 
-class ModelPolicy:
+class ModelGiver:
     """Gives the model a hub uses for a use.
 
     providers  the registered providers (`providers.installation_providers`), read at each call
@@ -103,7 +103,7 @@ class ModelPolicy:
         provider, model = default(self.providers, _PURPOSE[use])
         return provider.name, model.name
 
-    def choosable(self, policy: HubModelPolicy, off: frozenset[str]) -> list[tuple[Provider, Model]]:
+    def choosable(self, policy: ModelPolicy, off: frozenset[str]) -> list[tuple[Provider, Model]]:
         """The registered models a hub under `policy` may choose among, the providers in `off` switched off."""
         return [
             (provider, model)
@@ -112,11 +112,11 @@ class ModelPolicy:
             for model in provider.models
         ]
 
-    def set_policy(self, hub: Hub, policy: HubModelPolicy) -> None:
+    def set_policy(self, hub: Hub, policy: ModelPolicy) -> None:
         """Set the hub's policy. "Local only" replaces, in the same act, every model of the hub that is not
         on-premises with the installation's default; "any configured provider" changes no model."""
         hub.model_policy = policy
-        if policy is not HubModelPolicy.local_only:
+        if policy is not ModelPolicy.local_only:
             return
         if not self._on_premises(hub, Use.answering):
             hub.answering_provider = hub.answering_model = None
@@ -157,7 +157,7 @@ class ModelPolicy:
         )
 
     def _permitted(
-        self, policy: HubModelPolicy, choice: Choice, use: Use, off: frozenset[str]
+        self, policy: ModelPolicy, choice: Choice, use: Use, off: frozenset[str]
     ) -> tuple[Provider, Model]:
         named = f'"{choice[1]}" of provider "{choice[0]}"'
         found = self._registered(choice, use)

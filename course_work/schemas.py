@@ -10,14 +10,14 @@ from course_work.models import (
     GlobalRole,
     Hub,
     HubMembership,
-    HubModelPolicy,
+    ModelPolicy,
     HubRole,
     InvitationStatus,
     TwoStepSignInRequirement,
     User,
 )
 from course_work.services.ai.factory import Use
-from course_work.services.ai.model_policy import ModelPolicy, switched_off
+from course_work.services.ai.model_giver import ModelGiver, switched_off
 from course_work.services.attachments import is_image, is_searchable
 from course_work.services.indexing import IndexStatus
 from course_work.services.maintenance import under_maintenance
@@ -273,7 +273,7 @@ class MaintenanceProgress(BaseModel):
 class HubModels(BaseModel):
     """A hub's model policy and models, as its hub administrator reads them (FR-18)."""
 
-    policy: HubModelPolicy
+    policy: ModelPolicy
     answering_model: ModelChoice
     embedding_model: ModelChoice
     # Null: the scan is made by the answering model.
@@ -287,12 +287,12 @@ class HubModels(BaseModel):
     replaced_models: list[ReplacedModel]
 
     @classmethod
-    async def of(cls, session: AsyncSession, hub: Hub, model_policy: ModelPolicy) -> Self:
+    async def of(cls, session: AsyncSession, hub: Hub, model_giver: ModelGiver) -> Self:
         def named(use: Use) -> ModelChoice:
-            provider, name = model_policy.chosen(hub, use)
+            provider, name = model_giver.chosen(hub, use)
             return ModelChoice(provider=provider, name=name)
 
-        maintenance = (await under_maintenance(session, model_policy, [hub.id])).get(hub.id)
+        maintenance = (await under_maintenance(session, model_giver, [hub.id])).get(hub.id)
         return cls(
             policy=hub.model_policy,
             answering_model=named(Use.answering),
@@ -300,7 +300,7 @@ class HubModels(BaseModel):
             scan_model=named(Use.scan) if hub.scan_model is not None else None,
             models=[
                 RegisteredModel(provider=p.name, name=m.name, purpose=m.purpose, location=p.location)
-                for p, m in model_policy.choosable(hub.model_policy, await switched_off(session))
+                for p, m in model_giver.choosable(hub.model_policy, await switched_off(session))
             ],
             maintenance=maintenance and MaintenanceProgress(rebuilt=maintenance.rebuilt, left=maintenance.left),
             replaced_models=hub.replaced_models,
@@ -313,7 +313,7 @@ class HubModelsChange(BaseModel):
     The policy is applied first, and the models are chosen under it.
     """
 
-    policy: HubModelPolicy | None = None
+    policy: ModelPolicy | None = None
     answering_model: ModelChoice | None = None
     # Another one puts the hub under maintenance.
     embedding_model: ModelChoice | None = None

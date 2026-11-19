@@ -621,9 +621,9 @@ async def test_after_the_migration_and_the_first_start_every_hub_with_passages_o
     providers = FakeProviders(sessions)
     index = make_search_index(sessions, storage=storage, providers=providers)
     async with sessions() as session:
-        started = await rebuild_hubs_under_maintenance(session, providers.policy, datetime.now(UTC))
+        started = await rebuild_hubs_under_maintenance(session, providers.model_giver, datetime.now(UTC))
         await session.commit()
-        maintenance = await under_maintenance(session, providers.policy)
+        maintenance = await under_maintenance(session, providers.model_giver)
         waiting = (
             await session.execute(
                 text(
@@ -649,6 +649,6 @@ async def test_after_the_migration_and_the_first_start_every_hub_with_passages_o
         pass
 
     async with sessions() as session:
-        assert await under_maintenance(session, providers.policy) == {}
+        assert await under_maintenance(session, providers.model_giver) == {}
     found = await index.search("plans text", [hubs["Research"]])
     assert sorted(p.text for p in found) == ["plans text", "report text"]

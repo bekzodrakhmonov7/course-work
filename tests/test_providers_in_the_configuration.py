@@ -122,7 +122,7 @@ def test_the_wiki_refuses_to_start_while_request_tracing_to_an_outside_service_i
 def test_the_wiki_keeps_the_path_of_a_key_file_never_the_key(configured, tmp_path):
     app = configured(LOCAL + CLOUD.format(key_file=a_key_file(tmp_path, "sk-the-secret-key")))
 
-    providers = app.state.model_policy.providers
+    providers = app.state.model_giver.providers
     assert "openai.key" in repr(providers)
     assert "sk-the-secret-key" not in repr(providers)
 
@@ -130,7 +130,7 @@ def test_the_wiki_keeps_the_path_of_a_key_file_never_the_key(configured, tmp_pat
 def test_a_client_built_with_a_key_shows_it_nowhere_and_logs_it_nowhere(configured, tmp_path, caplog):
     caplog.set_level(logging.DEBUG)
     app = configured(LOCAL + CLOUD.format(key_file=a_key_file(tmp_path, "sk-the-secret-key")))
-    [cloud] = [p for p in app.state.model_policy.providers if p.location == "cloud"]
+    [cloud] = [p for p in app.state.model_giver.providers if p.location == "cloud"]
 
     client = build_client(cloud, "gpt-4o-mini", Use.answering)
 

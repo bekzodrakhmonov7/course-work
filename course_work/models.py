@@ -31,7 +31,7 @@ class InvitationStatus(str, enum.Enum):
     revoked = "revoked"
 
 
-class HubModelPolicy(str, enum.Enum):
+class ModelPolicy(str, enum.Enum):
     """Which providers' models a hub may use (FR-18, docs/adr/0014)."""
 
     local_only = "local_only"
@@ -213,10 +213,10 @@ class Hub(TimestampMixin, Base):
     archived_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     # Its model policy and models, each a registered provider's name and the model's name there (FR-18). An empty
     # answering or embedding model is the installation's default; an empty scan's model is the answering model.
-    model_policy: Mapped[HubModelPolicy] = mapped_column(
-        Enum(HubModelPolicy, name="model_policy"),
-        default=HubModelPolicy.local_only,
-        server_default=HubModelPolicy.local_only.value,
+    model_policy: Mapped[ModelPolicy] = mapped_column(
+        Enum(ModelPolicy, name="model_policy"),
+        default=ModelPolicy.local_only,
+        server_default=ModelPolicy.local_only.value,
     )
     answering_provider: Mapped[str | None] = mapped_column(String(200))
     answering_model: Mapped[str | None] = mapped_column(String(200))

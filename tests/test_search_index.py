@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 import pytest
 from sqlalchemy import delete, func, select, update
 
-from course_work.models import Attachment, AttachmentVersion, Deletion, Hub, HubModelPolicy, Page, PageVersion
+from course_work.models import Attachment, AttachmentVersion, Deletion, Hub, ModelPolicy, Page, PageVersion
 from tests.api import add_first_system_administrator, auth_header, login, run_the_worker, wiki_client
 from tests.fakes import (
     FailingEmbedding,
@@ -667,7 +667,7 @@ async def hubs_of_two_embedding_models(sessions):
             update(Hub)
             .where(Hub.id == cloud_hub)
             .values(
-                model_policy=HubModelPolicy.any_configured_provider,
+                model_policy=ModelPolicy.any_configured_provider,
                 embedding_provider="cloud",
                 embedding_model="cloud-embedding",
             )

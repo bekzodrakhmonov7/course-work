@@ -1,7 +1,7 @@
 """A system administrator switches a cloud provider off and on (FR-17, docs/adr/0014).
 
 A provider is switched off while `switched_off_providers` holds a row of it; the module that gives a model reads that
-at every call (`model_policy.switched_off`). Switching off gives every hub that answers, scans or is indexed by the
+at every call (`model_giver.switched_off`). Switching off gives every hub that answers, scans or is indexed by the
 provider the installation's default in the same act, the last putting the hub under maintenance; switching on changes
 no hub.
 """
@@ -13,30 +13,30 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from course_work.models import Hub, SwitchedOffProvider, User
 from course_work.services.ai.factory import Use
-from course_work.services.ai.model_policy import ModelPolicy
+from course_work.services.ai.model_giver import ModelGiver
 from course_work.services.ai.providers import Provider, default
 from course_work.services.indexing import write_rebuild_work
 
 
-async def hubs_by_provider(session: AsyncSession, models: ModelPolicy) -> dict[str, dict[Use, int]]:
+async def hubs_by_provider(session: AsyncSession, model_giver: ModelGiver) -> dict[str, dict[Use, int]]:
     """For each registered provider by name, how many hubs answer by it, scan by it and are indexed by it."""
-    counts = {provider.name: dict.fromkeys(Use, 0) for provider in models.providers}
+    counts = {provider.name: dict.fromkeys(Use, 0) for provider in model_giver.providers}
     for hub in await session.scalars(select(Hub)):
         for use in Use:
-            provider, _ = models.chosen(hub, use)
+            provider, _ = model_giver.chosen(hub, use)
             if provider in counts:
                 counts[provider][use] += 1
     return counts
 
 
-async def switch_off(session: AsyncSession, models: ModelPolicy, provider: Provider, by: User, now: datetime) -> None:
+async def switch_off(session: AsyncSession, model_giver: ModelGiver, provider: Provider, by: User, now: datetime) -> None:
     """Switch the cloud provider `provider` off and give the hubs that use it the installation's defaults, each hub
     remembering what was replaced; a hub indexed by it goes under maintenance. Committed by the caller."""
     assert provider.location == "cloud", "the on-premises provider is never switched off"
     if await session.get(SwitchedOffProvider, provider.name) is None:
         session.add(SwitchedOffProvider(provider=provider.name, switched_off_by_id=by.id, switched_off_at=now))
         await session.flush()
-    answering, answering_model = default(models.providers, "answering")
+    answering, answering_model = default(model_giver.providers, "answering")
     rebuilt = []
     # Locked: a hub administrator's change of a hub's models reads the switched-off providers once it holds its hub.
     for hub in await session.scalars(select(Hub).with_for_update()):

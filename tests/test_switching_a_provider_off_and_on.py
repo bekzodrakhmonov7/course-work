@@ -12,9 +12,9 @@ import logging
 import pytest
 from sqlalchemy import delete
 
-from course_work.models import Hub, HubModelPolicy, SwitchedOffProvider
+from course_work.models import Hub, ModelPolicy, SwitchedOffProvider
 from course_work.services.ai.factory import Use
-from course_work.services.ai.model_policy import ModelRefused
+from course_work.services.ai.model_giver import ModelRefused
 from tests.api import run_the_worker
 from tests.fakes import FakeProviders
 from tests.hubs import create_hub
@@ -29,7 +29,7 @@ async def _a_hub_of_the_cloud(sessions) -> Hub:
     async with sessions() as session:
         hub = Hub(
             name="Tea",
-            model_policy=HubModelPolicy.any_configured_provider,
+            model_policy=ModelPolicy.any_configured_provider,
             answering_provider="cloud",
             answering_model="cloud-answering",
             embedding_provider="cloud",
@@ -48,19 +48,19 @@ async def test_the_module_refuses_a_model_of_a_switched_off_provider_from_the_ne
 ):
     providers = FakeProviders(sessions)
     hub = await _a_hub_of_the_cloud(sessions)
-    assert (await providers.policy.model(hub.id, use)).provider == "cloud"
+    assert (await providers.model_giver.model(hub.id, use)).provider == "cloud"
 
     async with sessions() as session:
         session.add(SwitchedOffProvider(provider="cloud"))
         await session.commit()
 
     with pytest.raises(ModelRefused, match="switched off"):
-        await providers.policy.model(hub.id, use)
+        await providers.model_giver.model(hub.id, use)
 
     async with sessions() as session:
         await session.execute(delete(SwitchedOffProvider))
         await session.commit()
-    assert (await providers.policy.model(hub.id, use)).provider == "cloud"
+    assert (await providers.model_giver.model(hub.id, use)).provider == "cloud"
 
 
 # ---------- the system administrator's routes, over HTTP ----------

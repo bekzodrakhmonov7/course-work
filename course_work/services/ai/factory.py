@@ -1,4 +1,4 @@
-"""Builds the client of a registered model. Only the module that gives a model calls it (`model_policy`)."""
+"""Builds the client of a registered model. Only the module that gives a model calls it (`model_giver`)."""
 
 from __future__ import annotations
 

@@ -24,7 +24,7 @@ from course_work.models import (
     PageVersion,
 )
 from course_work.services.ai.factory import Use
-from course_work.services.ai.model_policy import Choice, ModelPolicy
+from course_work.services.ai.model_giver import Choice, ModelGiver
 from course_work.services.attachments import is_searchable
 from course_work.services.content_scan import Fragment, ask_the_model, not_approved, scan
 
@@ -113,7 +113,7 @@ class SearchIndex:
       session_factory  opens a database session
       extractor        `.html(html)` and `.file(bytes, content_type, filename)`
                        return passage texts and raise ExtractionError
-      models           the module that gives a model: asked for the hub's embedding model and its scan's model
+      model_giver      the module that gives a model: asked for the hub's embedding model and its scan's model
                        immediately before each request to them
       storage          the attachment storage (`.download_file(path)`)
     """
@@ -123,12 +123,12 @@ class SearchIndex:
         *,
         session_factory: async_sessionmaker[AsyncSession],
         extractor: Any,
-        models: ModelPolicy,
+        model_giver: ModelGiver,
         storage: Any,
     ):
         self._sessions = session_factory
         self._extractor = extractor
-        self._models = models
+        self._model_giver = model_giver
         self._storage = storage
 
     # ----- keeping the index in step with content -----
@@ -262,7 +262,7 @@ class SearchIndex:
         hub set. Raises ValueError, asking no model, when the hubs have more than one embedding model (docs/adr/0014)."""
         if not hub_ids:
             return None
-        given = [await self._models.model(hub_id, Use.embedding) for hub_id in hub_ids]
+        given = [await self._model_giver.model(hub_id, Use.embedding) for hub_id in hub_ids]
         if len({(g.provider, g.name) for g in given}) > 1:
             raise ValueError("a search is given hubs of one embedding model only")
         raw_vector = await given[0].model.aembed_query(question)
@@ -472,7 +472,7 @@ class SearchIndex:
         if not new:
             return ()
         try:
-            given = await self._models.model(hub_id, Use.scan)
+            given = await self._model_giver.model(hub_id, Use.scan)
             by_model = await ask_the_model(given.model, new)
         except Exception as exc:
             raise _SyncFailed(f"content scan model failed ({type(exc).__name__})") from exc
@@ -484,7 +484,7 @@ class SearchIndex:
         if not texts:
             return [], 0, None
         try:
-            given = await self._models.model(hub_id, Use.embedding)
+            given = await self._model_giver.model(hub_id, Use.embedding)
             vectors = await given.model.aembed_documents(texts)
         except Exception as exc:
             raise _SyncFailed(f"embedding provider failed ({type(exc).__name__})") from exc
@@ -499,7 +499,7 @@ class SearchIndex:
         if made_by is None:
             return
         hub = await session.get(Hub, hub_id, with_for_update={"read": True})
-        if hub is not None and self._models.chosen(hub, Use.embedding) != made_by:
+        if hub is not None and self._model_giver.chosen(hub, Use.embedding) != made_by:
             raise _SyncFailed("the hub's embedding model changed while the passages were made")
 
     async def _replace(self, session: AsyncSession, scope: tuple, passages: list[PageChunk]) -> SyncOutcome:

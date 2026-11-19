@@ -13,7 +13,7 @@ from langchain_core.utils.function_calling import convert_to_openai_tool
 from pydantic import Field
 
 from course_work.services.ai.factory import Use
-from course_work.services.ai.model_policy import ModelPolicy
+from course_work.services.ai.model_giver import ModelGiver
 from course_work.services.ai.providers import load_providers
 from course_work.services.mail import Email, MailError
 from course_work.services.search_index import ExtractionError, SearchIndex
@@ -274,14 +274,14 @@ class FakeProvider:
 
 class FakeProviders:
     """The fake registry: the providers of tests/providers.toml, "local" on-premises and "cloud", with fakes for their
-    models (`local`, `cloud`), and the module that gives a model over them and the hubs of `sessions` (`policy`). A
+    models (`local`, `cloud`), and the module that gives a model over them and the hubs of `sessions` (`model_giver`). A
     test may hand in the on-premises provider's embedding model and scan's model."""
 
     def __init__(self, sessions, *, embedding=None, scan_model=None):
         self.local = FakeProvider(embedding, scan_model)
         self.cloud = FakeProvider()
         fakes = {"local": self.local, "cloud": self.cloud}
-        self.policy = ModelPolicy(
+        self.model_giver = ModelGiver(
             load_providers(PROVIDERS_FILE), sessions, build=lambda provider, model, use: fakes[provider.name].model(use)
         )
 
@@ -291,8 +291,8 @@ class FakeProviders:
         def renamed(model):
             return replace(model, name=name) if model.default and model.purpose == "embedding" else model
 
-        self.policy.providers = tuple(
-            replace(provider, models=tuple(map(renamed, provider.models))) for provider in self.policy.providers
+        self.model_giver.providers = tuple(
+            replace(provider, models=tuple(map(renamed, provider.models))) for provider in self.model_giver.providers
         )
 
 
@@ -306,6 +306,6 @@ def make_search_index(
     return SearchIndex(
         session_factory=session_factory,
         extractor=extractor or FakeExtractor(),
-        models=providers.policy,
+        model_giver=providers.model_giver,
         storage=storage or FakeStorageService(),
     )

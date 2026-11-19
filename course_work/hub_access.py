@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from course_work.archived_hubs import is_archived
 from course_work.models import Hub, HubMembership, HubRole, Page, User
-from course_work.services.ai.model_policy import ModelPolicy
+from course_work.services.ai.model_giver import ModelGiver
 from course_work.services.maintenance import under_maintenance
 from course_work.services.pages import DeletedPage, PageNotFound, Pages
 
@@ -122,12 +122,12 @@ class DeletedPageAccess(DeletedPagesAccess):
 class HubAccess:
     """Who may do what in a hub, asked for one user."""
 
-    def __init__(self, session: AsyncSession, pages: Pages, user: User, models: ModelPolicy):
+    def __init__(self, session: AsyncSession, pages: Pages, user: User, model_giver: ModelGiver):
         self._session = session
         self._pages = pages
         self._user_id = user.id
         # Which embedding model a hub's passages must be by for it not to be under maintenance.
-        self._models = models
+        self._model_giver = model_giver
 
     async def read(self, hub_id: UUID) -> Access:
         """Read the hub, its pages, their versions and its attachments: any member."""
@@ -224,7 +224,7 @@ class HubAccess:
         return None
 
     async def _under_maintenance(self, hub_id: UUID) -> bool:
-        return hub_id in await under_maintenance(self._session, self._models, [hub_id])
+        return hub_id in await under_maintenance(self._session, self._model_giver, [hub_id])
 
     async def _changer(self, hub_id: UUID) -> Access:
         access = await self._member(hub_id)
