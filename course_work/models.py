@@ -266,6 +266,7 @@ class Page(TimestampMixin, Base):
     created_by: Mapped["User | None"] = relationship(foreign_keys=[created_by_id])
     updated_by: Mapped["User | None"] = relationship(foreign_keys=[updated_by_id])
     deletion: Mapped[Deletion | None] = relationship()
+    current_version: Mapped["PageVersion | None"] = relationship(foreign_keys=[current_version_id], viewonly=True)
 
 
 class PageVersion(Base):
@@ -333,6 +334,14 @@ Index("ix_indexing_work_state_due_at", IndexingWork.state, IndexingWork.due_at)
 Page.latest_version_number = column_property(
     select(func.coalesce(func.max(PageVersion.version_number), 0))
     .where(PageVersion.page_id == Page.id)
+    .correlate_except(PageVersion)
+    .scalar_subquery()
+)
+
+# The number of the version answers come from (None while the page has none), read in the same SELECT as the page.
+Page.current_version_number = column_property(
+    select(PageVersion.version_number)
+    .where(PageVersion.id == Page.current_version_id)
     .correlate_except(PageVersion)
     .scalar_subquery()
 )

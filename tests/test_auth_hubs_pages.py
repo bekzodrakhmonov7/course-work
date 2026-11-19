@@ -7,6 +7,7 @@ from tests.api import (
     add_user,
     auth_header,
     login,
+    run_the_worker,
     wiki_client,
 )
 from tests.fakes import FakeStorageService
@@ -59,6 +60,8 @@ async def test_hub_membership_controls_page_access_and_versions(client: AsyncCli
     page_id = page_response.json()["id"]
     assert page_response.json()["created_by"]["email"] == "editor@example.com"
     assert page_response.json()["created_by"]["full_name"] == "editor"
+    # A viewer reads a page once it is current.
+    await run_the_worker(client)
 
     # Read page should also include the author
     read_response = await client.get(
@@ -89,6 +92,7 @@ async def test_hub_membership_controls_page_access_and_versions(client: AsyncCli
         json={"content": "Version 2"},
     )
     assert editor_update_response.status_code == 200, editor_update_response.text
+    await run_the_worker(client)
 
     versions_response = await client.get(
         f"/hubs/{hub_id}/pages/{page_id}/versions", headers=auth_header(viewer_token)
@@ -1209,6 +1213,8 @@ async def test_a_system_administrator_who_is_a_viewer_reads_the_hub_and_no_more(
     )
     assert resp.status_code == 200, resp.text
     headers = auth_header(ctx["outsider_token"])
+    # A viewer reads a page once it is current.
+    await run_the_worker(client)
 
     my_role = await client.get(f"{ctx['hub_url']}/my-role", headers=headers)
     assert my_role.json() == {"role": "viewer"}

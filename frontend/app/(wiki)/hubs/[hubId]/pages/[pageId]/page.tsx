@@ -10,6 +10,7 @@ import { PageContent, VersionHistory, ViewingVersionBanner, useVersionHistory } 
 import { PagePath, PagePicker } from "@/components/page-tree";
 import { deletingSays, RESTORABLE_DAYS } from "@/lib/deleted-pages";
 import { pageAndPagesUnder } from "@/lib/page-tree";
+import type { PagePublic } from "@/lib/api";
 import { displayName, timeAgo } from "@/lib/utils";
 import { DeletePageButton } from "./delete-page-button";
 
@@ -167,6 +168,7 @@ export default function PageReaderPage() {
               </>
             ) : null}
           </div>
+          {canSeeIndexStatus && <AnswersComeFrom page={page} />}
         </header>
 
         {viewing && !viewing.is_latest && (
@@ -200,5 +202,22 @@ export default function PageReaderPage() {
         />
       )}
     </>
+  );
+}
+
+/**
+ * For editors and hub administrators, while the newest version is not current: the version answers come from
+ * (docs/adr/0005). DESIGN.md: Body XS, On Surface Variant, with an info icon in Secondary.
+ */
+function AnswersComeFrom({ page }: { page: PagePublic }) {
+  const current = page.current_version_number;
+  if (current === undefined || current === page.latest_version_number) return null;
+  return (
+    <p className="mt-2 flex items-center gap-1.5 text-[13px] text-[#434655]">
+      <Icon name="info" className="text-[16px] text-[#565E74] shrink-0" />
+      {current === null
+        ? "The assistant does not answer from this page yet."
+        : `The assistant still answers from version ${current}.`}
+    </p>
   );
 }
