@@ -1,7 +1,7 @@
 """Admin router — admin-only operations."""
 
 from collections.abc import Callable
-from datetime import datetime
+from datetime import datetime, timedelta
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from course_work import archived_hubs
+from course_work.config import get_settings
 from course_work.deps import get_db, get_hub_or_404, get_now, get_two_step_sign_in, require_admin
 from course_work.hub_administrators import (
     active_hub_administrator_exists,
@@ -23,12 +24,17 @@ from course_work.schemas import (
     HubAdministratorNomination,
     HubDirectoryEntry,
     HubMembershipPublic,
+    HurryResponse,
+    IndexingDelayReason,
+    IndexingOverview,
+    IndexingOverviewHub,
+    IndexingRebuildProgress,
     PeriodOfRestoringPublic,
     ReindexResponse,
     TwoStepSignInSettingsChange,
     TwoStepSignInSettingsPublic,
 )
-from course_work.services.indexing import write_rebuild_work
+from course_work.services.indexing import HubIndexing, hurry_delayed_work, indexing_by_hub, write_rebuild_work
 from course_work.services.pages import restorable_days, set_restorable_days
 from course_work.services.two_step_sign_in import TwoStepSignIn
 
@@ -52,6 +58,55 @@ async def admin_reindex(
     versions = await write_rebuild_work(session, now())
     await session.commit()
     return ReindexResponse(versions=versions)
+
+
+@router.get("/admin/indexing", response_model=IndexingOverview)
+async def indexing_overview(
+    _: User = Depends(require_admin),
+    session: AsyncSession = Depends(get_db),
+    now: Callable[[], datetime] = Depends(get_now),
+) -> IndexingOverview:
+    """The indexing overview: for every hub, in the order of the hub directory, how many versions wait, how many
+    are delayed and why, and how far a rebuild has come. Numbers and causes only, nothing of a hub's content
+    (ADR 0008); and whether a version has been delayed for longer than the installation's setting since its save."""
+    by_hub = await indexing_by_hub(session)
+    notice_minutes = get_settings().indexing_delay_notice_minutes
+    hubs = []
+    for hub_id, name in await session.execute(select(Hub.id, Hub.name).order_by(Hub.name, Hub.id)):
+        hub = by_hub.get(hub_id, HubIndexing())
+        hubs.append(
+            IndexingOverviewHub(
+                id=hub_id,
+                name=name,
+                waiting=hub.waiting,
+                delayed=hub.delayed,
+                delay_reasons=[
+                    IndexingDelayReason(reason=reason, versions=versions)
+                    for reason, versions in sorted(hub.delay_reasons.items(), key=lambda item: (-item[1], item[0]))
+                ],
+                oldest_delayed_saved_at=hub.oldest_delayed_saved_at,
+                rebuild=IndexingRebuildProgress(done=hub.rebuild_done, left=hub.rebuild_left)
+                if hub.rebuild_left
+                else None,
+            )
+        )
+    delayed_since = [hub.oldest_delayed_saved_at for hub in by_hub.values() if hub.oldest_delayed_saved_at]
+    return IndexingOverview(
+        hubs=hubs,
+        delayed_too_long=bool(delayed_since) and now() - min(delayed_since) > timedelta(minutes=notice_minutes),
+        delay_notice_minutes=notice_minutes,
+    )
+
+
+@router.post("/admin/indexing/hurry", response_model=HurryResponse)
+async def hurry_indexing(
+    _: User = Depends(require_admin),
+    session: AsyncSession = Depends(get_db),
+    now: Callable[[], datetime] = Depends(get_now),
+) -> HurryResponse:
+    """Make every delayed row of indexing work across the wiki due now, so that once the cause of the delays is
+    repaired the worker tries it again without waiting out its pause."""
+    return HurryResponse(hurried=await hurry_delayed_work(session, now()))
 
 
 @router.get("/admin/hubs", response_model=list[HubDirectoryEntry])

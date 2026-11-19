@@ -18,6 +18,7 @@ import type {
   HubMembershipPublic,
   HubPublic,
   IndexStatus,
+  IndexingOverview,
   InvitationAcceptPayload,
   InvitationCreatePayload,
   InvitationListed,
@@ -216,6 +217,12 @@ export interface ApiClient {
      * 1 to 30 days, or null to switch remembering off. Resolves with the settings as they are now.
      */
     changeSettings(settings: Partial<TwoStepSignInSettings>): Promise<TwoStepSignInSettings>;
+  };
+  indexing: {
+    /** The indexing overview, for system administrators only. */
+    overview(): Promise<IndexingOverview>;
+    /** Makes every delayed row of indexing work across the wiki due now, for system administrators only. */
+    hurry(): Promise<{ hurried: number }>;
   };
   periodOfRestoring: {
     /** For how many days a deleted page can be restored, for system administrators only. */
@@ -497,6 +504,10 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
       settings: () => request<TwoStepSignInSettings>("/admin/two-step-sign-in"),
       changeSettings: (settings) =>
         request<TwoStepSignInSettings>("/admin/two-step-sign-in", { method: "PUT", body: json(settings) }),
+    },
+    indexing: {
+      overview: () => request<IndexingOverview>("/admin/indexing"),
+      hurry: () => request<{ hurried: number }>("/admin/indexing/hurry", { method: "POST" }),
     },
     periodOfRestoring: {
       get: () => request<PeriodOfRestoring>("/admin/period-of-restoring"),

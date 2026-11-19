@@ -167,6 +167,31 @@ async def test_a_version_taken_off_the_list_stays_failed_and_does_not_return_on_
         assert _on_the_list(await _list(hub)) == [(None, 2)]
 
 
+async def test_a_version_taken_off_the_list_is_failed_not_delayed_so_the_indexing_overview_and_hurrying_leave_it(
+    sessions,
+):
+    extractor = FakeExtractor()
+    async with wiki_client(sessions, extractor=extractor) as client:
+        hub = await _hub(client)
+        page_id, _ = await _a_page_with_a_failed_save_and_a_failed_upload(client, hub, extractor)
+        for entry in await _list(hub):
+            assert (await _take_off(hub, entry["version_id"])).status_code == 204
+
+        # The hub administrator here is the first system administrator, who reads the overview.
+        overview = (await client.get("/admin/indexing", headers=hub.admin)).json()
+        [tea] = [entry for entry in overview["hubs"] if entry["id"] == hub.id]
+        assert (tea["waiting"], tea["delayed"], tea["delay_reasons"]) == (0, 0, [])
+        hurried = await client.post("/admin/indexing/hurry", headers=hub.admin)
+        assert (hurried.status_code, hurried.json()) == (200, {"hurried": 0})
+        await run_the_worker(client)
+
+        page_status = (await hub.page(page_id, hub.editor))["index_status"]
+        [attachment] = await hub.attachments(page_id, hub.admin)
+        for status in (page_status, attachment["index_status"]):
+            assert (status["state"], status["delayed"]) == ("failed", False)
+        assert await _list(hub) == []
+
+
 async def test_only_a_version_on_the_list_is_taken_off_it(sessions):
     extractor = FakeExtractor()
     async with wiki_client(sessions, extractor=extractor) as client:
