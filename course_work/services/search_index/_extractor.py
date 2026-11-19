@@ -52,7 +52,11 @@ def _get_chunker() -> Any:
     if _chunker is None:
         from docling_core.transforms.chunker import HybridChunker
         from docling_core.transforms.chunker.tokenizer.huggingface import HuggingFaceTokenizer
+        from huggingface_hub import constants
 
+        # Without it, huggingface_hub asks huggingface.co once a day for the list of AI agents it names in its
+        # requests, even for a file read from the cache.
+        constants.HF_HUB_OFFLINE = True
         settings = get_settings()
         # `ai_chunk_tokenizer` is a model name; the class itself wants a loaded tokenizer. It was fetched at
         # installation and is read offline.
