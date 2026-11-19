@@ -20,6 +20,7 @@ from course_work.archived_hubs import require_to_change
 from course_work.deleted_pages import may_read
 from course_work.deps import (
     HUB_READ_ROLES,
+    attachment_limits,
     get_attachments,
     get_current_user,
     get_db,
@@ -29,23 +30,25 @@ from course_work.deps import (
 )
 from course_work.models import Attachment, HubMembership, HubRole, User
 from course_work.rate_limit import limiter
-from course_work.schemas import AttachmentPublic
+from course_work.schemas import AttachmentPublic, AttachmentVersionPublic
 from course_work.services.attachments import (
-    LARGEST_ATTACHMENT_BYTES,
     MB,
     Attachments,
+    Download,
+    ListedVersion,
     PageNotFound,
     TooLarge,
     is_image,
 )
 from course_work.services.pages import Pages
 
-# The 1 MB is what a multipart request may weigh beyond its file: boundaries and part headers.
-_LARGEST_REQUEST = LARGEST_ATTACHMENT_BYTES + 1 * MB
+# What a multipart request may weigh beyond its file: boundaries and part headers.
+_FORM_MARGIN = 1 * MB
 
 
 class _SizeGuardedRoute(APIRoute):
-    """A route that refuses a request declaring a body no attachment could need.
+    """A route that refuses a request declaring a body no attachment could need,
+    by the largest attachment the configuration sets.
 
     FastAPI parses a multipart body, spooling the file to a temporary file on
     disk, before it resolves any dependency, the sign-in check included
@@ -58,11 +61,9 @@ class _SizeGuardedRoute(APIRoute):
 
         async def guarded(request: Request) -> Response:
             declared = request.headers.get("content-length", "")
-            if declared.isdecimal() and int(declared) > _LARGEST_REQUEST:
-                raise TooLarge(
-                    f"Request too large ({int(declared)} bytes). "
-                    f"The largest attachment is {LARGEST_ATTACHMENT_BYTES // MB} MB."
-                )
+            limits = attachment_limits()
+            if declared.isdecimal() and int(declared) > limits.largest_bytes + _FORM_MARGIN:
+                raise TooLarge(limits.largest_mb)
             return await handle(request)
 
         return guarded
@@ -107,12 +108,11 @@ async def upload_attachment(
     current_user: User = Depends(get_current_user),
 ) -> Attachment:
     await require_to_change(session, hub_id, current_user)
-    # One byte past the largest limit is enough for `Attachments` to refuse the
-    # file as too large, whatever length the request declared, or none.
-    data = await file.read(LARGEST_ATTACHMENT_BYTES + 1)
-    return await attachments.add(
-        hub_id, page_id, current_user, file.filename, file.content_type, data
-    )
+    # One byte past the limit is enough for `Attachments` to refuse the file as
+    # too large, whatever length the request declared, or none.
+    data = await file.read(attachment_limits().largest_bytes + 1)
+    # The Content-Type the upload declares is not passed on: the file name tells what the file is.
+    return await attachments.add(hub_id, page_id, current_user, file.filename, data)
 
 
 router.include_router(_upload_router)
@@ -131,6 +131,27 @@ async def list_attachments(
 ) -> list[Attachment]:
     await _require_role(session, hub_id, current_user, HUB_READ_ROLES)
     return await attachments.of_page(hub_id, page_id)
+
+
+@router.get(
+    "/hubs/{hub_id}/pages/{page_id}/attachments/{attachment_id}/versions",
+    response_model=list[AttachmentVersionPublic],
+)
+async def list_attachment_versions(
+    hub_id: UUID,
+    page_id: UUID,
+    attachment_id: UUID,
+    session: AsyncSession = Depends(get_db),
+    attachments: Attachments = Depends(get_attachments),
+    current_user: User = Depends(get_current_user),
+) -> list[ListedVersion]:
+    """The attachment's versions, newest first, for every member who reads the page.
+
+    Until a version can be newer than the current one (FR-08), every version has been current, so
+    viewers list them all (docs/adr/0005).
+    """
+    await _require_role(session, hub_id, current_user, HUB_READ_ROLES)
+    return await attachments.versions(hub_id, page_id, attachment_id)
 
 
 # What every response carrying an attachment's bytes says, whatever the global
@@ -180,15 +201,7 @@ async def download_attachment(
             raise
         download = await attachments.read_image_of_deleted_page(hub_id, page_id, attachment_id)
     if not is_image(download.content_type):
-        return Response(
-            content=download.data,
-            media_type=download.content_type,
-            headers={
-                **_BYTES_HEADERS,
-                "Content-Disposition": encode_content_disposition(download.filename),
-                "Cache-Control": "private, no-store",
-            },
-        )
+        return _as_a_download(download)
     etag = f'"{hashlib.sha256(download.data).hexdigest()}"'
     headers = {
         **_BYTES_HEADERS,
@@ -199,6 +212,40 @@ async def download_attachment(
     if _is_among(etag, request.headers.get("if-none-match")):
         return Response(status_code=status.HTTP_304_NOT_MODIFIED, headers=headers)
     return Response(content=download.data, media_type=download.content_type, headers=headers)
+
+
+@router.get(
+    "/hubs/{hub_id}/pages/{page_id}/attachments/{attachment_id}/versions/{version_number}/download",
+)
+async def download_attachment_version(
+    hub_id: UUID,
+    page_id: UUID,
+    attachment_id: UUID,
+    version_number: int,
+    session: AsyncSession = Depends(get_db),
+    attachments: Attachments = Depends(get_attachments),
+    current_user: User = Depends(get_current_user),
+) -> Response:
+    """The bytes of one attachment version, checked as the attachment's own route checks them.
+
+    Always a download, an image included, under a name that carries the version's number:
+    an image is shown in a page through the attachment's own route only.
+    """
+    await _require_role(session, hub_id, current_user, HUB_READ_ROLES)
+    return _as_a_download(await attachments.read_version(hub_id, page_id, attachment_id, version_number))
+
+
+def _as_a_download(download: Download) -> Response:
+    """The bytes as a download that is never kept (docs/adr/0004)."""
+    return Response(
+        content=download.data,
+        media_type=download.content_type,
+        headers={
+            **_BYTES_HEADERS,
+            "Content-Disposition": encode_content_disposition(download.filename),
+            "Cache-Control": "private, no-store",
+        },
+    )
 
 
 @router.delete(

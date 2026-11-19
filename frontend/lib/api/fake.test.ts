@@ -1,6 +1,16 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createFakeApi, fakeHub, fakeInvitation, fakeMembership, fakePage, fakeUser } from "./fake";
 
+/** A blob's bytes as text. FileReader, since jsdom's Blob has no `text()`. */
+function textOf(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as string);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsText(blob);
+  });
+}
+
 describe("createFakeApi", () => {
   it("behaves like the real client for the common page flow", async () => {
     const user = fakeUser({ email: "a@b.c" });
@@ -302,7 +312,8 @@ describe("createFakeApi: who may do what, as the server decides it", () => {
   it("gives an attachment's bytes to a member of the hub only, and to a removed one no more", async () => {
     const { hub, hubAdministrator, systemAdministrator, outsider, as } = hubWithItsHubAdministrator();
     const page = await as(hubAdministrator).pages.create(hub.id, { title: "Plan", content: "" });
-    const file = new File(["png bytes"], "pic.png", { type: "image/png" });
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const file = new File([png], "pic.png", { type: "image/png" });
     const image = await as(hubAdministrator).attachments.upload(hub.id, page.id, file);
     await as(hubAdministrator).hubs.assignMember(hub.id, { user_id: outsider.id, role: "viewer" });
 
@@ -313,6 +324,155 @@ describe("createFakeApi: who may do what, as the server decides it", () => {
     await as(hubAdministrator).hubs.removeMember(hub.id, outsider.id);
 
     await expect(as(outsider).attachments.download(hub.id, page.id, image.id)).rejects.toMatchObject(FORBIDDEN);
+  });
+
+  it("lists a page's attachments, newest first, to the hub's members and to nobody else", async () => {
+    const { hub, hubAdministrator, systemAdministrator, outsider, as } = hubWithItsHubAdministrator();
+    const page = await as(hubAdministrator).pages.create(hub.id, { title: "Plan", content: "" });
+    const other = await as(hubAdministrator).pages.create(hub.id, { title: "Other", content: "" });
+    const older = await as(hubAdministrator).attachments.upload(hub.id, page.id, new File(["a"], "a.txt"));
+    const newer = await as(hubAdministrator).attachments.upload(hub.id, page.id, new File(["b"], "b.txt"));
+    await as(hubAdministrator).attachments.upload(hub.id, other.id, new File(["c"], "c.txt"));
+    older.created_at = "2026-11-01T09:00:00Z";
+    newer.created_at = "2026-11-02T09:00:00Z";
+    await as(hubAdministrator).hubs.assignMember(hub.id, { user_id: outsider.id, role: "viewer" });
+
+    expect((await as(outsider).attachments.list(hub.id, page.id)).map((a) => a.filename)).toEqual(["b.txt", "a.txt"]);
+
+    await as(hubAdministrator).hubs.removeMember(hub.id, outsider.id);
+    for (const user of [outsider, systemAdministrator]) {
+      await expect(as(user).attachments.list(hub.id, page.id)).rejects.toMatchObject(FORBIDDEN);
+    }
+  });
+
+  it("says of each attachment whether its attachment type is searchable, as the server does", async () => {
+    const { hub, hubAdministrator, as } = hubWithItsHubAdministrator();
+    const page = await as(hubAdministrator).pages.create(hub.id, { title: "Plan", content: "" });
+    const files = [
+      new File(["%PDF-1.4\npdf bytes"], "report.pdf"),
+      new File(["# Tea"], "notes.md"),
+      new File(["tea: oolong\n"], "config.yml"),
+      new File(["{\\rtf1\\ansi Oolong.}"], "letter.rtf"),
+      new File([new Uint8Array([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1])], "letter.doc"),
+      new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])], "scan.png"),
+    ];
+
+    const uploaded = [];
+    for (const file of files) uploaded.push(await as(hubAdministrator).attachments.upload(hub.id, page.id, file));
+
+    const searchable = { "report.pdf": true, "notes.md": true, "config.yml": true, "letter.rtf": false, "letter.doc": false, "scan.png": false };
+    expect(Object.fromEntries(uploaded.map((a) => [a.filename, a.is_searchable]))).toEqual(searchable);
+    const listed = await as(hubAdministrator).attachments.list(hub.id, page.id);
+    expect(Object.fromEntries(listed.map((a) => [a.filename, a.is_searchable]))).toEqual(searchable);
+  });
+
+  it("keeps an uploaded attachment as one current version, which members list and fetch and nobody else", async () => {
+    const { hub, hubAdministrator, systemAdministrator, outsider, as } = hubWithItsHubAdministrator();
+    const page = await as(hubAdministrator).pages.create(hub.id, { title: "Plan", content: "" });
+    const file = new File(["%PDF-1.4\npdf bytes"], "report.pdf", { type: "application/pdf" });
+    const report = await as(hubAdministrator).attachments.upload(hub.id, page.id, file);
+    await as(hubAdministrator).hubs.assignMember(hub.id, { user_id: outsider.id, role: "viewer" });
+
+    expect(report).toMatchObject({ version_count: 1, current_version_number: 1 });
+    const [version, ...others] = await as(outsider).attachments.versions(hub.id, page.id, report.id);
+    expect(others).toEqual([]);
+    expect(version).toMatchObject({ version_number: 1, file_size: file.size, is_current: true });
+    expect(version.uploaded_by_name).toBe(hubAdministrator.full_name);
+    expect((await as(outsider).attachments.downloadVersion(hub.id, page.id, report.id, 1)).type).toBe("application/pdf");
+    await expect(as(outsider).attachments.downloadVersion(hub.id, page.id, report.id, 2)).rejects.toMatchObject({
+      status: 404,
+      message: "Attachment version not found",
+    });
+
+    await as(hubAdministrator).hubs.removeMember(hub.id, outsider.id);
+    for (const user of [outsider, systemAdministrator]) {
+      await expect(as(user).attachments.versions(hub.id, page.id, report.id)).rejects.toMatchObject(FORBIDDEN);
+      await expect(as(user).attachments.downloadVersion(hub.id, page.id, report.id, 1)).rejects.toMatchObject(FORBIDDEN);
+    }
+  });
+
+  it("refuses an upload, and so a new version, to a viewer and to someone who is not a member, as the server does", async () => {
+    const { hub, hubAdministrator, systemAdministrator, outsider, as } = hubWithItsHubAdministrator();
+    const page = await as(hubAdministrator).pages.create(hub.id, { title: "Plan", content: "" });
+    let who = hubAdministrator;
+    const upload = (name: string) => as(who).attachments.upload(hub.id, page.id, new File(["text"], name));
+    await upload("notes.txt");
+
+    // Someone who is not a member, a system administrator included, is refused by membership.
+    for (const user of [outsider, systemAdministrator]) {
+      who = user;
+      await expect(upload("notes.txt")).rejects.toMatchObject({ status: 403, message: "Hub access required" });
+    }
+    // A viewer is refused by their hub role: a new name and a name the page has alike.
+    await as(hubAdministrator).hubs.assignMember(hub.id, { user_id: outsider.id, role: "viewer" });
+    who = outsider;
+    for (const name of ["minutes.txt", "notes.txt"]) {
+      await expect(upload(name)).rejects.toMatchObject({ status: 403, message: "Insufficient hub role" });
+    }
+
+    const [notes, ...others] = await as(hubAdministrator).attachments.list(hub.id, page.id);
+    expect(others).toEqual([]);
+    expect(notes).toMatchObject({ filename: "notes.txt", version_count: 1 });
+  });
+
+  it("keeps the bytes of each attachment version: the attachment's own route gives the current one's", async () => {
+    const { hub, hubAdministrator, as } = hubWithItsHubAdministrator();
+    const api = as(hubAdministrator);
+    const page = await api.pages.create(hub.id, { title: "Plan", content: "" });
+    const first = await api.attachments.upload(hub.id, page.id, new File(["%PDF-1.4\nfirst"], "report.pdf"));
+    await api.attachments.upload(hub.id, page.id, new File(["%PDF-1.4\nsecond"], "Report.PDF"));
+
+    expect(await textOf(await api.attachments.downloadVersion(hub.id, page.id, first.id, 1))).toBe("%PDF-1.4\nfirst");
+    expect(await textOf(await api.attachments.downloadVersion(hub.id, page.id, first.id, 2))).toBe("%PDF-1.4\nsecond");
+    const current = await api.attachments.download(hub.id, page.id, first.id);
+    expect(await textOf(current)).toBe("%PDF-1.4\nsecond");
+    // As the server stores it: the type its name tells, whatever the browser gave the file.
+    expect(current.type).toBe("application/pdf");
+  });
+
+  it("deletes an attachment with every version for an editor and a hub administrator, and refuses everyone else as the server does", async () => {
+    const { hub, hubAdministrator, systemAdministrator, outsider, as } = hubWithItsHubAdministrator();
+    const editor = fakeUser({ email: "editor@example.com" });
+    as(hubAdministrator).state.users.push(editor);
+    await as(hubAdministrator).hubs.assignMember(hub.id, { user_id: editor.id, role: "editor" });
+    await as(hubAdministrator).hubs.assignMember(hub.id, { user_id: outsider.id, role: "viewer" });
+    const page = await as(editor).pages.create(hub.id, { title: "Plan", content: "" });
+    const upload = (name: string) => as(editor).attachments.upload(hub.id, page.id, new File(["text"], name));
+    const [notes, minutes] = [await upload("notes.txt"), await upload("minutes.txt")];
+    const listed = async () => (await as(editor).attachments.list(hub.id, page.id)).map((a) => a.filename).sort();
+
+    // A viewer is refused by their hub role; someone who is not a member, a system administrator included, by
+    // membership; nobody signed in, by the session.
+    await expect(as(outsider).attachments.remove(hub.id, page.id, notes.id)).rejects.toMatchObject({
+      status: 403,
+      message: "Insufficient hub role",
+    });
+    await as(hubAdministrator).hubs.removeMember(hub.id, outsider.id);
+    for (const user of [outsider, systemAdministrator]) {
+      await expect(as(user).attachments.remove(hub.id, page.id, notes.id)).rejects.toMatchObject({
+        status: 403,
+        message: "Hub access required",
+      });
+    }
+    const signedOut = as(editor);
+    signedOut.state.currentUser = null;
+    await expect(signedOut.attachments.remove(hub.id, page.id, notes.id)).rejects.toMatchObject({ status: 401 });
+    expect(await listed()).toEqual(["minutes.txt", "notes.txt"]);
+
+    await as(editor).attachments.remove(hub.id, page.id, notes.id);
+    await as(hubAdministrator).attachments.remove(hub.id, page.id, minutes.id);
+
+    expect(await listed()).toEqual([]);
+    expect((await as(editor).pages.get(hub.id, page.id)).attachments).toEqual([]);
+    await expect(as(editor).attachments.versions(hub.id, page.id, notes.id)).rejects.toMatchObject({
+      status: 404,
+      message: "Attachment not found",
+    });
+    // Gone is gone.
+    await expect(as(editor).attachments.remove(hub.id, page.id, notes.id)).rejects.toMatchObject({
+      status: 404,
+      message: "Attachment not found",
+    });
   });
 
   it("refuses to remove the hub's last active hub administrator, and removes a deactivated one", async () => {

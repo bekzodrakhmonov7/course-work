@@ -24,7 +24,7 @@ from tests.wiki import Wiki, add_hub, add_user, warnings_naming
 
 async def attach(wiki: Wiki, page_id: uuid.UUID, data: bytes = b"bytes", filename: str = "notes.txt") -> str:
     """Add an attachment to the page; returns where its bytes are in storage."""
-    added = await wiki.attachments.add(wiki.hub_id, page_id, wiki.author, filename, "text/plain", data)
+    added = await wiki.attachments.add(wiki.hub_id, page_id, wiki.author, filename, data)
     return added.storage_path
 
 

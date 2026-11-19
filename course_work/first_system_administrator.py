@@ -27,11 +27,12 @@ from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from course_work.bootstrap import bootstrap_starter_hub
+from course_work.config import get_settings
 from course_work.deps import get_now
 from course_work.models import GlobalRole, User
 from course_work.password_rule import PasswordRefused, check_password
 from course_work.security import hash_password
-from course_work.services.attachments import Attachments, Storage
+from course_work.services.attachments import AttachmentLimits, Attachments, Storage
 from course_work.services.pages import Pages
 from course_work.services.search_index import SearchIndex
 
@@ -99,6 +100,7 @@ async def create_first_system_administrator(
             search_index=search_index,
             storage=storage,
             defer=defer,
+            limits=AttachmentLimits.from_settings(get_settings()),
         )
         pages = Pages(
             session, search_index=search_index, attachments=attachments, defer=defer, now=get_now()

@@ -67,7 +67,7 @@ An attachment reference whose attachment no longer belongs to the page being sho
 _Avoid_: broken attachment, missing file, failed attachment
 
 **Attachment type**:
-The kind of content an attachment holds, such as a PDF or a PNG image, told by the file name's extension and checked against the content. The wiki accepts a fixed list of attachment types, each with its own size limit: 10 MB for an image, 50 MB for any other type. Some types are searchable, their text becoming passages; the others, such as images and legacy Word documents, are only kept, downloaded or shown.
+The kind of content an attachment holds, such as a PDF or a PNG image, told by the file name's extension and checked against the content. The wiki accepts a fixed list of attachment types, and one size limit holds for all of them: a setting of the installation, 25 MB to start with. A Word, Excel or PowerPoint file is also held to a second setting, 100 MB to start with, for what its archive declares it unpacks to. Some types are searchable, their text becoming passages; the others, such as images and legacy Word documents, are only kept, downloaded or shown.
 _Avoid_: file type, MIME type, format
 
 ### Search

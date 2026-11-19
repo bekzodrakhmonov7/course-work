@@ -6,6 +6,8 @@
  *   (images fetched with the session, downloads for file links, unavailable marks).
  * - `insertAttachment` puts an uploaded attachment into a Tiptap editor.
  * - `AttachFileModal` picks, checks and uploads a file.
+ * - `AttachmentList` lists a page's attachments and their versions; `DeleteAttachment` deletes one, after a
+ *   confirmation that says whether the page shows it (`attachmentsReferencedIn` reads that from its content).
  * - `useAttachmentDownload` is the download path for places outside page
  *   content, such as chat sources.
  * - The reference scheme constants let the content schema whitelist the
@@ -16,6 +18,7 @@
 export {
   ATTACHMENT_PROTOCOL,
   ATTACHMENT_REF_PREFIX,
+  attachmentsReferencedIn,
   parseAttachmentRef,
   toAttachmentRef,
 } from "./ref";
@@ -23,5 +26,8 @@ export { useAttachments } from "./use-attachments";
 export type { UseAttachmentsOptions } from "./use-attachments";
 export { insertAttachment } from "./insert-attachment";
 export { AttachFileModal } from "./attach-file-modal";
+export { AttachmentList, NotSearchableMark } from "./attachment-list";
+export type { AttachmentListProps } from "./attachment-list";
+export { DeleteAttachment } from "./delete-attachment";
 export { useAttachmentDownload } from "./download";
 export type { DownloadAttachment } from "./download";

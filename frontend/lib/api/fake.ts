@@ -1,10 +1,13 @@
 import { pagesUnder, RESTORABLE_DAYS, restorableUntil } from "../deleted-pages";
 import { PASSWORD_REFUSALS, refusedRequirement, type PasswordOwner } from "../password-rule";
+import { foldedName } from "../attachment-types";
 import { displayName } from "../utils";
 import { ApiError, CODE_NEEDED, LOCKOUT, SET_UP_DUE, USER_DEACTIVATED } from "./errors";
 import type { ApiClient } from "./client";
+import { judgeUpload } from "./fake-uploads";
 import type {
   AttachmentPublic,
+  AttachmentVersionPublic,
   AuthenticatorSetUp,
   ChatMessagePublic,
   ChatSessionPublic,
@@ -73,6 +76,16 @@ export interface FakeApiState {
   /** The id of the user who archived each archived hub, by the hub's id. */
   archivedBy: Record<string, string>;
   attachments: AttachmentPublic[];
+  /**
+   * The versions of each attachment, newest first, by the attachment's id. An attachment seeded without
+   * any has one: version 1, current, as large as the attachment.
+   */
+  attachmentVersions: Record<string, AttachmentVersionPublic[]>;
+  /**
+   * The bytes of each uploaded attachment version, by `attachmentBytesKey`. A version seeded without any
+   * downloads as the attachment's name.
+   */
+  attachmentBytes: Record<string, Blob>;
   sessions: ChatSessionPublic[];
   messages: ChatMessagePublic[];
   /** Events the assistant streams back for every sent message. */
@@ -107,6 +120,9 @@ export interface FakeApiState {
 export interface FakeApi extends ApiClient {
   state: FakeApiState;
 }
+
+/** Where `FakeApiState.attachmentBytes` keeps the bytes of one attachment version. */
+export const attachmentBytesKey = (attachmentId: string, versionNumber: number) => `${attachmentId}/${versionNumber}`;
 
 const now = () => new Date().toISOString();
 let seq = 0;
@@ -217,6 +233,8 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     members: [],
     archivedBy: {},
     attachments: [],
+    attachmentVersions: {},
+    attachmentBytes: {},
     sessions: [],
     messages: [],
     chatReplies: [{ type: "token", content: "Hello" }, { type: "done" }],
@@ -310,6 +328,24 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
   const isDeleted = (p: PagePublic): boolean => p.id in state.deletedPages;
   const page = (hubId: string, id: string) =>
     state.pages.find((p) => p.hub_id === hubId && p.id === id && !isDeleted(p)) ?? raise(notFound("Page"));
+  /** The attachment of the page, for a current member of the hub, archived or not, as the server finds it. */
+  const attachmentToRead = (hubId: string, pageId: string, attachmentId: string): AttachmentPublic => {
+    requireMember(hubId);
+    page(hubId, pageId);
+    return (
+      state.attachments.find((a) => a.id === attachmentId && a.page_id === pageId) ?? raise(notFound("Attachment"))
+    );
+  };
+  const versionsOf = (attachment: AttachmentPublic): AttachmentVersionPublic[] =>
+    state.attachmentVersions[attachment.id] ?? [
+      {
+        version_number: 1,
+        file_size: attachment.file_size,
+        uploaded_by_name: null,
+        created_at: attachment.created_at,
+        is_current: true,
+      },
+    ];
   /** Refuse a parent that is not a page of the hub in view, deleted or missing, as the server does. */
   const requireParent = (hubId: string, parentId: string): void => {
     if (!state.pages.some((p) => p.hub_id === hubId && p.id === parentId && !isDeleted(p))) {
@@ -387,6 +423,13 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     }
     state.pages = state.pages.filter((p) => !erased.has(p.id));
     state.versions = state.versions.filter((v) => !erased.has(v.page_id));
+    // Their attachments go with every version and its bytes.
+    for (const gone of state.attachments.filter((a) => erased.has(a.page_id))) {
+      for (const { version_number } of versionsOf(gone)) {
+        delete state.attachmentBytes[attachmentBytesKey(gone.id, version_number)];
+      }
+      delete state.attachmentVersions[gone.id];
+    }
     state.attachments = state.attachments.filter((a) => !erased.has(a.page_id));
     for (const id of erased) delete state.deletedPages[id];
     state.deletions = state.deletions.filter((d) => !past.has(d.id));
@@ -401,19 +444,17 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     return { ...entryOf(p), content: p.content, attachments: [...p.attachments], child_pages: childPagesOf(p) };
   };
   /**
-   * Refuse uploading an attachment or restoring a version in an archived hub, as the server does: the hub role first,
-   * so someone who may not change pages anyway is answered as in any hub, then "Hub is read-only". Creating, saving,
-   * moving and deleting a page ask `requireToChange` instead.
-   * shortcut: in a hub that is not archived the fake still takes an upload or a restored version from anyone signed in.
+   * Refuse restoring a version in an archived hub, as the server does: the hub role first, so someone who may not
+   * change pages anyway is answered as in any hub, then "Hub is read-only". Creating, saving, moving and deleting a
+   * page, and uploading and deleting an attachment, ask `requireToChange` instead.
+   * shortcut: in a hub that is not archived the fake still takes a restored version from anyone signed in.
    */
   const requireChangeable = (hubId: string): void => {
-    if (!isArchived(hubId)) return;
-    if (requireMember(hubId).role === "viewer") throw new ApiError("Insufficient hub role", 403);
-    throw new ApiError("Hub is read-only", 403);
+    if (isArchived(hubId)) requireToChange(hubId);
   };
   /**
-   * Refuse a change of a page as the server does: a member who is not a viewer, in a hub that is not archived.
-   * Returns the caller's membership.
+   * Refuse a change of a page or an attachment as the server does (`require_to_change`): membership, then a hub
+   * role that changes pages and attachments, then a hub that is not archived. Returns the caller's membership.
    */
   const requireToChange = (hubId: string): HubMembershipPublic => {
     const membership = requireMember(hubId);
@@ -434,6 +475,10 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     }
     return { target, membership };
   };
+  /** The bytes of one version of the attachment; one seeded without any downloads as the attachment's name. */
+  const bytesOf = (attachment: AttachmentPublic, versionNumber: number): Blob =>
+    state.attachmentBytes[attachmentBytesKey(attachment.id, versionNumber)] ??
+    new Blob([attachment.filename], { type: attachment.content_type });
 
   /** Whether the hub has a hub administrator who is not deactivated, optionally one besides `otherThan`. */
   const hasActiveHubAdministrator = (hubId: string, otherThan?: string) =>
@@ -926,22 +971,67 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     attachments: {
       upload: async (hubId, pageId, file) => {
         const user = requireUser();
-        requireChangeable(hubId);
+        requireToChange(hubId);
         const target = page(hubId, pageId);
+        // As the server does: the name's extension tells the type, whatever type the browser gave the file.
+        const { filename, kind } = await judgeUpload(file);
+        const at = now();
+        // Kept as the server stores it: under the type its name tells, whatever type the browser gave the file.
+        const bytes = new Blob([file], { type: kind.contentType });
+        const version = (number: number): AttachmentVersionPublic => ({
+          version_number: number,
+          file_size: file.size,
+          uploaded_by_name: displayName(user),
+          created_at: at,
+          is_current: true,
+        });
+        // A name the page has, in any letter case, takes a new version, under the name as uploaded.
+        const named = state.attachments.find(
+          (a) => a.page_id === target.id && foldedName(a.filename) === foldedName(filename)
+        );
+        if (named) {
+          const earlier = versionsOf(named).map((v) => ({ ...v, is_current: false }));
+          const added = version(Math.max(...earlier.map((v) => v.version_number)) + 1);
+          state.attachmentVersions[named.id] = [added, ...earlier];
+          state.attachmentBytes[attachmentBytesKey(named.id, added.version_number)] = bytes;
+          const changed: Partial<AttachmentPublic> = {
+            filename,
+            file_size: file.size,
+            updated_at: at,
+            version_count: earlier.length + 1,
+            current_version_number: added.version_number,
+          };
+          for (const entry of [named, ...target.attachments.filter((a) => a.id === named.id)]) {
+            Object.assign(entry, changed);
+          }
+          return { ...named };
+        }
         const created: AttachmentPublic = {
           id: nextId("att"),
           page_id: target.id,
-          filename: file.name,
-          content_type: file.type,
+          filename,
+          content_type: kind.contentType,
           file_size: file.size,
           created_by_id: user.id,
-          created_at: now(),
-          updated_at: now(),
-          is_image: file.type.startsWith("image/"),
+          created_at: at,
+          updated_at: at,
+          is_image: kind.isImage,
+          is_searchable: kind.searchable,
+          version_count: 1,
+          current_version_number: 1,
         };
         state.attachments.push(created);
         target.attachments.push(created);
+        state.attachmentVersions[created.id] = [version(1)];
+        state.attachmentBytes[attachmentBytesKey(created.id, 1)] = bytes;
         return created;
+      },
+      list: async (hubId, pageId) => {
+        requireMember(hubId);
+        page(hubId, pageId);
+        return state.attachments
+          .filter((a) => a.page_id === pageId)
+          .sort((a, b) => b.created_at.localeCompare(a.created_at));
       },
       download: async (hubId, pageId, attachmentId) => {
         // As the backend does: the bytes are for the hub's current members, image or not; of a deleted page, an image
@@ -949,9 +1039,34 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         const membership = requireMember(hubId);
         const deleted = restorable(hubId, membership).some((p) => p.id === pageId);
         if (!deleted) page(hubId, pageId);
-        const att = state.attachments.find((a) => a.id === attachmentId) ?? raise(notFound("Attachment"));
+        const att =
+          state.attachments.find((a) => a.id === attachmentId && a.page_id === pageId) ?? raise(notFound("Attachment"));
         if (deleted && !att.is_image) throw notFound("Page");
-        return new Blob([att.filename], { type: att.content_type });
+        return bytesOf(att, att.current_version_number);
+      },
+      versions: async (hubId, pageId, attachmentId) => [
+        ...versionsOf(attachmentToRead(hubId, pageId, attachmentId)),
+      ],
+      downloadVersion: async (hubId, pageId, attachmentId, versionNumber) => {
+        const att = attachmentToRead(hubId, pageId, attachmentId);
+        if (!versionsOf(att).some((v) => v.version_number === versionNumber)) throw notFound("Attachment version");
+        return bytesOf(att, versionNumber);
+      },
+      remove: async (hubId, pageId, attachmentId) => {
+        // As the server does: membership, then the hub role, then an archived hub, then the attachment.
+        requireToChange(hubId);
+        // A deleted page is not found, as a page that does not exist.
+        const onPage = page(hubId, pageId);
+        const doomed =
+          state.attachments.find((a) => a.id === attachmentId && a.page_id === onPage.id) ??
+          raise(notFound("Attachment"));
+        // Every version goes with it.
+        state.attachments = state.attachments.filter((a) => a !== doomed);
+        onPage.attachments = onPage.attachments.filter((a) => a.id !== doomed.id);
+        for (const { version_number } of versionsOf(doomed)) {
+          delete state.attachmentBytes[attachmentBytesKey(doomed.id, version_number)];
+        }
+        delete state.attachmentVersions[doomed.id];
       },
     },
     users: {

@@ -8,9 +8,12 @@ from ._lifecycle import (
     AttachmentError,
     AttachmentNotFound,
     Attachments,
+    AttachmentVersionNotFound,
     ContentMismatch,
     DoomedBytes,
     Download,
+    FileNameNotValid,
+    ListedVersion,
     NotFound,
     PageNotFound,
     Storage,
@@ -20,23 +23,27 @@ from ._lifecycle import (
 )
 from ._types import (
     ATTACHMENT_TYPES,
-    LARGEST_ATTACHMENT_BYTES,
     MB,
+    AttachmentLimits,
     AttachmentType,
     attachment_type,
     is_image,
+    is_searchable,
 )
 
 __all__ = [
     "ATTACHMENT_TYPES",
     "AttachmentError",
+    "AttachmentLimits",
     "AttachmentNotFound",
     "AttachmentType",
     "Attachments",
+    "AttachmentVersionNotFound",
     "ContentMismatch",
     "DoomedBytes",
     "Download",
-    "LARGEST_ATTACHMENT_BYTES",
+    "FileNameNotValid",
+    "ListedVersion",
     "MB",
     "NotFound",
     "PageNotFound",
@@ -46,4 +53,5 @@ __all__ = [
     "UnsupportedType",
     "attachment_type",
     "is_image",
+    "is_searchable",
 ]

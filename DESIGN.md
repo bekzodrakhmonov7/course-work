@@ -202,6 +202,9 @@ Editor uses a **minimal full-width** layout:
 - Page title (h1, `text-2xl`)
 - Metadata line: last updated time, author, version history dropdown (`text-[13px]`)
 - HTML rendered content: `max-w-5xl`, 13px body, compact heading scale
+- Under the content, the page's attachments, for every member: the heading "Attachments" (Label SM, Secondary, uppercase), then a card with one row per attachment: the name (Body XS, On Surface), the size and, for more than one, "N versions" (Body XS, Secondary), and a download icon button. A row opens to its attachment versions on Surface Container Low, newest first: "Version N", a Tertiary "Current" badge on the current one, uploader, time, size and a download. A page without attachments says "This page has no attachments."; a refused request shows its message in the error banner
+- Beside the name of an attachment whose attachment type is not searchable, editors and hub administrators (not viewers) see a "not searchable" pill: Label SM, Secondary on Surface Container High
+- Editors and hub administrators, in a hub that is not archived, have a delete icon button after each attachment's download (Secondary, Error on Error Container when hovered). It opens the "Delete attachment" modal form: that the deletion is final and how many versions go, and whether this page shows the attachment (Body SM, On Surface Variant); a refusal shows in the form's error banner. No attachment version has a delete control
 - Auto-generated TOC sidebar (right, `w-48`) on large screens
 - Footer: minimal — just copyright or nothing (no likes/share/views — no backend support)
 - "Move page" opens the page picker titled "Move <title>", with a "Move" primary button; the page and the pages under it show greyed and cannot be chosen, and a note says how many pages under it move with it. A refusal shows in the picker's error banner
@@ -223,6 +226,8 @@ Editor uses a **minimal full-width** layout:
 ### Wiki Editor (`/hubs/[hubId]/pages/[pageId]/edit`)
 - Minimal top bar: `h-12`, back arrow, hub name, Cancel/Save/Close buttons
 - Formatting toolbar: Bold, Italic, H1-H3, Lists, Blockquote, Code Block, Link, Attach (`p-1.5` icon buttons)
+- Attach opens the "Attach File" dialog. A picked file whose name the page already has, in any letter case, is announced under it on Primary Container (Body XS, On Surface Variant): "This file will become version N of report.pdf."; after such an upload the dialog says "Uploaded as version N of Report.pdf." with a "Done" button. The dialog's button says "Upload & Insert", and the uploaded attachment is inserted at the cursor; when the picked file will become a new version of an attachment the content already shows or links, it says "Upload" instead, nothing is inserted, and the image or link already there shows the new version at once
+- The Attach dialog, once a file of a type that is not searchable is picked, says "The assistant will not answer from this file." under it (Body XS, On Surface Variant, with an info icon in Secondary); when both apply, both notices show
 - Single-pane Tiptap editor: `max-w-5xl`, 13px body, compact heading scale
 - Footer: word count (no Draft badge — no publish workflow in backend)
 

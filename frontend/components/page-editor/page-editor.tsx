@@ -10,7 +10,7 @@ import { FormModal } from "@/components/ui/form-modal";
 import { ErrorBanner } from "@/components/ui/error-banner";
 import { useAsyncAction } from "@/components/ui/use-async-action";
 import { WikiTopbar } from "@/components/shell";
-import { AttachFileModal, insertAttachment, useAttachments } from "@/components/attachments";
+import { AttachFileModal, attachmentsReferencedIn, insertAttachment, useAttachments } from "@/components/attachments";
 import { editorExtensions } from "@/components/page-content";
 import { useApi } from "@/components/auth-provider";
 import type { AttachmentPublic, PagePublic } from "@/lib/api";
@@ -58,7 +58,8 @@ export function PageEditor({
   const initialContent = initialPage?.content ?? "";
   const [title, setTitle] = useState(initialTitle);
   const [showLinkModal, setShowLinkModal] = useState(false);
-  const [showAttachModal, setShowAttachModal] = useState(false);
+  // While the Attach dialog is open: the attachments the content showed or linked when it opened.
+  const [attaching, setAttaching] = useState<ReadonlySet<string> | null>(null);
   const [linkInitialUrl, setLinkInitialUrl] = useState("");
   const [attachments, setAttachments] = useState<AttachmentPublic[]>(
     initialPage?.attachments ?? []
@@ -120,14 +121,18 @@ export function PageEditor({
 
   const openAttachModal = () => {
     if (!editor || !canAttach) return;
-    setShowAttachModal(true);
+    setAttaching(attachmentsReferencedIn(editor.getHTML()));
   };
 
   const handleUploaded = (attachment: AttachmentPublic) => {
     if (!editor) return;
-    insertAttachment(editor, attachment);
+    // A new version of an attachment the content shows or links is shown there through the reference it has.
+    if (!attachmentsReferencedIn(editor.getHTML()).has(attachment.id)) insertAttachment(editor, attachment);
+    // A new version of an attachment the page has replaces it as it was.
     setAttachments((prev) =>
-      prev.some((a) => a.id === attachment.id) ? prev : [...prev, attachment]
+      prev.some((a) => a.id === attachment.id)
+        ? prev.map((a) => (a.id === attachment.id ? attachment : a))
+        : [...prev, attachment]
     );
   };
 
@@ -231,14 +236,15 @@ export function PageEditor({
         />
       )}
 
-      {showAttachModal && hubId && pageId && (
+      {attaching && hubId && pageId && (
         <AttachFileModal
           onClose={() => {
-            setShowAttachModal(false);
+            setAttaching(null);
             editor?.chain().focus().run();
           }}
           hubId={hubId}
           pageId={pageId}
+          shownOrLinked={attaching}
           onUploaded={handleUploaded}
         />
       )}

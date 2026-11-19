@@ -167,6 +167,22 @@ export interface AttachmentPublic {
   created_at: string;
   updated_at: string;
   is_image: boolean;
+  /** Whether its attachment type gives passages; follows from the type, nothing is stored for it. */
+  is_searchable: boolean;
+  /** How many attachment versions it has, and the number of the one answers come from. */
+  version_count: number;
+  current_version_number: number;
+}
+
+/** One attachment version, as the list of an attachment's versions shows it. */
+export interface AttachmentVersionPublic {
+  version_number: number;
+  file_size: number;
+  /** The uploader's name, their email address when they have no name; null when that user is gone. */
+  uploaded_by_name: string | null;
+  created_at: string;
+  /** Whether it is the version answers come from. */
+  is_current: boolean;
 }
 
 export interface PagePublic {

@@ -14,6 +14,8 @@ export interface PageContentProps {
   attachments: readonly AttachmentPublic[];
   /** The header the reader puts above the body: title, meta row, version banner. */
   children?: ReactNode;
+  /** What the reader puts below the body: the page's attachments. */
+  belowBody?: ReactNode;
 }
 
 /**
@@ -21,7 +23,7 @@ export interface PageContentProps {
  * table of contents beside it. Sanitising, heading ids and attachment
  * references are handled here; the caller only passes stored HTML.
  */
-export function PageContent({ html, hubId, pageId, attachments, children }: PageContentProps) {
+export function PageContent({ html, hubId, pageId, attachments, children, belowBody }: PageContentProps) {
   const rendered = useMemo(() => renderPageHtml(html), [html]);
   // Attachment references in the body: images, downloads, unavailable
   // marks. The hook watches the container, so a new version needs no signal.
@@ -42,6 +44,8 @@ export function PageContent({ html, hubId, pageId, attachments, children }: Page
               <p className="text-[#737686] italic">No content yet.</p>
             )}
           </div>
+
+          {belowBody}
 
           <footer className="mt-8 pt-4 border-t border-[#C3C6D7] flex justify-between items-center text-sm text-[#737686]">
             <span>&copy; 2024 Course Work</span>

@@ -105,6 +105,11 @@ export interface AttachmentResolver {
   /** Fetches the images `ids`, records the outcome, returns the object URL of each that resolved. */
   fetch(ids: readonly string[]): Promise<Map<string, string>>;
   /**
+   * Lets go of the image of one attachment and forgets what was learned of it, so that the next plan
+   * fetches it again: for an attachment that has a new current version. A fetch of it in flight is dropped.
+   */
+  forget(id: string): void;
+  /**
    * Lets go of every image fetched so far and forgets what was learned. Call
    * when the content is no longer shown. The resolver can be used again.
    */
@@ -133,12 +138,17 @@ export function createAttachmentResolver(
   const inFlight = new Map<string, Promise<string | null>>();
   /** Counts disposals: a fetch that began before the latest one has nowhere to put its image. */
   let epoch = 0;
+  /** Counts how often each attachment was forgotten: a fetch begun before brings an earlier version. */
+  const forgotten = new Map<string, number>();
+  const stale = (id: string, begunIn: number, forgottenBefore: number) =>
+    begunIn !== epoch || (forgotten.get(id) ?? 0) !== forgottenBefore;
 
   async function fetchOne(id: string): Promise<string | null> {
     const begunIn = epoch;
+    const forgottenBefore = forgotten.get(id) ?? 0;
     try {
       const blob = await fetchBytes(id);
-      if (begunIn !== epoch) return null;
+      if (stale(id, begunIn, forgottenBefore)) return null;
       if (!blob.type.startsWith("image/")) {
         cache.notAnImage.add(id);
         return null;
@@ -148,7 +158,7 @@ export function createAttachmentResolver(
       cache.retryAfter.delete(id);
       return url;
     } catch (err) {
-      if (begunIn !== epoch) return null;
+      if (stale(id, begunIn, forgottenBefore)) return null;
       if (isApiError(err, "not_found") || isApiError(err, "forbidden")) {
         cache.unavailable.add(id);
       } else {
@@ -158,7 +168,7 @@ export function createAttachmentResolver(
       }
       return null;
     } finally {
-      if (begunIn === epoch) {
+      if (!stale(id, begunIn, forgottenBefore)) {
         cache.pending.delete(id);
         inFlight.delete(id);
       }
@@ -182,6 +192,17 @@ export function createAttachmentResolver(
       const resolved = new Map<string, string>();
       for (const [id, url] of results) if (url !== null) resolved.set(id, url);
       return resolved;
+    },
+    forget: (id) => {
+      forgotten.set(id, (forgotten.get(id) ?? 0) + 1);
+      const url = cache.urls.get(id);
+      if (url !== undefined) revokeUrl(url);
+      cache.urls.delete(id);
+      cache.unavailable.delete(id);
+      cache.notAnImage.delete(id);
+      cache.pending.delete(id);
+      cache.retryAfter.delete(id);
+      inFlight.delete(id);
     },
     dispose: () => {
       epoch += 1;

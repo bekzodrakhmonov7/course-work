@@ -14,6 +14,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from course_work.models import Attachment, ChunkSourceType, Hub, Page, PageChunk
+from course_work.services.attachments import is_searchable
 
 from ._extractor import ExtractionError
 from ._ranking import Passage, nearest_passages
@@ -29,8 +30,9 @@ class SyncOutcome:
     indexed     the passages were replaced with `passages` new ones
     cleared     the content has no text; its passages were removed
     removed     the page or attachment no longer exists; its passages were removed
-    superseded  the page was saved again while this sync ran; nothing was written,
-                the sync scheduled by that save will write
+    superseded  the page was saved again, or the attachment gained a newer version,
+                while this sync ran; nothing was written, the sync scheduled by
+                that save or upload will write
     failed      extraction, the embedding provider or the download failed (see
                 `reason`); the passages already in the index were kept
     archived    the hub is archived; nothing was written, the passages already
@@ -232,18 +234,21 @@ class SearchIndex:
                 return await self._forget(session, of_attachment)
             if skip_archived and await _hub_is_archived(session, page.hub_id):
                 return SyncOutcome("archived")
-            page_id, hub_id = page.id, page.hub_id
+            page_id, hub_id, version_id = page.id, page.hub_id, attachment.current_version_id
 
-        try:
-            data = await self._storage.download_file(attachment.storage_path)
-        except Exception as exc:
-            raise _SyncFailed(f"download failed ({type(exc).__name__})") from exc
-        texts = await self._extract(self._extractor.file, data, attachment.content_type, attachment.filename)
+        # The passages come from the attachment's current version; a type that
+        # is not searchable (the table of attachment types says which) gives none.
+        texts = await self._read_attachment(attachment) if is_searchable(attachment.content_type) else []
         vectors, dimension = await self._embed(texts)
 
         async with self._sessions() as session:
-            if await session.get(Attachment, attachment_id) is None:
+            # Locked as an upload locks it, until the passages are committed: a version being written
+            # now is either committed before this check, and supersedes this sync, or waits for it.
+            attachment = await session.get(Attachment, attachment_id, with_for_update=True)
+            if attachment is None:
                 return await self._forget(session, of_attachment)
+            if attachment.current_version_id != version_id:
+                return SyncOutcome("superseded")
             if skip_archived and await _hub_is_archived(session, hub_id):
                 return SyncOutcome("archived")
             return await self._replace(
@@ -257,12 +262,20 @@ class SearchIndex:
                         content=passage_text,
                         source_type=ChunkSourceType.attachment,
                         attachment_id=attachment_id,
+                        attachment_version_id=version_id,
                         embedding=vector,
                         dimension=dimension,
                     )
                     for position, (passage_text, vector) in enumerate(zip(texts, vectors))
                 ],
             )
+
+    async def _read_attachment(self, attachment: Attachment) -> list[str]:
+        try:
+            data = await self._storage.download_file(attachment.storage_path)
+        except Exception as exc:
+            raise _SyncFailed(f"download failed ({type(exc).__name__})") from exc
+        return await self._extract(self._extractor.file, data, attachment.content_type, attachment.filename)
 
     async def _extract(self, extract: Callable[..., list[str]], *args: Any) -> list[str]:
         # Docling is synchronous and slow to warm up; run it off the event loop

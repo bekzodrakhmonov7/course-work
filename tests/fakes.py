@@ -108,9 +108,9 @@ class FakeExtractor:
         return self._split(html)
 
     def file(self, content: bytes, content_type: str, filename: str = "") -> list[str]:
-        if content_type.startswith("image/"):
-            return []
-        return self._split(content.decode("utf-8", errors="replace"))
+        # Reads text from any type it is handed: which types are searchable is the search index's to ask.
+        # Docling never gives a NUL character, which a passage cannot hold; binary documents are full of them.
+        return self._split(content.decode("utf-8", errors="replace").replace("\x00", ""))
 
     def _split(self, text: str) -> list[str]:
         if self.fail:

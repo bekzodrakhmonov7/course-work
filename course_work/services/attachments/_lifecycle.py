@@ -2,27 +2,39 @@
 
 from __future__ import annotations
 
+import io
 import logging
-import re
+import unicodedata
 import uuid
+import zipfile
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
-from pathlib import Path
+from datetime import datetime
 from typing import Protocol, TypeVar
 from uuid import UUID
 
 import filetype
-from sqlalchemy import select
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
-from course_work.models import Attachment, Page, User
-from course_work.services.search_index import SearchIndex
+from course_work.models import Attachment, AttachmentVersion, Page, User
 
-from ._types import MB, AttachmentType, accepted_types, attachment_type, is_image, normalized
+from ._names import LONGEST_NAME, folded, with_version
+from ._types import ACCEPTED_EXTENSIONS, AttachmentLimits, AttachmentType, attachment_type, extension_of, is_image
 
 logger = logging.getLogger(__name__)
 
+# The reasons a file is refused, in words an editor can act on.
+NOT_ACCEPTED = f"This type of file is not accepted. Accepted: {', '.join(ACCEPTED_EXTENSIONS)}."
+DOES_NOT_MATCH = "The content of this file does not match its name."
+NAME_NOT_VALID = "This file name is not valid."
+
 _T = TypeVar("_T")
+
+# How often an upload is tried when another upload of its name keeps being written first.
+_ATTEMPTS = 5
 
 class Storage(Protocol):
     """Where the bytes of attachments are kept, each under a path. Any method may raise."""
@@ -32,6 +44,16 @@ class Storage(Protocol):
     async def download_file(self, path: str) -> bytes: ...
 
     async def delete_file(self, path: str) -> None: ...
+
+
+class SearchIndex(Protocol):
+    """The search index, as attachments tell it about a change (course_work.services.search_index).
+
+    Named by its shape and not imported: the search index reads the table of
+    attachment types from this package, so this package does not import it.
+    """
+
+    async def sync_attachment(self, attachment_id: UUID) -> object: ...
 
 
 class AttachmentError(Exception):
@@ -52,17 +74,39 @@ class AttachmentNotFound(NotFound):
         super().__init__("Attachment not found")
 
 
+class AttachmentVersionNotFound(NotFound):
+    def __init__(self):
+        super().__init__("Attachment version not found")
+
+
+class FileNameNotValid(AttachmentError):
+    """The file name cannot be an attachment's name. It is refused, never cleaned."""
+
+    def __init__(self):
+        super().__init__(NAME_NOT_VALID)
+
+
 class UnsupportedType(AttachmentError):
-    """The bytes are not of an attachment type the wiki accepts."""
+    """The file name's extension tells no attachment type the wiki accepts."""
+
+    def __init__(self, reason: str = NOT_ACCEPTED):
+        super().__init__(reason)
 
 
 class ContentMismatch(UnsupportedType):
-    """The bytes are not of the attachment type they were declared to be."""
+    """The bytes are not of the attachment type the file name tells."""
+
+    def __init__(self):
+        super().__init__(DOES_NOT_MATCH)
 
 
 class TooLarge(AttachmentError):
-    """The bytes exceed the size limit of their attachment type, or the request
-    declares more than any attachment could need."""
+    """The file is larger than the largest attachment, `megabytes`, or the request declares more than it could need;
+    or, `when_unpacked`, a Word, Excel or PowerPoint file's archive declares members larger than `megabytes` in all."""
+
+    def __init__(self, megabytes: int, *, when_unpacked: bool = False):
+        too_large = "too large when unpacked" if when_unpacked else "too large"
+        super().__init__(f"This file is {too_large}. The limit is {megabytes} MB.")
 
 
 class StorageFailed(AttachmentError):
@@ -79,6 +123,18 @@ class Download:
 
 
 @dataclass(frozen=True)
+class ListedVersion:
+    """An attachment version as the list of an attachment's versions shows it."""
+
+    version_number: int
+    file_size: int
+    uploaded_by_name: str | None
+    """The uploader's name, their email address when they have no name; None when that user is gone."""
+    created_at: datetime
+    is_current: bool
+
+
+@dataclass(frozen=True)
 class DoomedBytes:
     """The bytes of attachments about to be deleted. Only `Attachments` knows what is inside."""
 
@@ -89,18 +145,26 @@ class Attachments:
     """The attachments of the wiki's pages, as one request sees them.
 
     Rules kept here, and nowhere else:
-      - an attachment is of an accepted attachment type, within that type's
-        size limit, and its bytes are what their declared type says. The
-        attachment types (`ATTACHMENT_TYPES`) are the one table of what may
-        be an attachment. Which of them have text to search is not kept
-        there: the search index's extractor knows what it can read, and an
-        attachment it cannot read simply has no passages;
+      - an attachment has a valid file name, whose extension tells an
+        accepted attachment type; it is no larger than the largest attachment,
+        whatever its type, and its bytes are what the extension says. The Content-Type an upload
+        declares plays no part. The attachment types (`ATTACHMENT_TYPES`) are
+        the one table of what may be an attachment, and of which of them are
+        searchable: the search index asks it (`is_searchable`), and an
+        attachment of a type that is not searchable has no passages;
       - an attachment never exists without its bytes: adding stores the bytes
         before the row, deleting removes the row before the bytes. Bytes may
         outlive their row (they are logged, and nothing refers to them);
         a row never outlives its bytes;
       - where the bytes of an attachment are kept in storage: under a path
-        made of ids, never of the filename.
+        made of ids, never of the filename;
+      - an attachment is kept as numbered attachment versions, counted from 1,
+        and points at its current one; a version is never changed and goes
+        only with its attachment. Each version's bytes have a path of their
+        own, which names the version. What is said of an attachment's type,
+        size and bytes is said of its current version;
+      - no two attachments of one page have the same name, compared trimmed
+        and folded to one letter case.
 
     Every operation takes the hub and the page and finds the
     page inside the hub, and the attachment on the page, raising `PageNotFound`
@@ -117,6 +181,7 @@ class Attachments:
       storage       the attachment storage (a `Storage`)
       defer         `defer(func, *args)` runs `await func(*args)` after the
                     response is sent (FastAPI's `background_tasks.add_task`)
+      limits        the sizes no attachment may exceed (`AttachmentLimits`)
     """
 
     def __init__(
@@ -126,8 +191,10 @@ class Attachments:
         search_index: SearchIndex,
         storage: Storage,
         defer: Callable[..., None],
+        limits: AttachmentLimits,
     ):
         self._session = session
+        self._limits = limits
         self._search_index = search_index
         self._storage = storage
         self._defer = defer
@@ -145,8 +212,44 @@ class Attachments:
         return list(result)
 
     async def read(self, hub_id: UUID, page_id: UUID, attachment_id: UUID) -> Download:
-        """The attachment's bytes, whole."""
-        return await self._download(await self._find(hub_id, page_id, attachment_id))
+        """The bytes of the attachment's current version, whole, under the attachment's name."""
+        attachment = await self._find(hub_id, page_id, attachment_id)
+        return await self._download(attachment.id, attachment.storage_path, attachment.content_type, attachment.filename)
+
+    async def versions(self, hub_id: UUID, page_id: UUID, attachment_id: UUID) -> list[ListedVersion]:
+        """The attachment's versions, newest first."""
+        attachment = await self._find(hub_id, page_id, attachment_id)
+        uploader = aliased(User)
+        rows = await self._session.execute(
+            select(
+                AttachmentVersion.id,
+                AttachmentVersion.version_number,
+                AttachmentVersion.file_size,
+                func.coalesce(uploader.full_name, uploader.email),
+                AttachmentVersion.created_at,
+            )
+            .outerjoin(uploader, uploader.id == AttachmentVersion.created_by_id)
+            .where(AttachmentVersion.attachment_id == attachment.id)
+            .order_by(AttachmentVersion.version_number.desc())
+        )
+        return [
+            ListedVersion(number, size, uploaded_by, created_at, is_current=version_id == attachment.current_version_id)
+            for version_id, number, size, uploaded_by, created_at in rows
+        ]
+
+    async def read_version(self, hub_id: UUID, page_id: UUID, attachment_id: UUID, number: int) -> Download:
+        """The bytes of one version, whole, under the attachment's name with the version's number in it."""
+        attachment = await self._find(hub_id, page_id, attachment_id)
+        version = await self._session.scalar(
+            select(AttachmentVersion).where(
+                AttachmentVersion.attachment_id == attachment.id, AttachmentVersion.version_number == number
+            )
+        )
+        if version is None:
+            raise AttachmentVersionNotFound()
+        return await self._download(
+            attachment.id, version.storage_path, version.content_type, with_version(attachment.filename, number)
+        )
 
     async def read_image_of_deleted_page(self, hub_id: UUID, page_id: UUID, attachment_id: UUID) -> Download:
         """The bytes of an image on a deleted page, whole; who may have them is the caller's business.
@@ -156,7 +259,7 @@ class Attachments:
         attachment = await self._find(hub_id, page_id, attachment_id, deleted=True)
         if not is_image(attachment.content_type):
             raise PageNotFound()
-        return await self._download(attachment)
+        return await self._download(attachment.id, attachment.storage_path, attachment.content_type, attachment.filename)
 
     # ----- writing -----
 
@@ -166,62 +269,93 @@ class Attachments:
         page_id: UUID,
         author: User,
         filename: str | None,
-        content_type: str | None,
         data: bytes,
     ) -> Attachment:
-        """Attach `data` to the page.
+        """Attach `data` to the page under `filename`, trimmed, and return the attachment as this upload left
+        it: its current version is the one this upload created, whatever upload commits after it.
 
-        `content_type` is what the bytes are declared to be; it must name an
-        accepted attachment type, and for types with a signature the bytes
-        must bear it. `filename` is kept without directories or control
-        characters ("unnamed_file" if nothing is left).
+        The name must be valid (`FileNameNotValid`), its extension must tell an
+        accepted attachment type (`UnsupportedType`), the file must be no larger
+        than the largest attachment (`TooLarge`), the bytes must be what the
+        extension says (`ContentMismatch`), and a Word, Excel or PowerPoint file
+        must not unpack to more than the limit on unpacked size (`TooLarge`),
+        checked in that order so that one file gets one reason. The name is
+        never cleaned or replaced.
 
-        The bytes are stored first. If storage fails, `StorageFailed` is raised
-        and nothing was added; if the row then cannot be written, the bytes
-        are erased again and the database's error is raised as it is.
+        When the page has an attachment of that name, compared trimmed and
+        folded (`folded`), the file becomes its next version, current at once,
+        and the attachment takes the name as uploaded. Otherwise it is a new
+        attachment with version 1. Two uploads of one name arriving together
+        are told apart by the unique constraints: the one that loses is tried
+        again, and so becomes the next version.
+
+        The bytes are stored first, under a path of their own. If storage
+        fails, `StorageFailed` is raised and nothing was added; if the rows
+        then cannot be written, the bytes are erased again and the database's
+        error is raised as it is.
         """
         await self._require_page(hub_id, page_id)
-        kind = _accepted(content_type, data)
-        filename = _safe_filename(filename)
+        filename = _valid_name(filename)
+        kind = _accepted(filename, data, self._limits)
+        # Read now: a rollback before a retry expires `author`, and an expired object cannot load here.
+        author_id = author.id
 
-        attachment_id = uuid.uuid4()
-        path = f"{hub_id}/{page_id}/{attachment_id}"
+        version_id = uuid.uuid4()
+        path = f"{hub_id}/{page_id}/{version_id}"
         await self._from_storage(
             lambda storage: storage.upload_file(path, data),
             "Failed to store file in storage",
-            attachment_id,
+            version_id,
         )
 
-        attachment = Attachment(
-            id=attachment_id,
-            page_id=page_id,
-            filename=filename,
-            content_type=kind.content_type,
-            file_size=len(data),
-            storage_path=path,
-            created_by_id=author.id,
-        )
-        self._session.add(attachment)
         try:
-            await self._session.commit()
+            for attempt in range(1, _ATTEMPTS + 1):
+                try:
+                    attachment = await self._write_version(
+                        page_id,
+                        filename,
+                        AttachmentVersion(
+                            id=version_id,
+                            content_type=kind.content_type,
+                            file_size=len(data),
+                            storage_path=path,
+                            created_by_id=author_id,
+                        ),
+                    )
+                    # Read while the attachment is still locked: the answer names the version this upload
+                    # created, though another upload may make a newer one current once this one commits.
+                    await self._session.refresh(attachment)
+                    await self._session.commit()
+                    break
+                except IntegrityError:
+                    # Another upload of this name was written first; try again as a version of it.
+                    await self._session.rollback()
+                    if attempt == _ATTEMPTS:
+                        raise
         except Exception:
             await self._session.rollback()
             await _erase_bytes(self._storage, [path])
             raise
-        await self._session.refresh(attachment)
         self._defer(self._search_index.sync_attachment, attachment.id)
         return attachment
 
     async def delete(self, hub_id: UUID, page_id: UUID, attachment_id: UUID) -> None:
-        """Delete the attachment.
+        """Delete the attachment with every version; there is no deleting one version.
 
-        The row is deleted and committed first; the bytes are erased
+        The rows, the passages of every version among them, are deleted and committed first; the bytes are erased
         afterwards, as deferred work. Storage failing does not undo or fail the
         delete: bytes that could not be erased are logged and stay behind in
         storage, where nothing refers to them.
         """
         attachment = await self._find(hub_id, page_id, attachment_id)
-        doomed = DoomedBytes((attachment.storage_path,))
+        doomed = DoomedBytes(
+            tuple(
+                await self._session.scalars(
+                    select(AttachmentVersion.storage_path).where(AttachmentVersion.attachment_id == attachment.id)
+                )
+            )
+        )
+        # Its versions and their passages go with it, by the foreign keys' ON DELETE CASCADE.
         await self._session.delete(attachment)
         await self._session.commit()
 
@@ -231,9 +365,11 @@ class Attachments:
     # ----- for whoever deletes pages -----
 
     async def bytes_under(self, page_ids: Iterable[UUID]) -> DoomedBytes:
-        """The bytes of every attachment on these pages. Ask while the rows are still there."""
+        """The bytes of every version of every attachment on these pages. Ask while the rows are still there."""
         paths = await self._session.scalars(
-            select(Attachment.storage_path).where(Attachment.page_id.in_(list(page_ids)))
+            select(AttachmentVersion.storage_path)
+            .join(Attachment, Attachment.id == AttachmentVersion.attachment_id)
+            .where(Attachment.page_id.in_(list(page_ids)))
         )
         return DoomedBytes(tuple(paths))
 
@@ -249,17 +385,57 @@ class Attachments:
 
     # ----- implementation -----
 
-    async def _download(self, attachment: Attachment) -> Download:
+    async def _download(self, attachment_id: UUID, path: str, content_type: str, filename: str) -> Download:
         data = await self._from_storage(
-            lambda storage: storage.download_file(attachment.storage_path),
+            lambda storage: storage.download_file(path),
             "Failed to retrieve file from storage",
-            attachment.id,
+            attachment_id,
         )
         return Download(
-            filename=_safe_filename(attachment.filename),
-            content_type=attachment.content_type or "application/octet-stream",
+            filename=filename,
+            content_type=content_type or "application/octet-stream",
             data=data,
         )
+
+    async def _write_version(self, page_id: UUID, filename: str, version: AttachmentVersion) -> Attachment:
+        """Write `version` as the current version of the page's attachment named `filename`, or of a new
+        attachment of that name, numbering it; uncommitted.
+
+        The attachment found is locked until the commit, so two versions of it are numbered one after
+        the other. Two new attachments of one name are left to the unique constraint on the folded name,
+        and so is the attachment's version number: either raises `IntegrityError`.
+        """
+        attachment = await self._session.scalar(
+            select(Attachment)
+            .where(Attachment.page_id == page_id, Attachment.folded_name == folded(filename))
+            .with_for_update(of=Attachment)
+            .execution_options(populate_existing=True)
+        )
+        if attachment is None:
+            # The attachment first: its version names it. Its pointer to the version is checked at commit.
+            attachment = Attachment(
+                page_id=page_id,
+                filename=filename,
+                folded_name=folded(filename),
+                current_version_id=version.id,
+                created_by_id=version.created_by_id,
+            )
+            self._session.add(attachment)
+            await self._session.flush()
+            version.version_number = 1
+        else:
+            newest = await self._session.scalar(
+                select(func.max(AttachmentVersion.version_number)).where(
+                    AttachmentVersion.attachment_id == attachment.id
+                )
+            )
+            version.version_number = (newest or 0) + 1
+            attachment.filename = filename
+            attachment.current_version_id = version.id
+        version.attachment_id = attachment.id
+        self._session.add(version)
+        await self._session.flush()
+        return attachment
 
     async def _from_storage(
         self,
@@ -289,50 +465,110 @@ class Attachments:
     async def _find(self, hub_id: UUID, page_id: UUID, attachment_id: UUID, *, deleted: bool = False) -> Attachment:
         await self._require_page(hub_id, page_id, deleted=deleted)
         attachment = await self._session.scalar(
-            select(Attachment).where(
-                Attachment.id == attachment_id, Attachment.page_id == page_id
-            )
+            select(Attachment)
+            .where(Attachment.id == attachment_id, Attachment.page_id == page_id)
+            # The session may hold this attachment from before a new version; read it afresh.
+            .execution_options(populate_existing=True)
         )
         if attachment is None:
             raise AttachmentNotFound()
         return attachment
 
 
-def _accepted(content_type: str | None, data: bytes) -> AttachmentType:
-    """The attachment type of `data`, declared as `content_type`; refuses what the wiki does not accept."""
-    kind = attachment_type(content_type)
+def _accepted(filename: str, data: bytes, limits: AttachmentLimits) -> AttachmentType:
+    """The attachment type of a file named `filename` holding `data`; refuses what the wiki does not accept."""
+    kind = attachment_type(filename)
     if kind is None:
-        declared = normalized(content_type) or "application/octet-stream"
-        raise UnsupportedType(f"Unsupported file type: {declared}. Allowed types: {accepted_types()}.")
-    if len(data) > kind.max_bytes:
-        raise TooLarge(
-            f"File too large ({len(data)} bytes). "
-            f"Maximum size for this file type is {kind.max_bytes // MB} MB."
-        )
-    if kind.has_signature:
-        # A declared type is only a claim; the first bytes show what the content is.
-        seen = filetype.guess(data[:4096])
-        if seen is None or seen.mime != kind.content_type:
-            raise ContentMismatch(
-                f"File content does not match declared type '{kind.content_type}'. "
-                "The file may be corrupted, mislabeled, or the Content-Type header was spoofed."
-            )
+        raise UnsupportedType()
+    if len(data) > limits.largest_bytes:
+        raise TooLarge(limits.largest_mb)
+    if not _holds(kind, data):
+        raise ContentMismatch()
+    if kind.archive_folder is not None and _unpacked_size(data) > limits.largest_unpacked_bytes:
+        raise TooLarge(limits.largest_unpacked_mb, when_unpacked=True)
     return kind
 
 
-def _safe_filename(raw: str | None) -> str:
-    """The name to keep an attachment under: no directories and no control characters.
+def _holds(kind: AttachmentType, data: bytes) -> bool:
+    """Whether `data` is content of the attachment type `kind`."""
+    if kind.is_text:
+        return _is_text(data, may_open_with_markup=kind.may_open_with_markup)
+    if kind.archive_folder is not None:
+        return _is_office_file(data, kind.archive_folder)
+    seen = filetype.guess(data[:4096])
+    return seen is not None and seen.mime == kind.content_type
+
+
+# How HTML, XML and SVG open, by the patterns a browser sniffs markup by (WHATWG
+# MIME Sniffing, "rules for identifying an unknown MIME type"), with SVG added.
+# Each but "<?xml" counts only when a space, a line break, ">" or "/" follows.
+_MARKUP_OPENINGS = (
+    "<!doctype html", "<html", "<head", "<script", "<iframe", "<h1", "<div", "<font",
+    "<table", "<a", "<style", "<title", "<b", "<body", "<br", "<p", "<!--", "<svg",
+)
+_AFTER_A_TAG = (" ", "\t", "\n", "\r", "\f", ">", "/")
+
+
+def _is_text(data: bytes, *, may_open_with_markup: bool) -> bool:
+    """Whether `data` is text as the text types hold it: UTF-8, no NUL byte and, unless it
+    `may_open_with_markup` as Markdown may, not opening as markup.
+
+    A leading byte-order mark is allowed. Nothing else is parsed: JSON or YAML
+    that is not well-formed is still text.
+    """
+    if b"\x00" in data:
+        return False
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return False
+    if may_open_with_markup:
+        return True
+    start =text.lstrip(" \t\n\r\f")[:32].lower()
+    if start.startswith("<?xml"):
+        return False
+    return not any(
+        start.startswith(opening) and start[len(opening):len(opening) + 1] in _AFTER_A_TAG
+        for opening in _MARKUP_OPENINGS
+    )
+
+
+def _is_office_file(data: bytes, folder: str) -> bool:
+    """Whether `data` is a ZIP archive holding `folder`, as a Word, Excel or PowerPoint file of that kind does.
+
+    Only the archive's directory is read; nothing is unpacked.
+    """
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            return any(name.startswith(folder) for name in archive.namelist())
+    except (zipfile.BadZipFile, EOFError, OSError, ValueError):
+        # Whatever a broken archive makes the reader raise, it is not the file its name says.
+        return False
+
+
+def _unpacked_size(archive_bytes: bytes) -> int:
+    """What the members of a ZIP archive add up to, by the sizes its directory declares; nothing is unpacked."""
+    with zipfile.ZipFile(io.BytesIO(archive_bytes)) as archive:
+        return sum(member.file_size for member in archive.infolist())
+
+
+def _valid_name(raw: str | None) -> str:
+    """The name an attachment is kept under: `raw` trimmed, if it is a valid file name.
 
     The name is shown to readers and sent in the Content-Disposition header.
-    It is never part of a path in storage.
+    It is never part of a path in storage. A name that is not valid is
+    refused (`FileNameNotValid`): one that, trimmed, is empty, has no
+    extension, is longer than `LONGEST_NAME` characters, or holds a path separator or a
+    control character.
     """
-    if not raw:
-        return "unnamed_file"
-    name = Path(raw).name
-    name = re.sub(r"[\x00-\x1f\x7f]", "", name)
-    if not name or name in (".", ".."):
-        return "unnamed_file"
-    return name[:255]
+    name = (raw or "").strip()
+    if (
+        not extension_of(name)
+        or len(name) > LONGEST_NAME
+        or any(c in "/\\" or unicodedata.category(c) == "Cc" for c in name)
+    ):
+        raise FileNameNotValid()
+    return name
 
 
 async def _erase_bytes(storage: Storage, paths: list[str]) -> None:

@@ -28,6 +28,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from course_work.database import Base
+from course_work.deps import attachment_limits
 from course_work.models import Hub, User
 from course_work.services.attachments import Attachments
 from course_work.services.pages import Pages
@@ -133,6 +134,7 @@ async def wiki(sessions):
             search_index=search_index,
             storage=storage,
             defer=deferred,
+            limits=attachment_limits(),
         )
         yield Wiki(
             pages=Pages(session, search_index=search_index, attachments=attachments, defer=deferred, now=clock),

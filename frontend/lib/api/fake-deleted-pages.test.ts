@@ -162,8 +162,9 @@ describe("the fake API keeps deleted pages and restores them as the server does"
   it("serves an image of a deleted page to those who may restore it, and a document of it to nobody", async () => {
     const { api, as, hub, top, ann, boris, hubAdministrator } = hubWithPages();
     as(ann);
-    const image = await api.attachments.upload(hub.id, top.id, new File(["png"], "pic.png", { type: "image/png" }));
-    const document = await api.attachments.upload(hub.id, top.id, new File(["pdf"], "a.pdf", { type: "application/pdf" }));
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const image = await api.attachments.upload(hub.id, top.id, new File([png], "pic.png", { type: "image/png" }));
+    const document = await api.attachments.upload(hub.id, top.id, new File(["%PDF-1.4 pdf"], "a.pdf", { type: "application/pdf" }));
     await api.pages.remove(hub.id, top.id);
 
     for (const user of [ann, hubAdministrator]) {
@@ -171,6 +172,52 @@ describe("the fake API keeps deleted pages and restores them as the server does"
       await expect(api.attachments.download(hub.id, top.id, document.id)).rejects.toMatchObject({ status: 404 });
     }
     await expect(as(boris).attachments.download(hub.id, top.id, image.id)).rejects.toMatchObject({ status: 404 });
+  });
+
+  it("refuses every route of the attachments of a deleted page but the image, and restores them with every version", async () => {
+    const { api, as, hub, top, ann, hubAdministrator } = hubWithPages();
+    as(ann);
+    const notes = await api.attachments.upload(hub.id, top.id, new File(["first"], "notes.txt", { type: "text/plain" }));
+    await api.attachments.upload(hub.id, top.id, new File(["second"], "notes.txt", { type: "text/plain" }));
+    await api.pages.remove(hub.id, top.id);
+
+    as(hubAdministrator);
+    for (const refused of [
+      api.attachments.list(hub.id, top.id),
+      api.attachments.versions(hub.id, top.id, notes.id),
+      api.attachments.downloadVersion(hub.id, top.id, notes.id, 1),
+      api.attachments.upload(hub.id, top.id, new File(["third"], "notes.txt", { type: "text/plain" })),
+      api.attachments.remove(hub.id, top.id, notes.id),
+    ]) {
+      await expect(refused).rejects.toMatchObject({ status: 404, message: "Page not found" });
+    }
+
+    await api.deletedPages.restore(hub.id, top.id);
+    expect((await api.attachments.versions(hub.id, top.id, notes.id)).map((v) => v.version_number)).toEqual([2, 1]);
+    const first = await api.attachments.downloadVersion(hub.id, top.id, notes.id, 1);
+    // Its own bytes, not those of the current version: "first", not "second".
+    expect(first.size).toBe("first".length);
+  });
+
+  it("erases with a page past its time every version of its attachments and their bytes", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date("2026-11-01T10:00:00Z"));
+      const { api, as, hub, top, hubAdministrator } = hubWithPages();
+      as(hubAdministrator);
+      const notes = await api.attachments.upload(hub.id, top.id, new File(["first"], "notes.txt", { type: "text/plain" }));
+      await api.attachments.upload(hub.id, top.id, new File(["second"], "notes.txt", { type: "text/plain" }));
+      await api.pages.remove(hub.id, top.id);
+      vi.setSystemTime(new Date("2026-12-01T10:00:00Z"));
+
+      await api.deletedPages.list(hub.id);
+
+      expect(api.state.attachments).toEqual([]);
+      expect(api.state.attachmentVersions[notes.id]).toBeUndefined();
+      expect(Object.keys(api.state.attachmentBytes)).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("erases in passing the deleted pages whose time has passed, so a page under one stands at the top of the hub", async () => {

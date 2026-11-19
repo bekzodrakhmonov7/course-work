@@ -1,60 +1,33 @@
 import { describe, expect, it } from "vitest";
-import { MAX_DOC_SIZE, MAX_IMAGE_SIZE, checkFile, formatSize, inferContentType } from "./allow-list";
+import { checkFile, formatSize } from "./allow-list";
 
-const file = (name: string, type: string, size: number) => ({ name, type, size });
+const file = (name: string, size = 10) => ({ name, size });
 
-describe("inferContentType", () => {
-  it("prefers the browser-reported type, lower-cased", () => {
-    expect(inferContentType(file("a.PNG", "image/PNG", 1))).toBe("image/png");
-  });
-
-  it("falls back to the extension when the browser reports nothing", () => {
-    expect(inferContentType(file("notes.md", "", 1))).toBe("text/markdown");
-    expect(inferContentType(file("config.YML", "", 1))).toBe("application/x-yaml");
-  });
-
-  it("returns an empty string for an unknown extension", () => {
-    expect(inferContentType(file("archive.zip", "", 1))).toBe("");
-  });
-});
+const NOT_ACCEPTED =
+  "This type of file is not accepted. Accepted: pdf, docx, doc, xlsx, pptx, rtf, md, txt, csv, json, yaml, yml, png, jpg, jpeg, gif, webp.";
 
 describe("checkFile", () => {
-  it("accepts an allowed image under the image limit", () => {
-    expect(checkFile(file("pic.png", "image/png", MAX_IMAGE_SIZE))).toEqual({
-      ok: true,
-      contentType: "image/png",
-      isImage: true,
-    });
+  it.each(["pdf", "docx", "doc", "xlsx", "pptx", "rtf", "md", "txt", "csv", "json", "yaml", "yml"])(
+    "accepts a .%s file as a document, by its extension alone",
+    (extension) => {
+      expect(checkFile(file(`Tea.${extension.toUpperCase()}`))).toEqual({ ok: true, isImage: false });
+    }
+  );
+
+  it.each(["png", "jpg", "jpeg", "gif", "webp"])("accepts a .%s file as an image", (extension) => {
+    expect(checkFile(file(`pic.${extension}`))).toEqual({ ok: true, isImage: true });
   });
 
-  it("accepts an allowed document under the document limit", () => {
-    expect(checkFile(file("report.pdf", "application/pdf", MAX_DOC_SIZE))).toEqual({
-      ok: true,
-      contentType: "application/pdf",
-      isImage: false,
-    });
-  });
+  it.each(["logo.svg", "page.html", "page.htm", "feed.xml", "archive.zip", "notes", ".txt", "notes."])(
+    "refuses %s with the sentence the server says",
+    (name) => {
+      expect(checkFile(file(name))).toEqual({ ok: false, reason: NOT_ACCEPTED });
+    }
+  );
 
-  it("rejects svg and html, which the backend treats as script carriers", () => {
-    expect(checkFile(file("logo.svg", "image/svg+xml", 10)).ok).toBe(false);
-    expect(checkFile(file("page.html", "text/html", 10)).ok).toBe(false);
-  });
-
-  it("rejects an image over the image limit with a readable reason", () => {
-    const result = checkFile(file("pic.png", "image/png", MAX_IMAGE_SIZE + 1));
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.reason).toMatch(/too large.*10\.0 MB/);
-  });
-
-  it("applies the larger document limit to documents", () => {
-    expect(checkFile(file("big.pdf", "application/pdf", MAX_IMAGE_SIZE + 1)).ok).toBe(true);
-    expect(checkFile(file("huge.pdf", "application/pdf", MAX_DOC_SIZE + 1)).ok).toBe(false);
-  });
-
-  it("rejects a file whose type cannot be inferred", () => {
-    const result = checkFile(file("mystery", "", 10));
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.reason).toMatch(/Unsupported file type/);
+  it("does not judge the size: the limit is a setting only the server knows", () => {
+    expect(checkFile(file("photo.png", 1024 * 1024 * 1024))).toEqual({ ok: true, isImage: true });
+    expect(checkFile(file("scan.pdf", 1024 * 1024 * 1024))).toEqual({ ok: true, isImage: false });
   });
 });
 

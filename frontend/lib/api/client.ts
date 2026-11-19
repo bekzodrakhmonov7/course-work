@@ -1,6 +1,7 @@
 import { ApiError, defaultMessageForStatus, type ApiRefusal, type DeactivatedUser } from "./errors";
 import type {
   AttachmentPublic,
+  AttachmentVersionPublic,
   AuthenticatorSetUp,
   AuthenticatorSetUpCompleted,
   ChatMessageCreatePayload,
@@ -167,12 +168,23 @@ export interface ApiClient {
   };
   attachments: {
     upload(hubId: string, pageId: string, file: File): Promise<AttachmentPublic>;
+    /** The page's attachments, newest first, for every member who reads the page. */
+    list(hubId: string, pageId: string): Promise<AttachmentPublic[]>;
     /**
      * The attachment's bytes, fetched with the session: the only way they are
      * had, an image shown in a page included. The blob's type is the
      * attachment's content type.
      */
     download(hubId: string, pageId: string, attachmentId: string): Promise<Blob>;
+    /** The attachment's versions, newest first. */
+    versions(hubId: string, pageId: string, attachmentId: string): Promise<AttachmentVersionPublic[]>;
+    /**
+     * The bytes of one attachment version, fetched with the session. The server sends them as a download,
+     * an image included, under a name that carries the version's number.
+     */
+    downloadVersion(hubId: string, pageId: string, attachmentId: string, versionNumber: number): Promise<Blob>;
+    /** Deletes the attachment with every version, for an editor or a hub administrator. No call deletes one version. */
+    remove(hubId: string, pageId: string, attachmentId: string): Promise<void>;
   };
   users: {
     list(): Promise<UserPublic[]>;
@@ -436,10 +448,21 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
           body: form,
         });
       },
+      list: (hubId, pageId) => request<AttachmentPublic[]>(`/hubs/${hubId}/pages/${pageId}/attachments`),
       download: async (hubId, pageId, attachmentId) => {
         const res = await send(`/hubs/${hubId}/pages/${pageId}/attachments/${attachmentId}/download`);
         return res.blob();
       },
+      versions: (hubId, pageId, attachmentId) =>
+        request<AttachmentVersionPublic[]>(`/hubs/${hubId}/pages/${pageId}/attachments/${attachmentId}/versions`),
+      downloadVersion: async (hubId, pageId, attachmentId, versionNumber) => {
+        const res = await send(
+          `/hubs/${hubId}/pages/${pageId}/attachments/${attachmentId}/versions/${versionNumber}/download`
+        );
+        return res.blob();
+      },
+      remove: (hubId, pageId, attachmentId) =>
+        request<void>(`/hubs/${hubId}/pages/${pageId}/attachments/${attachmentId}`, { method: "DELETE" }),
     },
     users: {
       list: () => request<UserPublic[]>("/users"),

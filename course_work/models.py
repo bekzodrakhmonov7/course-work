@@ -292,17 +292,74 @@ Page.latest_version_number = column_property(
 
 
 class Attachment(TimestampMixin, Base):
+    """A file of a page, kept as attachment versions. Its type and size are those of its current version."""
+
     __tablename__ = "attachments"
+    __table_args__ = (UniqueConstraint("page_id", "folded_name", name="uq_attachments_page_folded_name"),)
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
     page_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("pages.id", ondelete="CASCADE"), index=True)
+    # The name as last uploaded.
     filename: Mapped[str] = mapped_column(String(255))
+    # The name trimmed and folded to one letter case: what tells two names on one page apart.
+    folded_name: Mapped[str] = mapped_column(Text)
+    # The version answers come from (docs/adr/0005). Checked at commit, so that an attachment and
+    # its first version are written together.
+    current_version_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey(
+            "attachment_versions.id",
+            name="fk_attachments_current_version_id",
+            use_alter=True,
+            deferrable=True,
+            initially="DEFERRED",
+        )
+    )
+    created_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
+
+    created_by: Mapped[User | None] = relationship()
+
+
+class AttachmentVersion(Base):
+    """One uploaded file of an attachment. Never updated; it goes only with its attachment."""
+
+    __tablename__ = "attachment_versions"
+    __table_args__ = (
+        UniqueConstraint("attachment_id", "version_number", name="uq_attachment_versions_attachment_number"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    attachment_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("attachments.id", ondelete="CASCADE"), index=True)
+    # Counted per attachment from 1.
+    version_number: Mapped[int] = mapped_column(Integer)
     content_type: Mapped[str] = mapped_column(String(100))
     file_size: Mapped[int] = mapped_column(Integer)
     storage_path: Mapped[str] = mapped_column(String(500))
     created_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     created_by: Mapped[User | None] = relationship()
+
+
+def _of_current_version(column):
+    """A column of the attachment's current version, read in the same SELECT as the attachment."""
+    return column_property(
+        select(column)
+        .where(AttachmentVersion.id == Attachment.current_version_id)
+        .correlate_except(AttachmentVersion)
+        .scalar_subquery()
+    )
+
+
+Attachment.content_type = _of_current_version(AttachmentVersion.content_type)
+Attachment.file_size = _of_current_version(AttachmentVersion.file_size)
+Attachment.storage_path = _of_current_version(AttachmentVersion.storage_path)
+Attachment.current_version_number = _of_current_version(AttachmentVersion.version_number)
+Attachment.version_count = column_property(
+    select(func.count(AttachmentVersion.id))
+    .where(AttachmentVersion.attachment_id == Attachment.id)
+    .correlate_except(AttachmentVersion)
+    .scalar_subquery()
+)
 
 
 class ChunkSourceType(str, enum.Enum):
@@ -325,6 +382,10 @@ class PageChunk(TimestampMixin, Base):
     )
     attachment_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("attachments.id", ondelete="CASCADE"), index=True, nullable=True
+    )
+    # The attachment version a passage of an attachment was taken from.
+    attachment_version_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("attachment_versions.id", ondelete="CASCADE"), index=True, nullable=True
     )
     embedding = mapped_column(Vector(MAX_EMBEDDING_DIM), nullable=True)
     dimension: Mapped[int | None] = mapped_column(Integer, nullable=True)

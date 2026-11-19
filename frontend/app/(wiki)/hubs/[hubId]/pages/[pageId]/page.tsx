@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { useAuth } from "@/components/auth-provider";
 import { useActiveHub, useActivePage, useApiClient, useHubPermissions, WikiTopbar } from "@/components/shell";
+import { AttachmentList, DeleteAttachment, NotSearchableMark, attachmentsReferencedIn } from "@/components/attachments";
 import { Icon } from "@/components/ui/icon";
 import { PageContent, VersionHistory, ViewingVersionBanner, useVersionHistory } from "@/components/page-content";
 import { PagePath, PagePicker } from "@/components/page-tree";
@@ -18,7 +19,7 @@ export default function PageReaderPage() {
   const api = useApiClient();
   const { user, refreshUser } = useAuth();
   const { hub, pages, refreshPages } = useActiveHub();
-  const { canEditPages, canDisposeOf } = useHubPermissions();
+  const { canEditPages, canSeeIndexStatus, canDisposeOf } = useHubPermissions();
   const { page, replace } = useActivePage();
 
   const history = useVersionHistory({
@@ -55,6 +56,8 @@ export default function PageReaderPage() {
   }
 
   const shown = viewing ?? page;
+  // The attachments the page shows: an attachment reference resolves only on the page that owns the attachment.
+  const shownAttachments = useMemo(() => attachmentsReferencedIn(page.content), [page.content]);
 
   return (
     <>
@@ -104,7 +107,36 @@ export default function PageReaderPage() {
         }
       />
 
-      <PageContent html={shown.content} hubId={hubId} pageId={pageId} attachments={page.attachments}>
+      <PageContent
+        html={shown.content}
+        hubId={hubId}
+        pageId={pageId}
+        attachments={page.attachments}
+        belowBody={
+          <AttachmentList
+            hubId={hubId}
+            pageId={pageId}
+            mark={canSeeIndexStatus ? (attachment) => <NotSearchableMark attachment={attachment} /> : undefined}
+            action={
+              canEditPages
+                ? (attachment, leaveTheList) => (
+                    <DeleteAttachment
+                      hubId={hubId}
+                      pageId={pageId}
+                      attachment={attachment}
+                      shownByThePage={shownAttachments.has(attachment.id)}
+                      onDeleted={() => {
+                        leaveTheList();
+                        // The page's own attachments drive its attachment references: one of it is now unavailable.
+                        replace({ ...page, attachments: page.attachments.filter((a) => a.id !== attachment.id) });
+                      }}
+                    />
+                  )
+                : undefined
+            }
+          />
+        }
+      >
         <header className="mb-4">
           <PagePath hubId={hub.id} pages={pages} pageId={page.id} />
           <h1 className="text-2xl font-bold text-[#0B1C30] mb-3">{shown.title}</h1>

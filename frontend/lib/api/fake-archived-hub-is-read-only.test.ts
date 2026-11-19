@@ -44,6 +44,7 @@ async function hubWithContent() {
     "restoring a version": () => api.pages.restoreVersion(hub.id, page.id, first.id),
     "uploading an attachment": () =>
       api.attachments.upload(hub.id, page.id, new File(["more"], "more.txt", { type: "text/plain" })),
+    "deleting an attachment": () => api.attachments.remove(hub.id, page.id, attachment.id),
     "deleting a page": () => api.pages.remove(hub.id, page.id),
   });
   return { api, as, hub, page, first, attachment, changes, hubAdministrator, editor, viewer, outsider, systemAdministrator };
@@ -88,7 +89,7 @@ describe("the fake API in an archived hub", () => {
     }
   });
 
-  it("still gives every member the pages, the versions and the bytes of an attachment", async () => {
+  it("still gives every member the pages, the versions, the bytes of an attachment and its attachment versions", async () => {
     const { as, hub, page, attachment, hubAdministrator, editor, viewer, systemAdministrator } = await hubWithContent();
     await as(systemAdministrator).hubs.archive(hub.id);
 
@@ -98,6 +99,8 @@ describe("the fake API in an archived hub", () => {
       expect(await api.pages.get(hub.id, page.id)).toEqual(page);
       expect((await api.pages.versions(hub.id, page.id)).map((v) => v.version_number)).toEqual([1, 2]);
       expect((await api.attachments.download(hub.id, page.id, attachment.id)).type).toBe("text/plain");
+      expect((await api.attachments.versions(hub.id, page.id, attachment.id)).map((v) => v.version_number)).toEqual([1]);
+      expect((await api.attachments.downloadVersion(hub.id, page.id, attachment.id, 1)).type).toBe("text/plain");
     }
   });
 
@@ -124,6 +127,6 @@ describe("the fake API in an archived hub", () => {
 
     expect((await api.pages.list(hub.id)).map((p) => p.title)).toEqual(["New"]);
     expect(page.content).toBe("<p>original</p>");
-    expect(api.state.attachments).toHaveLength(2);
+    expect(api.state.attachments.map((a) => a.filename)).toEqual(["more.txt"]);
   });
 });

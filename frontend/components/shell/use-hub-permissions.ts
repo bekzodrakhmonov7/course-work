@@ -1,7 +1,7 @@
 "use client";
 
 import type { PagePublic } from "@/lib/api";
-import { canDisposeOfPage, canEditPages, canManageHub } from "@/lib/permissions";
+import { canDisposeOfPage, canEditPages, canManageHub, canSeeIndexStatus } from "@/lib/permissions";
 import { useAuth } from "@/components/auth-provider";
 import { useActiveHub } from "./hub-provider";
 
@@ -12,6 +12,7 @@ import { useActiveHub } from "./hub-provider";
 export function useHubPermissions(): {
   canEditPages: boolean;
   canManageHub: boolean;
+  canSeeIndexStatus: boolean;
   /** May the signed-in user move and delete this page of the hub? */
   canDisposeOf: (page: Pick<PagePublic, "created_by_id">) => boolean;
 } {
@@ -20,6 +21,7 @@ export function useHubPermissions(): {
   return {
     canEditPages: canEditPages(myRole, hub),
     canManageHub: canManageHub(myRole),
+    canSeeIndexStatus: canSeeIndexStatus(myRole),
     canDisposeOf: (page) => canDisposeOfPage(user, myRole, hub, page),
   };
 }
