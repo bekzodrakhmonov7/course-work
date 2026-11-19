@@ -203,7 +203,8 @@ class SearchIndex:
     async def search(self, question: str, hub_ids: Iterable[UUID], limit: int = PASSAGES_GIVEN) -> list[Passage]:
         """The `limit` best passages within `hub_ids` by meaning and by words together, best first.
 
-        Both searches get `question` as it is; the `CANDIDATES` best of each are
+        The hubs must share one embedding model, which turns the question into searchable form; given hubs of more
+        than one, it raises ValueError. Both searches get `question` as it is; the `CANDIDATES` best of each are
         joined by place (`_ranking.joined_by_place`). Each passage tells its place
         in each list. The caller decides which hubs the asker may read. Returns
         nothing for an empty hub set, asking no model.
@@ -217,7 +218,7 @@ class SearchIndex:
             return []
         async with self._sessions() as session:
             by_meaning = await nearest_passages(session, hub_ids, *query, CANDIDATES)
-            by_words = await passages_holding_words(session, hub_ids, words(question), query[1], CANDIDATES)
+            by_words = await passages_holding_words(session, hub_ids, words(question), *query[1:], CANDIDATES)
         return joined_by_place(by_meaning, by_words, limit)
 
     async def meaning_search(self, question: str, hub_ids: Iterable[UUID], limit: int) -> list[Passage]:
@@ -242,26 +243,28 @@ class SearchIndex:
         Words are made by the same rule that made the passages' words when they
         were indexed (`words`). Only the text of passages is looked at, never a
         page's title or a file's name. It covers the same passages as the search
-        by meaning, so the question is embedded to learn which embedding model's
-        passages those are. The passages carry no distance.
+        by meaning, those of the hubs' embedding model, and the question is embedded
+        to learn their dimensions. The passages carry no distance.
         """
         hub_ids, question_words = list(hub_ids), words(question)
         query = await self._query(question, hub_ids) if question_words else None
         if query is None:
             return []
         async with self._sessions() as session:
-            return await passages_holding_words(session, hub_ids, question_words, query[1], limit)
+            return await passages_holding_words(session, hub_ids, question_words, *query[1:], limit)
 
-    async def _query(self, question: str, hub_ids: list[UUID]) -> tuple[list[float], int] | None:
-        """The question's vector and its real length; None for an empty hub set."""
+    async def _query(self, question: str, hub_ids: list[UUID]) -> tuple[list[float], int, str] | None:
+        """The question's vector by the hubs' embedding model, its real length and the model's name; None for an empty
+        hub set. Raises ValueError, asking no model, when the hubs have more than one embedding model (docs/adr/0014)."""
         if not hub_ids:
             return None
-        # shortcut: the first hub's embedding model; every hub has the default until the search checks they share one.
-        given = await self._models.model(hub_ids[0], Use.embedding)
-        raw_vector = await given.model.aembed_query(question)
+        given = [await self._models.model(hub_id, Use.embedding) for hub_id in hub_ids]
+        if len({(g.provider, g.name) for g in given}) > 1:
+            raise ValueError("a search is given hubs of one embedding model only")
+        raw_vector = await given[0].model.aembed_query(question)
         # Stored vectors are padded to one width and remember their real length,
         # so the query is padded the same way and matched on its real length.
-        return pad_vector(raw_vector), len(raw_vector)
+        return pad_vector(raw_vector), len(raw_vector), given[0].name
 
     # ----- implementation -----
 
