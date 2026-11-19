@@ -1304,4 +1304,4 @@ async def test_admin_can_access_admin_endpoints(client: AsyncClient):
 
     # admin can trigger reindex
     resp = await client.post("/admin/reindex", headers=auth_header(admin_token))
-    assert resp.status_code == 200
+    assert resp.status_code == 202

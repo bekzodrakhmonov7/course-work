@@ -147,9 +147,15 @@ class UnreliableEmbedding(DeterministicFakeEmbedding):
         return await super().aembed_documents(texts)
 
 
+class NamedFakeEmbedding(DeterministicFakeEmbedding):
+    """The fake embedding model under the name `model`, as a real one is named; a test may rename it."""
+
+    model: str = "fake-embedding"
+
+
 def fake_embedding(size: int = 16) -> DeterministicFakeEmbedding:
     """Equal text gets equal vectors, so a passage is the nearest match for its own text."""
-    return DeterministicFakeEmbedding(size=size)
+    return NamedFakeEmbedding(size=size)
 
 
 def make_search_index(session_factory, *, extractor=None, embedding="default", storage=None) -> SearchIndex:

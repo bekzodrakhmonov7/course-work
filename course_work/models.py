@@ -337,6 +337,9 @@ class IndexingWork(Base):
     state: Mapped[IndexingState] = mapped_column(
         Enum(IndexingState, native_enum=False, length=16), default=IndexingState.queued
     )
+    # A rebuild: work for a version that is already current, which makes its passages again and leaves it
+    # current; otherwise the work makes a new version current.
+    rebuild: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     # How many times a worker took it.
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     # When a worker may take it: the next attempt, or the end of the time a worker that took it has to finish.
@@ -497,6 +500,9 @@ class PageChunk(TimestampMixin, Base):
     )
     embedding = mapped_column(Vector(MAX_EMBEDDING_DIM), nullable=True)
     dimension: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # The name of the embedding model that made the passage (docs/adr/0014); empty for passages made before
+    # passages named it, until a rebuild replaces them.
+    embedding_model: Mapped[str | None] = mapped_column(String(255))
 
 
 class ChatSession(TimestampMixin, Base):

@@ -461,3 +461,49 @@ async def test_trying_again_is_refused_in_an_archived_hub_and_for_a_deleted_page
             refused = await client.post(url, headers=hub.editor)
             assert refused.status_code == 404, refused.text
         assert await _attempts(client) == []
+
+
+# ---------- with a rebuild ----------
+
+
+async def test_a_current_version_under_rebuild_reads_done_never_delayed_and_cannot_be_tried_again(sessions):
+    extractor, embedding = FakeExtractor(), HeldEmbedding()
+    unreliable = UnreliableEmbedding(size=16)
+    async with wiki_client(sessions, extractor=extractor, embedding=embedding) as client:
+        hub = await _hub(client)
+        page_id = await hub.create("oolong")
+        report = await hub.upload(page_id, "report.pdf", PDF)
+        await run_the_worker(client)
+        [version] = await hub.versions(page_id, hub.editor)
+        url = f"/hubs/{hub.id}/pages/{page_id}/versions/{version['id']}/try-again"
+
+        def done() -> dict:
+            return {"state": "done", "saved_at": version["created_at"], "reason": None, "delayed": False,
+                    "next_attempt_at": None}
+
+        async def read_done() -> None:
+            assert [v["index_status"] for v in await hub.versions(page_id, hub.editor)] == [done()]
+            assert (await hub.page(page_id, hub.editor))["index_status"]["state"] == "done"
+            assert await hub.attachment_states(page_id, report["id"], hub.editor) == [(1, "done")]
+
+        assert (await client.post("/admin/reindex", headers=hub.admin)).status_code == 202
+        await read_done()
+
+        # The model runtime is down: the rebuild is put back, and the versions it rebuilds are not delayed.
+        embedding._inner = unreliable
+        unreliable.fail = True
+        assert "queued" in await _attempts(client)
+        await read_done()
+        client.clock.pass_(hours=1)
+        await _stop_a_worker_while_it_indexes(client, embedding)
+        await read_done()
+
+        # The text cannot be read: the rebuild fails, the version stays done and is not tried again.
+        unreliable.fail, extractor.fail = False, True
+        client.clock.pass_(hours=1)
+        assert "failed" in await _attempts(client)
+        await read_done()
+        refused = await client.post(url, headers=hub.editor)
+        assert (refused.status_code, refused.json()["detail"]) == (
+            409, "Only a version whose indexing failed can be tried again."
+        )
