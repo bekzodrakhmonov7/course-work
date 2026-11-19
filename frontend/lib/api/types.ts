@@ -232,6 +232,23 @@ export interface PagePublic {
   index_status?: IndexStatus | null;
 }
 
+/** A failed version on the hub's "needs attention" list, as its hub administrators are served it. */
+export interface NeedsAttentionEntry {
+  page_id: string;
+  page_title: string;
+  /** The attachment the version is of; null for a page version. */
+  attachment_id: string | null;
+  attachment_name: string | null;
+  /** Of the page version or the attachment version: what taking it off the list names. */
+  version_id: string;
+  version_number: number;
+  /** Null when that user is gone. */
+  saved_by: UserBrief | null;
+  saved_at: string;
+  /** Why it failed, in words its editor can act on. */
+  reason: string;
+}
+
 /** A deleted page as the list of deleted pages shows it. */
 export interface DeletedPagePublic {
   id: string;

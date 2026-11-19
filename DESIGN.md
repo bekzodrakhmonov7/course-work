@@ -224,6 +224,11 @@ Editor uses a **minimal full-width** layout:
 - Then the page as in the reader: title, its attachments by name as chips (no download), the text with its images and table of contents. A link in the text to a document shows as unavailable: a document of a deleted page is refused to everyone
 - Beside it (`w-56`, left border), "Pages under it": the tree of the pages that would come back with it, each the reader may restore a link opening the same way, the others named in grey
 
+### Needs attention (`/hubs/[hubId]/needs-attention`)
+- Hub administrators only, from "Needs attention" (`report` icon) under the active hub in the sidebar, with the number of entries in a Tertiary badge; breadcrumbs Home / {hub} / Needs attention
+- Heading "Needs attention" with one line under it: "Versions whose indexing failed. One taken off the list stays failed.", or, in an archived hub, "Nothing is tried again or taken off the list while the hub is archived."
+- One bordered list (`divide-y`): per entry "[{file} on ]{page}, version {n}", the page a link to it; a `text-[12px]` line "Saved by {name} on {date}"; the reason (Body XS, Error); on the right the secondary small buttons "Try again" and "Take off the list", absent in an archived hub. Either takes the entry off the list; a refusal shows in the error banner. With nothing to show: "Nothing needs attention."
+
 ### Wiki Editor (`/hubs/[hubId]/pages/[pageId]/edit`)
 - Minimal top bar: `h-12`, back arrow, hub name, Cancel/Save/Close buttons
 - Formatting toolbar: Bold, Italic, H1-H3, Lists, Blockquote, Code Block, Link, Attach (`p-1.5` icon buttons)

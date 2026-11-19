@@ -95,6 +95,16 @@ export function canManageHub(myRole: MyHubRole): boolean {
   return myRole.role === "admin";
 }
 
+/** Hub administrators have the hub's "needs attention" list, archived hub or not. */
+export function canSeeNeedsAttention(myRole: MyHubRole): boolean {
+  return myRole.role === "admin";
+}
+
+/** Those with the list try its versions again and take them off it, unless the hub is archived. */
+export function canActOnNeedsAttention(myRole: MyHubRole, hub: Pick<HubPublic, "archived_at">): boolean {
+  return !isArchived(hub) && canSeeNeedsAttention(myRole);
+}
+
 /**
  * Editors and hub administrators see the index status of attachments, such as "not searchable",
  * archived hub or not; viewers do not.

@@ -137,6 +137,20 @@ describe("createApiClient: requests", () => {
     expect(init.headers).toMatchObject({ Authorization: "Bearer tok-1" });
   });
 
+  it("reads the hub's needs attention list and takes a version off it with the session", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => Response.json([]));
+    const { client } = makeClient(fetchMock);
+
+    expect(await client.needsAttention.list("h1")).toEqual([]);
+    expect(lastRequest(fetchMock).url).toBe("/api/hubs/h1/needs-attention");
+    fetchMock.mockResolvedValue(new Response(null, { status: 204 }));
+    await expect(client.needsAttention.takeOff("h1", "v2")).resolves.toBeUndefined();
+    const { url, init } = lastRequest(fetchMock);
+    expect(url).toBe("/api/hubs/h1/needs-attention/v2");
+    expect(init.method).toBe("DELETE");
+    expect(init.headers).toMatchObject({ Authorization: "Bearer tok-1" });
+  });
+
   it("returns undefined for 204 responses", async () => {
     const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 204 }));
     const { client } = makeClient(fetchMock);

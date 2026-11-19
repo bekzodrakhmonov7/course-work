@@ -446,6 +446,26 @@ class AttachmentVersionPublic(BaseModel):
     index_status: IndexStatusPublic | None = None
 
 
+class NeedsAttentionEntry(BaseModel):
+    """A failed version on the hub's "needs attention" list, as its hub administrators are served it."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    page_id: UUID
+    page_title: str
+    # The attachment the version is of; null for a page version.
+    attachment_id: UUID | None
+    attachment_name: str | None
+    # Of the page version or the attachment version: what taking it off the list names.
+    version_id: UUID
+    version_number: int
+    # Null when that user is gone.
+    saved_by: UserBrief | None
+    saved_at: datetime
+    # Why it failed, in words its editor can act on.
+    reason: str
+
+
 class DeletedPageInTree(BaseModel):
     """A page under a deleted page that would come back with it, as reading the deleted page shows it."""
 
