@@ -13,10 +13,13 @@ import pytest
 from sqlalchemy import delete, func, select, update
 
 from course_work.models import Attachment, AttachmentVersion, Deletion, Hub, Page, PageVersion
+from course_work.services.ai.factory import Use
+from course_work.services.ai.model_policy import GivenModel
 from tests.api import add_first_system_administrator, auth_header, login, run_the_worker, wiki_client
 from tests.fakes import (
     FailingEmbedding,
     FakeExtractor,
+    FakeProviders,
     FakeStorageService,
     fake_embedding,
     make_search_index,
@@ -591,6 +594,8 @@ async def test_search_in_no_hubs_finds_nothing_and_does_not_call_the_provider(se
     index = make_search_index(sessions, embedding=MustNotBeCalled())
 
     assert await index.search("anything", []) == []
+    assert await index.meaning_search("anything", [], 8) == []
+    assert await index.word_search("anything", [], 8) == []
 
 
 async def test_search_by_meaning_returns_at_most_the_requested_number_nearest_first(sessions):
@@ -628,6 +633,76 @@ async def test_passages_from_another_embedding_model_are_not_found_by_words_nor_
 
     assert ranked[0] == "budget plan"
     assert sorted(ranked) == ["budget plan", "invoice memo", "invoice note", "invoice plan"]
+
+
+async def test_a_hub_holding_passages_of_two_models_of_the_same_dimensions_finds_only_its_embedding_models(sessions):
+    providers = FakeProviders()
+    index = make_search_index(sessions, providers=providers)
+    hub_id = await add_hub(sessions)
+    await index_page(index, sessions, await add_page(sessions, hub_id, "oolong"))
+    providers.rename_default_embedding_model("new-model")
+    await index_page(index, sessions, await add_page(sessions, hub_id, "oolong tea"))
+
+    assert [p.text for p in await index.search("oolong", [hub_id])] == ["oolong tea"]
+    assert [p.text for p in await index.word_search("oolong", [hub_id], limit=50)] == ["oolong tea"]
+
+
+async def test_the_rarity_of_a_word_is_counted_over_passages_of_the_hubs_embedding_model_only(sessions):
+    providers = FakeProviders()
+    index = make_search_index(sessions, providers=providers)
+    hub_id = await add_hub(sessions)
+    # Counted with these, "tea" would be held by 26 of 27 passages, common, and find nothing.
+    await index_page(index, sessions, await add_page(sessions, hub_id, "|".join(f"tea {i}" for i in range(25))))
+    providers.rename_default_embedding_model("new-model")
+    await index_page(index, sessions, await add_page(sessions, hub_id, "tea|coffee"))
+
+    assert [p.text for p in await index.word_search("tea", [hub_id], limit=50)] == ["tea"]
+
+
+class HubsOfTheCloudEmbeddingModel:
+    """The module that gives a model, giving the cloud provider's embedding model to the hubs in `hubs`.
+
+    shortcut: stands in for a hub's own embedding model until hubs have one (ticket 03); then set the hub's own."""
+
+    def __init__(self, providers: FakeProviders, hubs: set[uuid.UUID]):
+        self._policy, self._cloud, self._hubs = providers.policy, providers.cloud, hubs
+
+    async def model(self, hub_id: uuid.UUID, use: Use) -> GivenModel:
+        if use is Use.embedding and hub_id in self._hubs:
+            return GivenModel(self._cloud.embedding, "cloud", "cloud-embedding", "cloud")
+        return await self._policy.model(hub_id, use)
+
+
+async def hubs_of_two_embedding_models(sessions):
+    """A search index, a hub of the on-premises embedding model and one of the cloud one, both of 16 dimensions, each
+    holding "oolong"; and the fake registry."""
+    providers = FakeProviders()
+    local_hub, cloud_hub = await add_hub(sessions, "Local"), await add_hub(sessions, "Cloud")
+    providers.policy = HubsOfTheCloudEmbeddingModel(providers, {cloud_hub})
+    index = make_search_index(sessions, providers=providers)
+    for hub_id in (local_hub, cloud_hub):
+        await index_page(index, sessions, await add_page(sessions, hub_id, "oolong"))
+    providers.local.embedding.received.clear()
+    providers.cloud.embedding.received.clear()
+    return index, local_hub, cloud_hub, providers
+
+
+async def test_two_hubs_whose_embedding_models_have_the_same_dimensions_each_find_only_their_own_passages(sessions):
+    index, local_hub, cloud_hub, providers = await hubs_of_two_embedding_models(sessions)
+
+    for hub_id, embedding in ((local_hub, providers.local.embedding), (cloud_hub, providers.cloud.embedding)):
+        assert {p.hub_id for p in await index.search("oolong", [hub_id])} == {hub_id}
+        assert {p.hub_id for p in await index.word_search("oolong", [hub_id], limit=50)} == {hub_id}
+        assert embedding.received == ["oolong", "oolong"]
+
+
+async def test_a_search_given_hubs_of_two_embedding_models_raises_and_sends_the_question_nowhere(sessions):
+    index, local_hub, cloud_hub, providers = await hubs_of_two_embedding_models(sessions)
+
+    for search in (index.search, index.meaning_search, index.word_search):
+        with pytest.raises(ValueError):
+            await search("oolong", [local_hub, cloud_hub], 8)
+    assert providers.local.received + providers.cloud.received == []
 
 
 # ---------- word search ----------

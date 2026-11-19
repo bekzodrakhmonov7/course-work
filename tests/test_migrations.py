@@ -293,9 +293,10 @@ async def test_after_the_current_version_came_every_page_answers_from_its_newest
     assert current == [2]
     assert have_been_current == [True, True]
     assert passages == [2]
+    # Made before passages recorded their model, it is found by no search until it is rebuilt.
     index = make_search_index(async_sessionmaker(empty_schema, expire_on_commit=False))
-    assert [passage.text for passage in await index.search("plans text", [hub_id])] == ["plans text"]
-    assert [passage.text for passage in await index.word_search("plans", [hub_id], limit=10)] == ["plans text"]
+    assert await index.search("plans text", [hub_id]) == []
+    assert await index.word_search("plans", [hub_id], limit=10) == []
 
 
 async def test_after_the_current_attachment_version_came_every_attachment_answers_from_its_newest_version(empty_schema):
@@ -351,9 +352,10 @@ async def test_after_the_current_attachment_version_came_every_attachment_answer
         ("report.pdf", 1, True, False, "done"),
         ("report.pdf", 2, True, True, "done"),
     ]
+    # Made before passages recorded their model, it is found by no search until it is rebuilt.
     index = make_search_index(async_sessionmaker(empty_schema, expire_on_commit=False))
-    assert [passage.text for passage in await index.search("report text", [hub_id])] == ["report text"]
-    assert [passage.text for passage in await index.word_search("report", [hub_id], limit=10)] == ["report text"]
+    assert await index.search("report text", [hub_id]) == []
+    assert await index.word_search("report", [hub_id], limit=10) == []
 
 
 async def test_after_the_migration_rebuild_work_waits_for_every_current_version_and_then_no_passage_carries_a_title(
@@ -431,8 +433,8 @@ async def test_after_the_migration_rebuild_work_waits_for_every_current_version_
     storage = FakeStorageService()
     await storage.upload_file("report.pdf", b"report text")
     index = make_search_index(sessions, storage=storage)
-    # Until it is rebuilt, every version answers from the passages it had.
-    assert sorted(p.text for p in await index.search("plans text", [hub_id])) == ["# Plans\n\nplans text", "report text"]
+    # Until it is rebuilt, a version answers from nothing: its passages were made before they recorded their model.
+    assert await index.search("plans text", [hub_id]) == []
 
     worker = IndexingWorker(session_factory=sessions, search_index=index, now=lambda: datetime.now(UTC))
     while await worker.step() is not None:
@@ -479,6 +481,8 @@ async def test_upgraded_a_passage_written_before_word_search_is_found_by_its_wor
     def migrate(connection):
         _passages_written_before_word_search(connection)
         command.upgrade(_alembic(connection), "head")
+        # Their model is the index's below; a search finds only passages that record the model it searches by.
+        connection.execute(text("UPDATE page_chunks SET embedding_model = 'fake-embedding'"))
         return connection.execute(text("SELECT id FROM hubs")).scalar()
 
     async with empty_schema.begin() as connection:
