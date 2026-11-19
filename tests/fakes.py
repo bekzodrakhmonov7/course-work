@@ -105,12 +105,15 @@ class FakeExtractor:
         self.fail = False
         # How many times the text of a page was extracted.
         self.pages_read = 0
+        # How many times the text of an attachment's file was extracted.
+        self.files_read = 0
 
     def html(self, html: str) -> list[str]:
         self.pages_read += 1
         return self._split(html)
 
     def file(self, content: bytes, content_type: str, filename: str = "") -> list[str]:
+        self.files_read += 1
         # Reads text from any type it is handed: which types are searchable is the search index's to ask.
         # Docling never gives a NUL character, which a passage cannot hold; binary documents are full of them.
         return self._split(content.decode("utf-8", errors="replace").replace("\x00", ""))

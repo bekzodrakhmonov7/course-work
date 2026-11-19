@@ -132,10 +132,10 @@ async def wiki(sessions):
         await session.commit()
         attachments = Attachments(
             session,
-            search_index=search_index,
             storage=storage,
             defer=deferred,
             limits=attachment_limits(),
+            now=clock,
         )
         yield Wiki(
             pages=Pages(session, attachments=attachments, now=clock),

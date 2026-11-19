@@ -50,13 +50,15 @@ async def _create(client: AsyncClient, token: str, hub_id: str, title: str, pare
 async def _attach(
     client: AsyncClient, token: str, hub_id: str, page_id: str, filename: str = "notes.txt", data: bytes = b"some notes"
 ) -> str:
-    """Upload the file; a name the page already has becomes the attachment's next version."""
+    """Upload the file and have the worker make it current; a name the page already has becomes the
+    attachment's next version."""
     resp = await client.post(
         f"/hubs/{hub_id}/pages/{page_id}/attachments",
         headers=auth_header(token),
         files={"file": (filename, data, "text/plain")},
     )
     assert resp.status_code == 201, resp.text
+    await run_the_worker(client)
     return resp.json()["id"]
 
 

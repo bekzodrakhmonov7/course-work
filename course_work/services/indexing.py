@@ -1,7 +1,8 @@
-"""Indexing work: the worker that takes the indexing work of saved page versions and does it (docs/adr/0013).
+"""Indexing work: the worker that takes the indexing work of page versions and attachment versions and does
+it (docs/adr/0013).
 
 The work is a row written in the transaction that writes the version (see
-`course_work.services.pages`). The worker is a process of its own,
+`course_work.services.pages` and `course_work.services.attachments`). The worker is a process of its own,
 `python -m course_work.worker`; a restart of either process loses nothing.
 """
 
@@ -17,7 +18,7 @@ from uuid import UUID
 from sqlalchemy import Update, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from course_work.models import IndexingState, IndexingWork, PageVersion
+from course_work.models import AttachmentVersion, IndexingState, IndexingWork, PageVersion
 from course_work.services.search_index import SearchIndex
 
 logger = logging.getLogger(__name__)
@@ -40,7 +41,7 @@ class Attempt:
     """What a worker did with the work it took.
 
     state            done, failed (the content cannot be indexed; not tried again),
-                     skipped (a newer version of the page overtook it), or queued
+                     skipped (a newer version of the page or attachment overtook it), or queued
                      (to be tried again at `next_attempt_at`)
     failure          why it did not succeed; None unless failed or queued
     next_attempt_at  when it is tried again; None unless queued
@@ -54,11 +55,12 @@ class Attempt:
 class IndexingWorker:
     """Takes due indexing work, one row at a time, and does it.
 
-    Doing the work of a page version makes it its page's current version, with
-    `SearchIndex.make_current`, in the transaction that ends the work as done.
-    Only the newest version waiting of a page is indexed: work for a version
-    that a newer one has overtaken, by waiting too or by having been current,
-    ends as skipped, and that version never becomes current.
+    Doing the work of a page version or an attachment version makes it the
+    current version of its page or attachment, with `SearchIndex.make_current`
+    or `SearchIndex.make_attachment_current`, in the transaction that ends the
+    work as done. Only the newest version waiting of a page or an attachment is
+    indexed: work for a version that a newer one has overtaken, by waiting too
+    or by having been current, ends as skipped, and that version never becomes current.
 
     A failure of the wiki's own means (the embedding model unavailable, a
     timeout, the database connection lost) puts the work back, due again after
@@ -93,7 +95,7 @@ class IndexingWorker:
             return None
         if isinstance(taken, Attempt):
             return taken
-        work_id, attempts, version_id = taken
+        work_id, attempts, page_version_id, attachment_version_id = taken
         done = Attempt(IndexingState.done)
 
         async def end_as_done(session: AsyncSession) -> None:
@@ -101,9 +103,12 @@ class IndexingWorker:
 
         try:
             # The version becomes current in the transaction that ends the work as done.
-            outcome = await self._search_index.make_current(version_id, finish=end_as_done)
+            if page_version_id is not None:
+                outcome = await self._search_index.make_current(page_version_id, finish=end_as_done)
+            else:
+                outcome = await self._search_index.make_attachment_current(attachment_version_id, finish=end_as_done)
         except Exception as error:
-            logger.exception("Indexing: the work %s for page version %s will be tried again", work_id, version_id)
+            logger.exception("Indexing: the work %s will be tried again", work_id)
             return await self._finish(work_id, attempts, self._again(attempts, type(error).__name__))
         if outcome.status in ("indexed", "cleared"):
             return done
@@ -129,35 +134,40 @@ class IndexingWorker:
             if attempt is None:
                 await asyncio.sleep(IDLE_SECONDS)
 
-    async def _take(self) -> tuple[UUID, int, UUID] | Attempt | None:
-        """Mark the due row that has waited longest as taken; its id, its attempts with this one, and its version.
+    async def _take(self) -> tuple[UUID, int, UUID | None, UUID | None] | Attempt | None:
+        """Mark the due row that has waited longest as taken; its id, its attempts with this one, and its
+        page version or attachment version.
 
-        Work for a version that a newer version of its page has overtaken, by
+        Work for a version that a newer version of its page or attachment has overtaken, by
         waiting for indexing too or by having been current, ends as skipped at once.
         """
         now = self._now()
         async with self._sessions() as session:
-            row = (
-                await session.execute(
-                    select(IndexingWork, PageVersion.page_id, PageVersion.version_number)
-                    .join(PageVersion, PageVersion.id == IndexingWork.page_version_id)
-                    .where(IndexingWork.state.in_(_WAITING), IndexingWork.due_at <= now)
-                    .order_by(IndexingWork.due_at)
-                    .limit(1)
-                    # A row another worker is taking at this moment is left to it.
-                    .with_for_update(of=IndexingWork, skip_locked=True)
-                )
-            ).first()
-            if row is None:
+            work = await session.scalar(
+                select(IndexingWork)
+                .where(IndexingWork.state.in_(_WAITING), IndexingWork.due_at <= now)
+                .order_by(IndexingWork.due_at)
+                .limit(1)
+                # A row another worker is taking at this moment is left to it.
+                .with_for_update(skip_locked=True)
+            )
+            if work is None:
                 return None
-            work, page_id, number = row
-            newer_waiting = select(IndexingWork.page_version_id).where(IndexingWork.state.in_(_WAITING))
+            # The versions of the same page or attachment, the one of this work among them.
+            if work.page_version_id is not None:
+                kind, version_id, owner = PageVersion, work.page_version_id, PageVersion.page_id
+                waiting = IndexingWork.page_version_id
+            else:
+                kind, version_id, owner = AttachmentVersion, work.attachment_version_id, AttachmentVersion.attachment_id
+                waiting = IndexingWork.attachment_version_id
+            this = (await session.execute(select(owner, kind.version_number).where(kind.id == version_id))).one()
+            newer_waiting = select(waiting).where(IndexingWork.state.in_(_WAITING), waiting.is_not(None))
             overtaken = await session.scalar(
-                select(PageVersion.id)
+                select(kind.id)
                 .where(
-                    PageVersion.page_id == page_id,
-                    PageVersion.version_number > number,
-                    or_(PageVersion.has_been_current.is_(True), PageVersion.id.in_(newer_waiting)),
+                    owner == this[0],
+                    kind.version_number > this[1],
+                    or_(kind.has_been_current.is_(True), kind.id.in_(newer_waiting)),
                 )
                 .limit(1)
             )
@@ -169,7 +179,7 @@ class IndexingWorker:
             work.state = IndexingState.indexing
             work.due_at = now + TAKEN_FOR
             await session.commit()
-            return work.id, work.attempts, work.page_version_id
+            return work.id, work.attempts, work.page_version_id, work.attachment_version_id
 
     def _again(self, attempts: int, failure: str | None) -> Attempt:
         pause = min(FIRST_PAUSE * 2 ** min(attempts - 1, 10), LONGEST_PAUSE)

@@ -20,6 +20,7 @@ from course_work.archived_hubs import require_to_change
 from course_work.deleted_pages import may_read
 from course_work.deps import (
     HUB_READ_ROLES,
+    HUB_WRITE_ROLES,
     attachment_limits,
     get_attachments,
     get_current_user,
@@ -81,6 +82,11 @@ async def _require_role(
     return await require_hub_role(session, hub_id, user, roles)
 
 
+def _every_version(membership: HubMembership) -> bool:
+    """Whether the member is served every version (an editor or a hub administrator), not only the current one."""
+    return membership.role in HUB_WRITE_ROLES
+
+
 def encode_content_disposition(filename: str, disposition: str = "attachment") -> str:
     """RFC 6266 compliant Content-Disposition with percent-encoded filename*.
 
@@ -129,8 +135,8 @@ async def list_attachments(
     attachments: Attachments = Depends(get_attachments),
     current_user: User = Depends(get_current_user),
 ) -> list[Attachment]:
-    await _require_role(session, hub_id, current_user, HUB_READ_ROLES)
-    return await attachments.of_page(hub_id, page_id)
+    membership = await _require_role(session, hub_id, current_user, HUB_READ_ROLES)
+    return await attachments.of_page(hub_id, page_id, every_version=_every_version(membership))
 
 
 @router.get(
@@ -145,13 +151,11 @@ async def list_attachment_versions(
     attachments: Attachments = Depends(get_attachments),
     current_user: User = Depends(get_current_user),
 ) -> list[ListedVersion]:
-    """The attachment's versions, newest first, for every member who reads the page.
-
-    Until a version can be newer than the current one (FR-08), every version has been current, so
-    viewers list them all (docs/adr/0005).
+    """The attachment's versions, newest first, for every member who reads the page: editors and hub
+    administrators list every version, viewers those that have been current (docs/adr/0005).
     """
-    await _require_role(session, hub_id, current_user, HUB_READ_ROLES)
-    return await attachments.versions(hub_id, page_id, attachment_id)
+    membership = await _require_role(session, hub_id, current_user, HUB_READ_ROLES)
+    return await attachments.versions(hub_id, page_id, attachment_id, every_version=_every_version(membership))
 
 
 # What every response carrying an attachment's bytes says, whatever the global
@@ -191,10 +195,13 @@ async def download_attachment(
     whose copy is good is answered "not modified", anyone else is refused.
     Everything else comes back as a download and is never kept. Of a deleted
     page, an image is served to whoever may read that page, and nothing else to anyone.
+
+    The bytes are those of the current version, for everyone; while there is none, a viewer finds no
+    attachment and an editor or a hub administrator is served the newest version.
     """
     membership = await _require_role(session, hub_id, current_user, HUB_READ_ROLES)
     try:
-        download = await attachments.read(hub_id, page_id, attachment_id)
+        download = await attachments.read(hub_id, page_id, attachment_id, every_version=_every_version(membership))
     except PageNotFound:
         # An image of a deleted page is for whoever may read that page; a document of one is for nobody.
         if not await may_read(pages, hub_id, page_id, current_user, membership.role):
@@ -226,13 +233,18 @@ async def download_attachment_version(
     attachments: Attachments = Depends(get_attachments),
     current_user: User = Depends(get_current_user),
 ) -> Response:
-    """The bytes of one attachment version, checked as the attachment's own route checks them.
+    """The bytes of one attachment version, checked as the attachment's own route checks them; a viewer
+    is served only a version that has been current.
 
     Always a download, an image included, under a name that carries the version's number:
     an image is shown in a page through the attachment's own route only.
     """
-    await _require_role(session, hub_id, current_user, HUB_READ_ROLES)
-    return _as_a_download(await attachments.read_version(hub_id, page_id, attachment_id, version_number))
+    membership = await _require_role(session, hub_id, current_user, HUB_READ_ROLES)
+    return _as_a_download(
+        await attachments.read_version(
+            hub_id, page_id, attachment_id, version_number, every_version=_every_version(membership)
+        )
+    )
 
 
 def _as_a_download(download: Download) -> Response:

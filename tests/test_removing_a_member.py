@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from httpx import AsyncClient
 
-from tests.api import add_first_system_administrator, add_user, auth_header, login
+from tests.api import add_first_system_administrator, add_user, auth_header, login, run_the_worker
 from tests.hubs import add_member, create_hub, hub_roles, remove_member
 from tests.test_chat import add_indexed_page, ask, sse_events, start_session
 
@@ -253,6 +253,7 @@ async def test_a_removed_member_gets_no_attachment_bytes_on_their_very_next_requ
     )
     assert uploaded.status_code == 201, uploaded.text
     attachment_id = uploaded.json()["id"]
+    await run_the_worker(client)
     # The link the member's browser used, copied while they were a member.
     copied_link = f"{attachments_url}/{attachment_id}/download"
     fetched = await client.get(copied_link, headers=member_headers)

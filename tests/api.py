@@ -139,10 +139,10 @@ async def add_first_system_administrator(client: WikiClient, email: str) -> dict
     async with client.sessions() as session:
         attachments = Attachments(
             session,
-            search_index=client.search_index,
             storage=client.storage,
             defer=deferred,
             limits=attachment_limits(),
+            now=client.clock,
         )
         pages = Pages(session, attachments=attachments, now=client.clock)
         user = _new_user(email, GlobalRole.admin)

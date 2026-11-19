@@ -169,9 +169,13 @@ export interface AttachmentPublic {
   is_image: boolean;
   /** Whether its attachment type gives passages; follows from the type, nothing is stored for it. */
   is_searchable: boolean;
-  /** How many attachment versions it has, and the number of the one answers come from. */
+  /**
+   * How many attachment versions it has (for a viewer, those that have been current), and the number of
+   * the one answers come from; null until a version is current. Its type and size are those of its current
+   * version, or of its newest while none is current.
+   */
   version_count: number;
-  current_version_number: number;
+  current_version_number: number | null;
 }
 
 /** One attachment version, as the list of an attachment's versions shows it. */

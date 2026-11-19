@@ -3,8 +3,8 @@ import uuid
 from datetime import datetime
 
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import JSON, BigInteger, Boolean, DateTime, Enum, ForeignKey, Index, Integer, String, Text, UniqueConstraint, Uuid, func, select, text
-from sqlalchemy.orm import Mapped, column_property, mapped_column, relationship
+from sqlalchemy import JSON, BigInteger, Boolean, CheckConstraint, DateTime, Enum, ForeignKey, Index, Integer, String, Text, UniqueConstraint, Uuid, func, select, text
+from sqlalchemy.orm import Mapped, column_property, mapped_column, query_expression, relationship
 
 from course_work.config import get_settings
 from course_work.database import Base
@@ -258,10 +258,15 @@ class Page(TimestampMixin, Base):
         ForeignKey("page_versions.id", name="fk_pages_current_version_id", use_alter=True)
     )
 
+    # The attachments the page's attachment references show: those with a current version, for everyone
+    # (docs/adr/0005); one whose first version is not current yet is unavailable there.
     # Read-only: attachments are added and removed as rows of their own, and an
     # erased page takes them along through the foreign key's ON DELETE CASCADE.
     attachments: Mapped[list["Attachment"]] = relationship(
-        "Attachment", foreign_keys="Attachment.page_id", viewonly=True
+        "Attachment",
+        primaryjoin="and_(Attachment.page_id == Page.id, Attachment.current_version_id.is_not(None))",
+        foreign_keys="Attachment.page_id",
+        viewonly=True,
     )
     created_by: Mapped["User | None"] = relationship(foreign_keys=[created_by_id])
     updated_by: Mapped["User | None"] = relationship(foreign_keys=[updated_by_id])
@@ -299,20 +304,32 @@ class IndexingState(str, enum.Enum):
     done = "done"
     # The content cannot be indexed; never tried again on its own.
     failed = "failed"
-    # Overtaken by a newer version of the page before it became current; it never becomes current.
+    # Overtaken by a newer version of its page or attachment before it became current; it never becomes current.
     skipped = "skipped"
 
 
 class IndexingWork(Base):
-    """The indexing of one page version: written in the transaction that writes the version, done by the worker.
+    """The indexing of one page version or attachment version: written in the transaction that writes the
+    version, done by the worker.
 
     It goes with its version (docs/adr/0013).
     """
 
     __tablename__ = "indexing_work"
+    __table_args__ = (
+        CheckConstraint(
+            "(page_version_id IS NULL) <> (attachment_version_id IS NULL)", name="ck_indexing_work_one_version"
+        ),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    page_version_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("page_versions.id", ondelete="CASCADE"), index=True)
+    # The version it indexes: of a page or of an attachment, never both.
+    page_version_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("page_versions.id", ondelete="CASCADE"), index=True
+    )
+    attachment_version_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("attachment_versions.id", ondelete="CASCADE"), index=True
+    )
     state: Mapped[IndexingState] = mapped_column(
         Enum(IndexingState, native_enum=False, length=16), default=IndexingState.queued
     )
@@ -323,7 +340,7 @@ class IndexingWork(Base):
     # Why the last attempt did not succeed; empty while none has failed.
     failure: Mapped[str | None] = mapped_column(Text)
 
-    page_version: Mapped[PageVersion] = relationship()
+    page_version: Mapped[PageVersion | None] = relationship()
 
 
 Index("ix_indexing_work_state_due_at", IndexingWork.state, IndexingWork.due_at)
@@ -339,7 +356,11 @@ Page.latest_version_number = column_property(
 
 
 class Attachment(TimestampMixin, Base):
-    """A file of a page, kept as attachment versions. Its type and size are those of its current version."""
+    """A file of a page, kept as attachment versions.
+
+    Its type, size and bytes are those of its current version or, while it has none, of its newest
+    version, which only editors and hub administrators are served.
+    """
 
     __tablename__ = "attachments"
     __table_args__ = (UniqueConstraint("page_id", "folded_name", name="uq_attachments_page_folded_name"),)
@@ -350,9 +371,10 @@ class Attachment(TimestampMixin, Base):
     filename: Mapped[str] = mapped_column(String(255))
     # The name trimmed and folded to one letter case: what tells two names on one page apart.
     folded_name: Mapped[str] = mapped_column(Text)
-    # The version answers come from (docs/adr/0005). Checked at commit, so that an attachment and
-    # its first version are written together.
-    current_version_id: Mapped[uuid.UUID] = mapped_column(
+    # The version answers come from and viewers are served (docs/adr/0005): moved by the last step of a
+    # version's indexing, or as a version of a type that gives no passages is stored; empty until then.
+    # Checked at commit, so that an attachment and its first version are written together.
+    current_version_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey(
             "attachment_versions.id",
             name="fk_attachments_current_version_id",
@@ -382,31 +404,54 @@ class AttachmentVersion(Base):
     file_size: Mapped[int] = mapped_column(Integer)
     storage_path: Mapped[str] = mapped_column(String(500))
     created_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
+    # Whether the version has been its attachment's current version; set when it becomes current, never cleared.
+    has_been_current: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     created_by: Mapped[User | None] = relationship()
 
 
-def _of_current_version(column):
-    """A column of the attachment's current version, read in the same SELECT as the attachment."""
+def _of_shown_version(column):
+    """A column of the attachment's current version, or of its newest while it has none, read in the same
+    SELECT as the attachment."""
     return column_property(
         select(column)
-        .where(AttachmentVersion.id == Attachment.current_version_id)
+        .where(AttachmentVersion.attachment_id == Attachment.id)
+        .order_by(
+            func.coalesce(AttachmentVersion.id == Attachment.current_version_id, False).desc(),
+            AttachmentVersion.version_number.desc(),
+        )
+        .limit(1)
         .correlate_except(AttachmentVersion)
         .scalar_subquery()
     )
 
 
-Attachment.content_type = _of_current_version(AttachmentVersion.content_type)
-Attachment.file_size = _of_current_version(AttachmentVersion.file_size)
-Attachment.storage_path = _of_current_version(AttachmentVersion.storage_path)
-Attachment.current_version_number = _of_current_version(AttachmentVersion.version_number)
-Attachment.version_count = column_property(
+Attachment.content_type = _of_shown_version(AttachmentVersion.content_type)
+Attachment.file_size = _of_shown_version(AttachmentVersion.file_size)
+Attachment.storage_path = _of_shown_version(AttachmentVersion.storage_path)
+# Empty while no version is current.
+Attachment.current_version_number = column_property(
+    select(AttachmentVersion.version_number)
+    .where(AttachmentVersion.id == Attachment.current_version_id)
+    .correlate_except(AttachmentVersion)
+    .scalar_subquery()
+)
+# How many versions it has; a query for viewers counts those that have been current
+# instead, with `with_expression(Attachment.version_count, VERSIONS_BEEN_CURRENT)`.
+Attachment.version_count = query_expression(
     select(func.count(AttachmentVersion.id))
     .where(AttachmentVersion.attachment_id == Attachment.id)
     .correlate_except(AttachmentVersion)
     .scalar_subquery()
 )
+VERSIONS_BEEN_CURRENT = (
+    select(func.count(AttachmentVersion.id))
+    .where(AttachmentVersion.attachment_id == Attachment.id, AttachmentVersion.has_been_current.is_(True))
+    .correlate_except(AttachmentVersion)
+    .scalar_subquery()
+)
+IndexingWork.attachment_version = relationship(AttachmentVersion)
 
 
 class ChunkSourceType(str, enum.Enum):

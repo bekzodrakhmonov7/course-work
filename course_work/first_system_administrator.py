@@ -34,7 +34,6 @@ from course_work.password_rule import PasswordRefused, check_password
 from course_work.security import hash_password
 from course_work.services.attachments import AttachmentLimits, Attachments, Storage
 from course_work.services.pages import Pages
-from course_work.services.search_index import SearchIndex
 
 logger = logging.getLogger(__name__)
 
@@ -48,7 +47,6 @@ class Refused(Exception):
 async def create_first_system_administrator(
     sessions: async_sessionmaker[AsyncSession],
     *,
-    search_index: SearchIndex,
     storage: Storage,
     ask: Callable[[str], str] = input,
     ask_secret: Callable[[str], str] = getpass.getpass,
@@ -97,10 +95,10 @@ async def create_first_system_administrator(
         await session.flush()
         attachments = Attachments(
             session,
-            search_index=search_index,
             storage=storage,
             defer=defer,
             limits=AttachmentLimits.from_settings(get_settings()),
+            now=get_now(),
         )
         pages = Pages(session, attachments=attachments, now=get_now())
         # Creating the starter page commits the session, the user with it.
@@ -146,21 +144,10 @@ def _name(answer: str) -> str:
 async def _run() -> User:
     # Imported here so that importing this module does not build the application's engine.
     from course_work.database import AsyncSessionLocal, engine
-    from course_work.services.ai.factory import get_embedding
-    from course_work.services.search_index import DoclingExtractor
     from course_work.services.storage import get_storage_service
 
-    storage = get_storage_service()
-    search_index = SearchIndex(
-        session_factory=AsyncSessionLocal,
-        extractor=DoclingExtractor(),
-        embeddings=get_embedding,
-        storage=storage,
-    )
     try:
-        return await create_first_system_administrator(
-            AsyncSessionLocal, search_index=search_index, storage=storage
-        )
+        return await create_first_system_administrator(AsyncSessionLocal, storage=get_storage_service())
     finally:
         await engine.dispose()
 

@@ -43,7 +43,6 @@ async def test_a_fresh_wiki_gets_its_second_user_through_the_command_and_an_invi
     answers = {"Email address: ": "Olga.Root@example.com", "Name: ": "Olga Root"}
     await create_first_system_administrator(
         client.sessions,
-        search_index=client.search_index,
         storage=client.storage,
         ask=answers.__getitem__,
         ask_secret=lambda prompt: PASSWORD,

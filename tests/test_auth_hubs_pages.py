@@ -7,6 +7,7 @@ from tests.api import (
     add_user,
     auth_header,
     login,
+    run_the_worker,
     wiki_client,
 )
 from tests.fakes import FakeStorageService
@@ -256,7 +257,9 @@ async def test_attachments_feature(client: AsyncClient):
     assert attachment["content_type"] == "application/pdf"
     assert attachment["file_size"] == len(b"%PDF-1.4\n%test pdf content here")
     attachment_id = attachment["id"]
-    
+    # The viewer reads it once the worker has made it current.
+    await run_the_worker(client)
+
     # 3. Upload file: viewer fails (403 Forbidden)
     upload_viewer_resp = await client.post(
         f"/hubs/{hub_id}/pages/{page_id}/attachments",
@@ -541,6 +544,8 @@ async def test_page_public_includes_attachments(client: AsyncClient):
     )
     assert upload.status_code == 201, upload.text
     attachment_id = upload.json()["id"]
+    # The page carries the attachments its references show: those with a current version.
+    await run_the_worker(client)
 
     page_resp = await client.get(
         f"/hubs/{hub_id}/pages/{page_id}", headers=auth_header(token)
