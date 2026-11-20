@@ -10,10 +10,10 @@ from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from course_work.models import Attachment, Page
-from course_work.schemas import ChatSource, ServedSource
+from course_work.schemas import ChatSource, ServedSource, attachment_of
 
 
-async def served(db: AsyncSession, hub_id: UUID, sources: list[ChatSource]) -> list[ServedSource]:
+async def mark_outdated_and_gone(db: AsyncSession, hub_id: UUID, sources: list[ChatSource]) -> list[ServedSource]:
     """`sources` as they are served now, in order: each marked outdated once its version is no longer the current
     version of its page or attachment, and gone once its page is deleted or no longer exists ("page", also for an
     attachment of such a page) or its attachment no longer exists ("attachment")."""
@@ -37,7 +37,7 @@ async def served(db: AsyncSession, hub_id: UUID, sources: list[ChatSource]) -> l
                 current[attachment_id] = attachment_version_id
 
     def state(source: ChatSource) -> ServedSource:
-        owner = source.attachment_id if source.source_type == "attachment" and source.attachment_id else source.page_id
+        owner = attachment_of(source.source_type, source.attachment_id) or source.page_id
         outdated = source.version_id is not None and owner in current and current[owner] != source.version_id
         if source.page_id not in current or source.page_id in deleted_pages:
             gone = "page"

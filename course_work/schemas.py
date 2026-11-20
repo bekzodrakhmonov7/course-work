@@ -704,6 +704,11 @@ class ChatSource(BaseModel):
     version: int | None = None
 
 
+def attachment_of(source_type: str, attachment_id: UUID | None) -> UUID | None:
+    """The attachment a source or passage came from; None when it came from its page's text."""
+    return attachment_id if source_type == "attachment" else None
+
+
 class ServedSource(ChatSource):
     """A source as it is served: its state is worked out at that moment, never stored."""
 

@@ -43,12 +43,11 @@ from course_work.services.question_records import kept_days
 from course_work.services.rag.ai_retrieval import (
     NOT_FOUND_SENTENCE,
     NotFound,
-    invented_passage_numbers,
-    named_passages,
+    passage_numbers,
     retrieve_context,
     stream_answer,
 )
-from course_work.services.rag.served_sources import served
+from course_work.services.rag.served_sources import mark_outdated_and_gone
 from course_work.services.search_index import SearchIndex
 
 logger = logging.getLogger(__name__)
@@ -178,13 +177,12 @@ async def stream_chat_response(
             yield f"data: {event.model_dump_json()}\n\n"
         else:
             # The numbers are read once the answer is whole: one may arrive split across tokens.
-            record.named = named_passages(full_response, len(sources))
-            record.invented = invented_passage_numbers(full_response, len(sources))
+            record.named, record.invented = passage_numbers(full_response, len(sources))
             named = [sources[n - 1].model_copy(update={"number": n}) for n in record.named]
             sent_sources = [source.model_dump(mode="json") for source in named]
             grounded = bool(record.named)
-            serving = [source.model_dump(mode="json") for source in await served(session, hub_id, named)]
-            yield f"data: {json.dumps({'type': 'sources', 'sources': serving})}\n\n"
+            marked = [s.model_dump(mode="json") for s in await mark_outdated_and_gone(session, hub_id, named)]
+            yield f"data: {json.dumps({'type': 'sources', 'sources': marked})}\n\n"
         assistant_msg = ChatMessage(
             session_id=chat_session.id,
             role=ChatMessageRole.assistant,
@@ -210,8 +208,7 @@ async def stream_chat_response(
             record.took_ms = round((time.monotonic() - started) * 1000)
             # A stopped or failed answer, whose numbers were not read yet, is read as far as it arrived.
             if record.named is None and record.end != QuestionEnd.not_found:
-                record.named = named_passages(record.answer, len(record.found))
-                record.invented = invented_passage_numbers(record.answer, len(record.found))
+                record.named, record.invented = passage_numbers(record.answer, len(record.found))
             await session.rollback()  # a failure may have left the transaction unusable
             record.kept_until = asked_at + timedelta(days=await kept_days(session))
             session.add(record)
@@ -257,11 +254,14 @@ async def get_chat_session(
 ):
     chat_session = await _chat_session_or_404(db, session_id, user, selectinload(ChatSession.messages))
     detail = ChatSessionDetailPublic.model_validate(chat_session)
-    # The sources of every message are served in one go, their state worked out now.
+    # The sources of every answer are marked in one go, then given back to their answers in order.
     answers = [message for message in detail.messages if message.sources]
-    serving = iter(await served(db, chat_session.hub_id, [s for message in answers for s in message.sources]))
-    for message in answers:
-        message.sources = [next(serving) for _ in message.sources]
+    marked = await mark_outdated_and_gone(db, chat_session.hub_id, [s for answer in answers for s in answer.sources])
+    start = 0
+    for answer in answers:
+        end = start + len(answer.sources)
+        answer.sources = marked[start:end]
+        start = end
     return detail
 
 
