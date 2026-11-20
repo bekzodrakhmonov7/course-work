@@ -119,6 +119,17 @@ async def ask(index, model_giver: ModelGiver, sessions, hub: Hub, asker: User, q
         )
 
 
+async def a_member(sessions, hub: Hub) -> User:
+    """A new member of `hub`, who asks every question of a measurement."""
+    async with sessions() as session:
+        asker = User(email="asker@measurement.invalid", password_hash="-")
+        session.add(asker)
+        await session.flush()
+        session.add(HubMembership(hub_id=hub.id, user_id=asker.id, role=HubRole.viewer))
+        await session.commit()
+    return asker
+
+
 async def _measure(
     model, answering, limit: float | None, questions: list[Question]
 ) -> list[tuple[Question, QuestionRecord]]:
@@ -126,12 +137,7 @@ async def _measure(
     the embedding model `model` of the closeness limit `limit` and the answering model `answering`."""
     corpus = indexed_corpus(model, SCRATCH_DATABASE, provider=provider(limit), answering=answering)
     async with corpus as (index, model_giver, sessions, hub, _):
-        async with sessions() as session:
-            asker = User(email="asker@measurement.invalid", password_hash="-")
-            session.add(asker)
-            await session.flush()
-            session.add(HubMembership(hub_id=hub.id, user_id=asker.id, role=HubRole.viewer))
-            await session.commit()
+        asker = await a_member(sessions, hub)
         return [
             (question, await ask(index, model_giver, sessions, hub, asker, question.question)) for question in questions
         ]
