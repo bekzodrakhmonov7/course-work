@@ -1,11 +1,20 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import type { ChatMessagePublic, ChatSessionPublic } from "@/lib/api";
-import { fakeHub, fakeHubModels, fakeMembership, notFoundAnswer } from "@/lib/api/fake";
+import {
+  answerNamingNoPassage,
+  fakeChatSource,
+  fakeHub,
+  fakeHubModels,
+  fakeMembership,
+  groundedAnswer,
+  notFoundAnswer,
+} from "@/lib/api/fake";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
 import { MAINTENANCE_CHECK_MS, WikiProviders, WikiSidebar } from "@/components/shell";
 import HubLayout from "@/app/(wiki)/hubs/[hubId]/layout";
 import { ChatScreen } from "./chat-screen";
+import { ChatPanel } from "./chat-panel";
 
 // The chat screen reads the hub and the chat session from the route.
 const route: { hubId?: string; session?: string } = {};
@@ -34,7 +43,17 @@ const ARCHIVED_AT = "2026-11-17T09:30:00Z";
  * The chat screen of the hub "Docs" beside the sidebar, as a viewer of the hub sees it, with their
  * chat session "About hubs" and its one question and answer; `open` says whether that session is open.
  */
-function renderChat({ archived, open, underMaintenance = false }: { archived: boolean; open: boolean; underMaintenance?: boolean }) {
+function renderChat({
+  archived,
+  open,
+  underMaintenance = false,
+  storedSources = null,
+}: {
+  archived: boolean;
+  open: boolean;
+  underMaintenance?: boolean;
+  storedSources?: ChatMessagePublic["sources"];
+}) {
   const hub = fakeHub({ name: "Docs", archived_at: archived ? ARCHIVED_AT : null });
   const { api, user } = signedInFakeApi({ hubs: [hub] });
   if (underMaintenance) api.state.hubModels[hub.id] = fakeHubModels({ maintenance: { rebuilt: 1, left: 2 } });
@@ -57,7 +76,10 @@ function renderChat({ archived, open, underMaintenance = false }: { archived: bo
     updated_at: "",
   });
   api.state.sessions.push(session);
-  api.state.messages.push(message("m1", "user", "What is a hub?"), message("m2", "assistant", "A hub is a space."));
+  api.state.messages.push(message("m1", "user", "What is a hub?"), {
+    ...message("m2", "assistant", "A hub is a space."),
+    sources: storedSources,
+  });
   route.hubId = hub.id;
   if (open) route.session = session.id;
   renderWithApi(
@@ -70,6 +92,15 @@ function renderChat({ archived, open, underMaintenance = false }: { archived: bo
     api
   );
   return { api, hub };
+}
+
+const NAMES_NO_PASSAGE =
+  "This answer names no passage of the hub, so it may not come from the hub's documentation.";
+
+/** Asks `question` in the open chat session. */
+async function ask(question: string) {
+  fireEvent.change(await screen.findByPlaceholderText("Ask anything..."), { target: { value: question } });
+  fireEvent.submit(screen.getByPlaceholderText("Ask anything...").closest("form")!);
 }
 
 const UNDER_MAINTENANCE_NOTE =
@@ -94,6 +125,107 @@ describe("ChatScreen", () => {
     const sentence = await screen.findByText('I couldn\'t find an answer to this in the "Docs" hub.');
     expect(sentence.closest(".chat-markdown")).toBeTruthy();
     expect(screen.queryAllByRole("link").filter((link) => link.getAttribute("href")?.includes("/pages/"))).toEqual([]);
+  });
+
+  it("shows under a grounded answer each source it named with its number, two passages of one attachment as two", async () => {
+    const { api, hub } = renderChat({ archived: false, open: true });
+    const handbook = { hub_id: hub.id, source_type: "attachment", attachment_id: "att-1", title: "handbook.pdf" };
+    api.state.chatReplies = groundedAnswer("Hubs hold pages [1] and files [3].", [
+      fakeChatSource({ ...handbook, chunk_id: "c1", number: 1 }),
+      fakeChatSource({ ...handbook, chunk_id: "c3", number: 3 }),
+    ]);
+
+    await ask("What does a hub hold?");
+
+    const chips = (await screen.findAllByTitle("Download handbook.pdf")).filter((b) => !b.closest(".chat-markdown"));
+    expect(chips.map((chip) => chip.textContent?.replace("attach_file", ""))).toEqual(["1 handbook.pdf", "3 handbook.pdf"]);
+    expect(screen.queryByText(NAMES_NO_PASSAGE)).toBeNull();
+  });
+
+  it("makes each number of a complete answer that names one of its sources a link leading where that source leads", async () => {
+    const { api, hub } = renderChat({ archived: false, open: true });
+    const page = fakeChatSource({ hub_id: hub.id, page_id: "p-1", chunk_id: "c1", number: 1, title: "Hubs", content: "" });
+    const handbook = fakeChatSource({
+      hub_id: hub.id,
+      source_type: "attachment",
+      attachment_id: "att-1",
+      chunk_id: "c3",
+      number: 3,
+      title: "handbook.pdf",
+    });
+    api.state.chatReplies = groundedAnswer(
+      "Hubs hold **pages** [1][3], not [2]. See [3](manual) and `arr[1]`.",
+      [page, handbook]
+    );
+
+    await ask("What does a hub hold?");
+
+    const answer = (await screen.findByText("pages")).closest(".chat-markdown") as HTMLElement;
+    expect(answer.querySelector("strong")?.textContent).toBe("pages");
+    const pageLinks = [...answer.querySelectorAll("a")];
+    expect(pageLinks.map((a) => [a.textContent, a.getAttribute("href")])).toEqual([["1", `/hubs/${hub.id}/pages/p-1`]]);
+    const downloads = [...answer.querySelectorAll("button")];
+    expect(downloads.map((b) => [b.textContent, b.title])).toEqual([
+      ["3", "Download handbook.pdf"],
+      ["3", "Download handbook.pdf"],
+    ]);
+    expect(answer.textContent).toBe("Hubs hold pages 13, not [2]. See 3(manual) and arr[1].");
+  });
+
+  it("shows an answer that is still arriving as plain text with its numbers as written", async () => {
+    const { api } = signedInFakeApi();
+    const answer: ChatMessagePublic = {
+      id: "a1",
+      session_id: "s1",
+      role: "assistant",
+      content: "Hubs hold pages [1]",
+      sources: null,
+      created_at: "",
+      updated_at: "",
+    };
+    renderWithApi(<ChatPanel messages={[answer]} status="streaming" streamingId="a1" error={null} onSend={() => {}} />, api);
+
+    expect((await screen.findByText(/Hubs hold pages \[1\]/)).querySelector("a, button")).toBeNull();
+  });
+
+  it("says under an answer that names no passage that it names none, and shows no sources", async () => {
+    const { api } = renderChat({ archived: false, open: true });
+    api.state.chatReplies = answerNamingNoPassage("Hubs are great.");
+
+    await ask("Are hubs good?");
+
+    expect(await screen.findByText(NAMES_NO_PASSAGE)).toBeTruthy();
+    expect(screen.getByText("Hubs are great.")).toBeTruthy();
+    expect(screen.queryAllByRole("button").filter((b) => b.title.startsWith("Download"))).toEqual([]);
+  });
+
+  it("shows an answer stored before answers named passages with its sources merged as before, one chip per attachment", async () => {
+    const hubId = "hub-docs";
+    const handbook = { hub_id: hubId, source_type: "attachment", attachment_id: "att-1", title: "handbook.pdf", number: null };
+    renderChat({
+      archived: false,
+      open: true,
+      storedSources: [
+        fakeChatSource({ ...handbook, chunk_id: "c1" }),
+        fakeChatSource({ ...handbook, chunk_id: "c2" }),
+        fakeChatSource({ hub_id: hubId, page_id: "p-1", chunk_id: "c3", number: null, title: "About hubs page" }),
+      ],
+    });
+
+    await screen.findByText("A hub is a space.");
+    expect(screen.getAllByTitle("Download handbook.pdf")).toHaveLength(1);
+    expect(screen.getByText("About hubs page")).toBeTruthy();
+  });
+
+  it("shows a not found answer and an answer stored before answers named passages without the note", async () => {
+    const { api } = renderChat({ archived: false, open: true });
+    api.state.chatReplies = notFoundAnswer("Docs");
+
+    await ask("Who are you?");
+
+    await screen.findByText('I couldn\'t find an answer to this in the "Docs" hub.');
+    expect(screen.getByText("A hub is a space.")).toBeTruthy();
+    expect(screen.queryByText(NAMES_NO_PASSAGE)).toBeNull();
   });
 
   it("shows the chat sessions and messages of an archived hub and says it is archived in place of the question box", async () => {

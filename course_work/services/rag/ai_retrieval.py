@@ -21,6 +21,8 @@ SYSTEM_PROMPT_TEMPLATE = """You are the assistant of a knowledge management syst
 
 Answer only from the passages in the context and from your own earlier answers in this conversation. Add nothing of your own: no knowledge from elsewhere and no guesses. When the passages answer only part of the question, answer that part and say in your own words what they do not tell. A part of the question is a part of what was asked: other facts about the same subject are not a part of the answer, and when the passages tell nothing of what was asked, however much they say about its subject, you cannot answer. A request about one of your earlier answers in this conversation, such as to make it shorter, is met from that answer.
 
+End every statement you take from a passage with the number of that passage in square brackets, such as [2], and a statement taken from several passages with each of their numbers, such as [2][5]. A statement that says what the passages do not tell carries no number. Write nothing else as a number in square brackets.
+
 When you cannot answer at all, write a mark instead of an answer, at the very beginning and with nothing after it:
 - [[NOT FOUND: unrelated]] when nothing in the passages relates to the question, and when the message is not a question about the hub's content at all, such as a greeting, thanks or a question about you;
 - [[NOT FOUND: unanswered]] when the passages relate to the question but do not answer it.
@@ -45,6 +47,31 @@ MARK = "[[NOT FOUND:"
 _LOOSE_MARK = "[[NOTFOUND"
 _WHOLE_MARK = re.compile(r"\[\[NOT FOUND:.*?\]\]", re.S)
 _ONLY_A_MARK = re.compile(r"\s*\[\[\s*NOT\s*FOUND\s*:?(.*?)\]\]\s*", re.S | re.I)
+
+
+# A passage number as the prompt teaches it, `[2]`.
+# A fenced code block (to its closing fence or the end), an inline code span, or a passage number; a number in code is
+# never a passage number, as the frontend, which reads the markdown, does not link it.
+_CODE_OR_NUMBER = re.compile(
+    r"(?ms:^[ \t]*(?P<fence>`{3,}|~{3,}).*?(?:^[ \t]*(?P=fence)|\Z))"
+    r"|(?s:(?P<tick>`+)[^`].*?(?P=tick))"
+    r"|[ \t]*\[(?P<n>\d+)\]"
+)
+
+
+def named_passages(answer: str, given: int) -> list[int]:
+    """The numbers of the passages `answer` names, each once and in order; a number outside 1 to `given` names none."""
+    numbers = (int(m["n"]) for m in _CODE_OR_NUMBER.finditer(answer) if m["n"])
+    return sorted({n for n in numbers if 1 <= n <= given})
+
+
+def without_passage_numbers(answer: ChatMessage) -> str:
+    """An earlier answer as it is sent again: its passage numbers referred to the passages given then, so they go.
+
+    The numbers it named are those of its sources; any other number in square brackets was never a passage number.
+    """
+    named = {source.get("number") for source in answer.sources or []}
+    return _CODE_OR_NUMBER.sub(lambda m: "" if m["n"] and int(m["n"]) in named else m[0], answer.content)
 
 
 class NotFound(Exception):
@@ -79,15 +106,19 @@ def _without_marks(text: str) -> tuple[str, str]:
     return text[:held_from], text[held_from:]
 
 
-def _messages_to_lc(history: list[ChatMessage]) -> list:
-    """Convert DB ChatMessages to LangChain message objects."""
+def _sent_to_the_model(history: list[ChatMessage], exchanges: int) -> list:
+    """The last `exchanges` exchanges of `history`, then its last message, the question asked now, as LangChain
+    messages. An exchange is a question and the answer stored right after it; a question without one is left out."""
+    *earlier, asked = history
+    pairs = [
+        (question, answer)
+        for question, answer in zip(earlier, earlier[1:])
+        if question.role == ChatMessageRole.user and answer.role == ChatMessageRole.assistant
+    ]
     lc_messages = []
-    for msg in history:
-        if msg.role == ChatMessageRole.user:
-            lc_messages.append(HumanMessage(content=msg.content))
-        elif msg.role == ChatMessageRole.assistant:
-            lc_messages.append(AIMessage(content=msg.content))
-    return lc_messages
+    for question, answer in (pairs[-exchanges:] if exchanges else []):
+        lc_messages += [HumanMessage(content=question.content), AIMessage(content=without_passage_numbers(answer))]
+    return lc_messages + [HumanMessage(content=asked.content)]
 
 
 def _format_passages(passages: list[Passage]) -> str:
@@ -166,18 +197,20 @@ async def stream_answer(
     answering_model: BaseChatModel,
     passages: list[Passage],
     history: list[ChatMessage],
+    exchanges: int,
 ) -> AsyncGenerator[str, None]:
     """AI Retrieval Logic: send prompt+context to the answering model `answering_model`, yield the answer as it arrives.
 
     The beginning is held back until it is either text or the mark. On the mark
     nothing is yielded and NotFound is raised, once the model has finished. A
     mark later in the answer is cut out of it, to the end if it is never closed.
+    `history` is every message of the chat session, the question asked now last; the model receives its last
+    `exchanges` exchanges and that question.
     Raises whatever reaching the model raises.
     """
     context = _format_passages(passages)
     system_msg = SystemMessage(content=SYSTEM_PROMPT_TEMPLATE.format(context=context))
-    lc_history = _messages_to_lc(history)
-    messages = [system_msg] + lc_history
+    messages = [system_msg] + _sent_to_the_model(history, exchanges)
 
     async def written():
         async for chunk in answering_model.astream(messages):

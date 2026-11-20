@@ -61,7 +61,11 @@ export function applyChatEvent(state: ChatSessionState, event: ChatEvent): ChatS
       return patchAnswer(state, (answer) => ({ ...answer, sources: event.sources ?? null }));
     case "done": {
       if (!state.streamingId) return state;
-      const named = patchAnswer(state, (answer) => ({ ...answer, id: event.message_id ?? answer.id }));
+      const named = patchAnswer(state, (answer) => ({
+        ...answer,
+        id: event.message_id ?? answer.id,
+        grounded: event.grounded ?? null,
+      }));
       return { ...named, streamingId: null, status: "idle" };
     }
     case "error":

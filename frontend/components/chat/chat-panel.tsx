@@ -9,7 +9,7 @@ import { ErrorBanner } from "@/components/ui/error-banner";
 import { MarkdownRenderer } from "@/components/markdown-renderer";
 import { isBusy, type ChatStatus } from "./chat-session";
 import { isAnswer, isUserMessage } from "./chat-messages";
-import { SourceLinks } from "./source-links";
+import { SourceLinks, sourceNumberLinks } from "./source-links";
 
 export interface ChatPanelProps {
   messages: ChatMessagePublic[];
@@ -23,6 +23,9 @@ export interface ChatPanelProps {
   /** The hub is under maintenance: as when archived, with a note that questions return on their own. */
   underMaintenance?: boolean;
 }
+
+/** Under an answer that names no passage, which has no sources. */
+const NAMES_NO_PASSAGE = "This answer names no passage of the hub, so it may not come from the hub's documentation.";
 
 function AssistantAvatar() {
   return (
@@ -73,9 +76,16 @@ function ClosedEmptyState({ icon }: { icon: string }) {
   );
 }
 
-/** An answer's bubble: typing dots until the first token, a cursor while it streams, markdown once done. */
+/**
+ * An answer's bubble: typing dots until the first token, a cursor while it streams, markdown once done, with the
+ * passage numbers of a grounded answer as links to its sources.
+ */
 function AnswerBody({ message, streaming }: { message: ChatMessagePublic; streaming: boolean }) {
-  if (!streaming) return <MarkdownRenderer content={message.content} />;
+  if (!streaming) {
+    if (!message.grounded || !message.sources) return <MarkdownRenderer content={message.content} />;
+    const { remarkPlugin, components } = sourceNumberLinks(message.sources);
+    return <MarkdownRenderer content={message.content} remarkPlugins={[remarkPlugin]} components={components} />;
+  }
   if (!message.content) return <TypingDots />;
   return (
     <div className="whitespace-pre-wrap break-words">
@@ -156,6 +166,9 @@ export function ChatPanel({
                   {isAnswer(msg) ? <AnswerBody message={msg} streaming={msg.id === streamingId} /> : msg.content}
                 </div>
                 {isAnswer(msg) && msg.sources && msg.sources.length > 0 && <SourceLinks sources={msg.sources} />}
+                {isAnswer(msg) && msg.grounded === false && (
+                  <p className="text-xs text-[#64748B] mt-2">{NAMES_NO_PASSAGE}</p>
+                )}
               </div>
               {isUserMessage(msg) && (
                 <div className="w-8 h-8 bg-[#F1F4FF] rounded-lg flex items-center justify-center shrink-0">

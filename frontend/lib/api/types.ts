@@ -514,6 +514,8 @@ export interface ChatSource {
   attachment_id: string | null;
   content: string;
   title: string;
+  /** The passage's number, which the answer names it by, as `[2]`; null in answers stored before answers named passages. */
+  number?: number | null;
 }
 
 export interface ChatMessagePublic {
@@ -522,6 +524,11 @@ export interface ChatMessagePublic {
   role: string;
   content: string;
   sources: ChatSource[] | null;
+  /**
+   * Whether the answer names a passage of the hub. Null (or absent) is "not stated": a "not found" sentence, a
+   * question, or an answer stored before answers named passages.
+   */
+  grounded?: boolean | null;
   created_at: string;
   updated_at: string;
 }
@@ -540,11 +547,11 @@ export interface ChatMessageCreatePayload {
 }
 
 /**
- * One server-sent event while an answer streams. `sources` arrives first,
- * then `token`s, then exactly one of `done` or `error`.
+ * One server-sent event while an answer streams: `token`s, then `sources` (the passages the answer named) once it
+ * is whole, then exactly one of `done` or `error`. A "not found" answer has no `sources`.
  */
 export type ChatStreamEvent =
   | { type: "sources"; sources?: ChatSource[] | null }
   | { type: "token"; content?: string | null }
-  | { type: "done"; message_id?: string | null }
+  | { type: "done"; message_id?: string | null; grounded?: boolean | null }
   | { type: "error"; content?: string | null };

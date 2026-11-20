@@ -28,6 +28,7 @@ from collections import defaultdict
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from uuid import UUID
 
 from sqlalchemy import select, text
 from sqlalchemy.engine import make_url
@@ -152,8 +153,13 @@ def report(results: list[tuple[Question, dict[str, bool]]]) -> str:
 
 
 @asynccontextmanager
-async def indexed_corpus(model, database: str, *, provider: Provider = PROVIDER, answering=None):
+async def indexed_corpus(
+    model, database: str, *, provider: Provider = PROVIDER, answering=None, documents=None, storage=None
+):
     """The corpus as one hub, indexed with `model`, in the scratch database `database` made here and dropped after.
+
+    `documents` (name -> (title, HTML)) are loaded in place of the corpus, and `storage` holds the bytes of any
+    attachment the caller adds.
 
     The hub's models are the defaults of `provider`: `model` is its embedding model's client, `answering` its answering
     model's, if any. Yields the search index, the module that gives the hub's models, the database's session factory,
@@ -176,9 +182,9 @@ async def indexed_corpus(model, database: str, *, provider: Provider = PROVIDER,
             (provider,), sessions, build=lambda _, __, use: model if use is Use.embedding else answering
         )
         index = SearchIndex(
-            session_factory=sessions, extractor=DoclingExtractor(), model_giver=model_giver, storage=None
+            session_factory=sessions, extractor=DoclingExtractor(), model_giver=model_giver, storage=storage
         )
-        hub, pages = await _load_corpus(sessions, index)
+        hub, pages = await _load_corpus(sessions, index, load_corpus() if documents is None else documents)
         yield index, model_giver, sessions, hub, pages
     finally:
         await engine.dispose()
@@ -187,13 +193,15 @@ async def indexed_corpus(model, database: str, *, provider: Provider = PROVIDER,
         await admin.dispose()
 
 
-async def _load_corpus(sessions, index: SearchIndex) -> tuple[Hub, dict[str, Page]]:
+async def _load_corpus(
+    sessions, index: SearchIndex, documents: dict[str, tuple[str, str]]
+) -> tuple[Hub, dict[str, Page]]:
     async with sessions() as session:
         hub = Hub(name="Measuring word search")
         session.add(hub)
         await session.flush()
         pages = {
-            name: Page(hub_id=hub.id, title=title, content=html) for name, (title, html) in load_corpus().items()
+            name: Page(hub_id=hub.id, title=title, content=html) for name, (title, html) in documents.items()
         }
         session.add_all(pages.values())
         await session.flush()
@@ -219,7 +227,8 @@ async def _measure(model, questions: list[Question]) -> list[tuple[Question, dic
         return await _ask(index, sessions, hub, pages, questions)
 
 
-async def _ask(index, sessions, hub, pages, questions: list[Question]) -> list[tuple[Question, dict[str, bool]]]:
+async def expected_passages(sessions, pages: dict[str, Page], questions: list[Question]) -> list[UUID]:
+    """The id of the expected passage of each of `questions`, in their order, over the corpus loaded as `pages`."""
     passages_of = defaultdict(dict)
     async with sessions() as session:
         for passage_id, page_id, content in await session.execute(
@@ -228,14 +237,20 @@ async def _ask(index, sessions, hub, pages, questions: list[Question]) -> list[t
             passages_of[page_id][passage_id] = content
     print(f"{sum(map(len, passages_of.values()))} passages in {len(pages)} documents, {len(questions)} questions")
 
-    results = []
+    expected = []
     for question in questions:
         if question.document not in pages:
             raise Unusable(f"the corpus has no document {question.document}")
         try:
-            expected = the_passage_holding(question.text, passages_of[pages[question.document].id])
+            expected.append(the_passage_holding(question.text, passages_of[pages[question.document].id]))
         except Unusable as unusable:
             raise Unusable(f"in the document {question.document}, {unusable}") from None
+    return expected
+
+
+async def _ask(index, sessions, hub, pages, questions: list[Question]) -> list[tuple[Question, dict[str, bool]]]:
+    results = []
+    for question, expected in zip(questions, await expected_passages(sessions, pages, questions), strict=True):
         returned = {
             "meaning, 5": await index.meaning_search(question.question, [hub.id], 5),
             "meaning, 8": await index.meaning_search(question.question, [hub.id], 8),

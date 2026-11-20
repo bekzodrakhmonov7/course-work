@@ -107,7 +107,8 @@ describe("createFakeApi answers no question from an archived hub, as the server 
 
     expect(await eventsOf(api.chat.sendMessage(session.id, { content: "What is a hub?" }))).toEqual([
       { type: "token", content: "Hello" },
-      { type: "done" },
+      { type: "sources", sources: [] },
+      { type: "done", grounded: false },
     ]);
     await expect(api.chat.createSession({ hub_id: hub.id })).resolves.toMatchObject({ hub_id: hub.id });
   });

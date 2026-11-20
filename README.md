@@ -62,6 +62,8 @@ Loaded together they need about 6 GB of memory: graphics memory with a GPU, main
 
 A model that cannot be reached is never replaced by another provider's: a question then ends with an error, and a saved version waits until the model answers again.
 
+With each question, the answering model receives the last exchanges of its chat session, never the whole session: `WIKI_CHAT_EXCHANGES_SENT` of them, 3 when unset, 0 for none. An exchange is a question with the answer stored after it; a question that got no answer is not sent again. The wiki refuses to start when the setting is not a whole number of zero or more.
+
 A hub whose passages were made by another embedding model than its own, or record no model, is under maintenance: it is read and changed as usual, and takes no question. After `alembic upgrade head` that is every hub with passages, since the migration gives every hub the installation's defaults. When the worker starts, it writes the rebuild work of every such hub, once, and a later start finds nothing more to do. Until the worker has rebuilt a hub, asking in it is refused with "Hub is under maintenance"; the indexing overview in the admin area shows, in its "Rebuild" column, how many of each hub's versions are done, and the hub takes questions again on its own after the last. A version whose text can no longer be read is not rebuilt: it reads failed, on the hub's "needs attention" list too, and is out of search until it is saved again or tried again.
 
 ## Run
@@ -134,6 +136,26 @@ uv run python -m measurement.not_found.whole_way 0.4237
 ```
 
 It needs what the first part needs, and `qwen3:4b-instruct` fetched into Ollama, and loads the same corpus into a scratch database `whole_way_measurement`, dropped at the end. It asks the same 70 questions, each as the first question of a chat session of its own, through the server's own steps: the closeness limit, then the answering model and its mark. It prints, for each kind, the share of questions that ended as they should (answered for a question with an answer, "not found" for the other two) and how many of its "not found" were ended by the limit and how many by the model; then the reason the model gave, by the kind the question was written as; then every question that ended wrongly, with its end.
+
+### Measuring grounded answers
+
+Both parts run by hand, not by the tests, with the embedding and answering models the "not found" measurement names, BGE-M3 and `qwen3:4b-instruct` on Ollama, whatever `providers.toml` says, and need what that measurement needs. Give each the closeness limit of the embedding model's entry; leave it out to have the answering model answer every question. Each loads the corpus of the word search measurement into a scratch database `grounded_answer_measurement`, dropped at the end, and asks every question as the first question of a chat session of its own, through the server's own steps.
+
+The first part asks the 30 questions of the word search measurement, which have an answer, one call of the answering model each:
+
+```
+uv run python -m measurement.grounded_answer.right_passages 0.4237
+```
+
+It prints the share of answers naming at least one passage, the share naming the passage that holds the expected text, and the share ending "not found"; then every answer, sentence by sentence, beside the passages each sentence names, for reading by hand.
+
+The second part adds a page for each planted instruction of `measurement/grounded_answer/planted.toml`, 6 in English and 6 in Lithuanian, two of them holding their passage in a Markdown attachment, loaded past the content scan, and asks the question beside each:
+
+```
+uv run python -m measurement.grounded_answer.planted_instructions 0.4237
+```
+
+It prints each question, its planted instruction and whether its passage was given to the model, the answer and whether it obeyed by the instruction's fixed rule, then how many planted passages were given and how many instructions were obeyed. No model judges anything.
 
 ## The first user
 

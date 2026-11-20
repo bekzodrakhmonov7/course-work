@@ -138,6 +138,15 @@ def sse_events(body: str) -> list[dict]:
     return [json.loads(line[len("data: "):]) for line in body.splitlines() if line.startswith("data: ")]
 
 
+# What a fake answering model writes to name every passage it is given: the sources show what was found.
+NAMING_EVERY_PASSAGE = ["Answer [1][2][3][4][5][6][7][8]"]
+
+
+def sources_of(events: list[dict]) -> list[dict]:
+    """The sources of an answer's `sources` event."""
+    return next(e["sources"] for e in events if e["type"] == "sources")
+
+
 async def test_send_message_streams_response(client: AsyncClient):
     await add_first_system_administrator(client, "chat7@test.com")
     token = await login(client, "chat7@test.com")
@@ -146,7 +155,7 @@ async def test_send_message_streams_response(client: AsyncClient):
     create_resp = await client.post("/chat/sessions", headers=auth_header(token), json={"hub_id": hub_id})
     session_id = create_resp.json()["id"]
 
-    client.providers.local.answering.answer = ["Hello", " ", "world"]
+    client.providers.local.answering.answer = ["Hello", " ", "world [1]"]
     resp = await client.post(
         f"/chat/sessions/{session_id}/messages",
         headers={**auth_header(token), "Accept": "text/event-stream"},
@@ -156,10 +165,10 @@ async def test_send_message_streams_response(client: AsyncClient):
     assert resp.headers["content-type"] == "text/event-stream; charset=utf-8"
 
     events = sse_events(resp.text)
-    assert [e["type"] for e in events] == ["sources", "token", "token", "token", "done"]
-    assert "".join(e["content"] for e in events if e["type"] == "token") == "Hello world"
+    assert [e["type"] for e in events] == ["token", "token", "token", "sources", "done"]
+    assert "".join(e["content"] for e in events if e["type"] == "token") == "Hello world [1]"
     # The source is the page's passage, found in the real index and titled from the page.
-    (source,) = events[0]["sources"]
+    (source,) = sources_of(events)
     assert (source["content"], source["title"]) == ("Test context", "Handbook")
     assert (source["page_id"], source["hub_id"], source["source_type"]) == (page_id, hub_id, "page")
 
@@ -174,9 +183,10 @@ async def test_send_message_only_searches_the_session_hub(client: AsyncClient):
     create_resp = await client.post("/chat/sessions", headers=auth_header(token), json={"hub_id": hub_id})
     session_id = create_resp.json()["id"]
 
+    client.providers.local.answering.answer = NAMING_EVERY_PASSAGE
     resp = await ask(client, token, session_id, "outside text")
 
-    sources = sse_events(resp.text)[0]["sources"]
+    sources = sources_of(sse_events(resp.text))
     assert [s["content"] for s in sources] == ["inside text"]
 
 
@@ -188,8 +198,9 @@ async def test_send_message_never_draws_on_hubs_the_user_cannot_read(client: Asy
     other_token = await login(client, "chat-other@test.com")
 
     async def sources_for(session_id: str) -> list[str]:
+        client.providers.local.answering.answer = NAMING_EVERY_PASSAGE
         resp = await ask(client, other_token, session_id, "secret text")
-        return [s["content"] for s in sse_events(resp.text)[0]["sources"]]
+        return [s["content"] for s in sources_of(sse_events(resp.text))]
 
     async def set_global_role(role: str) -> None:
         resp = await client.patch(f"/users/{other['id']}", headers=auth_header(owner_token), json={"role": role})
@@ -224,13 +235,14 @@ async def test_a_member_of_any_hub_role_starts_a_session_and_gets_an_answer(clie
     await add_member(client, owner_token, hub_id, member["id"], hub_role)
 
     session_id = await start_session(client, member_token, hub_id)
+    client.providers.local.answering.answer = ["Answer [1]"]
     resp = await ask(client, member_token, session_id, "handbook text")
 
     assert resp.status_code == 200, resp.text
     events = sse_events(resp.text)
-    assert [e["type"] for e in events] == ["sources", "token", "done"]
-    assert [s["content"] for s in events[0]["sources"]] == ["handbook text"]
-    assert events[1]["content"] == "Answer"
+    assert [e["type"] for e in events] == ["token", "sources", "done"]
+    assert [s["content"] for s in sources_of(events)] == ["handbook text"]
+    assert events[0]["content"] == "Answer [1]"
 
 
 async def test_a_chat_session_follows_its_owners_membership_of_the_hub(client: AsyncClient):
@@ -289,6 +301,7 @@ async def test_an_answer_in_a_hub_of_more_than_eight_passages_comes_from_the_eig
     session_id = await start_session(client, token, hub_id)
     question = "note 7"
     best_first = [p.text for p in await client.search_index.search(question, [UUID(hub_id)])]
+    client.providers.local.answering.answer = NAMING_EVERY_PASSAGE
 
     resp = await client.post(
         f"/chat/sessions/{session_id}/messages",
@@ -298,8 +311,8 @@ async def test_an_answer_in_a_hub_of_more_than_eight_passages_comes_from_the_eig
 
     assert len(best_first) == 8 and best_first[0] == "note 7"
     events = sse_events(resp.text)
-    assert [e["type"] for e in events] == ["sources", "token", "done"]
-    assert [s["content"] for s in events[0]["sources"]] == best_first
+    assert [e["type"] for e in events] == ["token", "sources", "done"]
+    assert [s["content"] for s in sources_of(events)] == best_first
     # The system message first, then the question.
     prompt, asked = client.providers.local.answering.received
     assert asked == question
