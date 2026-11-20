@@ -516,6 +516,19 @@ export interface ChatSource {
   title: string;
   /** The passage's number, which the answer names it by, as `[2]`; null in answers stored before answers named passages. */
   number?: number | null;
+  /** The page or attachment version the passage came from, and its number; null in sources stored before. */
+  version_id?: string | null;
+  version?: number | null;
+  /**
+   * Whether a newer version of its page or attachment has become current; worked out by the server each time the
+   * source is served, never stored. False when the version is unknown.
+   */
+  outdated?: boolean;
+  /**
+   * Whether its page ("page", also for an attachment of a deleted page) or its attachment ("attachment") is deleted;
+   * null while it is there. Worked out by the server each time the source is served.
+   */
+  gone?: "page" | "attachment" | null;
 }
 
 export interface ChatMessagePublic {

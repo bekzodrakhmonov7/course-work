@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import type { ChatMessagePublic, ChatSessionPublic } from "@/lib/api";
 import {
   answerNamingNoPassage,
@@ -137,7 +137,10 @@ describe("ChatScreen", () => {
 
     await ask("What does a hub hold?");
 
-    const chips = (await screen.findAllByTitle("Download handbook.pdf")).filter((b) => !b.closest(".chat-markdown"));
+    await screen.findByText("Hubs hold pages", { exact: false });
+    const chips = (await screen.findAllByRole("link")).filter(
+      (a) => a.textContent?.includes("handbook.pdf") && !a.closest(".chat-markdown")
+    );
     expect(chips.map((chip) => chip.textContent?.replace("attach_file", ""))).toEqual(["1 handbook.pdf", "3 handbook.pdf"]);
     expect(screen.queryByText(NAMES_NO_PASSAGE)).toBeNull();
   });
@@ -148,6 +151,7 @@ describe("ChatScreen", () => {
     const handbook = fakeChatSource({
       hub_id: hub.id,
       source_type: "attachment",
+      page_id: "p-2",
       attachment_id: "att-1",
       chunk_id: "c3",
       number: 3,
@@ -162,14 +166,160 @@ describe("ChatScreen", () => {
 
     const answer = (await screen.findByText("pages")).closest(".chat-markdown") as HTMLElement;
     expect(answer.querySelector("strong")?.textContent).toBe("pages");
-    const pageLinks = [...answer.querySelectorAll("a")];
-    expect(pageLinks.map((a) => [a.textContent, a.getAttribute("href")])).toEqual([["1", `/hubs/${hub.id}/pages/p-1`]]);
-    const downloads = [...answer.querySelectorAll("button")];
-    expect(downloads.map((b) => [b.textContent, b.title])).toEqual([
-      ["3", "Download handbook.pdf"],
-      ["3", "Download handbook.pdf"],
+    const links = [...answer.querySelectorAll("a")];
+    expect(links.map((a) => [a.textContent, a.getAttribute("href")])).toEqual([
+      ["1", `/hubs/${hub.id}/pages/p-1`],
+      ["3", `/hubs/${hub.id}/pages/p-2`],
+      ["3", `/hubs/${hub.id}/pages/p-2`],
     ]);
-    expect(answer.textContent).toBe("Hubs hold pages 13, not [2]. See 3(manual) and arr[1].");
+    expect(answer.querySelectorAll("button")).toHaveLength(0);
+    expect(answer.textContent).toBe("Hubs hold pages 13, not 2. See 3(manual) and arr[1].");
+  });
+
+  it("shows on pointing at a source, or on focusing it, the version its passage came from and the passage's text", async () => {
+    const { api, hub } = renderChat({ archived: false, open: true });
+    const page = fakeChatSource({
+      hub_id: hub.id,
+      page_id: "p-1",
+      chunk_id: "c1",
+      number: 1,
+      title: "Hubs",
+      content: "A hub holds pages and their files.",
+      version: 3,
+    });
+    api.state.chatReplies = groundedAnswer("Hubs hold pages [1].", [page]);
+
+    await ask("What does a hub hold?");
+
+    const answer = (await screen.findByText(/Hubs hold pages/)).closest(".chat-markdown") as HTMLElement;
+    const chip = screen.getAllByRole("link").find((a) => !answer.contains(a) && a.textContent?.includes("Hubs"))!;
+    expect(chip.textContent?.replace("description", "")).toBe("1 Hubs");
+    expect(screen.queryByRole("tooltip")).toBeNull();
+
+    fireEvent.mouseEnter(chip);
+    expect(screen.getByRole("tooltip").textContent).toBe("Version 3A hub holds pages and their files.");
+    fireEvent.mouseLeave(chip);
+    expect(screen.queryByRole("tooltip")).toBeNull();
+
+    const number = answer.querySelector("a")!;
+    fireEvent.focus(number);
+    expect(screen.getByRole("tooltip").textContent).toBe("Version 3A hub holds pages and their files.");
+    fireEvent.blur(number);
+    expect(screen.queryByRole("tooltip")).toBeNull();
+  });
+
+  it("shows the popover of a source stored without a version with the passage's text alone", async () => {
+    const hubId = "hub-docs";
+    renderChat({
+      archived: false,
+      open: true,
+      storedSources: [
+        fakeChatSource({ hub_id: hubId, page_id: "p-1", number: null, title: "About hubs page", content: "Hubs hold pages." }),
+      ],
+    });
+
+    fireEvent.mouseEnter((await screen.findByText("About hubs page")).closest("a")!);
+
+    expect(screen.getByRole("tooltip").textContent).toBe("Hubs hold pages.");
+  });
+
+  it("marks with a dot the sources whose version is no longer current, and only those, the popover still saying only the version", async () => {
+    const hubId = "hub-docs";
+    renderChat({
+      archived: false,
+      open: true,
+      storedSources: [
+        fakeChatSource({ hub_id: hubId, chunk_id: "c1", number: 1, title: "Hub rules", version: 2, outdated: true, content: "Old." }),
+        fakeChatSource({ hub_id: hubId, chunk_id: "c2", number: 2, title: "Page rules", version: 4, outdated: false }),
+      ],
+    });
+
+    const changed = await screen.findByRole("link", { name: /Hub rules/ });
+    const current = screen.getByRole("link", { name: /Page rules/ });
+    expect(within(changed).getByLabelText("Changed since this answer")).toBeTruthy();
+    expect(within(current).queryByLabelText("Changed since this answer")).toBeNull();
+    fireEvent.mouseEnter(changed);
+    expect(screen.getByRole("tooltip").textContent).toBe("Version 2Old.");
+  });
+
+  it("leads from a source and its number to the wiki view of the page as it is, an attachment's to the page it belongs to, downloading nothing", async () => {
+    const { api, hub } = renderChat({ archived: false, open: true });
+    const page = fakeChatSource({
+      hub_id: hub.id,
+      page_id: "p-1",
+      chunk_id: "c1",
+      number: 1,
+      title: "Hubs",
+      content: "A hub holds the pages and files of one team, kept apart from the pages of every other team.",
+    });
+    const handbook = fakeChatSource({
+      hub_id: hub.id,
+      source_type: "attachment",
+      page_id: "p-2",
+      attachment_id: "att-1",
+      chunk_id: "c2",
+      number: 2,
+      title: "handbook.pdf",
+      content: "The handbook says a hub holds pages.",
+    });
+    api.state.chatReplies = groundedAnswer("Hubs hold pages [1] and files [2].", [page, handbook]);
+
+    await ask("What does a hub hold?");
+
+    await screen.findByText("Hubs hold pages", { exact: false });
+    const hrefs = screen
+      .getAllByRole("link")
+      .filter((a) => a.closest(".chat-markdown") || /Hubs|handbook\.pdf/.test(a.textContent ?? ""))
+      .map((a) => [a.textContent?.replace(/description|attach_file/, ""), a.getAttribute("href")]);
+    expect(hrefs).toEqual([
+      ["1", `/hubs/${hub.id}/pages/p-1`],
+      ["2", `/hubs/${hub.id}/pages/p-2`],
+      ["1 Hubs", `/hubs/${hub.id}/pages/p-1`],
+      ["2 handbook.pdf", `/hubs/${hub.id}/pages/p-2`],
+    ]);
+    expect(screen.queryAllByRole("button").filter((b) => /handbook|^\d+$/.test(b.textContent ?? ""))).toEqual([]);
+  });
+
+  it("shows a source whose page or attachment is deleted, and its number, as no link, the popover keeping the text and saying which is deleted", async () => {
+    const { api, hub } = renderChat({ archived: false, open: true });
+    const page = fakeChatSource({
+      hub_id: hub.id,
+      page_id: "p-1",
+      chunk_id: "c1",
+      number: 1,
+      title: "Hubs",
+      content: "A hub holds pages.",
+      version: 3,
+      gone: "page",
+    });
+    const handbook = fakeChatSource({
+      hub_id: hub.id,
+      source_type: "attachment",
+      page_id: "p-2",
+      attachment_id: "att-1",
+      chunk_id: "c2",
+      number: 2,
+      title: "handbook.pdf",
+      content: "The handbook says so.",
+      gone: "attachment",
+    });
+    const kept = fakeChatSource({ hub_id: hub.id, page_id: "p-3", chunk_id: "c3", number: 3, title: "Rules" });
+    api.state.chatReplies = groundedAnswer("Hubs hold pages [1] and files [2], by rules [3].", [page, handbook, kept]);
+
+    await ask("What does a hub hold?");
+
+    const answer = (await screen.findByText(/Hubs hold pages/)).closest(".chat-markdown") as HTMLElement;
+    const links = screen.getAllByRole("link").map((a) => a.textContent?.replace(/description|attach_file/, ""));
+    expect(links.filter((t) => /Hubs|handbook|Rules|^\d$/.test(t ?? ""))).toEqual(["3", "3 Rules"]);
+
+    const chip = [...document.querySelectorAll<HTMLElement>("span[tabindex]")].find((c) => c.textContent?.includes("Hubs"))!;
+    fireEvent.mouseEnter(chip);
+    expect(screen.getByRole("tooltip").textContent).toBe("Version 3A hub holds pages.Page deleted");
+    fireEvent.mouseLeave(chip);
+
+    const number = within(answer).getByText("2");
+    fireEvent.focus(number);
+    expect(screen.getByRole("tooltip").textContent).toBe("The handbook says so.Attachment deleted");
   });
 
   it("shows an answer that is still arriving as plain text with its numbers as written", async () => {
@@ -188,6 +338,63 @@ describe("ChatScreen", () => {
     expect((await screen.findByText(/Hubs hold pages \[1\]/)).querySelector("a, button")).toBeNull();
   });
 
+  it("sets apart a number of a complete answer that names no source, not as a link, and says it is not in the documentation", async () => {
+    const { api, hub } = renderChat({ archived: false, open: true });
+    const page = fakeChatSource({ hub_id: hub.id, page_id: "p-1", chunk_id: "c1", number: 1, title: "Hubs", content: "" });
+    api.state.chatReplies = groundedAnswer("Hubs hold **pages** [1], files [7] and [9](x). Use `arr[7]`.", [page]);
+
+    await ask("What does a hub hold?");
+
+    const answer = (await screen.findByText("pages")).closest(".chat-markdown") as HTMLElement;
+    const invented = screen.getAllByTitle("Not in the documentation");
+    expect(invented.map((n) => [n.textContent, n.getAttribute("aria-label"), n.closest("a, button")])).toEqual([
+      ["7", "7: Not in the documentation", null],
+      ["9", "9: Not in the documentation", null],
+    ]);
+    expect([...answer.querySelectorAll("a")].map((a) => [a.textContent, a.getAttribute("href")])).toEqual([
+      ["1", `/hubs/${hub.id}/pages/p-1`],
+    ]);
+    expect(answer.textContent).toBe("Hubs hold pages 1, files 7 and 9(x). Use arr[7].");
+    expect(screen.queryByText(NAMES_NO_PASSAGE)).toBeNull();
+  });
+
+  it("shows under an answer naming no passage the note, and sets apart the number it invented", async () => {
+    const { api } = renderChat({ archived: false, open: true });
+    api.state.chatReplies = answerNamingNoPassage("Hubs are great [4].");
+
+    await ask("Are hubs good?");
+
+    expect(await screen.findByText(NAMES_NO_PASSAGE)).toBeTruthy();
+    expect(screen.getByTitle("Not in the documentation").textContent).toBe("4");
+  });
+
+  it("sets apart no number of an answer still arriving or stored before answers named passages", async () => {
+    const { api } = signedInFakeApi();
+    const message = (id: string, content: string): ChatMessagePublic => ({
+      id,
+      session_id: "s1",
+      role: "assistant",
+      content,
+      sources: null,
+      created_at: "",
+      updated_at: "",
+    });
+    renderWithApi(
+      <ChatPanel
+        messages={[message("a0", "Stored before [5]."), message("a1", "Arriving [6]")]}
+        status="streaming"
+        streamingId="a1"
+        error={null}
+        onSend={() => {}}
+      />,
+      api
+    );
+
+    expect(await screen.findByText("Stored before [5].")).toBeTruthy();
+    expect(screen.getByText(/Arriving \[6\]/)).toBeTruthy();
+    expect(screen.queryByTitle("Not in the documentation")).toBeNull();
+  });
+
   it("says under an answer that names no passage that it names none, and shows no sources", async () => {
     const { api } = renderChat({ archived: false, open: true });
     api.state.chatReplies = answerNamingNoPassage("Hubs are great.");
@@ -196,7 +403,7 @@ describe("ChatScreen", () => {
 
     expect(await screen.findByText(NAMES_NO_PASSAGE)).toBeTruthy();
     expect(screen.getByText("Hubs are great.")).toBeTruthy();
-    expect(screen.queryAllByRole("button").filter((b) => b.title.startsWith("Download"))).toEqual([]);
+    expect(screen.queryAllByRole("link").filter((a) => a.closest(".chat-markdown"))).toEqual([]);
   });
 
   it("shows an answer stored before answers named passages with its sources merged as before, one chip per attachment", async () => {
@@ -213,7 +420,7 @@ describe("ChatScreen", () => {
     });
 
     await screen.findByText("A hub is a space.");
-    expect(screen.getAllByTitle("Download handbook.pdf")).toHaveLength(1);
+    expect(screen.getAllByText("handbook.pdf", { exact: false })).toHaveLength(1);
     expect(screen.getByText("About hubs page")).toBeTruthy();
   });
 

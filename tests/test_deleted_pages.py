@@ -139,8 +139,11 @@ async def test_a_question_the_page_answered_finds_nothing_while_it_is_deleted_an
     await _delete(client, admin, hub_id, top)
 
     assert await _ask(client, ann, session_id, "tea ceremony") == []
-    # The old answer, and the sources it cited, are as they were.
+    # The old answer, and the sources it cited, are as they were, only now gone with their page.
     after = (await client.get(f"/chat/sessions/{session_id}", headers=auth_header(ann))).json()["messages"]
+    assert [s["gone"] for s in after[1]["sources"]] == ["page", "page"]
+    for source in after[1]["sources"]:
+        source["gone"] = None
     assert after[: len(before)] == before
 
     assert (await _restore(client, admin, hub_id, top)).status_code == 200

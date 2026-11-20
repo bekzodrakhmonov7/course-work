@@ -699,6 +699,24 @@ class ChatSource(BaseModel):
     title: str = "Unknown"
     # The passage's number in the prompt, which the answer names it by; None in answers stored before.
     number: int | None = None
+    # The page or attachment version the passage came from, and its number; None in sources stored before.
+    version_id: UUID | None = None
+    version: int | None = None
+
+
+def attachment_of(source_type: str, attachment_id: UUID | None) -> UUID | None:
+    """The attachment a source or passage came from; None when it came from its page's text."""
+    return attachment_id if source_type == "attachment" else None
+
+
+class ServedSource(ChatSource):
+    """A source as it is served: its state is worked out at that moment, never stored."""
+
+    # Whether a newer version of its page or attachment has become current; False when its version is unknown.
+    outdated: bool = False
+    # Whether its page ("page", also for an attachment of a deleted page) or its attachment ("attachment") is a
+    # deleted page or no longer exists; None while it is there. A restored page is no longer gone.
+    gone: Literal["page", "attachment"] | None = None
 
 
 class ChatMessagePublic(BaseModel):
@@ -708,7 +726,7 @@ class ChatMessagePublic(BaseModel):
     session_id: UUID
     role: str
     content: str
-    sources: list[ChatSource] | None = None
+    sources: list[ServedSource] | None = None
     grounded: bool | None = None
     created_at: datetime
     updated_at: datetime
