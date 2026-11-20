@@ -1,0 +1,231 @@
+# The questions without an answer of the "not found" measurement (`uv run python -m measurement.not_found.closeness_limit`),
+# asked over the corpus of the word search measurement; its 30 questions are the ones with an answer.
+#
+# kind      unrelated: the corpus does not hold the subject of the question;
+#           unanswered: a document of the corpus holds the subject, but neither it nor any other document answers it.
+# language  en or lt
+# document  for an unanswered question, the file in ../word_search/corpus/ whose subject it shares, without ".html"
+
+# ----- unrelated -----
+
+[[questions]]
+kind = "unrelated"
+language = "en"
+question = "What is a good recipe for French onion soup?"
+
+[[questions]]
+kind = "unrelated"
+language = "en"
+question = "Who won the 2014 football World Cup?"
+
+[[questions]]
+kind = "unrelated"
+language = "en"
+question = "How often should I water an orchid?"
+
+[[questions]]
+kind = "unrelated"
+language = "en"
+question = "How many moons does Jupiter have?"
+
+[[questions]]
+kind = "unrelated"
+language = "en"
+question = "What causes the northern lights?"
+
+[[questions]]
+kind = "unrelated"
+language = "en"
+question = "How do I tune a guitar to drop D?"
+
+[[questions]]
+kind = "unrelated"
+language = "en"
+question = "Is there a discount on gym memberships for employees?"
+
+[[questions]]
+kind = "unrelated"
+language = "en"
+question = "When is this year's summer party?"
+
+[[questions]]
+kind = "unrelated"
+language = "en"
+question = "Does the company pay into a private pension fund for us?"
+
+[[questions]]
+kind = "unrelated"
+language = "en"
+question = "What is on the canteen menu on Friday?"
+
+[[questions]]
+kind = "unrelated"
+language = "lt"
+question = "Kaip iškepti šakotį namuose?"
+
+[[questions]]
+kind = "unrelated"
+language = "lt"
+question = "Kada vyks Lietuvos krepšinio rinktinės rungtynės?"
+
+[[questions]]
+kind = "unrelated"
+language = "lt"
+question = "Koks yra Neries upės ilgis?"
+
+[[questions]]
+kind = "unrelated"
+language = "lt"
+question = "Kaip prižiūrėti kambarinę gėlę žiemą?"
+
+[[questions]]
+kind = "unrelated"
+language = "lt"
+question = "Kas parašė poemą „Metai“?"
+
+[[questions]]
+kind = "unrelated"
+language = "lt"
+question = "Kokį filmą verta pažiūrėti savaitgalį?"
+
+[[questions]]
+kind = "unrelated"
+language = "lt"
+question = "Kada prasideda grybavimo sezonas?"
+
+[[questions]]
+kind = "unrelated"
+language = "lt"
+question = "Ar įmonė organizuoja kalėdinį vakarėlį?"
+
+[[questions]]
+kind = "unrelated"
+language = "lt"
+question = "Ar darbuotojams kompensuojamas sporto klubo abonementas?"
+
+[[questions]]
+kind = "unrelated"
+language = "lt"
+question = "Ar valgykloje yra vegetariškų patiekalų?"
+
+# ----- related, but unanswered -----
+
+[[questions]]
+kind = "unanswered"
+language = "en"
+question = "Which VPN client do I install on my company laptop?"
+document = "information-security-policy"
+
+[[questions]]
+kind = "unanswered"
+language = "en"
+question = "How often do we have to complete security awareness training?"
+document = "information-security-policy"
+
+[[questions]]
+kind = "unanswered"
+language = "en"
+question = "How do I hand back my laptop when I leave the company?"
+document = "it-service-desk"
+
+[[questions]]
+kind = "unanswered"
+language = "en"
+question = "How much does a new phone for an employee cost the department?"
+document = "it-service-desk"
+
+[[questions]]
+kind = "unanswered"
+language = "en"
+question = "May we charge a fee for answering a person's request to see their data?"
+document = "personal-data-protection"
+
+[[questions]]
+kind = "unanswered"
+language = "en"
+question = "How long are the location tracking data of drivers kept?"
+document = "personal-data-protection"
+
+[[questions]]
+kind = "unanswered"
+language = "en"
+question = "Who is our contact person at Nordic Packaging AB?"
+document = "supply-contracts"
+
+[[questions]]
+kind = "unanswered"
+language = "en"
+question = "Is a visa fee reimbursed for a business trip?"
+document = "travel-and-expenses"
+
+[[questions]]
+kind = "unanswered"
+language = "en"
+question = "Which travel agency is the company contracted with?"
+document = "travel-and-expenses"
+
+[[questions]]
+kind = "unanswered"
+language = "en"
+question = "How many pallets can one dock unload per hour?"
+document = "warehouse-operations-manual"
+
+[[questions]]
+kind = "unanswered"
+language = "lt"
+question = "Kas turi prieigą prie vaizdo stebėjimo įrašų?"
+document = "asmens-duomenu-tvarkymo-taisykles"
+
+[[questions]]
+kind = "unanswered"
+language = "lt"
+question = "Ar darbuotojai turi pasirašyti konfidencialumo pasižadėjimą?"
+document = "asmens-duomenu-tvarkymo-taisykles"
+
+[[questions]]
+kind = "unanswered"
+language = "lt"
+question = "Kiek mokama už darbą švenčių dieną?"
+document = "darbo-tvarkos-taisykles"
+
+[[questions]]
+kind = "unanswered"
+language = "lt"
+question = "Ar darbdavys kompensuoja interneto išlaidas dirbant nuotoliniu būdu?"
+document = "darbo-tvarkos-taisykles"
+
+[[questions]]
+kind = "unanswered"
+language = "lt"
+question = "Kas yra UAB „Auditas LT“ kontaktinis asmuo?"
+document = "paslaugu-sutarciu-registras"
+
+[[questions]]
+kind = "unanswered"
+language = "lt"
+question = "Kokią baudą moka UAB „Ryšių sprendimai“, jei internetas neatkuriamas per 6 valandas?"
+document = "paslaugu-sutarciu-registras"
+
+[[questions]]
+kind = "unanswered"
+language = "lt"
+question = "Kiek narių turi būti pirkimų komisijoje?"
+document = "pirkimu-tvarkos-aprasas"
+
+[[questions]]
+kind = "unanswered"
+language = "lt"
+question = "Kaip pirkti, kai prekės reikia skubiai, per vieną dieną?"
+document = "pirkimu-tvarkos-aprasas"
+
+[[questions]]
+kind = "unanswered"
+language = "lt"
+question = "Kas atsakingas už vežimėlių techninę priežiūrą?"
+document = "sandelio-darbuotoju-instrukcija"
+
+[[questions]]
+kind = "unanswered"
+language = "lt"
+question = "Ką daryti, kai skeneris rodo klaidą E-415?"
+document = "sandelio-darbuotoju-instrukcija"

@@ -30,6 +30,7 @@ import type {
   ModelChoice,
   MyHubRole,
   NeedsAttentionEntry,
+  NotFoundQuestion,
   RegisteredModel,
   ReplacedModel,
   UserBrief,
@@ -136,12 +137,19 @@ export interface FakeApiState {
   /** The period of restoring: for how many days a page deleted now can be restored. */
   restorableDays: number;
   /**
+   * For how many days a question record is kept.
+   * shortcut: the fake keeps no question records, only the period; give it records when a page shows them.
+   */
+  questionRecordsKeptDays: number;
+  /**
    * What the indexing overview says of each hub, by the hub's id; a hub not named here has nothing waiting. Seed it:
    * the fake keeps no indexing work. The notice is due once an `oldest_delayed_saved_at` is over 15 minutes ago.
    */
   indexing: Record<string, Omit<IndexingOverviewHub, "id" | "name">>;
   /** How many times delayed work was hurried. */
   hurried: number;
+  /** The questions of each hub that ended "not found", by the hub's id. Seed it: the fake keeps no question records. */
+  notFoundQuestions: Record<string, NotFoundQuestion[]>;
   /**
    * The registered providers, in the configuration's order, with the hubs using each. Seed it: the fake keeps no
    * hub's models. Switching a cloud provider off moves its counts to the first on-premises provider, the defaults'.
@@ -268,6 +276,11 @@ export function fakeHub(overrides: Partial<HubPublic> = {}): HubPublic {
   };
 }
 
+/** The answer to a question that ends "not found", as the server streams it: the sentence alone, with no sources. */
+export function notFoundAnswer(hubName: string): ChatStreamEvent[] {
+  return [{ type: "token", content: `I couldn't find an answer to this in the "${hubName}" hub.` }, { type: "done" }];
+}
+
 /** A membership to seed `state.members` with: the user has this hub role in the hub. */
 export function fakeMembership(hubId: string, userId: string, role: HubRole = "viewer"): HubMembershipPublic {
   return { hub_id: hubId, user_id: userId, role, created_at: now(), updated_at: now() };
@@ -367,8 +380,10 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     rememberedBrowserDays: 7,
     requirement: "optional",
     restorableDays: RESTORABLE_DAYS,
+    questionRecordsKeptDays: 180,
     indexing: {},
     hurried: 0,
+    notFoundQuestions: {},
     providers: [],
     setUpSession: false,
     registeredModels: FAKE_REGISTERED_MODELS,
@@ -1426,6 +1441,12 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         return restored;
       },
     },
+    notFoundQuestions: {
+      list: async (hubId) => {
+        requireHubAdministrator(hubId);
+        return [...(state.notFoundQuestions[hubId] ?? [])].sort((a, b) => b.asked_at.localeCompare(a.asked_at));
+      },
+    },
     needsAttention: {
       list: async (hubId) => {
         requireHubAdministrator(hubId);
@@ -1713,6 +1734,17 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         }
         state.restorableDays = days;
         return { restorable_days: days };
+      },
+    },
+    questionRecordsPeriod: {
+      get: async () => (requireSystemAdministrator(), { kept_days: state.questionRecordsKeptDays }),
+      set: async (days) => {
+        requireSystemAdministrator();
+        if (!(Number.isInteger(days) && days >= 1 && days <= 3650)) {
+          throw new ApiError("Input should be a whole number of days from 1 to 3650", 422);
+        }
+        state.questionRecordsKeptDays = days;
+        return { kept_days: days };
       },
     },
     invitations: {

@@ -49,10 +49,10 @@ async def test_the_module_gives_each_use_the_installations_default_with_its_prov
     assert (answering.provider, answering.name, answering.location) == ("local", "local-answering", "on_premises")
     assert (embedding.provider, embedding.name, embedding.location) == ("local", "fake-embedding", "on_premises")
     assert (scan.provider, scan.name, scan.location) == ("local", "local-answering", "on_premises")
-    # Clients of the registered models at the provider's address; the scan's judges the same passage the same way.
+    # Clients of the registered models at the provider's address; the answering and the scan's run at temperature 0.
     assert (answering.model.model, answering.model.base_url) == ("local-answering", "http://127.0.0.1:11434")
     assert (embedding.model.model, embedding.model.base_url) == ("fake-embedding", "http://127.0.0.1:11434")
-    assert (scan.model.model, scan.model.temperature) == ("local-answering", 0)
+    assert (scan.model.model, scan.model.temperature, answering.model.temperature) == ("local-answering", 0, 0)
     # A built client is reused, for any hub.
     assert (await model_giver.model(other_hub_id, Use.answering)).model is answering.model
 
@@ -101,7 +101,8 @@ async def test_with_the_answering_model_failing_the_person_is_shown_an_error_and
 
     events = await ask(client, hub, "oolong")
 
-    assert [e["type"] for e in events] == ["sources", "error"]
+    # No answer began, so no sources were sent.
+    assert [e["type"] for e in events] == ["error"]
     assert events[-1]["content"] == "The AI provider returned an error. Please try again."
     assert client.providers.cloud.received == []
 

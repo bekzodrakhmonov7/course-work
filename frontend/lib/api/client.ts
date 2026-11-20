@@ -30,6 +30,7 @@ import type {
   Me,
   MyHubRole,
   NeedsAttentionEntry,
+  NotFoundQuestion,
   PageCreatePayload,
   PagePublic,
   PageUpdatePayload,
@@ -39,6 +40,7 @@ import type {
   PasswordResetPayload,
   PeriodOfRestoring,
   ProviderPublic,
+  QuestionRecordsPeriod,
   SignInPayload,
   SignInResult,
   TokenResponse,
@@ -196,6 +198,10 @@ export interface ApiClient {
     /** Rejects a held version as a whole, with a short note to its editor or none: it never becomes current. Refused in an archived hub. */
     reject(hubId: string, versionId: string, note: string | null): Promise<void>;
   };
+  notFoundQuestions: {
+    /** The hub's questions that ended "not found", newest first; hub administrators only, archived hub or not. */
+    list(hubId: string): Promise<NotFoundQuestion[]>;
+  };
   attachments: {
     upload(hubId: string, pageId: string, file: File): Promise<AttachmentPublic>;
     /** The page's attachments, newest first, for every member who reads the page. */
@@ -261,6 +267,12 @@ export interface ApiClient {
     get(): Promise<PeriodOfRestoring>;
     /** Sets it, 1 to 365 days, for deletions made from now on. Resolves with the period as it is now. */
     set(restorableDays: number): Promise<PeriodOfRestoring>;
+  };
+  questionRecordsPeriod: {
+    /** For how many days a question record is kept, for system administrators only. */
+    get(): Promise<QuestionRecordsPeriod>;
+    /** Sets it, 1 to 3650 days, for records made from now on. Resolves with the period as it is now. */
+    set(keptDays: number): Promise<QuestionRecordsPeriod>;
   };
   invitations: {
     /** Emails the address an invitation. Fails, creating nothing, when the email cannot be sent. */
@@ -505,6 +517,9 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
       reject: (hubId, versionId, note) =>
         request<void>(`/hubs/${hubId}/needs-attention/${versionId}/reject`, { method: "POST", body: json({ note }) }),
     },
+    notFoundQuestions: {
+      list: (hubId) => request<NotFoundQuestion[]>(`/hubs/${hubId}/not-found-questions`),
+    },
     attachments: {
       upload: (hubId, pageId, file) => {
         const form = new FormData();
@@ -565,6 +580,14 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
         request<PeriodOfRestoring>("/admin/period-of-restoring", {
           method: "PUT",
           body: json({ restorable_days: restorableDays }),
+        }),
+    },
+    questionRecordsPeriod: {
+      get: () => request<QuestionRecordsPeriod>("/admin/question-records-period"),
+      set: (keptDays) =>
+        request<QuestionRecordsPeriod>("/admin/question-records-period", {
+          method: "PUT",
+          body: json({ kept_days: keptDays }),
         }),
     },
     invitations: {

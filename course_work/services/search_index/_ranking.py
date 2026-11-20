@@ -33,6 +33,7 @@ class Passage:
     page_id: UUID
     hub_id: UUID
     attachment_id: UUID | None
+    page_version_id: UUID | None  # the page version a passage of a page's text came from
     attachment_version_id: UUID | None  # the attachment version a passage of an attachment came from
     source_type: str  # "page" or "attachment"
     position: int  # 0-based order within its page text or attachment
@@ -41,6 +42,40 @@ class Passage:
     # Places counted from 1 in the list of each search; None when the passage was not in that list.
     meaning_place: int | None
     word_place: int | None
+
+    def recorded(self) -> dict[str, Any]:
+        """What a question record keeps of the passage: the version it came from, its distance and its places, as
+        JSON. Not its text."""
+        return {
+            "page_version_id": str(self.page_version_id) if self.page_version_id else None,
+            "attachment_version_id": str(self.attachment_version_id) if self.attachment_version_id else None,
+            "distance": self.distance,
+            "meaning_place": self.meaning_place,
+            "word_place": self.word_place,
+        }
+
+
+class Found(list[Passage]):
+    """The passages a search gives, best first, and beside them what the two searches found before the joining:
+    the smallest distance of the meaning list (None when it was empty) and whether the word list held any passage,
+    with the closeness limit of the embedding model that searched (None when it has none).
+    """
+
+    def __init__(
+        self, passages: list[Passage], *, nearest: float | None, by_words: bool, closeness_limit: float | None = None
+    ):
+        super().__init__(passages)
+        self.nearest = nearest
+        self.by_words = by_words
+        self.closeness_limit = closeness_limit
+
+    def beyond(self, closeness_limit: float | None) -> bool:
+        """Whether the question ends "not found", unrelated, before any model reads it (docs/adr/0016): the nearest
+        passage by meaning lies farther than `closeness_limit`, or there is none, and word search found nothing.
+        Without a limit, never."""
+        if closeness_limit is None or self.by_words:
+            return False
+        return self.nearest is None or self.nearest > closeness_limit
 
 
 # A passage gets 1 / (PLACE_OFFSET + place) from each list it stands in.
@@ -172,6 +207,7 @@ def _passage(row: Any, **found: Any) -> Passage:
         page_id=row.page_id,
         hub_id=row.hub_id,
         attachment_id=row.attachment_id,
+        page_version_id=row.page_version_id,
         attachment_version_id=row.attachment_version_id,
         source_type=ChunkSourceType(row.source_type).value,
         position=row.chunk_index,
@@ -202,6 +238,7 @@ async def _rank(
             content,
             source_type,
             attachment_id,
+            page_version_id,
             attachment_version_id,
             embedding <=> :query_vec AS score
         FROM page_chunks

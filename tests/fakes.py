@@ -285,15 +285,22 @@ class FakeProviders:
             load_providers(PROVIDERS_FILE), sessions, build=lambda provider, model, use: fakes[provider.name].model(use)
         )
 
+    def set_closeness_limit(self, limit: float | None) -> None:
+        """As an installation restarted with `limit` as the closeness limit of its default embedding model."""
+        self._replace_default_embedding_model(closeness_limit=limit)
+
+    def _replace_default_embedding_model(self, **changes) -> None:
+        def replaced(model):
+            return replace(model, **changes) if model.default and model.purpose == "embedding" else model
+
+        self.model_giver.providers = tuple(
+            replace(provider, models=tuple(map(replaced, provider.models))) for provider in self.model_giver.providers
+        )
+
     def rename_default_embedding_model(self, name: str) -> None:
         """As an installation restarted with another default embedding model: the name passages record changes, the
         fake that embeds them does not."""
-        def renamed(model):
-            return replace(model, name=name) if model.default and model.purpose == "embedding" else model
-
-        self.model_giver.providers = tuple(
-            replace(provider, models=tuple(map(renamed, provider.models))) for provider in self.model_giver.providers
-        )
+        self._replace_default_embedding_model(name=name)
 
 
 def make_search_index(

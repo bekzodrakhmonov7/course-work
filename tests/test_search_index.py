@@ -1122,6 +1122,23 @@ async def test_a_question_sharing_no_word_with_the_hub_gets_the_eight_nearest_by
     assert [(p.meaning_place, p.word_place) for p in given] == [(place, None) for place in range(1, 9)]
 
 
+async def test_a_search_tells_the_nearest_distance_by_meaning_and_whether_word_search_found_any_before_the_joining(
+    sessions,
+):
+    index, hub_id = await hub_in_meaning_order(sessions, notes(3) + reports(3))
+    nearest = pytest.approx(1 - math.cos(math.radians(0.5)), abs=1e-6)  # "note n1"; vectors are stored in float32
+
+    with_words = await index.search("report r3", [hub_id], limit=1)
+    without_words = await index.search("what about zebras", [hub_id])
+
+    # "note n1", the nearest by meaning, is not given: the joining put a passage of both lists first.
+    assert [p.text for p in with_words] == ["report r1"]
+    assert (with_words.nearest, with_words.by_words) == (nearest, True)
+    assert (without_words.nearest, without_words.by_words) == (nearest, False)
+    nothing = await index.search("anything", [])
+    assert (nothing, nothing.nearest, nothing.by_words) == ([], None, False)
+
+
 # ---------- wiring: content changes made over HTTP reach the index through the worker ----------
 
 

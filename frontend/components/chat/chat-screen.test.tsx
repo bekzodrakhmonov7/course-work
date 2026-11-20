@@ -1,7 +1,7 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import type { ChatMessagePublic, ChatSessionPublic } from "@/lib/api";
-import { fakeHub, fakeHubModels, fakeMembership } from "@/lib/api/fake";
+import { fakeHub, fakeHubModels, fakeMembership, notFoundAnswer } from "@/lib/api/fake";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
 import { MAINTENANCE_CHECK_MS, WikiProviders, WikiSidebar } from "@/components/shell";
 import HubLayout from "@/app/(wiki)/hubs/[hubId]/layout";
@@ -82,6 +82,18 @@ describe("ChatScreen", () => {
     expect(await screen.findByText("A hub is a space.")).toBeTruthy();
     expect(screen.getByPlaceholderText("Ask anything...")).toBeTruthy();
     expect(screen.queryByText(/this hub is archived/i)).toBeNull();
+  });
+
+  it('shows a question that ends "not found" as an answer of one sentence without sources', async () => {
+    const { api } = renderChat({ archived: false, open: true });
+    api.state.chatReplies = notFoundAnswer("Docs");
+
+    fireEvent.change(await screen.findByPlaceholderText("Ask anything..."), { target: { value: "Who are you?" } });
+    fireEvent.submit(screen.getByPlaceholderText("Ask anything...").closest("form")!);
+
+    const sentence = await screen.findByText('I couldn\'t find an answer to this in the "Docs" hub.');
+    expect(sentence.closest(".chat-markdown")).toBeTruthy();
+    expect(screen.queryAllByRole("link").filter((link) => link.getAttribute("href")?.includes("/pages/"))).toEqual([]);
   });
 
   it("shows the chat sessions and messages of an archived hub and says it is archived in place of the question box", async () => {

@@ -36,6 +36,11 @@ export interface PeriodOfRestoring {
   restorable_days: number;
 }
 
+/** For how many days a question record is kept, as system administrators read and set it: 1 to 3650 whole days. */
+export interface QuestionRecordsPeriod {
+  kept_days: number;
+}
+
 /** The wiki-wide settings of two-step sign-in, as system administrators read and change them. */
 export interface TwoStepSignInSettings {
   /** The two-step sign-in requirement. */
@@ -385,6 +390,14 @@ export interface NeedsAttentionEntry {
   reason: string | null;
   /** What the content scan matched, each with the passage it stood in; empty for a failed version. */
   fragments: ScanFragment[];
+}
+
+/** A question of the hub that ended "not found", as its hub administrators are served it: never who asked. */
+export interface NotFoundQuestion {
+  question: string;
+  /** `unrelated`: nothing found relates to it; `unanswered`: what was found relates to it but does not answer it. */
+  reason: "unrelated" | "unanswered";
+  asked_at: string;
 }
 
 /** A deleted page as the list of deleted pages shows it. */

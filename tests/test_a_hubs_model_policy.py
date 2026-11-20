@@ -276,7 +276,7 @@ async def test_a_local_only_hub_whose_row_names_a_cloud_model_is_refused_by_the_
 
     events = await ask(client, hub, "Oolong?")
 
-    assert [e["type"] for e in events] == ["sources", "error"]
+    assert [e["type"] for e in events] == ["error"]
 
     await _write_past_the_routes(client, hub, scan_provider="cloud", scan_model="cloud-answering")
     await hub.save(page_id, "Sencha")

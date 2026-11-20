@@ -35,6 +35,7 @@ from course_work.schemas import (
     PeriodOfRestoringPublic,
     ProviderModelPublic,
     ProviderPublic,
+    QuestionRecordsPeriodPublic,
     ReindexResponse,
     TwoStepSignInSettingsChange,
     TwoStepSignInSettingsPublic,
@@ -51,6 +52,7 @@ from course_work.services.ai.providers import Provider
 from course_work.services.maintenance import under_maintenance
 from course_work.services.switching_providers import hubs_by_provider, switch_off, switch_on
 from course_work.services.pages import restorable_days, set_restorable_days
+from course_work.services.question_records import kept_days, set_kept_days
 from course_work.services.two_step_sign_in import TwoStepSignIn
 
 logger = logging.getLogger(__name__)
@@ -374,3 +376,26 @@ async def set_period_of_restoring(
     """
     await set_restorable_days(session, payload.restorable_days, by=current_user)
     return PeriodOfRestoringPublic(restorable_days=await restorable_days(session))
+
+
+@router.get("/admin/question-records-period", response_model=QuestionRecordsPeriodPublic)
+async def read_question_records_period(
+    _: User = Depends(require_admin),
+    session: AsyncSession = Depends(get_db),
+) -> QuestionRecordsPeriodPublic:
+    """For how many days a question record is kept."""
+    return QuestionRecordsPeriodPublic(kept_days=await kept_days(session))
+
+
+@router.put("/admin/question-records-period", response_model=QuestionRecordsPeriodPublic)
+async def set_question_records_period(
+    payload: QuestionRecordsPeriodPublic,
+    current_user: User = Depends(require_admin),
+    session: AsyncSession = Depends(get_db),
+) -> QuestionRecordsPeriodPublic:
+    """Sets for how many days a question record is kept, 1 to 3650 days; it cannot be switched off.
+
+    It applies to records made from now on: a record made before keeps the time it was given.
+    """
+    await set_kept_days(session, payload.kept_days, by=current_user)
+    return QuestionRecordsPeriodPublic(kept_days=await kept_days(session))

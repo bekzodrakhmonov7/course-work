@@ -288,8 +288,8 @@ async def test_a_version_whose_rebuild_fails_for_good_ends_the_maintenance_and_s
         assert (status["state"], status["reason"]) == ("failed", UNREADABLE_PAGE)
         listed = (await client.get(f"/hubs/{hub.id}/needs-attention", headers=hub.admin)).json()
         assert [(entry["version_id"], entry["state"]) for entry in listed] == [(status["version_id"], "failed")]
-        # Its old passages are by the model the hub left, and no search finds them.
-        assert [e["type"] for e in await ask(client, hub, "How hot is oolong steeped?")] == ["sources", "token", "done"]
+        # Its old passages are by the model the hub left, and no search finds them: the question ends "not found".
+        assert [e["type"] for e in await ask(client, hub, "How hot is oolong steeped?")] == ["token", "done"]
         assert client.providers.local.answering.received == []
         # A later start of the worker writes no rebuild for it again.
         async with client.sessions() as session:

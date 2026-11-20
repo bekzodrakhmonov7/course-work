@@ -1,0 +1,108 @@
+"""How long question records are kept: one period for the whole wiki, set by a system administrator, 180 days until
+set. Each record is given the time until which it is kept when it is made, and the worker removes it once that time
+has passed (GLOSSARY "Question record").
+
+The period over the HTTP API; the records, which have no screen, read from the database.
+"""
+
+from datetime import timedelta
+
+import pytest
+
+from course_work.services.question_records import remove_past_their_time
+from tests.api import WikiClient, add_first_system_administrator, add_user, auth_header, login
+from tests.hubs import add_member, create_hub, remove_member
+from tests.test_archiving_hubs import archive
+from tests.test_chat import add_indexed_page, ask, start_session
+from tests.test_question_records import records
+
+PERIOD = "/admin/question-records-period"
+
+
+async def _set_period(client: WikiClient, token: str, days):
+    return await client.put(PERIOD, json={"kept_days": days}, headers=auth_header(token))
+
+
+async def test_the_period_is_180_days_until_set_and_only_a_system_administrator_reads_and_sets_it(
+    client: WikiClient,
+):
+    await add_first_system_administrator(client, "root@example.com")
+    root = await login(client, "root@example.com")
+    boris = await add_user(client, "boris@example.com")
+    await create_hub(client, root, hub_administrator_id=boris["id"])
+    hub_administrator = await login(client, "boris@example.com")
+
+    assert (await client.get(PERIOD, headers=auth_header(root))).json() == {"kept_days": 180}
+    assert (await client.get(PERIOD, headers=auth_header(hub_administrator))).status_code == 403
+    assert (await _set_period(client, hub_administrator, 7)).status_code == 403
+    assert (await client.put(PERIOD, json={"kept_days": 7})).status_code == 401
+
+    changed = await _set_period(client, root, 7)
+
+    assert (changed.status_code, changed.json()) == (200, {"kept_days": 7})
+    assert (await client.get(PERIOD, headers=auth_header(root))).json() == {"kept_days": 7}
+
+
+@pytest.mark.parametrize("days", [0, 3651, None, "", 1.5])
+async def test_a_period_outside_1_to_3650_whole_days_or_an_empty_one_is_refused(client: WikiClient, days):
+    await add_first_system_administrator(client, "root@example.com")
+    root = await login(client, "root@example.com")
+
+    assert (await _set_period(client, root, days)).status_code == 422
+    assert (await client.get(PERIOD, headers=auth_header(root))).json() == {"kept_days": 180}
+
+
+async def test_a_record_is_kept_for_the_period_in_force_when_it_is_made_and_a_later_change_does_not_move_it(
+    client: WikiClient,
+):
+    await add_first_system_administrator(client, "root@example.com")
+    root = await login(client, "root@example.com")
+    hub_id, _ = await add_indexed_page(client, root, "Handbook", "handbook text")
+    session_id = await start_session(client, root, hub_id)
+    first_asked_at = client.clock()
+    await ask(client, root, session_id, "handbook text")
+
+    await _set_period(client, root, 7)
+    client.clock.pass_(days=1)
+    await ask(client, root, session_id, "handbook text again")
+
+    first, second = await records(client)
+    assert first.kept_until == first_asked_at + timedelta(days=180)
+    assert second.kept_until == first_asked_at + timedelta(days=1 + 7)
+
+
+async def run_the_removal(client: WikiClient) -> None:
+    """What the worker does every hour of its own accord, at the test's clock."""
+    async with client.sessions() as session:
+        await remove_past_their_time(session, client.clock())
+
+
+async def test_the_worker_removes_a_record_once_its_time_has_passed_and_nothing_removes_it_before(
+    client: WikiClient,
+):
+    await add_first_system_administrator(client, "root@example.com")
+    root = await login(client, "root@example.com")
+    hub_id, _ = await add_indexed_page(client, root, "Handbook", "handbook text")
+    asker = await add_user(client, "asker@example.com")
+    await add_member(client, root, hub_id, asker["id"], "viewer")
+    token = await login(client, "asker@example.com")
+    session_id = await start_session(client, token, hub_id)
+    await ask(client, token, session_id, "handbook text")
+    client.clock.pass_(days=1)
+    await ask(client, root, await start_session(client, root, hub_id), "handbook text later")
+    first_kept_until = (await records(client))[0].kept_until
+
+    # Neither the asker's leaving nor the hub's archiving touches a record within its time, nor stops its time running.
+    assert (await client.delete(f"/chat/sessions/{session_id}", headers=auth_header(token))).status_code == 204
+    assert (await remove_member(client, root, hub_id, asker["id"])).status_code == 204
+    deactivated = await client.patch(f"/users/{asker['id']}", headers=auth_header(root), json={"is_active": False})
+    assert deactivated.status_code == 200, deactivated.text
+    assert (await archive(client, root, hub_id)).status_code == 200
+    client.clock.now = first_kept_until - timedelta(seconds=1)
+    await run_the_removal(client)
+    assert [r.question for r in await records(client)] == ["handbook text", "handbook text later"]
+
+    client.clock.now = first_kept_until
+    await run_the_removal(client)
+
+    assert [r.question for r in await records(client)] == ["handbook text later"]

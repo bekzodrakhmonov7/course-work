@@ -151,6 +151,16 @@ describe("createApiClient: requests", () => {
     expect(init.headers).toMatchObject({ Authorization: "Bearer tok-1" });
   });
 
+  it("reads the hub's not found questions with the session", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => Response.json([]));
+    const { client } = makeClient(fetchMock);
+
+    expect(await client.notFoundQuestions.list("h1")).toEqual([]);
+    const { url, init } = lastRequest(fetchMock);
+    expect(url).toBe("/api/hubs/h1/not-found-questions");
+    expect(init.headers).toMatchObject({ Authorization: "Bearer tok-1" });
+  });
+
   it("approves a held version and rejects one with a note, with the session", async () => {
     const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => new Response(null, { status: 204 }));
     const { client } = makeClient(fetchMock);
@@ -477,6 +487,19 @@ describe("createApiClient: auth", () => {
     const { url, init } = lastRequest(fetchMock);
     expect([url, init.method]).toEqual(["/api/admin/period-of-restoring", "PUT"]);
     expect(JSON.parse(init.body as string)).toEqual({ restorable_days: 90 });
+  });
+
+  it("reads and sets for how many days a question record is kept", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => jsonResponse({ kept_days: 90 }));
+    const { client } = makeClient(fetchMock);
+
+    expect(await client.questionRecordsPeriod.get()).toEqual({ kept_days: 90 });
+    expect(lastRequest(fetchMock)).toMatchObject({ url: "/api/admin/question-records-period", init: { method: "GET" } });
+
+    expect(await client.questionRecordsPeriod.set(90)).toEqual({ kept_days: 90 });
+    const { url, init } = lastRequest(fetchMock);
+    expect([url, init.method]).toEqual(["/api/admin/question-records-period", "PUT"]);
+    expect(JSON.parse(init.body as string)).toEqual({ kept_days: 90 });
   });
 
   it("signIn that needs a code says for how many days a browser is remembered, or null while remembering is off", async () => {

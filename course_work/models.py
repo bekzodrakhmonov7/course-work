@@ -601,3 +601,62 @@ class ChatMessage(TimestampMixin, Base):
     sources: Mapped[list[dict] | None] = mapped_column(JSON, nullable=True)
 
     session: Mapped["ChatSession"] = relationship("ChatSession", back_populates="messages")
+
+
+class QuestionEnd(str, enum.Enum):
+    """How a question ended."""
+
+    answered = "answered"
+    # The hub's content does not answer it; the record keeps the reason.
+    not_found = "not_found"
+    # The search or the answering model failed.
+    failed = "failed"
+    # The answer was cut short before it was whole.
+    stopped = "stopped"
+
+
+class NotFoundReason(str, enum.Enum):
+    """Why a question ended "not found"."""
+
+    # Nothing found relates to the question.
+    unrelated = "unrelated"
+    # What was found relates to it but does not answer it.
+    unanswered = "unanswered"
+
+
+class QuestionRecord(Base):
+    """The organisation's account of one question asked in a chat session (GLOSSARY "Question record").
+
+    Written once, when the question ends, and never changed. It points at no chat session: it stays when the
+    asker deletes theirs, leaves the hub or is deactivated. The worker removes it for good once `kept_until` has passed.
+    """
+
+    __tablename__ = "question_records"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    asker_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    hub_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("hubs.id"), index=True)
+    question: Mapped[str] = mapped_column(Text)
+    # Each passage given to the answering model, best first, as `{"page_version_id", "attachment_version_id",
+    # "distance", "meaning_place", "word_place"}`; the passage's text is not copied.
+    found: Mapped[list] = mapped_column(JSON)
+    # The answer as far as it arrived: whole unless the question was stopped or failed.
+    answer: Mapped[str] = mapped_column(Text)
+    # The name of the answering model; None when no model was asked.
+    model: Mapped[str | None] = mapped_column(String(255))
+    asked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    took_ms: Mapped[int] = mapped_column(Integer)
+    end: Mapped[QuestionEnd] = mapped_column(Enum(QuestionEnd, native_enum=False, length=16))
+    # Set exactly when the question ended "not found".
+    reason: Mapped[NotFoundReason | None] = mapped_column(Enum(NotFoundReason, native_enum=False, length=16))
+    # Until when it is kept: the period in force when it is made, counted from `asked_at`, and never changed.
+    kept_until: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+
+
+class QuestionRecordsPeriod(Base):
+    """For how many days a question record is kept, wiki-wide. One row at most, with id 1; none means it was never set."""
+
+    __tablename__ = "question_records_period"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    days: Mapped[int] = mapped_column(Integer)

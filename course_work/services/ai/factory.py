@@ -42,9 +42,10 @@ def build_client(provider: Provider, model: str, use: Use) -> Any:
         kwargs[key_kwarg] = provider.key_file.read_text(encoding="utf-8").strip()
     if base_url_kwarg and (address := provider.address or kind.default_base_url):
         kwargs[base_url_kwarg] = address
-    if use is Use.scan:
-        # A verdict, not prose: the same passage is judged the same way each time.
+    # 0, so the same question over the same sources is answered, and the same passage judged, the same way each time;
+    # none for a model registered as refusing one (`takes_no_temperature`), for answering and the scan alike.
+    if use is not Use.embedding and not any(
+        m.name == model and m.purpose == "answering" and m.takes_no_temperature for m in provider.models
+    ):
         kwargs["temperature"] = 0
-    elif use is Use.answering and kind.default_temperature is not None:
-        kwargs["temperature"] = kind.default_temperature
     return _resolve_class(class_path)(**kwargs)

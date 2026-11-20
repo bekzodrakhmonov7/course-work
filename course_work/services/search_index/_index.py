@@ -29,7 +29,7 @@ from course_work.services.attachments import is_searchable
 from course_work.services.content_scan import Fragment, ask_the_model, not_approved, scan
 
 from ._extractor import ExtractionError
-from ._ranking import Passage, joined_by_place, nearest_passages, passages_holding_words
+from ._ranking import Found, Passage, joined_by_place, nearest_passages, passages_holding_words
 from ._vectors import pad_vector
 from ._words import words
 
@@ -86,11 +86,12 @@ class SyncOutcome:
 
 class _Query(NamedTuple):
     """A question in searchable form: its vector padded to the stored width, its real length, and the embedding model
-    that made it."""
+    that made it with its closeness limit."""
 
     vector: list[float]
     dimension: int
     model: Choice
+    closeness_limit: float | None
 
 
 class QuestionNotEmbedded(Exception):
@@ -221,14 +222,15 @@ class SearchIndex:
 
     # ----- finding passages -----
 
-    async def search(self, question: str, hub_ids: Iterable[UUID], limit: int = PASSAGES_GIVEN) -> list[Passage]:
+    async def search(self, question: str, hub_ids: Iterable[UUID], limit: int = PASSAGES_GIVEN) -> Found:
         """The `limit` best passages within `hub_ids` by meaning and by words together, best first.
 
         The hubs must share one embedding model, which turns the question into searchable form; given hubs of more
         than one, it raises ValueError. Both searches get `question` as it is; the `CANDIDATES` best of each are
         joined by place (`_ranking.joined_by_place`). Each passage tells its place
-        in each list. The caller decides which hubs the asker may read. Returns
-        nothing for an empty hub set, asking no model.
+        in each list, and the result tells what the two lists held before the
+        joining and the closeness limit of the hubs' embedding model (`Found`). The caller decides which hubs the asker
+        may read. Returns nothing for an empty hub set, asking no model.
         Unlike sync, a provider error (as `QuestionNotEmbedded`) or a database error here is raised, so nothing is
         ever given from word search alone: the caller must be able to tell
         "nothing relevant" from "could not look".
@@ -236,7 +238,7 @@ class SearchIndex:
         hub_ids = list(hub_ids)
         query = await self._query(question, hub_ids)
         if query is None:
-            return []
+            return Found([], nearest=None, by_words=False)
         async with self._sessions() as session:
             by_meaning = await nearest_passages(
                 session, hub_ids, query.vector, query.dimension, query.model, CANDIDATES
@@ -244,7 +246,12 @@ class SearchIndex:
             by_words = await passages_holding_words(
                 session, hub_ids, words(question), query.dimension, query.model, CANDIDATES
             )
-        return joined_by_place(by_meaning, by_words, limit)
+        return Found(
+            joined_by_place(by_meaning, by_words, limit),
+            nearest=by_meaning[0].distance if by_meaning else None,
+            by_words=bool(by_words),
+            closeness_limit=query.closeness_limit,
+        )
 
     async def meaning_search(self, question: str, hub_ids: Iterable[UUID], limit: int) -> list[Passage]:
         """The `limit` passages nearest in meaning to `question` within `hub_ids`, nearest first.
@@ -292,7 +299,9 @@ class SearchIndex:
             raise QuestionNotEmbedded(f"embedding provider failed ({type(exc).__name__})") from None
         # Stored vectors are padded to one width and remember their real length,
         # so the query is padded the same way and matched on its real length.
-        return _Query(pad_vector(raw_vector), len(raw_vector), Choice(given[0].provider, given[0].name))
+        return _Query(
+            pad_vector(raw_vector), len(raw_vector), Choice(given[0].provider, given[0].name), given[0].closeness_limit
+        )
 
     # ----- implementation -----
 

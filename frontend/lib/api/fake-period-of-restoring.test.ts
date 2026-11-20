@@ -48,6 +48,20 @@ describe("the fake API holds the period of restoring as the server does", () => 
     expect(await as(root).periodOfRestoring.get()).toEqual({ restorable_days: 365 });
   });
 
+  it("holds for how many days a question record is kept: 180 until set, 1 to 3650, a system administrator's only", async () => {
+    const { as, root, hubAdministrator } = wiki();
+
+    expect(await as(root).questionRecordsPeriod.get()).toEqual({ kept_days: 180 });
+    await expect(as(hubAdministrator).questionRecordsPeriod.get()).rejects.toMatchObject({ status: 403 });
+    await expect(as(hubAdministrator).questionRecordsPeriod.set(7)).rejects.toMatchObject({ status: 403 });
+    for (const days of [0, 3651, 1.5]) {
+      await expect(as(root).questionRecordsPeriod.set(days)).rejects.toMatchObject({ status: 422 });
+    }
+
+    expect(await as(root).questionRecordsPeriod.set(3650)).toEqual({ kept_days: 3650 });
+    expect(await as(root).questionRecordsPeriod.get()).toEqual({ kept_days: 3650 });
+  });
+
   it("dates a deletion by the period in force when the page is deleted, and tells every user the period", async () => {
     const { as, hub, before, after, root, hubAdministrator } = wiki();
     await as(hubAdministrator).pages.remove(hub.id, before.id);

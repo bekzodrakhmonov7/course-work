@@ -174,11 +174,7 @@ async def test_send_message_only_searches_the_session_hub(client: AsyncClient):
     create_resp = await client.post("/chat/sessions", headers=auth_header(token), json={"hub_id": hub_id})
     session_id = create_resp.json()["id"]
 
-    resp = await client.post(
-        f"/chat/sessions/{session_id}/messages",
-        headers={**auth_header(token), "Accept": "text/event-stream"},
-        json={"content": "outside text"},
-    )
+    resp = await ask(client, token, session_id, "outside text")
 
     sources = sse_events(resp.text)[0]["sources"]
     assert [s["content"] for s in sources] == ["inside text"]
@@ -192,11 +188,7 @@ async def test_send_message_never_draws_on_hubs_the_user_cannot_read(client: Asy
     other_token = await login(client, "chat-other@test.com")
 
     async def sources_for(session_id: str) -> list[str]:
-        resp = await client.post(
-            f"/chat/sessions/{session_id}/messages",
-            headers={**auth_header(other_token), "Accept": "text/event-stream"},
-            json={"content": "secret text"},
-        )
+        resp = await ask(client, other_token, session_id, "secret text")
         return [s["content"] for s in sse_events(resp.text)[0]["sources"]]
 
     async def set_global_role(role: str) -> None:
@@ -288,41 +280,6 @@ async def test_the_database_refuses_a_chat_session_without_a_hub(client: AsyncCl
         db.add(ChatSession(user_id=UUID(user["id"]), hub_id=None))
         with pytest.raises(IntegrityError):
             await db.commit()
-
-
-async def test_send_message_no_results_returns_canned_message(client: AsyncClient):
-    """State Machine: NO_RESULTS state — when no passages are found, return canned message without LLM."""
-    await add_first_system_administrator(client, "chat10@test.com")
-    token = await login(client, "chat10@test.com")
-
-    hub = await create_hub(client, token, "Empty hub")
-    create_resp = await client.post("/chat/sessions", headers=auth_header(token), json={"hub_id": hub["id"]})
-    session_id = create_resp.json()["id"]
-
-    # The session's hub has no pages, so the search finds no passages.
-    resp = await client.post(
-        f"/chat/sessions/{session_id}/messages",
-        headers={**auth_header(token), "Accept": "text/event-stream"},
-        json={"content": "What is the meaning of life?"},
-    )
-    assert resp.status_code == 200
-    body = resp.text
-
-    # SSE events: sources (empty) + token (canned message) + done
-    assert 'sources' in body
-    assert 'token' in body
-    assert 'done' in body
-    assert "couldn't find any relevant information" in body
-    # The answering model is not asked.
-    assert client.providers.local.answering.received == []
-
-    # Verify the canned message is persisted in chat history
-    get_resp = await client.get(f"/chat/sessions/{session_id}", headers=auth_header(token))
-    messages = get_resp.json()["messages"]
-    assistant_msgs = [m for m in messages if m["role"] == "assistant"]
-    assert len(assistant_msgs) == 1
-    assert "couldn't find any relevant information" in assistant_msgs[0]["content"]
-    assert assistant_msgs[0]["sources"] == []
 
 
 async def test_an_answer_in_a_hub_of_more_than_eight_passages_comes_from_the_eight_best_first(client: AsyncClient):

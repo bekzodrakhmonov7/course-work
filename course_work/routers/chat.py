@@ -2,18 +2,31 @@
 
 import json
 import logging
+import time
 import uuid
-from typing import AsyncGenerator
+from datetime import datetime, timedelta
+from typing import AsyncGenerator, Callable
 
+import anyio
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from course_work.deps import get_current_user, get_db, get_hub_access, get_model_giver, get_search_index
+from course_work.deps import get_current_user, get_db, get_hub_access, get_model_giver, get_now, get_search_index
 from course_work.hub_access import HubAccess, HubAccessRefused, HubUnderMaintenance
-from course_work.models import ChatMessage, ChatMessageRole, ChatSession, HubMembership, User
+from course_work.models import (
+    ChatMessage,
+    ChatMessageRole,
+    ChatSession,
+    Hub,
+    HubMembership,
+    NotFoundReason,
+    QuestionEnd,
+    QuestionRecord,
+    User,
+)
 from course_work.schemas import (
     ChatMessageCreate,
     ChatMessagePublic,
@@ -25,7 +38,8 @@ from course_work.schemas import (
 )
 from course_work.services.ai.factory import Use
 from course_work.services.ai.model_giver import ModelGiver
-from course_work.services.rag.ai_retrieval import NO_RESULTS_MESSAGE, retrieve_context, stream_answer
+from course_work.services.question_records import kept_days
+from course_work.services.rag.ai_retrieval import NOT_FOUND_SENTENCE, NotFound, retrieve_context, stream_answer
 from course_work.services.search_index import SearchIndex
 
 logger = logging.getLogger(__name__)
@@ -63,17 +77,30 @@ async def _chat_session_or_404(db: AsyncSession, session_id: uuid.UUID, user: Us
     return session
 
 
-async def _stream_chat_response(
+async def stream_chat_response(
     search_index: SearchIndex,
     model_giver: ModelGiver,
     session: AsyncSession,
     hub_access: HubAccess,
     chat_session: ChatSession,
     user_message: ChatMessage,
+    asked_at: datetime,
 ) -> AsyncGenerator[str, None]:
-    # Flow: load history → retrieve context → stream LLM answer (or canned no-results)
+    # Flow: load history → retrieve context → stream LLM answer, or the sentence of "not found"
     # Whether the answer may go on is asked before each part of it is sent or kept.
     hub_id = chat_session.hub_id
+    started = time.monotonic()
+    # The question record, filled in as the question goes. A question that reaches no end of its own was cut short:
+    # the asker left, or lost the hub while the answer arrived.
+    record = QuestionRecord(
+        asker_id=chat_session.user_id,
+        hub_id=hub_id,
+        question=user_message.content,
+        found=[],
+        answer="",
+        asked_at=asked_at,
+        end=QuestionEnd.stopped,
+    )
 
     try:
         result = await session.scalars(
@@ -82,6 +109,8 @@ async def _stream_chat_response(
             .order_by(ChatMessage.created_at.asc())
         )
         history = list(result)
+        # The sentence of "not found" names the hub as it is when the question is asked.
+        hub_name = await session.scalar(select(Hub.name).where(Hub.id == hub_id))
 
         passages, sources = await retrieve_context(
             search_index=search_index,
@@ -89,69 +118,81 @@ async def _stream_chat_response(
             query=user_message.content,
             hub_id=chat_session.hub_id,
         )
+        record.found = [passage.recorded() for passage in passages]
 
         if stopped := await hub_access.answer_stopped_by(hub_id):
             yield _stopped(stopped)
             return
-        yield f"data: {json.dumps({'type': 'sources','sources': [s.model_dump(mode='json') for s in sources]})}\n\n"
 
-        if not passages:
-            full_response = NO_RESULTS_MESSAGE
-            event = ChatStreamEvent(type="token", content=full_response)
-            yield f"data: {event.model_dump_json()}\n\n"
-
-            assistant_msg = ChatMessage(
-                session_id=chat_session.id,
-                role=ChatMessageRole.assistant,
-                content=full_response,
-                sources=[],
-            )
-            session.add(assistant_msg)
-            await session.commit()
-            await session.refresh(assistant_msg)
-
-            event = ChatStreamEvent(type="done", message_id=assistant_msg.id)
-            yield f"data: {event.model_dump_json()}\n\n"
-            return
-
+        reason = None
         full_response = ""
-        try:
-            # Asked immediately before the request; a model that is not given or fails is never replaced by another.
-            answering = await model_giver.model(hub_id, Use.answering)
-            async for token in stream_answer(answering.model, passages, history):
-                if stopped := await hub_access.answer_stopped_by(hub_id):
-                    yield _stopped(stopped)
-                    return
-                full_response += token
-                event = ChatStreamEvent(type="token", content=token)
-                yield f"data: {event.model_dump_json()}\n\n"
-        except Exception as exc:
-            # The type only: a provider's message may quote what it was sent.
-            logger.warning("The answering model failed: %s", type(exc).__name__)
-            yield f"data: {json.dumps({'type': 'error', 'content': 'The AI provider returned an error. Please try again.'})}\n\n"
-            return
+        sent_sources = []  # the stored message keeps the sources the asker was sent, none if no answer came
+        # The closeness limit is the first question's only: the history holds just the question asked now. A later
+        # one is searched without the earlier exchanges and would lie far from every passage for that alone. It is the
+        # limit of the embedding model that searched, the hub's.
+        first_question = len(history) == 1
+        if not passages or (first_question and passages.beyond(passages.closeness_limit)):
+            reason = NotFoundReason.unrelated
+        else:
+            try:
+                # Asked immediately before the request; a model that is not given or fails is never replaced by another.
+                answering = await model_giver.model(hub_id, Use.answering)
+                record.model = answering.name
+                async for token in stream_answer(answering.model, passages, history):
+                    if stopped := await hub_access.answer_stopped_by(hub_id):
+                        yield _stopped(stopped)
+                        return
+                    if not full_response:  # only now is it known that an answer follows
+                        sent_sources = [s.model_dump(mode="json") for s in sources]
+                        yield f"data: {json.dumps({'type': 'sources', 'sources': sent_sources})}\n\n"
+                    full_response += token
+                    record.answer = full_response
+                    event = ChatStreamEvent(type="token", content=token)
+                    yield f"data: {event.model_dump_json()}\n\n"
+            except NotFound as not_found:
+                reason = not_found.reason
+            except Exception as exc:
+                # The type only: a provider's message may quote what it was sent.
+                logger.warning("The answering model failed: %s", type(exc).__name__)
+                record.end = QuestionEnd.failed
+                yield f"data: {json.dumps({'type': 'error', 'content': 'The AI provider returned an error. Please try again.'})}\n\n"
+                return
 
         # The unfinished answer of someone removed meanwhile, or of a hub archived or under maintenance meanwhile, is
         # not kept.
         if stopped := await hub_access.answer_stopped_by(hub_id):
             yield _stopped(stopped)
             return
+        if reason is not None:
+            full_response = record.answer = NOT_FOUND_SENTENCE.format(hub=hub_name)
+            event = ChatStreamEvent(type="token", content=full_response)
+            yield f"data: {event.model_dump_json()}\n\n"
         assistant_msg = ChatMessage(
             session_id=chat_session.id,
             role=ChatMessageRole.assistant,
             content=full_response,
-            sources=[s.model_dump(mode="json") for s in sources],
+            sources=sent_sources,
         )
         session.add(assistant_msg)
         await session.commit()
         await session.refresh(assistant_msg)
 
+        record.end, record.reason = (QuestionEnd.not_found, reason) if reason else (QuestionEnd.answered, None)
         event = ChatStreamEvent(type="done", message_id=assistant_msg.id)
         yield f"data: {event.model_dump_json()}\n\n"
 
     except Exception:
         logger.exception("Chat streaming error")
+        record.end = QuestionEnd.failed
         yield f"data: {json.dumps({'type': 'error', 'content': 'An internal error occurred. Please try again.'})}\n\n"
+    finally:
+        # Also when the asker leaves: the stream is then cancelled, or closed where it stood.
+        with anyio.CancelScope(shield=True):
+            record.took_ms = round((time.monotonic() - started) * 1000)
+            await session.rollback()  # a failure may have left the transaction unusable
+            record.kept_until = asked_at + timedelta(days=await kept_days(session))
+            session.add(record)
+            await session.commit()
 
 
 @router.get("/sessions", response_model=list[ChatSessionPublic])
@@ -233,6 +274,7 @@ async def create_chat_message(
     search_index: SearchIndex = Depends(get_search_index),
     model_giver: ModelGiver = Depends(get_model_giver),
     hub_access: HubAccess = Depends(get_hub_access),
+    now: Callable[[], datetime] = Depends(get_now),
 ):
     # Refused before anything is stored: the owner must be a member of the chat session's hub now.
     chat_session = await _chat_session_or_404(db, session_id, user)
@@ -256,6 +298,6 @@ async def create_chat_message(
 
     # Return SSE stream
     return StreamingResponse(
-        _stream_chat_response(search_index, model_giver, db, hub_access, chat_session, user_msg),
+        stream_chat_response(search_index, model_giver, db, hub_access, chat_session, user_msg, now()),
         media_type="text/event-stream",
     )

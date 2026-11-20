@@ -113,6 +113,28 @@ uv run python -m measurement.word_search
 
 It needs the Compose database and the embedding model it names itself, whatever `providers.toml` says: BGE-M3 on Ollama at `http://127.0.0.1:11434` (`EMBEDDING_MODEL` and `PROVIDER` in `measurement/word_search`), and prints that name first. The numbers recorded earlier were measured with a cloud embedding model, so those with BGE-M3 are new. It loads the invented documents of `measurement/word_search/corpus` into a scratch database `word_search_measurement`, made on the Postgres of `WIKI_DATABASE_URL` and dropped at the end, and asks the questions of `measurement/word_search/questions.toml` in three variants: meaning only with 5 passages, meaning only with 8, both searches joined with 8. It prints the share of questions whose expected passage was returned, overall and per kind of question, and the questions each variant missed. The working database is not touched.
 
+### Choosing the closeness limit
+
+The closeness limit of an embedding model is chosen by hand, not by the tests, with the embedding model the measurement of word search names, BGE-M3 on Ollama, whatever `providers.toml` says:
+
+```bash
+uv run python -m measurement.not_found.closeness_limit
+```
+
+It needs what the measurement of word search needs, and loads the same corpus into a scratch database `closeness_limit_measurement`, dropped at the end. It asks 70 questions, each searched as the first question of a chat session is: the 30 of the word search measurement, which have an answer, and the 40 of `measurement/not_found/questions.toml`, 20 whose subject the corpus does not hold (unrelated) and 20 whose subject it holds without the answer (unanswered). For every question it prints the smallest distance by meaning and whether word search found anything; then the strictest limit, with four decimals, that ends none of the questions with an answer, and the share of each kind that limit ends. It calls no answering model, so the same corpus and model print the same numbers.
+
+Enter the printed limit as `closeness_limit` on that embedding model's entry in `providers.toml` (see `providers.example.toml`) and restart the API and the worker. The limit belongs to that model alone: a question uses the limit of its hub's embedding model, and a model without one has no first step. To choose one for another embedding model, name it in `measurement/word_search` and measure again.
+
+### Measuring "not found" the whole way
+
+The second part runs by hand, not by the tests, and calls a real answering model once for every question the closeness limit does not end, up to 70 calls: the one it names itself, whatever `providers.toml` says, `qwen3:4b-instruct` on Ollama beside BGE-M3 (`ANSWERING_MODEL` in `measurement/not_found/whole_way`), and prints both names first. Give it the limit the first part printed, which it gives the embedding model as `providers.toml` would; leave the limit out to measure the answering model alone:
+
+```bash
+uv run python -m measurement.not_found.whole_way 0.4237
+```
+
+It needs what the first part needs, and `qwen3:4b-instruct` fetched into Ollama, and loads the same corpus into a scratch database `whole_way_measurement`, dropped at the end. It asks the same 70 questions, each as the first question of a chat session of its own, through the server's own steps: the closeness limit, then the answering model and its mark. It prints, for each kind, the share of questions that ended as they should (answered for a question with an answer, "not found" for the other two) and how many of its "not found" were ended by the limit and how many by the model; then the reason the model gave, by the kind the question was written as; then every question that ended wrongly, with its end.
+
 ## The first user
 
 Nobody registers themselves. A user appears in two ways only: the command below creates the first system administrator, and everyone else accepts an invitation.

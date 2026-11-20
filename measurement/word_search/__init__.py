@@ -25,6 +25,7 @@ import re
 import sys
 import tomllib
 from collections import defaultdict
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -150,35 +151,43 @@ def report(results: list[tuple[Question, dict[str, bool]]]) -> str:
     return "\n".join(lines)
 
 
-async def _measure(model, questions: list[Question]) -> list[tuple[Question, dict[str, bool]]]:
-    """Ask `questions` over the corpus in a scratch database made for this run and dropped after it."""
+@asynccontextmanager
+async def indexed_corpus(model, database: str, *, provider: Provider = PROVIDER, answering=None):
+    """The corpus as one hub, indexed with `model`, in the scratch database `database` made here and dropped after.
+
+    The hub's models are the defaults of `provider`: `model` is its embedding model's client, `answering` its answering
+    model's, if any. Yields the search index, the module that gives the hub's models, the database's session factory,
+    the hub and the corpus documents as its pages (by name).
+    """
     server = make_url(get_settings().sqlalchemy_database_url)
     admin = create_async_engine(server.set(database="postgres"), isolation_level="AUTOCOMMIT")
     async with admin.connect() as connection:
         # Left behind only by a run that was killed.
-        await connection.execute(text(f'DROP DATABASE IF EXISTS "{SCRATCH_DATABASE}"'))
-        await connection.execute(text(f'CREATE DATABASE "{SCRATCH_DATABASE}"'))
-    engine = create_async_engine(server.set(database=SCRATCH_DATABASE))
+        await connection.execute(text(f'DROP DATABASE IF EXISTS "{database}"'))
+        await connection.execute(text(f'CREATE DATABASE "{database}"'))
+    engine = create_async_engine(server.set(database=database))
     try:
         async with engine.begin() as connection:
             await connection.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
             await connection.run_sync(Base.metadata.create_all)
-        return await _ask(async_sessionmaker(engine, expire_on_commit=False), model, questions)
+        sessions = async_sessionmaker(engine, expire_on_commit=False)
+        # The measurements never scan.
+        model_giver = ModelGiver(
+            (provider,), sessions, build=lambda _, __, use: model if use is Use.embedding else answering
+        )
+        index = SearchIndex(
+            session_factory=sessions, extractor=DoclingExtractor(), model_giver=model_giver, storage=None
+        )
+        hub, pages = await _load_corpus(sessions, index)
+        yield index, model_giver, sessions, hub, pages
     finally:
         await engine.dispose()
         async with admin.connect() as connection:
-            await connection.execute(text(f'DROP DATABASE IF EXISTS "{SCRATCH_DATABASE}"'))
+            await connection.execute(text(f'DROP DATABASE IF EXISTS "{database}"'))
         await admin.dispose()
 
 
-async def _ask(sessions, model, questions: list[Question]) -> list[tuple[Question, dict[str, bool]]]:
-    index = SearchIndex(
-        session_factory=sessions,
-        extractor=DoclingExtractor(),
-        # Asked for the embedding model only: the measurement neither answers nor scans.
-        model_giver=ModelGiver((PROVIDER,), sessions, build=lambda *_: model),
-        storage=None,
-    )
+async def _load_corpus(sessions, index: SearchIndex) -> tuple[Hub, dict[str, Page]]:
     async with sessions() as session:
         hub = Hub(name="Measuring word search")
         session.add(hub)
@@ -201,7 +210,16 @@ async def _ask(sessions, model, questions: list[Question]) -> list[tuple[Questio
         outcome = await index.make_current(version.id)
         if outcome.status != "indexed":
             raise Unusable(f"the document {name} could not be indexed ({outcome.reason or outcome.status})")
+    return hub, pages
 
+
+async def _measure(model, questions: list[Question]) -> list[tuple[Question, dict[str, bool]]]:
+    """Ask `questions` over the corpus in a scratch database made for this run and dropped after it."""
+    async with indexed_corpus(model, SCRATCH_DATABASE) as (index, _, sessions, hub, pages):
+        return await _ask(index, sessions, hub, pages, questions)
+
+
+async def _ask(index, sessions, hub, pages, questions: list[Question]) -> list[tuple[Question, dict[str, bool]]]:
     passages_of = defaultdict(dict)
     async with sessions() as session:
         for passage_id, page_id, content in await session.execute(
@@ -227,10 +245,15 @@ async def _ask(sessions, model, questions: list[Question]) -> list[tuple[Questio
     return results
 
 
+def embedding_model() -> CachingQuotaWaitingEmbedding:
+    """The embedding model the measurements are made with, once the terminal is told which."""
+    print(f"Embedding model: {EMBEDDING_MODEL.name} of {PROVIDER.name} at {PROVIDER.address}")
+    return CachingQuotaWaitingEmbedding(build_client(PROVIDER, EMBEDDING_MODEL.name, Use.embedding))
+
+
 def main() -> int:
     """Run the measurement in this terminal. Returns the process's exit status."""
-    print(f"Embedding model: {EMBEDDING_MODEL.name} of {PROVIDER.name} at {PROVIDER.address}")
-    model = CachingQuotaWaitingEmbedding(build_client(PROVIDER, EMBEDDING_MODEL.name, Use.embedding))
+    model = embedding_model()
     try:
         results = asyncio.run(_measure(model, load_questions()))
     except Unusable as unusable:

@@ -2,9 +2,11 @@
 
 A provider is registered with a name, its kind (which client the wiki uses for it), its address, its location
 (`on_premises` or `cloud`, declared, never guessed), the file that holds its access key, and its models, each with
-its purpose (`answering` or `embedding`) and, for an embedding model, its dimensions. A cloud provider also carries
-the reference of its data-processing agreement and, outside the EEA, its transfer mechanism. One on-premises
-answering model and one on-premises embedding model are marked `default = true`: the installation's defaults.
+its purpose (`answering` or `embedding`); an embedding model with its dimensions and, if it has one, its closeness
+limit (docs/adr/0016), an answering model with whether it refuses a request that names a temperature. A cloud
+provider also carries the reference of its data-processing agreement and, outside the EEA, its transfer mechanism.
+One on-premises answering model and one on-premises embedding model are marked `default = true`: the installation's
+defaults.
 
 The wiki keeps the path of a key file, never the key (SR-10); the key is read only when a client is built.
 `providers.example.toml` shows the file.
@@ -39,7 +41,6 @@ class Kind:
     llm_class_path: str | None = None
     embedding_class_path: str | None = None
     default_base_url: str | None = None
-    default_temperature: float | None = None
     llm_model_kwarg: str = "model"
     llm_key_kwarg: str | None = "api_key"
     llm_base_url_kwarg: str | None = "base_url"
@@ -53,24 +54,20 @@ KINDS: dict[str, Kind] = {
         llm_class_path="langchain_openai:ChatOpenAI",
         embedding_class_path="langchain_openai:OpenAIEmbeddings",
         default_base_url="https://api.openai.com/v1",
-        default_temperature=0.7,
     ),
     "anthropic": Kind(
         llm_class_path="langchain_anthropic:ChatAnthropic",
-        default_temperature=1.0,
     ),
     "google": Kind(
         llm_class_path="langchain_google_genai:ChatGoogleGenerativeAI",
         embedding_class_path="langchain_google_genai:GoogleGenerativeAIEmbeddings",
         llm_key_kwarg="google_api_key",
         embedding_key_kwarg="google_api_key",
-        default_temperature=1.0,
     ),
     "ollama": Kind(
         llm_class_path="langchain_ollama:ChatOllama",
         embedding_class_path="langchain_ollama:OllamaEmbeddings",
         default_base_url="http://localhost:11434",
-        default_temperature=0.7,
     ),
 }
 
@@ -83,6 +80,13 @@ class Model:
     purpose: Purpose
     dimensions: int | None = None
     default: bool = False
+    # An embedding model's: the first question of a chat session whose nearest passage by meaning lies farther than
+    # this cosine distance, and which word search finds nothing for, ends "not found" (docs/adr/0016). None: no such
+    # step.
+    closeness_limit: float | None = None
+    # An answering model's: it refuses a request that names a temperature, so none is sent, answering or scanning;
+    # otherwise both run at 0. Declared, never guessed from the name.
+    takes_no_temperature: bool = False
 
 
 @dataclass(frozen=True)
@@ -185,7 +189,21 @@ def _provider(entry: dict[str, Any], folder: Path) -> Provider:
                 f'its embedding model "{model["name"]}" has {dimensions} dimensions, more than the '
                 f"{MAX_EMBEDDING_DIM} the search index stores"
             )
-        models.append(Model(model["name"], model["purpose"], dimensions, model.get("default") is True))
+        limit = model.get("closeness_limit")
+        if limit is not None and (isinstance(limit, bool) or not isinstance(limit, int | float) or not 0 < limit <= 2):
+            raise refused(
+                f'the closeness limit of its model "{model["name"]}" is not a cosine distance above 0, up to 2'
+            )
+        models.append(
+            Model(
+                model["name"],
+                model["purpose"],
+                dimensions,
+                model.get("default") is True,
+                closeness_limit=limit,
+                takes_no_temperature=model.get("takes_no_temperature") is True,
+            )
+        )
     return Provider(
         name=name,
         kind=entry["kind"],

@@ -60,6 +60,8 @@ class GivenModel:
     provider: str
     name: str
     location: Location
+    # An embedding model's closeness limit, as registered (docs/adr/0016); None for none.
+    closeness_limit: float | None = None
 
 
 def permitted(policy: ModelPolicy, provider: Provider, switched_off: frozenset[str]) -> bool:
@@ -107,6 +109,7 @@ class ModelGiver:
             provider=provider.name,
             name=registered.name,
             location=provider.location,
+            closeness_limit=registered.closeness_limit,
         )
 
     def chosen(self, hub: Hub, use: Use) -> Choice:

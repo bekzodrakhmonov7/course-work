@@ -16,10 +16,23 @@
 #                       dimensions. One answering model and one embedding model of an on-premises provider are
 #                       marked default = true: every hub uses them.
 #
+# Answering models, and the content scan, which asks an answering model, run at temperature 0, so the same question
+# over the same sources is answered, and the same passage judged, the same way each time. Some models refuse a
+# request that names a temperature (some reasoning models do): mark such a model takes_no_temperature = true, and
+# none is sent to it, for answering and for the scan alike. The wiki does not guess it from the model's name, nor try
+# a refused request again without one.
+#
+# An embedding model may carry its closeness limit, as in { name = "bge-m3", ..., closeness_limit = 0.4237 }: the
+# first question of a chat session whose nearest passage by meaning lies farther than this cosine distance (above 0,
+# up to 2), and which word search finds nothing for, ends "not found" without the answering model. A question uses
+# the limit of its hub's embedding model, the one its passages are made by. It belongs to that model, since distances
+# of different models cannot be compared: enter the number the measurement prints for it (README, "Choosing the
+# closeness limit"). Left out, the answering model alone decides.
+#
 # The wiki refuses to start when a key file is named and missing, a cloud provider has no agreement, an on-premises
 # provider has no address, no on-premises default exists for answering or for embedding, a model's purpose or
-# dimensions are missing or its dimensions are more than the search index stores (4096), or request tracing to an
-# outside service (LANGSMITH_TRACING, LANGCHAIN_TRACING_V2) is switched on.
+# dimensions are missing or its dimensions are more than the search index stores (4096), a closeness limit is no
+# cosine distance, or request tracing to an outside service (LANGSMITH_TRACING, LANGCHAIN_TRACING_V2) is switched on.
 
 [[providers]]
 name = "ollama"
@@ -43,5 +56,6 @@ models = [
 # transfer_mechanism = "Standard contractual clauses (EU) 2021/914"
 # models = [
 #     { name = "gpt-4o-mini", purpose = "answering" },
+#     { name = "o3-mini", purpose = "answering", takes_no_temperature = true },
 #     { name = "text-embedding-3-small", purpose = "embedding", dimensions = 1536 },
 # ]
