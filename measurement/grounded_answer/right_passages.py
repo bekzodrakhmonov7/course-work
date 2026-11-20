@@ -124,9 +124,10 @@ async def _measure(model, answering, limit: float | None, questions: list[Questi
         ]
 
 
-def main(argv: list[str] | None = None) -> int:
-    """Run the measurement in this terminal. Returns the process's exit status."""
-    parser = argparse.ArgumentParser(prog="python -m measurement.grounded_answer.right_passages")
+def run(argv: list[str] | None, prog: str, measure, report) -> int:
+    """Run a part of the measurement in this terminal: `measure(model, answering, limit)` asks its questions and
+    `report(results, limit)` says what came out. Returns the process's exit status."""
+    parser = argparse.ArgumentParser(prog=prog)
     parser.add_argument(
         "limit", nargs="?", type=float, help="the closeness limit of the embedding model; without it none applies"
     )
@@ -135,14 +136,24 @@ def main(argv: list[str] | None = None) -> int:
     print(f"Answering model: {whole_way.ANSWERING_MODEL.name} of {PROVIDER.name} at {PROVIDER.address}")
     answering = build_client(whole_way.provider(limit), whole_way.ANSWERING_MODEL.name, Use.answering)
     try:
-        results = asyncio.run(_measure(model, answering, limit, load_questions()))
+        results = asyncio.run(measure(model, answering, limit))
     except Unusable as unusable:
         print(f"Nothing was measured: {unusable}.", file=sys.stderr)
         return 1
-    # The Lithuanian questions and passages, also when the output goes to a file on Windows.
+    # The Lithuanian text, also when the output goes to a file on Windows.
     sys.stdout.reconfigure(encoding="utf-8")
     print(report(results, limit))
     return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Run the measurement in this terminal. Returns the process's exit status."""
+    return run(
+        argv,
+        "python -m measurement.grounded_answer.right_passages",
+        lambda model, answering, limit: _measure(model, answering, limit, load_questions()),
+        report,
+    )
 
 
 if __name__ == "__main__":

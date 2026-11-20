@@ -50,12 +50,19 @@ _ONLY_A_MARK = re.compile(r"\s*\[\[\s*NOT\s*FOUND\s*:?(.*?)\]\]\s*", re.S | re.I
 
 
 # A passage number as the prompt teaches it, `[2]`.
-_NUMBER = re.compile(r"[ \t]*\[(\d+)\]")
+# A fenced code block (to its closing fence or the end), an inline code span, or a passage number; a number in code is
+# never a passage number, as the frontend, which reads the markdown, does not link it.
+_CODE_OR_NUMBER = re.compile(
+    r"(?ms:^[ \t]*(?P<fence>`{3,}|~{3,}).*?(?:^[ \t]*(?P=fence)|\Z))"
+    r"|(?s:(?P<tick>`+)[^`].*?(?P=tick))"
+    r"|[ \t]*\[(?P<n>\d+)\]"
+)
 
 
 def named_passages(answer: str, given: int) -> list[int]:
     """The numbers of the passages `answer` names, each once and in order; a number outside 1 to `given` names none."""
-    return sorted({int(n) for n in _NUMBER.findall(answer) if 1 <= int(n) <= given})
+    numbers = (int(m["n"]) for m in _CODE_OR_NUMBER.finditer(answer) if m["n"])
+    return sorted({n for n in numbers if 1 <= n <= given})
 
 
 def without_passage_numbers(answer: ChatMessage) -> str:
@@ -64,7 +71,7 @@ def without_passage_numbers(answer: ChatMessage) -> str:
     The numbers it named are those of its sources; any other number in square brackets was never a passage number.
     """
     named = {source.get("number") for source in answer.sources or []}
-    return _NUMBER.sub(lambda m: "" if int(m[1]) in named else m[0], answer.content)
+    return _CODE_OR_NUMBER.sub(lambda m: "" if m["n"] and int(m["n"]) in named else m[0], answer.content)
 
 
 class NotFound(Exception):
