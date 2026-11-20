@@ -48,6 +48,7 @@ from course_work.services.rag.ai_retrieval import (
     retrieve_context,
     stream_answer,
 )
+from course_work.services.rag.served_sources import served
 from course_work.services.search_index import SearchIndex
 
 logger = logging.getLogger(__name__)
@@ -134,7 +135,7 @@ async def stream_chat_response(
 
         reason = None
         full_response = ""
-        sent_sources = []  # the passages the answer named, as the asker was sent them; none if no answer came
+        sent_sources = []  # the passages the answer named, kept without their state; none if no answer came
         grounded = None
         # The closeness limit is the first question's only: the history holds just the question asked now. A later
         # one is searched without the earlier exchanges and would lie far from every passage for that alone. It is the
@@ -179,11 +180,11 @@ async def stream_chat_response(
             # The numbers are read once the answer is whole: one may arrive split across tokens.
             record.named = named_passages(full_response, len(sources))
             record.invented = invented_passage_numbers(full_response, len(sources))
-            sent_sources = [
-                sources[n - 1].model_copy(update={"number": n}).model_dump(mode="json") for n in record.named
-            ]
+            named = [sources[n - 1].model_copy(update={"number": n}) for n in record.named]
+            sent_sources = [source.model_dump(mode="json") for source in named]
             grounded = bool(record.named)
-            yield f"data: {json.dumps({'type': 'sources', 'sources': sent_sources})}\n\n"
+            serving = [source.model_dump(mode="json") for source in await served(session, hub_id, named)]
+            yield f"data: {json.dumps({'type': 'sources', 'sources': serving})}\n\n"
         assistant_msg = ChatMessage(
             session_id=chat_session.id,
             role=ChatMessageRole.assistant,
@@ -254,7 +255,14 @@ async def get_chat_session(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    return await _chat_session_or_404(db, session_id, user, selectinload(ChatSession.messages))
+    chat_session = await _chat_session_or_404(db, session_id, user, selectinload(ChatSession.messages))
+    detail = ChatSessionDetailPublic.model_validate(chat_session)
+    # The sources of every message are served in one go, their state worked out now.
+    answers = [message for message in detail.messages if message.sources]
+    serving = iter(await served(db, chat_session.hub_id, [s for message in answers for s in message.sources]))
+    for message in answers:
+        message.sources = [next(serving) for _ in message.sources]
+    return detail
 
 
 @router.patch("/sessions/{session_id}", response_model=ChatSessionPublic)

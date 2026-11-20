@@ -52,7 +52,10 @@ export function SourceLinks({ sources }: { sources: ChatSource[] | null }) {
   );
 }
 
-/** A source under an answer: its number and title, leading where the source leads. */
+/**
+ * A source under an answer: its number and title, leading where the source leads, with a small dot beside the title
+ * once its version is no longer current.
+ */
 function SourceChip({ source }: { source: ChatSource }) {
   const attachment = source.source_type === "attachment" && source.attachment_id;
   return (
@@ -62,6 +65,14 @@ function SourceChip({ source }: { source: ChatSource }) {
     >
       <Icon name={attachment ? "attach_file" : "description"} className="text-[13px]" />
       <SourceNumber number={source.number} /> {source.title}
+      {source.outdated && (
+        <span
+          role="img"
+          aria-label="Changed since this answer"
+          title="Changed since this answer"
+          className="size-1.5 rounded-full bg-[#F59E0B]"
+        />
+      )}
     </Link>
   );
 }

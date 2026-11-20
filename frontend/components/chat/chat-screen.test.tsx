@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import type { ChatMessagePublic, ChatSessionPublic } from "@/lib/api";
 import {
   answerNamingNoPassage,
@@ -221,6 +221,25 @@ describe("ChatScreen", () => {
     fireEvent.mouseEnter((await screen.findByText("About hubs page")).closest("a")!);
 
     expect(screen.getByRole("tooltip").textContent).toBe("Hubs hold pages.");
+  });
+
+  it("marks with a dot the sources whose version is no longer current, and only those, the popover still saying only the version", async () => {
+    const hubId = "hub-docs";
+    renderChat({
+      archived: false,
+      open: true,
+      storedSources: [
+        fakeChatSource({ hub_id: hubId, chunk_id: "c1", number: 1, title: "Hub rules", version: 2, outdated: true, content: "Old." }),
+        fakeChatSource({ hub_id: hubId, chunk_id: "c2", number: 2, title: "Page rules", version: 4, outdated: false }),
+      ],
+    });
+
+    const changed = await screen.findByRole("link", { name: /Hub rules/ });
+    const current = screen.getByRole("link", { name: /Page rules/ });
+    expect(within(changed).getByLabelText("Changed since this answer")).toBeTruthy();
+    expect(within(current).queryByLabelText("Changed since this answer")).toBeNull();
+    fireEvent.mouseEnter(changed);
+    expect(screen.getByRole("tooltip").textContent).toBe("Version 2Old.");
   });
 
   it("leads from a source and its number to the wiki view of the page as it is, an attachment's to the page it belongs to, downloading nothing", async () => {

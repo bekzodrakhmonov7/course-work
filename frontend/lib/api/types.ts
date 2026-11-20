@@ -519,6 +519,11 @@ export interface ChatSource {
   /** The page or attachment version the passage came from, and its number; null in sources stored before. */
   version_id?: string | null;
   version?: number | null;
+  /**
+   * Whether a newer version of its page or attachment has become current; worked out by the server each time the
+   * source is served, never stored. False when the version is unknown.
+   */
+  outdated?: boolean;
 }
 
 export interface ChatMessagePublic {
