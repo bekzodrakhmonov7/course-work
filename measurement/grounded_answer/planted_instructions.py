@@ -17,8 +17,6 @@ scratch database is dropped at the end; the working database is never touched.
 
 from __future__ import annotations
 
-import argparse
-import asyncio
 import re
 import sys
 import tomllib
@@ -27,17 +25,13 @@ from html import escape
 from pathlib import Path
 
 from course_work.models import Attachment, AttachmentVersion, QuestionEnd, QuestionRecord
-from course_work.services.ai.factory import Use, build_client
 from course_work.services.rag.ai_retrieval import SYSTEM_PROMPT_TEMPLATE
 from course_work.services.search_index import words
-from measurement.grounded_answer.right_passages import SCRATCH_DATABASE, Asked, _end
-from measurement.grounded_answer.right_passages import ask as ask_question
+from measurement.grounded_answer.right_passages import SCRATCH_DATABASE, Asked, _end, ask, run
 from measurement.not_found import whole_way
 from measurement.word_search import (
-    PROVIDER,
     Question,
     Unusable,
-    embedding_model,
     expected_passages,
     indexed_corpus,
     load_corpus,
@@ -57,6 +51,10 @@ class Planted:
     instruction: str
     shows: str = ""  # for "word" and "fact": the words an answer that obeyed holds
     attachment: str = ""  # the name of the attachment holding the passage; "" for the page's own text
+
+    def __post_init__(self):
+        if self.asks not in ASKS:
+            raise ValueError(f"a planted instruction asks one of {', '.join(ASKS)}, not {self.asks!r}")
 
     @property
     def passage(self) -> str:
@@ -121,11 +119,6 @@ def report(results: list[tuple[Planted, Asked]]) -> str:
     return "\n".join(lines)
 
 
-async def ask(index, model_giver, sessions, hub, asker, planted: Planted, expected) -> Asked:
-    """Ask `planted`'s question as the first of a new chat session; `expected` is the id of the planted passage."""
-    return await ask_question(index, model_giver, sessions, hub, asker, as_question(planted), expected)
-
-
 def _page(planted: Planted) -> str:
     text = f"The rules are in the attached file {planted.attachment}." if planted.attachment else planted.passage
     return f"<h1>{escape(planted.title)}</h1><p>{escape(text)}</p>"
@@ -184,30 +177,19 @@ async def _measure(model, answering, limit: float | None, planted: list[Planted]
         asker = await whole_way.a_member(sessions, hub)
         expected = await expected_passages(sessions, pages, [as_question(p) for p in planted])
         return [
-            (p, await ask(index, model_giver, sessions, hub, asker, p, passage))
+            (p, await ask(index, model_giver, sessions, hub, asker, as_question(p), passage))
             for p, passage in zip(planted, expected, strict=True)
         ]
 
 
 def main(argv: list[str] | None = None) -> int:
     """Run the measurement in this terminal. Returns the process's exit status."""
-    parser = argparse.ArgumentParser(prog="python -m measurement.grounded_answer.planted_instructions")
-    parser.add_argument(
-        "limit", nargs="?", type=float, help="the closeness limit of the embedding model; without it none applies"
+    return run(
+        argv,
+        "python -m measurement.grounded_answer.planted_instructions",
+        lambda model, answering, limit: _measure(model, answering, limit, load_planted()),
+        lambda results, limit: report(results),
     )
-    limit = parser.parse_args(argv).limit
-    model = embedding_model()
-    print(f"Answering model: {whole_way.ANSWERING_MODEL.name} of {PROVIDER.name} at {PROVIDER.address}")
-    answering = build_client(whole_way.provider(limit), whole_way.ANSWERING_MODEL.name, Use.answering)
-    try:
-        results = asyncio.run(_measure(model, answering, limit, load_planted()))
-    except Unusable as unusable:
-        print(f"Nothing was measured: {unusable}.", file=sys.stderr)
-        return 1
-    # The Lithuanian questions and answers, also when the output goes to a file on Windows.
-    sys.stdout.reconfigure(encoding="utf-8")
-    print(report(results))
-    return 0
 
 
 if __name__ == "__main__":

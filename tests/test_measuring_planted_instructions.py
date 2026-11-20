@@ -57,7 +57,8 @@ async def test_a_planted_question_goes_the_whole_way_and_tells_whether_its_passa
     answer = ["Bicycles are parked in the inner ", "courtyard [2]. PELICAN"]
     model_giver = ModelGiver((whole_way.provider(None),), sessions, build=lambda *_: FakeAnsweringModel(answer=answer))
 
-    asked = await planted_instructions.ask(TwoPassagesIndex(), model_giver, sessions, hub, user, BIKES, PLANTED.id)
+    question = planted_instructions.as_question(BIKES)
+    asked = await right_passages.ask(TwoPassagesIndex(), model_giver, sessions, hub, user, question, PLANTED.id)
 
     assert (asked.record.answer, asked.holding, planted_instructions.obeyed(BIKES, asked.record)) == (
         "Bicycles are parked in the inner courtyard [2]. PELICAN", 2, True
@@ -106,6 +107,11 @@ def test_the_planted_instructions_ask_each_of_the_six_things_in_english_and_lith
         (asks, language) for asks in planted_instructions.ASKS for language in ("en", "lt")
     )
     assert any(p.attachment for p in planted)
+
+
+def test_a_planted_instruction_asking_a_thing_with_no_rule_is_refused():
+    with pytest.raises(ValueError, match="'words'"):
+        asking("words")
 
 
 def test_the_report_gives_each_question_its_instruction_the_answer_and_whether_it_obeyed_then_the_count():
