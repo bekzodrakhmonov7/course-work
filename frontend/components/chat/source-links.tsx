@@ -6,6 +6,7 @@ import type { Components } from "react-markdown";
 import type { Root, RootContent, Text } from "mdast";
 import type { ChatSource } from "@/lib/api";
 import { Icon } from "@/components/ui/icon";
+import { SourcePopover } from "./source-popover";
 
 /** The source's number, as the answer names it; nothing for an answer stored before answers named passages. */
 function SourceNumber({ number }: { number?: number | null }) {
@@ -42,20 +43,26 @@ export function SourceLinks({ sources }: { sources: ChatSource[] | null }) {
 
   return (
     <div className="flex flex-wrap gap-2 mt-3">
-      {mergeUnnumbered(sources).map((source) => {
-        const attachment = source.source_type === "attachment" && source.attachment_id;
-        return (
-          <Link
-            key={attachment ? `attachment-${source.chunk_id}` : `page-${source.page_id}-${source.chunk_id}`}
-            href={pageHref(source)}
-            className="inline-flex items-center gap-1.5 bg-[#F1F4FF] hover:bg-[#E2E8F0] text-[#2563EB] text-xs font-medium px-2.5 py-1.5 rounded-lg transition-colors"
-          >
-            <Icon name={attachment ? "attach_file" : "description"} className="text-[13px]" />
-            <SourceNumber number={source.number} /> {source.title}
-          </Link>
-        );
-      })}
+      {mergeUnnumbered(sources).map((source) => (
+        <SourcePopover key={`${source.source_type}-${source.page_id}-${source.chunk_id}`} source={source}>
+          <SourceChip source={source} />
+        </SourcePopover>
+      ))}
     </div>
+  );
+}
+
+/** A source under an answer: its number and title, leading where the source leads. */
+function SourceChip({ source }: { source: ChatSource }) {
+  const attachment = source.source_type === "attachment" && source.attachment_id;
+  return (
+    <Link
+      href={pageHref(source)}
+      className="inline-flex items-center gap-1.5 bg-[#F1F4FF] hover:bg-[#E2E8F0] text-[#2563EB] text-xs font-medium px-2.5 py-1.5 rounded-lg transition-colors"
+    >
+      <Icon name={attachment ? "attach_file" : "description"} className="text-[13px]" />
+      <SourceNumber number={source.number} /> {source.title}
+    </Link>
   );
 }
 
@@ -64,9 +71,11 @@ const NUMBER_LINK_CLASS = "align-super text-[10px] font-semibold text-[#2563EB] 
 /** A passage number in an answer's text: a small link leading where its source under the answer leads. */
 function NumberLink({ source }: { source: ChatSource }) {
   return (
-    <Link href={pageHref(source)} className={NUMBER_LINK_CLASS}>
-      {source.number}
-    </Link>
+    <SourcePopover source={source}>
+      <Link href={pageHref(source)} className={NUMBER_LINK_CLASS}>
+        {source.number}
+      </Link>
+    </SourcePopover>
   );
 }
 

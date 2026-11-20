@@ -176,6 +176,53 @@ describe("ChatScreen", () => {
     expect(answer.textContent).toBe("Hubs hold pages 13, not 2. See 3(manual) and arr[1].");
   });
 
+  it("shows on pointing at a source, or on focusing it, the version its passage came from and the passage's text", async () => {
+    const { api, hub } = renderChat({ archived: false, open: true });
+    const page = fakeChatSource({
+      hub_id: hub.id,
+      page_id: "p-1",
+      chunk_id: "c1",
+      number: 1,
+      title: "Hubs",
+      content: "A hub holds pages and their files.",
+      version: 3,
+    });
+    api.state.chatReplies = groundedAnswer("Hubs hold pages [1].", [page]);
+
+    await ask("What does a hub hold?");
+
+    const answer = (await screen.findByText(/Hubs hold pages/)).closest(".chat-markdown") as HTMLElement;
+    const chip = screen.getAllByRole("link").find((a) => !answer.contains(a) && a.textContent?.includes("Hubs"))!;
+    expect(chip.textContent?.replace("description", "")).toBe("1 Hubs");
+    expect(screen.queryByRole("tooltip")).toBeNull();
+
+    fireEvent.mouseEnter(chip);
+    expect(screen.getByRole("tooltip").textContent).toBe("Version 3A hub holds pages and their files.");
+    fireEvent.mouseLeave(chip);
+    expect(screen.queryByRole("tooltip")).toBeNull();
+
+    const number = answer.querySelector("a")!;
+    fireEvent.focus(number);
+    expect(screen.getByRole("tooltip").textContent).toBe("Version 3A hub holds pages and their files.");
+    fireEvent.blur(number);
+    expect(screen.queryByRole("tooltip")).toBeNull();
+  });
+
+  it("shows the popover of a source stored without a version with the passage's text alone", async () => {
+    const hubId = "hub-docs";
+    renderChat({
+      archived: false,
+      open: true,
+      storedSources: [
+        fakeChatSource({ hub_id: hubId, page_id: "p-1", number: null, title: "About hubs page", content: "Hubs hold pages." }),
+      ],
+    });
+
+    fireEvent.mouseEnter((await screen.findByText("About hubs page")).closest("a")!);
+
+    expect(screen.getByRole("tooltip").textContent).toBe("Hubs hold pages.");
+  });
+
   it("leads from a source and its number to the wiki view of the page as it is, an attachment's to the page it belongs to, downloading nothing", async () => {
     const { api, hub } = renderChat({ archived: false, open: true });
     const page = fakeChatSource({

@@ -516,6 +516,9 @@ export interface ChatSource {
   title: string;
   /** The passage's number, which the answer names it by, as `[2]`; null in answers stored before answers named passages. */
   number?: number | null;
+  /** The page or attachment version the passage came from, and its number; null in sources stored before. */
+  version_id?: string | null;
+  version?: number | null;
 }
 
 export interface ChatMessagePublic {
