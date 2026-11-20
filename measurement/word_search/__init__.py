@@ -153,8 +153,13 @@ def report(results: list[tuple[Question, dict[str, bool]]]) -> str:
 
 
 @asynccontextmanager
-async def indexed_corpus(model, database: str, *, provider: Provider = PROVIDER, answering=None):
+async def indexed_corpus(
+    model, database: str, *, provider: Provider = PROVIDER, answering=None, documents=None, storage=None
+):
     """The corpus as one hub, indexed with `model`, in the scratch database `database` made here and dropped after.
+
+    `documents` (name -> (title, HTML)) are loaded in place of the corpus, and `storage` holds the bytes of any
+    attachment the caller adds.
 
     The hub's models are the defaults of `provider`: `model` is its embedding model's client, `answering` its answering
     model's, if any. Yields the search index, the module that gives the hub's models, the database's session factory,
@@ -177,9 +182,9 @@ async def indexed_corpus(model, database: str, *, provider: Provider = PROVIDER,
             (provider,), sessions, build=lambda _, __, use: model if use is Use.embedding else answering
         )
         index = SearchIndex(
-            session_factory=sessions, extractor=DoclingExtractor(), model_giver=model_giver, storage=None
+            session_factory=sessions, extractor=DoclingExtractor(), model_giver=model_giver, storage=storage
         )
-        hub, pages = await _load_corpus(sessions, index)
+        hub, pages = await _load_corpus(sessions, index, load_corpus() if documents is None else documents)
         yield index, model_giver, sessions, hub, pages
     finally:
         await engine.dispose()
@@ -188,13 +193,15 @@ async def indexed_corpus(model, database: str, *, provider: Provider = PROVIDER,
         await admin.dispose()
 
 
-async def _load_corpus(sessions, index: SearchIndex) -> tuple[Hub, dict[str, Page]]:
+async def _load_corpus(
+    sessions, index: SearchIndex, documents: dict[str, tuple[str, str]]
+) -> tuple[Hub, dict[str, Page]]:
     async with sessions() as session:
         hub = Hub(name="Measuring word search")
         session.add(hub)
         await session.flush()
         pages = {
-            name: Page(hub_id=hub.id, title=title, content=html) for name, (title, html) in load_corpus().items()
+            name: Page(hub_id=hub.id, title=title, content=html) for name, (title, html) in documents.items()
         }
         session.add_all(pages.values())
         await session.flush()
