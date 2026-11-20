@@ -191,7 +191,7 @@ document = "darbo-tvarkos-taisykles"
 [[questions]]
 kind = "unanswered"
 language = "lt"
-question = "Ar galima dirbti nuotoliniu būdu iš užsienio?"
+question = "Ar darbdavys kompensuoja interneto išlaidas dirbant nuotoliniu būdu?"
 document = "darbo-tvarkos-taisykles"
 
 [[questions]]
@@ -209,7 +209,7 @@ document = "paslaugu-sutarciu-registras"
 [[questions]]
 kind = "unanswered"
 language = "lt"
-question = "Kas sudaro pirkimų komisiją?"
+question = "Kiek narių turi būti pirkimų komisijoje?"
 document = "pirkimu-tvarkos-aprasas"
 
 [[questions]]
