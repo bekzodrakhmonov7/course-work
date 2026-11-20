@@ -524,6 +524,11 @@ export interface ChatSource {
    * source is served, never stored. False when the version is unknown.
    */
   outdated?: boolean;
+  /**
+   * Whether its page ("page", also for an attachment of a deleted page) or its attachment ("attachment") is deleted;
+   * null while it is there. Worked out by the server each time the source is served.
+   */
+  gone?: "page" | "attachment" | null;
 }
 
 export interface ChatMessagePublic {

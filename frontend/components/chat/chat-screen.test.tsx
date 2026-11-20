@@ -280,6 +280,48 @@ describe("ChatScreen", () => {
     expect(screen.queryAllByRole("button").filter((b) => /handbook|^\d+$/.test(b.textContent ?? ""))).toEqual([]);
   });
 
+  it("shows a source whose page or attachment is deleted, and its number, as no link, the popover keeping the text and saying which is deleted", async () => {
+    const { api, hub } = renderChat({ archived: false, open: true });
+    const page = fakeChatSource({
+      hub_id: hub.id,
+      page_id: "p-1",
+      chunk_id: "c1",
+      number: 1,
+      title: "Hubs",
+      content: "A hub holds pages.",
+      version: 3,
+      gone: "page",
+    });
+    const handbook = fakeChatSource({
+      hub_id: hub.id,
+      source_type: "attachment",
+      page_id: "p-2",
+      attachment_id: "att-1",
+      chunk_id: "c2",
+      number: 2,
+      title: "handbook.pdf",
+      content: "The handbook says so.",
+      gone: "attachment",
+    });
+    const kept = fakeChatSource({ hub_id: hub.id, page_id: "p-3", chunk_id: "c3", number: 3, title: "Rules" });
+    api.state.chatReplies = groundedAnswer("Hubs hold pages [1] and files [2], by rules [3].", [page, handbook, kept]);
+
+    await ask("What does a hub hold?");
+
+    const answer = (await screen.findByText(/Hubs hold pages/)).closest(".chat-markdown") as HTMLElement;
+    const links = screen.getAllByRole("link").map((a) => a.textContent?.replace(/description|attach_file/, ""));
+    expect(links.filter((t) => /Hubs|handbook|Rules|^\d$/.test(t ?? ""))).toEqual(["3", "3 Rules"]);
+
+    const chip = [...document.querySelectorAll<HTMLElement>("span[tabindex]")].find((c) => c.textContent?.includes("Hubs"))!;
+    fireEvent.mouseEnter(chip);
+    expect(screen.getByRole("tooltip").textContent).toBe("Version 3A hub holds pages.Page deleted");
+    fireEvent.mouseLeave(chip);
+
+    const number = within(answer).getByText("2");
+    fireEvent.focus(number);
+    expect(screen.getByRole("tooltip").textContent).toBe("The handbook says so.Attachment deleted");
+  });
+
   it("shows an answer that is still arriving as plain text with its numbers as written", async () => {
     const { api } = signedInFakeApi();
     const answer: ChatMessagePublic = {

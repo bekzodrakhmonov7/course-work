@@ -709,6 +709,9 @@ class ServedSource(ChatSource):
 
     # Whether a newer version of its page or attachment has become current; False when its version is unknown.
     outdated: bool = False
+    # Whether its page ("page", also for an attachment of a deleted page) or its attachment ("attachment") is a
+    # deleted page or no longer exists; None while it is there. A restored page is no longer gone.
+    gone: Literal["page", "attachment"] | None = None
 
 
 class ChatMessagePublic(BaseModel):
