@@ -14,6 +14,7 @@ import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
 import { MAINTENANCE_CHECK_MS, WikiProviders, WikiSidebar } from "@/components/shell";
 import HubLayout from "@/app/(wiki)/hubs/[hubId]/layout";
 import { ChatScreen } from "./chat-screen";
+import { ChatPanel } from "./chat-panel";
 
 // The chat screen reads the hub and the chat session from the route.
 const route: { hubId?: string; session?: string } = {};
@@ -123,9 +124,55 @@ describe("ChatScreen", () => {
 
     await ask("What does a hub hold?");
 
-    const chips = await screen.findAllByTitle("Download handbook.pdf");
+    const chips = (await screen.findAllByTitle("Download handbook.pdf")).filter((b) => !b.closest(".chat-markdown"));
     expect(chips.map((chip) => chip.textContent?.replace("attach_file", ""))).toEqual(["1 handbook.pdf", "3 handbook.pdf"]);
     expect(screen.queryByText(NAMES_NO_PASSAGE)).toBeNull();
+  });
+
+  it("makes each number of a complete answer that names one of its sources a link leading where that source leads", async () => {
+    const { api, hub } = renderChat({ archived: false, open: true });
+    const page = fakeChatSource({ hub_id: hub.id, page_id: "p-1", chunk_id: "c1", number: 1, title: "Hubs", content: "" });
+    const handbook = fakeChatSource({
+      hub_id: hub.id,
+      source_type: "attachment",
+      attachment_id: "att-1",
+      chunk_id: "c3",
+      number: 3,
+      title: "handbook.pdf",
+    });
+    api.state.chatReplies = groundedAnswer(
+      "Hubs hold **pages** [1][3], not [2]. See [3](manual) and `arr[1]`.",
+      [page, handbook]
+    );
+
+    await ask("What does a hub hold?");
+
+    const answer = (await screen.findByText("pages")).closest(".chat-markdown") as HTMLElement;
+    expect(answer.querySelector("strong")?.textContent).toBe("pages");
+    const pageLinks = [...answer.querySelectorAll("a")];
+    expect(pageLinks.map((a) => [a.textContent, a.getAttribute("href")])).toEqual([["1", `/hubs/${hub.id}/pages/p-1`]]);
+    const downloads = [...answer.querySelectorAll("button")];
+    expect(downloads.map((b) => [b.textContent, b.title])).toEqual([
+      ["3", "Download handbook.pdf"],
+      ["3", "Download handbook.pdf"],
+    ]);
+    expect(answer.textContent).toBe("Hubs hold pages 13, not [2]. See 3(manual) and arr[1].");
+  });
+
+  it("shows an answer that is still arriving as plain text with its numbers as written", async () => {
+    const { api } = signedInFakeApi();
+    const answer: ChatMessagePublic = {
+      id: "a1",
+      session_id: "s1",
+      role: "assistant",
+      content: "Hubs hold pages [1]",
+      sources: null,
+      created_at: "",
+      updated_at: "",
+    };
+    renderWithApi(<ChatPanel messages={[answer]} status="streaming" streamingId="a1" error={null} onSend={() => {}} />, api);
+
+    expect((await screen.findByText(/Hubs hold pages \[1\]/)).querySelector("a, button")).toBeNull();
   });
 
   it("says under an answer that names no passage that it names none, and shows no sources", async () => {

@@ -1,7 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import Link from "next/link";
+import type { Components } from "react-markdown";
+import type { Root, RootContent, Text } from "mdast";
 import { describeError, type ChatSource } from "@/lib/api";
 import { useAttachmentDownload } from "@/components/attachments";
 import { Icon } from "@/components/ui/icon";
@@ -21,21 +23,31 @@ function buildTextFragment(content: string): string {
   return `#:~:text=${encodeURIComponent(snippet)}`;
 }
 
-function AttachmentSourceChip({ source }: { source: ChatSource & { attachment_id: string } }) {
+/** Where a page source leads: the page, at the passage. */
+function pageHref(source: ChatSource): string {
+  return `/hubs/${source.hub_id}/pages/${source.page_id}${buildTextFragment(source.content)}`;
+}
+
+/** Downloads an attachment source through the Attachment module; `error` says why the last try failed. */
+function useSourceDownload(source: ChatSource & { attachment_id: string }) {
   const download = useAttachmentDownload();
   const [error, setError] = useState("");
-
-  const handleClick = () => {
+  const start = () => {
     setError("");
     download(source.hub_id, source.page_id, source.attachment_id, source.title).catch((err) => {
       setError(describeError(err, "Failed to download attachment"));
     });
   };
+  return { error, start, title: error || `Download ${source.title}` };
+}
+
+function AttachmentSourceChip({ source }: { source: ChatSource & { attachment_id: string } }) {
+  const { error, start, title } = useSourceDownload(source);
 
   return (
     <button
-      onClick={handleClick}
-      title={error || `Download ${source.title}`}
+      onClick={start}
+      title={title}
       className={cn(
         "inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1.5 rounded-lg transition-colors cursor-pointer",
         error
@@ -70,7 +82,7 @@ export function SourceLinks({ sources }: { sources: ChatSource[] | null }) {
         return (
           <Link
             key={`page-${source.page_id}-${source.chunk_id}`}
-            href={`/hubs/${source.hub_id}/pages/${source.page_id}${buildTextFragment(source.content)}`}
+            href={pageHref(source)}
             className="inline-flex items-center gap-1.5 bg-[#F1F4FF] hover:bg-[#E2E8F0] text-[#2563EB] text-xs font-medium px-2.5 py-1.5 rounded-lg transition-colors"
           >
             <Icon name="description" className="text-[13px]" />
@@ -80,4 +92,94 @@ export function SourceLinks({ sources }: { sources: ChatSource[] | null }) {
       })}
     </div>
   );
+}
+
+const NUMBER_LINK_CLASS = "align-super text-[10px] font-semibold text-[#2563EB] hover:underline cursor-pointer mx-px";
+
+function AttachmentNumber({ source }: { source: ChatSource & { attachment_id: string } }) {
+  const { error, start, title } = useSourceDownload(source);
+  return (
+    <button type="button" onClick={start} title={title} className={cn(NUMBER_LINK_CLASS, error && "text-[#B91C1C]")}>
+      {source.number}
+    </button>
+  );
+}
+
+/** A passage number in an answer's text: a small link leading where its source under the answer leads. */
+function NumberLink({ source }: { source: ChatSource }) {
+  if (source.source_type === "attachment" && source.attachment_id) {
+    return <AttachmentNumber source={{ ...source, attachment_id: source.attachment_id }} />;
+  }
+  return (
+    <Link href={pageHref(source)} className={NUMBER_LINK_CLASS}>
+      {source.number}
+    </Link>
+  );
+}
+
+const PASSAGE_NUMBER = /\[(\d+)\]/g;
+
+function numberNode(n: number): RootContent {
+  const label: Text = { type: "text", value: String(n) };
+  return { type: "link", url: "", data: { hProperties: { dataSource: n } }, children: [label] };
+}
+
+/** `text` with every `[N]` naming one of `numbers` turned into a number link. */
+function splitText(text: Text, numbers: Set<number>): RootContent[] {
+  const out: RootContent[] = [];
+  let last = 0;
+  for (const m of text.value.matchAll(PASSAGE_NUMBER)) {
+    if (!numbers.has(Number(m[1]))) continue;
+    if (m.index > last) out.push({ type: "text", value: text.value.slice(last, m.index) });
+    out.push(numberNode(Number(m[1])));
+    last = m.index + m[0].length;
+  }
+  if (last === 0) return [text];
+  if (last < text.value.length) out.push({ type: "text", value: text.value.slice(last) });
+  return out;
+}
+
+/**
+ * What a complete answer's markdown needs for its passage numbers to be links: a remark plugin marking every `[N]`
+ * that names one of `sources`, outside code, and the link that renders the mark. Numbers naming no source stay text.
+ */
+export function sourceNumberLinks(sources: ChatSource[]): {
+  remarkPlugin: () => (tree: Root, file: { value: unknown }) => void;
+  components: Components;
+} {
+  const byNumber = new Map(sources.filter((s) => s.number != null).map((s) => [s.number as number, s]));
+  const numbers = new Set(byNumber.keys());
+
+  const remarkPlugin = () => (tree: Root, file: { value: unknown }) => {
+    const markdown = String(file.value);
+    const walk = (parent: { children: RootContent[] }) => {
+      parent.children = parent.children.flatMap((node): RootContent[] => {
+        if (node.type === "text") return splitText(node, numbers);
+        if (node.type === "link") {
+          // `[N](x)` parses as a markdown link: the number becomes a number link and the rest stays text.
+          const start = node.position?.start.offset;
+          const end = node.position?.end.offset;
+          const raw = start != null && end != null ? markdown.slice(start, end) : "";
+          const m = /^\[(\d+)\]/.exec(raw);
+          if (m && numbers.has(Number(m[1]))) {
+            return [numberNode(Number(m[1])), { type: "text", value: raw.slice(m[0].length) }];
+          }
+          return [node];
+        }
+        if (node.type !== "linkReference" && "children" in node) walk(node as { children: RootContent[] });
+        return [node];
+      });
+    };
+    walk(tree);
+  };
+
+  const components: Components = {
+    a({ node, children, ...props }) {
+      const source = byNumber.get(Number(node?.properties?.dataSource));
+      if (node?.properties?.dataSource != null && source) return <NumberLink source={source} />;
+      return <a {...props}>{children as ReactNode}</a>;
+    },
+  };
+
+  return { remarkPlugin, components };
 }

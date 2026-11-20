@@ -9,7 +9,7 @@ import { ErrorBanner } from "@/components/ui/error-banner";
 import { MarkdownRenderer } from "@/components/markdown-renderer";
 import { isBusy, type ChatStatus } from "./chat-session";
 import { isAnswer, isUserMessage } from "./chat-messages";
-import { SourceLinks } from "./source-links";
+import { SourceLinks, sourceNumberLinks } from "./source-links";
 
 export interface ChatPanelProps {
   messages: ChatMessagePublic[];
@@ -76,9 +76,16 @@ function ClosedEmptyState({ icon }: { icon: string }) {
   );
 }
 
-/** An answer's bubble: typing dots until the first token, a cursor while it streams, markdown once done. */
+/**
+ * An answer's bubble: typing dots until the first token, a cursor while it streams, markdown once done, with the
+ * passage numbers of a grounded answer as links to its sources.
+ */
 function AnswerBody({ message, streaming }: { message: ChatMessagePublic; streaming: boolean }) {
-  if (!streaming) return <MarkdownRenderer content={message.content} />;
+  if (!streaming) {
+    if (!message.grounded || !message.sources) return <MarkdownRenderer content={message.content} />;
+    const { remarkPlugin, components } = sourceNumberLinks(message.sources);
+    return <MarkdownRenderer content={message.content} remarkPlugins={[remarkPlugin]} components={components} />;
+  }
   if (!message.content) return <TypingDots />;
   return (
     <div className="whitespace-pre-wrap break-words">
