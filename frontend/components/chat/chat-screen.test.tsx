@@ -137,7 +137,10 @@ describe("ChatScreen", () => {
 
     await ask("What does a hub hold?");
 
-    const chips = (await screen.findAllByTitle("Download handbook.pdf")).filter((b) => !b.closest(".chat-markdown"));
+    await screen.findByText("Hubs hold pages", { exact: false });
+    const chips = (await screen.findAllByRole("link")).filter(
+      (a) => a.textContent?.includes("handbook.pdf") && !a.closest(".chat-markdown")
+    );
     expect(chips.map((chip) => chip.textContent?.replace("attach_file", ""))).toEqual(["1 handbook.pdf", "3 handbook.pdf"]);
     expect(screen.queryByText(NAMES_NO_PASSAGE)).toBeNull();
   });
@@ -148,6 +151,7 @@ describe("ChatScreen", () => {
     const handbook = fakeChatSource({
       hub_id: hub.id,
       source_type: "attachment",
+      page_id: "p-2",
       attachment_id: "att-1",
       chunk_id: "c3",
       number: 3,
@@ -162,13 +166,13 @@ describe("ChatScreen", () => {
 
     const answer = (await screen.findByText("pages")).closest(".chat-markdown") as HTMLElement;
     expect(answer.querySelector("strong")?.textContent).toBe("pages");
-    const pageLinks = [...answer.querySelectorAll("a")];
-    expect(pageLinks.map((a) => [a.textContent, a.getAttribute("href")])).toEqual([["1", `/hubs/${hub.id}/pages/p-1`]]);
-    const downloads = [...answer.querySelectorAll("button")];
-    expect(downloads.map((b) => [b.textContent, b.title])).toEqual([
-      ["3", "Download handbook.pdf"],
-      ["3", "Download handbook.pdf"],
+    const links = [...answer.querySelectorAll("a")];
+    expect(links.map((a) => [a.textContent, a.getAttribute("href")])).toEqual([
+      ["1", `/hubs/${hub.id}/pages/p-1`],
+      ["3", `/hubs/${hub.id}/pages/p-2`],
+      ["3", `/hubs/${hub.id}/pages/p-2`],
     ]);
+    expect(answer.querySelectorAll("button")).toHaveLength(0);
     expect(answer.textContent).toBe("Hubs hold pages 13, not [2]. See 3(manual) and arr[1].");
   });
 
@@ -219,6 +223,44 @@ describe("ChatScreen", () => {
     expect(screen.getByRole("tooltip").textContent).toBe("Hubs hold pages.");
   });
 
+  it("leads from a source and its number to the wiki view of the page as it is, an attachment's to the page it belongs to, downloading nothing", async () => {
+    const { api, hub } = renderChat({ archived: false, open: true });
+    const page = fakeChatSource({
+      hub_id: hub.id,
+      page_id: "p-1",
+      chunk_id: "c1",
+      number: 1,
+      title: "Hubs",
+      content: "A hub holds the pages and files of one team, kept apart from the pages of every other team.",
+    });
+    const handbook = fakeChatSource({
+      hub_id: hub.id,
+      source_type: "attachment",
+      page_id: "p-2",
+      attachment_id: "att-1",
+      chunk_id: "c2",
+      number: 2,
+      title: "handbook.pdf",
+      content: "The handbook says a hub holds pages.",
+    });
+    api.state.chatReplies = groundedAnswer("Hubs hold pages [1] and files [2].", [page, handbook]);
+
+    await ask("What does a hub hold?");
+
+    await screen.findByText("Hubs hold pages", { exact: false });
+    const hrefs = screen
+      .getAllByRole("link")
+      .filter((a) => a.closest(".chat-markdown") || /Hubs|handbook\.pdf/.test(a.textContent ?? ""))
+      .map((a) => [a.textContent?.replace(/description|attach_file/, ""), a.getAttribute("href")]);
+    expect(hrefs).toEqual([
+      ["1", `/hubs/${hub.id}/pages/p-1`],
+      ["2", `/hubs/${hub.id}/pages/p-2`],
+      ["1 Hubs", `/hubs/${hub.id}/pages/p-1`],
+      ["2 handbook.pdf", `/hubs/${hub.id}/pages/p-2`],
+    ]);
+    expect(screen.queryAllByRole("button").filter((b) => /handbook|^\d+$/.test(b.textContent ?? ""))).toEqual([]);
+  });
+
   it("shows an answer that is still arriving as plain text with its numbers as written", async () => {
     const { api } = signedInFakeApi();
     const answer: ChatMessagePublic = {
@@ -243,7 +285,7 @@ describe("ChatScreen", () => {
 
     expect(await screen.findByText(NAMES_NO_PASSAGE)).toBeTruthy();
     expect(screen.getByText("Hubs are great.")).toBeTruthy();
-    expect(screen.queryAllByRole("button").filter((b) => b.title.startsWith("Download"))).toEqual([]);
+    expect(screen.queryAllByRole("link").filter((a) => a.closest(".chat-markdown"))).toEqual([]);
   });
 
   it("shows an answer stored before answers named passages with its sources merged as before, one chip per attachment", async () => {
@@ -260,7 +302,7 @@ describe("ChatScreen", () => {
     });
 
     await screen.findByText("A hub is a space.");
-    expect(screen.getAllByTitle("Download handbook.pdf")).toHaveLength(1);
+    expect(screen.getAllByText("handbook.pdf", { exact: false })).toHaveLength(1);
     expect(screen.getByText("About hubs page")).toBeTruthy();
   });
 
