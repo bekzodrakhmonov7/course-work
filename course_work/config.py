@@ -52,6 +52,9 @@ class Settings(BaseSettings):
     # administrators see a notice of it.
     indexing_delay_notice_minutes: int = Field(default=15, gt=0)
 
+    # How many of the chat session's last exchanges the answering model receives with the question asked now.
+    chat_exchanges_sent: int = Field(default=3, ge=0)
+
     # The configuration file that registers the providers and their models (see providers.example.toml). A
     # relative path is taken from the project root.
     providers_file: str = "providers.toml"
