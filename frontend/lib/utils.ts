@@ -37,6 +37,16 @@ export function formatDate(iso: string): string {
   });
 }
 
+/** A calendar day from the API, `YYYY-MM-DD`, as a date with no time, the same day wherever the browser is. */
+export function formatDay(day: string): string {
+  return new Date(`${day}T00:00:00Z`).toLocaleDateString(undefined, {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    timeZone: "UTC",
+  });
+}
+
 export function displayName(user: { full_name: string | null; email: string } | null | undefined): string {
   return user?.full_name || user?.email || "Unknown";
 }

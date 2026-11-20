@@ -95,6 +95,11 @@ export function canManageHub(myRole: MyHubRole): boolean {
   return myRole.role === "admin";
 }
 
+/** Editors and hub administrators read the hub's gap report, archived hub or not; viewers do not. */
+export function canSeeGapReport(myRole: MyHubRole): boolean {
+  return myRole.role === "admin" || myRole.role === "editor";
+}
+
 /** Hub administrators have the hub's "needs attention" list, archived hub or not. */
 export function canSeeNeedsAttention(myRole: MyHubRole): boolean {
   return myRole.role === "admin";
