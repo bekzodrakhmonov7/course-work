@@ -3,6 +3,7 @@
 Made each time from the question records as they are; nothing of its own is stored.
 """
 
+import unicodedata
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, date
@@ -11,6 +12,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from course_work.folding import folded
 from course_work.models import NotFoundReason, QuestionEnd, QuestionRecord
 
 
@@ -28,8 +30,19 @@ class Gap:
 
 
 def grouping_key(question: str) -> str:
-    """What two questions must share to be one gap: the text as written."""
-    return question
+    """What two questions must share to be one gap: the text with case and Latin marks folded, runs of whitespace one
+    space, and punctuation and whitespace at either end taken off; punctuation inside is kept."""
+    words = " ".join(folded(question).split())
+    start, end = 0, len(words)
+    while start < end and _set_aside_at_an_end(words[start]):
+        start += 1
+    while end > start and _set_aside_at_an_end(words[end - 1]):
+        end -= 1
+    return words[start:end]
+
+
+def _set_aside_at_an_end(char: str) -> bool:
+    return char.isspace() or unicodedata.category(char).startswith("P")
 
 
 def gaps(records: Iterable[QuestionRecord]) -> list[Gap]:

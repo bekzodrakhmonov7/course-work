@@ -70,6 +70,29 @@ async def test_the_most_asked_gaps_come_first_and_the_most_recently_asked_betwee
     ]
 
 
+async def test_case_spacing_end_punctuation_and_latin_marks_fold_into_one_gap_shown_as_last_asked(client: WikiClient):
+    token, hub_id, session_id = await handbook(client)
+    for question in (
+        "How do I book leave?",
+        "  how do I   book\tleave",
+        "Kā pieteikt atvaļinājumu?",
+        "Ka pieteikt atvalinajumu",
+        # Punctuation inside the text counts.
+        "How do I book leave, then?",
+        "...HOW DO I BOOK LEAVE!!",
+    ):
+        await ask(client, token, session_id, question, UNRELATED)
+        client.clock.pass_(minutes=1)
+
+    report = await gap_report(client, hub_id, auth_header(token))
+
+    assert [(g["question"], g["times_asked"]) for g in report] == [
+        ("...HOW DO I BOOK LEAVE!!", 3),
+        ("Ka pieteikt atvalinajumu", 2),
+        ("How do I book leave, then?", 1),
+    ]
+
+
 async def test_answered_and_failed_questions_and_another_hubs_are_not_in_the_report(client: WikiClient):
     token, hub_id, session_id = await handbook(client)
     await ask(client, token, session_id, "What about holidays?", UNANSWERED)
