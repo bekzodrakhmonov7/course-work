@@ -31,6 +31,8 @@ Course Work is a knowledge-management wiki platform. The brand voice is **profes
 | Error Container | `#FFDAD6` | Error alert background |
 | Tertiary | `#3E3FCC` | Accent elements, badges |
 | Tertiary Container | `#585BE6` | Success states, confirmations |
+| Muted | `#94A3B8` | Text of what leads nowhere: a gone source, an invented passage number |
+| Warning | `#F59E0B` | Small marks of a change since: a source's outdated dot |
 
 ### Typography
 
@@ -135,6 +137,14 @@ Editor uses a **minimal full-width** layout:
 - Spinner: `animate-spin material-symbols-outlined` (progress_activity icon)
 - Centered in container
 - Skeleton: pulsing gray blocks for content placeholders
+
+### Chat Sources
+- **Source chip** (under an answer): icon (`attach_file` for an attachment, `description` for a page), the passage number in `font-semibold`, then the title; `text-xs font-medium px-2.5 py-1.5 rounded-lg`, `bg-[#F1F4FF] hover:bg-[#E2E8F0] text-primary`, a link to the wiki view of its page
+- **Passage number** (in the answer's text): superscript `text-[10px] font-semibold`, Primary, underlined on hover, a link to where its source leads
+- **Outdated dot:** a 6px Warning dot after the chip's title once the source's version is no longer current; `role="img"` with the label and title "Changed since this answer"
+- **Gone source:** the chip on Surface with Muted text and the number in Muted, neither a link, both still focusable for the popover
+- **Invented passage number:** superscript like a passage number, Muted with a dotted underline, `cursor-help`, no link; title "Not in the documentation"
+- **Source popover:** shown while a chip or its number is pointed at or focused; white, `border-outline-variant`, rounded-lg, `shadow-lg`, `w-72`, `max-h-60` scrolling, `text-xs` in On Surface Variant: "Version N" in `font-semibold` On Surface when known, the passage's text, and for a gone source "Page deleted" or "Attachment deleted" in `font-semibold` Secondary
 
 ---
 
