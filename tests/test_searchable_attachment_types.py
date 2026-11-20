@@ -26,7 +26,8 @@ def test_every_accepted_extension_is_said_to_be_searchable_or_not():
     assert SEARCHABLE | NOT_SEARCHABLE == set(ACCEPTED)
 
 
-@pytest.mark.parametrize("extension", list(ACCEPTED))
+# jpeg and yml are jpg and yaml under another name: the same attachment type.
+@pytest.mark.parametrize("extension", [e for e in ACCEPTED if e not in ("jpeg", "yml")])
 async def test_each_listed_attachment_says_whether_its_attachment_type_is_searchable(
     client: AsyncClient, extension: str
 ):

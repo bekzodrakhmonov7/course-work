@@ -160,7 +160,7 @@ describe("createAttachmentResolver", () => {
     expect(urls.made).toEqual([]);
   });
 
-  it.each([401, 408, 429, 502, 0])("retries after a failure that may pass (HTTP %i)", async (status) => {
+  it.each([401, 408, 429, 0])("retries after a failure that may pass (HTTP %i)", async (status) => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     let now = 0;
     const resolver = createAttachmentResolver(

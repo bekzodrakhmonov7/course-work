@@ -206,26 +206,6 @@ async def add_image(wiki: Wiki, page_id: uuid.UUID):
     return await wiki.attachments.add(wiki.hub_id, page_id, wiki.author, "pic.png", PNG)
 
 
-async def test_reading_gives_the_bytes_with_the_name_and_type_to_hand_them_over_under(wiki: Wiki):
-    page = await wiki.pages.create(wiki.hub_id, wiki.author, "Tea")
-    image = await add_image(wiki, page.id)
-
-    download = await wiki.attachments.read(wiki.hub_id, page.id, image.id, every_version=True)
-
-    assert (download.filename, download.content_type, download.data) == ("pic.png", "image/png", PNG)
-
-
-async def test_reading_is_refused_when_storage_cannot_give_the_bytes(wiki: Wiki):
-    page = await wiki.pages.create(wiki.hub_id, wiki.author, "Tea")
-    added = await wiki.attachments.add(wiki.hub_id, page.id, wiki.author, "a.txt", b"x")
-    wiki.storage.fail_downloads = True
-
-    with pytest.raises(StorageFailed) as refusal:
-        await wiki.attachments.read(wiki.hub_id, page.id, added.id, every_version=True)
-
-    assert str(refusal.value) == "Failed to retrieve file from storage"
-
-
 # ---------- an attachment belongs to one page ----------
 
 

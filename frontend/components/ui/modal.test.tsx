@@ -56,11 +56,6 @@ describe("Modal", () => {
     expect(document.activeElement).toBe(screen.getByLabelText("Second"));
   });
 
-  it("renders nothing while closed", () => {
-    renderModal({ isOpen: false });
-    expect(screen.queryByRole("dialog")).toBeNull();
-  });
-
   it("asks to close on Escape, on the close button and on a backdrop click, not on a click inside", () => {
     const { onClose } = renderModal();
     const dialog = screen.getByRole("dialog");

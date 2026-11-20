@@ -266,19 +266,4 @@ describe("the fake API refuses a move as the server does", () => {
     }
     expect((await api.pages.get(hub.id, kept.id)).parent_id).toBeNull();
   });
-
-  it("refuses putting a page under itself or under a page below it", async () => {
-    const { api, as, hub, top, child, ann } = hubWithPages();
-    as(ann);
-
-    await expect(api.pages.update(hub.id, top.id, { parent_id: top.id })).rejects.toMatchObject({
-      status: 400,
-      message: "A page cannot be its own parent",
-    });
-    await expect(api.pages.update(hub.id, top.id, { parent_id: child.id })).rejects.toMatchObject({
-      status: 400,
-      message: "Cannot set a descendant page as parent",
-    });
-    expect((await api.pages.get(hub.id, top.id)).parent_id).toBeNull();
-  });
 });

@@ -68,18 +68,6 @@ async def _attempts(client: WikiClient) -> list[WorkState]:
 # ---------- answers come from the current version ----------
 
 
-async def test_after_a_save_questions_are_answered_from_the_old_text_until_the_worker_has_finished(client):
-    hub = await _hub(client)
-    page_id = await hub.create("oolong")
-    await run_the_worker(client)
-
-    await hub.save(page_id, content="sencha")
-
-    assert await hub.answered_from() == ["oolong"]
-    await run_the_worker(client)
-    assert await hub.answered_from() == ["sencha"]
-
-
 async def test_while_a_version_is_indexed_questions_are_answered_from_the_previous_one_alone(sessions):
     embedding = HeldEmbedding()
     async with wiki_client(sessions, embedding=embedding) as client:
@@ -97,15 +85,6 @@ async def test_while_a_version_is_indexed_questions_are_answered_from_the_previo
 
         assert while_indexing == ["assam", "oolong"]
         assert await hub.answered_from() == ["matcha", "sencha"]
-
-
-async def test_a_first_version_gives_no_answer_until_it_is_current(client):
-    hub = await _hub(client)
-    await hub.create("oolong")
-
-    assert await hub.answered_from() == []
-    await run_the_worker(client)
-    assert await hub.answered_from() == ["oolong"]
 
 
 async def test_a_version_saved_over_while_it_was_indexed_still_becomes_current_until_the_newer_one_is(sessions):

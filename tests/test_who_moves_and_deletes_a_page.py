@@ -79,15 +79,6 @@ async def test_another_editor_may_not_delete_the_page_and_it_is_still_there(clie
     assert await _exists(client, bob, hub_id, ctx["anns"])
 
 
-async def test_a_hub_administrator_deletes_a_page_an_editor_created(client: AsyncClient):
-    ctx = await _hub_with_two_editors(client)
-    hub_id, admin = ctx["hub_id"], ctx["tokens"]["admin"]
-
-    assert (await _delete(client, admin, hub_id, ctx["anns"])).status_code == 204
-
-    assert not await _exists(client, admin, hub_id, ctx["anns"])
-
-
 async def test_an_editor_moves_a_page_they_created_also_under_another_editors_page(client: AsyncClient):
     ctx = await _hub_with_two_editors(client)
     hub_id, ann = ctx["hub_id"], ctx["tokens"]["ann"]

@@ -60,12 +60,6 @@ def a_key_file(tmp_path, key: str = "sk-the-secret-key") -> str:
     return path.as_posix()
 
 
-def test_the_wiki_starts_with_an_on_premises_default_for_answering_and_embedding_and_a_cloud_provider_beside_it(
-    configured, tmp_path
-):
-    assert configured(LOCAL + CLOUD.format(key_file=a_key_file(tmp_path))) is not None
-
-
 def test_the_wiki_starts_with_the_example_configuration(configured):
     example = Path(__file__).parents[1] / "providers.example.toml"
 

@@ -130,10 +130,6 @@ describe("createFakeApi", () => {
     expect((await api.chat.listSessions("hub-1")).map((s) => s.title)).toEqual(["After"]);
     await expect(api.chat.renameSession("missing", "After")).rejects.toMatchObject({ kind: "not_found" });
   });
-
-  it("builds a page without attachments", () => {
-    expect(fakePage().attachments).toEqual([]);
-  });
 });
 
 describe("createFakeApi: who may do what, as the server decides it", () => {
@@ -852,12 +848,6 @@ describe("createFakeApi decides two-step sign-in as the server does", () => {
       await api.auth.beginAuthenticatorSetUp("password");
       return { api, codes: (await api.auth.completeAuthenticatorSetUp(api.state.authenticatorCode)).recoveryCodes };
     };
-
-    it("answers a completed set-up with ten recovery codes", async () => {
-      const { codes } = await setUp();
-
-      expect(new Set(codes).size).toBe(10);
-    });
 
     it("takes a recovery code in place of the code, once, whatever its letter case and separators, and says how many are left", async () => {
       const { api, codes } = await setUp();

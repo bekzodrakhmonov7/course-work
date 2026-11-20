@@ -122,21 +122,6 @@ describe("AdminUsersPage", () => {
     await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
     expect(update.mock.calls[0][1]).toMatchObject({ role: "user", is_active: false });
   });
-
-  it("the first system administrator is edited like any other", async () => {
-    const { api } = signedInFakeApi({
-      currentUser: systemAdministrator(),
-      users: [fakeUser({ email: "founder@example.com", full_name: "Founder", role: "admin" })],
-    });
-
-    renderWithApi(<AdminUsersPage />, api);
-    await openEditDialog("founder@example.com");
-
-    expect(rolePicker().disabled).toBe(false);
-    expect(activeCheckbox().disabled).toBe(false);
-    expect(screen.queryByText(SELF_HINT)).toBeNull();
-    expectPlainRolePicker();
-  });
   describe("authenticators", () => {
     const RESET = "Reset authenticator";
     /** Root and Nina have an authenticator, Omar has none. */

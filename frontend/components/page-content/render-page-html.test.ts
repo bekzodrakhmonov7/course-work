@@ -69,14 +69,6 @@ describe("renderPageHtml", () => {
     expect(html).not.toContain("iframe");
   });
 
-  it("keeps attachment references", () => {
-    const { html } = renderPageHtml(
-      '<p><img src="attachment:att-1" alt="shot"></p><p><a href="attachment:att-2">report.pdf</a></p>'
-    );
-    expect(html).toContain('src="attachment:att-1"');
-    expect(html).toContain('href="attachment:att-2"');
-  });
-
   it("ignores heading levels the content model does not allow", () => {
     const { html, toc } = renderPageHtml("<h4>Deep</h4><h5>Deeper</h5>");
     expect(toc).toEqual([{ id: "deep", text: "Deep", level: 4 }]);

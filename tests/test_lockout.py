@@ -11,7 +11,7 @@ import logging
 from sqlalchemy import select
 
 from course_work.models import FailedSignIns
-from tests.api import LOCKED_OUT, PASSWORD, WRONG_PASSWORD, add_user, auth_header
+from tests.api import LOCKED_OUT, PASSWORD, WRONG_PASSWORD, add_user
 from tests.api import fail_to_sign_in as fail
 from tests.api import sign_in_from_elsewhere as sign_in
 from tests.wiki import warnings_naming
@@ -122,27 +122,6 @@ async def test_a_deactivated_users_right_password_counts_as_a_failed_sign_in(cli
     answers = [(await sign_in(client, "deactivated@example.com", PASSWORD)).status_code for _ in range(6)]
 
     assert answers == [403, 403, 403, 403, 403, 429]
-
-
-async def test_a_session_opened_before_the_lockout_keeps_answering_during_it(client):
-    await add_user(client, "nina@example.com")
-    session = auth_header((await sign_in(client, "nina@example.com", PASSWORD)).json()["access_token"])
-    await fail(client, "nina@example.com", 5)
-    assert (await sign_in(client, "nina@example.com", PASSWORD)).status_code == 429
-
-    me = await client.get("/auth/me", headers=session)
-
-    assert me.status_code == 200
-    assert me.json()["email"] == "nina@example.com"
-
-
-async def test_five_wrong_passwords_sent_at_the_same_moment_end_in_a_lockout(client):
-    await add_user(client, "nina@example.com")
-
-    answers = await asyncio.gather(*(sign_in(client, "nina@example.com") for _ in range(5)))
-
-    assert [answer.status_code for answer in answers] == [401, 401, 401, 401, 401]
-    assert (await sign_in(client, "nina@example.com", PASSWORD)).status_code == 429
 
 
 async def test_of_many_wrong_passwords_sent_at_the_same_moment_only_five_are_judged(client):

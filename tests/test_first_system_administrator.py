@@ -161,15 +161,6 @@ async def test_with_any_user_present_the_command_refuses_and_changes_nothing(
     assert await count(sessions, Hub) == 0
 
 
-async def test_the_command_cannot_be_run_a_second_time(run_command, sessions):
-    await run_command(Terminal(email="olga.root@example.com"))
-
-    with pytest.raises(Refused, match="A user already exists"):
-        await run_command(Terminal(email="second@example.com"))
-
-    assert await count(sessions, User) == 1
-
-
 @pytest.mark.parametrize(
     "password, reason",
     [

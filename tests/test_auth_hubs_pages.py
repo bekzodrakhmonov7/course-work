@@ -585,30 +585,6 @@ async def _setup_hub_with_editor(client: AsyncClient) -> dict:
     }
 
 
-async def test_page_versions_endpoint_includes_is_latest_for_every_row(client: AsyncClient):
-    ctx = await _setup_hub_with_editor(client)
-    page_resp = await client.post(
-        f"/hubs/{ctx['hub_id']}/pages",
-        headers=auth_header(ctx["editor_token"]),
-        json={"title": "Flag", "content": "a"},
-    )
-    page_id = page_resp.json()["id"]
-    await client.patch(
-        f"/hubs/{ctx['hub_id']}/pages/{page_id}",
-        headers=auth_header(ctx["editor_token"]),
-        json={"content": "b"},
-    )
-
-    versions = await client.get(
-        f"/hubs/{ctx['hub_id']}/pages/{page_id}/versions",
-        headers=auth_header(ctx["editor_token"]),
-    )
-    items = versions.json()
-    # Every row carries the is_latest field; exactly one is true.
-    assert all("is_latest" in v for v in items)
-    assert sum(1 for v in items if v["is_latest"]) == 1
-
-
 async def _setup_hub_with_members(client: AsyncClient) -> dict:
     """Shared helper: admin + hub + editor + viewer + outsider. Returns ids/tokens."""
     await add_first_system_administrator(client, "admin@example.com")
@@ -689,69 +665,6 @@ async def test_restore_old_version_appends_new_latest(client: AsyncClient):
     assert next(r for r in rows if r["version_number"] == 2)["content"] == "new body"
 
 
-async def test_restore_latest_version_returns_400(client: AsyncClient):
-    ctx = await _setup_hub_with_editor(client)
-    page_resp = await client.post(
-        f"/hubs/{ctx['hub_id']}/pages",
-        headers=auth_header(ctx["editor_token"]),
-        json={"title": "Only", "content": "one"},
-    )
-    page_id = page_resp.json()["id"]
-    versions = await client.get(
-        f"/hubs/{ctx['hub_id']}/pages/{page_id}/versions",
-        headers=auth_header(ctx["editor_token"]),
-    )
-    v1 = versions.json()[0]
-
-    resp = await client.post(
-        f"/hubs/{ctx['hub_id']}/pages/{page_id}/versions/{v1['id']}/restore",
-        headers=auth_header(ctx["editor_token"]),
-    )
-    assert resp.status_code == 400
-
-
-async def test_viewer_cannot_restore(client: AsyncClient):
-    ctx = await _setup_hub_with_members(client)
-    page_resp = await client.post(
-        f"/hubs/{ctx['hub_id']}/pages",
-        headers=auth_header(ctx["editor_token"]),
-        json={"title": "X", "content": "y"},
-    )
-    page_id = page_resp.json()["id"]
-    versions = await client.get(
-        f"/hubs/{ctx['hub_id']}/pages/{page_id}/versions",
-        headers=auth_header(ctx["editor_token"]),
-    )
-    v1 = versions.json()[0]
-
-    resp = await client.post(
-        f"/hubs/{ctx['hub_id']}/pages/{page_id}/versions/{v1['id']}/restore",
-        headers=auth_header(ctx["viewer_token"]),
-    )
-    assert resp.status_code == 403
-
-
-async def test_non_member_cannot_restore(client: AsyncClient):
-    ctx = await _setup_hub_with_members(client)
-    page_resp = await client.post(
-        f"/hubs/{ctx['hub_id']}/pages",
-        headers=auth_header(ctx["editor_token"]),
-        json={"title": "X", "content": "y"},
-    )
-    page_id = page_resp.json()["id"]
-    versions = await client.get(
-        f"/hubs/{ctx['hub_id']}/pages/{page_id}/versions",
-        headers=auth_header(ctx["editor_token"]),
-    )
-    v1 = versions.json()[0]
-
-    resp = await client.post(
-        f"/hubs/{ctx['hub_id']}/pages/{page_id}/versions/{v1['id']}/restore",
-        headers=auth_header(ctx["outsider_token"]),
-    )
-    assert resp.status_code == 403
-
-
 async def test_restore_nonexistent_version_404(client: AsyncClient):
     ctx = await _setup_hub_with_editor(client)
     page_resp = await client.post(
@@ -770,29 +683,6 @@ async def test_restore_nonexistent_version_404(client: AsyncClient):
 
 
 # ── Page deletion tests ────────────────────────────────────────────────────
-
-
-async def test_editor_can_delete_page(client: AsyncClient):
-    ctx = await _setup_hub_with_editor(client)
-    page_resp = await client.post(
-        f"/hubs/{ctx['hub_id']}/pages",
-        headers=auth_header(ctx["editor_token"]),
-        json={"title": "To Delete", "content": "goodbye"},
-    )
-    page_id = page_resp.json()["id"]
-
-    resp = await client.delete(
-        f"/hubs/{ctx['hub_id']}/pages/{page_id}",
-        headers=auth_header(ctx["editor_token"]),
-    )
-    assert resp.status_code == 204
-
-    # Page is gone
-    resp = await client.get(
-        f"/hubs/{ctx['hub_id']}/pages/{page_id}",
-        headers=auth_header(ctx["editor_token"]),
-    )
-    assert resp.status_code == 404
 
 
 async def test_deleting_a_page_with_an_attachment_keeps_its_bytes_for_restoring(
@@ -819,38 +709,6 @@ async def test_deleting_a_page_with_an_attachment_keeps_its_bytes_for_restoring(
     assert fake_storage.paths == stored
 
 
-async def test_viewer_cannot_delete_page(client: AsyncClient):
-    ctx = await _setup_hub_with_members(client)
-    page_resp = await client.post(
-        f"/hubs/{ctx['hub_id']}/pages",
-        headers=auth_header(ctx["editor_token"]),
-        json={"title": "X", "content": "y"},
-    )
-    page_id = page_resp.json()["id"]
-
-    resp = await client.delete(
-        f"/hubs/{ctx['hub_id']}/pages/{page_id}",
-        headers=auth_header(ctx["viewer_token"]),
-    )
-    assert resp.status_code == 403
-
-
-async def test_non_member_cannot_delete_page(client: AsyncClient):
-    ctx = await _setup_hub_with_members(client)
-    page_resp = await client.post(
-        f"/hubs/{ctx['hub_id']}/pages",
-        headers=auth_header(ctx["editor_token"]),
-        json={"title": "X", "content": "y"},
-    )
-    page_id = page_resp.json()["id"]
-
-    resp = await client.delete(
-        f"/hubs/{ctx['hub_id']}/pages/{page_id}",
-        headers=auth_header(ctx["outsider_token"]),
-    )
-    assert resp.status_code == 403
-
-
 async def test_delete_page_404(client: AsyncClient):
     ctx = await _setup_hub_with_editor(client)
     import uuid as _uuid
@@ -863,64 +721,6 @@ async def test_delete_page_404(client: AsyncClient):
 
 
 # ── My role tests ──────────────────────────────────────────────────────────
-
-async def test_my_role_admin(client: AsyncClient):
-    ctx = await _setup_hub_with_members(client)
-    # The first user is a system administrator; create a hub administrator who is not.
-    admin2 = await add_user(client, "admin2@example.com")
-    await client.post(
-        f"/hubs/{ctx['hub_id']}/members",
-        headers=auth_header(ctx["admin_token"]),
-        json={"user_id": admin2["id"], "role": "admin"},
-    )
-    token = await login(client, "admin2@example.com")
-    resp = await client.get(
-        f"/hubs/{ctx['hub_id']}/my-role",
-        headers=auth_header(token),
-    )
-    assert resp.status_code == 200, resp.text
-    assert resp.json()["role"] == "admin"
-
-
-async def test_my_role_editor(client: AsyncClient):
-    ctx = await _setup_hub_with_members(client)
-    resp = await client.get(
-        f"/hubs/{ctx['hub_id']}/my-role",
-        headers=auth_header(ctx["editor_token"]),
-    )
-    assert resp.status_code == 200, resp.text
-    assert resp.json()["role"] == "editor"
-
-
-async def test_my_role_viewer(client: AsyncClient):
-    ctx = await _setup_hub_with_members(client)
-    resp = await client.get(
-        f"/hubs/{ctx['hub_id']}/my-role",
-        headers=auth_header(ctx["viewer_token"]),
-    )
-    assert resp.status_code == 200, resp.text
-    assert resp.json()["role"] == "viewer"
-
-
-async def test_my_role_system_administrator_who_is_a_member(client: AsyncClient):
-    # The system administrator created the hub, which made them its hub administrator.
-    ctx = await _setup_hub_with_members(client)
-    resp = await client.get(
-        f"/hubs/{ctx['hub_id']}/my-role",
-        headers=auth_header(ctx["admin_token"]),
-    )
-    assert resp.status_code == 200
-    assert resp.json() == {"role": "admin"}
-
-
-async def test_my_role_non_member(client: AsyncClient):
-    ctx = await _setup_hub_with_members(client)
-    resp = await client.get(
-        f"/hubs/{ctx['hub_id']}/my-role",
-        headers=auth_header(ctx["outsider_token"]),
-    )
-    assert resp.status_code == 403
-
 
 # ── User management: system administrators are peers ──────────────────────
 

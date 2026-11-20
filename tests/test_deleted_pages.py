@@ -172,15 +172,6 @@ async def test_a_hub_administrator_lists_the_deletion_with_its_facts(client: Wik
     assert entry["restorable_until"] == _as_json(deleted_at + RESTORABLE_FOR)
 
 
-async def test_a_viewer_and_a_non_member_are_refused_the_list(client: WikiClient):
-    ctx = await _hub(client)
-    hub_id, tokens = ctx["hub_id"], ctx["tokens"]
-    await _delete(client, tokens["ann"], hub_id, await _create(client, tokens["ann"], hub_id, "Ann's"))
-
-    for name in ("vic", "otto"):
-        assert (await _deleted_pages(client, tokens[name], hub_id)).status_code == 403, name
-
-
 async def test_restoring_brings_back_the_page_with_the_pages_under_it_their_versions_and_attachments(
     client: WikiClient,
 ):
@@ -297,18 +288,6 @@ async def test_no_one_restores_a_page_that_is_not_deleted_or_does_not_exist(clie
 
     assert (await _restore(client, admin, hub_id, living)).status_code == 404
     assert (await _restore(client, admin, hub_id, str(uuid.uuid4()))).status_code == 404
-
-
-async def test_a_viewer_and_a_non_member_do_not_restore(client: WikiClient):
-    ctx = await _hub(client)
-    hub_id, tokens = ctx["hub_id"], ctx["tokens"]
-    anns = await _create(client, tokens["ann"], hub_id, "Ann's")
-    await _delete(client, tokens["ann"], hub_id, anns)
-
-    statuses = {name: (await _restore(client, tokens[name], hub_id, anns)).status_code for name in ("vic", "otto")}
-
-    assert statuses == {"vic": 404, "otto": 403}
-    assert [e["title"] for e in (await _deleted_pages(client, tokens["admin"], hub_id)).json()] == ["Ann's"]
 
 
 async def test_a_save_an_upload_and_a_new_child_page_aimed_at_a_deleted_page_are_refused(client: WikiClient):

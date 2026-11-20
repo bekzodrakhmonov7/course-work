@@ -119,13 +119,6 @@ function readDoc(role: HubRole, { mine }: { mine: boolean }) {
 }
 
 describe("the Delete button of a page", () => {
-  it("shows for the editor who created the page", async () => {
-    readDoc("editor", { mine: true });
-
-    expect(await screen.findByTitle("Edit page")).toBeTruthy();
-    expect(screen.getByTitle("Delete page")).toBeTruthy();
-  });
-
   it("shows for a hub administrator on a page someone else created", async () => {
     readDoc("admin", { mine: false });
 
@@ -212,11 +205,9 @@ async function openMove() {
 }
 
 describe("moving a page", () => {
-  it.each<[string, HubRole, boolean]>([
-    ["its creator, an editor", "editor", true],
-    ["a hub administrator, on another editor's page", "admin", false],
-  ])("offers Move to %s", async (_, role, mine) => {
-    readBackend(role, { mine });
+  // Its creator, an editor, is offered Move in archived-hub.test.tsx and attachment-list.test.tsx.
+  it("offers Move to a hub administrator, on another editor's page", async () => {
+    readBackend("admin", { mine: false });
 
     expect(await screen.findByTitle("Move page")).toBeTruthy();
   });

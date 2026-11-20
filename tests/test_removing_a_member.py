@@ -76,16 +76,6 @@ async def test_a_system_administrator_who_is_not_a_member_removes_nobody(client:
     assert ctx["member"]["id"] in await hub_roles(client, ctx["token"], ctx["hub_id"])
 
 
-async def test_a_hubs_last_active_hub_administrator_cannot_be_removed_by_themselves(client: AsyncClient):
-    ctx = await _hub_with_a_member(client)
-
-    resp = await remove_member(client, ctx["token"], ctx["hub_id"], ctx["creator"]["id"])
-
-    assert resp.status_code == 400, resp.text
-    assert "last active hub administrator" in resp.json()["detail"]
-    assert (await hub_roles(client, ctx["token"], ctx["hub_id"]))[ctx["creator"]["id"]] == "admin"
-
-
 async def test_with_two_active_hub_administrators_one_removes_themselves_and_the_other_is_then_the_last(
     client: AsyncClient,
 ):

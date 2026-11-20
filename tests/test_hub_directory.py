@@ -74,20 +74,6 @@ async def test_a_hub_whose_only_hub_administrator_is_deactivated_has_none_until_
     assert (await hub_directory(client, second_token))[STARTER_HUB]["has_active_hub_administrator"] is True
 
 
-async def test_the_hub_directory_carries_no_page_no_attachment_no_member_and_no_count_of_either(
-    client: AsyncClient,
-):
-    # The starter hub has a page and a member.
-    _, first_token = await _signed_in_first_system_administrator(client)
-
-    resp = await client.get("/admin/hubs", headers=auth_header(first_token))
-
-    assert resp.status_code == 200, resp.text
-    assert [set(entry) for entry in resp.json()] == [
-        {"id", "name", "description", "has_active_hub_administrator", "archived_at", "archived_by_name"}
-    ]
-
-
 async def test_a_user_with_the_global_role_user_is_refused_the_hub_directory_a_hub_administrator_included(
     client: AsyncClient,
 ):

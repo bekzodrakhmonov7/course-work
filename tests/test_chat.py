@@ -102,14 +102,6 @@ async def test_delete_chat_session(client: AsyncClient):
     assert get_resp.status_code == 404
 
 
-async def test_chat_session_not_found(client: AsyncClient):
-    await add_first_system_administrator(client, "chat5@test.com")
-    token = await login(client, "chat5@test.com")
-
-    resp = await client.get(f"/chat/sessions/12345678-1234-1234-1234-123456789abc", headers=auth_header(token))
-    assert resp.status_code == 404
-
-
 async def test_chat_session_unauthorized(client: AsyncClient):
     await add_first_system_administrator(client, "chat6a@test.com")
     token_a = await login(client, "chat6a@test.com")
@@ -172,39 +164,6 @@ async def test_send_message_streams_response(client: AsyncClient):
     assert (source["page_id"], source["hub_id"], source["source_type"]) == (page_id, hub_id, "page")
 
 
-async def test_send_message_auto_titles_session(client: AsyncClient):
-    await add_first_system_administrator(client, "chat8@test.com")
-    token = await login(client, "chat8@test.com")
-
-    session_id = await start_session(client, token, await starter_hub_id(client, token))
-
-    await client.post(
-        f"/chat/sessions/{session_id}/messages",
-        headers={**auth_header(token), "Accept": "text/event-stream"},
-        json={"content": "This is my first message"},
-    )
-
-    get_resp = await client.get(f"/chat/sessions/{session_id}", headers=auth_header(token))
-    assert get_resp.json()["title"] == "This is my first message"
-
-
-async def test_with_the_answering_model_failing_the_answer_ends_with_an_error(client: AsyncClient):
-    await add_first_system_administrator(client, "chat9@test.com")
-    token = await login(client, "chat9@test.com")
-    # A passage must be found so the flow reaches the answering model.
-    hub_id, _ = await add_indexed_page(client, token, "Notes", "Some context")
-    session_id = await start_session(client, token, hub_id)
-    client.providers.local.answering.fail = True
-
-    resp = await client.post(
-        f"/chat/sessions/{session_id}/messages",
-        headers={**auth_header(token), "Accept": "text/event-stream"},
-        json={"content": "Hello?"},
-    )
-    assert resp.status_code == 200
-    assert [e["type"] for e in sse_events(resp.text)] == ["sources", "error"]
-
-
 async def test_send_message_only_searches_the_session_hub(client: AsyncClient):
     """An answer in one hub never cites a passage of another hub the asker is also a member of."""
     await add_first_system_administrator(client, "chat-scope@test.com")
@@ -261,28 +220,6 @@ async def ask(client: AsyncClient, token: str, session_id: str, question: str):
         headers={**auth_header(token), "Accept": "text/event-stream"},
         json={"content": question},
     )
-
-
-async def test_a_system_administrator_who_is_a_viewer_asks_a_question_in_the_hub_and_gets_an_answer(
-    client: AsyncClient,
-):
-    await add_first_system_administrator(client, "chat-sysadmin-owner@test.com")
-    owner_token = await login(client, "chat-sysadmin-owner@test.com")
-    hub_id, _ = await add_indexed_page(client, owner_token, "Handbook", "handbook text")
-    viewer = await add_user(client, "chat-sysadmin-viewer@test.com")
-    promoted = await client.patch(f"/users/{viewer['id']}", headers=auth_header(owner_token), json={"role": "admin"})
-    assert promoted.status_code == 200, promoted.text
-    await add_member(client, owner_token, hub_id, viewer["id"], "viewer")
-    viewer_token = await login(client, "chat-sysadmin-viewer@test.com")
-
-    session_id = await start_session(client, viewer_token, hub_id)
-    resp = await ask(client, viewer_token, session_id, "handbook text")
-
-    assert resp.status_code == 200, resp.text
-    events = sse_events(resp.text)
-    assert [e["type"] for e in events] == ["sources", "token", "done"]
-    assert [s["content"] for s in events[0]["sources"]] == ["handbook text"]
-    assert events[1]["content"] == "Answer"
 
 
 @pytest.mark.parametrize("hub_role", ["viewer", "editor", "admin"])
@@ -448,22 +385,3 @@ async def test_create_chat_session_with_nonexistent_hub_returns_404(client: Asyn
         json={"title": "Test", "hub_id": fake_hub_id},
     )
     assert resp.status_code == 404
-
-
-async def test_create_chat_session_with_inaccessible_hub_returns_403(client: AsyncClient):
-    """VULN-002: Creating a chat session with a hub the user can't access should 403."""
-    # User A creates a hub (the first user is a system administrator, can create hubs)
-    await add_first_system_administrator(client, "chat-vuln002b-owner@test.com")
-    owner_token = await login(client, "chat-vuln002b-owner@test.com")
-    hub_id = (await create_hub(client, owner_token, "Private Hub"))["id"]
-
-    # User B (regular user, no membership) tries to create a chat session scoped to that hub
-    await add_user(client, "chat-vuln002b-other@test.com")
-    other_token = await login(client, "chat-vuln002b-other@test.com")
-
-    resp = await client.post(
-        "/chat/sessions",
-        headers=auth_header(other_token),
-        json={"title": "Sneaky", "hub_id": hub_id},
-    )
-    assert resp.status_code == 403

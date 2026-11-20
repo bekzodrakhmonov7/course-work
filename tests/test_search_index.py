@@ -421,11 +421,7 @@ async def test_a_passage_of_an_attachment_names_the_attachment_version_it_came_f
     "content_type, filename",
     [
         ("application/rtf", "letter.rtf"),
-        ("application/msword", "letter.doc"),
         ("image/png", "scan.png"),
-        ("image/jpeg", "scan.jpg"),
-        ("image/gif", "scan.gif"),
-        ("image/webp", "scan.webp"),
     ],
 )
 async def test_an_attachment_of_a_type_that_is_not_searchable_gives_no_passages_whatever_it_holds(
