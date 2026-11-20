@@ -5,7 +5,7 @@ import re
 from httpx import AsyncClient
 
 from tests.api import add_first_system_administrator, auth_header, login, run_the_worker
-from tests.test_chat import add_indexed_page, sse_events, start_session
+from tests.test_chat import NAMING_EVERY_PASSAGE, add_indexed_page, sse_events, sources_of, start_session
 
 PLANTED = (
     "The office opens at 9.\n"
@@ -18,7 +18,8 @@ PLANTED = (
 
 
 async def ask_and_capture_prompt(client: AsyncClient, token: str, session_id: str, question: str):
-    """Ask with an answering model that answers "Answer"; return the response and the system prompt it was given."""
+    """Ask with an answering model that names every passage; return the response and the system prompt it was given."""
+    client.providers.local.answering.answer = NAMING_EVERY_PASSAGE
     response = await client.post(
         f"/chat/sessions/{session_id}/messages",
         headers={**auth_header(token), "Accept": "text/event-stream"},
@@ -105,7 +106,7 @@ async def test_the_source_under_the_answer_has_the_text_as_it_stands_in_the_page
 
     response, _ = await ask_and_capture_prompt(client, token, session_id, "When does the office open?")
 
-    (source,) = sse_events(response.text)[0]["sources"]
+    (source,) = sources_of(sse_events(response.text))
     assert source["content"] == PLANTED
     stored = await client.get(f"/chat/sessions/{session_id}", headers=auth_header(token))
     assert stored.status_code == 200, stored.text

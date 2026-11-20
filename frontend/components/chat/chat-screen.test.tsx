@@ -1,7 +1,15 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import type { ChatMessagePublic, ChatSessionPublic } from "@/lib/api";
-import { fakeHub, fakeHubModels, fakeMembership, notFoundAnswer } from "@/lib/api/fake";
+import {
+  answerNamingNoPassage,
+  fakeChatSource,
+  fakeHub,
+  fakeHubModels,
+  fakeMembership,
+  groundedAnswer,
+  notFoundAnswer,
+} from "@/lib/api/fake";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
 import { MAINTENANCE_CHECK_MS, WikiProviders, WikiSidebar } from "@/components/shell";
 import HubLayout from "@/app/(wiki)/hubs/[hubId]/layout";
@@ -72,6 +80,15 @@ function renderChat({ archived, open, underMaintenance = false }: { archived: bo
   return { api, hub };
 }
 
+const NAMES_NO_PASSAGE =
+  "This answer names no passage of the hub, so it may not come from the hub's documentation.";
+
+/** Asks `question` in the open chat session. */
+async function ask(question: string) {
+  fireEvent.change(await screen.findByPlaceholderText("Ask anything..."), { target: { value: question } });
+  fireEvent.submit(screen.getByPlaceholderText("Ask anything...").closest("form")!);
+}
+
 const UNDER_MAINTENANCE_NOTE =
   "This hub is under maintenance: its search is being rebuilt. Questions can be asked again as soon as it is done.";
 
@@ -94,6 +111,43 @@ describe("ChatScreen", () => {
     const sentence = await screen.findByText('I couldn\'t find an answer to this in the "Docs" hub.');
     expect(sentence.closest(".chat-markdown")).toBeTruthy();
     expect(screen.queryAllByRole("link").filter((link) => link.getAttribute("href")?.includes("/pages/"))).toEqual([]);
+  });
+
+  it("shows under a grounded answer each source it named with its number, two passages of one attachment as two", async () => {
+    const { api, hub } = renderChat({ archived: false, open: true });
+    const handbook = { hub_id: hub.id, source_type: "attachment", attachment_id: "att-1", title: "handbook.pdf" };
+    api.state.chatReplies = groundedAnswer("Hubs hold pages [1] and files [3].", [
+      fakeChatSource({ ...handbook, chunk_id: "c1", number: 1 }),
+      fakeChatSource({ ...handbook, chunk_id: "c3", number: 3 }),
+    ]);
+
+    await ask("What does a hub hold?");
+
+    const chips = await screen.findAllByTitle("Download handbook.pdf");
+    expect(chips.map((chip) => chip.textContent?.replace("attach_file", ""))).toEqual(["1 handbook.pdf", "3 handbook.pdf"]);
+    expect(screen.queryByText(NAMES_NO_PASSAGE)).toBeNull();
+  });
+
+  it("says under an answer that names no passage that it names none, and shows no sources", async () => {
+    const { api } = renderChat({ archived: false, open: true });
+    api.state.chatReplies = answerNamingNoPassage("Hubs are great.");
+
+    await ask("Are hubs good?");
+
+    expect(await screen.findByText(NAMES_NO_PASSAGE)).toBeTruthy();
+    expect(screen.getByText("Hubs are great.")).toBeTruthy();
+    expect(screen.queryAllByRole("button").filter((b) => b.title.startsWith("Download"))).toEqual([]);
+  });
+
+  it("shows a not found answer and an answer stored before answers named passages without the note", async () => {
+    const { api } = renderChat({ archived: false, open: true });
+    api.state.chatReplies = notFoundAnswer("Docs");
+
+    await ask("Who are you?");
+
+    await screen.findByText('I couldn\'t find an answer to this in the "Docs" hub.');
+    expect(screen.getByText("A hub is a space.")).toBeTruthy();
+    expect(screen.queryByText(NAMES_NO_PASSAGE)).toBeNull();
   });
 
   it("shows the chat sessions and messages of an archived hub and says it is archived in place of the question box", async () => {

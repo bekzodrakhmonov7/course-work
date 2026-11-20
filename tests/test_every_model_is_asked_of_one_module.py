@@ -68,7 +68,7 @@ async def test_a_question_a_save_and_a_scan_in_any_hub_reach_only_the_on_premise
 
     events = await ask(client, hub, "How hot is oolong steeped?")
 
-    assert [e["type"] for e in events] == ["sources", "token", "done"]
+    assert [e["type"] for e in events] == ["token", "sources", "done"]
     local = client.providers.local
     assert "Oolong is steeped at 90 degrees" in local.embedding.received
     assert "Oolong is steeped at 90 degrees" in local.scan.asked

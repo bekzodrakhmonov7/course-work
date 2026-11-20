@@ -24,6 +24,9 @@ export interface ChatPanelProps {
   underMaintenance?: boolean;
 }
 
+/** Under an answer that names no passage, which has no sources. */
+const NAMES_NO_PASSAGE = "This answer names no passage of the hub, so it may not come from the hub's documentation.";
+
 function AssistantAvatar() {
   return (
     <div className="w-8 h-8 bg-[#2563EB] rounded-lg flex items-center justify-center shrink-0">
@@ -156,6 +159,9 @@ export function ChatPanel({
                   {isAnswer(msg) ? <AnswerBody message={msg} streaming={msg.id === streamingId} /> : msg.content}
                 </div>
                 {isAnswer(msg) && msg.sources && msg.sources.length > 0 && <SourceLinks sources={msg.sources} />}
+                {isAnswer(msg) && msg.grounded === false && (
+                  <p className="text-xs text-[#64748B] mt-2">{NAMES_NO_PASSAGE}</p>
+                )}
               </div>
               {isUserMessage(msg) && (
                 <div className="w-8 h-8 bg-[#F1F4FF] rounded-lg flex items-center justify-center shrink-0">

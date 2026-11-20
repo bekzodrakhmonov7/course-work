@@ -599,6 +599,9 @@ class ChatMessage(TimestampMixin, Base):
     role: Mapped[ChatMessageRole] = mapped_column(Enum(ChatMessageRole, name="chat_message_role"))
     content: Mapped[str] = mapped_column(Text)
     sources: Mapped[list[dict] | None] = mapped_column(JSON, nullable=True)
+    # Whether an answer names a passage of the hub; None for the sentence of "not found", for a question, and for
+    # every answer stored before answers named their passages.
+    grounded: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
 
     session: Mapped["ChatSession"] = relationship("ChatSession", back_populates="messages")
 
@@ -642,6 +645,8 @@ class QuestionRecord(Base):
     found: Mapped[list] = mapped_column(JSON)
     # The answer as far as it arrived: whole unless the question was stopped or failed.
     answer: Mapped[str] = mapped_column(Text)
+    # The passages the answer named, as their places in `found` counted from 1; empty for "not found".
+    named: Mapped[list] = mapped_column(JSON, default=list)
     # The name of the answering model; None when no model was asked.
     model: Mapped[str | None] = mapped_column(String(255))
     asked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

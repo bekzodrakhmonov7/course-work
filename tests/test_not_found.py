@@ -126,14 +126,15 @@ async def test_a_mark_later_in_the_answer_never_closed_is_cut_out_to_the_end(cli
     assert (record.end, record.answer) == ("answered", answer)
 
 
-async def test_a_model_that_writes_nothing_leaves_a_stored_message_without_the_sources_it_never_sent(
-    client: WikiClient,
-):
+async def test_a_model_that_writes_nothing_leaves_an_answer_naming_no_passage(client: WikiClient):
     token, _, session_id = await handbook(client)
 
     events, _ = await ask(client, token, session_id, "handbook", [])
 
-    assert [e["type"] for e in events] == ["done"]
+    assert [(e["type"], e.get("sources"), e.get("grounded")) for e in events] == [
+        ("sources", [], None),
+        ("done", None, False),
+    ]
     assert (await stored(client, token, session_id))[1] == ("assistant", "", [])
 
 
@@ -144,7 +145,7 @@ async def test_a_mark_after_the_answer_has_begun_is_cut_out_and_the_question_is_
         client, token, session_id, "handbook", ["The handbook ", "says [[NOT ", "FOUND: unrelated]]", " yes."]
     )
 
-    assert events[0]["type"] == "sources" and len(events[0]["sources"]) == 1
+    assert [e["type"] for e in events][-2:] == ["sources", "done"]
     answer = "".join(e["content"] for e in events if e["type"] == "token")
     assert answer == "The handbook says  yes."
     assert (await stored(client, token, session_id))[1][:2] == ("assistant", answer)
@@ -158,12 +159,12 @@ async def test_after_the_held_back_beginning_the_answer_arrives_as_the_model_wri
     events, _ = await ask(client, token, session_id, "handbook", ["[", "1] The", " handbook", " says", " [[N"])
 
     assert [(e["type"], e.get("content")) for e in events] == [
-        ("sources", None),
         ("token", "[1] The"),
         ("token", " handbook"),
         ("token", " says"),
         ("token", " "),
         ("token", "[[N"),  # held back as the beginning of a mark until the answer ended without one
+        ("sources", None),
         ("done", None),
     ]
 
@@ -216,7 +217,7 @@ async def test_a_later_request_about_an_earlier_answer_goes_to_the_model_with_th
         ("AIMessage", "It says a lot; of holidays nothing."),
         ("HumanMessage", "Make it shorter"),
     ]
-    assert [e["type"] for e in events] == ["sources", "token", "done"]
+    assert [e["type"] for e in events] == ["token", "sources", "done"]
     assert [(r.end, r.reason) for r in await records(client)] == [
         ("not_found", "unanswered"),
         ("answered", None),  # answered in part
@@ -271,7 +272,7 @@ async def test_a_first_question_the_limit_does_not_end_goes_to_the_model(
     events, given = await ask(client, token, session_id, question, ["The handbook says nothing of holidays."])
 
     assert len(given) == 1
-    assert [e["type"] for e in events] == ["sources", "token", "done"]
+    assert [e["type"] for e in events] == ["token", "sources", "done"]
 
 
 async def test_a_later_question_of_the_session_is_never_ended_by_the_limit(client: WikiClient):
@@ -307,7 +308,7 @@ async def test_a_question_takes_the_limit_of_the_embedding_model_its_hubs_passag
     await _change(hub, policy="any_configured_provider", embedding_model=CLOUD_EMBEDDING)
     await run_the_worker(client)
 
-    assert [e["type"] for e in await ask_in(client, hub, "What about holidays?")] == ["sources", "token", "done"]
+    assert [e["type"] for e in await ask_in(client, hub, "What about holidays?")] == ["token", "sources", "done"]
 
 
 async def test_a_mark_after_leading_white_space_is_still_at_the_beginning(client: WikiClient):

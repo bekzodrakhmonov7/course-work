@@ -697,6 +697,8 @@ class ChatSource(BaseModel):
     attachment_id: UUID | None = None
     content: str = Field(max_length=2000)
     title: str = "Unknown"
+    # The passage's number in the prompt, which the answer names it by; None in answers stored before.
+    number: int | None = None
 
 
 class ChatMessagePublic(BaseModel):
@@ -707,6 +709,7 @@ class ChatMessagePublic(BaseModel):
     role: str
     content: str
     sources: list[ChatSource] | None = None
+    grounded: bool | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -720,6 +723,7 @@ class ChatStreamEvent(BaseModel):
     content: str | None = None
     message_id: UUID | None = None
     sources: list[ChatSource] | None = None
+    grounded: bool | None = None
 
 
 class ReindexResponse(BaseModel):

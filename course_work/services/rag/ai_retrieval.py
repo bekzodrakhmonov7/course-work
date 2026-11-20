@@ -21,6 +21,8 @@ SYSTEM_PROMPT_TEMPLATE = """You are the assistant of a knowledge management syst
 
 Answer only from the passages in the context and from your own earlier answers in this conversation. Add nothing of your own: no knowledge from elsewhere and no guesses. When the passages answer only part of the question, answer that part and say in your own words what they do not tell. A part of the question is a part of what was asked: other facts about the same subject are not a part of the answer, and when the passages tell nothing of what was asked, however much they say about its subject, you cannot answer. A request about one of your earlier answers in this conversation, such as to make it shorter, is met from that answer.
 
+End every statement you take from a passage with the number of that passage in square brackets, such as [2], and a statement taken from several passages with each of their numbers, such as [2][5]. A statement that says what the passages do not tell carries no number. Write nothing else as a number in square brackets.
+
 When you cannot answer at all, write a mark instead of an answer, at the very beginning and with nothing after it:
 - [[NOT FOUND: unrelated]] when nothing in the passages relates to the question, and when the message is not a question about the hub's content at all, such as a greeting, thanks or a question about you;
 - [[NOT FOUND: unanswered]] when the passages relate to the question but do not answer it.
@@ -45,6 +47,24 @@ MARK = "[[NOT FOUND:"
 _LOOSE_MARK = "[[NOTFOUND"
 _WHOLE_MARK = re.compile(r"\[\[NOT FOUND:.*?\]\]", re.S)
 _ONLY_A_MARK = re.compile(r"\s*\[\[\s*NOT\s*FOUND\s*:?(.*?)\]\]\s*", re.S | re.I)
+
+
+# A passage number as the prompt teaches it, `[2]`.
+_NUMBER = re.compile(r"[ \t]*\[(\d+)\]")
+
+
+def named_passages(answer: str, given: int) -> list[int]:
+    """The numbers of the passages `answer` names, each once and in order; a number outside 1 to `given` names none."""
+    return sorted({int(n) for n in _NUMBER.findall(answer) if 1 <= int(n) <= given})
+
+
+def without_passage_numbers(answer: ChatMessage) -> str:
+    """An earlier answer as it is sent again: its passage numbers referred to the passages given then, so they go.
+
+    The numbers it named are those of its sources; any other number in square brackets was never a passage number.
+    """
+    named = {source.get("number") for source in answer.sources or []}
+    return _NUMBER.sub(lambda m: "" if int(m[1]) in named else m[0], answer.content)
 
 
 class NotFound(Exception):
@@ -90,7 +110,7 @@ def _sent_to_the_model(history: list[ChatMessage], exchanges: int) -> list:
     ]
     lc_messages = []
     for question, answer in (pairs[-exchanges:] if exchanges else []):
-        lc_messages += [HumanMessage(content=question.content), AIMessage(content=answer.content)]
+        lc_messages += [HumanMessage(content=question.content), AIMessage(content=without_passage_numbers(answer))]
     return lc_messages + [HumanMessage(content=asked.content)]
 
 

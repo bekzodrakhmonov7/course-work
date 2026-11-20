@@ -11,6 +11,7 @@ import type {
   AuthenticatorSetUp,
   ChatMessagePublic,
   ChatSessionPublic,
+  ChatSource,
   ChatStreamEvent,
   DeletedPageInTree,
   DeletedPagePublic,
@@ -281,6 +282,32 @@ export function notFoundAnswer(hubName: string): ChatStreamEvent[] {
   return [{ type: "token", content: `I couldn't find an answer to this in the "${hubName}" hub.` }, { type: "done" }];
 }
 
+/** A passage as a source under an answer. */
+export function fakeChatSource(overrides: Partial<ChatSource> = {}): ChatSource {
+  return {
+    chunk_id: "chunk-1",
+    page_id: "page-1",
+    hub_id: "hub-1",
+    chunk_index: 0,
+    source_type: "page",
+    attachment_id: null,
+    content: "",
+    title: "Page",
+    number: 1,
+    ...overrides,
+  };
+}
+
+/** An answer naming the passages `sources`, as the server streams it: the text, then the sources it named. */
+export function groundedAnswer(text: string, sources: ChatSource[]): ChatStreamEvent[] {
+  return [{ type: "token", content: text }, { type: "sources", sources }, { type: "done", grounded: true }];
+}
+
+/** An answer naming no passage, as the server streams it: the text, no sources, and not grounded. */
+export function answerNamingNoPassage(text: string): ChatStreamEvent[] {
+  return [{ type: "token", content: text }, { type: "sources", sources: [] }, { type: "done", grounded: false }];
+}
+
 /** A membership to seed `state.members` with: the user has this hub role in the hub. */
 export function fakeMembership(hubId: string, userId: string, role: HubRole = "viewer"): HubMembershipPublic {
   return { hub_id: hubId, user_id: userId, role, created_at: now(), updated_at: now() };
@@ -369,7 +396,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     attachmentBytes: {},
     sessions: [],
     messages: [],
-    chatReplies: [{ type: "token", content: "Hello" }, { type: "done" }],
+    chatReplies: answerNamingNoPassage("Hello"),
     signInPassword: "password",
     unsafePasswords: [],
     authenticatorCode: "123456",

@@ -5,7 +5,7 @@ from httpx import AsyncClient
 from tests.api import add_first_system_administrator, add_user, auth_header, login
 from tests.hubs import add_member
 from tests.test_archiving_hubs import archive, bring_back
-from tests.test_chat import add_indexed_page, ask, sse_events, start_session
+from tests.test_chat import NAMING_EVERY_PASSAGE, add_indexed_page, ask, sse_events, sources_of, start_session
 
 
 async def _hub_with_a_handbook_and_a_viewer(client: AsyncClient) -> dict:
@@ -89,9 +89,9 @@ async def test_an_answer_that_is_arriving_when_the_hub_is_archived_gets_no_furth
     )
 
     events = sse_events(resp.text)
-    assert [e["type"] for e in events] == ["sources", "token", "error"]
-    assert events[1]["content"] == "First"
-    assert events[2]["content"] == "You no longer have access to this hub"
+    assert [e["type"] for e in events] == ["token", "error"]
+    assert events[0]["content"] == "First"
+    assert events[1]["content"] == "You no longer have access to this hub"
     kept = await client.get(f"/chat/sessions/{session_id}", headers=auth_header(member_token))
     assert [(m["role"], m["content"]) for m in kept.json()["messages"]] == [("user", "handbook text")]
 
@@ -111,7 +111,7 @@ async def test_an_answer_whose_last_part_arrived_as_the_hub_was_archived_is_not_
         json={"content": "handbook text"},
     )
 
-    assert [e["type"] for e in sse_events(resp.text)] == ["sources", "token", "error"]
+    assert [e["type"] for e in sse_events(resp.text)] == ["token", "error"]
     kept = await client.get(f"/chat/sessions/{session_id}", headers=auth_header(member_token))
     assert [(m["role"], m["content"]) for m in kept.json()["messages"]] == [("user", "handbook text")]
 
@@ -126,13 +126,13 @@ async def test_after_the_hub_is_brought_back_a_question_in_an_old_chat_session_i
     assert (await ask(client, member_token, session_id, "handbook text")).status_code == 403
     assert (await bring_back(client, token, hub_id)).status_code == 200
 
+    client.providers.local.answering.answer = ["Answer [1]"]
     resp = await ask(client, member_token, session_id, "handbook text")
 
     assert resp.status_code == 200, resp.text
     events = sse_events(resp.text)
-    assert [e["type"] for e in events] == ["sources", "token", "done"]
-    assert [s["content"] for s in events[0]["sources"]] == ["handbook text"]
-    assert events[1]["content"] == "Answer"
+    assert [e["type"] for e in events] == ["token", "sources", "done"]
+    assert [s["content"] for s in sources_of(events)] == ["handbook text"]
     # And a new chat session is started there again.
     await start_session(client, member_token, hub_id)
 
@@ -143,7 +143,8 @@ async def test_a_question_in_another_hub_of_the_member_draws_nothing_from_the_ar
     other_hub_id, _ = await add_indexed_page(client, token, "Manual", "handbook text of the manual")
     assert (await archive(client, token, ctx["hub_id"])).status_code == 200
 
+    client.providers.local.answering.answer = NAMING_EVERY_PASSAGE
     resp = await ask(client, token, await start_session(client, token, other_hub_id), "handbook text")
 
-    (source,) = sse_events(resp.text)[0]["sources"]
+    (source,) = sources_of(sse_events(resp.text))
     assert (source["hub_id"], source["title"]) == (other_hub_id, "Manual")

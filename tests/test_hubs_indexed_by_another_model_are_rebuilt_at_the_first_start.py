@@ -69,7 +69,7 @@ async def test_at_the_first_start_a_hub_indexed_by_another_model_is_rebuilt_and_
     events = await ask(client, tea, "How hot is oolong steeped?")
 
     assert set((await _overview(tea)).values()) == {(None, None)}
-    assert [e["type"] for e in events] == ["sources", "token", "done"]
+    assert [e["type"] for e in events] == ["token", "sources", "done"]
     assert "Oolong is steeped at 90 degrees" in client.providers.local.answering.received[0]
     assert "Espresso is pressed at 9 bar" not in client.providers.local.embedding.received
 

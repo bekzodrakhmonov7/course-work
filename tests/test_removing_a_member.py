@@ -151,9 +151,9 @@ async def test_a_member_removed_while_an_answer_is_arriving_gets_no_further_part
     )
 
     events = sse_events(resp.text)
-    assert [e["type"] for e in events] == ["sources", "token", "error"]
-    assert events[1]["content"] == "First"
-    assert events[2]["content"] == "You no longer have access to this hub"
+    assert [e["type"] for e in events] == ["token", "error"]
+    assert events[0]["content"] == "First"
+    assert events[1]["content"] == "You no longer have access to this hub"
 
     # Back as a member, the person finds the question without the unfinished answer.
     await add_member(client, token, hub_id, member["id"], "viewer")
@@ -181,7 +181,7 @@ async def test_lowering_a_hub_role_does_not_stop_an_answer_that_is_arriving(clie
         json={"content": "handbook text"},
     )
 
-    assert [e["type"] for e in sse_events(resp.text)] == ["sources", "token", "token", "done"]
+    assert [e["type"] for e in sse_events(resp.text)] == ["token", "token", "sources", "done"]
 
 
 async def test_a_removed_members_chat_session_is_out_of_reach_until_they_are_a_member_again(client: AsyncClient):
