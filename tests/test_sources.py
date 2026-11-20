@@ -4,6 +4,9 @@
 Questions are asked over HTTP with a fake answering model that names every passage it is given.
 """
 
+from sqlalchemy import select
+
+from course_work.models import ChatMessage, ChatMessageRole
 from tests.api import WikiClient, add_first_system_administrator, auth_header, login, run_the_worker
 from tests.test_chat import NAMING_EVERY_PASSAGE, add_indexed_page, ask, sse_events, sources_of, start_session
 from tests.test_question_records import PDF
@@ -30,3 +33,73 @@ async def test_a_source_carries_the_version_its_passage_came_from_for_a_page_and
     detail = (await client.get(f"/chat/sessions/{session_id}", headers=auth_header(token))).json()
     read_back = {s["content"]: s["version"] for s in detail["messages"][1]["sources"] if s["content"] in by_text}
     assert read_back == by_text
+
+
+async def read_back(client: WikiClient, token: str, session_id: str) -> list[dict]:
+    """The sources of the session's last answer, as reading the chat session back serves them."""
+    detail = (await client.get(f"/chat/sessions/{session_id}", headers=auth_header(token))).json()
+    return detail["messages"][-1]["sources"]
+
+
+async def test_a_page_source_is_outdated_once_a_newer_version_of_its_page_is_current(client: WikiClient):
+    await add_first_system_administrator(client, "asker@example.com")
+    token = await login(client, "asker@example.com")
+    hub_id, page_id = await add_indexed_page(client, token, "Zoo", "zebra crossing")
+    session_id = await start_session(client, token, hub_id)
+    client.providers.local.answering.answer = ["Zebras cross [1]"]
+    resp = await ask(client, token, session_id, "zebra")
+    assert [(s["content"], s["outdated"]) for s in sources_of(sse_events(resp.text))] == [("zebra crossing", False)]
+    assert [s["outdated"] for s in await read_back(client, token, session_id)] == [False]
+
+    edited = await client.patch(
+        f"/hubs/{hub_id}/pages/{page_id}", headers=auth_header(token), json={"content": "zebra crossing closed"}
+    )
+    assert edited.status_code == 200, edited.text
+    await run_the_worker(client)
+
+    served = await read_back(client, token, session_id)
+    assert [(s["content"], s["version"], s["outdated"]) for s in served] == [("zebra crossing", 1, True)]
+
+
+async def test_an_attachment_source_is_outdated_once_a_newer_version_of_its_attachment_is_current(client: WikiClient):
+    await add_first_system_administrator(client, "asker@example.com")
+    token = await login(client, "asker@example.com")
+    hub_id, page_id = await add_indexed_page(client, token, "Zoo", "lions")
+    attachments = f"/hubs/{hub_id}/pages/{page_id}/attachments"
+    uploaded = await client.post(attachments, headers=auth_header(token), files={"file": ("z.pdf", PDF)})
+    assert uploaded.status_code == 201, uploaded.text
+    await run_the_worker(client)
+    session_id = await start_session(client, token, hub_id)
+    client.providers.local.answering.answer = NAMING_EVERY_PASSAGE
+    await ask(client, token, session_id, "zebra stripes")
+
+    newer = b"%PDF-1.4\n|zebra spots"
+    uploaded = await client.post(attachments, headers=auth_header(token), files={"file": ("z.pdf", newer)})
+    assert uploaded.status_code == 201, uploaded.text
+    await run_the_worker(client)
+
+    served = {s["content"]: (s["version"], s["outdated"]) for s in await read_back(client, token, session_id)}
+    assert served["zebra stripes"] == (1, True)
+    assert served["lions"] == (1, False)
+
+
+async def test_a_source_stored_without_a_version_is_not_outdated(client: WikiClient):
+    await add_first_system_administrator(client, "asker@example.com")
+    token = await login(client, "asker@example.com")
+    hub_id, page_id = await add_indexed_page(client, token, "Zoo", "zebra crossing")
+    session_id = await start_session(client, token, hub_id)
+    client.providers.local.answering.answer = ["Zebras cross [1]"]
+    await ask(client, token, session_id, "zebra")
+    async with client.sessions() as db:
+        answer = await db.scalar(select(ChatMessage).where(ChatMessage.role == ChatMessageRole.assistant))
+        # As an answer stored before sources kept their version.
+        before = ("version_id", "version", "number")
+        answer.sources = [{k: v for k, v in s.items() if k not in before} for s in answer.sources]
+        await db.commit()
+    edited = await client.patch(
+        f"/hubs/{hub_id}/pages/{page_id}", headers=auth_header(token), json={"content": "zebra crossing closed"}
+    )
+    assert edited.status_code == 200, edited.text
+    await run_the_worker(client)
+
+    assert [(s["version"], s["outdated"]) for s in await read_back(client, token, session_id)] == [(None, False)]

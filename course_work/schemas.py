@@ -704,6 +704,13 @@ class ChatSource(BaseModel):
     version: int | None = None
 
 
+class ServedSource(ChatSource):
+    """A source as it is served: its state is worked out at that moment, never stored."""
+
+    # Whether a newer version of its page or attachment has become current; False when its version is unknown.
+    outdated: bool = False
+
+
 class ChatMessagePublic(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -711,7 +718,7 @@ class ChatMessagePublic(BaseModel):
     session_id: UUID
     role: str
     content: str
-    sources: list[ChatSource] | None = None
+    sources: list[ServedSource] | None = None
     grounded: bool | None = None
     created_at: datetime
     updated_at: datetime
