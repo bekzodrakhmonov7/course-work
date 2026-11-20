@@ -16,7 +16,11 @@ import type {
   HubMemberPublic,
   HubMembershipAssignPayload,
   HubMembershipPublic,
+  HubModels,
+  HubModelsChange,
   HubPublic,
+  HubRead,
+  HubsByUse,
   IndexStatusPublic,
   IndexingOverview,
   InvitationAcceptPayload,
@@ -35,6 +39,7 @@ import type {
   PasswordChangePayload,
   PasswordResetPayload,
   PeriodOfRestoring,
+  ProviderPublic,
   QuestionRecordsPeriod,
   SignInPayload,
   SignInResult,
@@ -127,7 +132,7 @@ export interface ApiClient {
   };
   hubs: {
     list(): Promise<HubPublic[]>;
-    get(hubId: string): Promise<HubPublic>;
+    get(hubId: string): Promise<HubRead>;
     create(payload: HubCreatePayload): Promise<HubPublic>;
     myRole(hubId: string): Promise<MyHubRole>;
     /** The hub's members with their names and email addresses, for its hub administrators. */
@@ -139,6 +144,13 @@ export interface ApiClient {
      * Refused for the hub's last active hub administrator.
      */
     removeMember(hubId: string, userId: string): Promise<void>;
+    /** The hub's model policy and models, for its hub administrators, archived hub or not. */
+    models(hubId: string): Promise<HubModels>;
+    /**
+     * Changes them, refused in an archived hub and with 400 for a model the policy does not permit. Another embedding
+     * model, or "local only" while a cloud model indexes the hub, puts it under maintenance.
+     */
+    changeModels(hubId: string, change: HubModelsChange): Promise<HubModels>;
     /** The hub directory: every hub, for system administrators only. */
     directory(): Promise<HubDirectoryEntry[]>;
     /**
@@ -236,6 +248,19 @@ export interface ApiClient {
     overview(): Promise<IndexingOverview>;
     /** Makes every delayed row of indexing work across the wiki due now, for system administrators only. */
     hurry(): Promise<{ hurried: number }>;
+  };
+  providers: {
+    /** The providers registered in the configuration, in its order, for system administrators only. */
+    list(): Promise<ProviderPublic[]>;
+    /** How many hubs switching the provider off would change now. */
+    switchingOff(name: string): Promise<HubsByUse>;
+    /**
+     * Switches a cloud provider off: its hubs get the installation's default models, those it indexed going under
+     * maintenance. The on-premises provider is refused. Resolves with the provider's entry as it is now.
+     */
+    switchOff(name: string): Promise<ProviderPublic>;
+    /** Switches a provider on again; no hub changes. Resolves with the provider's entry as it is now. */
+    switchOn(name: string): Promise<ProviderPublic>;
   };
   periodOfRestoring: {
     /** For how many days a deleted page can be restored, for system administrators only. */
@@ -444,7 +469,7 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
     },
     hubs: {
       list: () => request<HubPublic[]>("/hubs"),
-      get: (hubId) => request<HubPublic>(`/hubs/${hubId}`),
+      get: (hubId) => request<HubRead>(`/hubs/${hubId}`),
       create: (payload) => request<HubPublic>("/hubs", { method: "POST", body: json(payload) }),
       myRole: (hubId) => request<MyHubRole>(`/hubs/${hubId}/my-role`),
       listMembers: (hubId) => request<HubMemberPublic[]>(`/hubs/${hubId}/members`),
@@ -452,6 +477,9 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
         request<HubMemberPublic>(`/hubs/${hubId}/members`, { method: "POST", body: json(payload) }),
       removeMember: (hubId, userId) =>
         request<void>(`/hubs/${hubId}/members/${userId}`, { method: "DELETE" }),
+      models: (hubId) => request<HubModels>(`/hubs/${hubId}/models`),
+      changeModels: (hubId, change) =>
+        request<HubModels>(`/hubs/${hubId}/models`, { method: "PATCH", body: json(change) }),
       directory: () => request<HubDirectoryEntry[]>("/admin/hubs"),
       nameHubAdministrator: (hubId, userId) =>
         request<HubMembershipPublic>(`/admin/hubs/${hubId}/hub-administrator`, {
@@ -536,6 +564,15 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
     indexing: {
       overview: () => request<IndexingOverview>("/admin/indexing"),
       hurry: () => request<{ hurried: number }>("/admin/indexing/hurry", { method: "POST" }),
+    },
+    providers: {
+      list: () => request<ProviderPublic[]>("/admin/providers"),
+      switchingOff: (name) =>
+        request<HubsByUse>(`/admin/providers/${encodeURIComponent(name)}/switching-off`),
+      switchOff: (name) =>
+        request<ProviderPublic>(`/admin/providers/${encodeURIComponent(name)}/switch-off`, { method: "POST" }),
+      switchOn: (name) =>
+        request<ProviderPublic>(`/admin/providers/${encodeURIComponent(name)}/switch-on`, { method: "POST" }),
     },
     periodOfRestoring: {
       get: () => request<PeriodOfRestoring>("/admin/period-of-restoring"),

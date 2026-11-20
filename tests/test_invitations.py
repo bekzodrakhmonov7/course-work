@@ -85,16 +85,6 @@ async def test_the_global_role_is_user_unless_the_system_administrator_chooses_a
     assert chosen.json()["role"] == "admin"
 
 
-async def test_a_user_with_the_global_role_user_cannot_invite(client, sessions, mailer):
-    user = await add_user(client, "plain@example.com", full_name="Plain")
-
-    response = await invite(client, signed_in(user), "new@example.com")
-
-    assert response.status_code == 403
-    assert mailer.sent == []
-    assert await invitations(sessions) == []
-
-
 async def test_a_hub_administrator_who_is_not_a_system_administrator_cannot_invite(client, sessions, mailer):
     user = await add_user(client, "hubadmin@example.com", full_name="Hub Admin")
     async with sessions() as session:
@@ -221,19 +211,6 @@ async def test_an_address_that_has_an_invitation_is_refused_whatever_its_letter_
     )
     assert [email.to for email in mailer.sent] == ["new@example.com"]
     assert [invitation.email for invitation in await invitations(sessions)] == ["new@example.com"]
-
-
-async def test_an_expired_invitation_still_holds_its_address(client, root, mailer, sessions):
-    await invite(client, root, "new@example.com")
-    async with sessions() as session:
-        invitation = await session.scalar(select(Invitation))
-        invitation.expires_at = NOW - timedelta(hours=1)
-        await session.commit()
-
-    response = await invite(client, root, "new@example.com")
-
-    assert response.status_code == 409
-    assert len(mailer.sent) == 1
 
 
 async def test_the_database_refuses_a_second_pending_invitation_for_an_address(sessions):

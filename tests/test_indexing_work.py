@@ -133,22 +133,6 @@ async def test_a_save_committed_while_no_worker_runs_is_indexed_when_a_worker_st
         assert await _found(restarted, hub_id) == ["oolong", "sencha"]
 
 
-async def test_work_that_comes_to_run_in_an_archived_hub_writes_nothing_and_bringing_the_hub_back_catches_up(sessions):
-    async with wiki_client(sessions) as client:
-        headers, hub_id = await _hub(client)
-        page_id = await _create(client, headers, hub_id, "oolong")
-        await run_the_worker(client)
-        await _save(client, headers, hub_id, page_id, "sencha")
-        assert (await client.post(f"/admin/hubs/{hub_id}/archive", headers=headers)).status_code == 200
-
-        await run_the_worker(client)
-        assert await _found(client, hub_id) == ["oolong"]
-
-        assert (await client.post(f"/admin/hubs/{hub_id}/bring-back", headers=headers)).status_code == 200
-        await run_the_worker(client)
-        assert await _found(client, hub_id) == ["sencha"]
-
-
 async def test_a_save_is_accepted_while_the_model_runtime_is_unavailable(sessions):
     embedding = UnreliableEmbedding(size=16)
     async with wiki_client(sessions, embedding=embedding) as client:

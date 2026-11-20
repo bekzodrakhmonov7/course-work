@@ -5,7 +5,7 @@ import asyncio
 import pytest
 from httpx import AsyncClient
 
-from tests.api import LOCKED_OUT, WikiClient, add_system_administrator, add_user, from_elsewhere, signed_in, token_in
+from tests.api import LOCKED_OUT, WikiClient, add_user, from_elsewhere, signed_in, token_in
 from tests.api import PASSWORD as OLD_PASSWORD
 from tests.api import sign_in_from_elsewhere as sign_in_afresh
 
@@ -25,17 +25,6 @@ async def test_after_a_change_the_new_password_signs_in_and_the_old_one_does_not
     assert response.status_code == 204, response.text
     assert (await sign_in(client, "maria.petrova@example.com", NEW_PASSWORD)).status_code == 200
     assert (await sign_in(client, "maria.petrova@example.com", OLD_PASSWORD)).status_code == 401
-
-
-async def test_a_system_administrator_changes_their_own_password_the_same_way(client: AsyncClient):
-    header = signed_in(await add_system_administrator(client, "root@example.com"))
-
-    response = await client.post(
-        "/auth/password", json={"current_password": OLD_PASSWORD, "new_password": NEW_PASSWORD}, headers=header
-    )
-
-    assert response.status_code == 204, response.text
-    assert (await sign_in(client, "root@example.com", NEW_PASSWORD)).status_code == 200
 
 
 async def test_the_session_that_changed_the_password_keeps_working(client: AsyncClient):

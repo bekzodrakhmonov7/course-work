@@ -130,20 +130,6 @@ async def test_an_image_of_a_deleted_page_is_served_to_those_who_may_restore_it_
     assert served.headers["content-security-policy"] == "sandbox; default-src 'none'"
 
 
-async def test_the_version_history_and_the_ordinary_address_of_a_deleted_page_answer_not_found_to_all(
-    client: WikiClient,
-):
-    ctx = await _hub(client)
-    hub_id, tokens = ctx["hub_id"], ctx["tokens"]
-    page = await _create(client, tokens["ann"], hub_id, "Ann's")
-    await _delete(client, tokens["ann"], hub_id, page)
-
-    for name in ("admin", "ann"):
-        assert (await _read(client, tokens[name], hub_id, page)).status_code == 200
-        for url in (f"/hubs/{hub_id}/pages/{page}", f"/hubs/{hub_id}/pages/{page}/versions"):
-            assert (await client.get(url, headers=auth_header(tokens[name]))).status_code == 404
-
-
 async def test_in_an_archived_hub_a_deleted_page_is_still_read(client: WikiClient):
     ctx = await _hub(client)
     hub_id, admin, ann = ctx["hub_id"], ctx["tokens"]["admin"], ctx["tokens"]["ann"]

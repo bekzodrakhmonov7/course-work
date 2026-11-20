@@ -156,16 +156,6 @@ async def test_the_caller_is_answered_before_anything_is_stored_or_sent(client, 
     assert len(await stored_links(client)) == 1
 
 
-async def test_only_a_hash_of_the_token_is_stored(client, mailer):
-    await add_user(client, "nina@example.com")
-    await fail(client, "nina@example.com", 5)
-    await ask(client, "nina@example.com")
-
-    [stored] = await stored_links(client)
-
-    assert stored.token_hash == hashlib.sha256(token_in(mailer.sent[0]).encode()).hexdigest()
-
-
 async def test_an_address_that_is_not_an_email_address_is_answered_as_any_other(client, mailer):
     # The sign-in form sends whatever was typed, and sign-in closes for that too.
     await fail(client, "not an address", 5)

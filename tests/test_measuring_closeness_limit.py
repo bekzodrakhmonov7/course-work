@@ -4,7 +4,7 @@ from collections import Counter
 
 import pytest
 
-from course_work.config import get_settings
+from course_work.services.ai.factory import Use
 from course_work.services.search_index import Found
 from measurement import not_found, word_search
 from measurement.not_found import closeness_limit
@@ -74,7 +74,7 @@ def test_the_report_gives_every_question_then_the_limit_and_the_share_of_each_ki
         "unanswered  lt     0.3900  no            Kas sudaro pirkimų komisiją?",
         "unanswered  en     0.8000  yes           Which VPN client do I install?",
         "",
-        "Closeness limit to enter: WIKI_AI_EMBEDDING_CLOSENESS_LIMIT=0.4237",
+        "Closeness limit to enter: closeness_limit = 0.4237, on the embedding model's entry in providers.toml",
         "Questions it ends:",
         "  answered        0/2    0%",
         "  unrelated       1/1  100%",
@@ -82,22 +82,20 @@ def test_the_report_gives_every_question_then_the_limit_and_the_share_of_each_ki
     ]
 
 
-@pytest.fixture
-def settings(monkeypatch):
-    """Lets a test set WIKI_* variables for the script; the settings are read afresh before and after."""
-    get_settings.cache_clear()
-    yield monkeypatch
-    monkeypatch.undo()
-    get_settings.cache_clear()
+def test_the_script_measures_with_the_embedding_model_of_word_search_and_says_which(monkeypatch, capsys):
+    built = []
 
+    def build(provider, name, use):
+        built.append((provider.name, name, use))
+        return "the client"
 
-def test_without_an_embedding_model_the_script_stops_before_touching_any_database(settings, capsys):
-    settings.setenv("WIKI_AI_EMBEDDING_PROVIDER", "")
-    settings.setenv("WIKI_DATABASE_URL", "postgresql+asyncpg://nobody:nothing@127.0.0.1:1/none")
+    async def measure(model, questions):
+        raise word_search.Unusable("stopped by the test")
+
+    monkeypatch.setattr(word_search, "build_client", build)
+    monkeypatch.setattr(closeness_limit, "_measure", measure)
 
     assert closeness_limit.main() == 1
 
-    assert capsys.readouterr().err.strip() == (
-        "No embedding model is configured, so nothing was measured: "
-        "set WIKI_AI_EMBEDDING_PROVIDER and WIKI_AI_EMBEDDING_MODEL (see .env.example)."
-    )
+    assert built == [("ollama", "bge-m3", Use.embedding)]
+    assert capsys.readouterr().out.splitlines()[0] == "Embedding model: bge-m3 of ollama at http://127.0.0.1:11434"

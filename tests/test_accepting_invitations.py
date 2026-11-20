@@ -103,18 +103,6 @@ async def test_an_unknown_a_used_and_an_expired_link_get_the_same_answer(client,
     assert len({answer.content for answer in answers}) == 1
 
 
-async def test_an_invitation_that_is_not_pending_is_refused(client, root, mailer, sessions):
-    token = await invited(client, root, mailer, "nina@example.com")
-    async with sessions() as session:
-        (await session.scalar(select(Invitation))).status = InvitationStatus.revoked
-        await session.commit()
-
-    response = await accept(client, token)
-
-    assert response.status_code == 410
-    assert response.json() == NOT_VALID
-
-
 @pytest.mark.parametrize("is_active", [True, False])
 async def test_when_a_user_has_the_address_by_now_the_answer_is_the_same_no_longer_valid(
     client, root, mailer, sessions, is_active

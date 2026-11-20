@@ -34,6 +34,7 @@ function wikiWithDelays() {
         delay_reasons: [{ reason: MODEL_DOWN, versions: 2 }],
         oldest_delayed_saved_at: minutesAgo(20),
         rebuild: { done: 1, left: 2 },
+        maintenance: null,
       },
     },
   });
@@ -57,6 +58,15 @@ describe("IndexingPage", () => {
     const coffee = within(await rowOf("Coffee"));
     expect(coffee.getAllByText("0")).toHaveLength(2);
     expect(coffee.queryByText(/versions done/)).toBeNull();
+  });
+
+  it("marks a hub under maintenance with how far its rebuild has come, and no other hub", async () => {
+    const { api, tea } = wikiWithDelays();
+    api.state.indexing[tea.id].maintenance = { rebuilt: 2, left: 3 };
+    renderWithApi(<IndexingPage />, api);
+
+    expect(within(await rowOf("Tea")).getByText("Under maintenance: 2 of 5 versions rebuilt")).toBeTruthy();
+    expect(within(await rowOf("Coffee")).queryByText(/Under maintenance/)).toBeNull();
   });
 
   it("tries the delayed work now and says how much", async () => {

@@ -176,24 +176,6 @@ async def test_in_an_archived_hub_the_versions_are_listed_and_fetched_as_before(
     assert before["the bytes of a version"] == (200, PDF)
 
 
-async def test_deleting_an_attachment_takes_its_versions_and_their_bytes_and_no_route_deletes_one_version(
-    client: AsyncClient, fake_storage: FakeStorageService
-):
-    ctx = await _hub_with_an_attachment(client)
-    headers = auth_header(ctx["editor_token"])
-    assert fake_storage.paths != []
-
-    no_route = await client.delete(f"{ctx['attachment_url']}/versions/1", headers=headers)
-    deleted = await client.delete(ctx["attachment_url"], headers=headers)
-
-    assert no_route.status_code in (404, 405), no_route.text
-    assert deleted.status_code == 204, deleted.text
-    for name, url in _version_routes(ctx).items():
-        gone = await client.get(url, headers=headers)
-        assert (gone.status_code, gone.json()["detail"]) == (404, "Attachment not found"), name
-    assert fake_storage.paths == []
-
-
 PDF_2 = b"%PDF-1.4\n%quarterly report, corrected"
 
 

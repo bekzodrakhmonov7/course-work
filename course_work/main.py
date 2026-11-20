@@ -14,7 +14,8 @@ from course_work.routers import admin, attachments, auth, chat, deleted_pages, i
 from course_work.schemas import UserBrief
 from course_work.services import attachments as attachment_rules
 from course_work.services import invitations as invitation_rules
-from course_work.services.ai.factory import get_embedding, get_scan_model
+from course_work.services.ai.model_giver import ModelGiver
+from course_work.services.ai.providers import installation_providers
 from course_work.services.lockouts import LockedOut, UnlockLinkNotValid
 from course_work.services.pages import NotFound, PageError
 from course_work.services.password_resets import ResetLinkNotValid
@@ -51,6 +52,7 @@ _INVITATION_REFUSALS = (
 def create_app() -> FastAPI:
     settings = get_settings()
     settings.validate_runtime_security()
+    model_giver = ModelGiver(installation_providers(), AsyncSessionLocal)
 
     is_dev = settings.environment == "development"
     app = FastAPI(
@@ -60,13 +62,11 @@ def create_app() -> FastAPI:
         openapi_url="/openapi.json" if is_dev else None,
     )
     app.state.limiter = limiter
-    # The embedding model is looked up on each use, so the app starts (and
-    # pages save) where none is configured.
+    app.state.model_giver = model_giver
     app.state.search_index = SearchIndex(
         session_factory=AsyncSessionLocal,
         extractor=DoclingExtractor(),
-        embeddings=get_embedding,
-        scan_model=get_scan_model,
+        model_giver=model_giver,
         storage=get_storage_service(),
     )
 

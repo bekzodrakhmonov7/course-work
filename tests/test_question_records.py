@@ -7,13 +7,12 @@ from the database.
 
 import asyncio
 import json
-from unittest.mock import patch
+from types import SimpleNamespace
 from uuid import UUID
 
 import pytest
 from sqlalchemy import select
 
-from course_work.config import get_settings
 from course_work.deps import get_search_index
 from course_work.models import QuestionRecord
 from tests.api import WikiClient, add_first_system_administrator, add_user, auth_header, login, run_the_worker
@@ -23,11 +22,6 @@ from tests.test_chat import add_indexed_page, ask, sse_events, start_session
 
 # A file the fake extractor reads as two passages: "%PDF-1.4" and "zebra stripes".
 PDF = b"%PDF-1.4\n|zebra stripes"
-
-
-@pytest.fixture(autouse=True)
-def answering_model(monkeypatch):
-    monkeypatch.setattr(get_settings(), "ai_llm_model", "fake-answering-model")
 
 
 async def records(client: WikiClient) -> list[QuestionRecord]:
@@ -46,7 +40,7 @@ async def test_an_answered_question_leaves_one_record_of_who_asked_where_what_an
     assert [e["type"] for e in sse_events(resp.text)] == ["sources", "token", "done"]
     [record] = await records(client)
     assert (record.asker_id, record.hub_id) == (UUID(asker["id"]), UUID(hub_id))
-    assert (record.question, record.answer, record.model) == ("What does the handbook say?", "Answer", "fake-answering-model")
+    assert (record.question, record.answer, record.model) == ("What does the handbook say?", "Answer", "local-answering")
     assert record.end == "answered"
     assert record.took_ms >= 0
 
@@ -132,11 +126,10 @@ async def test_a_question_whose_model_fails_ends_failed_with_what_had_arrived(cl
         yield type("Chunk", (), {"content": "The hand"})()
         raise RuntimeError("502 the model went away")
 
-    with patch("course_work.services.rag.ai_retrieval.get_llm") as get_llm:
-        get_llm.return_value.astream = answer_then_fail
-        resp = await client.post(
-            f"/chat/sessions/{session_id}/messages", headers=auth_header(token), json={"content": "handbook text"}
-        )
+    client.providers.local.answering = SimpleNamespace(astream=answer_then_fail)
+    resp = await client.post(
+        f"/chat/sessions/{session_id}/messages", headers=auth_header(token), json={"content": "handbook text"}
+    )
 
     assert [e["type"] for e in sse_events(resp.text)] == ["sources", "token", "error"]
     assert sse_events(resp.text)[-1]["content"] == "The AI provider returned an error. Please try again."
@@ -144,7 +137,7 @@ async def test_a_question_whose_model_fails_ends_failed_with_what_had_arrived(cl
     assert (record.end, record.answer, record.model, len(record.found)) == (
         "failed",
         "The hand",
-        "fake-answering-model",
+        "local-answering",
         1,
     )
 
@@ -207,16 +200,15 @@ async def test_a_question_the_asker_stops_ends_stopped_with_the_part_of_the_answ
         await asyncio.Event().wait()  # the rest never comes before the asker leaves
         yield type("Chunk", (), {"content": "book says"})()
 
-    with patch("course_work.services.rag.ai_retrieval.get_llm") as get_llm:
-        get_llm.return_value.astream = answer_slowly
-        events = await asyncio.wait_for(ask_and_leave(client, token, session_id, "handbook text"), timeout=10)
+    client.providers.local.answering = SimpleNamespace(astream=answer_slowly)
+    events = await asyncio.wait_for(ask_and_leave(client, token, session_id, "handbook text"), timeout=10)
 
     assert [e["type"] for e in events] == ["sources", "token"]
     [record] = await records(client)
     assert (record.end, record.answer, record.model, len(record.found)) == (
         "stopped",
         "The hand",
-        "fake-answering-model",
+        "local-answering",
         1,
     )
     # The asker's own copy keeps no answer, as before.

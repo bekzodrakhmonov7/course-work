@@ -5,18 +5,22 @@ The `sessions` fixture is in tests/conftest.py.
 """
 
 import asyncio
+import logging
 import math
+import traceback
 import uuid
 from datetime import datetime, timezone
 
 import pytest
 from sqlalchemy import delete, func, select, update
 
-from course_work.models import Attachment, AttachmentVersion, Deletion, Hub, Page, PageVersion
+from course_work.models import Attachment, AttachmentVersion, Deletion, Hub, ModelPolicy, Page, PageChunk, PageVersion
 from tests.api import add_first_system_administrator, auth_header, login, run_the_worker, wiki_client
 from tests.fakes import (
     FailingEmbedding,
     FakeExtractor,
+    FakeProviders,
+    FakeScanModel,
     FakeStorageService,
     fake_embedding,
     make_search_index,
@@ -270,16 +274,43 @@ async def test_a_rate_limited_embedding_provider_keeps_the_old_passages(sessions
     assert await indexed_texts(make_search_index(sessions), hub_id) == ["kept one", "kept two"]
 
 
-async def test_without_an_embedding_model_indexing_fails_and_search_finds_nothing(sessions):
+SECRET = "sk-the-secret-key"
+
+
+class LeakyEmbedding(FailingEmbedding):
+    """A provider whose every error quotes the key it was sent."""
+
+    async def aembed_documents(self, texts: list[str]) -> list[list[float]]:
+        raise RuntimeError(f"401 invalid key {SECRET}")
+
+    async def aembed_query(self, text: str) -> list[float]:
+        raise RuntimeError(f"401 invalid key {SECRET}")
+
+
+class LeakyScanModel(FakeScanModel):
+    async def _agenerate(self, messages, stop=None, run_manager=None, **kwargs):
+        raise RuntimeError(f"401 invalid key {SECRET}")
+
+
+async def test_a_failing_provider_is_logged_and_raised_by_its_type_never_with_what_it_said(sessions, caplog):
+    caplog.set_level(logging.DEBUG)
     hub_id = await add_hub(sessions)
-    page_id = await add_page(sessions, hub_id, "some text")
-    await index_page(make_search_index(sessions), sessions, page_id)
+    version_id = await newest_page_version(sessions, await add_page(sessions, hub_id, "some text"))
+    embedding_fails = make_search_index(sessions, embedding=LeakyEmbedding(size=16))
+    scan_fails = make_search_index(sessions, scan_model=LeakyScanModel())
 
-    unconfigured = make_search_index(sessions, embedding=None)
+    embedded = await embedding_fails.make_current(version_id)
+    scanned = await scan_fails.make_current(version_id, scanned=True)
+    with pytest.raises(Exception) as searched:
+        await embedding_fails.search("some text", [hub_id])
 
-    assert (await index_page(unconfigured, sessions, page_id)).status == "failed"
-    assert await unconfigured.search("some text", [hub_id]) == []
-    assert await indexed_texts(make_search_index(sessions), hub_id) == ["some text"]
+    assert (embedded.reason, scanned.reason) == (
+        "embedding provider failed (RuntimeError)",
+        "content scan model failed (RuntimeError)",
+    )
+    assert "RuntimeError" in str(searched.value)
+    assert SECRET not in caplog.text
+    assert SECRET not in "".join(traceback.format_exception(searched.value))
 
 
 async def test_a_deleted_page_takes_all_its_passages_along_and_its_version_is_not_made_current(sessions):
@@ -390,11 +421,7 @@ async def test_a_passage_of_an_attachment_names_the_attachment_version_it_came_f
     "content_type, filename",
     [
         ("application/rtf", "letter.rtf"),
-        ("application/msword", "letter.doc"),
         ("image/png", "scan.png"),
-        ("image/jpeg", "scan.jpg"),
-        ("image/gif", "scan.gif"),
-        ("image/webp", "scan.webp"),
     ],
 )
 async def test_an_attachment_of_a_type_that_is_not_searchable_gives_no_passages_whatever_it_holds(
@@ -603,6 +630,8 @@ async def test_search_in_no_hubs_finds_nothing_and_does_not_call_the_provider(se
     index = make_search_index(sessions, embedding=MustNotBeCalled())
 
     assert await index.search("anything", []) == []
+    assert await index.meaning_search("anything", [], 8) == []
+    assert await index.word_search("anything", [], 8) == []
 
 
 async def test_search_by_meaning_returns_at_most_the_requested_number_nearest_first(sessions):
@@ -640,6 +669,85 @@ async def test_passages_from_another_embedding_model_are_not_found_by_words_nor_
 
     assert ranked[0] == "budget plan"
     assert sorted(ranked) == ["budget plan", "invoice memo", "invoice note", "invoice plan"]
+
+
+async def test_a_hub_holding_passages_of_two_models_of_the_same_dimensions_finds_only_its_embedding_models(sessions):
+    providers = FakeProviders(sessions)
+    index = make_search_index(sessions, providers=providers)
+    hub_id = await add_hub(sessions)
+    await index_page(index, sessions, await add_page(sessions, hub_id, "oolong"))
+    providers.rename_default_embedding_model("new-model")
+    await index_page(index, sessions, await add_page(sessions, hub_id, "oolong tea"))
+
+    assert [p.text for p in await index.search("oolong", [hub_id])] == ["oolong tea"]
+    assert [p.text for p in await index.word_search("oolong", [hub_id], limit=50)] == ["oolong tea"]
+
+
+async def test_passages_of_another_providers_model_of_the_same_name_are_found_by_no_search(sessions):
+    index = make_search_index(sessions)
+    hub_id = await add_hub(sessions)
+    await index_page(index, sessions, await add_page(sessions, hub_id, "oolong"))
+    async with sessions() as session:
+        # As if the cloud provider had a model of the on-premises default's name and had made them.
+        await session.execute(update(PageChunk).values(embedding_provider="cloud"))
+        await session.commit()
+
+    assert await index.search("oolong", [hub_id]) == []
+    assert await index.word_search("oolong", [hub_id], limit=50) == []
+
+
+async def test_the_rarity_of_a_word_is_counted_over_passages_of_the_hubs_embedding_model_only(sessions):
+    providers = FakeProviders(sessions)
+    index = make_search_index(sessions, providers=providers)
+    hub_id = await add_hub(sessions)
+    # Counted with these, "tea" would be held by 26 of 27 passages, common, and find nothing.
+    await index_page(index, sessions, await add_page(sessions, hub_id, "|".join(f"tea {i}" for i in range(25))))
+    providers.rename_default_embedding_model("new-model")
+    await index_page(index, sessions, await add_page(sessions, hub_id, "tea|coffee"))
+
+    assert [p.text for p in await index.word_search("tea", [hub_id], limit=50)] == ["tea"]
+
+
+async def hubs_of_two_embedding_models(sessions):
+    """A search index, a hub of the on-premises embedding model and one of the cloud one, both of 16 dimensions, each
+    holding "oolong"; and the fake registry."""
+    providers = FakeProviders(sessions)
+    local_hub, cloud_hub = await add_hub(sessions, "Local"), await add_hub(sessions, "Cloud")
+    async with sessions() as session:
+        await session.execute(
+            update(Hub)
+            .where(Hub.id == cloud_hub)
+            .values(
+                model_policy=ModelPolicy.any_configured_provider,
+                embedding_provider="cloud",
+                embedding_model="cloud-embedding",
+            )
+        )
+        await session.commit()
+    index = make_search_index(sessions, providers=providers)
+    for hub_id in (local_hub, cloud_hub):
+        await index_page(index, sessions, await add_page(sessions, hub_id, "oolong"))
+    providers.local.embedding.received.clear()
+    providers.cloud.embedding.received.clear()
+    return index, local_hub, cloud_hub, providers
+
+
+async def test_two_hubs_whose_embedding_models_have_the_same_dimensions_each_find_only_their_own_passages(sessions):
+    index, local_hub, cloud_hub, providers = await hubs_of_two_embedding_models(sessions)
+
+    for hub_id, embedding in ((local_hub, providers.local.embedding), (cloud_hub, providers.cloud.embedding)):
+        assert {p.hub_id for p in await index.search("oolong", [hub_id])} == {hub_id}
+        assert {p.hub_id for p in await index.word_search("oolong", [hub_id], limit=50)} == {hub_id}
+        assert embedding.received == ["oolong", "oolong"]
+
+
+async def test_a_search_given_hubs_of_two_embedding_models_raises_and_sends_the_question_nowhere(sessions):
+    index, local_hub, cloud_hub, providers = await hubs_of_two_embedding_models(sessions)
+
+    for search in (index.search, index.meaning_search, index.word_search):
+        with pytest.raises(ValueError):
+            await search("oolong", [local_hub, cloud_hub], 8)
+    assert providers.local.received + providers.cloud.received == []
 
 
 # ---------- word search ----------

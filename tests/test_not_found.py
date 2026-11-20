@@ -4,39 +4,37 @@ question record keeps the reason (GLOSSARY "Not found").
 The answering model is fake: it writes the chunks each test gives it, as a model following the prompt would.
 """
 
-from unittest.mock import patch
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import select
 
-from course_work.config import get_settings
 from course_work.models import QuestionRecord
-from tests.api import WikiClient, add_first_system_administrator, auth_header, login
+from tests.api import WikiClient, add_first_system_administrator, auth_header, login, run_the_worker
 from tests.hubs import create_hub
+from tests.test_a_hub_under_maintenance import CLOUD_EMBEDDING
+from tests.test_a_hubs_model_policy import _change
 from tests.test_chat import add_indexed_page, sse_events, start_session
+from tests.test_every_model_is_asked_of_one_module import ask as ask_in
+from tests.test_index_status import _hub
 
 SENTENCE = 'I couldn\'t find an answer to this in the "Handbook hub" hub.'
 
 
-@pytest.fixture(autouse=True)
-def answering_model(monkeypatch):
-    monkeypatch.setattr(get_settings(), "ai_llm_model", "fake-answering-model")
-
-
 async def ask(client: WikiClient, token: str, session_id: str, question: str, chunks: list[str]):
-    """Ask with an answering model that writes `chunks`; return the events and what the model was given."""
+    """Ask with an answering model, the hub's default, that writes `chunks`; return the events and what the model was
+    given."""
     given = []
 
     async def write(messages):
         given.append(messages)
         for chunk in chunks:
-            yield type("Chunk", (), {"content": chunk})()
+            yield SimpleNamespace(content=chunk)
 
-    with patch("course_work.services.rag.ai_retrieval.get_llm") as get_llm:
-        get_llm.return_value.astream = write
-        resp = await client.post(
-            f"/chat/sessions/{session_id}/messages", headers=auth_header(token), json={"content": question}
-        )
+    client.providers.local.answering = SimpleNamespace(astream=write)
+    resp = await client.post(
+        f"/chat/sessions/{session_id}/messages", headers=auth_header(token), json={"content": question}
+    )
     assert resp.status_code == 200, resp.text
     return sse_events(resp.text), given
 
@@ -96,7 +94,7 @@ async def test_a_mark_naming_unanswered_or_malformed_ends_not_found_unanswered_a
 
     assert [(e["type"], e["content"]) for e in events] == [("token", SENTENCE), ("done", None)]
     [record] = await records(client)
-    assert (record.end, record.reason, record.model) == ("not_found", "unanswered", "fake-answering-model")
+    assert (record.end, record.reason, record.model) == ("not_found", "unanswered", "local-answering")
 
 
 @pytest.mark.parametrize(
@@ -178,14 +176,13 @@ async def test_a_hub_with_no_passage_ends_the_question_not_found_unrelated_witho
     hub = await create_hub(client, token, "Empty")
     session_id = await start_session(client, token, hub["id"])
 
-    with patch("course_work.services.rag.ai_retrieval.get_llm") as get_llm:
-        get_llm.side_effect = AssertionError("no model is asked in a hub with no passage")
-        resp = await client.post(
-            f"/chat/sessions/{session_id}/messages", headers=auth_header(token), json={"content": "Anything?"}
-        )
+    resp = await client.post(
+        f"/chat/sessions/{session_id}/messages", headers=auth_header(token), json={"content": "Anything?"}
+    )
 
     sentence = 'I couldn\'t find an answer to this in the "Empty" hub.'
     assert [(e["type"], e["content"]) for e in sse_events(resp.text)] == [("token", sentence), ("done", None)]
+    assert client.providers.local.answering.received == []  # no model is asked in a hub with no passage
     assert (await stored(client, token, session_id))[1] == ("assistant", sentence, [])
     [record] = await records(client)
     assert (record.end, record.reason, record.model, record.found) == ("not_found", "unrelated", None, [])
@@ -235,14 +232,14 @@ FAR = 0.01
 EVERYTHING_IS_NEAR = 2.0
 
 
-def closeness_limit(monkeypatch, limit: float | None):
-    monkeypatch.setattr(get_settings(), "ai_embedding_closeness_limit", limit)
+def closeness_limit(client: WikiClient, limit: float | None):
+    client.providers.set_closeness_limit(limit)
 
 
 async def test_a_first_question_far_from_every_passage_and_sharing_no_word_ends_unrelated_without_the_model(
-    client: WikiClient, monkeypatch
+    client: WikiClient
 ):
-    closeness_limit(monkeypatch, FAR)
+    closeness_limit(client, FAR)
     token, _, session_id = await handbook(client)
 
     events, given = await ask(client, token, session_id, "What about holidays?", ["Holidays are..."])
@@ -266,9 +263,9 @@ async def test_a_first_question_far_from_every_passage_and_sharing_no_word_ends_
     ids=["far, but word search found a passage", "within the limit", "no limit"],
 )
 async def test_a_first_question_the_limit_does_not_end_goes_to_the_model(
-    client: WikiClient, monkeypatch, question: str, limit: float | None
+    client: WikiClient, question: str, limit: float | None
 ):
-    closeness_limit(monkeypatch, limit)
+    closeness_limit(client, limit)
     token, _, session_id = await handbook(client)
 
     events, given = await ask(client, token, session_id, question, ["The handbook says nothing of holidays."])
@@ -277,8 +274,8 @@ async def test_a_first_question_the_limit_does_not_end_goes_to_the_model(
     assert [e["type"] for e in events] == ["sources", "token", "done"]
 
 
-async def test_a_later_question_of_the_session_is_never_ended_by_the_limit(client: WikiClient, monkeypatch):
-    closeness_limit(monkeypatch, FAR)
+async def test_a_later_question_of_the_session_is_never_ended_by_the_limit(client: WikiClient):
+    closeness_limit(client, FAR)
     token, _, session_id = await handbook(client)
     await ask(client, token, session_id, "handbook text", ["It is a handbook."])
 
@@ -288,16 +285,29 @@ async def test_a_later_question_of_the_session_is_never_ended_by_the_limit(clien
     assert [(r.end, r.reason) for r in await records(client)] == [("answered", None), ("not_found", "unanswered")]
 
 
-async def test_a_change_of_the_limit_holds_from_the_next_question_without_a_rebuild(client: WikiClient, monkeypatch):
+async def test_a_change_of_the_limit_holds_from_the_next_question_without_a_rebuild(client: WikiClient):
     token, hub_id, session_id = await handbook(client)
     _, given = await ask(client, token, session_id, "What about holidays?", ["Nothing of holidays."])
     assert len(given) == 1
 
-    closeness_limit(monkeypatch, FAR)  # the worker does not run again: nothing is rebuilt
+    closeness_limit(client, FAR)  # the worker does not run again: nothing is rebuilt
     _, given = await ask(client, token, await start_session(client, token, hub_id), "What about holidays?", ["..."])
 
     assert given == []
     assert [(r.end, r.reason) for r in await records(client)] == [("answered", None), ("not_found", "unrelated")]
+
+
+async def test_a_question_takes_the_limit_of_the_embedding_model_its_hubs_passages_are_made_by(client: WikiClient):
+    closeness_limit(client, FAR)  # the default embedding model's; the cloud one has none
+    hub = await _hub(client)
+    await hub.create("Oolong is steeped at 90 degrees")
+    await run_the_worker(client)
+    assert [e["type"] for e in await ask_in(client, hub, "What about holidays?")] == ["token", "done"]
+
+    await _change(hub, policy="any_configured_provider", embedding_model=CLOUD_EMBEDDING)
+    await run_the_worker(client)
+
+    assert [e["type"] for e in await ask_in(client, hub, "What about holidays?")] == ["sources", "token", "done"]
 
 
 async def test_a_mark_after_leading_white_space_is_still_at_the_beginning(client: WikiClient):

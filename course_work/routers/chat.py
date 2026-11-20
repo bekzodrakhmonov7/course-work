@@ -14,9 +14,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from course_work.config import get_settings
-from course_work.deps import get_current_user, get_db, get_hub_access, get_now, get_search_index
-from course_work.hub_access import HubAccess
+from course_work.deps import get_current_user, get_db, get_hub_access, get_model_giver, get_now, get_search_index
+from course_work.hub_access import HubAccess, HubAccessRefused, HubUnderMaintenance
 from course_work.models import (
     ChatMessage,
     ChatMessageRole,
@@ -37,6 +36,8 @@ from course_work.schemas import (
     ChatSessionRename,
     ChatStreamEvent,
 )
+from course_work.services.ai.factory import Use
+from course_work.services.ai.model_giver import ModelGiver
 from course_work.services.question_records import kept_days
 from course_work.services.rag.ai_retrieval import NOT_FOUND_SENTENCE, NotFound, retrieve_context, stream_answer
 from course_work.services.search_index import SearchIndex
@@ -46,8 +47,11 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/chat", tags=["chat"])
 
 
-# Ends an answer whose asker was removed from the hub, or whose hub was archived, while it was arriving.
-NO_LONGER_A_MEMBER = f"data: {json.dumps({'type': 'error', 'content': 'You no longer have access to this hub'})}\n\n"
+def _stopped(refusal: HubAccessRefused) -> str:
+    """The note that ends an answer stopped while it was arriving: its asker was removed from the hub or the hub
+    archived, or the hub went under maintenance."""
+    note = str(refusal) if isinstance(refusal, HubUnderMaintenance) else "You no longer have access to this hub"
+    return f"data: {json.dumps({'type': 'error', 'content': note})}\n\n"
 
 
 def _chat_sessions_of(user: User):
@@ -75,6 +79,7 @@ async def _chat_session_or_404(db: AsyncSession, session_id: uuid.UUID, user: Us
 
 async def stream_chat_response(
     search_index: SearchIndex,
+    model_giver: ModelGiver,
     session: AsyncSession,
     hub_access: HubAccess,
     chat_session: ChatSession,
@@ -115,20 +120,27 @@ async def stream_chat_response(
         )
         record.found = [passage.recorded() for passage in passages]
 
+        if stopped := await hub_access.answer_stopped_by(hub_id):
+            yield _stopped(stopped)
+            return
+
         reason = None
         full_response = ""
         sent_sources = []  # the stored message keeps the sources the asker was sent, none if no answer came
         # The closeness limit is the first question's only: the history holds just the question asked now. A later
-        # one is searched without the earlier exchanges and would lie far from every passage for that alone.
+        # one is searched without the earlier exchanges and would lie far from every passage for that alone. It is the
+        # limit of the embedding model that searched, the hub's.
         first_question = len(history) == 1
-        if not passages or (first_question and passages.beyond(get_settings().ai_embedding_closeness_limit)):
+        if not passages or (first_question and passages.beyond(passages.closeness_limit)):
             reason = NotFoundReason.unrelated
         else:
-            record.model = get_settings().ai_llm_model
             try:
-                async for token in stream_answer(passages, history):
-                    if not await hub_access.answer_may_go_on(hub_id):
-                        yield NO_LONGER_A_MEMBER
+                # Asked immediately before the request; a model that is not given or fails is never replaced by another.
+                answering = await model_giver.model(hub_id, Use.answering)
+                record.model = answering.name
+                async for token in stream_answer(answering.model, passages, history):
+                    if stopped := await hub_access.answer_stopped_by(hub_id):
+                        yield _stopped(stopped)
                         return
                     if not full_response:  # only now is it known that an answer follows
                         sent_sources = [s.model_dump(mode="json") for s in sources]
@@ -139,15 +151,17 @@ async def stream_chat_response(
                     yield f"data: {event.model_dump_json()}\n\n"
             except NotFound as not_found:
                 reason = not_found.reason
-            except RuntimeError as exc:
-                logger.warning("LLM provider error: %s", exc)
+            except Exception as exc:
+                # The type only: a provider's message may quote what it was sent.
+                logger.warning("The answering model failed: %s", type(exc).__name__)
                 record.end = QuestionEnd.failed
                 yield f"data: {json.dumps({'type': 'error', 'content': 'The AI provider returned an error. Please try again.'})}\n\n"
                 return
 
-        # The unfinished answer of someone removed meanwhile, or of a hub archived meanwhile, is not kept.
-        if not await hub_access.answer_may_go_on(hub_id):
-            yield NO_LONGER_A_MEMBER
+        # The unfinished answer of someone removed meanwhile, or of a hub archived or under maintenance meanwhile, is
+        # not kept.
+        if stopped := await hub_access.answer_stopped_by(hub_id):
+            yield _stopped(stopped)
             return
         if reason is not None:
             full_response = record.answer = NOT_FOUND_SENTENCE.format(hub=hub_name)
@@ -258,6 +272,7 @@ async def create_chat_message(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
     search_index: SearchIndex = Depends(get_search_index),
+    model_giver: ModelGiver = Depends(get_model_giver),
     hub_access: HubAccess = Depends(get_hub_access),
     now: Callable[[], datetime] = Depends(get_now),
 ):
@@ -283,6 +298,6 @@ async def create_chat_message(
 
     # Return SSE stream
     return StreamingResponse(
-        stream_chat_response(search_index, db, hub_access, chat_session, user_msg, now()),
+        stream_chat_response(search_index, model_giver, db, hub_access, chat_session, user_msg, now()),
         media_type="text/event-stream",
     )

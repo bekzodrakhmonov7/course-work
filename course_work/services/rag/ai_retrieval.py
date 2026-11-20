@@ -8,13 +8,13 @@ import re
 from typing import AsyncGenerator
 from uuid import UUID
 
+from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from course_work.models import Attachment, ChatMessage, ChatMessageRole, NotFoundReason, Page
 from course_work.schemas import ChatSource
-from course_work.services.ai.factory import get_llm
 from course_work.services.search_index import Found, Passage, SearchIndex
 
 SYSTEM_PROMPT_TEMPLATE = """You are the assistant of a knowledge management system. You answer questions about the content of one hub of it, which is given to you as the passages in the context below.
@@ -163,27 +163,24 @@ async def retrieve_context(
 
 
 async def stream_answer(
+    answering_model: BaseChatModel,
     passages: list[Passage],
     history: list[ChatMessage],
 ) -> AsyncGenerator[str, None]:
-    """AI Retrieval Logic: send prompt+context to LLM, yield the answer as it arrives.
+    """AI Retrieval Logic: send prompt+context to the answering model `answering_model`, yield the answer as it arrives.
 
     The beginning is held back until it is either text or the mark. On the mark
     nothing is yielded and NotFound is raised, once the model has finished. A
     mark later in the answer is cut out of it, to the end if it is never closed.
-    Raises RuntimeError if no LLM is configured.
+    Raises whatever reaching the model raises.
     """
-    llm = get_llm()
-    if llm is None:
-        raise RuntimeError("No LLM configured. Set WIKI_AI_LLM_* env vars.")
-
     context = _format_passages(passages)
     system_msg = SystemMessage(content=SYSTEM_PROMPT_TEMPLATE.format(context=context))
     lc_history = _messages_to_lc(history)
     messages = [system_msg] + lc_history
 
     async def written():
-        async for chunk in llm.astream(messages):
+        async for chunk in answering_model.astream(messages):
             content = chunk.content if hasattr(chunk, "content") else str(chunk)
             # Some providers (e.g. Google Gemini) return content as a list of
             # content blocks: [{"type": "text", "text": "...", ...}]. Extract text.

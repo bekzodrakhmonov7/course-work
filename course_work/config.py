@@ -52,23 +52,9 @@ class Settings(BaseSettings):
     # administrators see a notice of it.
     indexing_delay_notice_minutes: int = Field(default=15, gt=0)
 
-    # AI Configuration (env-only — no DB settings tables)
-    ai_llm_provider: str | None = None
-    ai_llm_model: str | None = None
-    ai_llm_api_key: str | None = None
-    ai_llm_base_url: str | None = None
-    # The model the content scan asks about each new passage, of the same provider as the model that answers;
-    # when it is not set, the model that answers is asked.
-    ai_scan_model: str | None = None
-    # The model that answers, and the scan's, refuse a request that names a temperature: none is sent to either.
-    # Otherwise both run at 0. Said by the installation; the wiki does not guess it from a model's name.
-    ai_llm_takes_no_temperature: bool = False
-    ai_embedding_provider: str | None = None
-    ai_embedding_model: str | None = None
-    # The closeness limit of the embedding model above (docs/adr/0016); without it the answering model alone decides.
-    ai_embedding_closeness_limit: float | None = None
-    ai_embedding_api_key: str | None = None
-    ai_embedding_base_url: str | None = None
+    # The configuration file that registers the providers and their models (see providers.example.toml). A
+    # relative path is taken from the project root.
+    providers_file: str = "providers.toml"
     ai_chunk_tokenizer: str = "sentence-transformers/all-MiniLM-L6-v2"
     ai_chunk_size: int = 500
     ai_chunk_overlap: int = 50

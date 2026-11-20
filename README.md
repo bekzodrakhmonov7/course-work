@@ -8,7 +8,7 @@ A FastAPI backend, a Next.js frontend, and PostgreSQL 18 with pgvector. Everythi
 
 You need Docker, [uv](https://docs.astral.sh/uv/) and Node.js.
 
-1. Start the database and the mail catcher:
+1. Start the database, the mail catcher and the local model runtime (Ollama):
 
    ```bash
    docker compose up -d --wait
@@ -16,7 +16,7 @@ You need Docker, [uv](https://docs.astral.sh/uv/) and Node.js.
 
    This is PostgreSQL 18, on the pinned image `pgvector/pgvector:0.8.7-pg18`. If you have a volume left from PostgreSQL 17, run `docker compose down -v` first: version 18 cannot read it and keeps its data in a different directory. That deletes the old database.
 
-2. Create `.env` from `.env.example` and set `WIKI_JWT_SECRET_KEY` to a long random value. It has no default, and the backend does not start without it.
+2. Create `.env` from `.env.example` and set `WIKI_JWT_SECRET_KEY` to a long random value. It has no default, and the backend does not start without it. Create `providers.toml` from `providers.example.toml`: see [Models](#models).
 
 3. Install the dependencies and create the tables:
 
@@ -26,7 +26,18 @@ You need Docker, [uv](https://docs.astral.sh/uv/) and Node.js.
    npm install --prefix frontend
    ```
 
-4. Create the first system administrator:
+4. Fetch the tokenizer that cuts text into passages and the document converter's layout and table models (about 500 MB):
+
+   ```bash
+   uv run hf download sentence-transformers/all-MiniLM-L6-v2 config.json special_tokens_map.json tokenizer.json tokenizer_config.json vocab.txt
+   uv run docling-tools models download layout tableformer
+   ```
+
+   They go to `~/.cache/huggingface` and `~/.cache/docling/models`, and the wiki reads them from there offline: nothing is fetched from outside while it runs. Without them a saved version waits, and is indexed once they are in place. The converter reads PDFs with OCR switched off, so a scan holds no text for it. If you change `WIKI_AI_CHUNK_TOKENIZER`, fetch that tokenizer instead. The backend tests need them too.
+
+5. Fetch the local models into Ollama: see [Models](#models).
+
+6. Create the first system administrator:
 
    ```bash
    uv run python -m course_work.first_system_administrator
@@ -36,7 +47,22 @@ You need Docker, [uv](https://docs.astral.sh/uv/) and Node.js.
 
 Nothing else needs configuring for development. The default `WIKI_DATABASE_URL` is the Compose database, and attachments go to `var/attachments`. Email goes to Mailpit, the mail catcher Compose starts: it delivers nothing, and shows every email the wiki sent at http://127.0.0.1:8025. See [Email](#email) for sending real email.
 
-The chat assistant and search need an AI provider, set through the `WIKI_AI_*` variables in `.env.example`. Without one, pages and attachments work, search finds nothing, and the assistant does not answer.
+## Models
+
+The models the wiki answers with, turns text into searchable form with and asks in the content scan come from the providers registered in one configuration file, `providers.toml` at the project root (or wherever `WIKI_PROVIDERS_FILE` points). `providers.example.toml` describes every field. Each provider is declared `on_premises` or `cloud`; a cloud provider needs the reference of its data-processing agreement, and its access key is a file the wiki reads, never shows and never logs. One on-premises answering model and one on-premises embedding model are the installation's defaults, and every hub uses them: the answering model also makes the content scan. The API and the worker read the file when they start, so restart both after changing it, and both refuse to start, saying which provider and why, when a key file is missing, a cloud provider has no agreement, an on-premises provider has no address, no on-premises default exists for answering or for embedding, a model's purpose or an embedding model's dimensions are missing, an embedding model has more dimensions than the search index stores (4096), or request tracing to an outside service (`LANGSMITH_TRACING`, `LANGCHAIN_TRACING_V2`) is switched on. A system administrator switches a cloud provider off and on without a restart (`/admin/providers`); switching it off gives the hubs that used it the installation's defaults in the same act.
+
+`providers.example.toml` registers the Ollama that `docker compose up` starts as the on-premises provider, with `qwen3:4b-instruct` for answering and BGE-M3 for embedding as the defaults. Ollama starts with no model; fetch the two once, with the network on (about 4 GB, kept in the Compose volume `ollama-models`):
+
+```bash
+docker compose exec ollama ollama pull qwen3:4b-instruct
+docker compose exec ollama ollama pull bge-m3
+```
+
+Loaded together they need about 6 GB of memory: graphics memory with a GPU, main memory otherwise. Compose runs Ollama on the CPU; on a machine with an NVIDIA GPU and Docker's GPU support, add `gpus: all` to the `ollama` service. Set `WIKI_OLLAMA_PORT` if 11434 is taken, and the same port in the address in `providers.toml`.
+
+A model that cannot be reached is never replaced by another provider's: a question then ends with an error, and a saved version waits until the model answers again.
+
+A hub whose passages were made by another embedding model than its own, or record no model, is under maintenance: it is read and changed as usual, and takes no question. After `alembic upgrade head` that is every hub with passages, since the migration gives every hub the installation's defaults. When the worker starts, it writes the rebuild work of every such hub, once, and a later start finds nothing more to do. Until the worker has rebuilt a hub, asking in it is refused with "Hub is under maintenance"; the indexing overview in the admin area shows, in its "Rebuild" column, how many of each hub's versions are done, and the hub takes questions again on its own after the last. A version whose text can no longer be read is not rebuilt: it reads failed, on the hub's "needs attention" list too, and is out of search until it is saved again or tried again.
 
 ## Run
 
@@ -54,7 +80,7 @@ npm run dev --prefix frontend
 
 The wiki is at http://localhost:3000; the frontend proxies `/api` to the backend on port 8000.
 
-The second command is the indexing worker, the backend's second process. Saving a page or uploading a searchable attachment writes its indexing work in the database, and the worker does it: it extracts the text, passes the passages that are new since the current version through the content scan (a fixed list of patterns, and a chat model asked about each passage: `WIKI_AI_SCAN_MODEL` of the answering provider, or else the model that answers), has the embedding model embed it, and puts the passages in the search index. Pages are saved and files uploaded while it is stopped, and become searchable once it runs again; nothing waiting is lost. Until the worker has finished with a saved version, questions are answered from the version before it, and viewers are served an attachment's version before it; when two saves or uploads wait, only the newer one is indexed. Images and the other types that give no passages need no worker. While the AI provider or the scan's model is unreachable, it tries again after a minute, then less and less often, at least once an hour, for as long as it takes. In production run it beside the API, with the same `.env`; more than one may run at once.
+The second command is the indexing worker, the backend's second process. Saving a page or uploading a searchable attachment writes its indexing work in the database, and the worker does it: it extracts the text, passes the passages that are new since the current version through the content scan (a fixed list of patterns, and the answering model asked about each passage), has the embedding model embed it, and puts the passages in the search index. Pages are saved and files uploaded while it is stopped, and become searchable once it runs again; nothing waiting is lost. Until the worker has finished with a saved version, questions are answered from the version before it, and viewers are served an attachment's version before it; when two saves or uploads wait, only the newer one is indexed. Images and the other types that give no passages need no worker. While the embedding model or the scan's model is unreachable, it tries again after a minute, then less and less often, at least once an hour, for as long as it takes. In production run it beside the API, with the same `.env` and `providers.toml`; more than one may run at once.
 
 ## Where the data is
 
@@ -75,7 +101,7 @@ uv run pytest
 npm test --prefix frontend
 ```
 
-The backend tests need the Compose database running. They work in a database of their own, `course_work_test`, and never touch the development data.
+The backend tests need the Compose database running and the tokenizer and the converter's models fetched (step 4 of [Setup](#setup)); they need no model in Ollama. They work in a database of their own, `course_work_test`, and never touch the development data. A test that opens a connection other than to the database and the local addresses fails, naming the address (`tests/connection_guard.py`).
 
 ### Measuring word search
 
@@ -85,11 +111,11 @@ How often the right passage reaches the assistant, with and without word search,
 uv run python -m measurement.word_search
 ```
 
-It needs the Compose database and the embedding model from `.env`, and stops with a sentence saying so when none is configured. It loads the invented documents of `measurement/word_search/corpus` into a scratch database `word_search_measurement`, made on the Postgres of `WIKI_DATABASE_URL` and dropped at the end, and asks the questions of `measurement/word_search/questions.toml` in three variants: meaning only with 5 passages, meaning only with 8, both searches joined with 8. It prints the share of questions whose expected passage was returned, overall and per kind of question, and the questions each variant missed. The working database is not touched.
+It needs the Compose database and the embedding model it names itself, whatever `providers.toml` says: BGE-M3 on Ollama at `http://127.0.0.1:11434` (`EMBEDDING_MODEL` and `PROVIDER` in `measurement/word_search`), and prints that name first. The numbers recorded earlier were measured with a cloud embedding model, so those with BGE-M3 are new. It loads the invented documents of `measurement/word_search/corpus` into a scratch database `word_search_measurement`, made on the Postgres of `WIKI_DATABASE_URL` and dropped at the end, and asks the questions of `measurement/word_search/questions.toml` in three variants: meaning only with 5 passages, meaning only with 8, both searches joined with 8. It prints the share of questions whose expected passage was returned, overall and per kind of question, and the questions each variant missed. The working database is not touched.
 
 ### Choosing the closeness limit
 
-The closeness limit of an embedding model is chosen by hand, not by the tests, with the embedding model from `.env`:
+The closeness limit of an embedding model is chosen by hand, not by the tests, with the embedding model the measurement of word search names, BGE-M3 on Ollama, whatever `providers.toml` says:
 
 ```bash
 uv run python -m measurement.not_found.closeness_limit
@@ -97,17 +123,17 @@ uv run python -m measurement.not_found.closeness_limit
 
 It needs what the measurement of word search needs, and loads the same corpus into a scratch database `closeness_limit_measurement`, dropped at the end. It asks 70 questions, each searched as the first question of a chat session is: the 30 of the word search measurement, which have an answer, and the 40 of `measurement/not_found/questions.toml`, 20 whose subject the corpus does not hold (unrelated) and 20 whose subject it holds without the answer (unanswered). For every question it prints the smallest distance by meaning and whether word search found anything; then the strictest limit, with four decimals, that ends none of the questions with an answer, and the share of each kind that limit ends. It calls no answering model, so the same corpus and model print the same numbers.
 
-Enter the printed limit as `WIKI_AI_EMBEDDING_CLOSENESS_LIMIT` in `.env`, beside `WIKI_AI_EMBEDDING_MODEL`, and measure again whenever the embedding model changes.
+Enter the printed limit as `closeness_limit` on that embedding model's entry in `providers.toml` (see `providers.example.toml`) and restart the API and the worker. The limit belongs to that model alone: a question uses the limit of its hub's embedding model, and a model without one has no first step. To choose one for another embedding model, name it in `measurement/word_search` and measure again.
 
 ### Measuring "not found" the whole way
 
-The second part runs by hand, not by the tests, and **calls the paid answering model** of `.env` (`WIKI_AI_LLM_*`) once for every question the closeness limit does not end, up to 70 calls. Give it the limit the first part printed; leave the limit out to measure the answering model alone:
+The second part runs by hand, not by the tests, and calls a real answering model once for every question the closeness limit does not end, up to 70 calls: the one it names itself, whatever `providers.toml` says, `qwen3:4b-instruct` on Ollama beside BGE-M3 (`ANSWERING_MODEL` in `measurement/not_found/whole_way`), and prints both names first. Give it the limit the first part printed, which it gives the embedding model as `providers.toml` would; leave the limit out to measure the answering model alone:
 
 ```bash
 uv run python -m measurement.not_found.whole_way 0.4237
 ```
 
-It needs what the first part needs, and an answering model, and loads the same corpus into a scratch database `whole_way_measurement`, dropped at the end. It asks the same 70 questions, each as the first question of a chat session of its own, through the server's own steps: the closeness limit, then the answering model and its mark. It prints, for each kind, the share of questions that ended as they should (answered for a question with an answer, "not found" for the other two) and how many of its "not found" were ended by the limit and how many by the model; then the reason the model gave, by the kind the question was written as; then every question that ended wrongly, with its end.
+It needs what the first part needs, and `qwen3:4b-instruct` fetched into Ollama, and loads the same corpus into a scratch database `whole_way_measurement`, dropped at the end. It asks the same 70 questions, each as the first question of a chat session of its own, through the server's own steps: the closeness limit, then the answering model and its mark. It prints, for each kind, the share of questions that ended as they should (answered for a question with an answer, "not found" for the other two) and how many of its "not found" were ended by the limit and how many by the model; then the reason the model gave, by the kind the question was written as; then every question that ended wrongly, with its end.
 
 ## The first user
 

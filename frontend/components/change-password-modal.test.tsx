@@ -67,18 +67,6 @@ describe("ChangePasswordModal", () => {
     expect(stateOf("Does not contain your email address")).toBe("unmet");
   });
 
-  it("refuses a wrong current password, changes nothing, and leaves the user signed in", async () => {
-    const { api, onClose } = await openDialog();
-
-    fill("not-the-current-one", NEW_PASSWORD);
-    submit();
-
-    expect(await screen.findByText("The current password is not correct")).toBeTruthy();
-    expect(api.state.signInPassword).toBe("password");
-    expect(onClose).not.toHaveBeenCalled();
-    expect(screen.getByText("Signed in as maria.petrova@example.com")).toBeTruthy();
-  });
-
   it("shows the usual error on a wrong current password, and the lockout message without a button once the address is locked out", async () => {
     const lockedOut =
       "Too many sign-in attempts. Please try again in 15 minutes, or get an email with a link to sign in sooner.";

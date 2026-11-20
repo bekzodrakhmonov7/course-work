@@ -1,30 +1,34 @@
 """The script that runs the "not found" measurement the whole way; it never calls a real model here."""
 
 import uuid
-from types import SimpleNamespace
 
 import pytest
 
-from course_work.config import get_settings
 from course_work.models import Hub, HubMembership, HubRole, NotFoundReason, QuestionEnd, QuestionRecord, User
+from course_work.services.ai.factory import Use
+from course_work.services.ai.model_giver import ModelGiver
 from course_work.services.search_index import Found, Passage
-from measurement import not_found
+from measurement import not_found, word_search
 from measurement.not_found import whole_way
+from tests.fakes import FakeAnsweringModel
 
 
 class OnePassageIndex:
-    """Finds one passage for every question, at the distance the test gives, and nothing by words."""
+    """Finds one passage for every question, at the distance the test gives, and nothing by words, with the closeness
+    limit of the hub's embedding model, as the search index does."""
 
-    def __init__(self, nearest: float):
+    def __init__(self, nearest: float, model_giver: ModelGiver):
         self.nearest = nearest
+        self.model_giver = model_giver
 
     async def search(self, query, hub_ids):
+        embedding = await self.model_giver.model(hub_ids[0], Use.embedding)
         passage = Passage(
             id=uuid.uuid4(), page_id=uuid.uuid4(), hub_id=hub_ids[0], attachment_id=None,
             page_version_id=None, attachment_version_id=None, source_type="page", position=0,
             text="Leave is 25 days a year.", distance=self.nearest, meaning_place=1, word_place=None,
         )  # fmt: skip
-        return Found([passage], nearest=self.nearest, by_words=False)
+        return Found([passage], nearest=self.nearest, by_words=False, closeness_limit=embedding.closeness_limit)
 
 
 @pytest.fixture
@@ -40,54 +44,43 @@ async def asker(sessions):
 
 
 @pytest.fixture
-def model_writes(monkeypatch):
-    """Makes the answering model write the chunks given, as a real one following the prompt would."""
-
-    def writes(*chunks: str):
-        async def astream(messages):
-            for chunk in chunks:
-                yield SimpleNamespace(content=chunk)
-
-        monkeypatch.setattr("course_work.services.rag.ai_retrieval.get_llm", lambda: SimpleNamespace(astream=astream))
-
-    return writes
-
-
-@pytest.fixture(autouse=True)
-def settings(monkeypatch):
-    monkeypatch.setattr(get_settings(), "ai_llm_model", "fake-answering-model")
-    monkeypatch.setattr(get_settings(), "ai_embedding_closeness_limit", 0.5)
-    return get_settings()
-
-
-async def test_a_question_goes_the_whole_way_and_its_question_record_tells_how_it_ended(
-    sessions, asker, model_writes
-):
+def run(sessions, asker):
+    """Asks a question as the script does: the nearest passage at the distance given, the embedding model with the
+    closeness limit given, and the answering model writing the chunks given, as a real one following the prompt
+    would."""
     hub, user = asker
-    model_writes("[[NOT FOUND: unanswered]]")
 
-    far = await whole_way.ask(OnePassageIndex(0.7), sessions, hub, user, "How many moons has Jupiter?")
-    near = await whole_way.ask(OnePassageIndex(0.3), sessions, hub, user, "Who signs form F-17?")
+    async def ask(question: str, *, nearest: float, writes: list[str], limit: float | None = 0.5) -> QuestionRecord:
+        model_giver = ModelGiver(
+            (whole_way.provider(limit),), sessions, build=lambda *_: FakeAnsweringModel(answer=writes)
+        )
+        return await whole_way.ask(OnePassageIndex(nearest, model_giver), model_giver, sessions, hub, user, question)
+
+    return ask
+
+
+async def test_a_question_goes_the_whole_way_and_its_question_record_tells_how_it_ended(run):
+    writes = ["[[NOT FOUND: unanswered]]"]
+
+    far = await run("How many moons has Jupiter?", nearest=0.7, writes=writes)
+    near = await run("Who signs form F-17?", nearest=0.3, writes=writes)
 
     # Beyond the limit no model is asked; within it the model's mark ends the question.
     assert (far.question, far.end, far.reason, far.model) == (
         "How many moons has Jupiter?", "not_found", "unrelated", None
     )
     assert (near.question, near.end, near.reason, near.model) == (
-        "Who signs form F-17?", "not_found", "unanswered", "fake-answering-model"
+        "Who signs form F-17?", "not_found", "unanswered", "qwen3:4b-instruct"
     )
 
 
-async def test_every_question_is_the_first_of_its_session_so_the_limit_applies_to_each(
-    sessions, asker, settings, model_writes
-):
-    hub, user = asker
-    model_writes("Leave is ", "25 days.")
+async def test_every_question_is_the_first_of_its_session_so_the_limit_applies_to_each(run):
+    writes = ["Leave is ", "25 days."]
 
-    first = await whole_way.ask(OnePassageIndex(0.7), sessions, hub, user, "How many moons has Jupiter?")
-    second = await whole_way.ask(OnePassageIndex(0.7), sessions, hub, user, "How many moons has Saturn?")
-    settings.ai_embedding_closeness_limit = None  # a run without a limit measures the model alone
-    alone = await whole_way.ask(OnePassageIndex(0.7), sessions, hub, user, "How long is leave?")
+    first = await run("How many moons has Jupiter?", nearest=0.7, writes=writes)
+    second = await run("How many moons has Saturn?", nearest=0.7, writes=writes)
+    # A run without a limit measures the model alone.
+    alone = await run("How long is leave?", nearest=0.7, writes=writes, limit=None)
 
     assert [(r.end, r.reason) for r in (first, second)] == [("not_found", "unrelated")] * 2
     assert (alone.end, alone.answer) == ("answered", "Leave is 25 days.")
@@ -138,24 +131,29 @@ def test_a_run_without_a_limit_says_the_model_alone_decided():
     assert whole_way.report(results, None).splitlines()[0] == "Closeness limit: none, the answering model alone decides"
 
 
-@pytest.fixture
-def environment(monkeypatch):
-    """Lets a test set WIKI_* variables for the script; the settings are read afresh before and after."""
-    get_settings.cache_clear()
-    yield monkeypatch
-    monkeypatch.undo()
-    get_settings.cache_clear()
+def test_the_script_measures_with_the_models_it_names_and_the_limit_it_is_given(monkeypatch, capsys):
+    built, measured = [], []
 
+    def build(provider, name, use):
+        built.append((provider.name, name, use))
+        return f"the {use.value} client"
 
-def test_without_an_answering_model_the_script_stops_before_touching_any_database(environment, capsys):
-    environment.setenv("WIKI_AI_EMBEDDING_PROVIDER", "ollama")
-    environment.setenv("WIKI_AI_EMBEDDING_MODEL", "nomic-embed-text")
-    environment.setenv("WIKI_AI_LLM_PROVIDER", "")
-    environment.setenv("WIKI_DATABASE_URL", "postgresql+asyncpg://nobody:nothing@127.0.0.1:1/none")
+    async def measure(model, answering, limit, questions):
+        measured.append((answering, limit))
+        raise word_search.Unusable("stopped by the test")
+
+    monkeypatch.setattr(word_search, "build_client", build)
+    monkeypatch.setattr(whole_way, "build_client", build)
+    monkeypatch.setattr(whole_way, "_measure", measure)
 
     assert whole_way.main(["0.4237"]) == 1
 
-    assert capsys.readouterr().err.strip() == (
-        "No answering model is configured, so nothing was measured: "
-        "set WIKI_AI_LLM_PROVIDER and WIKI_AI_LLM_MODEL (see .env.example)."
-    )
+    assert built == [("ollama", "bge-m3", Use.embedding), ("ollama", "qwen3:4b-instruct", Use.answering)]
+    assert capsys.readouterr().out.splitlines()[:2] == [
+        "Embedding model: bge-m3 of ollama at http://127.0.0.1:11434",
+        "Answering model: qwen3:4b-instruct of ollama at http://127.0.0.1:11434",
+    ]
+    assert measured == [("the answering client", 0.4237)]
+    # The limit is the embedding model's, as providers.toml gives it.
+    embedding, answering = whole_way.provider(0.4237).models
+    assert (embedding.name, embedding.closeness_limit, answering.closeness_limit) == ("bge-m3", 0.4237, None)

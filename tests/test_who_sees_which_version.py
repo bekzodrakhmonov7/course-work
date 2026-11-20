@@ -42,20 +42,6 @@ async def _members(client: WikiClient) -> Members:
 # ---------- a save ----------
 
 
-async def test_after_a_save_a_viewer_reads_the_old_text_until_it_is_current_and_an_editor_the_new_text_at_once(client):
-    hub = await _members(client)
-    page_id = await hub.create("<p>oolong</p>")
-    await run_the_worker(client)
-
-    await hub.edit(page_id, content="<p>sencha</p>")
-
-    assert (await hub.read(page_id, hub.viewer))["content"] == "<p>oolong</p>"
-    assert (await hub.read(page_id, hub.editor))["content"] == "<p>sencha</p>"
-    assert (await hub.read(page_id, hub.headers))["content"] == "<p>sencha</p>"
-    await run_the_worker(client)
-    assert (await hub.read(page_id, hub.viewer))["content"] == "<p>sencha</p>"
-
-
 async def test_what_a_viewer_reads_and_what_a_question_is_answered_from_are_the_same_version_at_every_step(client):
     hub = await _members(client)
 

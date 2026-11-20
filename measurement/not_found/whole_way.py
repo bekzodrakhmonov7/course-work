@@ -1,14 +1,15 @@
 """Part two of the "not found" measurement: every question the whole way, with a real answering model.
 
-Run by hand, with the embedding and answering models from the usual settings
-(`.env`), and the closeness limit part one printed (leave it out to measure the
-answering model alone):
+Run by hand, with the embedding and answering models it names, those of the
+development setup's Ollama (`measurement.word_search.PROVIDER`), and the
+closeness limit part one printed (leave it out to measure the answering model
+alone):
 
     uv run python -m measurement.not_found.whole_way 0.4237
 
-It calls the paid answering model once for every question the limit does not
-end. It loads the corpus of the word search measurement into the scratch
-database `whole_way_measurement` on the Postgres of WIKI_DATABASE_URL and asks
+It calls the answering model once for every question the limit does not end.
+It loads the corpus of the word search measurement into the scratch database
+`whole_way_measurement` on the Postgres of WIKI_DATABASE_URL and asks
 every question as the first question of a chat session of its own, through the
 server's own steps (`stream_chat_response`): the closeness limit, then the
 answering model and its mark. How each question ended is read from its question
@@ -21,11 +22,11 @@ from __future__ import annotations
 import argparse
 import asyncio
 import sys
+from dataclasses import replace
 from datetime import UTC, datetime
 
 from sqlalchemy import select
 
-from course_work.config import get_settings
 from course_work.hub_access import HubAccess
 from course_work.models import (
     ChatMessage,
@@ -40,11 +41,21 @@ from course_work.models import (
     User,
 )
 from course_work.routers.chat import stream_chat_response
-from course_work.services.ai.factory import get_llm
+from course_work.services.ai.factory import Use, build_client
+from course_work.services.ai.model_giver import ModelGiver
+from course_work.services.ai.providers import Model, Provider
 from measurement.not_found import KINDS, Question, load_questions
-from measurement.word_search import CachingQuotaWaitingEmbedding, Unusable, embedding_model, indexed_corpus
+from measurement.word_search import EMBEDDING_MODEL, PROVIDER, Unusable, embedding_model, indexed_corpus
 
 SCRATCH_DATABASE = "whole_way_measurement"
+# The answering model the measurement is made with, named here so that its numbers say what made them: the default
+# answering model of the development setup, beside the embedding model of the word search measurement.
+ANSWERING_MODEL = Model("qwen3:4b-instruct", "answering", default=True)
+
+
+def provider(limit: float | None) -> Provider:
+    """The provider of both models, its embedding model given the closeness limit `limit` as providers.toml would."""
+    return replace(PROVIDER, models=(replace(EMBEDDING_MODEL, closeness_limit=limit), ANSWERING_MODEL))
 
 
 def _right(question: Question, record: QuestionRecord) -> bool:
@@ -88,7 +99,7 @@ def report(results: list[tuple[Question, QuestionRecord]], limit: float | None) 
     return "\n".join(lines)
 
 
-async def ask(index, sessions, hub: Hub, asker: User, question: str) -> QuestionRecord:
+async def ask(index, model_giver: ModelGiver, sessions, hub: Hub, asker: User, question: str) -> QuestionRecord:
     """Ask `question` as the first question of a new chat session, as the server does; returns its question record."""
     asked_at = datetime.now(UTC)
     async with sessions() as session:
@@ -98,25 +109,32 @@ async def ask(index, sessions, hub: Hub, asker: User, question: str) -> Question
         message = ChatMessage(session_id=chat_session.id, role=ChatMessageRole.user, content=question)
         session.add(message)
         await session.commit()
-        # The pages are not needed: whether an answer may go on asks only for the membership and the archive.
-        access = HubAccess(session, None, asker)
-        async for _ in stream_chat_response(index, session, access, chat_session, message, asked_at):
+        # The pages are not needed: whether an answer may go on asks only for the membership, the archive and the
+        # maintenance.
+        access = HubAccess(session, None, asker, model_giver)
+        async for _ in stream_chat_response(index, model_giver, session, access, chat_session, message, asked_at):
             pass
         return await session.scalar(
             select(QuestionRecord).where(QuestionRecord.asked_at == asked_at, QuestionRecord.question == question)
         )
 
 
-async def _measure(model, questions: list[Question]) -> list[tuple[Question, QuestionRecord]]:
-    """Ask `questions` over the corpus, each by the same member of its hub, in a scratch database dropped after."""
-    async with indexed_corpus(model, SCRATCH_DATABASE) as (index, sessions, hub, _):
+async def _measure(
+    model, answering, limit: float | None, questions: list[Question]
+) -> list[tuple[Question, QuestionRecord]]:
+    """Ask `questions` over the corpus, each by the same member of its hub, in a scratch database dropped after, with
+    the embedding model `model` of the closeness limit `limit` and the answering model `answering`."""
+    corpus = indexed_corpus(model, SCRATCH_DATABASE, provider=provider(limit), answering=answering)
+    async with corpus as (index, model_giver, sessions, hub, _):
         async with sessions() as session:
             asker = User(email="asker@measurement.invalid", password_hash="-")
             session.add(asker)
             await session.flush()
             session.add(HubMembership(hub_id=hub.id, user_id=asker.id, role=HubRole.viewer))
             await session.commit()
-        return [(question, await ask(index, sessions, hub, asker, question.question)) for question in questions]
+        return [
+            (question, await ask(index, model_giver, sessions, hub, asker, question.question)) for question in questions
+        ]
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -127,22 +145,10 @@ def main(argv: list[str] | None = None) -> int:
     )
     limit = parser.parse_args(argv).limit
     model = embedding_model()
-    if model is None:
-        return 1
-    if get_llm() is None:
-        print(
-            "No answering model is configured, so nothing was measured: "
-            "set WIKI_AI_LLM_PROVIDER and WIKI_AI_LLM_MODEL (see .env.example).",
-            file=sys.stderr,
-        )
-        return 1
-    settings = get_settings()
-    # The server reads the limit from the settings at every question; the run's own replaces the one of `.env`.
-    settings.ai_embedding_closeness_limit = limit
-    print(f"Embedding model: {settings.ai_embedding_provider} {settings.ai_embedding_model}")
-    print(f"Answering model: {settings.ai_llm_provider} {settings.ai_llm_model}")
+    print(f"Answering model: {ANSWERING_MODEL.name} of {PROVIDER.name} at {PROVIDER.address}")
+    answering = build_client(provider(limit), ANSWERING_MODEL.name, Use.answering)
     try:
-        results = asyncio.run(_measure(CachingQuotaWaitingEmbedding(model), load_questions()))
+        results = asyncio.run(_measure(model, answering, limit, load_questions()))
     except Unusable as unusable:
         print(f"Nothing was measured: {unusable}.", file=sys.stderr)
         return 1

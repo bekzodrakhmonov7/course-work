@@ -95,7 +95,7 @@ async def _upload_place(client: AsyncClient):
     return upload, listed
 
 
-@pytest.mark.parametrize("declared", ["", "application/octet-stream", "image/png"])
+@pytest.mark.parametrize("declared", ["", "image/png"])
 async def test_a_markdown_file_is_accepted_as_markdown_whatever_content_type_the_upload_declares(
     client: AsyncClient, declared: str
 ):

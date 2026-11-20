@@ -1,6 +1,6 @@
 """Part one of the "not found" measurement: the closeness limit to enter for an embedding model.
 
-Run by hand, with the embedding model from the usual settings (`.env`):
+Run by hand, with the embedding model of the word search measurement (`EMBEDDING_MODEL` of `PROVIDER` there):
 
     uv run python -m measurement.not_found.closeness_limit
 
@@ -20,10 +20,9 @@ from __future__ import annotations
 import asyncio
 import sys
 
-from course_work.config import get_settings
 from course_work.services.search_index import Found
 from measurement.not_found import KINDS, Question, load_questions
-from measurement.word_search import CachingQuotaWaitingEmbedding, Unusable, embedding_model, indexed_corpus
+from measurement.word_search import Unusable, embedding_model, indexed_corpus
 
 SCRATCH_DATABASE = "closeness_limit_measurement"
 STEP = 0.0001  # the limit is printed, and entered, with four decimals
@@ -53,7 +52,11 @@ def report(results: list[tuple[Question, Found]]) -> str:
         words, ended = "yes" if found.by_words else "no", "ended" if found.beyond(limit) else ""
         nearest = f"{found.nearest:7.4f}"
         lines.append(f"{question.kind:<12}{question.language:<6}{nearest}  {words:<7}{ended:<7}{question.question}")
-    lines += ["", f"Closeness limit to enter: WIKI_AI_EMBEDDING_CLOSENESS_LIMIT={limit:.4f}", "Questions it ends:"]
+    lines += [
+        "",
+        f"Closeness limit to enter: closeness_limit = {limit:.4f}, on the embedding model's entry in providers.toml",
+        "Questions it ends:",
+    ]
     for kind in KINDS:
         of_kind = [found for question, found in results if question.kind == kind]
         if of_kind:
@@ -64,21 +67,17 @@ def report(results: list[tuple[Question, Found]]) -> str:
 
 async def _measure(model, questions: list[Question]) -> list[tuple[Question, Found]]:
     """Ask `questions` over the corpus as the first question of a chat session is searched (`retrieve_context`)."""
-    async with indexed_corpus(model, SCRATCH_DATABASE) as (index, _, hub, _):
+    async with indexed_corpus(model, SCRATCH_DATABASE) as (index, _, _, hub, _):
         return [(question, await index.search(question.question, [hub.id])) for question in questions]
 
 
 def main() -> int:
     """Run the measurement in this terminal. Returns the process's exit status."""
-    model = embedding_model()
-    if model is None:
-        return 1
     # The Lithuanian questions, also when the output goes to a file on Windows, whose default encoding has no ą or š.
     sys.stdout.reconfigure(encoding="utf-8")
-    settings = get_settings()
-    print(f"Embedding model: {settings.ai_embedding_provider} {settings.ai_embedding_model}")
+    model = embedding_model()
     try:
-        print(report(asyncio.run(_measure(CachingQuotaWaitingEmbedding(model), load_questions()))))
+        print(report(asyncio.run(_measure(model, load_questions()))))
     except Unusable as unusable:
         print(f"Nothing was measured: {unusable}.", file=sys.stderr)
         return 1

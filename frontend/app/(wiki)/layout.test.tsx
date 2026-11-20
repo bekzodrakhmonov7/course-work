@@ -117,6 +117,7 @@ describe("the shell", () => {
         delay_reasons: [{ reason: "embedding provider failed (ConnectionError)", versions: 1 }],
         oldest_delayed_saved_at: minutes === null ? null : minutesAgo(minutes),
         rebuild: null,
+        maintenance: null,
       };
       const { api } = signedInFakeApi({
         currentUser: fakeUser({ role }),

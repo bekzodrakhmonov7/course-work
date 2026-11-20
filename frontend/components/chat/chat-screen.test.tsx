@@ -1,9 +1,9 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import type { ChatMessagePublic, ChatSessionPublic } from "@/lib/api";
-import { fakeHub, fakeMembership, notFoundAnswer } from "@/lib/api/fake";
+import { fakeHub, fakeHubModels, fakeMembership, notFoundAnswer } from "@/lib/api/fake";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
-import { WikiProviders, WikiSidebar } from "@/components/shell";
+import { MAINTENANCE_CHECK_MS, WikiProviders, WikiSidebar } from "@/components/shell";
 import HubLayout from "@/app/(wiki)/hubs/[hubId]/layout";
 import { ChatScreen } from "./chat-screen";
 
@@ -34,9 +34,10 @@ const ARCHIVED_AT = "2026-11-17T09:30:00Z";
  * The chat screen of the hub "Docs" beside the sidebar, as a viewer of the hub sees it, with their
  * chat session "About hubs" and its one question and answer; `open` says whether that session is open.
  */
-function renderChat({ archived, open }: { archived: boolean; open: boolean }) {
+function renderChat({ archived, open, underMaintenance = false }: { archived: boolean; open: boolean; underMaintenance?: boolean }) {
   const hub = fakeHub({ name: "Docs", archived_at: archived ? ARCHIVED_AT : null });
   const { api, user } = signedInFakeApi({ hubs: [hub] });
+  if (underMaintenance) api.state.hubModels[hub.id] = fakeHubModels({ maintenance: { rebuilt: 1, left: 2 } });
   api.state.members.push(fakeMembership(hub.id, user.id, "viewer"));
   const session: ChatSessionPublic = {
     id: "session-about-hubs",
@@ -68,8 +69,11 @@ function renderChat({ archived, open }: { archived: boolean; open: boolean }) {
     </WikiProviders>,
     api
   );
-  return { api };
+  return { api, hub };
 }
+
+const UNDER_MAINTENANCE_NOTE =
+  "This hub is under maintenance: its search is being rebuilt. Questions can be asked again as soon as it is done.";
 
 describe("ChatScreen", () => {
   it("takes a question in a hub that is not archived", async () => {
@@ -113,6 +117,48 @@ describe("ChatScreen", () => {
     expect(screen.getByText("This hub is archived. No new question can be asked in it.")).toBeTruthy();
     expect(screen.getByText("Your earlier chats in this hub are still here to read.")).toBeTruthy();
     expect(screen.queryByText("How can I help you today?")).toBeNull();
+    expect(screen.queryByRole("textbox")).toBeNull();
+  });
+
+  it.each([true, false])(
+    "says in place of the question box and of a new chat session that the hub is under maintenance (session open: %s)",
+    async (open) => {
+      renderChat({ archived: false, open, underMaintenance: true });
+
+      if (open) expect(await screen.findByText("A hub is a space.")).toBeTruthy();
+      else expect(await screen.findByText("Your earlier chats in this hub are still here to read.")).toBeTruthy();
+      expect(screen.getByText(UNDER_MAINTENANCE_NOTE)).toBeTruthy();
+      expect(screen.queryByRole("textbox")).toBeNull();
+      expect(screen.queryByText("How can I help you today?")).toBeNull();
+    }
+  );
+
+  it("gives the question box back when the maintenance ends, without a reload", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const { api } = renderChat({ archived: false, open: true, underMaintenance: true });
+      await screen.findByText(UNDER_MAINTENANCE_NOTE);
+
+      api.makeCurrent();
+      act(() => vi.advanceTimersByTime(MAINTENANCE_CHECK_MS));
+
+      expect(await screen.findByPlaceholderText("Ask anything...")).toBeTruthy();
+      expect(screen.queryByText(UNDER_MAINTENANCE_NOTE)).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("shows why a question was refused when the hub went under maintenance, and the note in place of the question box", async () => {
+    const { api, hub } = renderChat({ archived: false, open: true });
+    const questionBox = await screen.findByPlaceholderText("Ask anything...");
+    fireEvent.change(questionBox, { target: { value: "And a page?" } });
+    api.state.hubModels[hub.id] = fakeHubModels({ maintenance: { rebuilt: 0, left: 1 } });
+
+    fireEvent.keyDown(questionBox, { key: "Enter" });
+
+    expect(await screen.findByText("Hub is under maintenance")).toBeTruthy();
+    expect(await screen.findByText(UNDER_MAINTENANCE_NOTE)).toBeTruthy();
     expect(screen.queryByRole("textbox")).toBeNull();
   });
 });

@@ -20,6 +20,8 @@ export interface ChatPanelProps {
   onSend: (content: string) => void;
   /** The hub is archived: the messages are shown, and in place of the question box it says so. */
   archived?: boolean;
+  /** The hub is under maintenance: as when archived, with a note that questions return on their own. */
+  underMaintenance?: boolean;
 }
 
 function AssistantAvatar() {
@@ -59,12 +61,12 @@ function EmptyState() {
   );
 }
 
-/** What an archived hub shows where no chat session is open: nothing invites a question. */
-function ArchivedEmptyState() {
+/** What a hub that takes no question shows where no chat session is open: nothing invites a question. */
+function ClosedEmptyState({ icon }: { icon: string }) {
   return (
     <div className="flex flex-col items-center justify-center h-full text-center">
       <div className="w-16 h-16 bg-[#F1F5F9] rounded-2xl flex items-center justify-center mb-4">
-        <Icon name="inventory_2" className="text-[28px] text-[#64748B]" />
+        <Icon name={icon} className="text-[28px] text-[#64748B]" />
       </div>
       <p className="text-sm text-[#64748B] max-w-md">Your earlier chats in this hub are still here to read.</p>
     </div>
@@ -87,7 +89,21 @@ function AnswerBody({ message, streaming }: { message: ChatMessagePublic; stream
  * The messages of one chat session, the sources each answer cited, the error banner
  * and the input. Presentational: the state comes from `useChatSession`.
  */
-export function ChatPanel({ messages, status, streamingId, error, onSend, archived = false }: ChatPanelProps) {
+export function ChatPanel({
+  messages,
+  status,
+  streamingId,
+  error,
+  onSend,
+  archived = false,
+  underMaintenance = false,
+}: ChatPanelProps) {
+  // The archive is said first, as the server refuses for it first.
+  const closedNote = archived
+    ? "This hub is archived. No new question can be asked in it."
+    : underMaintenance
+      ? "This hub is under maintenance: its search is being rebuilt. Questions can be asked again as soon as it is done."
+      : null;
   const { user } = useAuth();
   const [input, setInput] = useState("");
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -121,7 +137,9 @@ export function ChatPanel({ messages, status, streamingId, error, onSend, archiv
             <Spinner className="h-8 w-8" />
           </div>
         )}
-        {status !== "loading" && messages.length === 0 && (archived ? <ArchivedEmptyState /> : <EmptyState />)}
+        {status !== "loading" &&
+          messages.length === 0 &&
+          (closedNote ? <ClosedEmptyState icon={archived ? "inventory_2" : "build"} /> : <EmptyState />)}
 
         <div className="max-w-3xl mx-auto space-y-6">
           {messages.map((msg) => (
@@ -159,9 +177,9 @@ export function ChatPanel({ messages, status, streamingId, error, onSend, archiv
       )}
 
       <div className="bg-white border-t border-[#E2E8F0] px-6 py-4 shrink-0">
-        {archived ? (
+        {closedNote ? (
           <p role="status" className="max-w-3xl mx-auto text-sm text-[#64748B] text-center">
-            This hub is archived. No new question can be asked in it.
+            {closedNote}
           </p>
         ) : (
           <form onSubmit={handleSubmit} className="max-w-3xl mx-auto">

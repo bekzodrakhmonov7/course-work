@@ -23,6 +23,7 @@ import { useResource } from "@/components/ui/use-resource";
 import type { HubMemberPublic, HubMembershipAssignPayload, HubRole } from "@/lib/api";
 import { userOption, type UserOption } from "@/lib/user-options";
 import { formatDate } from "@/lib/utils";
+import { ModelsSection } from "./models-section";
 
 const ROLE_OPTIONS: { value: HubRole; label: string }[] = [
   { value: "viewer", label: "Viewer" },
@@ -179,6 +180,8 @@ export default function HubSettingsPage() {
                   </Table>
                 )}
               </section>
+
+              <ModelsSection />
             </>
           )}
         </div>

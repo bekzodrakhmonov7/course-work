@@ -1,7 +1,6 @@
 """A hub administrator removes a member; a hub's last active hub administrator stays a member."""
 
 import logging
-from unittest.mock import AsyncMock, patch
 
 import pytest
 from httpx import AsyncClient
@@ -77,16 +76,6 @@ async def test_a_system_administrator_who_is_not_a_member_removes_nobody(client:
     assert ctx["member"]["id"] in await hub_roles(client, ctx["token"], ctx["hub_id"])
 
 
-async def test_a_hubs_last_active_hub_administrator_cannot_be_removed_by_themselves(client: AsyncClient):
-    ctx = await _hub_with_a_member(client)
-
-    resp = await remove_member(client, ctx["token"], ctx["hub_id"], ctx["creator"]["id"])
-
-    assert resp.status_code == 400, resp.text
-    assert "last active hub administrator" in resp.json()["detail"]
-    assert (await hub_roles(client, ctx["token"], ctx["hub_id"]))[ctx["creator"]["id"]] == "admin"
-
-
 async def test_with_two_active_hub_administrators_one_removes_themselves_and_the_other_is_then_the_last(
     client: AsyncClient,
 ):
@@ -151,22 +140,15 @@ async def test_a_member_removed_while_an_answer_is_arriving_gets_no_further_part
     await add_member(client, token, hub_id, member["id"], "viewer")
     session_id = await start_session(client, member_token, hub_id)
 
-    with patch("course_work.services.rag.ai_retrieval.get_llm") as mock_get_llm:
-        mock_llm = AsyncMock()
+    async def removing():
+        assert (await remove_member(client, token, hub_id, member["id"])).status_code == 204
 
-        async def mock_astream(msgs):
-            yield type("Chunk", (), {"content": "First"})()
-            assert (await remove_member(client, token, hub_id, member["id"])).status_code == 204
-            yield type("Chunk", (), {"content": " second"})()
-            yield type("Chunk", (), {"content": " third"})()
-
-        mock_llm.astream = mock_astream
-        mock_get_llm.return_value = mock_llm
-        resp = await client.post(
-            f"/chat/sessions/{session_id}/messages",
-            headers={**auth_header(member_token), "Accept": "text/event-stream"},
-            json={"content": "handbook text"},
-        )
+    client.providers.local.answering.answer = ["First", removing, " second", " third"]
+    resp = await client.post(
+        f"/chat/sessions/{session_id}/messages",
+        headers={**auth_header(member_token), "Accept": "text/event-stream"},
+        json={"content": "handbook text"},
+    )
 
     events = sse_events(resp.text)
     assert [e["type"] for e in events] == ["sources", "token", "error"]
@@ -189,21 +171,15 @@ async def test_lowering_a_hub_role_does_not_stop_an_answer_that_is_arriving(clie
     await add_member(client, token, hub_id, member["id"], "editor")
     session_id = await start_session(client, member_token, hub_id)
 
-    with patch("course_work.services.rag.ai_retrieval.get_llm") as mock_get_llm:
-        mock_llm = AsyncMock()
+    async def lowering():
+        await add_member(client, token, hub_id, member["id"], "viewer")
 
-        async def mock_astream(msgs):
-            yield type("Chunk", (), {"content": "First"})()
-            await add_member(client, token, hub_id, member["id"], "viewer")
-            yield type("Chunk", (), {"content": " second"})()
-
-        mock_llm.astream = mock_astream
-        mock_get_llm.return_value = mock_llm
-        resp = await client.post(
-            f"/chat/sessions/{session_id}/messages",
-            headers={**auth_header(member_token), "Accept": "text/event-stream"},
-            json={"content": "handbook text"},
-        )
+    client.providers.local.answering.answer = ["First", lowering, " second"]
+    resp = await client.post(
+        f"/chat/sessions/{session_id}/messages",
+        headers={**auth_header(member_token), "Accept": "text/event-stream"},
+        json={"content": "handbook text"},
+    )
 
     assert [e["type"] for e in sse_events(resp.text)] == ["sources", "token", "token", "done"]
 

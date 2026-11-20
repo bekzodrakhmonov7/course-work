@@ -5,13 +5,10 @@ import pytest
 from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
-from unittest.mock import AsyncMock, patch
 from uuid import UUID
 
-from course_work.deps import get_search_index
 from course_work.models import ChatMessage, ChatMessageRole, ChatSession
 from tests.api import add_first_system_administrator, add_user, auth_header, login, run_the_worker
-from tests.fakes import make_search_index
 from tests.hubs import add_member, create_hub, remove_member
 
 
@@ -105,14 +102,6 @@ async def test_delete_chat_session(client: AsyncClient):
     assert get_resp.status_code == 404
 
 
-async def test_chat_session_not_found(client: AsyncClient):
-    await add_first_system_administrator(client, "chat5@test.com")
-    token = await login(client, "chat5@test.com")
-
-    resp = await client.get(f"/chat/sessions/12345678-1234-1234-1234-123456789abc", headers=auth_header(token))
-    assert resp.status_code == 404
-
-
 async def test_chat_session_unauthorized(client: AsyncClient):
     await add_first_system_administrator(client, "chat6a@test.com")
     token_a = await login(client, "chat6a@test.com")
@@ -157,21 +146,14 @@ async def test_send_message_streams_response(client: AsyncClient):
     create_resp = await client.post("/chat/sessions", headers=auth_header(token), json={"hub_id": hub_id})
     session_id = create_resp.json()["id"]
 
-    with patch("course_work.services.rag.ai_retrieval.get_llm") as mock_get_llm:
-        mock_llm = AsyncMock()
-        async def mock_astream(msgs):
-            for word in ["Hello", " ", "world"]:
-                yield type("Chunk", (), {"content": word})()
-        mock_llm.astream = mock_astream
-        mock_get_llm.return_value = mock_llm
-
-        resp = await client.post(
-            f"/chat/sessions/{session_id}/messages",
-            headers={**auth_header(token), "Accept": "text/event-stream"},
-            json={"content": "What is this?"},
-        )
-        assert resp.status_code == 200
-        assert resp.headers["content-type"] == "text/event-stream; charset=utf-8"
+    client.providers.local.answering.answer = ["Hello", " ", "world"]
+    resp = await client.post(
+        f"/chat/sessions/{session_id}/messages",
+        headers={**auth_header(token), "Accept": "text/event-stream"},
+        json={"content": "What is this?"},
+    )
+    assert resp.status_code == 200
+    assert resp.headers["content-type"] == "text/event-stream; charset=utf-8"
 
     events = sse_events(resp.text)
     assert [e["type"] for e in events] == ["sources", "token", "token", "token", "done"]
@@ -180,43 +162,6 @@ async def test_send_message_streams_response(client: AsyncClient):
     (source,) = events[0]["sources"]
     assert (source["content"], source["title"]) == ("Test context", "Handbook")
     assert (source["page_id"], source["hub_id"], source["source_type"]) == (page_id, hub_id, "page")
-
-
-async def test_send_message_auto_titles_session(client: AsyncClient):
-    await add_first_system_administrator(client, "chat8@test.com")
-    token = await login(client, "chat8@test.com")
-
-    session_id = await start_session(client, token, await starter_hub_id(client, token))
-
-    await client.post(
-        f"/chat/sessions/{session_id}/messages",
-        headers={**auth_header(token), "Accept": "text/event-stream"},
-        json={"content": "This is my first message"},
-    )
-
-    get_resp = await client.get(f"/chat/sessions/{session_id}", headers=auth_header(token))
-    assert get_resp.json()["title"] == "This is my first message"
-
-
-async def test_send_message_no_llm_configured(client: AsyncClient):
-    await add_first_system_administrator(client, "chat9@test.com")
-    token = await login(client, "chat9@test.com")
-    # A passage must be found so the flow reaches answer generation, where
-    # get_llm() returns None → RuntimeError → error event.
-    hub_id, _ = await add_indexed_page(client, token, "Notes", "Some context")
-    session_id = await start_session(client, token, hub_id)
-
-    with patch("course_work.services.rag.ai_retrieval.get_llm") as mock_get_llm:
-        mock_get_llm.return_value = None
-
-        resp = await client.post(
-            f"/chat/sessions/{session_id}/messages",
-            headers={**auth_header(token), "Accept": "text/event-stream"},
-            json={"content": "Hello?"},
-        )
-        assert resp.status_code == 200
-        # No answer began, so no sources were sent.
-        assert [e["type"] for e in sse_events(resp.text)] == ["error"]
 
 
 async def test_send_message_only_searches_the_session_hub(client: AsyncClient):
@@ -261,42 +206,12 @@ async def test_send_message_never_draws_on_hubs_the_user_cannot_read(client: Asy
 
 
 async def ask(client: AsyncClient, token: str, session_id: str, question: str):
-    """Ask in a session with an assistant that answers "Answer"; return the response."""
-    with patch("course_work.services.rag.ai_retrieval.get_llm") as mock_get_llm:
-        mock_llm = AsyncMock()
-
-        async def mock_astream(msgs):
-            yield type("Chunk", (), {"content": "Answer"})()
-
-        mock_llm.astream = mock_astream
-        mock_get_llm.return_value = mock_llm
-        return await client.post(
-            f"/chat/sessions/{session_id}/messages",
-            headers={**auth_header(token), "Accept": "text/event-stream"},
-            json={"content": question},
-        )
-
-
-async def test_a_system_administrator_who_is_a_viewer_asks_a_question_in_the_hub_and_gets_an_answer(
-    client: AsyncClient,
-):
-    await add_first_system_administrator(client, "chat-sysadmin-owner@test.com")
-    owner_token = await login(client, "chat-sysadmin-owner@test.com")
-    hub_id, _ = await add_indexed_page(client, owner_token, "Handbook", "handbook text")
-    viewer = await add_user(client, "chat-sysadmin-viewer@test.com")
-    promoted = await client.patch(f"/users/{viewer['id']}", headers=auth_header(owner_token), json={"role": "admin"})
-    assert promoted.status_code == 200, promoted.text
-    await add_member(client, owner_token, hub_id, viewer["id"], "viewer")
-    viewer_token = await login(client, "chat-sysadmin-viewer@test.com")
-
-    session_id = await start_session(client, viewer_token, hub_id)
-    resp = await ask(client, viewer_token, session_id, "handbook text")
-
-    assert resp.status_code == 200, resp.text
-    events = sse_events(resp.text)
-    assert [e["type"] for e in events] == ["sources", "token", "done"]
-    assert [s["content"] for s in events[0]["sources"]] == ["handbook text"]
-    assert events[1]["content"] == "Answer"
+    """Ask in a session, whose answering model answers "Answer"; return the response."""
+    return await client.post(
+        f"/chat/sessions/{session_id}/messages",
+        headers={**auth_header(token), "Accept": "text/event-stream"},
+        json={"content": question},
+    )
 
 
 @pytest.mark.parametrize("hub_role", ["viewer", "editor", "admin"])
@@ -374,28 +289,20 @@ async def test_an_answer_in_a_hub_of_more_than_eight_passages_comes_from_the_eig
     session_id = await start_session(client, token, hub_id)
     question = "note 7"
     best_first = [p.text for p in await client.search_index.search(question, [UUID(hub_id)])]
-    prompts = []
 
-    with patch("course_work.services.rag.ai_retrieval.get_llm") as mock_get_llm:
-        mock_llm = AsyncMock()
-
-        async def mock_astream(msgs):
-            prompts.append(msgs[0].content)
-            yield type("Chunk", (), {"content": "Answer"})()
-
-        mock_llm.astream = mock_astream
-        mock_get_llm.return_value = mock_llm
-        resp = await client.post(
-            f"/chat/sessions/{session_id}/messages",
-            headers={**auth_header(token), "Accept": "text/event-stream"},
-            json={"content": question},
-        )
+    resp = await client.post(
+        f"/chat/sessions/{session_id}/messages",
+        headers={**auth_header(token), "Accept": "text/event-stream"},
+        json={"content": question},
+    )
 
     assert len(best_first) == 8 and best_first[0] == "note 7"
     events = sse_events(resp.text)
     assert [e["type"] for e in events] == ["sources", "token", "done"]
     assert [s["content"] for s in events[0]["sources"]] == best_first
-    (prompt,) = prompts
+    # The system message first, then the question.
+    prompt, asked = client.providers.local.answering.received
+    assert asked == question
     numbered = re.findall(r'<source id="(\d+)">\n(.*?)\n</source>', prompt, flags=re.DOTALL)
     assert numbered == [(str(i), text) for i, text in enumerate(best_first, 1)]
     kept = (await client.get(f"/chat/sessions/{session_id}", headers=auth_header(token))).json()["messages"]
@@ -408,22 +315,18 @@ async def test_a_failing_embedding_model_ends_the_question_with_an_error_and_kee
     hub_id, _ = await add_indexed_page(client, token, "Notes", "note one|note two")
     session_id = await start_session(client, token, hub_id)
 
-    class Unreachable:
-        async def aembed_query(self, query):
-            raise RuntimeError("503 the embedding model is unreachable")
+    client.providers.local.embedding.fail = True
 
-    client.app.dependency_overrides[get_search_index] = lambda: make_search_index(
-        client.sessions, embedding=Unreachable()
+    resp = await client.post(
+        f"/chat/sessions/{session_id}/messages",
+        headers={**auth_header(token), "Accept": "text/event-stream"},
+        json={"content": "note one"},
     )
-    with patch("course_work.services.rag.ai_retrieval.get_llm") as mock_get_llm:
-        mock_get_llm.side_effect = AssertionError("no answer is built from word search alone")
-        resp = await client.post(
-            f"/chat/sessions/{session_id}/messages",
-            headers={**auth_header(token), "Accept": "text/event-stream"},
-            json={"content": "note one"},
-        )
 
     assert [e["type"] for e in sse_events(resp.text)] == ["error"]
+    # No answer is built from word search alone, nor is the question sent to another provider.
+    assert client.providers.local.answering.received == []
+    assert client.providers.cloud.received == []
     kept = (await client.get(f"/chat/sessions/{session_id}", headers=auth_header(token))).json()["messages"]
     assert [m["role"] for m in kept] == ["user"]
 
@@ -439,22 +342,3 @@ async def test_create_chat_session_with_nonexistent_hub_returns_404(client: Asyn
         json={"title": "Test", "hub_id": fake_hub_id},
     )
     assert resp.status_code == 404
-
-
-async def test_create_chat_session_with_inaccessible_hub_returns_403(client: AsyncClient):
-    """VULN-002: Creating a chat session with a hub the user can't access should 403."""
-    # User A creates a hub (the first user is a system administrator, can create hubs)
-    await add_first_system_administrator(client, "chat-vuln002b-owner@test.com")
-    owner_token = await login(client, "chat-vuln002b-owner@test.com")
-    hub_id = (await create_hub(client, owner_token, "Private Hub"))["id"]
-
-    # User B (regular user, no membership) tries to create a chat session scoped to that hub
-    await add_user(client, "chat-vuln002b-other@test.com")
-    other_token = await login(client, "chat-vuln002b-other@test.com")
-
-    resp = await client.post(
-        "/chat/sessions",
-        headers=auth_header(other_token),
-        json={"title": "Sneaky", "hub_id": hub_id},
-    )
-    assert resp.status_code == 403

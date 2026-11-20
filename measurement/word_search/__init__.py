@@ -1,6 +1,6 @@
 """Measures how often the right passage reaches the assistant, with and without word search.
 
-Run by hand, with the embedding model from the usual settings (`.env`):
+Run by hand, with the embedding model it names (`EMBEDDING_MODEL` of `PROVIDER`), whatever the wiki is configured with:
 
     uv run python -m measurement.word_search
 
@@ -36,10 +36,24 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from course_work.config import get_settings
 from course_work.database import Base
 from course_work.models import Hub, Page, PageChunk, PageVersion
-from course_work.services.ai.factory import get_embedding
+from course_work.services.ai.factory import Use, build_client
+from course_work.services.ai.model_giver import ModelGiver
+from course_work.services.ai.providers import Model, Provider
 from course_work.services.search_index import DoclingExtractor, SearchIndex, words
 
 HERE = Path(__file__).parent
+
+# The model the measurement is made with, named here so that its numbers say what made them: BGE-M3 on the local
+# model runtime of the development setup.
+EMBEDDING_MODEL = Model("bge-m3", "embedding", dimensions=1024, default=True)
+PROVIDER = Provider(
+    name="ollama",
+    kind="ollama",
+    address="http://127.0.0.1:11434",
+    location="on_premises",
+    key_file=None,
+    models=(EMBEDDING_MODEL,),
+)
 SCRATCH_DATABASE = "word_search_measurement"
 KINDS = ("code", "abbreviation", "meaning")
 VARIANTS = ("meaning, 5", "meaning, 8", "both, 8")
@@ -138,10 +152,12 @@ def report(results: list[tuple[Question, dict[str, bool]]]) -> str:
 
 
 @asynccontextmanager
-async def indexed_corpus(model, database: str):
+async def indexed_corpus(model, database: str, *, provider: Provider = PROVIDER, answering=None):
     """The corpus as one hub, indexed with `model`, in the scratch database `database` made here and dropped after.
 
-    Yields the search index, the database's session factory, the hub and the corpus documents as its pages (by name).
+    The hub's models are the defaults of `provider`: `model` is its embedding model's client, `answering` its answering
+    model's, if any. Yields the search index, the module that gives the hub's models, the database's session factory,
+    the hub and the corpus documents as its pages (by name).
     """
     server = make_url(get_settings().sqlalchemy_database_url)
     admin = create_async_engine(server.set(database="postgres"), isolation_level="AUTOCOMMIT")
@@ -155,15 +171,15 @@ async def indexed_corpus(model, database: str):
             await connection.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
             await connection.run_sync(Base.metadata.create_all)
         sessions = async_sessionmaker(engine, expire_on_commit=False)
+        # The measurements never scan.
+        model_giver = ModelGiver(
+            (provider,), sessions, build=lambda _, __, use: model if use is Use.embedding else answering
+        )
         index = SearchIndex(
-            session_factory=sessions,
-            extractor=DoclingExtractor(),
-            embeddings=lambda: model,
-            scan_model=lambda: None,
-            storage=None,
+            session_factory=sessions, extractor=DoclingExtractor(), model_giver=model_giver, storage=None
         )
         hub, pages = await _load_corpus(sessions, index)
-        yield index, sessions, hub, pages
+        yield index, model_giver, sessions, hub, pages
     finally:
         await engine.dispose()
         async with admin.connect() as connection:
@@ -199,7 +215,7 @@ async def _load_corpus(sessions, index: SearchIndex) -> tuple[Hub, dict[str, Pag
 
 async def _measure(model, questions: list[Question]) -> list[tuple[Question, dict[str, bool]]]:
     """Ask `questions` over the corpus in a scratch database made for this run and dropped after it."""
-    async with indexed_corpus(model, SCRATCH_DATABASE) as (index, sessions, hub, pages):
+    async with indexed_corpus(model, SCRATCH_DATABASE) as (index, _, sessions, hub, pages):
         return await _ask(index, sessions, hub, pages, questions)
 
 
@@ -229,27 +245,17 @@ async def _ask(index, sessions, hub, pages, questions: list[Question]) -> list[t
     return results
 
 
-def embedding_model():
-    """The embedding model of the settings, or None once the terminal is told that nothing is measured without one."""
-    model = get_embedding()
-    if model is None:
-        print(
-            "No embedding model is configured, so nothing was measured: "
-            "set WIKI_AI_EMBEDDING_PROVIDER and WIKI_AI_EMBEDDING_MODEL (see .env.example).",
-            file=sys.stderr,
-        )
-    return model
+def embedding_model() -> CachingQuotaWaitingEmbedding:
+    """The embedding model the measurements are made with, once the terminal is told which."""
+    print(f"Embedding model: {EMBEDDING_MODEL.name} of {PROVIDER.name} at {PROVIDER.address}")
+    return CachingQuotaWaitingEmbedding(build_client(PROVIDER, EMBEDDING_MODEL.name, Use.embedding))
 
 
 def main() -> int:
     """Run the measurement in this terminal. Returns the process's exit status."""
     model = embedding_model()
-    if model is None:
-        return 1
-    settings = get_settings()
-    print(f"Embedding model: {settings.ai_embedding_provider} {settings.ai_embedding_model}")
     try:
-        results = asyncio.run(_measure(CachingQuotaWaitingEmbedding(model), load_questions()))
+        results = asyncio.run(_measure(model, load_questions()))
     except Unusable as unusable:
         print(f"Nothing was measured: {unusable}.", file=sys.stderr)
         return 1

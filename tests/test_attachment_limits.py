@@ -122,7 +122,8 @@ async def test_a_request_that_understates_its_length_gets_no_further_than_an_hon
     assert (await client.get(url, headers=auth_header(token))).json() == []
 
 
-@pytest.mark.parametrize("extension", list(OFFICE))
+# The default limit, for one kind; every kind meets the limit as a setting below.
+@pytest.mark.parametrize("extension", ["docx"])
 async def test_a_word_excel_or_powerpoint_file_that_unpacks_to_more_than_100_mb_is_refused(
     client: AsyncClient, extension: str
 ):

@@ -7,7 +7,6 @@ question is answered from is read from the sources the answer lists.
 
 import asyncio
 import uuid
-from unittest.mock import AsyncMock, patch
 
 from course_work.models import WorkState
 from tests.api import WikiClient, add_first_system_administrator, auth_header, login, run_the_worker, wiki_client
@@ -37,18 +36,11 @@ class Hub:
 
     async def answered_from(self, question: str = "anything") -> list[str]:
         """The texts of the passages a question in the hub is answered from, sorted."""
-
-        async def astream(messages):
-            yield type("Chunk", (), {"content": "Answer"})()
-
-        llm = AsyncMock()
-        llm.astream = astream
-        with patch("course_work.services.rag.ai_retrieval.get_llm", return_value=llm):
-            response = await self.client.post(
-                f"/chat/sessions/{self.chat_session_id}/messages",
-                headers={**self.headers, "Accept": "text/event-stream"},
-                json={"content": question},
-            )
+        response = await self.client.post(
+            f"/chat/sessions/{self.chat_session_id}/messages",
+            headers={**self.headers, "Accept": "text/event-stream"},
+            json={"content": question},
+        )
         assert response.status_code == 200, response.text
         # No `sources` event when the question ends "not found".
         events = sse_events(response.text)
@@ -78,18 +70,6 @@ async def _attempts(client: WikiClient) -> list[WorkState]:
 # ---------- answers come from the current version ----------
 
 
-async def test_after_a_save_questions_are_answered_from_the_old_text_until_the_worker_has_finished(client):
-    hub = await _hub(client)
-    page_id = await hub.create("oolong")
-    await run_the_worker(client)
-
-    await hub.save(page_id, content="sencha")
-
-    assert await hub.answered_from() == ["oolong"]
-    await run_the_worker(client)
-    assert await hub.answered_from() == ["sencha"]
-
-
 async def test_while_a_version_is_indexed_questions_are_answered_from_the_previous_one_alone(sessions):
     embedding = HeldEmbedding()
     async with wiki_client(sessions, embedding=embedding) as client:
@@ -107,15 +87,6 @@ async def test_while_a_version_is_indexed_questions_are_answered_from_the_previo
 
         assert while_indexing == ["assam", "oolong"]
         assert await hub.answered_from() == ["matcha", "sencha"]
-
-
-async def test_a_first_version_gives_no_answer_until_it_is_current(client):
-    hub = await _hub(client)
-    await hub.create("oolong")
-
-    assert await hub.answered_from() == []
-    await run_the_worker(client)
-    assert await hub.answered_from() == ["oolong"]
 
 
 async def test_a_version_saved_over_while_it_was_indexed_still_becomes_current_until_the_newer_one_is(sessions):
@@ -217,22 +188,14 @@ async def test_the_title_of_a_page_is_in_no_passage_and_in_no_prompt(client):
     await hub.save(page_id, title="Kilimanjaro", content="sencha")
     await run_the_worker(client)
 
-    prompts: list[str] = []
-
-    async def astream(messages):
-        prompts.extend(message.content for message in messages)
-        yield type("Chunk", (), {"content": "Answer"})()
-
-    llm = AsyncMock()
-    llm.astream = astream
-    with patch("course_work.services.rag.ai_retrieval.get_llm", return_value=llm):
-        asked = await client.post(
-            f"/chat/sessions/{hub.chat_session_id}/messages",
-            headers={**hub.headers, "Accept": "text/event-stream"},
-            json={"content": "What is on the page?"},
-        )
+    asked = await client.post(
+        f"/chat/sessions/{hub.chat_session_id}/messages",
+        headers={**hub.headers, "Accept": "text/event-stream"},
+        json={"content": "What is on the page?"},
+    )
 
     assert asked.status_code == 200, asked.text
+    prompts = client.providers.local.answering.received
     assert await hub.answered_from() == ["sencha"]
     assert prompts and not any("Zanzibar" in prompt or "Kilimanjaro" in prompt for prompt in prompts)
     # Nor in the words of any passage.

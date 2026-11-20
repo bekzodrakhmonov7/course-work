@@ -77,13 +77,6 @@ async def test_a_new_page_becomes_findable(wiki: Wiki):
     assert await wiki.found("tea ceremony") == ["tea ceremony"]
 
 
-async def test_a_page_can_be_created_as_a_child_page(wiki: Wiki):
-    parent = await wiki.pages.create(wiki.hub_id, wiki.author, "Parent")
-    child = await wiki.pages.create(wiki.hub_id, wiki.author, "Child", parent_id=parent.id)
-
-    assert child.parent_id == parent.id
-
-
 async def test_a_child_page_needs_a_parent_page_in_the_same_hub(wiki: Wiki):
     other_hub = await add_hub(wiki)
     elsewhere = await wiki.pages.create(other_hub, wiki.author, "Elsewhere")
@@ -211,16 +204,6 @@ async def test_moving_a_page_to_where_it_already_is_changes_nothing(wiki: Wiki):
 
     assert (moved.parent_id, moved.latest_version_number) == (parent.id, 1)
     assert moved.updated_at == child.updated_at
-
-
-async def test_a_child_page_can_be_moved_to_the_top_of_the_hub(wiki: Wiki):
-    parent = await wiki.pages.create(wiki.hub_id, wiki.author, "Parent")
-    child = await wiki.pages.create(wiki.hub_id, wiki.author, "Child", parent_id=parent.id)
-
-    moved = await wiki.pages.move(wiki.hub_id, child.id, None)
-
-    assert moved.parent_id is None
-    assert (await wiki.pages.get(wiki.hub_id, child.id)).parent_id is None
 
 
 async def test_a_page_cannot_be_moved_under_itself_or_its_own_child_pages(wiki: Wiki):

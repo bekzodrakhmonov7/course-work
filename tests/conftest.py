@@ -20,6 +20,8 @@ TEST_DATABASE_URL = os.environ.get(
 os.environ["WIKI_DATABASE_URL"] = TEST_DATABASE_URL
 os.environ["WIKI_JWT_SECRET_KEY"] = "a" * 64
 os.environ["WIKI_PUBLIC_URL"] = "https://wiki.example.test"
+# One on-premises and one cloud provider; the tests put fakes in place of their models (`tests.fakes.FakeProviders`).
+os.environ["WIKI_PROVIDERS_FILE"] = os.path.join(os.path.dirname(__file__), "providers.toml")
 
 import asyncpg
 import pytest
@@ -34,8 +36,11 @@ from course_work.services.attachments import Attachments
 from course_work.services.indexing import IndexingWorker
 from course_work.services.pages import Pages
 from tests.api import wiki_client
-from tests.fakes import Clock, Deferred, FakeStorageService, make_search_index
+from tests.fakes import Clock, Deferred, FakeProviders, FakeStorageService, make_search_index
 from tests.wiki import Wiki
+
+# Every test fails when it opens a connection other than to the database and the local addresses.
+pytest_plugins = ["pytester", "tests.connection_guard"]
 
 _test_database_ready = False
 
@@ -124,7 +129,8 @@ async def wiki(sessions):
     storage = FakeStorageService()
     clock = Clock()
     deferred = Deferred()
-    search_index = make_search_index(sessions, storage=storage)
+    providers = FakeProviders(sessions)
+    search_index = make_search_index(sessions, storage=storage, providers=providers)
     async with sessions() as session:
         author = User(email="author@example.com", password_hash="x", full_name="Author")
         hub = Hub(name="Hub")
@@ -146,6 +152,7 @@ async def wiki(sessions):
             clock=clock,
             deferred=deferred,
             search_index=search_index,
+            providers=providers,
             worker=IndexingWorker(session_factory=sessions, search_index=search_index, now=clock),
             sessions=sessions,
             session=session,

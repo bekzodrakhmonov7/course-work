@@ -1,12 +1,18 @@
 import logging
+from collections.abc import Callable
+from datetime import datetime
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from course_work.deps import get_current_user, get_db, get_hub_access, require_admin
+from course_work.deps import get_current_user, get_db, get_hub_access, get_model_giver, get_now, require_admin
 from course_work.hub_access import HubAccess
+from course_work.services.ai.factory import Use
+from course_work.services.ai.model_giver import Choice, ModelGiver, ModelRefused, switched_off
+from course_work.services.indexing import write_rebuild_work
+from course_work.services.maintenance import under_maintenance
 from course_work.hub_administrators import (
     get_user_to_add_by_email,
     get_user_to_name_hub_administrator,
@@ -14,7 +20,19 @@ from course_work.hub_administrators import (
     remove_member,
 )
 from course_work.models import Hub, HubMembership, HubRole, User
-from course_work.schemas import HubCreate, HubMemberPublic, HubMembershipAssign, HubPublic, MyHubRoleResponse
+from course_work.schemas import (
+    HubCreate,
+    HubMemberPublic,
+    HubMembershipAssign,
+    HubModels,
+    HubModelsChange,
+    MaintenanceProgress,
+    ModelChoice,
+    RegisteredModel,
+    HubPublic,
+    HubRead,
+    MyHubRoleResponse,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -57,12 +75,16 @@ async def list_hubs(
     return list(result)
 
 
-@router.get("/{hub_id}", response_model=HubPublic)
+@router.get("/{hub_id}", response_model=HubRead)
 async def read_hub(
     hub_id: UUID,
     hub_access: HubAccess = Depends(get_hub_access),
-) -> Hub:
-    return (await hub_access.read(hub_id)).hub
+) -> HubRead:
+    """The hub, for every member: with whether it is under maintenance, so that the question box can say so."""
+    hub = (await hub_access.read(hub_id)).hub
+    return HubRead(
+        **HubPublic.model_validate(hub).model_dump(), under_maintenance=await hub_access.is_under_maintenance(hub.id)
+    )
 
 
 @router.get("/{hub_id}/my-role", response_model=MyHubRoleResponse)
@@ -71,6 +93,99 @@ async def my_hub_role(
     hub_access: HubAccess = Depends(get_hub_access),
 ) -> dict:
     return {"role": (await hub_access.read(hub_id)).hub_role}
+
+
+@router.get("/{hub_id}/models", response_model=HubModels)
+async def read_hub_models(
+    hub_id: UUID,
+    session: AsyncSession = Depends(get_db),
+    hub_access: HubAccess = Depends(get_hub_access),
+    model_giver: ModelGiver = Depends(get_model_giver),
+) -> HubModels:
+    """The hub's model policy and models, the models it may choose among, and how far the rebuild of a hub under
+    maintenance has come: for its hub administrators, archived hub or not."""
+    hub = (await hub_access.administer(hub_id)).hub
+    return await _hub_models(session, hub, model_giver)
+
+
+@router.patch("/{hub_id}/models", response_model=HubModels)
+async def change_hub_models(
+    hub_id: UUID,
+    payload: HubModelsChange,
+    session: AsyncSession = Depends(get_db),
+    hub_access: HubAccess = Depends(get_hub_access),
+    model_giver: ModelGiver = Depends(get_model_giver),
+    current_user: User = Depends(get_current_user),
+    now: Callable[[], datetime] = Depends(get_now),
+) -> HubModels:
+    """Change the hub's model policy, its answering model, its embedding model or its scan's model: a hub
+    administrator, in a hub that is not archived. A model the policy does not permit, or not registered for the use,
+    is refused with 400. A change of the answering or the scan's model takes effect with the next question and the
+    next scan, and an answer that is arriving finishes. A change of the embedding model, by choosing another or by
+    returning to "local only" from a cloud one, writes rebuild work for every current version of the hub, which puts
+    it under maintenance, in the same act; so does another one chosen during the maintenance."""
+    hub = (await hub_access.attend_to(hub_id)).hub
+    # Locked before the switched-off providers are read: a provider switched off meanwhile resets the hub after this
+    # change is committed, or is read here and refused.
+    await session.refresh(hub, with_for_update=True)
+    off = await switched_off(session)
+    embedding = model_giver.chosen(hub, Use.embedding)
+    try:
+        if payload.policy is not None:
+            model_giver.set_policy(hub, payload.policy)
+        for use, chosen in [(Use.answering, payload.answering_model), (Use.embedding, payload.embedding_model)]:
+            if chosen is not None:
+                model_giver.choose(hub, use, Choice(chosen.provider, chosen.name), off)
+        if "scan_model" in payload.model_fields_set:
+            scan = payload.scan_model
+            model_giver.choose(hub, Use.scan, scan and Choice(scan.provider, scan.name), off)
+    except ModelRefused as refused:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(refused)) from refused
+    hub.replaced_models = []
+    if model_giver.chosen(hub, Use.embedding) != embedding:
+        # The hub's row first: a worker making passages by the old model holds it until they are committed, and the
+        # versions read after it include whatever that worker made current.
+        await session.flush()
+        await write_rebuild_work(session, now(), hub_id)
+    models = await _hub_models(session, hub, model_giver)
+    by = current_user.email  # read before the commit
+    await session.commit()
+    # A security event, written as the others are until the wiki keeps a record of them (FR-21).
+    logger.warning(
+        "Model settings of hub %s changed by %r at %s: policy %s, answering model %s/%s, embedding model %s/%s, "
+        "scan's model %s",
+        hub_id,
+        by,
+        now().isoformat(),
+        models.policy.value,
+        models.answering_model.provider,
+        models.answering_model.name,
+        models.embedding_model.provider,
+        models.embedding_model.name,
+        f"{models.scan_model.provider}/{models.scan_model.name}" if models.scan_model else "the answering model",
+    )
+    return models
+
+
+async def _hub_models(session: AsyncSession, hub: Hub, model_giver: ModelGiver) -> HubModels:
+    """The hub's model policy and models as its hub administrator reads them."""
+
+    def named(use: Use) -> ModelChoice:
+        return ModelChoice(**model_giver.chosen(hub, use)._asdict())
+
+    maintenance = (await under_maintenance(session, model_giver, [hub.id])).get(hub.id)
+    return HubModels(
+        policy=hub.model_policy,
+        answering_model=named(Use.answering),
+        embedding_model=named(Use.embedding),
+        scan_model=named(Use.scan) if hub.scan_model is not None else None,
+        models=[
+            RegisteredModel(provider=p.name, name=m.name, purpose=m.purpose, location=p.location)
+            for p, m in model_giver.choosable(hub.model_policy, await switched_off(session))
+        ],
+        maintenance=maintenance and MaintenanceProgress(rebuilt=maintenance.rebuilt, left=maintenance.left),
+        replaced_models=hub.replaced_models,
+    )
 
 
 @router.post("/{hub_id}/members", response_model=HubMemberPublic)
