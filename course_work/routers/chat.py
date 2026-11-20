@@ -14,6 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from course_work.config import get_settings
 from course_work.deps import get_current_user, get_db, get_hub_access, get_model_giver, get_now, get_search_index
 from course_work.hub_access import HubAccess, HubAccessRefused, HubUnderMaintenance
 from course_work.models import (
@@ -145,7 +146,9 @@ async def stream_chat_response(
                 # Asked immediately before the request; a model that is not given or fails is never replaced by another.
                 answering = await model_giver.model(hub_id, Use.answering)
                 record.model = answering.name
-                async for token in stream_answer(answering.model, passages, history):
+                async for token in stream_answer(
+                    answering.model, passages, history, get_settings().chat_exchanges_sent
+                ):
                     if stopped := await hub_access.answer_stopped_by(hub_id):
                         yield _stopped(stopped)
                         return

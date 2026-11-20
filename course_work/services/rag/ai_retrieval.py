@@ -99,15 +99,19 @@ def _without_marks(text: str) -> tuple[str, str]:
     return text[:held_from], text[held_from:]
 
 
-def _messages_to_lc(history: list[ChatMessage]) -> list:
-    """Convert DB ChatMessages to LangChain message objects."""
+def _sent_to_the_model(history: list[ChatMessage], exchanges: int) -> list:
+    """The last `exchanges` exchanges of `history`, then its last message, the question asked now, as LangChain
+    messages. An exchange is a question and the answer stored right after it; a question without one is left out."""
+    *earlier, asked = history
+    pairs = [
+        (question, answer)
+        for question, answer in zip(earlier, earlier[1:])
+        if question.role == ChatMessageRole.user and answer.role == ChatMessageRole.assistant
+    ]
     lc_messages = []
-    for msg in history:
-        if msg.role == ChatMessageRole.user:
-            lc_messages.append(HumanMessage(content=msg.content))
-        elif msg.role == ChatMessageRole.assistant:
-            lc_messages.append(AIMessage(content=without_passage_numbers(msg)))
-    return lc_messages
+    for question, answer in (pairs[-exchanges:] if exchanges else []):
+        lc_messages += [HumanMessage(content=question.content), AIMessage(content=without_passage_numbers(answer))]
+    return lc_messages + [HumanMessage(content=asked.content)]
 
 
 def _format_passages(passages: list[Passage]) -> str:
@@ -186,18 +190,20 @@ async def stream_answer(
     answering_model: BaseChatModel,
     passages: list[Passage],
     history: list[ChatMessage],
+    exchanges: int,
 ) -> AsyncGenerator[str, None]:
     """AI Retrieval Logic: send prompt+context to the answering model `answering_model`, yield the answer as it arrives.
 
     The beginning is held back until it is either text or the mark. On the mark
     nothing is yielded and NotFound is raised, once the model has finished. A
     mark later in the answer is cut out of it, to the end if it is never closed.
+    `history` is every message of the chat session, the question asked now last; the model receives its last
+    `exchanges` exchanges and that question.
     Raises whatever reaching the model raises.
     """
     context = _format_passages(passages)
     system_msg = SystemMessage(content=SYSTEM_PROMPT_TEMPLATE.format(context=context))
-    lc_history = _messages_to_lc(history)
-    messages = [system_msg] + lc_history
+    messages = [system_msg] + _sent_to_the_model(history, exchanges)
 
     async def written():
         async for chunk in answering_model.astream(messages):
