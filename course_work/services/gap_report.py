@@ -6,7 +6,7 @@ Made each time from the question records as they are; nothing of its own is stor
 import unicodedata
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import UTC, date
+from datetime import UTC, date, datetime, timedelta
 from uuid import UUID
 
 from sqlalchemy import select
@@ -51,20 +51,36 @@ def gaps(records: Iterable[QuestionRecord]) -> list[Gap]:
     groups: dict[str, list[QuestionRecord]] = {}
     for record in records:
         groups.setdefault(grouping_key(record.question), []).append(record)
-    latest_and_count = [
-        (max(group, key=lambda r: (r.asked_at, r.id)), len(group)) for group in groups.values()
+    gathered = [
+        _Gathered(latest=max(group, key=lambda r: (r.asked_at, r.id)), times_asked=len(group))
+        for group in groups.values()
     ]
-    latest_and_count.sort(key=lambda lc: lc[0].question)
-    latest_and_count.sort(key=lambda lc: (lc[1], lc[0].asked_at), reverse=True)
+    gathered.sort(key=lambda g: (-g.times_asked, _latest_first(g.latest.asked_at), g.latest.question))
     return [
         Gap(
-            question=latest.question,
-            times_asked=count,
-            last_asked_on=latest.asked_at.astimezone(UTC).date(),
-            reason=latest.reason,
+            question=g.latest.question,
+            times_asked=g.times_asked,
+            last_asked_on=g.latest.asked_at.astimezone(UTC).date(),
+            reason=g.latest.reason,
         )
-        for latest, count in latest_and_count
+        for g in gathered
     ]
+
+
+@dataclass(frozen=True)
+class _Gathered:
+    """The records of one gap, as far as the report needs them: the latest asking and how many there are."""
+
+    latest: QuestionRecord
+    times_asked: int
+
+
+def _latest_first(at: datetime) -> int:
+    """A sort key putting the later time first, to the microsecond."""
+    return (_EPOCH - at) // timedelta(microseconds=1)
+
+
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 
 async def gap_report(session: AsyncSession, hub_id: UUID) -> list[Gap]:
