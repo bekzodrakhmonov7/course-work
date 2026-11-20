@@ -5,6 +5,7 @@ import { useActiveHub, useRequireAccess, WikiTopbar } from "@/components/shell";
 import { ErrorBanner } from "@/components/ui/error-banner";
 import { Spinner } from "@/components/ui/spinner";
 import { useResource } from "@/components/ui/use-resource";
+import { howMany } from "@/lib/deleted-pages";
 import { canSeeGapReport } from "@/lib/permissions";
 import { formatDay } from "@/lib/utils";
 
@@ -56,7 +57,7 @@ export default function GapReportPage() {
                 <li key={i} className="px-5 py-3">
                   <p className="whitespace-pre-wrap break-words text-sm text-[#0B1C30]">{gap.question}</p>
                   <p className="text-[12px] text-[#737686]">
-                    <span>{gap.times_asked === 1 ? "Asked 1 time" : `Asked ${gap.times_asked} times`}</span>{" "}
+                    <span>{`Asked ${howMany(gap.times_asked, "time")}`}</span>{" "}
                     <span className="rounded-full bg-[#EAEDFF] px-2 py-0.5 font-medium text-[#434655]">{gap.reason}</span>{" "}
                     <time dateTime={gap.last_asked_on}>{formatDay(gap.last_asked_on)}</time>
                   </p>

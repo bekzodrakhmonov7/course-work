@@ -5,6 +5,7 @@ who asked nor the time of day (GLOSSARY "Gap report"). It is read only, archived
 The questions are asked over HTTP with the fake answering model of `tests.test_not_found` and the test clock.
 """
 
+import asyncio
 from datetime import timedelta
 from types import SimpleNamespace
 
@@ -15,6 +16,7 @@ from tests.test_archiving_hubs import archive
 from tests.test_chat import start_session
 from tests.test_keeping_question_records import run_the_removal
 from tests.test_not_found import ask, handbook, records
+from tests.test_question_records import ask_and_leave
 
 UNRELATED = ["[[NOT FOUND: unrelated]]"]
 UNANSWERED = ["[[NOT FOUND: unanswered]]"]
@@ -112,6 +114,22 @@ async def test_answered_and_failed_questions_and_another_hubs_are_not_in_the_rep
     assert sorted(r.end for r in await records(client)) == ["answered", "failed", "not_found", "not_found"]
 
     assert [g["question"] for g in await gap_report(client, hub_id, auth_header(token))] == ["What about holidays?"]
+
+
+async def test_a_question_the_asker_stops_is_not_counted(client: WikiClient):
+    token, hub_id, session_id = await handbook(client)
+    await ask(client, token, session_id, "What about holidays?", UNANSWERED)
+
+    async def answer_slowly(messages):
+        yield SimpleNamespace(content="The hand")
+        await asyncio.Event().wait()  # the rest never comes before the asker leaves
+
+    client.providers.local.answering = SimpleNamespace(astream=answer_slowly)
+    await asyncio.wait_for(ask_and_leave(client, token, session_id, "What about holidays?"), timeout=10)
+    assert [r.end for r in await records(client)] == ["not_found", "stopped"]
+
+    [gap] = await gap_report(client, hub_id, auth_header(token))
+    assert gap["times_asked"] == 1
 
 
 async def test_a_question_stays_counted_after_its_chat_session_is_deleted_and_its_asker_removed(client: WikiClient):
