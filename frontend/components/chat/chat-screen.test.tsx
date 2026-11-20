@@ -173,7 +173,7 @@ describe("ChatScreen", () => {
       ["3", `/hubs/${hub.id}/pages/p-2`],
     ]);
     expect(answer.querySelectorAll("button")).toHaveLength(0);
-    expect(answer.textContent).toBe("Hubs hold pages 13, not [2]. See 3(manual) and arr[1].");
+    expect(answer.textContent).toBe("Hubs hold pages 13, not 2. See 3(manual) and arr[1].");
   });
 
   it("leads from a source and its number to the wiki view of the page as it is, an attachment's to the page it belongs to, downloading nothing", async () => {
@@ -228,6 +228,63 @@ describe("ChatScreen", () => {
     renderWithApi(<ChatPanel messages={[answer]} status="streaming" streamingId="a1" error={null} onSend={() => {}} />, api);
 
     expect((await screen.findByText(/Hubs hold pages \[1\]/)).querySelector("a, button")).toBeNull();
+  });
+
+  it("sets apart a number of a complete answer that names no source, not as a link, and says it is not in the documentation", async () => {
+    const { api, hub } = renderChat({ archived: false, open: true });
+    const page = fakeChatSource({ hub_id: hub.id, page_id: "p-1", chunk_id: "c1", number: 1, title: "Hubs", content: "" });
+    api.state.chatReplies = groundedAnswer("Hubs hold **pages** [1], files [7] and [9](x). Use `arr[7]`.", [page]);
+
+    await ask("What does a hub hold?");
+
+    const answer = (await screen.findByText("pages")).closest(".chat-markdown") as HTMLElement;
+    const invented = screen.getAllByTitle("Not in the documentation");
+    expect(invented.map((n) => [n.textContent, n.getAttribute("aria-label"), n.closest("a, button")])).toEqual([
+      ["7", "7: Not in the documentation", null],
+      ["9", "9: Not in the documentation", null],
+    ]);
+    expect([...answer.querySelectorAll("a")].map((a) => [a.textContent, a.getAttribute("href")])).toEqual([
+      ["1", `/hubs/${hub.id}/pages/p-1`],
+    ]);
+    expect(answer.textContent).toBe("Hubs hold pages 1, files 7 and 9(x). Use arr[7].");
+    expect(screen.queryByText(NAMES_NO_PASSAGE)).toBeNull();
+  });
+
+  it("shows under an answer naming no passage the note, and sets apart the number it invented", async () => {
+    const { api } = renderChat({ archived: false, open: true });
+    api.state.chatReplies = answerNamingNoPassage("Hubs are great [4].");
+
+    await ask("Are hubs good?");
+
+    expect(await screen.findByText(NAMES_NO_PASSAGE)).toBeTruthy();
+    expect(screen.getByTitle("Not in the documentation").textContent).toBe("4");
+  });
+
+  it("sets apart no number of an answer still arriving or stored before answers named passages", async () => {
+    const { api } = signedInFakeApi();
+    const message = (id: string, content: string): ChatMessagePublic => ({
+      id,
+      session_id: "s1",
+      role: "assistant",
+      content,
+      sources: null,
+      created_at: "",
+      updated_at: "",
+    });
+    renderWithApi(
+      <ChatPanel
+        messages={[message("a0", "Stored before [5]."), message("a1", "Arriving [6]")]}
+        status="streaming"
+        streamingId="a1"
+        error={null}
+        onSend={() => {}}
+      />,
+      api
+    );
+
+    expect(await screen.findByText("Stored before [5].")).toBeTruthy();
+    expect(screen.getByText(/Arriving \[6\]/)).toBeTruthy();
+    expect(screen.queryByTitle("Not in the documentation")).toBeNull();
   });
 
   it("says under an answer that names no passage that it names none, and shows no sources", async () => {
