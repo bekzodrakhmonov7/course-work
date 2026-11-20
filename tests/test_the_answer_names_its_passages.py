@@ -125,3 +125,17 @@ async def test_earlier_answers_go_to_the_model_without_their_passage_numbers(cli
     _, [messages] = await ask(client, token, session_id, "Make it shorter", ["Stripes [1]."])
 
     assert [m.content for m in messages[1:]] == ["zebra", "Stripes. Lions, tigers [9].", "Make it shorter"]
+
+
+async def test_a_number_in_code_names_no_passage_and_is_sent_again_as_written(client: WikiClient):
+    token, session_id = await zoo(client)
+    code = "Stripes [2]. Use `arr[1]` or ``a`[3]``:\n\n```python\nx[3] = 1\n```\n"
+    events, _ = await ask(client, token, session_id, "zebra", [code])
+
+    assert [s["number"] for s in events[1]["sources"]] == [2]
+    [record] = await records(client)
+    assert record.named == [2]
+
+    _, [messages] = await ask(client, token, session_id, "Make it shorter", ["Stripes [2]."])
+
+    assert messages[2].content == code.replace(" [2]", "")
