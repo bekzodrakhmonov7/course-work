@@ -62,6 +62,8 @@ Loaded together they need about 6 GB of memory: graphics memory with a GPU, main
 
 A model that cannot be reached is never replaced by another provider's: a question then ends with an error, and a saved version waits until the model answers again.
 
+With each question, the answering model receives the last exchanges of its chat session, never the whole session: `WIKI_CHAT_EXCHANGES_SENT` of them, 3 when unset, 0 for none. An exchange is a question with the answer stored after it; a question that got no answer is not sent again. The wiki refuses to start when the setting is not a whole number of zero or more.
+
 A hub whose passages were made by another embedding model than its own, or record no model, is under maintenance: it is read and changed as usual, and takes no question. After `alembic upgrade head` that is every hub with passages, since the migration gives every hub the installation's defaults. When the worker starts, it writes the rebuild work of every such hub, once, and a later start finds nothing more to do. Until the worker has rebuilt a hub, asking in it is refused with "Hub is under maintenance"; the indexing overview in the admin area shows, in its "Rebuild" column, how many of each hub's versions are done, and the hub takes questions again on its own after the last. A version whose text can no longer be read is not rebuilt: it reads failed, on the hub's "needs attention" list too, and is out of search until it is saved again or tried again.
 
 ## Run
