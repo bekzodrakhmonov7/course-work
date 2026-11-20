@@ -11,7 +11,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { ArchivedBadge } from "@/components/ui/archived-badge";
 import { Icon } from "@/components/ui/icon";
 import { cn } from "@/lib/utils";
-import { canEditPages, canManageHub, canSeeAdminArea, canSeeDeletedPages, canSeeNeedsAttention, isArchived } from "@/lib/permissions";
+import { canEditPages, canSeeAdminArea, canSeeDeletedPages, canSeeGapReport, canSeeNeedsAttention, isArchived } from "@/lib/permissions";
 import { pagePath, pageTree } from "@/lib/page-tree";
 import { PageTree, useOpenBranches } from "@/components/page-tree";
 import { useHubs } from "./hub-list-provider";
@@ -46,8 +46,8 @@ export function WikiSidebar() {
   const showNeedsAttention = hubReady && canSeeNeedsAttention(activeHub.myRole);
   const onNeedsAttention = hubId ? pathname?.startsWith(`/hubs/${hubId}/needs-attention`) : false;
   const needsAttention = useNeedsAttention();
-  const showNotFoundQuestions = hubReady && canManageHub(activeHub.myRole);
-  const onNotFoundQuestions = hubId ? pathname?.startsWith(`/hubs/${hubId}/not-found-questions`) : false;
+  const showGapReport = hubReady && canSeeGapReport(activeHub.myRole);
+  const onGapReport = hubId ? pathname?.startsWith(`/hubs/${hubId}/gap-report`) : false;
   const { sessions: chatSessions, remove: removeChatSession, rename: renameChatSession } = useChatSessions();
   // The chat session whose title is being typed anew in its row, if any.
   const [renamingSessionId, setRenamingSessionId] = useState<string | null>(null);
@@ -294,19 +294,19 @@ export function WikiSidebar() {
             </Link>
           )}
 
-          {/* The active hub's questions that ended "not found": only for its hub administrators, with no number */}
-          {showNotFoundQuestions && (
+          {/* The active hub's gap report: only for its editors and hub administrators, with no number */}
+          {showGapReport && (
             <Link
-              href={`/hubs/${hubId}/not-found-questions`}
-              title="Not found questions"
+              href={`/hubs/${hubId}/gap-report`}
+              title="Gap report"
               className={cn(
                 "flex items-center gap-3 transition-all px-3 py-1.5 rounded-lg",
                 collapsed ? "justify-center px-2" : "",
-                onNotFoundQuestions ? "text-[#2563EB] font-medium bg-[#EAEDFF]" : "text-[#737686] hover:bg-[#EAEDFF]"
+                onGapReport ? "text-[#2563EB] font-medium bg-[#EAEDFF]" : "text-[#737686] hover:bg-[#EAEDFF]"
               )}
             >
               <Icon name="help" className="text-[18px]" />
-              {!collapsed && <span className="text-[13px] font-medium">Not found questions</span>}
+              {!collapsed && <span className="text-[13px] font-medium">Gap report</span>}
             </Link>
           )}
 

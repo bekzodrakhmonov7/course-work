@@ -31,7 +31,7 @@ import type {
   ModelChoice,
   MyHubRole,
   NeedsAttentionEntry,
-  NotFoundQuestion,
+  Gap,
   RegisteredModel,
   ReplacedModel,
   UserBrief,
@@ -149,8 +149,8 @@ export interface FakeApiState {
   indexing: Record<string, Omit<IndexingOverviewHub, "id" | "name">>;
   /** How many times delayed work was hurried. */
   hurried: number;
-  /** The questions of each hub that ended "not found", by the hub's id. Seed it: the fake keeps no question records. */
-  notFoundQuestions: Record<string, NotFoundQuestion[]>;
+  /** The gap report of each hub, by the hub's id, already grouped and ordered as the server serves it. Seed it: the fake keeps no question records. */
+  gapReports: Record<string, Gap[]>;
   /**
    * The registered providers, in the configuration's order, with the hubs using each. Seed it: the fake keeps no
    * hub's models. Switching a cloud provider off moves its counts to the first on-premises provider, the defaults'.
@@ -410,7 +410,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     questionRecordsKeptDays: 180,
     indexing: {},
     hurried: 0,
-    notFoundQuestions: {},
+    gapReports: {},
     providers: [],
     setUpSession: false,
     registeredModels: FAKE_REGISTERED_MODELS,
@@ -1468,10 +1468,10 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         return restored;
       },
     },
-    notFoundQuestions: {
-      list: async (hubId) => {
-        requireHubAdministrator(hubId);
-        return [...(state.notFoundQuestions[hubId] ?? [])].sort((a, b) => b.asked_at.localeCompare(a.asked_at));
+    gapReport: {
+      read: async (hubId) => {
+        if (requireMember(hubId).role === "viewer") throw new ApiError("Insufficient hub role", 403);
+        return [...(state.gapReports[hubId] ?? [])];
       },
     },
     needsAttention: {

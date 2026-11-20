@@ -392,12 +392,18 @@ export interface NeedsAttentionEntry {
   fragments: ScanFragment[];
 }
 
-/** A question of the hub that ended "not found", as its hub administrators are served it: never who asked. */
-export interface NotFoundQuestion {
+/**
+ * A gap of the hub's gap report, as its editors and hub administrators are served it: one question that ended "not
+ * found", however many times asked; never who asked nor the time of day.
+ */
+export interface Gap {
+  /** As written in the latest asking. */
   question: string;
-  /** `unrelated`: nothing found relates to it; `unanswered`: what was found relates to it but does not answer it. */
+  times_asked: number;
+  /** The UTC day of the latest asking, `YYYY-MM-DD`. */
+  last_asked_on: string;
+  /** That of the latest asking. `unrelated`: nothing found relates to it; `unanswered`: what was found relates to it but does not answer it. */
   reason: "unrelated" | "unanswered";
-  asked_at: string;
 }
 
 /** A deleted page as the list of deleted pages shows it. */
