@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import ReactMarkdown from "react-markdown";
+import ReactMarkdown, { type Components, type Options } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { PrismLight as SyntaxHighlighter } from "react-syntax-highlighter";
 import tsx from "react-syntax-highlighter/dist/cjs/languages/prism/tsx";
@@ -83,13 +83,22 @@ function CodeBlock({ language, value }: CodeBlockProps) {
 
 interface MarkdownRendererProps {
   content: string;
+  /** Remark plugins run after GFM. */
+  remarkPlugins?: NonNullable<Options["remarkPlugins"]>;
+  /** Components that render elements beside the code blocks, such as links. */
+  components?: Components;
 }
 
-export function MarkdownRenderer({ content }: MarkdownRendererProps) {
+export function MarkdownRenderer({
+  content,
+  remarkPlugins = [],
+  components,
+}: MarkdownRendererProps) {
   return (
     <ReactMarkdown
-      remarkPlugins={[remarkGfm]}
+      remarkPlugins={[remarkGfm, ...remarkPlugins]}
       components={{
+        ...components,
         code({ className, children, ...props }) {
           const match = /language-(\w+)/.exec(className || "");
           const value = String(children).replace(/\n$/, "");
