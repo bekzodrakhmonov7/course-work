@@ -73,6 +73,13 @@ def named_passages(answer: str, given: int) -> list[int]:
     return sorted({n for n in numbers if 1 <= n <= given})
 
 
+def invented_passage_numbers(answer: str, given: int) -> list[int]:
+    """The numbers in square brackets outside code in `answer` that match no passage of 1 to `given`, in order and
+    each once (GLOSSARY "Invented passage number")."""
+    numbers = (int(m["n"]) for m in _CODE_OR_NUMBER.finditer(answer) if m["n"])
+    return list(dict.fromkeys(n for n in numbers if not 1 <= n <= given))
+
+
 def without_passage_numbers(answer: ChatMessage) -> str:
     """An earlier answer as it is sent again: its passage numbers referred to the passages given then, so they go.
 

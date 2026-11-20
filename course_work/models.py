@@ -647,6 +647,9 @@ class QuestionRecord(Base):
     answer: Mapped[str] = mapped_column(Text)
     # The passages the answer named, as their places in `found` counted from 1; empty for "not found".
     named: Mapped[list] = mapped_column(JSON, default=list)
+    # The numbers in square brackets outside code in the answer that match no passage in `found`, in order and each
+    # once (GLOSSARY "Invented passage number"); empty for "not found".
+    invented: Mapped[list] = mapped_column(JSON, default=list)
     # The name of the answering model; None when no model was asked.
     model: Mapped[str | None] = mapped_column(String(255))
     asked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

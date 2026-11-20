@@ -79,21 +79,39 @@ function NumberLink({ source }: { source: ChatSource }) {
   );
 }
 
-const PASSAGE_NUMBER = /\[(\d+)\]/g;
-
-function numberNode(n: number): RootContent {
-  const label: Text = { type: "text", value: String(n) };
-  return { type: "link", url: "", data: { hProperties: { dataSource: n } }, children: [label] };
+/**
+ * An invented passage number in an answer's text: set apart from passage numbers, muted with a dotted underline, and
+ * not a link (GLOSSARY "Invented passage number").
+ */
+function InventedNumber({ n }: { n: number }) {
+  return (
+    <span
+      role="note"
+      title="Not in the documentation"
+      aria-label={`${n}: Not in the documentation`}
+      className="align-super text-[10px] font-semibold text-[#94A3B8] underline decoration-dotted underline-offset-2 cursor-help mx-px"
+    >
+      {n}
+    </span>
+  );
 }
 
-/** `text` with every `[N]` naming one of `numbers` turned into a number link. */
+const PASSAGE_NUMBER = /\[(\d+)\]/g;
+
+/** The mark of `[n]`: a number link when `n` names a source, else an invented passage number. */
+function numberNode(n: number, numbers: Set<number>): RootContent {
+  const label: Text = { type: "text", value: String(n) };
+  const hProperties = numbers.has(n) ? { dataSource: n } : { dataInvented: n };
+  return { type: "link", url: "", data: { hProperties }, children: [label] };
+}
+
+/** `text` with every `[N]` turned into its mark: a number link when `N` is one of `numbers`, else an invented one. */
 function splitText(text: Text, numbers: Set<number>): RootContent[] {
   const out: RootContent[] = [];
   let last = 0;
   for (const m of text.value.matchAll(PASSAGE_NUMBER)) {
-    if (!numbers.has(Number(m[1]))) continue;
     if (m.index > last) out.push({ type: "text", value: text.value.slice(last, m.index) });
-    out.push(numberNode(Number(m[1])));
+    out.push(numberNode(Number(m[1]), numbers));
     last = m.index + m[0].length;
   }
   if (last === 0) return [text];
@@ -103,7 +121,8 @@ function splitText(text: Text, numbers: Set<number>): RootContent[] {
 
 /**
  * What a complete answer's markdown needs for its passage numbers to be links: a remark plugin marking every `[N]`
- * that names one of `sources`, outside code, and the link that renders the mark. Numbers naming no source stay text.
+ * outside code, and what renders the mark: a link when `N` names one of `sources`, else an invented passage number,
+ * set apart. Only for an answer read for passage numbers, whose numbers naming no source are invented.
  */
 export function sourceNumberLinks(sources: ChatSource[]): {
   remarkPlugin: () => (tree: Root, file: { value: unknown }) => void;
@@ -123,8 +142,8 @@ export function sourceNumberLinks(sources: ChatSource[]): {
           const end = node.position?.end.offset;
           const raw = start != null && end != null ? markdown.slice(start, end) : "";
           const m = /^\[(\d+)\]/.exec(raw);
-          if (m && numbers.has(Number(m[1]))) {
-            return [numberNode(Number(m[1])), { type: "text", value: raw.slice(m[0].length) }];
+          if (m) {
+            return [numberNode(Number(m[1]), numbers), { type: "text", value: raw.slice(m[0].length) }];
           }
           return [node];
         }
@@ -139,6 +158,7 @@ export function sourceNumberLinks(sources: ChatSource[]): {
     a({ node, children, ...props }) {
       const source = byNumber.get(Number(node?.properties?.dataSource));
       if (node?.properties?.dataSource != null && source) return <NumberLink source={source} />;
+      if (node?.properties?.dataInvented != null) return <InventedNumber n={Number(node.properties.dataInvented)} />;
       return <a {...props}>{children as ReactNode}</a>;
     },
   };
