@@ -78,11 +78,11 @@ function ClosedEmptyState({ icon }: { icon: string }) {
 
 /**
  * An answer's bubble: typing dots until the first token, a cursor while it streams, markdown once done, with the
- * passage numbers of a grounded answer as links to its sources.
+ * passage numbers of an answer read for them as links to its sources, its invented ones set apart.
  */
 function AnswerBody({ message, streaming }: { message: ChatMessagePublic; streaming: boolean }) {
   if (!streaming) {
-    if (!message.grounded || !message.sources) return <MarkdownRenderer content={message.content} />;
+    if (message.grounded == null || !message.sources) return <MarkdownRenderer content={message.content} />;
     const { remarkPlugin, components } = sourceNumberLinks(message.sources);
     return <MarkdownRenderer content={message.content} remarkPlugins={[remarkPlugin]} components={components} />;
   }

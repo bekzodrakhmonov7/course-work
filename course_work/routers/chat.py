@@ -43,6 +43,7 @@ from course_work.services.question_records import kept_days
 from course_work.services.rag.ai_retrieval import (
     NOT_FOUND_SENTENCE,
     NotFound,
+    invented_passage_numbers,
     named_passages,
     retrieve_context,
     stream_answer,
@@ -177,6 +178,7 @@ async def stream_chat_response(
         else:
             # The numbers are read once the answer is whole: one may arrive split across tokens.
             record.named = named_passages(full_response, len(sources))
+            record.invented = invented_passage_numbers(full_response, len(sources))
             sent_sources = [
                 sources[n - 1].model_copy(update={"number": n}).model_dump(mode="json") for n in record.named
             ]
@@ -208,6 +210,7 @@ async def stream_chat_response(
             # A stopped or failed answer, whose numbers were not read yet, is read as far as it arrived.
             if record.named is None and record.end != QuestionEnd.not_found:
                 record.named = named_passages(record.answer, len(record.found))
+                record.invented = invented_passage_numbers(record.answer, len(record.found))
             await session.rollback()  # a failure may have left the transaction unusable
             record.kept_until = asked_at + timedelta(days=await kept_days(session))
             session.add(record)
