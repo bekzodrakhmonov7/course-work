@@ -5,7 +5,7 @@ message persistence.
 """
 
 import re
-from typing import AsyncGenerator
+from typing import AsyncGenerator, NamedTuple
 from uuid import UUID
 
 from langchain_core.language_models.chat_models import BaseChatModel
@@ -22,7 +22,7 @@ from course_work.models import (
     Page,
     PageVersion,
 )
-from course_work.schemas import ChatSource
+from course_work.schemas import ChatSource, attachment_of
 from course_work.services.search_index import Found, Passage, SearchIndex
 
 SYSTEM_PROMPT_TEMPLATE = """You are the assistant of a knowledge management system. You answer questions about the content of one hub of it, which is given to you as the passages in the context below.
@@ -67,17 +67,23 @@ _CODE_OR_NUMBER = re.compile(
 )
 
 
-def named_passages(answer: str, given: int) -> list[int]:
-    """The numbers of the passages `answer` names, each once and in order; a number outside 1 to `given` names none."""
-    numbers = (int(m["n"]) for m in _CODE_OR_NUMBER.finditer(answer) if m["n"])
-    return sorted({n for n in numbers if 1 <= n <= given})
+class PassageNumbers(NamedTuple):
+    """The numbers in square brackets outside code in an answer."""
+
+    # The numbers of the passages the answer names, each once and in order.
+    named: list[int]
+    # The numbers that match no passage given, in order and each once (GLOSSARY "Invented passage number").
+    invented: list[int]
 
 
-def invented_passage_numbers(answer: str, given: int) -> list[int]:
-    """The numbers in square brackets outside code in `answer` that match no passage of 1 to `given`, in order and
-    each once (GLOSSARY "Invented passage number")."""
-    numbers = (int(m["n"]) for m in _CODE_OR_NUMBER.finditer(answer) if m["n"])
-    return list(dict.fromkeys(n for n in numbers if not 1 <= n <= given))
+def passage_numbers(answer: str, given: int) -> PassageNumbers:
+    """The numbers in square brackets outside code in `answer`, which was given passages 1 to `given`: those naming a
+    passage and those invented."""
+    numbers = [int(m["n"]) for m in _CODE_OR_NUMBER.finditer(answer) if m["n"]]
+    return PassageNumbers(
+        named=sorted({n for n in numbers if 1 <= n <= given}),
+        invented=list(dict.fromkeys(n for n in numbers if not 1 <= n <= given)),
+    )
 
 
 def without_passage_numbers(answer: ChatMessage) -> str:
@@ -148,6 +154,16 @@ def _format_passages(passages: list[Passage]) -> str:
     )
 
 
+async def _version_numbers(
+    session: AsyncSession, version: type[PageVersion] | type[AttachmentVersion], ids: set[UUID]
+) -> dict[UUID, int]:
+    """The number of each of the versions `ids`, page versions or attachment versions as `version` says."""
+    if not ids:
+        return {}
+    result = await session.execute(select(version.id, version.version_number).where(version.id.in_(ids)))
+    return {row.id: row.version_number for row in result}
+
+
 async def _passages_to_sources(session: AsyncSession, passages: list[Passage]) -> list[ChatSource]:
     """Turn found passages into ChatSource schemas with page titles and file names."""
     page_ids = {passage.page_id for passage in passages}
@@ -166,26 +182,16 @@ async def _passages_to_sources(session: AsyncSession, passages: list[Passage]) -
         attachment_names = {row.id: row.filename or "Unnamed file" for row in result}
 
     # The number of the version each passage came from, page or attachment.
-    version_numbers: dict[UUID, int] = {}
-    page_version_ids = {p.page_version_id for p in passages if p.page_version_id}
-    if page_version_ids:
-        result = await session.execute(
-            select(PageVersion.id, PageVersion.version_number).where(PageVersion.id.in_(page_version_ids))
-        )
-        version_numbers.update({row.id: row.version_number for row in result})
-    attachment_version_ids = {p.attachment_version_id for p in passages if p.attachment_version_id}
-    if attachment_version_ids:
-        result = await session.execute(
-            select(AttachmentVersion.id, AttachmentVersion.version_number).where(
-                AttachmentVersion.id.in_(attachment_version_ids)
-            )
-        )
-        version_numbers.update({row.id: row.version_number for row in result})
+    page_versions = {p.page_version_id for p in passages if p.page_version_id}
+    attachment_versions = {p.attachment_version_id for p in passages if p.attachment_version_id}
+    version_numbers = await _version_numbers(session, PageVersion, page_versions) | await _version_numbers(
+        session, AttachmentVersion, attachment_versions
+    )
 
     sources = []
     for passage in passages:
-        if passage.source_type == "attachment" and passage.attachment_id:
-            title = attachment_names.get(passage.attachment_id, "Unknown attachment")
+        if attachment := attachment_of(passage.source_type, passage.attachment_id):
+            title = attachment_names.get(attachment, "Unknown attachment")
         else:
             title = page_titles.get(passage.page_id, "Unknown page")
         version_id = passage.attachment_version_id or passage.page_version_id

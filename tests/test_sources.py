@@ -151,3 +151,28 @@ async def test_an_attachment_source_is_gone_as_attachment_once_deleted_and_as_pa
     assert deleted.status_code == 204, deleted.text
     # A deleted page goes first, also for its attachment deleted before it.
     assert gone(await read_back(client, token, session_id)) == dict.fromkeys(named, "page")
+
+
+async def test_the_streamed_sources_are_outdated_and_gone_as_they_are_once_the_answer_is_complete(client: WikiClient):
+    await add_first_system_administrator(client, "asker@example.com")
+    token = await login(client, "asker@example.com")
+    hub_id, page_id = await add_indexed_page(client, token, "Zoo", "zebra crossing")
+    page_url = f"/hubs/{hub_id}/pages/{page_id}"
+    uploaded = await client.post(f"{page_url}/attachments", headers=auth_header(token), files={"file": ("z.pdf", PDF)})
+    assert uploaded.status_code == 201, uploaded.text
+    await run_the_worker(client)
+    session_id = await start_session(client, token, hub_id)
+
+    async def change_the_page_and_delete_the_attachment():
+        edited = await client.patch(page_url, headers=auth_header(token), json={"content": "zebra crossing closed"})
+        assert edited.status_code == 200, edited.text
+        await run_the_worker(client)
+        removed = await client.delete(f"{page_url}/attachments/{uploaded.json()['id']}", headers=auth_header(token))
+        assert removed.status_code == 204, removed.text
+
+    # Both happen while the answer arrives, after its passages were found.
+    client.providers.local.answering.answer = ["Zebras ", change_the_page_and_delete_the_attachment, "[1][2]"]
+    resp = await ask(client, token, session_id, "zebra crossing stripes")
+
+    streamed = {s["content"]: (s["outdated"], s["gone"]) for s in sources_of(sse_events(resp.text))}
+    assert streamed == {"zebra crossing": (True, None), "zebra stripes": (False, "attachment")}

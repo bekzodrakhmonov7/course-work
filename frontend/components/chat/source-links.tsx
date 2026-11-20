@@ -14,6 +14,11 @@ function SourceNumber({ number }: { number?: number | null }) {
   return <span className="font-semibold">{number}</span>;
 }
 
+/** The attachment a source came from; null for a source from its page's text. */
+function attachmentOf(source: ChatSource): string | null {
+  return source.source_type === "attachment" ? (source.attachment_id ?? null) : null;
+}
+
 /**
  * An answer stored before answers named passages kept every passage it was given: its sources are merged as they
  * were then, one chip per attachment. A numbered source is one passage the answer named and is never merged.
@@ -22,7 +27,8 @@ function mergeUnnumbered(sources: ChatSource[]): ChatSource[] {
   const seen = new Set<string>();
   return sources.filter((s) => {
     if (s.number != null) return true;
-    const key = s.attachment_id ? `attachment:${s.attachment_id}` : `page:${s.page_id}:${s.chunk_id}`;
+    const attachment = attachmentOf(s);
+    const key = attachment ? `attachment:${attachment}` : `page:${s.page_id}:${s.chunk_id}`;
     if (seen.has(key)) return false;
     seen.add(key);
     return true;
@@ -59,10 +65,9 @@ const CHIP_CLASS = "inline-flex items-center gap-1.5 text-xs font-medium px-2.5 
  * once its version is no longer current. A source whose page or attachment is deleted is lighter and leads nowhere.
  */
 function SourceChip({ source }: { source: ChatSource }) {
-  const attachment = source.source_type === "attachment" && source.attachment_id;
   const label = (
     <>
-      <Icon name={attachment ? "attach_file" : "description"} className="text-[13px]" />
+      <Icon name={attachmentOf(source) ? "attach_file" : "description"} className="text-[13px]" />
       <SourceNumber number={source.number} /> {source.title}
       {source.outdated && (
         <span
@@ -76,7 +81,7 @@ function SourceChip({ source }: { source: ChatSource }) {
   );
   if (source.gone) {
     return (
-      <span tabIndex={0} className={`${CHIP_CLASS} bg-[#F8FAFC] text-[#94A3B8] cursor-default`}>
+      <span tabIndex={0} className={`${CHIP_CLASS} bg-[#F8F9FF] text-[#94A3B8] cursor-default`}>
         {label}
       </span>
     );
@@ -88,9 +93,13 @@ function SourceChip({ source }: { source: ChatSource }) {
   );
 }
 
-const NUMBER_LINK_CLASS = "align-super text-[10px] font-semibold text-[#2563EB] hover:underline cursor-pointer mx-px";
+const NUMBER_CLASS = "align-super text-[10px] font-semibold mx-px";
 
-const GONE_NUMBER_CLASS = "align-super text-[10px] font-semibold text-[#94A3B8] cursor-default mx-px";
+const NUMBER_LINK_CLASS = `${NUMBER_CLASS} text-[#2563EB] hover:underline cursor-pointer`;
+
+const GONE_NUMBER_CLASS = `${NUMBER_CLASS} text-[#94A3B8] cursor-default`;
+
+const INVENTED_NUMBER_CLASS = `${NUMBER_CLASS} text-[#94A3B8] underline decoration-dotted underline-offset-2 cursor-help`;
 
 /**
  * A passage number in an answer's text: a small link leading where its source under the answer leads; no link when
@@ -122,7 +131,7 @@ function InventedNumber({ n }: { n: number }) {
       role="note"
       title="Not in the documentation"
       aria-label={`${n}: Not in the documentation`}
-      className="align-super text-[10px] font-semibold text-[#94A3B8] underline decoration-dotted underline-offset-2 cursor-help mx-px"
+      className={INVENTED_NUMBER_CLASS}
     >
       {n}
     </span>
