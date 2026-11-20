@@ -7,16 +7,10 @@ import { useAttachmentDownload } from "@/components/attachments";
 import { Icon } from "@/components/ui/icon";
 import { cn } from "@/lib/utils";
 
-function dedupeSources(sources: ChatSource[]): ChatSource[] {
-  const seen = new Set<string>();
-  return sources.filter((s) => {
-    const key = s.attachment_id
-      ? `attachment:${s.attachment_id}`
-      : `page:${s.page_id}:${s.chunk_id}`;
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
+/** The source's number, as the answer names it; nothing for an answer stored before answers named passages. */
+function SourceNumber({ number }: { number?: number | null }) {
+  if (number == null) return null;
+  return <span className="font-semibold">{number}</span>;
 }
 
 function buildTextFragment(content: string): string {
@@ -50,23 +44,25 @@ function AttachmentSourceChip({ source }: { source: ChatSource & { attachment_id
       )}
     >
       <Icon name={error ? "error" : "attach_file"} className="text-[13px]" />
-      {source.title}
+      <SourceNumber number={source.number} /> {source.title}
     </button>
   );
 }
 
-/** The sources an answer cited: page links, and attachment chips that download through the Attachment module. */
+/**
+ * The sources an answer named, each with its number: page links, and attachment chips that download through the
+ * Attachment module. Two passages of one attachment or page are two sources.
+ */
 export function SourceLinks({ sources }: { sources: ChatSource[] | null }) {
   if (!sources || sources.length === 0) return null;
-  const unique = dedupeSources(sources);
 
   return (
     <div className="flex flex-wrap gap-2 mt-3">
-      {unique.map((source) => {
+      {sources.map((source) => {
         if (source.source_type === "attachment" && source.attachment_id) {
           return (
             <AttachmentSourceChip
-              key={`attachment-${source.attachment_id}`}
+              key={`attachment-${source.chunk_id}`}
               source={{ ...source, attachment_id: source.attachment_id }}
             />
           );
@@ -78,7 +74,7 @@ export function SourceLinks({ sources }: { sources: ChatSource[] | null }) {
             className="inline-flex items-center gap-1.5 bg-[#F1F4FF] hover:bg-[#E2E8F0] text-[#2563EB] text-xs font-medium px-2.5 py-1.5 rounded-lg transition-colors"
           >
             <Icon name="description" className="text-[13px]" />
-            {source.title}
+            <SourceNumber number={source.number} /> {source.title}
           </Link>
         );
       })}

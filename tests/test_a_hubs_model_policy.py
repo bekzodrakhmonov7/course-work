@@ -148,7 +148,7 @@ async def test_under_any_configured_provider_with_a_cloud_answering_model_the_ne
 
     assert changed.status_code == 200, changed.text
     assert (changed.json()["policy"], changed.json()["answering_model"]) == ("any_configured_provider", CLOUD_ANSWERING)
-    assert [e["type"] for e in events] == ["sources", "token", "done"]
+    assert [e["type"] for e in events] == ["token", "sources", "done"]
     assert client.providers.local.answering.received[-1] == "Before?"
     assert client.providers.cloud.answering.received[-1] == "After?"
     assert "Before?" not in client.providers.cloud.received
@@ -182,7 +182,7 @@ async def test_returning_to_local_only_sets_the_answering_and_scans_models_to_th
         "scan_model": LOCAL_ANSWERING,
     }
     assert (await _models(hub)).json() == returned.json()
-    assert [e["type"] for e in events] == ["sources", "token", "done"]
+    assert [e["type"] for e in events] == ["token", "sources", "done"]
     assert client.providers.local.answering.received[-1] == "Assam?"
     assert "Assam is steeped at 100 degrees" in client.providers.local.scan.asked
     assert client.providers.cloud.received == sent

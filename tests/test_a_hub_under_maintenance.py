@@ -141,7 +141,7 @@ async def test_an_answer_that_is_arriving_stops_with_its_note_when_the_hub_goes_
     )
 
     events = [json.loads(line[len("data: "):]) for line in answered.text.splitlines() if line.startswith("data: ")]
-    assert [(e["type"], e.get("content")) for e in events[1:]] == [
+    assert [(e["type"], e.get("content")) for e in events] == [
         ("token", "First"),
         ("error", "Hub is under maintenance"),
     ]
@@ -218,7 +218,7 @@ async def test_when_the_last_version_is_rebuilt_the_hub_takes_questions_again_an
     events = await ask(client, hub, "How hot is oolong steeped?")
 
     assert (await _models(hub)).json()["maintenance"] is None
-    assert [e["type"] for e in events] == ["sources", "token", "done"]
+    assert [e["type"] for e in events] == ["token", "sources", "done"]
     assert "Oolong is steeped at 90 degrees" in client.providers.local.answering.received[0]
     assert client.providers.cloud.embedding.received[-1] == "How hot is oolong steeped?"
     assert "How hot is oolong steeped?" not in client.providers.local.embedding.received
@@ -326,7 +326,7 @@ async def test_returning_to_local_only_from_a_cloud_embedding_model_puts_the_hub
     assert await _refusal_of_a_new_chat_session(hub) == (403, "Hub is under maintenance")
     await run_the_worker(client)
     events = await ask(client, hub, "Sencha?")
-    assert [e["type"] for e in events] == ["sources", "token", "done"]
+    assert [e["type"] for e in events] == ["token", "sources", "done"]
     assert "Sencha is steeped at 70 degrees" in client.providers.local.embedding.received
     assert client.providers.cloud.received == sent
 
@@ -341,7 +341,7 @@ async def test_returning_to_local_only_from_a_local_embedding_model_puts_no_hub_
 
     assert returned.json()["maintenance"] is None
     assert await _rebuilds(hub) == {"Starter Hub": None, "Tea": None}
-    assert [e["type"] for e in await ask(client, hub, "Oolong?")] == ["sources", "token", "done"]
+    assert [e["type"] for e in await ask(client, hub, "Oolong?")] == ["token", "sources", "done"]
 
 
 async def test_the_indexing_overview_shows_the_hubs_under_maintenance_with_counts_and_nothing_of_their_content(client):
@@ -371,4 +371,4 @@ async def test_rebuilding_the_whole_wiki_puts_no_hub_under_maintenance(client):
 
     assert reindexed.status_code == 202, reindexed.text
     assert (await _models(hub)).json()["maintenance"] is None
-    assert [e["type"] for e in await ask(client, hub, "Oolong?")] == ["sources", "token", "done"]
+    assert [e["type"] for e in await ask(client, hub, "Oolong?")] == ["token", "sources", "done"]

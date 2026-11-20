@@ -18,7 +18,7 @@ from course_work.models import QuestionRecord
 from tests.api import WikiClient, add_first_system_administrator, add_user, auth_header, login, run_the_worker
 from tests.fakes import make_search_index
 from tests.hubs import add_member, remove_member
-from tests.test_chat import add_indexed_page, ask, sse_events, start_session
+from tests.test_chat import NAMING_EVERY_PASSAGE, add_indexed_page, ask, sse_events, sources_of, start_session
 
 # A file the fake extractor reads as two passages: "%PDF-1.4" and "zebra stripes".
 PDF = b"%PDF-1.4\n|zebra stripes"
@@ -37,7 +37,7 @@ async def test_an_answered_question_leaves_one_record_of_who_asked_where_what_an
 
     resp = await ask(client, token, session_id, "What does the handbook say?")
 
-    assert [e["type"] for e in sse_events(resp.text)] == ["sources", "token", "done"]
+    assert [e["type"] for e in sse_events(resp.text)] == ["token", "sources", "done"]
     [record] = await records(client)
     assert (record.asker_id, record.hub_id) == (UUID(asker["id"]), UUID(hub_id))
     assert (record.question, record.answer, record.model) == ("What does the handbook say?", "Answer", "local-answering")
@@ -62,9 +62,10 @@ async def test_what_was_found_is_kept_as_the_version_each_passage_came_from_with
         await client.get(f"{attachments_url}/{attachment_id}/versions", headers=auth_header(token))
     ).json()
 
+    client.providers.local.answering.answer = NAMING_EVERY_PASSAGE
     resp = await ask(client, token, await start_session(client, token, hub_id), "zebra")
 
-    sources = sse_events(resp.text)[0]["sources"]
+    sources = sources_of(sse_events(resp.text))
     [record] = await records(client)
     page, attachment = (page_version["id"], None), (None, attachment_version["id"])
     # Among 300 notes the two zebra passages lie too far by meaning to be among its best: found by words alone.
@@ -131,7 +132,7 @@ async def test_a_question_whose_model_fails_ends_failed_with_what_had_arrived(cl
         f"/chat/sessions/{session_id}/messages", headers=auth_header(token), json={"content": "handbook text"}
     )
 
-    assert [e["type"] for e in sse_events(resp.text)] == ["sources", "token", "error"]
+    assert [e["type"] for e in sse_events(resp.text)] == ["token", "error"]
     assert sse_events(resp.text)[-1]["content"] == "The AI provider returned an error. Please try again."
     [record] = await records(client)
     assert (record.end, record.answer, record.model, len(record.found)) == (
@@ -203,7 +204,7 @@ async def test_a_question_the_asker_stops_ends_stopped_with_the_part_of_the_answ
     client.providers.local.answering = SimpleNamespace(astream=answer_slowly)
     events = await asyncio.wait_for(ask_and_leave(client, token, session_id, "handbook text"), timeout=10)
 
-    assert [e["type"] for e in events] == ["sources", "token"]
+    assert [e["type"] for e in events] == ["token"]
     [record] = await records(client)
     assert (record.end, record.answer, record.model, len(record.found)) == (
         "stopped",

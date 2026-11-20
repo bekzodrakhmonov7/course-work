@@ -180,7 +180,7 @@ async def test_switching_a_cloud_provider_off_gives_its_hubs_the_defaults_counte
     await run_the_worker(client)
     events = await ask(client, tea, "Sencha?")
 
-    assert [e["type"] for e in events] == ["sources", "token", "done"]
+    assert [e["type"] for e in events] == ["token", "sources", "done"]
     assert client.providers.local.answering.received[-1] == "Sencha?"
     assert "Sencha is steeped at 70 degrees" in client.providers.local.scan.asked
     assert client.providers.cloud.received == sent

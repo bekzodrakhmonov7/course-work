@@ -11,7 +11,7 @@ import uuid
 from course_work.models import WorkState
 from tests.api import WikiClient, add_first_system_administrator, auth_header, login, run_the_worker, wiki_client
 from tests.hubs import create_hub
-from tests.test_chat import sse_events, start_session
+from tests.test_chat import NAMING_EVERY_PASSAGE, sse_events, start_session
 from tests.test_indexing_work import HeldEmbedding
 
 
@@ -36,6 +36,7 @@ class Hub:
 
     async def answered_from(self, question: str = "anything") -> list[str]:
         """The texts of the passages a question in the hub is answered from, sorted."""
+        self.client.providers.local.answering.answer = NAMING_EVERY_PASSAGE
         response = await self.client.post(
             f"/chat/sessions/{self.chat_session_id}/messages",
             headers={**self.headers, "Accept": "text/event-stream"},

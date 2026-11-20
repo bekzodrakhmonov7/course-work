@@ -39,7 +39,13 @@ from course_work.schemas import (
 from course_work.services.ai.factory import Use
 from course_work.services.ai.model_giver import ModelGiver
 from course_work.services.question_records import kept_days
-from course_work.services.rag.ai_retrieval import NOT_FOUND_SENTENCE, NotFound, retrieve_context, stream_answer
+from course_work.services.rag.ai_retrieval import (
+    NOT_FOUND_SENTENCE,
+    NotFound,
+    named_passages,
+    retrieve_context,
+    stream_answer,
+)
 from course_work.services.search_index import SearchIndex
 
 logger = logging.getLogger(__name__)
@@ -126,7 +132,8 @@ async def stream_chat_response(
 
         reason = None
         full_response = ""
-        sent_sources = []  # the stored message keeps the sources the asker was sent, none if no answer came
+        sent_sources = []  # the passages the answer named, as the asker was sent them; none if no answer came
+        grounded = None
         # The closeness limit is the first question's only: the history holds just the question asked now. A later
         # one is searched without the earlier exchanges and would lie far from every passage for that alone. It is the
         # limit of the embedding model that searched, the hub's.
@@ -142,9 +149,6 @@ async def stream_chat_response(
                     if stopped := await hub_access.answer_stopped_by(hub_id):
                         yield _stopped(stopped)
                         return
-                    if not full_response:  # only now is it known that an answer follows
-                        sent_sources = [s.model_dump(mode="json") for s in sources]
-                        yield f"data: {json.dumps({'type': 'sources', 'sources': sent_sources})}\n\n"
                     full_response += token
                     record.answer = full_response
                     event = ChatStreamEvent(type="token", content=token)
@@ -167,18 +171,25 @@ async def stream_chat_response(
             full_response = record.answer = NOT_FOUND_SENTENCE.format(hub=hub_name)
             event = ChatStreamEvent(type="token", content=full_response)
             yield f"data: {event.model_dump_json()}\n\n"
+        else:
+            # The numbers are read once the answer is whole: one may arrive split across tokens.
+            named = named_passages(full_response, len(sources))
+            sent_sources = [sources[n - 1].model_copy(update={"number": n}).model_dump(mode="json") for n in named]
+            grounded = bool(named)
+            yield f"data: {json.dumps({'type': 'sources', 'sources': sent_sources})}\n\n"
         assistant_msg = ChatMessage(
             session_id=chat_session.id,
             role=ChatMessageRole.assistant,
             content=full_response,
             sources=sent_sources,
+            grounded=grounded,
         )
         session.add(assistant_msg)
         await session.commit()
         await session.refresh(assistant_msg)
 
         record.end, record.reason = (QuestionEnd.not_found, reason) if reason else (QuestionEnd.answered, None)
-        event = ChatStreamEvent(type="done", message_id=assistant_msg.id)
+        event = ChatStreamEvent(type="done", message_id=assistant_msg.id, grounded=grounded)
         yield f"data: {event.model_dump_json()}\n\n"
 
     except Exception:
@@ -189,6 +200,9 @@ async def stream_chat_response(
         # Also when the asker leaves: the stream is then cancelled, or closed where it stood.
         with anyio.CancelScope(shield=True):
             record.took_ms = round((time.monotonic() - started) * 1000)
+            # A stopped or failed answer is read as far as it arrived.
+            if record.end != QuestionEnd.not_found:
+                record.named = named_passages(record.answer, len(record.found))
             await session.rollback()  # a failure may have left the transaction unusable
             record.kept_until = asked_at + timedelta(days=await kept_days(session))
             session.add(record)

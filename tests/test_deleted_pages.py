@@ -16,7 +16,7 @@ from sqlalchemy import func, select
 from course_work.models import Attachment, Page, PageChunk, PageVersion
 from tests.api import WikiClient, add_first_system_administrator, add_user, auth_header, login, run_the_worker
 from tests.hubs import add_member, create_hub
-from tests.test_chat import ask, sse_events, start_session
+from tests.test_chat import NAMING_EVERY_PASSAGE, ask, sse_events, start_session
 
 RESTORABLE_FOR = timedelta(days=30)
 
@@ -118,6 +118,7 @@ async def test_a_deleted_page_and_the_pages_under_it_answer_not_found_on_every_r
 
 async def _ask(client: AsyncClient, token: str, session_id: str, question: str) -> list[str]:
     """Ask in the chat session; the texts of the sources the answer cites, none when it ends "not found"."""
+    client.providers.local.answering.answer = NAMING_EVERY_PASSAGE
     resp = await ask(client, token, session_id, question)
     assert resp.status_code == 200, resp.text
     return [s["content"] for event in sse_events(resp.text) if event["type"] == "sources" for s in event["sources"]]
