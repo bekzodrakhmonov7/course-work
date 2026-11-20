@@ -136,12 +136,20 @@ _Avoid_: moderation model, classifier, guard model
 The assistant's message in reply to a user message. It may still be arriving.
 _Avoid_: response, completion, reply
 
+**Passage number**:
+The number by which an answer names a passage it takes a statement from, in square brackets after the statement, such as [2], or [2][5] for two. The passages given for one question are numbered from one, so a number holds for that question's answer alone; a number that matches no passage given names nothing and stays plain text. Once the answer is complete, each passage number in it leads to its source. A statement saying what the passages do not tell carries none.
+_Avoid_: citation, footnote, reference
+
+**Grounded answer**:
+An answer that names at least one passage by its passage number. An answer that names none is not grounded: it has no sources, and a note under it says that it names no passage of the hub and so may not come from the hub's documentation. An answer ending "not found", and one given before answers named their passages, is neither.
+_Avoid_: cited answer, verified answer, supported answer
+
 **Chat Session**:
-A conversation with the assistant inside exactly one hub, visible only to the person who started it and only while they are a member of that hub. Its answers come from that hub alone. Holds an ordered list of messages and the sources each answer cited. It has a title, taken from its first question until its owner renames it; renaming leaves it where it stood in the owner's list. While the hub is archived or under maintenance it takes no new question, but its owner still reads it and may rename or delete it.
+A conversation with the assistant inside exactly one hub, visible only to the person who started it and only while they are a member of that hub. Its answers come from that hub alone. Holds an ordered list of messages and the sources each answer named. It has a title, taken from its first question until its owner renames it; renaming leaves it where it stood in the owner's list. While the hub is archived or under maintenance it takes no new question, but its owner still reads it and may rename or delete it.
 _Avoid_: thread, conversation, chat
 
 **Exchange**:
-A question in a chat session together with its answer. A follow-up question is understood in the light of the last few exchanges.
+A question in a chat session together with the answer stored after it, an answer ending "not found" included; a question that got no answer is no exchange and is never given to the answering model again. With each question the answering model receives the last three exchanges of its chat session, a setting of the installation, their answers without their passage numbers, and never the whole session, so a follow-up question is understood in the light of those three alone.
 _Avoid_: turn, round
 
 **Message**:
@@ -153,11 +161,11 @@ The way an exchange ends when the hub's content does not answer the question: ei
 _Avoid_: no answer, no results, refusal, fallback, unanswered
 
 **Question record**:
-The organisation's account of one question: who asked, in which hub, what was found, what was answered, by which model, how long it took and how it ended. Made for every question, whatever its end: answered, not found, failed, or stopped by the asker. What was found is kept as the versions the passages came from, not as a copy of their text. Kept for a set period, one for the whole wiki and set by a system administrator, whatever the asker does with their chat session, and never changed. A hub administrator sees the questions of their hub that ended "not found", with which of the two it was and when, and not who asked; a system administrator sees the text of no question.
+The organisation's account of one question: who asked, in which hub, what was found, what was answered, which passages the answer named, by which model, how long it took and how it ended. Made for every question, whatever its end: answered, not found, failed, or stopped by the asker. What was found is kept as the versions the passages came from, not as a copy of their text. Kept for a set period, one for the whole wiki and set by a system administrator, whatever the asker does with their chat session, and never changed. A hub administrator sees the questions of their hub that ended "not found", with which of the two it was and when, and not who asked; a system administrator sees the text of no question.
 _Avoid_: log, audit entry, history
 
 **Source**:
-A passage the assistant drew on for an answer.
+A passage an answer names by its passage number, shown under the answer with that number and the title of its page or attachment; a passage given to the assistant that the answer does not name is no source of it. Two passages of one page or attachment are two sources.
 _Avoid_: citation, reference, chunk
 
 ### People and access
