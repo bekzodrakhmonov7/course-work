@@ -6,7 +6,7 @@ import type { ChatSource } from "@/lib/api";
 /**
  * A small popover over a source, shown while it is pointed at or has keyboard focus: the version its passage came
  * from, when known, and the passage's text as it was given to the answering model. One for the source under an
- * answer and its passage number in the text.
+ * answer and its passage number in the text. A source whose page or attachment is deleted says so under its text.
  */
 export function SourcePopover({ source, children }: { source: ChatSource; children: ReactNode }) {
   const [open, setOpen] = useState(false);
@@ -34,6 +34,11 @@ export function SourcePopover({ source, children }: { source: ChatSource; childr
             <span className="mb-1 block font-semibold text-[#0F172A]">Version {source.version}</span>
           )}
           <span className="block">{source.content}</span>
+          {source.gone && (
+            <span className="mt-1 block font-semibold text-[#64748B]">
+              {source.gone === "page" ? "Page deleted" : "Attachment deleted"}
+            </span>
+          )}
         </span>
       )}
     </span>

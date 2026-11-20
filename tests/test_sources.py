@@ -103,3 +103,51 @@ async def test_a_source_stored_without_a_version_is_not_outdated(client: WikiCli
     await run_the_worker(client)
 
     assert [(s["version"], s["outdated"]) for s in await read_back(client, token, session_id)] == [(None, False)]
+
+
+async def test_a_page_source_is_gone_as_page_once_its_page_is_deleted_and_not_once_restored(client: WikiClient):
+    await add_first_system_administrator(client, "asker@example.com")
+    token = await login(client, "asker@example.com")
+    hub_id, page_id = await add_indexed_page(client, token, "Zoo", "zebra crossing")
+    session_id = await start_session(client, token, hub_id)
+    client.providers.local.answering.answer = ["Zebras cross [1]"]
+    resp = await ask(client, token, session_id, "zebra")
+    assert [s["gone"] for s in sources_of(sse_events(resp.text))] == [None]
+
+    deleted = await client.delete(f"/hubs/{hub_id}/pages/{page_id}", headers=auth_header(token))
+    assert deleted.status_code == 204, deleted.text
+    served = await read_back(client, token, session_id)
+    assert [(s["content"], s["gone"]) for s in served] == [("zebra crossing", "page")]
+
+    restored = await client.post(f"/hubs/{hub_id}/deleted-pages/{page_id}/restore", headers=auth_header(token))
+    assert restored.status_code == 200, restored.text
+    assert [s["gone"] for s in await read_back(client, token, session_id)] == [None]
+
+
+async def test_an_attachment_source_is_gone_as_attachment_once_deleted_and_as_page_once_its_page_is(client: WikiClient):
+    await add_first_system_administrator(client, "asker@example.com")
+    token = await login(client, "asker@example.com")
+    hub_id, page_id = await add_indexed_page(client, token, "Zoo", "lions")
+    attachments = f"/hubs/{hub_id}/pages/{page_id}/attachments"
+    first = await client.post(attachments, headers=auth_header(token), files={"file": ("z.pdf", PDF)})
+    assert first.status_code == 201, first.text
+    whale = b"%PDF-1.4\n|whale song"
+    second = await client.post(attachments, headers=auth_header(token), files={"file": ("w.pdf", whale)})
+    assert second.status_code == 201, second.text
+    await run_the_worker(client)
+    session_id = await start_session(client, token, hub_id)
+    client.providers.local.answering.answer = NAMING_EVERY_PASSAGE
+    await ask(client, token, session_id, "zebra stripes whale song")
+    named = {"lions", "zebra stripes", "whale song"}
+    gone = lambda served: {s["content"]: s["gone"] for s in served if s["content"] in named}  # noqa: E731
+    assert gone(await read_back(client, token, session_id)) == dict.fromkeys(named)
+
+    removed = await client.delete(f"{attachments}/{first.json()['id']}", headers=auth_header(token))
+    assert removed.status_code == 204, removed.text
+    served = gone(await read_back(client, token, session_id))
+    assert served == {"lions": None, "zebra stripes": "attachment", "whale song": None}
+
+    deleted = await client.delete(f"/hubs/{hub_id}/pages/{page_id}", headers=auth_header(token))
+    assert deleted.status_code == 204, deleted.text
+    # A deleted page goes first, also for its attachment deleted before it.
+    assert gone(await read_back(client, token, session_id)) == dict.fromkeys(named, "page")

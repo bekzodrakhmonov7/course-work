@@ -52,17 +52,16 @@ export function SourceLinks({ sources }: { sources: ChatSource[] | null }) {
   );
 }
 
+const CHIP_CLASS = "inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1.5 rounded-lg transition-colors";
+
 /**
  * A source under an answer: its number and title, leading where the source leads, with a small dot beside the title
- * once its version is no longer current.
+ * once its version is no longer current. A source whose page or attachment is deleted is lighter and leads nowhere.
  */
 function SourceChip({ source }: { source: ChatSource }) {
   const attachment = source.source_type === "attachment" && source.attachment_id;
-  return (
-    <Link
-      href={pageHref(source)}
-      className="inline-flex items-center gap-1.5 bg-[#F1F4FF] hover:bg-[#E2E8F0] text-[#2563EB] text-xs font-medium px-2.5 py-1.5 rounded-lg transition-colors"
-    >
+  const label = (
+    <>
       <Icon name={attachment ? "attach_file" : "description"} className="text-[13px]" />
       <SourceNumber number={source.number} /> {source.title}
       {source.outdated && (
@@ -73,19 +72,42 @@ function SourceChip({ source }: { source: ChatSource }) {
           className="size-1.5 rounded-full bg-[#F59E0B]"
         />
       )}
+    </>
+  );
+  if (source.gone) {
+    return (
+      <span tabIndex={0} className={`${CHIP_CLASS} bg-[#F8FAFC] text-[#94A3B8] cursor-default`}>
+        {label}
+      </span>
+    );
+  }
+  return (
+    <Link href={pageHref(source)} className={`${CHIP_CLASS} bg-[#F1F4FF] hover:bg-[#E2E8F0] text-[#2563EB]`}>
+      {label}
     </Link>
   );
 }
 
 const NUMBER_LINK_CLASS = "align-super text-[10px] font-semibold text-[#2563EB] hover:underline cursor-pointer mx-px";
 
-/** A passage number in an answer's text: a small link leading where its source under the answer leads. */
+const GONE_NUMBER_CLASS = "align-super text-[10px] font-semibold text-[#94A3B8] cursor-default mx-px";
+
+/**
+ * A passage number in an answer's text: a small link leading where its source under the answer leads; no link when
+ * its source's page or attachment is deleted.
+ */
 function NumberLink({ source }: { source: ChatSource }) {
   return (
     <SourcePopover source={source}>
-      <Link href={pageHref(source)} className={NUMBER_LINK_CLASS}>
-        {source.number}
-      </Link>
+      {source.gone ? (
+        <span tabIndex={0} className={GONE_NUMBER_CLASS}>
+          {source.number}
+        </span>
+      ) : (
+        <Link href={pageHref(source)} className={NUMBER_LINK_CLASS}>
+          {source.number}
+        </Link>
+      )}
     </SourcePopover>
   );
 }
