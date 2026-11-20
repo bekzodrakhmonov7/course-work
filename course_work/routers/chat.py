@@ -176,9 +176,11 @@ async def stream_chat_response(
             yield f"data: {event.model_dump_json()}\n\n"
         else:
             # The numbers are read once the answer is whole: one may arrive split across tokens.
-            named = named_passages(full_response, len(sources))
-            sent_sources = [sources[n - 1].model_copy(update={"number": n}).model_dump(mode="json") for n in named]
-            grounded = bool(named)
+            record.named = named_passages(full_response, len(sources))
+            sent_sources = [
+                sources[n - 1].model_copy(update={"number": n}).model_dump(mode="json") for n in record.named
+            ]
+            grounded = bool(record.named)
             yield f"data: {json.dumps({'type': 'sources', 'sources': sent_sources})}\n\n"
         assistant_msg = ChatMessage(
             session_id=chat_session.id,
@@ -203,8 +205,8 @@ async def stream_chat_response(
         # Also when the asker leaves: the stream is then cancelled, or closed where it stood.
         with anyio.CancelScope(shield=True):
             record.took_ms = round((time.monotonic() - started) * 1000)
-            # A stopped or failed answer is read as far as it arrived.
-            if record.end != QuestionEnd.not_found:
+            # A stopped or failed answer, whose numbers were not read yet, is read as far as it arrived.
+            if record.named is None and record.end != QuestionEnd.not_found:
                 record.named = named_passages(record.answer, len(record.found))
             await session.rollback()  # a failure may have left the transaction unusable
             record.kept_until = asked_at + timedelta(days=await kept_days(session))
