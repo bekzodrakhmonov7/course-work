@@ -1,13 +1,11 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import Link from "next/link";
 import type { Components } from "react-markdown";
 import type { Root, RootContent, Text } from "mdast";
-import { describeError, type ChatSource } from "@/lib/api";
-import { useAttachmentDownload } from "@/components/attachments";
+import type { ChatSource } from "@/lib/api";
 import { Icon } from "@/components/ui/icon";
-import { cn } from "@/lib/utils";
 
 /** The source's number, as the answer names it; nothing for an answer stored before answers named passages. */
 function SourceNumber({ number }: { number?: number | null }) {
@@ -30,56 +28,14 @@ function mergeUnnumbered(sources: ChatSource[]): ChatSource[] {
   });
 }
 
-function buildTextFragment(content: string): string {
-  const raw = content.slice(0, 100).trim();
-  if (!raw) return "";
-  const lastSpace = raw.lastIndexOf(" ");
-  const snippet = lastSpace > 50 ? raw.slice(0, lastSpace) : raw;
-  return `#:~:text=${encodeURIComponent(snippet)}`;
-}
-
-/** Where a page source leads: the page, at the passage. */
+/** Where a source leads: the wiki view of its page as it is today; an attachment's, the page it belongs to. */
 function pageHref(source: ChatSource): string {
-  return `/hubs/${source.hub_id}/pages/${source.page_id}${buildTextFragment(source.content)}`;
-}
-
-/** Downloads an attachment source through the Attachment module; `error` says why the last try failed. */
-function useSourceDownload(source: ChatSource & { attachment_id: string }) {
-  const download = useAttachmentDownload();
-  const [error, setError] = useState("");
-  const start = () => {
-    setError("");
-    download(source.hub_id, source.page_id, source.attachment_id, source.title).catch((err) => {
-      setError(describeError(err, "Failed to download attachment"));
-    });
-  };
-  return { error, start, title: error || `Download ${source.title}` };
-}
-
-function AttachmentSourceChip({ source }: { source: ChatSource & { attachment_id: string } }) {
-  const { error, start, title } = useSourceDownload(source);
-
-  return (
-    <button
-      onClick={start}
-      title={title}
-      className={cn(
-        "inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1.5 rounded-lg transition-colors cursor-pointer",
-        error
-          ? "bg-[#FEF2F2] hover:bg-[#FEE2E2] text-[#B91C1C]"
-          : "bg-[#F1F4FF] hover:bg-[#E2E8F0] text-[#2563EB]"
-      )}
-    >
-      <Icon name={error ? "error" : "attach_file"} className="text-[13px]" />
-      <SourceNumber number={source.number} /> {source.title}
-    </button>
-  );
+  return `/hubs/${source.hub_id}/pages/${source.page_id}`;
 }
 
 /**
- * The sources an answer named, each with its number: page links, and attachment chips that download through the
- * Attachment module. Two passages of one attachment or page are two sources, except in an answer stored before
- * answers named passages.
+ * The sources an answer named, each with its number, each a link to the wiki view of its page. Two passages of one
+ * attachment or page are two sources, except in an answer stored before answers named passages.
  */
 export function SourceLinks({ sources }: { sources: ChatSource[] | null }) {
   if (!sources || sources.length === 0) return null;
@@ -87,21 +43,14 @@ export function SourceLinks({ sources }: { sources: ChatSource[] | null }) {
   return (
     <div className="flex flex-wrap gap-2 mt-3">
       {mergeUnnumbered(sources).map((source) => {
-        if (source.source_type === "attachment" && source.attachment_id) {
-          return (
-            <AttachmentSourceChip
-              key={`attachment-${source.chunk_id}`}
-              source={{ ...source, attachment_id: source.attachment_id }}
-            />
-          );
-        }
+        const attachment = source.source_type === "attachment" && source.attachment_id;
         return (
           <Link
-            key={`page-${source.page_id}-${source.chunk_id}`}
+            key={attachment ? `attachment-${source.chunk_id}` : `page-${source.page_id}-${source.chunk_id}`}
             href={pageHref(source)}
             className="inline-flex items-center gap-1.5 bg-[#F1F4FF] hover:bg-[#E2E8F0] text-[#2563EB] text-xs font-medium px-2.5 py-1.5 rounded-lg transition-colors"
           >
-            <Icon name="description" className="text-[13px]" />
+            <Icon name={attachment ? "attach_file" : "description"} className="text-[13px]" />
             <SourceNumber number={source.number} /> {source.title}
           </Link>
         );
@@ -112,20 +61,8 @@ export function SourceLinks({ sources }: { sources: ChatSource[] | null }) {
 
 const NUMBER_LINK_CLASS = "align-super text-[10px] font-semibold text-[#2563EB] hover:underline cursor-pointer mx-px";
 
-function AttachmentNumber({ source }: { source: ChatSource & { attachment_id: string } }) {
-  const { error, start, title } = useSourceDownload(source);
-  return (
-    <button type="button" onClick={start} title={title} className={cn(NUMBER_LINK_CLASS, error && "text-[#B91C1C]")}>
-      {source.number}
-    </button>
-  );
-}
-
 /** A passage number in an answer's text: a small link leading where its source under the answer leads. */
 function NumberLink({ source }: { source: ChatSource }) {
-  if (source.source_type === "attachment" && source.attachment_id) {
-    return <AttachmentNumber source={{ ...source, attachment_id: source.attachment_id }} />;
-  }
   return (
     <Link href={pageHref(source)} className={NUMBER_LINK_CLASS}>
       {source.number}
