@@ -15,6 +15,21 @@ function SourceNumber({ number }: { number?: number | null }) {
   return <span className="font-semibold">{number}</span>;
 }
 
+/**
+ * An answer stored before answers named passages kept every passage it was given: its sources are merged as they
+ * were then, one chip per attachment. A numbered source is one passage the answer named and is never merged.
+ */
+function mergeUnnumbered(sources: ChatSource[]): ChatSource[] {
+  const seen = new Set<string>();
+  return sources.filter((s) => {
+    if (s.number != null) return true;
+    const key = s.attachment_id ? `attachment:${s.attachment_id}` : `page:${s.page_id}:${s.chunk_id}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 function buildTextFragment(content: string): string {
   const raw = content.slice(0, 100).trim();
   if (!raw) return "";
@@ -63,14 +78,15 @@ function AttachmentSourceChip({ source }: { source: ChatSource & { attachment_id
 
 /**
  * The sources an answer named, each with its number: page links, and attachment chips that download through the
- * Attachment module. Two passages of one attachment or page are two sources.
+ * Attachment module. Two passages of one attachment or page are two sources, except in an answer stored before
+ * answers named passages.
  */
 export function SourceLinks({ sources }: { sources: ChatSource[] | null }) {
   if (!sources || sources.length === 0) return null;
 
   return (
     <div className="flex flex-wrap gap-2 mt-3">
-      {sources.map((source) => {
+      {mergeUnnumbered(sources).map((source) => {
         if (source.source_type === "attachment" && source.attachment_id) {
           return (
             <AttachmentSourceChip

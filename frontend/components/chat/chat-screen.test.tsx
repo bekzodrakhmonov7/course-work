@@ -43,7 +43,17 @@ const ARCHIVED_AT = "2026-11-17T09:30:00Z";
  * The chat screen of the hub "Docs" beside the sidebar, as a viewer of the hub sees it, with their
  * chat session "About hubs" and its one question and answer; `open` says whether that session is open.
  */
-function renderChat({ archived, open, underMaintenance = false }: { archived: boolean; open: boolean; underMaintenance?: boolean }) {
+function renderChat({
+  archived,
+  open,
+  underMaintenance = false,
+  storedSources = null,
+}: {
+  archived: boolean;
+  open: boolean;
+  underMaintenance?: boolean;
+  storedSources?: ChatMessagePublic["sources"];
+}) {
   const hub = fakeHub({ name: "Docs", archived_at: archived ? ARCHIVED_AT : null });
   const { api, user } = signedInFakeApi({ hubs: [hub] });
   if (underMaintenance) api.state.hubModels[hub.id] = fakeHubModels({ maintenance: { rebuilt: 1, left: 2 } });
@@ -66,7 +76,10 @@ function renderChat({ archived, open, underMaintenance = false }: { archived: bo
     updated_at: "",
   });
   api.state.sessions.push(session);
-  api.state.messages.push(message("m1", "user", "What is a hub?"), message("m2", "assistant", "A hub is a space."));
+  api.state.messages.push(message("m1", "user", "What is a hub?"), {
+    ...message("m2", "assistant", "A hub is a space."),
+    sources: storedSources,
+  });
   route.hubId = hub.id;
   if (open) route.session = session.id;
   renderWithApi(
@@ -184,6 +197,24 @@ describe("ChatScreen", () => {
     expect(await screen.findByText(NAMES_NO_PASSAGE)).toBeTruthy();
     expect(screen.getByText("Hubs are great.")).toBeTruthy();
     expect(screen.queryAllByRole("button").filter((b) => b.title.startsWith("Download"))).toEqual([]);
+  });
+
+  it("shows an answer stored before answers named passages with its sources merged as before, one chip per attachment", async () => {
+    const hubId = "hub-docs";
+    const handbook = { hub_id: hubId, source_type: "attachment", attachment_id: "att-1", title: "handbook.pdf", number: null };
+    renderChat({
+      archived: false,
+      open: true,
+      storedSources: [
+        fakeChatSource({ ...handbook, chunk_id: "c1" }),
+        fakeChatSource({ ...handbook, chunk_id: "c2" }),
+        fakeChatSource({ hub_id: hubId, page_id: "p-1", chunk_id: "c3", number: null, title: "About hubs page" }),
+      ],
+    });
+
+    await screen.findByText("A hub is a space.");
+    expect(screen.getAllByTitle("Download handbook.pdf")).toHaveLength(1);
+    expect(screen.getByText("About hubs page")).toBeTruthy();
   });
 
   it("shows a not found answer and an answer stored before answers named passages without the note", async () => {
