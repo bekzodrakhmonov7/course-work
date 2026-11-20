@@ -13,7 +13,15 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from course_work.models import Attachment, ChatMessage, ChatMessageRole, NotFoundReason, Page
+from course_work.models import (
+    Attachment,
+    AttachmentVersion,
+    ChatMessage,
+    ChatMessageRole,
+    NotFoundReason,
+    Page,
+    PageVersion,
+)
 from course_work.schemas import ChatSource
 from course_work.services.search_index import Found, Passage, SearchIndex
 
@@ -150,12 +158,30 @@ async def _passages_to_sources(session: AsyncSession, passages: list[Passage]) -
         )
         attachment_names = {row.id: row.filename or "Unnamed file" for row in result}
 
+    # The number of the version each passage came from, page or attachment.
+    version_numbers: dict[UUID, int] = {}
+    page_version_ids = {p.page_version_id for p in passages if p.page_version_id}
+    if page_version_ids:
+        result = await session.execute(
+            select(PageVersion.id, PageVersion.version_number).where(PageVersion.id.in_(page_version_ids))
+        )
+        version_numbers.update({row.id: row.version_number for row in result})
+    attachment_version_ids = {p.attachment_version_id for p in passages if p.attachment_version_id}
+    if attachment_version_ids:
+        result = await session.execute(
+            select(AttachmentVersion.id, AttachmentVersion.version_number).where(
+                AttachmentVersion.id.in_(attachment_version_ids)
+            )
+        )
+        version_numbers.update({row.id: row.version_number for row in result})
+
     sources = []
     for passage in passages:
         if passage.source_type == "attachment" and passage.attachment_id:
             title = attachment_names.get(passage.attachment_id, "Unknown attachment")
         else:
             title = page_titles.get(passage.page_id, "Unknown page")
+        version_id = passage.attachment_version_id or passage.page_version_id
         sources.append(
             ChatSource(
                 chunk_id=passage.id,
@@ -166,6 +192,8 @@ async def _passages_to_sources(session: AsyncSession, passages: list[Passage]) -
                 attachment_id=passage.attachment_id,
                 content=passage.text[:2000],
                 title=title,
+                version_id=version_id,
+                version=version_numbers.get(version_id) if version_id else None,
             )
         )
     return sources

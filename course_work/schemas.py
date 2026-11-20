@@ -699,6 +699,9 @@ class ChatSource(BaseModel):
     title: str = "Unknown"
     # The passage's number in the prompt, which the answer names it by; None in answers stored before.
     number: int | None = None
+    # The page or attachment version the passage came from, and its number; None in sources stored before.
+    version_id: UUID | None = None
+    version: int | None = None
 
 
 class ChatMessagePublic(BaseModel):

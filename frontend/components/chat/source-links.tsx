@@ -8,6 +8,7 @@ import { describeError, type ChatSource } from "@/lib/api";
 import { useAttachmentDownload } from "@/components/attachments";
 import { Icon } from "@/components/ui/icon";
 import { cn } from "@/lib/utils";
+import { SourcePopover } from "./source-popover";
 
 /** The source's number, as the answer names it; nothing for an answer stored before answers named passages. */
 function SourceNumber({ number }: { number?: number | null }) {
@@ -86,27 +87,28 @@ export function SourceLinks({ sources }: { sources: ChatSource[] | null }) {
 
   return (
     <div className="flex flex-wrap gap-2 mt-3">
-      {mergeUnnumbered(sources).map((source) => {
-        if (source.source_type === "attachment" && source.attachment_id) {
-          return (
-            <AttachmentSourceChip
-              key={`attachment-${source.chunk_id}`}
-              source={{ ...source, attachment_id: source.attachment_id }}
-            />
-          );
-        }
-        return (
-          <Link
-            key={`page-${source.page_id}-${source.chunk_id}`}
-            href={pageHref(source)}
-            className="inline-flex items-center gap-1.5 bg-[#F1F4FF] hover:bg-[#E2E8F0] text-[#2563EB] text-xs font-medium px-2.5 py-1.5 rounded-lg transition-colors"
-          >
-            <Icon name="description" className="text-[13px]" />
-            <SourceNumber number={source.number} /> {source.title}
-          </Link>
-        );
-      })}
+      {mergeUnnumbered(sources).map((source) => (
+        <SourcePopover key={`${source.source_type}-${source.page_id}-${source.chunk_id}`} source={source}>
+          <SourceChip source={source} />
+        </SourcePopover>
+      ))}
     </div>
+  );
+}
+
+/** A source under an answer: its number and title, leading where the source leads. */
+function SourceChip({ source }: { source: ChatSource }) {
+  if (source.source_type === "attachment" && source.attachment_id) {
+    return <AttachmentSourceChip source={{ ...source, attachment_id: source.attachment_id }} />;
+  }
+  return (
+    <Link
+      href={pageHref(source)}
+      className="inline-flex items-center gap-1.5 bg-[#F1F4FF] hover:bg-[#E2E8F0] text-[#2563EB] text-xs font-medium px-2.5 py-1.5 rounded-lg transition-colors"
+    >
+      <Icon name="description" className="text-[13px]" />
+      <SourceNumber number={source.number} /> {source.title}
+    </Link>
   );
 }
 
@@ -123,6 +125,14 @@ function AttachmentNumber({ source }: { source: ChatSource & { attachment_id: st
 
 /** A passage number in an answer's text: a small link leading where its source under the answer leads. */
 function NumberLink({ source }: { source: ChatSource }) {
+  return (
+    <SourcePopover source={source}>
+      <NumberTarget source={source} />
+    </SourcePopover>
+  );
+}
+
+function NumberTarget({ source }: { source: ChatSource }) {
   if (source.source_type === "attachment" && source.attachment_id) {
     return <AttachmentNumber source={{ ...source, attachment_id: source.attachment_id }} />;
   }
