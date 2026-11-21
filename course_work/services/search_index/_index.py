@@ -55,6 +55,10 @@ WITHOUT_EMBEDDING_MODEL = "the hub's embedding model is unavailable"
 
 CANDIDATES = 20  # the best passages of each search that go into the joining
 PASSAGES_GIVEN = 8  # the passages a search returns, and the assistant is given
+# How many passages are sent in one request to the embedding model, and to the scan's model; the module that gives a
+# model is asked before each (docs/adr/0017).
+EMBEDDING_BATCH = 32
+SCAN_BATCH = 8
 
 
 @dataclass(frozen=True)
@@ -507,18 +511,26 @@ class SearchIndex:
         """What the content scan, its patterns and the hub's answering model, finds in those of `texts` that are not
         among the passages in `current`, the current version's, other than the `approved` fragments; a transient
         failure while its model is not given, cannot be reached or answers outside its structure, approved fragments
-        or not."""
+        or not.
+
+        The passages are sent in batches of `SCAN_BATCH`, the module that gives a model asked before each, as for
+        embedding: a batch that returns once its model is no longer permitted is discarded, a transient failure."""
         async with self._sessions() as session:
             known = set(await session.scalars(select(PageChunk.content).where(*current)))
         new = [text for text in dict.fromkeys(texts) if text not in known]
         if not new:
             return ()
-        try:
-            given = await self._model_giver.model(hub_id, Use.answering)
-            by_model = await ask_the_model(given.model, new)
-        except Exception as exc:
-            # The type only, and no chain: a provider's message may quote what it was sent, its key included.
-            raise _SyncFailed(f"content scan model failed ({type(exc).__name__})") from None
+        by_model: list[Fragment] = []
+        for start in range(0, len(new), SCAN_BATCH):
+            try:
+                given = await self._model_giver.model(hub_id, Use.answering)
+                found = await ask_the_model(given.model, new[start : start + SCAN_BATCH])
+            except Exception as exc:
+                # The type only, and no chain: a provider's message may quote what it was sent, its key included.
+                raise _SyncFailed(f"content scan model failed ({type(exc).__name__})") from None
+            if not await self._model_giver.still_permits(hub_id, Use.answering, given):
+                raise _SyncFailed("content scan model failed (no longer permitted)")
+            by_model += found
         return tuple(dict.fromkeys(not_approved(scan(new) + by_model, approved)))
 
     async def _embed_or_wait(
@@ -536,20 +548,31 @@ class SearchIndex:
     async def _embed(self, hub_id: UUID, texts: list[str]) -> tuple[list[list[float]], int, Choice | None]:
         """Padded vectors for `texts` by the hub's embedding model, their real length and the model's provider and
         name; nothing to embed gives ([], 0, None). A model not given (`_WithoutEmbeddingModel`) or failing is a
-        transient failure."""
+        transient failure.
+
+        The texts are sent in batches of `EMBEDDING_BATCH`, the module that gives a model asked before each: a
+        provider switched off meanwhile receives no further batch. A batch already sent is not recalled, but once it
+        returns its model must still be permitted, or everything embedded is discarded and the hub is without its
+        embedding model."""
         if not texts:
             return [], 0, None
-        try:
-            given = await self._model_giver.model(hub_id, Use.embedding)
-        except ModelRefused:
-            raise _WithoutEmbeddingModel(WITHOUT_EMBEDDING_MODEL) from None
-        try:
-            vectors = await given.model.aembed_documents(texts)
-        except Exception as exc:
-            # The type only, and no chain, as for the scan.
-            raise _SyncFailed(f"embedding provider failed ({type(exc).__name__})") from None
-        if len(vectors) != len(texts):
-            raise _SyncFailed(f"embedding provider returned {len(vectors)} vectors for {len(texts)} passages")
+        vectors: list[list[float]] = []
+        for start in range(0, len(texts), EMBEDDING_BATCH):
+            batch = texts[start : start + EMBEDDING_BATCH]
+            try:
+                given = await self._model_giver.model(hub_id, Use.embedding)
+            except ModelRefused:
+                raise _WithoutEmbeddingModel(WITHOUT_EMBEDDING_MODEL) from None
+            try:
+                embedded = await given.model.aembed_documents(batch)
+            except Exception as exc:
+                # The type only, and no chain, as for the scan.
+                raise _SyncFailed(f"embedding provider failed ({type(exc).__name__})") from None
+            if len(embedded) != len(batch):
+                raise _SyncFailed(f"embedding provider returned {len(embedded)} vectors for {len(batch)} passages")
+            vectors += embedded
+        if not await self._model_giver.still_permits(hub_id, Use.embedding, given):
+            raise _WithoutEmbeddingModel(WITHOUT_EMBEDDING_MODEL)
         return [pad_vector(vector) for vector in vectors], len(vectors[0]), Choice(given.provider, given.name)
 
     async def _replace(

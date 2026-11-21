@@ -94,6 +94,8 @@ describe("ProvidersPage", () => {
     expect(dialog.queryByText(/scan/)).toBeNull();
     expect(dialog.getByText(/1 hub is indexed by it/)).toBeTruthy();
     expect(dialog.getByText(/takes no question while the provider is off/)).toBeTruthy();
+    expect(dialog.getByText(/nothing more is sent to acme, not even by indexing already under way/)).toBeTruthy();
+    expect(dialog.queryByText(/Tea|Secret recipes/)).toBeNull();
     expect(switchOff).not.toHaveBeenCalled();
 
     fireEvent.click(dialog.getByRole("button", { name: "Switch off" }));
@@ -125,7 +127,8 @@ describe("ProvidersPage", () => {
 
     fireEvent.click(within(await rowOf("acme")).getByRole("button", { name: "Switch on" }));
     const dialog = within(await screen.findByRole("dialog"));
-    expect(dialog.getByText(/No hub changes/)).toBeTruthy();
+    expect(dialog.getByText(/No hub's answering model changes/)).toBeTruthy();
+    expect(dialog.getByText(/take questions again on their own/)).toBeTruthy();
     fireEvent.click(dialog.getByRole("button", { name: "Switch on" }));
 
     await vi.waitFor(() => expect(within(screen.getByText("acme").closest("tr")!).getByText("Switched on")).toBeTruthy());

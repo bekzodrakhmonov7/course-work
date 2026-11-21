@@ -160,13 +160,19 @@ class UnreliableEmbedding(DeterministicFakeEmbedding):
 
 class FakeEmbedding(DeterministicFakeEmbedding):
     """The fake embedding model: `received` records every text it is given, passages and questions. Set `fail` to
-    make it unavailable, as a model runtime that is down."""
+    make it unavailable, as a model runtime that is down. Set `while_embedding` to a coroutine function to await it
+    once, in the next request to embed passages, after the passages are received and before the answer: something that
+    happens while the request is in flight."""
 
     received: list[str] = Field(default_factory=list)
     fail: bool = False
+    while_embedding: Any = None
 
     async def aembed_documents(self, texts: list[str]) -> list[list[float]]:
         self.received += texts
+        if (meanwhile := self.while_embedding) is not None:
+            self.while_embedding = None
+            await meanwhile()
         if self.fail:
             raise ConnectionError("the embedding model is unavailable")
         return await super().aembed_documents(texts)
@@ -218,13 +224,15 @@ class FakeScanModel(BaseChatModel):
     It answers as a model answers in a fixed structure, with a call of the tool the structure is bound as, and LangChain
     reads the structure out of it. It flags each passage in `flags`, quoting the fragment given there, and passes every
     other. `asked` lists every passage it was asked about. Set `fail` to make it unreachable, or `answer` to what it
-    answers in place of its verdict: a text, or the arguments of its tool call.
+    answers in place of its verdict: a text, or the arguments of its tool call. Set `while_asked` to a coroutine
+    function to await it once, in the next request, after the passage is received and before the answer.
     """
 
     flags: dict[str, str] = Field(default_factory=dict)
     fail: bool = False
     answer: str | dict | None = None
     asked: list[str] = Field(default_factory=list)
+    while_asked: Any = None
     model_name: str = "fake-scan-model"
     _tool: str = "?"
 
@@ -243,6 +251,9 @@ class FakeScanModel(BaseChatModel):
     async def _agenerate(self, messages, stop=None, run_manager=None, **kwargs) -> ChatResult:
         passage = messages[-1].content
         self.asked.append(passage)
+        if (meanwhile := self.while_asked) is not None:
+            self.while_asked = None
+            await meanwhile()
         if self.fail:
             raise ConnectionError("the scan's model is unavailable")
         if isinstance(self.answer, str):

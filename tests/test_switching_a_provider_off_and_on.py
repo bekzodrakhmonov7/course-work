@@ -15,10 +15,13 @@ from sqlalchemy import delete
 from course_work.models import Hub, ModelPolicy, SwitchedOffProvider
 from course_work.services.ai.factory import Use
 from course_work.services.ai.model_giver import ModelRefused
+from course_work.services.search_index import EMBEDDING_BATCH, SCAN_BATCH
 from tests.api import run_the_worker
 from tests.fakes import FakeProviders
 from tests.hubs import create_hub
-from tests.test_a_hubs_model_policy import _change, _models
+from tests.test_a_hub_without_its_embedding_model import UNAVAILABLE, _refusals, _switch, _tea
+from tests.test_a_hubs_model_policy import _change, _models, _records
+from tests.test_every_model_is_asked_of_one_module import ask
 from tests.test_index_status import Hub as HubOverHttp, _hub
 
 # ---------- the module ----------
@@ -235,3 +238,108 @@ async def test_each_switch_is_written_as_a_security_event_with_who_and_when(clie
         f"Provider 'cloud' switched off by 'admin@example.com' at {off_at}",
         f"Provider 'cloud' switched on by 'admin@example.com' at {on_at}",
     ]
+
+
+async def test_switching_off_gives_each_hub_that_answered_by_it_the_default_with_a_record_and_switching_on_none(
+    client, caplog
+):
+    tea, coffee = await _hubs_of_the_cloud(client)
+    caplog.set_level(logging.WARNING)
+    caplog.clear()
+
+    await client.post("/admin/providers/cloud/switch-off", headers=tea.admin)
+    at = client.clock.now.isoformat()
+    switched_off = _records(caplog)
+    caplog.clear()
+    await client.post("/admin/providers/cloud/switch-off", headers=tea.admin)
+    await client.post("/admin/providers/cloud/switch-on", headers=tea.admin)
+
+    assert sorted(switched_off, key=lambda record: record["hub_id"]) == sorted(
+        (
+            {
+                "hub_id": hub.id,
+                "setting": "answering_model",
+                "before": "cloud/cloud-answering",
+                "after": "installation_default",
+                "by": "admin@example.com",
+                "at": at,
+            }
+            for hub in (tea, coffee)
+        ),
+        key=lambda record: record["hub_id"],
+    )
+    assert _records(caplog) == []
+    for hub in (tea, coffee):
+        assert _in_use((await _models(hub)).json())["answering"] == LOCAL_ANSWERING
+
+
+# ---------- work already begun ----------
+
+
+def _large_file(texts: list[str]) -> bytes:
+    """A PDF whose passages are "%PDF-1.4" and `texts`, as the fake extractor reads it."""
+    return b"%PDF-1.4\n|" + "|".join(texts).encode()
+
+
+@pytest.mark.parametrize("batches", [1, 3])
+async def test_switching_off_while_a_large_attachment_is_indexed_sends_no_further_batch_and_the_hub_recovers_unaided(
+    client, batches
+):
+    hub = await _tea(client)
+    embedding = client.providers.cloud.embedding
+    texts = [f"Darjeeling note {i}" for i in range(EMBEDDING_BATCH * (batches - 1) + EMBEDDING_BATCH // 2)]
+    uploaded = await hub.upload(hub.page_id, "notes.pdf", _large_file(texts))
+    before = len(embedding.received)
+
+    async def switching_off():
+        await _switch(hub, "off")
+        await hub.save(hub.page_id, "Sencha is steeped at 70 degrees")
+
+    embedding.while_embedding = switching_off
+    for _ in range(5):
+        await run_the_worker(client)
+        client.clock.pass_(hours=2)
+
+    # The batch in flight when the provider was switched off, and nothing after it.
+    in_flight = ["%PDF-1.4", *texts][:EMBEDDING_BATCH]
+    assert embedding.received[before:] == in_flight
+    assert await _refusals(hub) == ((403, UNAVAILABLE), (403, UNAVAILABLE))
+    assert await hub.attachment_states(hub.page_id, uploaded["id"], hub.editor) == [(1, "done")]
+    assert (await hub.page(hub.page_id, hub.viewer))["content"] == "Sencha is steeped at 70 degrees"
+
+    await _switch(hub, "on")
+    client.clock.pass_(hours=2)
+    await run_the_worker(client)
+    events = await ask(client, hub, texts[-1])
+
+    assert {"Sencha is steeped at 70 degrees", *texts} <= set(embedding.received[before + len(in_flight) :])
+    assert [e["type"] for e in events] == ["token", "sources", "done"]
+    assert texts[-1] in "\n".join(client.providers.local.answering.received)
+
+
+async def test_switching_off_while_a_large_attachment_is_scanned_sends_no_further_batch_and_it_is_scanned_locally(
+    client,
+):
+    hub = await _hub(client, policy="any_configured_provider")
+    assert (await _change(hub, answering_model=CLOUD_ANSWERING)).status_code == 200
+    page_id = await hub.create("Assam is steeped at 95 degrees")
+    await run_the_worker(client)
+    scan = client.providers.cloud.scan
+    texts = [f"Darjeeling note {i}" for i in range(SCAN_BATCH * 2)]
+    uploaded = await hub.upload(page_id, "notes.pdf", _large_file(texts))
+    before = len(scan.asked)
+
+    async def switching_off():
+        await _switch(hub, "off")
+
+    scan.while_asked = switching_off
+    for _ in range(5):
+        await run_the_worker(client)
+        client.clock.pass_(hours=2)
+
+    # The batch in flight when the provider was switched off, and nothing after it.
+    sent = scan.asked[before:]
+    assert len(sent) == SCAN_BATCH
+    assert set(sent) <= {"%PDF-1.4", *texts}
+    assert set(texts) <= set(client.providers.local.scan.asked)
+    assert await hub.attachment_states(page_id, uploaded["id"], hub.editor) == [(1, "done")]

@@ -1,19 +1,21 @@
-"""A system administrator switches a cloud provider off and on (FR-17, docs/adr/0014).
+"""A system administrator switches a cloud provider off and on (FR-17, docs/adr/0014, docs/adr/0017).
 
 A provider is switched off while `switched_off_providers` holds a row of it; the module that gives a model reads that
-at every call (`model_giver.switched_off`). Switching off gives every hub that answers by the provider the
+before every request, each batch of a large document's passages included, so a switched-off provider receives nothing
+more from any work, work begun before included. Switching off gives every hub that answers by the provider the
 installation's default answering model in the same act; a hub indexed by it keeps its embedding model, which nothing
-changes (docs/adr/0017), and is without it while the provider is off. Switching on changes no hub.
+changes, and is without it while the provider is off. Switching on changes no hub.
 """
 
 from datetime import datetime
+from uuid import UUID
 
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from course_work.models import Hub, SwitchedOffProvider, User
 from course_work.services.ai.factory import Use
-from course_work.services.ai.model_giver import ModelGiver, store_choice, stored_choice
+from course_work.services.ai.model_giver import ModelGiver, store_choice, stored_choice, stored_name
 from course_work.services.ai.providers import Provider
 
 
@@ -28,18 +30,24 @@ async def hubs_by_provider(session: AsyncSession, model_giver: ModelGiver) -> di
     return counts
 
 
-async def switch_off(session: AsyncSession, model_giver: ModelGiver, provider: Provider, by: User, now: datetime) -> None:
+async def switch_off(
+    session: AsyncSession, model_giver: ModelGiver, provider: Provider, by: User, now: datetime
+) -> list[tuple[UUID, str]]:
     """Switch the cloud provider `provider` off and give the hubs that answer by it the installation's default
-    answering model; a hub indexed by it is without its embedding model meanwhile. Committed by the caller."""
+    answering model; a hub indexed by it is without its embedding model meanwhile. Returns each hub given the default
+    with its answering model before, for the record of the change. Committed by the caller."""
     assert provider.location == "cloud", "the on-premises provider is never switched off"
     if await session.get(SwitchedOffProvider, provider.name) is None:
         session.add(SwitchedOffProvider(provider=provider.name, switched_off_by_id=by.id, switched_off_at=now))
         await session.flush()
+    given_the_default = []
     # Locked: a hub administrator's change of a hub's models reads the switched-off providers once it holds its hub.
     for hub in await session.scalars(select(Hub).with_for_update()):
         stored = stored_choice(hub, Use.answering)
         if stored is not None and stored.provider == provider.name:
+            given_the_default.append((hub.id, stored_name(hub, Use.answering)))
             store_choice(hub, Use.answering, None)
+    return given_the_default
 
 
 async def switch_on(session: AsyncSession, provider: Provider) -> None:
