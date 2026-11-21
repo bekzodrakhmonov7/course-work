@@ -271,6 +271,8 @@ export interface IndexStatusPublic {
   fragments: ScanFragment[];
   /** The note of the hub administrator who rejected it; null unless rejected. */
   note: string | null;
+  /** Current with no passages, which wait for the hub's embedding model; it is then queued or indexing, and delayed. */
+  waiting_for_embedding_model: boolean;
 }
 
 /** A hub as the indexing overview shows it: numbers and causes, nothing of its content (ADR-0008). */
@@ -290,6 +292,11 @@ export interface IndexingOverviewHub {
   rebuild: { done: number; left: number } | null;
   /** Whether the hub is without its embedding model: its new passages wait for it. */
   without_embedding_model: boolean;
+  /**
+   * Current versions with no passages, which wait for the hub's embedding model; counted until they are indexed, the
+   * model back or not, and never towards a rebuild.
+   */
+  waiting_for_embedding_model: number;
 }
 
 /** What system administrators see of indexing across the wiki (GLOSSARY "Indexing overview"). */

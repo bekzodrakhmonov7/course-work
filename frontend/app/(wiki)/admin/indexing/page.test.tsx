@@ -68,6 +68,16 @@ describe("IndexingPage", () => {
     expect(within(await rowOf("Coffee")).queryByText(/Unavailable/)).toBeNull();
   });
 
+  it("counts the versions whose passages wait for the hub's embedding model, apart from the rebuild", async () => {
+    const { api, tea } = wikiWithDelays();
+    api.state.indexing[tea.id] = { ...api.state.indexing[tea.id], waiting_for_embedding_model: 2 };
+    renderWithApi(<IndexingPage />, api);
+
+    expect(within(await rowOf("Tea")).getByText("2 versions")).toBeTruthy();
+    expect(within(await rowOf("Tea")).getByText("1 of 3 versions done")).toBeTruthy();
+    expect(within(await rowOf("Coffee")).queryByText(/^\d+ versions?$/)).toBeNull();
+  });
+
   it("tries the delayed work now and says how much", async () => {
     const { api } = wikiWithDelays();
     renderWithApi(<IndexingPage />, api);

@@ -151,9 +151,10 @@ export interface FakeApiState {
   aiNoticeNotAcknowledgedBy: string[];
   /**
    * What the indexing overview says of each hub, by the hub's id; a hub not named here has nothing waiting. Seed it:
-   * the fake keeps no indexing work. The notice is due once an `oldest_delayed_saved_at` is over 15 minutes ago.
+   * the fake keeps no indexing work; what an entry leaves out is nothing. The notice is due once an
+   * `oldest_delayed_saved_at` is over 15 minutes ago.
    */
-  indexing: Record<string, Omit<IndexingOverviewHub, "id" | "name" | "without_embedding_model">>;
+  indexing: Record<string, Partial<Omit<IndexingOverviewHub, "id" | "name" | "without_embedding_model">>>;
   /** How many times delayed work was hurried. */
   hurried: number;
   /** The gap report of each hub, by the hub's id, already grouped and ordered as the server serves it. Seed it: the fake keeps no question records. */
@@ -206,6 +207,7 @@ const NOTHING_WAITING: Omit<IndexingOverviewHub, "id" | "name" | "without_embedd
   delay_reasons: [],
   oldest_delayed_saved_at: null,
   rebuild: null,
+  waiting_for_embedding_model: 0,
 };
 /** After how many minutes of a delay system administrators see the notice: the installation's default. */
 const DELAY_NOTICE_MINUTES = 15;
@@ -219,6 +221,7 @@ const indexStatus = (state: IndexStatus, of: { version_id: string; saved_at: str
   next_attempt_at: null,
   fragments: [],
   note: null,
+  waiting_for_embedding_model: false,
 });
 /** What a viewer is served of a page, an attachment or a version: no index status. */
 function withoutIndexStatus<T extends { index_status?: IndexStatusPublic | null }>(served: T): T {
@@ -1731,7 +1734,8 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         const hubs = inDirectoryOrder().map((h) => ({
           id: h.id,
           name: h.name,
-          ...(state.indexing[h.id] ?? NOTHING_WAITING),
+          ...NOTHING_WAITING,
+          ...state.indexing[h.id],
           without_embedding_model: isWithoutEmbeddingModel(h.id),
         }));
         const delayedFor = (savedAt: string | null) => (savedAt ? Date.now() - Date.parse(savedAt) : 0);
@@ -1744,7 +1748,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
       hurry: async () => {
         requireSystemAdministrator();
         state.hurried += 1;
-        return { hurried: Object.values(state.indexing).reduce((sum, h) => sum + h.delayed, 0) };
+        return { hurried: Object.values(state.indexing).reduce((sum, h) => sum + (h.delayed ?? 0), 0) };
       },
     },
     providers: {
