@@ -538,7 +538,7 @@ async def test_a_hub_that_existed_before_hubs_had_a_model_policy_is_local_only_w
         config = _alembic(connection)
         command.upgrade(config, "0025")
         connection.execute(text("INSERT INTO hubs (id, name) VALUES (gen_random_uuid(), 'Research')"))
-        command.upgrade(config, "head")
+        command.upgrade(config, "0036")
         return connection.execute(
             text(
                 "SELECT name, model_policy::text, answering_provider, answering_model, embedding_provider, "
@@ -551,6 +551,59 @@ async def test_a_hub_that_existed_before_hubs_had_a_model_policy_is_local_only_w
 
     # An empty answering or embedding model is the installation's default.
     assert [tuple(hub) for hub in hubs] == [("Research", "local_only", None, None, None, None)]
+
+
+async def test_every_hub_gets_its_embedding_model_by_name_the_installations_default_where_it_named_none_and_keeps_its_policy(
+    empty_schema,
+):
+    """The installation's default embedding model is the one tests/providers.toml registers: "fake-embedding" of
+    "local"."""
+
+    def hubs(connection) -> dict[str, tuple]:
+        return {
+            name: tuple(rest)
+            for name, *rest in connection.execute(
+                text(
+                    "SELECT name, model_policy::text, answering_provider, answering_model, embedding_provider, "
+                    "embedding_model FROM hubs"
+                )
+            )
+        }
+
+    def migrate(connection):
+        config = _alembic(connection)
+        command.upgrade(config, "0036")
+        connection.execute(
+            text(
+                "INSERT INTO hubs (id, name, model_policy, answering_provider, answering_model, embedding_provider, "
+                "embedding_model) VALUES "
+                "(gen_random_uuid(), 'Research', 'local_only', NULL, NULL, NULL, NULL), "
+                "(gen_random_uuid(), 'Sales', 'any_configured_provider', 'cloud', 'cloud-answering', NULL, NULL), "
+                "(gen_random_uuid(), 'Tea', 'any_configured_provider', NULL, NULL, 'cloud', 'cloud-embedding')"
+            )
+        )
+        command.upgrade(config, "head")
+        upgraded = hubs(connection)
+        command.downgrade(config, "0036")
+        undone = hubs(connection)
+        command.upgrade(config, "head")
+        return upgraded, undone, hubs(connection)
+
+    async with empty_schema.begin() as connection:
+        upgraded, undone, again = await connection.run_sync(migrate)
+
+    assert upgraded == {
+        "Research": ("local_only", None, None, "local", "fake-embedding"),
+        "Sales": ("any_configured_provider", "cloud", "cloud-answering", "local", "fake-embedding"),
+        "Tea": ("any_configured_provider", None, None, "cloud", "cloud-embedding"),
+    }
+    # Undone, the installation's default is named by none again.
+    assert undone == {
+        "Research": ("local_only", None, None, None, None),
+        "Sales": ("any_configured_provider", "cloud", "cloud-answering", None, None),
+        "Tea": ("any_configured_provider", None, None, "cloud", "cloud-embedding"),
+    }
+    assert again == upgraded
 
 
 async def test_the_scans_model_is_dropped_with_its_marks_of_replaced_models_and_comes_back_empty_when_undone(

@@ -12,11 +12,10 @@ from sqlalchemy import select
 from course_work.models import QuestionRecord
 from tests.api import WikiClient, add_first_system_administrator, auth_header, login, run_the_worker
 from tests.hubs import create_hub
-from tests.test_a_hub_under_maintenance import CLOUD_EMBEDDING
-from tests.test_a_hubs_model_policy import _change
+from tests.test_a_hubs_model_policy import CLOUD_EMBEDDING
 from tests.test_chat import add_indexed_page, sse_events, start_session
 from tests.test_every_model_is_asked_of_one_module import ask as ask_in
-from tests.test_index_status import _hub
+from tests.test_index_status import Hub, _hub
 
 SENTENCE = 'I couldn\'t find an answer to this in the "Handbook hub" hub.'
 
@@ -300,15 +299,16 @@ async def test_a_change_of_the_limit_holds_from_the_next_question_without_a_rebu
 
 async def test_a_question_takes_the_limit_of_the_embedding_model_its_hubs_passages_are_made_by(client: WikiClient):
     closeness_limit(client, FAR)  # the default embedding model's; the cloud one has none
-    hub = await _hub(client)
-    await hub.create("Oolong is steeped at 90 degrees")
+    tea = await _hub(client)
+    token = tea.admin["Authorization"].removeprefix("Bearer ")
+    created = await create_hub(client, token, "Coffee", policy="any_configured_provider", embedding_model=CLOUD_EMBEDDING)
+    coffee = Hub(client, created["id"], tea.admin, tea.admin, tea.admin)
+    for hub in (tea, coffee):
+        await hub.create("Oolong is steeped at 90 degrees")
     await run_the_worker(client)
-    assert [e["type"] for e in await ask_in(client, hub, "What about holidays?")] == ["token", "done"]
 
-    await _change(hub, policy="any_configured_provider", embedding_model=CLOUD_EMBEDDING)
-    await run_the_worker(client)
-
-    assert [e["type"] for e in await ask_in(client, hub, "What about holidays?")] == ["token", "sources", "done"]
+    assert [e["type"] for e in await ask_in(client, tea, "What about holidays?")] == ["token", "done"]
+    assert [e["type"] for e in await ask_in(client, coffee, "What about holidays?")] == ["token", "sources", "done"]
 
 
 async def test_a_mark_after_leading_white_space_is_still_at_the_beginning(client: WikiClient):

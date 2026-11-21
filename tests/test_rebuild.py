@@ -2,16 +2,17 @@
 
 A system administrator asks for it over HTTP (`/admin/reindex`); the worker is
 the wiki's second process, which the test steps itself (`client.worker.step()`).
-The test renames the installation's default embedding model, so that the passages
-a rebuild makes are told from those it replaces by the model that made them.
+The test renames the installation's default embedding model, and the model the hubs name with it
+(`_rename_the_default_embedding_model`), so that the passages a rebuild makes are told from those it replaces
+by the model that made them.
 """
 
 import asyncio
 import uuid
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 
-from course_work.models import PageChunk, WorkState
+from course_work.models import Hub as HubRow, PageChunk, WorkState
 from course_work.services.indexing import IndexingWorker
 from tests.api import WikiClient, auth_header, run_the_worker, wiki_client
 from tests.fakes import fake_embedding, make_search_index
@@ -19,6 +20,16 @@ from tests.hubs import create_hub
 from tests.test_auth_hubs_pages import _setup_hub_with_members
 
 PDF = b"%PDF-1.4\n|darjeeling"
+
+
+async def _rename_the_default_embedding_model(client: WikiClient, name: str) -> None:
+    """The installation's default embedding model renamed `name`, and every hub indexed by it naming it so."""
+    client.providers.rename_default_embedding_model(name)
+    async with client.sessions() as session:
+        await session.execute(update(HubRow).where(HubRow.embedding_provider == "local").values(embedding_model=name))
+        await session.commit()
+
+
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
 
 
@@ -171,7 +182,7 @@ async def test_a_save_during_a_rebuild_becomes_current_and_the_rebuild_of_the_ov
         hub = await _hub(client)
         page_id = await hub.create("oolong")
         await run_the_worker(client)
-        client.providers.rename_default_embedding_model("new-model")
+        await _rename_the_default_embedding_model(client, "new-model")
         await hub.reindex()
         embedding.hold("oolong")
         rebuilding = asyncio.create_task(_attempts(client))
@@ -200,7 +211,7 @@ async def test_a_newer_version_waiting_does_not_stop_the_rebuild_of_the_current_
         hub = await _hub(client)
         page_id = await hub.create("oolong")
         await run_the_worker(client)
-        client.providers.rename_default_embedding_model("new-model")
+        await _rename_the_default_embedding_model(client, "new-model")
         rebuilds = (await hub.reindex()).json()["versions"]
         client.clock.pass_(minutes=1)
         await hub.save(page_id, "sencha")
@@ -231,7 +242,7 @@ async def test_the_reindex_endpoint_answers_before_any_work_is_done_and_every_cu
         archiving = await client.post(f"/admin/hubs/{archived}/archive", headers=hub.admin)
         assert archiving.status_code == 200, archiving.text
         before = await _passages(client)
-        client.providers.rename_default_embedding_model("new-model")
+        await _rename_the_default_embedding_model(client, "new-model")
 
         for someone in (hub.editor, hub.viewer):
             assert (await client.post("/admin/reindex", headers=someone)).status_code == 403
@@ -261,7 +272,7 @@ async def test_a_rebuild_waiting_when_its_page_is_deleted_or_its_hub_archived_is
         kept_id = await hub.create("assam")
         await run_the_worker(client)
         before = await _passages(client, hub.id)
-        client.providers.rename_default_embedding_model("new-model")
+        await _rename_the_default_embedding_model(client, "new-model")
         rebuilds = (await hub.reindex()).json()["versions"]
         await hub.save(deleted_id, "sencha")
         await hub.save(kept_id, "pu-erh")
@@ -291,7 +302,7 @@ async def test_a_rebuild_in_a_workers_hands_when_its_page_is_deleted_and_its_hub
         hub = await _hub(client)
         page_id = await hub.create("oolong")
         await run_the_worker(client)
-        client.providers.rename_default_embedding_model("new-model")
+        await _rename_the_default_embedding_model(client, "new-model")
         await hub.reindex()
         embedding.hold("oolong")
         rebuilding = asyncio.create_task(_attempts(client))

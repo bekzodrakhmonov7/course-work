@@ -16,10 +16,11 @@ import type { ApiClient, HubDirectoryEntry } from "@/lib/api";
 import { canSeeAdminArea, isArchived } from "@/lib/permissions";
 import { formatDate } from "@/lib/utils";
 import { activeUserOptions } from "@/lib/user-options";
+import { POLICY_LABELS } from "@/components/create-hub-modal";
 
 /**
- * The hub directory: every hub, for system administrators. It shows a hub's name,
- * description, whether it has an active hub administrator and whether it is archived, and nothing else:
+ * The hub directory: every hub, for system administrators. It shows a hub's name, description, model policy and
+ * embedding model, whether it has an active hub administrator and whether it is archived, and nothing else:
  * no content, no members, and no link into the hub, which the reader may not be a member of.
  *
  * For a hub without an active hub administrator, and only for such a hub, it offers naming one:
@@ -84,6 +85,8 @@ export default function HubDirectoryPage() {
                 <Tr>
                   <Th>Name</Th>
                   <Th>Description</Th>
+                  <Th>Model policy</Th>
+                  <Th>Embedding model</Th>
                   <Th>Hub administrator</Th>
                   <Th>Archived</Th>
                 </Tr>
@@ -95,6 +98,8 @@ export default function HubDirectoryPage() {
                       <span className="text-sm font-medium text-[#0B1C30]">{hub.name}</span>
                     </Td>
                     <Td className="text-[#434655]">{hub.description || "—"}</Td>
+                    <Td className="text-[#434655]">{POLICY_LABELS[hub.policy]}</Td>
+                    <Td className="text-[#434655]">{`${hub.embedding_model.name} (${hub.embedding_model.provider})`}</Td>
                     <Td>
                       {hub.has_active_hub_administrator ? (
                         <span className="inline-flex items-center rounded-full bg-[#DBE1FF] px-2.5 py-0.5 text-[12px] font-semibold text-[#2563EB]">

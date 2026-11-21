@@ -12,7 +12,6 @@ from course_work.hub_access import HubAccess
 from course_work.services.ai.factory import Use
 from course_work.services.ai.model_giver import Choice, ModelGiver, ModelRefused, stored_choice, switched_off
 from course_work.services.ai.providers import default
-from course_work.services.indexing import write_rebuild_work
 from course_work.services.maintenance import under_maintenance
 from course_work.hub_administrators import (
     get_user_to_add_by_email,
@@ -46,18 +45,40 @@ async def create_hub(
     payload: HubCreate,
     session: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_admin),
+    model_giver: ModelGiver = Depends(get_model_giver),
+    now: Callable[[], datetime] = Depends(get_now),
 ) -> Hub:
-    """Create a hub together with its first hub administrator.
+    """Create a hub together with its first hub administrator, with its model policy and embedding model, which
+    nothing changes afterwards (docs/adr/0017). An embedding model the policy does not permit, or not registered for
+    embedding, is refused with 400. The creation is recorded once it is committed.
 
     The creator becomes a member only by naming themselves.
     """
     hub_administrator = await get_user_to_name_hub_administrator(session, payload.hub_administrator_id)
 
     hub = Hub(name=payload.name, description=payload.description)
+    embedding = payload.embedding_model and Choice(payload.embedding_model.provider, payload.embedding_model.name)
+    try:
+        model_giver.set_at_creation(hub, payload.policy, embedding, await switched_off(session))
+    except ModelRefused as refused:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(refused)) from refused
     session.add(hub)
     await session.flush()
     session.add(HubMembership(hub_id=hub.id, user_id=hub_administrator.id, role=HubRole.admin))
+    creation = {
+        "hub_id": str(hub.id),
+        "policy": hub.model_policy.value,
+        "embedding_model": _stored(hub, Use.embedding),
+        "by": current_user.email,
+        "at": now().isoformat(),
+    }  # read before the commit
     await session.commit()
+    # A security event, written once the creation is committed, as a change of a hub's models is (SR-14).
+    logger.warning(
+        "Hub %s created with model policy %s and embedding model %s by %r at %s",
+        *creation.values(),
+        extra={"hub_creation": creation},
+    )
     await session.refresh(hub)
     return hub
 
@@ -104,8 +125,8 @@ async def read_hub_models(
     hub_access: HubAccess = Depends(get_hub_access),
     model_giver: ModelGiver = Depends(get_model_giver),
 ) -> HubModels:
-    """The hub's model policy and models, the models it may choose among, and how far the rebuild of a hub under
-    maintenance has come: for its hub administrators, archived hub or not."""
+    """The hub's model policy and models, the answering models it may choose among, and how far the rebuild of a hub
+    under maintenance has come: for its hub administrators, archived hub or not."""
     hub = (await hub_access.administer(hub_id)).hub
     return await _hub_models(session, hub, model_giver)
 
@@ -120,36 +141,24 @@ async def change_hub_models(
     current_user: User = Depends(get_current_user),
     now: Callable[[], datetime] = Depends(get_now),
 ) -> HubModels:
-    """Change the hub's model policy, its answering model or its embedding model: a hub administrator, in a hub that
-    is not archived. A model the policy does not permit, or not registered for the use, is refused with 400. A change
-    of the answering model takes effect with the next question and the next scan, and an answer that is arriving finishes. A change of the embedding model, by choosing another or by
-    returning to "local only" from a cloud one, writes rebuild work for every current version of the hub, which puts
-    it under maintenance, in the same act; so does another one chosen during the maintenance. Only a setting whose
-    stored value the change changed is recorded, once it is committed; a refused or failed change records nothing."""
+    """Change the hub's answering model: a hub administrator, in a hub that is not archived. A model the policy does
+    not permit, or not registered for answering, is refused with 400. The change takes effect with the next question
+    and the next scan, and an answer that is arriving finishes. The policy and the embedding model are set when the
+    hub is created and never changed: either is refused with 422 (`HubModelsChange`). The change is recorded only when
+    it changed the stored value, once it is committed; a refused or failed change records nothing."""
     hub = (await hub_access.attend_to(hub_id)).hub
     # Locked before the switched-off providers are read: a provider switched off meanwhile resets the hub after this
     # change is committed, or is read here and refused.
     await session.refresh(hub, with_for_update=True)
     off = await switched_off(session)
-    embedding = model_giver.chosen(hub, Use.embedding)
     before = _stored_settings(hub)
     try:
-        if payload.policy is not None:
-            model_giver.set_policy(hub, payload.policy)
         if payload.answering_model == "installation_default":
-            model_giver.choose(hub, Use.answering, None, off)
-        elif payload.answering_model is not None:
-            chosen = payload.answering_model
-            model_giver.choose(hub, Use.answering, Choice(chosen.provider, chosen.name), off)
-        if (chosen := payload.embedding_model) is not None:
-            model_giver.choose(hub, Use.embedding, Choice(chosen.provider, chosen.name), off)
+            model_giver.choose(hub, None, off)
+        elif (chosen := payload.answering_model) is not None:
+            model_giver.choose(hub, Choice(chosen.provider, chosen.name), off)
     except ModelRefused as refused:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(refused)) from refused
-    if model_giver.chosen(hub, Use.embedding) != embedding:
-        # The hub's row first: a worker making passages by the old model holds it until they are committed, and the
-        # versions read after it include whatever that worker made current.
-        await session.flush()
-        await write_rebuild_work(session, now(), hub_id)
     models = await _hub_models(session, hub, model_giver)
     after = _stored_settings(hub)
     by, at = current_user.email, now().isoformat()  # read before the commit
@@ -170,19 +179,17 @@ async def change_hub_models(
     return models
 
 
+def _stored(hub: Hub, use: Use) -> str:
+    """The hub's model for `use` as its row stores it, named for a record: a model by provider and name, or
+    "installation_default" where the row names none."""
+    choice = stored_choice(hub, use)
+    return "installation_default" if choice is None else f"{choice.provider}/{choice.name}"
+
+
 def _stored_settings(hub: Hub) -> dict[str, str]:
-    """The hub's model settings as its row stores them, each named for the record of a change: a model by provider
-    and name, or "installation_default" where the row names none."""
-
-    def stored(use: Use) -> str:
-        choice = stored_choice(hub, use)
-        return "installation_default" if choice is None else f"{choice.provider}/{choice.name}"
-
-    return {
-        "policy": hub.model_policy.value,
-        "answering_model": stored(Use.answering),
-        "embedding_model": stored(Use.embedding),
-    }
+    """The hub's model settings a hub administrator changes, as its row stores them, each named for the record of a
+    change."""
+    return {"answering_model": _stored(hub, Use.answering)}
 
 
 async def _hub_models(session: AsyncSession, hub: Hub, model_giver: ModelGiver) -> HubModels:
@@ -203,6 +210,7 @@ async def _hub_models(session: AsyncSession, hub: Hub, model_giver: ModelGiver) 
         models=[
             RegisteredModel(provider=p.name, name=m.name, purpose=m.purpose, location=p.location)
             for p, m in model_giver.choosable(hub.model_policy, await switched_off(session))
+            if m.purpose == "answering"
         ],
         maintenance=maintenance and MaintenanceProgress(rebuilt=maintenance.rebuilt, left=maintenance.left),
     )

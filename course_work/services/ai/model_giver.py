@@ -4,7 +4,8 @@ It is asked with a hub and a use immediately before each request to a provider, 
 provider's name, its own name and its provider's location, or refuses (`ModelRefused`). It reads the hub's model
 policy and models and the switched-off providers at each call and checks the rule itself: a model is permitted in a
 hub when its provider is switched on and either on-premises or the hub's policy is "any configured provider". It also
-changes a hub's policy and models by that rule, for the hub's settings.
+sets a hub's policy and embedding model when the hub is created, and its answering model for the hub's settings, by
+that rule.
 """
 
 from __future__ import annotations
@@ -129,28 +130,25 @@ class ModelGiver:
             for model in provider.models
         ]
 
-    def set_policy(self, hub: Hub, policy: ModelPolicy) -> None:
-        """Set the hub's policy. "Local only" replaces, in the same act, every model of the hub that is not
-        on-premises with the installation's default; "any configured provider" changes no model."""
+    def set_at_creation(self, hub: Hub, policy: ModelPolicy, embedding: Choice | None, off: frozenset[str]) -> None:
+        """Give a hub being created its policy and its embedding model, which nothing changes afterwards
+        (docs/adr/0017): `embedding` a registered embedding model the policy permits, its provider not in `off`, or
+        `None` for the installation's default; `ModelRefused` otherwise. The embedding model is stored by name, the
+        default's too."""
+        if embedding is None:
+            provider, model = default(self.providers, "embedding")
+            embedding = Choice(provider.name, model.name)
+        self._permitted(policy, embedding, Use.embedding, off)
         hub.model_policy = policy
-        if policy is not ModelPolicy.local_only:
-            return
-        for use in (Use.answering, Use.embedding):
-            if not self._on_premises(hub, use):
-                store_choice(hub, use, None)
+        store_choice(hub, Use.embedding, embedding)
 
-    def choose(self, hub: Hub, use: Use, choice: Choice, off: frozenset[str]) -> None:
-        """Set the hub's model for `use` to `choice`, a registered model of its purpose that the hub's policy
-        permits, its provider not in `off`, or `ModelRefused`. `None` sets the answering model to the installation's
-        default, which the hub then follows. A new embedding model puts the hub under maintenance once its caller
-        writes the rebuild work (`services.maintenance`)."""
+    def choose(self, hub: Hub, choice: Choice | None, off: frozenset[str]) -> None:
+        """Set the hub's answering model to `choice`, a registered answering model that the hub's policy permits, its
+        provider not in `off`, or `ModelRefused`. `None` sets it to the installation's default, which the hub then
+        follows."""
         if choice is not None:
-            self._permitted(hub.model_policy, choice, use, off)
-        store_choice(hub, use, choice)
-
-    def _on_premises(self, hub: Hub, use: Use) -> bool:
-        provider = self._registered(self.chosen(hub, use), use)
-        return provider is not None and provider[0].location == "on_premises"
+            self._permitted(hub.model_policy, choice, Use.answering, off)
+        store_choice(hub, Use.answering, choice)
 
     def _registered(self, choice: Choice, use: Use) -> tuple[Provider, Model] | None:
         return next(

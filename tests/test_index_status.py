@@ -87,10 +87,12 @@ class Hub:
         ]
 
 
-async def _hub(client: WikiClient) -> Hub:
+async def _hub(client: WikiClient, **models) -> Hub:
+    """"Tea", created with `models` (`policy`, `embedding_model`) by the first system administrator, its hub
+    administrator, with an editor and a viewer."""
     await add_first_system_administrator(client, "admin@example.com")
     token = await login(client, "admin@example.com")
-    hub_id = (await create_hub(client, token, "Tea"))["id"]
+    hub_id = (await create_hub(client, token, "Tea", **models))["id"]
     headers = {}
     for role in ("editor", "viewer"):
         user = await add_user(client, f"{role}@example.com")

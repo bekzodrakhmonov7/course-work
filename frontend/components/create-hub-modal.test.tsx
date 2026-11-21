@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import type { ComponentProps } from "react";
 import { useAuth } from "@/components/auth-provider";
+import type { ProviderPublic } from "@/lib/api";
 import { fakeUser, type FakeApi } from "@/lib/api/fake";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
 import { CreateHubModal } from "./create-hub-modal";
@@ -27,6 +28,40 @@ function renderDialog(api: FakeApi, props: Partial<ComponentProps<typeof CreateH
 const nameField = () => screen.getByLabelText("Hub Name") as HTMLInputElement;
 const submitButton = () => screen.getByRole("button", { name: /Create Hub/ }) as HTMLButtonElement;
 const administratorPicker = () => screen.getByLabelText("Hub Administrator") as HTMLSelectElement;
+const policyPicker = () => screen.getByLabelText("Model policy") as HTMLSelectElement;
+
+const ANY_PROVIDER_WARNING =
+  "The hub's passages, its questions and the earlier exchanges of its chat sessions may be sent to the provider of each model it uses. Nobody can change the hub's model policy or its embedding model afterwards.";
+/** The registered providers, as "Providers" lists them: a switched-off one's models are not offered. */
+const PROVIDERS: ProviderPublic[] = [
+  {
+    name: "local",
+    location: "on_premises",
+    models: [
+      { name: "local-answering", purpose: "answering" },
+      { name: "bge-m3", purpose: "embedding" },
+    ],
+    switched_on: true,
+    hubs: { answering: 0, embedding: 0 },
+  },
+  {
+    name: "cloud",
+    location: "cloud",
+    models: [
+      { name: "cloud-answering", purpose: "answering" },
+      { name: "cloud-embedding", purpose: "embedding" },
+    ],
+    switched_on: true,
+    hubs: { answering: 0, embedding: 0 },
+  },
+  {
+    name: "gone",
+    location: "cloud",
+    models: [{ name: "gone-embedding", purpose: "embedding" }],
+    switched_on: false,
+    hubs: { answering: 0, embedding: 0 },
+  },
+];
 
 /** The picker once the users have loaded into it. */
 async function loadedAdministratorPicker() {
@@ -67,9 +102,66 @@ describe("CreateHubModal", () => {
     fireEvent.click(submitButton());
 
     await waitFor(() => expect(onClose).toHaveBeenCalled());
-    expect(create).toHaveBeenCalledWith({ name: "Research", description: null, hub_administrator_id: ann.id });
+    expect(create).toHaveBeenCalledWith({
+      name: "Research",
+      description: null,
+      hub_administrator_id: ann.id,
+      policy: "local_only",
+    });
     expect(onCreated).toHaveBeenCalledWith(expect.objectContaining({ name: "Research" }), ann.id);
     expect(api.state.members).toEqual([expect.objectContaining({ user_id: ann.id, role: "admin" })]);
+  });
+
+  it("preselects local only and offers no embedding model under it", async () => {
+    const { api } = signedInFakeApi({ currentUser: systemAdministrator(), providers: PROVIDERS });
+    renderDialog(api);
+    await loadedAdministratorPicker();
+
+    expect(policyPicker().value).toBe("local_only");
+    expect(screen.queryByLabelText("Embedding model")).toBeNull();
+    expect(screen.getByText(/indexed by the installation's default embedding model/)).toBeTruthy();
+  });
+
+  it("warns before any configured provider, and only once it is confirmed offers the registered embedding models", async () => {
+    const { api } = signedInFakeApi({ currentUser: systemAdministrator(), providers: PROVIDERS });
+    const create = vi.spyOn(api.hubs, "create");
+    const onClose = vi.fn();
+    renderDialog(api, { onClose });
+    fireEvent.change(await loadedAdministratorPicker(), { target: { value: api.state.currentUser!.id } });
+    fireEvent.change(nameField(), { target: { value: "Sales" } });
+
+    fireEvent.change(policyPicker(), { target: { value: "any_configured_provider" } });
+    expect(screen.getByText(ANY_PROVIDER_WARNING)).toBeTruthy();
+    expect(screen.queryByLabelText("Embedding model")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Keep local only" }));
+    expect(policyPicker().value).toBe("local_only");
+    expect(screen.queryByText(ANY_PROVIDER_WARNING)).toBeNull();
+
+    fireEvent.change(policyPicker(), { target: { value: "any_configured_provider" } });
+    fireEvent.click(screen.getByRole("button", { name: "Allow any configured provider" }));
+    expect(policyPicker().value).toBe("any_configured_provider");
+    const embedding = (await screen.findByLabelText("Embedding model")) as HTMLSelectElement;
+    expect([...embedding.options].map((o) => o.textContent)).toEqual([
+      "The installation's default",
+      "bge-m3 (local, on-premises)",
+      "cloud-embedding (cloud, cloud)",
+    ]);
+    fireEvent.change(embedding, { target: { value: embedding.options[2].value } });
+    fireEvent.click(submitButton());
+
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        policy: "any_configured_provider",
+        embedding_model: { provider: "cloud", name: "cloud-embedding" },
+      })
+    );
+    const [created] = api.state.hubs;
+    expect((await api.hubs.directory())[0]).toMatchObject({
+      id: created.id,
+      policy: "any_configured_provider",
+      embedding_model: { provider: "cloud", name: "cloud-embedding" },
+    });
   });
 
   it("offers the creator and every other active user, and no deactivated one", async () => {

@@ -228,6 +228,10 @@ class HubCreate(BaseModel):
     description: str | None = None
     # The user who becomes the hub's first hub administrator; may be the creator.
     hub_administrator_id: UUID
+    # The hub's model policy and embedding model, which nothing changes afterwards (docs/adr/0017). The embedding
+    # model is a registered one the policy permits; left out, the installation's default.
+    policy: ModelPolicy = ModelPolicy.local_only
+    embedding_model: "ModelChoice | None" = None
 
 
 class HubPublic(BaseModel):
@@ -291,19 +295,16 @@ class HubModels(BaseModel):
 
 
 class HubModelsChange(BaseModel):
-    """What a hub administrator changes of the hub's model policy and models; what is left out stays.
+    """What a hub administrator changes of the hub's models: its answering model only; left out, it stays.
 
-    The policy is applied first, and the models are chosen under it. The scan is made by the answering model: a
-    scan's model, or anything else, is refused.
+    The policy and the embedding model are set when the hub is created and never changed (docs/adr/0017), and the
+    scan is made by the answering model: either of them, or anything else, is refused.
     """
 
     model_config = ConfigDict(extra="forbid")
 
-    policy: ModelPolicy | None = None
     # "installation_default" follows the installation's default; a model by name stays, the default's too.
     answering_model: ModelChoice | Literal["installation_default"] | None = None
-    # Another one puts the hub under maintenance.
-    embedding_model: ModelChoice | None = None
 
 
 class HubsByUse(BaseModel):
@@ -344,6 +345,9 @@ class HubDirectoryEntry(BaseModel):
     # The name of the system administrator who archived it, their email address when they have no name;
     # null for a hub that is not archived, or when that user is gone.
     archived_by_name: str | None
+    # Its model policy and embedding model, set when it was created.
+    policy: ModelPolicy
+    embedding_model: ModelChoice
 
 
 class HubAdministratorNomination(BaseModel):

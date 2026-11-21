@@ -1,8 +1,9 @@
 """A hub is under maintenance while another model rebuilds its passages (FR-08, FR-17, docs/adr/0014).
 
-Changing the hub's embedding model, or returning it to "local only" while a cloud model indexes it, writes rebuild
-work for every current version of that hub. While a current version of the hub is left with passages by another model
-than the hub's, the hub takes no question; it is read and changed as usual, and the maintenance ends on its own.
+A hub's embedding model is fixed when it is created (docs/adr/0017), so nothing in the wiki replaces it any more; the
+tests replace it past the routes and write the rebuild work the worker writes when it starts
+(`_replace_the_embedding_model`). While a current version of the hub is left with passages by another model than the
+hub's, the hub takes no question; it is read and changed as usual, and the maintenance ends on its own.
 
 The hub is used over HTTP; the worker is the wiki's second process, which the test steps itself. The fake registry of
 tests/providers.toml has an on-premises provider "local" and a cloud provider "cloud", whose fakes record every text
@@ -12,18 +13,36 @@ they are given.
 import asyncio
 import json
 
-from course_work.models import WorkState
+from sqlalchemy import update
+
+from course_work.models import Hub as HubRow, ModelPolicy, WorkState
 from course_work.services.maintenance import rebuild_hubs_under_maintenance
 from course_work.services.search_index import UNREADABLE_PAGE
 from tests.api import run_the_worker, wiki_client
 from tests.fakes import FakeExtractor
-from tests.test_a_hubs_model_policy import CLOUD_ANSWERING, LOCAL_EMBEDDING, _change, _models
+from tests.test_a_hubs_model_policy import CLOUD_EMBEDDING, _models
 from tests.test_every_model_is_asked_of_one_module import ask
 from tests.test_index_status import _archive_and_bring_back, _hub
 from tests.test_indexing_work import HeldEmbedding
 
-CLOUD_EMBEDDING = {"provider": "cloud", "name": "cloud-embedding"}
 PDF = b"%PDF-1.4\n|darjeeling"
+
+
+async def _replace_the_embedding_model(client, hub_id: str) -> None:
+    """The hub's embedding model replaced by the cloud one, under "any configured provider", past the routes, and the
+    rebuild work the worker writes when it starts: the hub goes under maintenance."""
+    async with client.sessions() as session:
+        await session.execute(
+            update(HubRow)
+            .where(HubRow.id == hub_id)
+            .values(
+                model_policy=ModelPolicy.any_configured_provider,
+                embedding_provider=CLOUD_EMBEDDING["provider"],
+                embedding_model=CLOUD_EMBEDDING["name"],
+            )
+        )
+        await rebuild_hubs_under_maintenance(session, client.providers.model_giver, client.clock())
+        await session.commit()
 
 
 async def _refusal_of_a_new_chat_session(hub) -> tuple[int, str | None]:
@@ -38,22 +57,16 @@ async def _rebuilds(hub) -> dict[str, dict | None]:
     return {entry["name"]: entry["rebuild"] for entry in overview.json()["hubs"]}
 
 
-async def test_changing_the_embedding_model_puts_the_hub_under_maintenance_and_rebuilds_its_current_versions_only(
-    client,
-):
+async def test_another_embedding_model_puts_the_hub_under_maintenance_and_rebuilds_its_current_versions_only(client):
     hub = await _hub(client)
     await hub.create("Oolong is steeped at 90 degrees")
     await hub.create("Sencha is steeped at 70 degrees")
     await run_the_worker(client)
 
-    changed = await _change(hub, policy="any_configured_provider", embedding_model=CLOUD_EMBEDDING)
+    await _replace_the_embedding_model(client, hub.id)
 
-    assert changed.status_code == 200, changed.text
-    assert (changed.json()["embedding_model"], changed.json()["maintenance"]) == (
-        CLOUD_EMBEDDING,
-        {"rebuilt": 0, "left": 2},
-    )
-    assert (await _models(hub)).json()["maintenance"] == {"rebuilt": 0, "left": 2}
+    read = (await _models(hub)).json()
+    assert (read["embedding_model"], read["maintenance"]) == (CLOUD_EMBEDDING, {"rebuilt": 0, "left": 2})
     # The starter hub of the first system administrator has a current version too, and no rebuild.
     assert await _rebuilds(hub) == {"Starter Hub": None, "Tea": {"done": 0, "left": 2}}
     await run_the_worker(client)
@@ -62,21 +75,6 @@ async def test_changing_the_embedding_model_puts_the_hub_under_maintenance_and_r
         "Sencha is steeped at 70 degrees",
     ]
     assert (await _models(hub)).json()["maintenance"] is None
-
-
-async def test_moving_to_another_providers_model_of_the_same_name_puts_the_hub_under_maintenance(client):
-    client.providers.rename_default_embedding_model("cloud-embedding")
-    hub = await _hub(client)
-    await hub.create("Oolong is steeped at 90 degrees")
-    await run_the_worker(client)
-
-    changed = await _change(hub, policy="any_configured_provider", embedding_model=CLOUD_EMBEDDING)
-
-    assert changed.json()["maintenance"] == {"rebuilt": 0, "left": 1}
-    assert await _refusal_of_a_new_chat_session(hub) == (403, "Hub is under maintenance")
-    await run_the_worker(client)
-    assert (await _models(hub)).json()["maintenance"] is None
-    assert client.providers.cloud.embedding.received == ["Oolong is steeped at 90 degrees"]
 
 
 async def test_every_member_reads_on_the_hub_whether_it_is_under_maintenance_until_the_last_version_is_rebuilt(client):
@@ -90,7 +88,7 @@ async def test_every_member_reads_on_the_hub_whether_it_is_under_maintenance_unt
         return [r.json()["under_maintenance"] for r in read]
 
     assert await said() == [False, False, False]
-    await _change(hub, policy="any_configured_provider", embedding_model=CLOUD_EMBEDDING)
+    await _replace_the_embedding_model(client, hub.id)
     assert await said() == [True, True, True]
     await run_the_worker(client)
     assert await said() == [False, False, False]
@@ -117,7 +115,7 @@ async def _refusals(hub) -> tuple:
 
 async def test_a_question_and_a_new_chat_session_in_a_hub_under_maintenance_are_refused_and_nothing_is_sent(client):
     hub = await _hub_with_a_chat_session(client)
-    await _change(hub, policy="any_configured_provider", embedding_model=CLOUD_EMBEDDING)
+    await _replace_the_embedding_model(client, hub.id)
 
     refused = await _refusals(hub)
 
@@ -131,11 +129,10 @@ async def test_an_answer_that_is_arriving_stops_with_its_note_when_the_hub_goes_
 ):
     hub = await _hub_with_a_chat_session(client)
 
-    async def changing_the_embedding_model():
-        changed = await _change(hub, policy="any_configured_provider", embedding_model=CLOUD_EMBEDDING)
-        assert changed.status_code == 200, changed.text
+    async def replacing_the_embedding_model():
+        await _replace_the_embedding_model(client, hub.id)
 
-    client.providers.local.answering.answer = ["First", changing_the_embedding_model, " second"]
+    client.providers.local.answering.answer = ["First", replacing_the_embedding_model, " second"]
     answered = await client.post(
         f"/chat/sessions/{hub.session_id}/messages", headers=hub.viewer, json={"content": "Oolong?"}
     )
@@ -151,7 +148,7 @@ async def test_an_answer_that_is_arriving_stops_with_its_note_when_the_hub_goes_
 
 async def test_in_an_archived_hub_under_maintenance_the_refusal_is_that_the_hub_is_archived(client):
     hub = await _hub_with_a_chat_session(client)
-    await _change(hub, policy="any_configured_provider", embedding_model=CLOUD_EMBEDDING)
+    await _replace_the_embedding_model(client, hub.id)
 
     async def while_archived():
         assert await _refusals(hub) == ((403, "Hub is archived"), (403, "Hub is archived"))
@@ -165,7 +162,7 @@ async def test_a_hub_under_maintenance_is_read_and_changed_and_a_save_made_meanw
     hub = await _hub(client)
     page_id = await hub.create("Oolong is steeped at 90 degrees")
     await run_the_worker(client)
-    await _change(hub, policy="any_configured_provider", embedding_model=CLOUD_EMBEDDING)
+    await _replace_the_embedding_model(client, hub.id)
 
     read = await hub.page(page_id, hub.viewer)
     await hub.save(page_id, "Sencha is steeped at 70 degrees")
@@ -191,7 +188,7 @@ async def test_a_save_embedded_by_the_old_model_as_the_hub_changes_its_model_is_
         indexing = asyncio.create_task(client.worker.step())
         await asyncio.wait_for(embedding.asked.wait(), 10)
 
-        await _change(hub, policy="any_configured_provider", embedding_model=CLOUD_EMBEDDING)
+        await _replace_the_embedding_model(client, hub.id)
         embedding.answer.set()
 
         assert (await indexing).state == WorkState.queued
@@ -209,7 +206,7 @@ async def test_when_the_last_version_is_rebuilt_the_hub_takes_questions_again_an
     await hub.create("Oolong is steeped at 90 degrees")
     await hub.create("Sencha is steeped at 70 degrees")
     await run_the_worker(client)
-    await _change(hub, policy="any_configured_provider", embedding_model=CLOUD_EMBEDDING)
+    await _replace_the_embedding_model(client, hub.id)
 
     await client.worker.step()
     assert (await _models(hub)).json()["maintenance"] == {"rebuilt": 1, "left": 1}
@@ -224,33 +221,12 @@ async def test_when_the_last_version_is_rebuilt_the_hub_takes_questions_again_an
     assert "How hot is oolong steeped?" not in client.providers.local.embedding.received
 
 
-async def test_choosing_another_embedding_model_during_maintenance_starts_the_rebuild_again(client):
-    hub = await _hub(client)
-    await hub.create("Oolong is steeped at 90 degrees")
-    await hub.create("Sencha is steeped at 70 degrees")
-    await run_the_worker(client)
-    await _change(hub, policy="any_configured_provider", embedding_model=CLOUD_EMBEDDING)
-    await client.worker.step()
-    [rebuilt_by_the_cloud] = client.providers.cloud.embedding.received
-    client.providers.local.embedding.received.clear()
-
-    changed = await _change(hub, embedding_model=LOCAL_EMBEDDING)
-
-    # The version the cloud model rebuilt is left now, and the other is by the hub's model again.
-    assert changed.json()["maintenance"] == {"rebuilt": 1, "left": 1}
-    assert await _refusal_of_a_new_chat_session(hub) == (403, "Hub is under maintenance")
-    await run_the_worker(client)
-    assert (await _models(hub)).json()["maintenance"] is None
-    assert client.providers.cloud.embedding.received == [rebuilt_by_the_cloud]
-    assert rebuilt_by_the_cloud in client.providers.local.embedding.received
-
-
 async def test_with_the_new_model_unavailable_the_hub_stays_under_maintenance_and_its_work_waits(client):
     hub = await _hub(client)
     page_id = await hub.create("Oolong is steeped at 90 degrees")
     await run_the_worker(client)
     client.providers.cloud.embedding.fail = True
-    await _change(hub, policy="any_configured_provider", embedding_model=CLOUD_EMBEDDING)
+    await _replace_the_embedding_model(client, hub.id)
     await hub.save(page_id, "Sencha is steeped at 70 degrees")
 
     await run_the_worker(client)
@@ -276,7 +252,7 @@ async def test_a_version_whose_rebuild_fails_for_good_ends_the_maintenance_and_s
         hub = await _hub(client)
         page_id = await hub.create("Oolong is steeped at 90 degrees")
         await run_the_worker(client)
-        await _change(hub, policy="any_configured_provider", embedding_model=CLOUD_EMBEDDING)
+        await _replace_the_embedding_model(client, hub.id)
         # As a converter that can no longer read the text.
         extractor.fail = True
 
@@ -305,51 +281,12 @@ async def test_a_version_whose_rebuild_fails_for_good_ends_the_maintenance_and_s
         assert "Oolong is steeped at 90 degrees" in client.providers.cloud.embedding.received
 
 
-async def test_returning_to_local_only_from_a_cloud_embedding_model_puts_the_hub_under_maintenance_and_sends_nothing_more(
-    client,
-):
-    hub = await _hub(client)
-    page_id = await hub.create("Oolong is steeped at 90 degrees")
-    await run_the_worker(client)
-    await _change(hub, policy="any_configured_provider", embedding_model=CLOUD_EMBEDDING)
-    await run_the_worker(client)
-    # Work of the hub that waits when it returns.
-    await hub.save(page_id, "Sencha is steeped at 70 degrees")
-    sent = list(client.providers.cloud.received)
-
-    returned = await _change(hub, policy="local_only")
-
-    assert (returned.json()["embedding_model"], returned.json()["maintenance"]) == (
-        LOCAL_EMBEDDING,
-        {"rebuilt": 0, "left": 1},
-    )
-    assert await _refusal_of_a_new_chat_session(hub) == (403, "Hub is under maintenance")
-    await run_the_worker(client)
-    events = await ask(client, hub, "Sencha?")
-    assert [e["type"] for e in events] == ["token", "sources", "done"]
-    assert "Sencha is steeped at 70 degrees" in client.providers.local.embedding.received
-    assert client.providers.cloud.received == sent
-
-
-async def test_returning_to_local_only_from_a_local_embedding_model_puts_no_hub_under_maintenance(client):
-    hub = await _hub(client)
-    await hub.create("Oolong is steeped at 90 degrees")
-    await run_the_worker(client)
-    await _change(hub, policy="any_configured_provider", answering_model=CLOUD_ANSWERING)
-
-    returned = await _change(hub, policy="local_only")
-
-    assert returned.json()["maintenance"] is None
-    assert await _rebuilds(hub) == {"Starter Hub": None, "Tea": None}
-    assert [e["type"] for e in await ask(client, hub, "Oolong?")] == ["token", "sources", "done"]
-
-
 async def test_the_indexing_overview_shows_the_hubs_under_maintenance_with_counts_and_nothing_of_their_content(client):
     hub = await _hub(client)
     page_id = await hub.create("Oolong is steeped at 90 degrees")
     await hub.upload(page_id, "notes.pdf", PDF)
     await run_the_worker(client)
-    await _change(hub, policy="any_configured_provider", embedding_model=CLOUD_EMBEDDING)
+    await _replace_the_embedding_model(client, hub.id)
     await client.worker.step()
 
     overview = await client.get("/admin/indexing", headers=hub.admin)

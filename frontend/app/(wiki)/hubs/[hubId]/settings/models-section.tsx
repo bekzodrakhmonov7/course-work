@@ -1,27 +1,16 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
+import { POLICY_LABELS } from "@/components/create-hub-modal";
 import { useActiveHub, useApiClient } from "@/components/shell";
 import { ErrorBanner } from "@/components/ui/error-banner";
-import { FormModal } from "@/components/ui/form-modal";
+import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import { useAsyncAction } from "@/components/ui/use-async-action";
 import { useResource } from "@/components/ui/use-resource";
-import type { HubModels, HubModelsChange, ModelChoice, ModelPolicy, RegisteredModel } from "@/lib/api";
+import type { HubModels, HubModelsChange, ModelChoice, RegisteredModel } from "@/lib/api";
 import { isArchived } from "@/lib/permissions";
-
-const POLICIES: { value: ModelPolicy; label: string }[] = [
-  { value: "local_only", label: "Local only" },
-  { value: "any_configured_provider", label: "Any configured provider" },
-];
-
-/** A change that waits for the hub administrator's confirmation, with what it costs. */
-interface Confirming {
-  title: string;
-  warning: string;
-  change: HubModelsChange;
-}
 
 // A model as a select's value: its provider's name and its own, either of which may hold any character.
 const keyOf = (model: ModelChoice): string => JSON.stringify([model.provider, model.name]);
@@ -31,27 +20,23 @@ const modelOf = (key: string): ModelChoice => {
 };
 // The entry of the installation's default, a value no model's key takes.
 const INSTALLATION_DEFAULT = "installation_default";
-const sameModel = (a: ModelChoice, b: ModelChoice) => a.provider === b.provider && a.name === b.name;
-const optionsFor = (models: RegisteredModel[], purpose: RegisteredModel["purpose"]) =>
-  models
-    .filter((m) => m.purpose === purpose)
-    .map((m) => ({
-      value: keyOf(m),
-      label: `${m.name} (${m.provider}, ${m.location === "on_premises" ? "on-premises" : "cloud"})`,
-    }));
+const optionsFor = (models: RegisteredModel[]) =>
+  models.map((m) => ({
+    value: keyOf(m),
+    label: `${m.name} (${m.provider}, ${m.location === "on_premises" ? "on-premises" : "cloud"})`,
+  }));
 
 /**
- * The hub's model policy and its answering and embedding models, for its hub administrators (FR-18): each a
- * choice among the models the server says the hub may choose. A change of the policy or of the embedding model is sent
- * only once its warning is confirmed; the others at once. Read-only in an archived hub.
+ * The hub's model policy and its answering and embedding models, for its hub administrators (FR-18). The policy and
+ * the embedding model were set when the hub was created and are shown read only (docs/adr/0017); the answering model is
+ * a choice among the models the server says the hub may choose, sent at once. Read-only in an archived hub.
  */
 export function ModelsSection() {
   const api = useApiClient();
-  const { hub, hubId, refreshHub } = useActiveHub();
+  const { hub, hubId } = useActiveHub();
   const models = useResource((client) => client.hubs.models(hubId), [hubId], {
     fallback: "Failed to load the hub's models",
   });
-  const [confirming, setConfirming] = useState<Confirming | null>(null);
   const readOnly = isArchived(hub);
 
   // The hub is read again while it is under maintenance: the progress follows it.
@@ -66,8 +51,6 @@ export function ModelsSection() {
   async function send(change: HubModelsChange) {
     const changed = await api.hubs.changeModels(hubId, change);
     models.setData(() => changed);
-    // Members are shown the maintenance by the hub, read again when this change began one.
-    if ((changed.maintenance !== null) !== hub.under_maintenance) await refreshHub();
   }
   const sending = useAsyncAction(send, { fallback: "Failed to change the hub's models" });
 
@@ -86,37 +69,11 @@ export function ModelsSection() {
     );
   }
   const current: HubModels = models.data;
-  const embeddingIsCloud = current.models.some(
-    (m) => m.location === "cloud" && m.purpose === "embedding" && sameModel(m, current.embedding_model)
-  );
-
-  function choosePolicy(policy: ModelPolicy) {
-    setConfirming({
-      title: "Change the model policy",
-      warning:
-        policy === "any_configured_provider"
-          ? "The hub's passages, its questions and the earlier exchanges of its chat sessions may then be sent to the provider of each model you choose."
-          : `Every model of the hub whose provider is not on-premises becomes the installation's default.${
-              embeddingIsCloud
-                ? " The hub takes no question until its passages are rebuilt by the default embedding model."
-                : ""
-            }`,
-      change: { policy },
-    });
-  }
-
-  function chooseEmbeddingModel(model: ModelChoice) {
-    setConfirming({
-      title: "Change the embedding model",
-      warning: `The hub takes no question until its passages are rebuilt by ${model.name}. Until then you may choose another embedding model, which starts the rebuild again.`,
-      change: { embedding_model: model },
-    });
-  }
 
   // The installation's default first, which the hub follows when it is changed; then each model by name, which stays.
   const answeringEntries = [
     { value: INSTALLATION_DEFAULT, label: `The installation's default (now ${current.default_answering_model.name})` },
-    ...optionsFor(current.models, "answering"),
+    ...optionsFor(current.models),
   ];
   return (
     <Frame>
@@ -129,14 +86,11 @@ export function ModelsSection() {
         </p>
       )}
       {readOnly && <p className="text-[13px] text-[#737686]">The models are not changed while the hub is archived.</p>}
+      <p className="text-[13px] text-[#737686]">
+        The model policy and the embedding model were set when the hub was created, and nobody changes them.
+      </p>
       <div className="grid gap-4 md:grid-cols-2">
-        <Select
-          label="Model policy"
-          options={POLICIES}
-          value={current.policy}
-          disabled={readOnly || sending.pending}
-          onChange={(e) => choosePolicy(e.target.value as ModelPolicy)}
-        />
+        <Input label="Model policy" value={POLICY_LABELS[current.policy]} readOnly />
         <Select
           label="Answering model"
           options={answeringEntries}
@@ -148,27 +102,8 @@ export function ModelsSection() {
             })
           }
         />
-        <Select
-          label="Embedding model"
-          options={optionsFor(current.models, "embedding")}
-          value={keyOf(current.embedding_model)}
-          disabled={readOnly || sending.pending}
-          onChange={(e) => chooseEmbeddingModel(modelOf(e.target.value))}
-        />
+        <Input label="Embedding model" value={`${current.embedding_model.name} (${current.embedding_model.provider})`} readOnly />
       </div>
-      {confirming && (
-        <FormModal
-          title={confirming.title}
-          isOpen
-          onClose={() => setConfirming(null)}
-          onSubmit={() => send(confirming.change)}
-          submitLabel="Change"
-          pendingLabel="Changing..."
-          errorFallback="Failed to change the hub's models"
-        >
-          <p className="text-sm text-[#434655]">{confirming.warning}</p>
-        </FormModal>
-      )}
     </Frame>
   );
 }
