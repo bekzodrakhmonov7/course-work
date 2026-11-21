@@ -146,7 +146,8 @@ class ModelGiver:
 
     def choose(self, hub: Hub, use: Use, choice: Choice | None, off: frozenset[str]) -> None:
         """Set the hub's model for `use` to `choice`, a registered model of its purpose that the hub's policy
-        permits, its provider not in `off`, or `ModelRefused`. `None` sets the scan's model to the answering model. A
+        permits, its provider not in `off`, or `ModelRefused`. `None` sets the answering model to the installation's
+        default, which the hub then follows, and the scan's model to the answering model. A
         new embedding model puts the hub under maintenance once its caller writes the rebuild work
         (`services.maintenance`)."""
         if choice is not None:

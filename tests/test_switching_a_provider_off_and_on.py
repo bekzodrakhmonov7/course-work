@@ -146,9 +146,10 @@ async def test_the_providers_and_their_switch_are_refused_to_everyone_but_system
 
 def _in_use(models: dict) -> dict[str, dict]:
     """The models a hub's settings say it uses, the scan's being the answering model's when it names none."""
+    answering = {key: models["answering_model"][key] for key in ("provider", "name")}
     return {
-        "answering": models["answering_model"],
-        "scan": models["scan_model"] or models["answering_model"],
+        "answering": answering,
+        "scan": models["scan_model"] or answering,
         "embedding": models["embedding_model"],
     }
 
@@ -230,7 +231,10 @@ async def test_a_hub_administrator_cannot_choose_a_model_of_a_switched_off_provi
         ],
     }
     chosen = await _change(tea, answering_model=CLOUD_ANSWERING)
-    assert (chosen.status_code, chosen.json()["answering_model"]) == (200, CLOUD_ANSWERING)
+    assert (chosen.status_code, chosen.json()["answering_model"]) == (
+        200,
+        {**CLOUD_ANSWERING, "installation_default": False},
+    )
 
 
 async def test_the_on_premises_provider_cannot_be_switched_off_and_an_unknown_one_is_not_found(client):

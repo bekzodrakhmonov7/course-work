@@ -17,6 +17,7 @@ from course_work.services.ai.factory import Use
 from course_work.services.ai.model_giver import ModelRefused
 from tests.api import add_system_administrator, add_user, run_the_worker, signed_in
 from tests.fakes import FakeProviders
+from tests.hubs import create_hub
 from tests.test_every_model_is_asked_of_one_module import ask
 from tests.test_index_status import Hub as HubOverHttp, _archive_and_bring_back, _hub
 
@@ -107,6 +108,10 @@ async def test_a_hub_whose_row_names_a_model_not_registered_for_the_use_is_refus
 LOCAL_ANSWERING = {"provider": "local", "name": "local-answering"}
 CLOUD_ANSWERING = {"provider": "cloud", "name": "cloud-answering"}
 LOCAL_EMBEDDING = {"provider": "local", "name": "fake-embedding"}
+# The answering model as the hub's settings read it: the installation's default, or chosen by name.
+DEFAULT_LOCAL_ANSWERING = {**LOCAL_ANSWERING, "installation_default": True}
+LOCAL_ANSWERING_BY_NAME = {**LOCAL_ANSWERING, "installation_default": False}
+CLOUD_ANSWERING_BY_NAME = {**CLOUD_ANSWERING, "installation_default": False}
 
 
 async def _models(hub: HubOverHttp, headers: dict | None = None):
@@ -125,7 +130,8 @@ async def test_a_new_hub_is_local_only_with_the_installations_defaults_and_may_c
     assert read.status_code == 200, read.text
     assert read.json() == {
         "policy": "local_only",
-        "answering_model": LOCAL_ANSWERING,
+        "answering_model": DEFAULT_LOCAL_ANSWERING,
+        "default_answering_model": LOCAL_ANSWERING,
         "embedding_model": LOCAL_EMBEDDING,
         "scan_model": None,
         "models": [
@@ -147,7 +153,10 @@ async def test_under_any_configured_provider_with_a_cloud_answering_model_the_ne
     events = await ask(client, hub, "After?")
 
     assert changed.status_code == 200, changed.text
-    assert (changed.json()["policy"], changed.json()["answering_model"]) == ("any_configured_provider", CLOUD_ANSWERING)
+    assert (changed.json()["policy"], changed.json()["answering_model"]) == (
+        "any_configured_provider",
+        CLOUD_ANSWERING_BY_NAME,
+    )
     assert [e["type"] for e in events] == ["token", "sources", "done"]
     assert client.providers.local.answering.received[-1] == "Before?"
     assert client.providers.cloud.answering.received[-1] == "After?"
@@ -178,7 +187,7 @@ async def test_returning_to_local_only_sets_the_answering_and_scans_models_to_th
     assert returned.status_code == 200, returned.text
     assert {k: returned.json()[k] for k in ("policy", "answering_model", "scan_model")} == {
         "policy": "local_only",
-        "answering_model": LOCAL_ANSWERING,
+        "answering_model": DEFAULT_LOCAL_ANSWERING,
         "scan_model": LOCAL_ANSWERING,
     }
     assert (await _models(hub)).json() == returned.json()
@@ -259,7 +268,55 @@ async def test_a_refused_choice_leaves_the_policy_set_in_the_same_request_unchan
 
     assert refused.status_code == 400, refused.text
     read = (await _models(hub)).json()
-    assert (read["policy"], read["answering_model"]) == ("any_configured_provider", CLOUD_ANSWERING)
+    assert (read["policy"], read["answering_model"]) == ("any_configured_provider", CLOUD_ANSWERING_BY_NAME)
+
+
+async def test_a_hub_following_the_default_answers_by_a_new_default_and_one_that_chose_the_default_by_name_keeps_it(
+    client,
+):
+    following = await _hub(client)
+    token = following.admin["Authorization"].removeprefix("Bearer ")
+    # Its hub administrator writes in it and asks.
+    by_name = HubOverHttp(client, (await create_hub(client, token, "Coffee"))["id"], *[following.admin] * 3)
+    for hub in (following, by_name):
+        await hub.create("Oolong is steeped at 90 degrees")
+        await _change(hub, policy="any_configured_provider")
+    await run_the_worker(client)
+    chosen = await _change(by_name, answering_model=LOCAL_ANSWERING)
+    assert (chosen.status_code, chosen.json()["answering_model"]) == (200, LOCAL_ANSWERING_BY_NAME)
+
+    client.providers.make_default_answering_model("cloud", "cloud-answering")
+    await ask(client, following, "Following?")
+    await ask(client, by_name, "By name?")
+
+    assert (await _models(following)).json()["answering_model"] == {**CLOUD_ANSWERING, "installation_default": True}
+    read = (await _models(by_name)).json()
+    assert (read["answering_model"], read["default_answering_model"]) == (LOCAL_ANSWERING_BY_NAME, CLOUD_ANSWERING)
+    assert client.providers.cloud.answering.received[-1] == "Following?"
+    assert client.providers.local.answering.received[-1] == "By name?"
+    assert "By name?" not in client.providers.cloud.received
+
+
+async def test_choosing_the_installations_default_after_a_model_by_name_returns_the_hub_to_following_the_default(
+    client,
+):
+    hub = await _hub(client)
+    await _change(hub, policy="any_configured_provider", answering_model=CLOUD_ANSWERING)
+
+    returned = await _change(hub, answering_model="installation_default")
+
+    assert (returned.status_code, returned.json()["answering_model"]) == (200, DEFAULT_LOCAL_ANSWERING)
+    client.providers.make_default_answering_model("cloud", "cloud-answering")
+    assert (await _models(hub)).json()["answering_model"] == {**CLOUD_ANSWERING, "installation_default": True}
+
+
+async def test_leaving_the_answering_model_out_leaves_it_as_it_is(client):
+    hub = await _hub(client)
+    await _change(hub, answering_model=LOCAL_ANSWERING)
+
+    changed = await _change(hub, scan_model=LOCAL_ANSWERING)
+
+    assert (changed.status_code, changed.json()["answering_model"]) == (200, LOCAL_ANSWERING_BY_NAME)
 
 
 async def _write_past_the_routes(client, hub: HubOverHttp, **row) -> None:
@@ -318,7 +375,11 @@ async def test_the_settings_are_refused_to_editors_and_viewers_non_members_and_a
         ("system administrator", system_administrator),
     ]:
         for method in ("read", "change"):
-            response = await (_models(hub, headers) if method == "read" else _change(hub, headers, policy="local_only"))
+            response = await (
+                _models(hub, headers)
+                if method == "read"
+                else _change(hub, headers, answering_model="installation_default")
+            )
             answers[who, method] = (response.status_code, response.json()["detail"])
 
     assert answers == {
@@ -339,9 +400,11 @@ async def test_in_an_archived_hub_the_settings_are_read_and_not_changed(client):
     async def while_archived() -> None:
         read = await _models(hub)
         refused = await _change(hub, policy="any_configured_provider")
+        default_refused = await _change(hub, answering_model="installation_default")
         editor_refused = await _change(hub, hub.editor, policy="any_configured_provider")
         assert read.status_code == 200, read.text
         assert (refused.status_code, refused.json()["detail"]) == (403, "Hub is read-only")
+        assert (default_refused.status_code, default_refused.json()["detail"]) == (403, "Hub is read-only")
         # The hub role is checked before the archive.
         assert (editor_refused.status_code, editor_refused.json()["detail"]) == (403, "Insufficient hub role")
 

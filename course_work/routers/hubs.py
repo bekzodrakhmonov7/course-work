@@ -10,7 +10,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from course_work.deps import get_current_user, get_db, get_hub_access, get_model_giver, get_now, require_admin
 from course_work.hub_access import HubAccess
 from course_work.services.ai.factory import Use
-from course_work.services.ai.model_giver import Choice, ModelGiver, ModelRefused, switched_off
+from course_work.services.ai.model_giver import Choice, ModelGiver, ModelRefused, stored_choice, switched_off
+from course_work.services.ai.providers import default
 from course_work.services.indexing import write_rebuild_work
 from course_work.services.maintenance import under_maintenance
 from course_work.hub_administrators import (
@@ -21,6 +22,7 @@ from course_work.hub_administrators import (
 )
 from course_work.models import Hub, HubMembership, HubRole, User
 from course_work.schemas import (
+    AnsweringModel,
     HubCreate,
     HubMemberPublic,
     HubMembershipAssign,
@@ -133,9 +135,13 @@ async def change_hub_models(
     try:
         if payload.policy is not None:
             model_giver.set_policy(hub, payload.policy)
-        for use, chosen in [(Use.answering, payload.answering_model), (Use.embedding, payload.embedding_model)]:
-            if chosen is not None:
-                model_giver.choose(hub, use, Choice(chosen.provider, chosen.name), off)
+        if payload.answering_model == "installation_default":
+            model_giver.choose(hub, Use.answering, None, off)
+        elif payload.answering_model is not None:
+            chosen = payload.answering_model
+            model_giver.choose(hub, Use.answering, Choice(chosen.provider, chosen.name), off)
+        if (chosen := payload.embedding_model) is not None:
+            model_giver.choose(hub, Use.embedding, Choice(chosen.provider, chosen.name), off)
         if "scan_model" in payload.model_fields_set:
             scan = payload.scan_model
             model_giver.choose(hub, Use.scan, scan and Choice(scan.provider, scan.name), off)
@@ -174,9 +180,13 @@ async def _hub_models(session: AsyncSession, hub: Hub, model_giver: ModelGiver) 
         return ModelChoice(**model_giver.chosen(hub, use)._asdict())
 
     maintenance = (await under_maintenance(session, model_giver, [hub.id])).get(hub.id)
+    default_answering = default(model_giver.providers, "answering")
     return HubModels(
         policy=hub.model_policy,
-        answering_model=named(Use.answering),
+        answering_model=AnsweringModel(
+            **named(Use.answering).model_dump(), installation_default=stored_choice(hub, Use.answering) is None
+        ),
+        default_answering_model=ModelChoice(provider=default_answering[0].name, name=default_answering[1].name),
         embedding_model=named(Use.embedding),
         scan_model=named(Use.scan) if hub.scan_model is not None else None,
         models=[
