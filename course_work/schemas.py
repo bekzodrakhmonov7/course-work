@@ -267,12 +267,6 @@ class AnsweringModel(ModelChoice):
     installation_default: bool
 
 
-class ReplacedModel(ModelChoice):
-    """A hub's model replaced because its provider was switched off: for what it was used, and its name then."""
-
-    use: Use
-
-
 class MaintenanceProgress(BaseModel):
     """How far the rebuild of a hub under maintenance has come, in current versions that have passages."""
 
@@ -294,9 +288,6 @@ class HubModels(BaseModel):
     models: list[RegisteredModel]
     # How far the rebuild by the embedding model has come; null while the hub is not under maintenance.
     maintenance: MaintenanceProgress | None
-    # The models replaced by the installation's defaults because their provider was switched off, as they were named,
-    # since its hub administrator last changed these settings.
-    replaced_models: list[ReplacedModel]
 
 
 class HubModelsChange(BaseModel):

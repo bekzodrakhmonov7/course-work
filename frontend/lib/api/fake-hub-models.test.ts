@@ -45,7 +45,6 @@ describe("the fake API keeps a hub's model policy and models, as the server does
       default_answering_model: LOCAL_ANSWERING,
       embedding_model: LOCAL_EMBEDDING,
       maintenance: null,
-      replaced_models: [],
     });
     expect(named(models.models)).toEqual(["local/local-answering", "local/bge-m3"]);
     await expect(as(editor).hubs.models(hub.id)).rejects.toMatchObject({ status: 403, message: "Insufficient hub role" });
@@ -163,19 +162,11 @@ describe("the fake API keeps a hub's model policy and models, as the server does
       answering_model: "installation_default",
       embedding_model: LOCAL_EMBEDDING,
       maintenance: { rebuilt: 0, left: 1 },
-      replaced_models: [
-        { use: "answering", ...CLOUD_ANSWERING },
-        { use: "embedding", ...CLOUD_EMBEDDING },
-      ],
     });
   });
 
-  it("forgets the replaced models at the next change, and refuses a change in an archived hub", async () => {
+  it("refuses a change in an archived hub", async () => {
     const { api, as, hub, hubAdministrator, systemAdministrator } = hubWithAPage();
-    api.state.hubModels[hub.id] = fakeHubModels({ replaced_models: [{ use: "answering", ...CLOUD_ANSWERING }] });
-
-    expect((await api.hubs.models(hub.id)).replaced_models).toEqual([{ use: "answering", ...CLOUD_ANSWERING }]);
-    expect((await api.hubs.changeModels(hub.id, { answering_model: LOCAL_ANSWERING })).replaced_models).toEqual([]);
 
     await as(systemAdministrator).hubs.archive(hub.id);
     as(hubAdministrator);

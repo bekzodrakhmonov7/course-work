@@ -11,6 +11,7 @@ import logging
 
 import pytest
 from sqlalchemy import update
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from course_work.models import Hub, ModelPolicy
 from course_work.services.ai.factory import Use
@@ -107,7 +108,6 @@ async def test_a_new_hub_is_local_only_with_the_installations_defaults_and_may_c
             {**LOCAL_EMBEDDING, "purpose": "embedding", "location": "on_premises"},
         ],
         "maintenance": None,
-        "replaced_models": [],
     }
 
 
@@ -439,25 +439,100 @@ async def test_in_an_archived_hub_the_settings_are_read_and_not_changed(client):
 # ---------- the record ----------
 
 
-async def test_each_change_is_written_as_a_security_event_with_who_and_when(client, caplog):
+def _records(caplog) -> list[dict]:
+    """The records of model changes written, each as its fields."""
+    return [r.model_change for r in caplog.records if hasattr(r, "model_change")]
+
+
+async def test_a_save_that_changes_nothing_writes_no_record(client, caplog):
     hub = await _hub(client)
     caplog.set_level(logging.WARNING)
 
-    await _change(hub, policy="any_configured_provider", answering_model=CLOUD_ANSWERING)
+    saves = [
+        await _change(hub),
+        await _change(hub, answering_model="installation_default"),
+        await _change(hub, policy="local_only", answering_model="installation_default"),
+    ]
+
+    assert [s.status_code for s in saves] == [200] * 3
+    assert _records(caplog) == []
+
+
+async def test_a_real_change_of_the_answering_model_writes_one_record_with_before_after_who_and_when(client, caplog):
+    hub = await _hub(client)
+    await _change(hub, policy="any_configured_provider")
+    caplog.clear()
+    caplog.set_level(logging.WARNING)
+
+    client.clock.pass_(hours=1)
+    await _change(hub, answering_model=CLOUD_ANSWERING)
     first_at = client.clock.now.isoformat()
+    await _change(hub, answering_model=CLOUD_ANSWERING)
     client.clock.pass_(hours=1)
-    await _change(hub, answering_model=LOCAL_ANSWERING)
+    await _change(hub, policy="any_configured_provider", answering_model=LOCAL_ANSWERING)
     second_at = client.clock.now.isoformat()
-    await _change(hub, answering_model={"provider": "local", "name": "no-such-model"})
     client.clock.pass_(hours=1)
-    await _change(hub, embedding_model={"provider": "cloud", "name": "cloud-embedding"})
+    await _change(hub, answering_model="installation_default")
     third_at = client.clock.now.isoformat()
 
-    assert [r.getMessage() for r in caplog.records if r.getMessage().startswith("Model settings")] == [
-        f"Model settings of hub {hub.id} changed by 'admin@example.com' at {first_at}: policy any_configured_provider, "
-        "answering model cloud/cloud-answering, embedding model local/fake-embedding",
-        f"Model settings of hub {hub.id} changed by 'admin@example.com' at {second_at}: policy any_configured_provider, "
-        "answering model local/local-answering, embedding model local/fake-embedding",
-        f"Model settings of hub {hub.id} changed by 'admin@example.com' at {third_at}: policy any_configured_provider, "
-        "answering model local/local-answering, embedding model cloud/cloud-embedding",
+    by = {"hub_id": str(hub.id), "setting": "answering_model", "by": "admin@example.com"}
+    assert _records(caplog) == [
+        {**by, "before": "installation_default", "after": "cloud/cloud-answering", "at": first_at},
+        # The installation's default, chosen by name, is a change of its own.
+        {**by, "before": "cloud/cloud-answering", "after": "local/local-answering", "at": second_at},
+        {**by, "before": "local/local-answering", "after": "installation_default", "at": third_at},
     ]
+
+
+async def test_a_change_of_the_policy_writes_a_record_of_it_and_of_each_model_it_changed(client, caplog):
+    hub = await _hub(client)
+    await _change(hub, policy="any_configured_provider", answering_model=CLOUD_ANSWERING)
+    caplog.clear()
+    caplog.set_level(logging.WARNING)
+
+    await _change(hub, policy="local_only")
+
+    at = client.clock.now.isoformat()
+    by = {"hub_id": str(hub.id), "by": "admin@example.com", "at": at}
+    assert _records(caplog) == [
+        {**by, "setting": "policy", "before": "any_configured_provider", "after": "local_only"},
+        {**by, "setting": "answering_model", "before": "cloud/cloud-answering", "after": "installation_default"},
+    ]
+
+
+async def test_a_change_refused_by_the_policy_or_the_permission_check_writes_no_record(client, caplog):
+    hub = await _hub(client)
+    outsider = signed_in(await add_user(client, "outsider@example.com"))
+    caplog.set_level(logging.WARNING)
+
+    refused = [
+        await _change(hub, answering_model=CLOUD_ANSWERING),
+        await _change(hub, policy="any_configured_provider", answering_model={"provider": "local", "name": "no"}),
+        await _change(hub, hub.editor, answering_model=LOCAL_ANSWERING),
+        await _change(hub, hub.viewer, answering_model=LOCAL_ANSWERING),
+        await _change(hub, outsider, answering_model=LOCAL_ANSWERING),
+    ]
+
+    async def while_archived() -> None:
+        refused.append(await _change(hub, answering_model=LOCAL_ANSWERING))
+
+    await _archive_and_bring_back(hub, while_archived)
+    assert [r.status_code for r in refused] == [400, 400, 403, 403, 403, 403]
+    assert _records(caplog) == []
+
+
+async def test_a_change_whose_transaction_fails_writes_no_record_and_changes_nothing(client, caplog, monkeypatch):
+    hub = await _hub(client)
+    before = (await _models(hub)).json()
+    caplog.set_level(logging.WARNING)
+
+    async def failing(self) -> None:
+        raise ConnectionError("the database went away")
+
+    monkeypatch.setattr(AsyncSession, "commit", failing)
+    with pytest.raises(ConnectionError):
+        await _change(hub, policy="any_configured_provider", answering_model=CLOUD_ANSWERING)
+    monkeypatch.undo()
+
+    assert _records(caplog) == []
+    assert (await _models(hub)).json() == before

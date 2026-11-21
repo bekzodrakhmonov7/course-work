@@ -124,13 +124,15 @@ async def change_hub_models(
     is not archived. A model the policy does not permit, or not registered for the use, is refused with 400. A change
     of the answering model takes effect with the next question and the next scan, and an answer that is arriving finishes. A change of the embedding model, by choosing another or by
     returning to "local only" from a cloud one, writes rebuild work for every current version of the hub, which puts
-    it under maintenance, in the same act; so does another one chosen during the maintenance."""
+    it under maintenance, in the same act; so does another one chosen during the maintenance. Only a setting whose
+    stored value the change changed is recorded, once it is committed; a refused or failed change records nothing."""
     hub = (await hub_access.attend_to(hub_id)).hub
     # Locked before the switched-off providers are read: a provider switched off meanwhile resets the hub after this
     # change is committed, or is read here and refused.
     await session.refresh(hub, with_for_update=True)
     off = await switched_off(session)
     embedding = model_giver.chosen(hub, Use.embedding)
+    before = _stored_settings(hub)
     try:
         if payload.policy is not None:
             model_giver.set_policy(hub, payload.policy)
@@ -143,28 +145,44 @@ async def change_hub_models(
             model_giver.choose(hub, Use.embedding, Choice(chosen.provider, chosen.name), off)
     except ModelRefused as refused:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(refused)) from refused
-    hub.replaced_models = []
     if model_giver.chosen(hub, Use.embedding) != embedding:
         # The hub's row first: a worker making passages by the old model holds it until they are committed, and the
         # versions read after it include whatever that worker made current.
         await session.flush()
         await write_rebuild_work(session, now(), hub_id)
     models = await _hub_models(session, hub, model_giver)
-    by = current_user.email  # read before the commit
+    after = _stored_settings(hub)
+    by, at = current_user.email, now().isoformat()  # read before the commit
     await session.commit()
-    # A security event, written as the others are until the wiki keeps a record of them (FR-21).
-    logger.warning(
-        "Model settings of hub %s changed by %r at %s: policy %s, answering model %s/%s, embedding model %s/%s",
-        hub_id,
-        by,
-        now().isoformat(),
-        models.policy.value,
-        models.answering_model.provider,
-        models.answering_model.name,
-        models.embedding_model.provider,
-        models.embedding_model.name,
-    )
+    # A security event for each stored value the change changed, written once the change is committed, as the others
+    # are until the wiki keeps a record of them (SR-14).
+    for setting in after:
+        if before[setting] == after[setting]:
+            continue
+        change = {"hub_id": str(hub_id), "setting": setting, "before": before[setting], "after": after[setting]}
+        logger.warning(
+            "Model settings of hub %s: %s changed from %s to %s by %r at %s",
+            *change.values(),
+            by,
+            at,
+            extra={"model_change": {**change, "by": by, "at": at}},
+        )
     return models
+
+
+def _stored_settings(hub: Hub) -> dict[str, str]:
+    """The hub's model settings as its row stores them, each named for the record of a change: a model by provider
+    and name, or "installation_default" where the row names none."""
+
+    def stored(use: Use) -> str:
+        choice = stored_choice(hub, use)
+        return "installation_default" if choice is None else f"{choice.provider}/{choice.name}"
+
+    return {
+        "policy": hub.model_policy.value,
+        "answering_model": stored(Use.answering),
+        "embedding_model": stored(Use.embedding),
+    }
 
 
 async def _hub_models(session: AsyncSession, hub: Hub, model_giver: ModelGiver) -> HubModels:
@@ -187,7 +205,6 @@ async def _hub_models(session: AsyncSession, hub: Hub, model_giver: ModelGiver) 
             for p, m in model_giver.choosable(hub.model_policy, await switched_off(session))
         ],
         maintenance=maintenance and MaintenanceProgress(rebuilt=maintenance.rebuilt, left=maintenance.left),
-        replaced_models=hub.replaced_models,
     )
 
 

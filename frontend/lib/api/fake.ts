@@ -34,7 +34,6 @@ import type {
   MyHubRole,
   NeedsAttentionEntry,
   RegisteredModel,
-  ReplacedModel,
   UserBrief,
   PagePublic,
   PageVersionPublic,
@@ -399,7 +398,6 @@ export function fakeHubModels(overrides: Partial<FakeHubModels> = {}): FakeHubMo
     answering_model: "installation_default",
     embedding_model: { provider: "local", name: "bge-m3" },
     maintenance: null,
-    replaced_models: [],
     ...overrides,
   };
 }
@@ -1337,7 +1335,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         if (isArchived(hubId)) throw new ApiError("Hub is read-only", 403);
         const was = modelsOf(hubId);
         // Worked on a copy: a refusal changes nothing, as the server rolls the request back.
-        const next: FakeHubModels = { ...structuredClone(was), replaced_models: [] };
+        const next: FakeHubModels = structuredClone(was);
         if (change.policy) {
           next.policy = change.policy;
           if (change.policy === "local_only") {
@@ -1766,26 +1764,15 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         }
         provider.switched_on = false;
         provider.hubs = { answering: 0, embedding: 0 };
-        // Each hub that used it gets the installation's default there and remembers what was replaced, a hub it
-        // indexed going under maintenance, as the server does.
+        // Each hub that used it gets the installation's default there, a hub it indexed going under maintenance, as
+        // the server does.
         for (const [hubId, models] of Object.entries(state.hubModels)) {
-          const replaced: ReplacedModel[] = [];
           // A replaced answering model follows the default, as the server keeps it.
-          const answering = answeringOf(models);
-          if (answering.provider === name) {
-            replaced.push({ use: "answering", ...answering });
-            models.answering_model = "installation_default";
+          if (answeringOf(models).provider === name) models.answering_model = "installation_default";
+          if (models.embedding_model.provider === name) {
+            models.embedding_model = defaultOf("embedding");
+            models.maintenance = rebuildOf(hubId);
           }
-          for (const [use, key, purpose] of [
-            ["embedding", "embedding_model", "embedding"],
-          ] as const) {
-            const model = models[key];
-            if (model?.provider !== name) continue;
-            replaced.push({ use, ...model });
-            models[key] = defaultOf(purpose);
-            if (use === "embedding") models.maintenance = rebuildOf(hubId);
-          }
-          models.replaced_models.push(...replaced);
         }
         return structuredClone(provider);
       },

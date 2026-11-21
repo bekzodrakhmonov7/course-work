@@ -191,11 +191,6 @@ export interface AnsweringModel extends ModelChoice {
   installation_default: boolean;
 }
 
-/** A hub's model replaced by the installation's default because its provider was switched off, as it was named. */
-export interface ReplacedModel extends ModelChoice {
-  use: "answering" | "embedding";
-}
-
 /** How far the rebuild of a hub under maintenance has come, in current versions that have passages. */
 export interface MaintenanceProgress {
   rebuilt: number;
@@ -213,8 +208,6 @@ export interface HubModels {
   models: RegisteredModel[];
   /** Null while the hub is not under maintenance. */
   maintenance: MaintenanceProgress | null;
-  /** Emptied by the hub administrator's next change. */
-  replaced_models: ReplacedModel[];
 }
 
 /** What a hub administrator changes; what is left out stays. The policy is applied first. */

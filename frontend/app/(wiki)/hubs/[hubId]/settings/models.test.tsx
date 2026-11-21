@@ -193,24 +193,16 @@ describe("the Models section of the hub's settings", () => {
     expect(dialog().queryByText(/rebuilt/)).toBeNull();
   });
 
-  it("never offers a switched-off provider's models, and marks a replaced model until the settings are changed", async () => {
-    const replaced = { use: "answering" as const, ...CLOUD_ANSWERING };
-    const { api } = renderSettings({
-      models: fakeHubModels({ policy: "any_configured_provider", replaced_models: [replaced] }),
-    });
+  it("never offers a switched-off provider's models, and marks no model as replaced", async () => {
+    const { api } = renderSettings({ models: fakeHubModels({ policy: "any_configured_provider" }) });
     api.state.providers = [
       { name: "cloud", location: "cloud", models: [], switched_on: false, hubs: { answering: 0, embedding: 0 } },
     ];
     const models = await section();
 
-    const mark = 'Replaced: "cloud-answering" of provider "cloud", whose provider was switched off.';
-    expect(models.getByText(mark)).toBeTruthy();
     expect(offered("Answering model", models)).toEqual([DEFAULT_ENTRY, "local-answering (local, on-premises)"]);
     expect(offered("Embedding model", models)).toEqual(["bge-m3 (local, on-premises)"]);
-
-    choose("Model policy", "Local only", models);
-    fireEvent.click(dialog().getByRole("button", { name: "Change" }));
-    await waitFor(() => expect(models.queryByText(mark)).toBeNull());
+    expect(models.queryByText(/Replaced/)).toBeNull();
   });
 
   it("is read-only in an archived hub", async () => {
