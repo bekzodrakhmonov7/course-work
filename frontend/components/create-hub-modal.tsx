@@ -7,7 +7,8 @@ import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { useResource } from "@/components/ui/use-resource";
 import { useApiClient } from "@/components/shell";
-import type { HubPublic, ModelChoice, ModelPolicy, ProviderPublic } from "@/lib/api";
+import type { HubPublic, ModelPolicy, ProviderPublic } from "@/lib/api";
+import { INSTALLATION_DEFAULT, POLICY_LABELS, keyOf, modelNameWhere, modelOf } from "@/lib/models";
 import { activeUserOptions } from "@/lib/user-options";
 
 interface CreateHubModalProps {
@@ -16,32 +17,34 @@ interface CreateHubModalProps {
   onCreated: (hub: HubPublic, hubAdministratorId: string) => void;
 }
 
-export const POLICY_LABELS: Record<ModelPolicy, string> = {
-  local_only: "Local only",
-  any_configured_provider: "Any configured provider",
-};
 const POLICIES = (Object.keys(POLICY_LABELS) as ModelPolicy[]).map((value) => ({ value, label: POLICY_LABELS[value] }));
-// The entry of the installation's default embedding model, a value no model's key takes.
-const INSTALLATION_DEFAULT = "";
 
-// A model as a select's value: its provider's name and its own, either of which may hold any character.
-const keyOf = (model: ModelChoice): string => JSON.stringify([model.provider, model.name]);
-const modelOf = (key: string): ModelChoice => {
-  const [provider, name] = JSON.parse(key) as [string, string];
-  return { provider, name };
-};
-/** The embedding models of the providers switched on, each by name. */
-const embeddingOptions = (providers: ProviderPublic[]) =>
-  providers
+/**
+ * The entries of the embedding models: the installation's default first, named, then each cloud embedding model of a
+ * provider switched on, by name. The default is the only on-premises embedding model the wiki starts with, so it is
+ * listed once.
+ */
+const embeddingEntries = (providers: ProviderPublic[]) => {
+  const byName = providers
     .filter((p) => p.switched_on)
     .flatMap((p) =>
       p.models
         .filter((m) => m.purpose === "embedding")
-        .map((m) => ({
-          value: keyOf({ provider: p.name, name: m.name }),
-          label: `${m.name} (${p.name}, ${p.location === "on_premises" ? "on-premises" : "cloud"})`,
-        }))
+        .map((m) => ({ model: { provider: p.name, name: m.name }, location: p.location }))
     );
+  const theDefault = byName.find((m) => m.location === "on_premises");
+  return [
+    {
+      value: INSTALLATION_DEFAULT,
+      label: theDefault
+        ? `The installation's default: ${modelNameWhere(theDefault.model, theDefault.location)}`
+        : "The installation's default",
+    },
+    ...byName
+      .filter((m) => m.location !== "on_premises")
+      .map((m) => ({ value: keyOf(m.model), label: modelNameWhere(m.model, m.location) })),
+  ];
+};
 
 /**
  * Mount only while open; the fields reset by unmounting.
@@ -152,10 +155,7 @@ export function CreateHubModal({ onClose, onCreated }: CreateHubModalProps) {
       {policy === "any_configured_provider" ? (
         <Select
           label="Embedding model"
-          options={[
-            { value: INSTALLATION_DEFAULT, label: "The installation's default" },
-            ...embeddingOptions(providers.data ?? []),
-          ]}
+          options={embeddingEntries(providers.data ?? [])}
           value={embeddingModel}
           onChange={(e) => setEmbeddingModel(e.target.value)}
           error={providers.error?.message}

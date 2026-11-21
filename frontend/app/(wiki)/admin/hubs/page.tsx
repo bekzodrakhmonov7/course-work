@@ -13,10 +13,10 @@ import { ErrorBanner } from "@/components/ui/error-banner";
 import { Table, Thead, Tbody, Tr, Th, Td } from "@/components/ui/table";
 import { useResource } from "@/components/ui/use-resource";
 import type { ApiClient, HubDirectoryEntry } from "@/lib/api";
+import { POLICY_LABELS, modelName } from "@/lib/models";
 import { canSeeAdminArea, isArchived } from "@/lib/permissions";
 import { formatDate } from "@/lib/utils";
 import { activeUserOptions } from "@/lib/user-options";
-import { POLICY_LABELS } from "@/components/create-hub-modal";
 
 /**
  * The hub directory: every hub, for system administrators. It shows a hub's name, description, model policy and
@@ -99,7 +99,7 @@ export default function HubDirectoryPage() {
                     </Td>
                     <Td className="text-[#434655]">{hub.description || "—"}</Td>
                     <Td className="text-[#434655]">{POLICY_LABELS[hub.policy]}</Td>
-                    <Td className="text-[#434655]">{`${hub.embedding_model.name} (${hub.embedding_model.provider})`}</Td>
+                    <Td className="text-[#434655]">{modelName(hub.embedding_model)}</Td>
                     <Td>
                       {hub.has_active_hub_administrator ? (
                         <span className="inline-flex items-center rounded-full bg-[#DBE1FF] px-2.5 py-0.5 text-[12px] font-semibold text-[#2563EB]">

@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { POLICY_LABELS } from "@/components/create-hub-modal";
 import { useActiveHub, useApiClient } from "@/components/shell";
 import { ErrorBanner } from "@/components/ui/error-banner";
 import { Input } from "@/components/ui/input";
@@ -9,22 +8,12 @@ import { Select } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import { useAsyncAction } from "@/components/ui/use-async-action";
 import { useResource } from "@/components/ui/use-resource";
-import type { HubModels, HubModelsChange, ModelChoice, RegisteredModel } from "@/lib/api";
+import type { HubModels, HubModelsChange, RegisteredModel } from "@/lib/api";
+import { INSTALLATION_DEFAULT, POLICY_LABELS, keyOf, modelName, modelNameWhere, modelOf } from "@/lib/models";
 import { isArchived } from "@/lib/permissions";
 
-// A model as a select's value: its provider's name and its own, either of which may hold any character.
-const keyOf = (model: ModelChoice): string => JSON.stringify([model.provider, model.name]);
-const modelOf = (key: string): ModelChoice => {
-  const [provider, name] = JSON.parse(key) as [string, string];
-  return { provider, name };
-};
-// The entry of the installation's default, a value no model's key takes.
-const INSTALLATION_DEFAULT = "installation_default";
 const optionsFor = (models: RegisteredModel[]) =>
-  models.map((m) => ({
-    value: keyOf(m),
-    label: `${m.name} (${m.provider}, ${m.location === "on_premises" ? "on-premises" : "cloud"})`,
-  }));
+  models.map((m) => ({ value: keyOf(m), label: modelNameWhere(m, m.location) }));
 
 /**
  * The hub's model policy and its answering and embedding models, for its hub administrators (FR-18). The policy and
@@ -95,7 +84,7 @@ export function ModelsSection() {
             })
           }
         />
-        <Input label="Embedding model" value={`${current.embedding_model.name} (${current.embedding_model.provider})`} readOnly />
+        <Input label="Embedding model" value={modelName(current.embedding_model)} readOnly />
       </div>
     </Frame>
   );

@@ -141,12 +141,12 @@ describe("CreateHubModal", () => {
     fireEvent.click(screen.getByRole("button", { name: "Allow any configured provider" }));
     expect(policyPicker().value).toBe("any_configured_provider");
     const embedding = (await screen.findByLabelText("Embedding model")) as HTMLSelectElement;
+    // The default, the only on-premises embedding model, is listed once.
     expect([...embedding.options].map((o) => o.textContent)).toEqual([
-      "The installation's default",
-      "bge-m3 (local, on-premises)",
+      "The installation's default: bge-m3 (local, on-premises)",
       "cloud-embedding (cloud, cloud)",
     ]);
-    fireEvent.change(embedding, { target: { value: embedding.options[2].value } });
+    fireEvent.change(embedding, { target: { value: embedding.options[1].value } });
     fireEvent.click(submitButton());
 
     await waitFor(() => expect(onClose).toHaveBeenCalled());
