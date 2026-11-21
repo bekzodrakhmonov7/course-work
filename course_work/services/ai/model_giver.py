@@ -166,8 +166,13 @@ class ModelGiver:
         """Whether the hub is without its embedding model, the providers in `off` switched off: the model is no longer
         registered, or not permitted, its provider switched off among them (GLOSSARY "Hub without its embedding
         model"). Derived at every call, never stored."""
+        return self.is_without(hub.model_policy, stored_choice(hub, Use.embedding), off)
+
+    def is_without(self, policy: ModelPolicy, embedding: Choice | None, off: frozenset[str]) -> bool:
+        """`is_without_embedding_model` for a hub under `policy` whose row names `embedding`, or none for the
+        installation's default."""
         try:
-            self._permitted(hub.model_policy, self.chosen(hub, Use.embedding), Use.embedding, off)
+            self._permitted(policy, embedding or default_choice(self.providers, Use.embedding), Use.embedding, off)
         except ModelRefused:
             return True
         return False
