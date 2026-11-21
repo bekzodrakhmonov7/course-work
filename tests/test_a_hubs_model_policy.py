@@ -351,7 +351,8 @@ async def _a_save_after_the_default_answering_model_is_replaced_becomes_current(
 
     assert (await hub.states(hub.page_id, hub.editor))[0] == (3, "done")
     assert client.providers.local.scan.asked[-1] == "Assam is steeped at 100 degrees"
-    assert (await _models(hub)).json()["answering_model"] == {"provider": "local", "name": "qwen3"}
+    answering = {"provider": "local", "name": "qwen3", "installation_default": True}
+    assert (await _models(hub)).json()["answering_model"] == answering
 
 
 async def _a_hub_that_answered_by_the_cloud(client) -> HubOverHttp:

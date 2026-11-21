@@ -80,7 +80,7 @@ describe("the fake API keeps a hub's model policy and models, as the server does
     });
 
     expect(named(anyProvider.models)).toEqual(["local/local-answering", "local/bge-m3"]);
-    expect((await api.hubs.models(hub.id)).answering_model).toEqual(LOCAL_ANSWERING);
+    expect((await api.hubs.models(hub.id)).answering_model).toEqual({ ...LOCAL_ANSWERING, installation_default: true });
   });
 
   it("refuses a cloud model under local only", async () => {
