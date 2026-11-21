@@ -48,7 +48,7 @@ from course_work.services.indexing import (
     write_rebuild_work,
 )
 from course_work.services.ai.factory import Use
-from course_work.services.ai.model_giver import ModelGiver, switched_off
+from course_work.services.ai.model_giver import ModelGiver, record_change, switched_off
 from course_work.services.ai.providers import Provider
 from course_work.services.switching_providers import hubs_by_provider, switch_off, switch_on
 from course_work.services.pages import restorable_days, set_restorable_days
@@ -298,19 +298,23 @@ async def switch_provider_off(
     model_giver: ModelGiver = Depends(get_model_giver),
     now: Callable[[], datetime] = Depends(get_now),
 ) -> ProviderPublic:
-    """Switch a cloud provider off: from the next request no hub uses it. In the same act every hub that answers, and
-    so scans, by it gets the installation's default answering model; a hub indexed by it keeps its embedding model and
-    is without it while the provider is off. The on-premises provider is refused with 400."""
+    """Switch a cloud provider off: from the next request no hub uses it, nor any work begun before, a large document
+    being sent in batches. In the same act every hub that answers, and so scans, by it gets the installation's default
+    answering model, recorded for each hub; a hub indexed by it keeps its embedding model and is without it while the
+    provider is off. The on-premises provider is refused with 400."""
     provider = _provider(model_giver, name)
     if provider.location != "cloud":
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="An on-premises provider cannot be switched off"
         )
     by, at = current_user.email, now()  # read before the commit
-    await switch_off(session, model_giver, provider, current_user, at)
+    given_the_default = await switch_off(session, model_giver, provider, current_user, at)
     await session.commit()
-    # A security event, written as the others are until the wiki keeps a record of them (FR-21).
+    # Security events, written once the switch is committed, as the others are until the wiki keeps a record of them
+    # (FR-21, SR-14).
     logger.warning("Provider %r switched off by %r at %s", name, by, at.isoformat())
+    for hub_id, before in given_the_default:
+        record_change(hub_id, "answering_model", before, "installation_default", by, at.isoformat())
     return await _provider_entry(session, model_giver, name)
 
 

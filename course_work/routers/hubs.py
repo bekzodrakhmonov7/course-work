@@ -10,7 +10,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from course_work.deps import get_current_user, get_db, get_hub_access, get_model_giver, get_now, require_admin
 from course_work.hub_access import HubAccess
 from course_work.services.ai.factory import Use
-from course_work.services.ai.model_giver import Choice, ModelGiver, ModelRefused, stored_choice, switched_off
+from course_work.services.ai.model_giver import (
+    Choice,
+    ModelGiver,
+    ModelRefused,
+    record_change,
+    stored_choice,
+    stored_name,
+    switched_off,
+)
 from course_work.services.ai.providers import default
 from course_work.hub_administrators import (
     get_user_to_add_by_email,
@@ -66,7 +74,7 @@ async def create_hub(
     creation = {
         "hub_id": str(hub.id),
         "policy": hub.model_policy.value,
-        "embedding_model": _stored(hub, Use.embedding),
+        "embedding_model": stored_name(hub, Use.embedding),
         "by": current_user.email,
         "at": now().isoformat(),
     }  # read before the commit
@@ -163,33 +171,17 @@ async def change_hub_models(
     after = _stored_settings(hub)
     by, at = current_user.email, now().isoformat()  # read before the commit
     await session.commit()
-    # A security event for each stored value the change changed, written once the change is committed, as the others
-    # are until the wiki keeps a record of them (SR-14).
+    # A security event for each stored value the change changed, written once the change is committed.
     for setting in after:
-        if before[setting] == after[setting]:
-            continue
-        change = {"hub_id": str(hub_id), "setting": setting, "before": before[setting], "after": after[setting]}
-        logger.warning(
-            "Model settings of hub %s: %s changed from %s to %s by %r at %s",
-            *change.values(),
-            by,
-            at,
-            extra={"model_change": {**change, "by": by, "at": at}},
-        )
+        if before[setting] != after[setting]:
+            record_change(hub_id, setting, before[setting], after[setting], by, at)
     return models
-
-
-def _stored(hub: Hub, use: Use) -> str:
-    """The hub's model for `use` as its row stores it, named for a record: a model by provider and name, or
-    "installation_default" where the row names none."""
-    choice = stored_choice(hub, use)
-    return "installation_default" if choice is None else f"{choice.provider}/{choice.name}"
 
 
 def _stored_settings(hub: Hub) -> dict[str, str]:
     """The hub's model settings a hub administrator changes, as its row stores them, each named for the record of a
     change."""
-    return {"answering_model": _stored(hub, Use.answering)}
+    return {"answering_model": stored_name(hub, Use.answering)}
 
 
 async def _hub_models(session: AsyncSession, hub: Hub, model_giver: ModelGiver) -> HubModels:

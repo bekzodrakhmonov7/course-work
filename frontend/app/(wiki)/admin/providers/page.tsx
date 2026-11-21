@@ -139,7 +139,7 @@ export default function ProvidersPage() {
   );
 }
 
-/** What switching the provider off would do, in the three counts, sent only once confirmed. */
+/** What switching the provider off would do, in the two counts, sent only once confirmed. */
 function SwitchOffModal({
   provider,
   onClose,
@@ -178,7 +178,10 @@ function SwitchOffModal({
       <ErrorBanner message={countsRes.error?.message ?? ""} />
       {counts ? (
         <div className="space-y-2 text-sm text-[#434655]">
-          <p>From the next request no hub uses {provider.name}, and hub administrators cannot choose its models.</p>
+          <p>
+            Once you confirm, nothing more is sent to {provider.name}, not even by indexing already under way, and hub
+            administrators cannot choose its models.
+          </p>
           <ul className="list-disc space-y-1 pl-5">
             <li>
               {`${howMany(counts.answering, "hub")} ${counts.answering === 1 ? "answers" : "answer"} by it`}: it gets
@@ -233,8 +236,8 @@ function SwitchOnModal({
       errorFallback="Failed to switch the provider on"
     >
       <p className="text-sm text-[#434655]">
-        No hub changes: hub administrators may choose its models again, and a hub uses them only once its hub
-        administrator chooses them.
+        No hub&apos;s answering model changes: hub administrators may choose its models again, and a hub answers by
+        them only once its hub administrator chooses them. Hubs indexed by it take questions again on their own.
       </p>
     </FormModal>
   );

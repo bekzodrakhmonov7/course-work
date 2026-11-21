@@ -5,16 +5,27 @@ whose names start with an underscore are its implementation.
 """
 
 from ._extractor import DoclingExtractor, ExtractionError
-from ._index import NO_TEXT_IN_FILE, UNREADABLE_FILE, UNREADABLE_PAGE, WITHOUT_EMBEDDING_MODEL, SearchIndex, SyncOutcome
+from ._index import (
+    EMBEDDING_BATCH,
+    NO_TEXT_IN_FILE,
+    SCAN_BATCH,
+    UNREADABLE_FILE,
+    UNREADABLE_PAGE,
+    WITHOUT_EMBEDDING_MODEL,
+    SearchIndex,
+    SyncOutcome,
+)
 from ._ranking import Found, Passage
 from ._words import words
 
 __all__ = [
     "DoclingExtractor",
+    "EMBEDDING_BATCH",
     "ExtractionError",
     "Found",
     "NO_TEXT_IN_FILE",
     "Passage",
+    "SCAN_BATCH",
     "SearchIndex",
     "SyncOutcome",
     "UNREADABLE_FILE",
