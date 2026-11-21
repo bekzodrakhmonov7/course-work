@@ -674,7 +674,7 @@ class AiNoticeAcknowledgment(Base):
     """A user's "I understand" of the AI notice: who, when, and which notice they were shown (GLOSSARY "AI notice").
 
     Written once and never changed; one for the whole wiki each time a user acknowledges, not one per hub or chat
-    session.
+    session. The worker removes it once it is not its user's latest and no question record asked under it remains.
     """
 
     __tablename__ = "ai_notice_acknowledgments"
