@@ -23,6 +23,7 @@ async def _run() -> None:
     from course_work.database import AsyncSessionLocal, engine
     from course_work.services.ai.model_giver import ModelGiver
     from course_work.services.ai.providers import installation_providers
+    from course_work.services.at_start import at_start
     from course_work.services.search_index import DoclingExtractor, SearchIndex
     from course_work.services.storage import get_storage_service
 
@@ -36,6 +37,8 @@ async def _run() -> None:
     now = partial(datetime.now, UTC)
     worker = IndexingWorker(session_factory=AsyncSessionLocal, search_index=search_index, now=now)
     try:
+        # As the API does when it starts; whichever starts second finds nothing left to replace.
+        await at_start(AsyncSessionLocal, model_giver, now)
         await asyncio.gather(worker.run(), keep_removing(AsyncSessionLocal, now))
     finally:
         await engine.dispose()

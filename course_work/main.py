@@ -1,3 +1,7 @@
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime
+from functools import partial
+
 import uvicorn
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -17,6 +21,7 @@ from course_work.services import attachments as attachment_rules
 from course_work.services import invitations as invitation_rules
 from course_work.services.ai.model_giver import ModelGiver
 from course_work.services.ai.providers import installation_providers
+from course_work.services.at_start import at_start
 from course_work.services.lockouts import LockedOut, UnlockLinkNotValid
 from course_work.services.pages import NotFound, PageError
 from course_work.services.password_resets import ResetLinkNotValid
@@ -55,8 +60,15 @@ def create_app() -> FastAPI:
     settings.validate_runtime_security()
     model_giver = ModelGiver(installation_providers(), AsyncSessionLocal)
 
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        # Read from the state when the API starts: tests put their own database and fakes there.
+        await at_start(app.state.sessions, app.state.model_giver, app.state.now)
+        yield
+
     is_dev = settings.environment == "development"
     app = FastAPI(
+        lifespan=lifespan,
         title=settings.app_name,
         docs_url="/docs" if is_dev else None,
         redoc_url="/redoc" if is_dev else None,
@@ -64,6 +76,8 @@ def create_app() -> FastAPI:
     )
     app.state.limiter = limiter
     app.state.model_giver = model_giver
+    app.state.sessions = AsyncSessionLocal
+    app.state.now = partial(datetime.now, UTC)
     app.state.search_index = SearchIndex(
         session_factory=AsyncSessionLocal,
         extractor=DoclingExtractor(),
