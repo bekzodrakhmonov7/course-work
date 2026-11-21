@@ -797,3 +797,31 @@ class HurryResponse(BaseModel):
 
 # Resolve forward references (PagePublic references AttachmentPublic above).
 PagePublic.model_rebuild()
+
+
+class AiNoticePublic(BaseModel):
+    """The AI notice as the caller is shown it: its version, the period of question records it names, its text, and
+    whether the caller has acknowledged it."""
+
+    version: int
+    kept_days: int
+    title: str
+    points: list[str]
+    acknowledged: bool
+
+
+class AiNoticeAcknowledgmentCreate(BaseModel):
+    """The notice the caller was shown when they pressed "I understand": its version and the period it named."""
+
+    version: int
+    kept_days: int
+
+
+class AiNoticeAcknowledgmentPublic(BaseModel):
+    """An acknowledgment of the AI notice as its user is given it back."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    acknowledged_at: datetime
+    version: int
+    kept_days: int

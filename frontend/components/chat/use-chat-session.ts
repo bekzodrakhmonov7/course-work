@@ -12,6 +12,8 @@ export interface UseChatSessionOptions {
    * URL, so it decides how `?session=` follows; the sidebar is told here.
    */
   onSessionCreated?: (session: ChatSessionPublic) => void;
+  /** Called with the error when a send fails; the error is also shown as `error`. */
+  onSendFailed?: (err: unknown) => void;
 }
 
 export interface ChatSessionHandle {
@@ -49,6 +51,8 @@ export function useChatSession(
   statusRef.current = state.status;
   const onCreatedRef = useRef(options.onSessionCreated);
   onCreatedRef.current = options.onSessionCreated;
+  const onFailedRef = useRef(options.onSendFailed);
+  onFailedRef.current = options.onSendFailed;
   const abortRef = useRef<AbortController | null>(null);
   const loadTicketRef = useRef(0);
 
@@ -111,6 +115,7 @@ export function useChatSession(
       } catch (err) {
         if (controller.signal.aborted) return;
         dispatch({ type: "failed", error: describeError(err, "Failed to send message") });
+        onFailedRef.current?.(err);
       }
     },
     [api, hubId, chatSessions]

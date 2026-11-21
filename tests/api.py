@@ -3,7 +3,8 @@
 `wiki_client` builds the application over the test database with fakes at its
 seams. The `add_*` helpers store users directly, the way the `wiki` fixture
 does, so a test does not depend on how a person comes to have a user in the
-wiki. Every user they store has the password `PASSWORD` and signs in with `login`.
+wiki. Every user they store has the password `PASSWORD` and signs in with `login`,
+and has acknowledged the AI notice unless told otherwise (`acknowledged=False`).
 """
 
 from collections.abc import AsyncIterator
@@ -27,13 +28,15 @@ from course_work.deps import (
     get_storage,
 )
 from course_work.main import create_app
-from course_work.models import GlobalRole, User
+from course_work.models import AiNoticeAcknowledgment, GlobalRole, User
 from course_work.schemas import UserPublic
 from course_work.security import create_access_token, hash_password
+from course_work.services import ai_notice
 from course_work.services.attachments import Attachments
 from course_work.services.indexing import IndexingWorker
 from course_work.services.mail import Email
 from course_work.services.pages import Pages
+from course_work.services.question_records import KEPT_DAYS
 from course_work.services.search_index import SearchIndex
 from tests.fakes import Clock, Deferred, FakeProviders, FakeStorageService, RecordingMailer, make_search_index
 
@@ -130,10 +133,21 @@ def _new_user(email: str, role: GlobalRole, *, full_name: str | None = None, is_
     )
 
 
-async def _add(client: WikiClient, email: str, role: GlobalRole, **details) -> dict:
+def _acknowledging(client: WikiClient, user: User) -> AiNoticeAcknowledgment:
+    """The acknowledgment of the AI notice as a user stored here has it: of the current version and the period
+    before any is set, at the test's clock."""
+    return AiNoticeAcknowledgment(
+        user_id=user.id, acknowledged_at=client.clock(), version=ai_notice.VERSION, kept_days=KEPT_DAYS
+    )
+
+
+async def _add(client: WikiClient, email: str, role: GlobalRole, *, acknowledged: bool = True, **details) -> dict:
     async with client.sessions() as session:
         user = _new_user(email, role, **details)
         session.add(user)
+        await session.flush()
+        if acknowledged:
+            session.add(_acknowledging(client, user))
         await session.commit()
         await session.refresh(user)
         return _as_the_api_shows(user)
@@ -143,7 +157,7 @@ def _as_the_api_shows(user: User) -> dict:
     return UserPublic.model_validate(user).model_dump(mode="json")
 
 
-async def add_first_system_administrator(client: WikiClient, email: str) -> dict:
+async def add_first_system_administrator(client: WikiClient, email: str, *, acknowledged: bool = True) -> dict:
     """Store the wiki's first user: a system administrator, with the starter hub and its page.
 
     The starter page is in the search index when this returns.
@@ -161,6 +175,8 @@ async def add_first_system_administrator(client: WikiClient, email: str) -> dict
         user = _new_user(email, GlobalRole.admin)
         session.add(user)
         await session.flush()
+        if acknowledged:
+            session.add(_acknowledging(client, user))
         starter_page = await bootstrap_starter_hub(session, user, pages)
         assert starter_page is not None, "the wiki already has its starter hub"
         await session.refresh(user)
@@ -176,17 +192,28 @@ async def run_the_worker(client: WikiClient) -> None:
         pass
 
 
-async def add_system_administrator(client: WikiClient, email: str, *, full_name: str | None = None) -> dict:
+async def add_system_administrator(
+    client: WikiClient, email: str, *, full_name: str | None = None, acknowledged: bool = True
+) -> dict:
     """Store a further system administrator. Their name is the address's local part unless given."""
-    return await _add(client, email, GlobalRole.admin, full_name=full_name)
+    return await _add(client, email, GlobalRole.admin, full_name=full_name, acknowledged=acknowledged)
 
 
-async def add_user(client: WikiClient, email: str, *, full_name: str | None = None, is_active: bool = True) -> dict:
+async def add_user(
+    client: WikiClient,
+    email: str,
+    *,
+    full_name: str | None = None,
+    is_active: bool = True,
+    acknowledged: bool = True,
+) -> dict:
     """Store an ordinary user: global role `user`, a member of no hub.
 
     Their name is the address's local part unless given.
     """
-    return await _add(client, email, GlobalRole.user, full_name=full_name, is_active=is_active)
+    return await _add(
+        client, email, GlobalRole.user, full_name=full_name, is_active=is_active, acknowledged=acknowledged
+    )
 
 
 def signed_in(user: dict) -> dict[str, str]:

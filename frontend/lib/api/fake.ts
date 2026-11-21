@@ -2,10 +2,11 @@ import { pagesUnder, RESTORABLE_DAYS, restorableUntil } from "../deleted-pages";
 import { PASSWORD_REFUSALS, refusedRequirement, type PasswordOwner } from "../password-rule";
 import { foldedName } from "../attachment-types";
 import { displayName } from "../utils";
-import { ApiError, CODE_NEEDED, LOCKOUT, SET_UP_DUE, USER_DEACTIVATED } from "./errors";
+import { AI_NOTICE_CHANGED, AI_NOTICE_NOT_ACKNOWLEDGED, ApiError, CODE_NEEDED, LOCKOUT, SET_UP_DUE, USER_DEACTIVATED } from "./errors";
 import type { ApiClient } from "./client";
 import { judgeUpload } from "./fake-uploads";
 import type {
+  AiNotice,
   AttachmentPublic,
   AttachmentVersionPublic,
   AuthenticatorSetUp,
@@ -142,6 +143,13 @@ export interface FakeApiState {
    * shortcut: the fake keeps no question records, only the period; give it records when a page shows them.
    */
   questionRecordsKeptDays: number;
+  /**
+   * The ids of the users who have not acknowledged the AI notice as it is now; acknowledging takes a user off. A test
+   * that changes `questionRecordsKeptDays` after a user acknowledged puts them on, as the server would.
+   * shortcut: everyone else counts as having acknowledged, so a test seeds only the newcomer; the fake keeps no
+   * acknowledgment records.
+   */
+  aiNoticeNotAcknowledgedBy: string[];
   /**
    * What the indexing overview says of each hub, by the hub's id; a hub not named here has nothing waiting. Seed it:
    * the fake keeps no indexing work. The notice is due once an `oldest_delayed_saved_at` is over 15 minutes ago.
@@ -308,6 +316,28 @@ export function answerNamingNoPassage(text: string): ChatStreamEvent[] {
   return [{ type: "token", content: text }, { type: "sources", sources: [] }, { type: "done", grounded: false }];
 }
 
+/** The version of the AI notice, as the server has it now. */
+const AI_NOTICE_VERSION = 1;
+
+/** The AI notice as the server words it, with the period `keptDays`. */
+export function fakeAiNotice(keptDays: number, acknowledged: boolean): AiNotice {
+  return {
+    version: AI_NOTICE_VERSION,
+    kept_days: keptDays,
+    title: "Before you ask",
+    points: [
+      "Answers are written by an AI from this hub's pages. They can be wrong or miss something. Before you act on " +
+        "anything important, open the source under the answer or ask a person.",
+      `Every question and its answer are kept as a record for ${keptDays} days, even if you delete the chat.`,
+      "The hub's editors and hub administrators may read questions to improve the documentation; your name is never " +
+        "shown beside a question. System administrators see only how many questions you asked.",
+      "Records are used to improve the documentation and the assistant, never to judge you.",
+      "Do not put anything personal in a question.",
+    ],
+    acknowledged,
+  };
+}
+
 /** A membership to seed `state.members` with: the user has this hub role in the hub. */
 export function fakeMembership(hubId: string, userId: string, role: HubRole = "viewer"): HubMembershipPublic {
   return { hub_id: hubId, user_id: userId, role, created_at: now(), updated_at: now() };
@@ -408,6 +438,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     requirement: "optional",
     restorableDays: RESTORABLE_DAYS,
     questionRecordsKeptDays: 180,
+    aiNoticeNotAcknowledgedBy: [],
     indexing: {},
     hurried: 0,
     gapReports: {},
@@ -1842,6 +1873,22 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         return sessionOf(user);
       },
     },
+    aiNotice: {
+      read: async () => {
+        const user = requireUser();
+        return fakeAiNotice(state.questionRecordsKeptDays, !state.aiNoticeNotAcknowledgedBy.includes(user.id));
+      },
+      acknowledge: async (shown) => {
+        const user = requireUser();
+        if (shown.version !== AI_NOTICE_VERSION || shown.kept_days !== state.questionRecordsKeptDays) {
+          throw new ApiError("The AI notice has changed since it was shown. Read it again.", 409, undefined, {
+            code: AI_NOTICE_CHANGED,
+          });
+        }
+        state.aiNoticeNotAcknowledgedBy = state.aiNoticeNotAcknowledgedBy.filter((id) => id !== user.id);
+        return { acknowledged_at: now(), version: AI_NOTICE_VERSION, kept_days: state.questionRecordsKeptDays };
+      },
+    },
     chat: {
       listSessions: async (hubId) => {
         requireUser();
@@ -1885,6 +1932,11 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
           const session = state.sessions.find((s) => s.id === sessionId) ?? raise(notFound("Chat session"));
           // Refused before the question is kept. Without membership the chat session is out of reach, as on the server.
           requireTakesQuestions(session.hub_id, notFound("Chat session"));
+          if (state.aiNoticeNotAcknowledgedBy.includes(state.currentUser!.id)) {
+            throw new ApiError('Read the AI notice and press "I understand" before you ask.', 403, undefined, {
+              code: AI_NOTICE_NOT_ACKNOWLEDGED,
+            });
+          }
           state.messages.push({
             id: nextId("msg"),
             session_id: sessionId,

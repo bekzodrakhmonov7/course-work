@@ -3,9 +3,11 @@
 import { useEffect } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useActiveHub, WikiTopbar } from "@/components/shell";
+import { AI_NOTICE_NOT_ACKNOWLEDGED, isApiError } from "@/lib/api";
 import { isArchived } from "@/lib/permissions";
 import { ChatPanel } from "./chat-panel";
 import { useChatSession } from "./use-chat-session";
+import { useAiNotice } from "./use-ai-notice";
 
 /** The server's refusal of a question, and the note an answer stops with, while the hub is under maintenance. */
 const HUB_IS_UNDER_MAINTENANCE = "Hub is under maintenance";
@@ -23,8 +25,13 @@ export function ChatScreen() {
   const searchParams = useSearchParams();
   const sessionId = searchParams.get("session");
 
+  const aiNotice = useAiNotice();
   const chat = useChatSession(sessionId, hubId, {
     onSessionCreated: (session) => router.replace(`${pathname}?session=${session.id}`),
+    // The notice changed since it was acknowledged (a new version or period): it is shown again, as it is now.
+    onSendFailed: (err) => {
+      if (isApiError(err) && err.code === AI_NOTICE_NOT_ACKNOWLEDGED) aiNotice.reread();
+    },
   });
 
   // A question refused, or an answer stopped, because the hub went under maintenance: the note takes the question
@@ -51,6 +58,7 @@ export function ChatScreen() {
           onSend={(content) => void chat.send(content)}
           archived={isArchived(hub)}
           underMaintenance={hub.under_maintenance}
+          aiNotice={aiNotice}
         />
       </div>
     </>

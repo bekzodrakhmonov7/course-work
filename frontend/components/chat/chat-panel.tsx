@@ -10,6 +10,8 @@ import { MarkdownRenderer } from "@/components/markdown-renderer";
 import { isBusy, type ChatStatus } from "./chat-session";
 import { isAnswer, isUserMessage } from "./chat-messages";
 import { SourceLinks, sourceNumberLinks } from "./source-links";
+import { AiNoticePanel } from "./ai-notice";
+import type { AiNoticeHandle } from "./use-ai-notice";
 
 export interface ChatPanelProps {
   messages: ChatMessagePublic[];
@@ -22,6 +24,11 @@ export interface ChatPanelProps {
   archived?: boolean;
   /** The hub is under maintenance: as when archived, with a note that questions return on their own. */
   underMaintenance?: boolean;
+  /**
+   * The user's AI notice: while it is due it is shown over the question box, which stays disabled until it is
+   * acknowledged. Without it the box takes questions.
+   */
+  aiNotice?: AiNoticeHandle;
 }
 
 /** Under an answer that names no passage, which has no sources. */
@@ -107,6 +114,7 @@ export function ChatPanel({
   onSend,
   archived = false,
   underMaintenance = false,
+  aiNotice,
 }: ChatPanelProps) {
   // The archive is said first, as the server refuses for it first.
   const closedNote = archived
@@ -116,8 +124,10 @@ export function ChatPanel({
       : null;
   const { user } = useAuth();
   const [input, setInput] = useState("");
+  const [noticeReopened, setNoticeReopened] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const busy = isBusy(status);
+  const mayAsk = aiNotice?.mayAsk ?? true;
   const initial = user?.full_name?.[0]?.toUpperCase() || user?.email?.[0]?.toUpperCase() || "U";
 
   useEffect(() => {
@@ -127,7 +137,7 @@ export function ChatPanel({
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     const content = input.trim();
-    if (!content || busy) return;
+    if (!content || busy || !mayAsk) return;
     setInput("");
     onSend(content);
   }
@@ -196,27 +206,54 @@ export function ChatPanel({
           </p>
         ) : (
           <form onSubmit={handleSubmit} className="max-w-3xl mx-auto">
+            {aiNotice?.due && (
+              <AiNoticePanel
+                notice={aiNotice.due}
+                onAcknowledge={() => void aiNotice.acknowledge()}
+                acknowledging={aiNotice.acknowledging}
+                error={aiNotice.error}
+              />
+            )}
+            {!aiNotice?.due && noticeReopened && aiNotice?.notice && (
+              <AiNoticePanel notice={aiNotice.notice} onClose={() => setNoticeReopened(false)} />
+            )}
             <div className="relative">
               <textarea
+                disabled={!mayAsk}
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 onKeyDown={handleKeyDown}
                 placeholder="Ask anything..."
                 rows={1}
-                className="w-full bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl px-4 py-3 pr-12 text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20 focus:border-[#2563EB] resize-none"
+                className="w-full bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl px-4 py-3 pr-12 text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20 focus:border-[#2563EB] resize-none disabled:cursor-not-allowed disabled:opacity-60"
                 style={{ minHeight: "48px", maxHeight: "200px" }}
               />
               <button
                 type="submit"
-                disabled={!input.trim() || busy}
+                disabled={!input.trim() || busy || !mayAsk}
                 className="absolute right-2 bottom-2 p-2 bg-[#2563EB] text-white rounded-lg hover:bg-[#1D4ED8] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
               >
                 <Icon name="arrow_upward" className="text-[16px]" />
               </button>
             </div>
-            <p className="text-[11px] text-[#94A3B8] mt-2 text-center">
-              AI responses are generated based on your knowledge base. Always verify important information.
-            </p>
+            {/* Only once the notice is known to be acknowledged: not while it is read, nor in place of it. */}
+            {(!aiNotice || aiNotice.notice?.acknowledged) && (
+              <p className="text-xs text-[#475569] mt-2 text-center">
+                AI answers may be wrong · Your questions are recorded
+                {aiNotice?.notice && (
+                  <>
+                    {" · "}
+                    <button
+                      type="button"
+                      onClick={() => setNoticeReopened(true)}
+                      className="font-medium text-[#2563EB] hover:underline"
+                    >
+                      Details
+                    </button>
+                  </>
+                )}
+              </p>
+            )}
           </form>
         )}
       </div>

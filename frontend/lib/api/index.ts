@@ -1,5 +1,7 @@
 export * from "./types";
 export {
+  AI_NOTICE_CHANGED,
+  AI_NOTICE_NOT_ACKNOWLEDGED,
   ApiError,
   CODE_NEEDED,
   deactivatedUserIn,

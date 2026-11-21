@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import type { ChatMessagePublic, ChatSessionPublic } from "@/lib/api";
 import {
   answerNamingNoPassage,
@@ -48,14 +48,31 @@ function renderChat({
   open,
   underMaintenance = false,
   storedSources = null,
+  acknowledged = true,
+  keptDays = 180,
+  noticeReadAfter,
 }: {
   archived: boolean;
   open: boolean;
   underMaintenance?: boolean;
   storedSources?: ChatMessagePublic["sources"];
+  /** Whether the viewer has acknowledged the AI notice. */
+  acknowledged?: boolean;
+  /** The period of question records in force. */
+  keptDays?: number;
+  /** Holds the reading of the AI notice until it settles. */
+  noticeReadAfter?: Promise<void>;
 }) {
   const hub = fakeHub({ name: "Docs", archived_at: archived ? ARCHIVED_AT : null });
-  const { api, user } = signedInFakeApi({ hubs: [hub] });
+  const { api, user } = signedInFakeApi({ hubs: [hub], questionRecordsKeptDays: keptDays });
+  if (!acknowledged) api.state.aiNoticeNotAcknowledgedBy.push(user.id);
+  if (noticeReadAfter) {
+    const read = api.aiNotice.read;
+    api.aiNotice.read = async () => {
+      await noticeReadAfter;
+      return read();
+    };
+  }
   if (underMaintenance) api.state.hubModels[hub.id] = fakeHubModels({ maintenance: { rebuilt: 1, left: 2 } });
   api.state.members.push(fakeMembership(hub.id, user.id, "viewer"));
   const session: ChatSessionPublic = {
@@ -91,16 +108,31 @@ function renderChat({
     </WikiProviders>,
     api
   );
-  return { api, hub };
+  return { api, hub, user };
 }
 
 const NAMES_NO_PASSAGE =
   "This answer names no passage of the hub, so it may not come from the hub's documentation.";
 
+/** The short line under the question box once the AI notice is acknowledged. */
+const SHORT_LINE = "AI answers may be wrong · Your questions are recorded · Details";
+
+/** Matches the paragraph whose whole text, its "Details" included, is the short line. */
+const isShortLine = (_: string, element: Element | null) =>
+  element?.tagName === "P" && element.textContent === SHORT_LINE;
+
+/** The question box once it takes questions: the AI notice is read and acknowledged. */
+async function questionBox(): Promise<HTMLTextAreaElement> {
+  const box = (await screen.findByPlaceholderText("Ask anything...")) as HTMLTextAreaElement;
+  await waitFor(() => expect(box.disabled).toBe(false));
+  return box;
+}
+
 /** Asks `question` in the open chat session. */
 async function ask(question: string) {
-  fireEvent.change(await screen.findByPlaceholderText("Ask anything..."), { target: { value: question } });
-  fireEvent.submit(screen.getByPlaceholderText("Ask anything...").closest("form")!);
+  const box = await questionBox();
+  fireEvent.change(box, { target: { value: question } });
+  fireEvent.submit(box.closest("form")!);
 }
 
 const UNDER_MAINTENANCE_NOTE =
@@ -119,8 +151,7 @@ describe("ChatScreen", () => {
     const { api } = renderChat({ archived: false, open: true });
     api.state.chatReplies = notFoundAnswer("Docs");
 
-    fireEvent.change(await screen.findByPlaceholderText("Ask anything..."), { target: { value: "Who are you?" } });
-    fireEvent.submit(screen.getByPlaceholderText("Ask anything...").closest("form")!);
+    await ask("Who are you?");
 
     const sentence = await screen.findByText('I couldn\'t find an answer to this in the "Docs" hub.');
     expect(sentence.closest(".chat-markdown")).toBeTruthy();
@@ -490,14 +521,137 @@ describe("ChatScreen", () => {
 
   it("shows why a question was refused when the hub went under maintenance, and the note in place of the question box", async () => {
     const { api, hub } = renderChat({ archived: false, open: true });
-    const questionBox = await screen.findByPlaceholderText("Ask anything...");
-    fireEvent.change(questionBox, { target: { value: "And a page?" } });
+    const box = await questionBox();
+    fireEvent.change(box, { target: { value: "And a page?" } });
     api.state.hubModels[hub.id] = fakeHubModels({ maintenance: { rebuilt: 0, left: 1 } });
 
-    fireEvent.keyDown(questionBox, { key: "Enter" });
+    fireEvent.keyDown(box, { key: "Enter" });
 
     expect(await screen.findByText("Hub is under maintenance")).toBeTruthy();
     expect(await screen.findByText(UNDER_MAINTENANCE_NOTE)).toBeTruthy();
     expect(screen.queryByRole("textbox")).toBeNull();
+  });
+
+  describe("the AI notice", () => {
+    it("shows a user who never acknowledged it the notice with the period in force over a disabled question box", async () => {
+      renderChat({ archived: false, open: true, acknowledged: false, keptDays: 30 });
+
+      const notice = await screen.findByRole("region", { name: "Before you ask" });
+      expect(within(notice).getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+        "Answers are written by an AI from this hub's pages. They can be wrong or miss something. Before you act on " +
+          "anything important, open the source under the answer or ask a person.",
+        "Every question and its answer are kept as a record for 30 days, even if you delete the chat.",
+        "The hub's editors and hub administrators may read questions to improve the documentation; your name is never " +
+          "shown beside a question. System administrators see only how many questions you asked.",
+        "Records are used to improve the documentation and the assistant, never to judge you.",
+        "Do not put anything personal in a question.",
+      ]);
+      expect((screen.getByPlaceholderText("Ask anything...") as HTMLTextAreaElement).disabled).toBe(true);
+      // The chat session stays readable.
+      expect(screen.getByText("A hub is a space.")).toBeTruthy();
+    });
+
+    it('enables the question box once "I understand" is pressed, and the question is answered', async () => {
+      const { api } = renderChat({ archived: false, open: true, acknowledged: false });
+      api.state.chatReplies = answerNamingNoPassage("Hubs are teams.");
+
+      fireEvent.click(await screen.findByRole("button", { name: "I understand" }));
+
+      await waitFor(() => expect(screen.queryByRole("region", { name: "Before you ask" })).toBeNull());
+      expect((screen.getByPlaceholderText("Ask anything...") as HTMLTextAreaElement).disabled).toBe(false);
+      await ask("What is a team?");
+      expect(await screen.findByText("Hubs are teams.")).toBeTruthy();
+    });
+
+    it('shows the notice again with the new period when a question is refused for want of an acknowledgment, and "I understand" lets it be asked', async () => {
+      const { api, user } = renderChat({ archived: false, open: true });
+      await questionBox();
+      // A system administrator changes the period: the acknowledgment made before no longer covers the notice.
+      api.state.questionRecordsKeptDays = 30;
+      api.state.aiNoticeNotAcknowledgedBy.push(user.id);
+
+      await ask("What is a team?");
+
+      const notice = await screen.findByRole("region", { name: "Before you ask" });
+      expect(within(notice).getByText(/kept as a record for 30 days/)).toBeTruthy();
+      expect((screen.getByPlaceholderText("Ask anything...") as HTMLTextAreaElement).disabled).toBe(true);
+
+      api.state.chatReplies = answerNamingNoPassage("Hubs are teams.");
+      fireEvent.click(within(notice).getByRole("button", { name: "I understand" }));
+      await waitFor(() => expect(screen.queryByRole("region", { name: "Before you ask" })).toBeNull());
+      await ask("What is a team?");
+      expect(await screen.findByText("Hubs are teams.")).toBeTruthy();
+    });
+
+    it('shows the notice as it is now when the period changed while it was shown, and records "I understand" of that one', async () => {
+      const { api } = renderChat({ archived: false, open: true, acknowledged: false });
+      const shown = await screen.findByRole("region", { name: "Before you ask" });
+      expect(within(shown).getByText(/kept as a record for 180 days/)).toBeTruthy();
+      api.state.questionRecordsKeptDays = 30;
+
+      fireEvent.click(within(shown).getByRole("button", { name: "I understand" }));
+
+      expect(await screen.findByText(/kept as a record for 30 days/)).toBeTruthy();
+      expect((screen.getByPlaceholderText("Ask anything...") as HTMLTextAreaElement).disabled).toBe(true);
+      fireEvent.click(screen.getByRole("button", { name: "I understand" }));
+      await waitFor(() => expect(screen.queryByRole("region", { name: "Before you ask" })).toBeNull());
+      await questionBox();
+    });
+
+    it('shows after "I understand" the short line under the question box in place of the old one', async () => {
+      renderChat({ archived: false, open: true, acknowledged: false });
+      expect(screen.queryByText(isShortLine)).toBeNull();
+
+      fireEvent.click(await screen.findByRole("button", { name: "I understand" }));
+
+      expect(await screen.findByText(isShortLine)).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Details" })).toBeTruthy();
+      expect(screen.queryByText(/AI responses are generated/)).toBeNull();
+    });
+
+    it("shows a user who never acknowledged it no short line while the notice is still being read", async () => {
+      let finishReading!: () => void;
+      renderChat({
+        archived: false,
+        open: true,
+        acknowledged: false,
+        noticeReadAfter: new Promise((resolve) => (finishReading = resolve)),
+      });
+      await screen.findByPlaceholderText("Ask anything...");
+
+      expect(screen.queryByText(/AI answers may be wrong/)).toBeNull();
+
+      finishReading();
+      expect(await screen.findByRole("region", { name: "Before you ask" })).toBeTruthy();
+      expect(screen.queryByText(/AI answers may be wrong/)).toBeNull();
+    });
+
+    it('reopens the full notice read only from "Details", and closing it leaves the question box as it was', async () => {
+      renderChat({ archived: false, open: true, keptDays: 30 });
+      const box = await questionBox();
+      fireEvent.change(box, { target: { value: "What is a team?" } });
+
+      fireEvent.click(await screen.findByRole("button", { name: "Details" }));
+
+      const notice = await screen.findByRole("region", { name: "Before you ask" });
+      expect(within(notice).getByText(/kept as a record for 30 days/)).toBeTruthy();
+      expect(within(notice).queryByRole("button", { name: "I understand" })).toBeNull();
+      expect(box.disabled).toBe(false);
+
+      fireEvent.click(within(notice).getByRole("button", { name: "Close" }));
+
+      expect(screen.queryByRole("region", { name: "Before you ask" })).toBeNull();
+      expect(box.disabled).toBe(false);
+      expect(box.value).toBe("What is a team?");
+      expect(screen.getByText(isShortLine)).toBeTruthy();
+    });
+
+    it("shows a user who acknowledged it no notice", async () => {
+      renderChat({ archived: false, open: true });
+
+      await screen.findByText("A hub is a space.");
+      await questionBox();
+      expect(screen.queryByRole("region", { name: "Before you ask" })).toBeNull();
+    });
   });
 });

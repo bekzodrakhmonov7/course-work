@@ -668,3 +668,20 @@ class QuestionRecordsPeriod(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
     days: Mapped[int] = mapped_column(Integer)
+
+
+class AiNoticeAcknowledgment(Base):
+    """A user's "I understand" of the AI notice: who, when, and which notice they were shown (GLOSSARY "AI notice").
+
+    Written once and never changed; one for the whole wiki each time a user acknowledges, not one per hub or chat
+    session. The worker removes it once it is not its user's latest and no question record asked under it remains.
+    """
+
+    __tablename__ = "ai_notice_acknowledgments"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), index=True)
+    acknowledged_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # The notice shown: the version of its text and the period of question records it named.
+    version: Mapped[int] = mapped_column(Integer)
+    kept_days: Mapped[int] = mapped_column(Integer)

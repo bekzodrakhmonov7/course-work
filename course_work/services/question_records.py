@@ -1,15 +1,17 @@
-"""How long question records are kept: one period for the whole wiki, and the removal of records past their time."""
+"""How long question records are kept: one period for the whole wiki, and the removal of records past their time
+with the acknowledgments of the AI notice they no longer need."""
 
 import asyncio
 import logging
 from collections.abc import Callable
 from datetime import datetime
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select, tuple_
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.orm import aliased
 
-from course_work.models import QuestionRecord, QuestionRecordsPeriod, User
+from course_work.models import AiNoticeAcknowledgment, QuestionRecord, QuestionRecordsPeriod, User
 
 logger = logging.getLogger(__name__)
 
@@ -47,8 +49,30 @@ async def set_kept_days(session: AsyncSession, days: int, *, by: User) -> None:
 
 
 async def remove_past_their_time(session: AsyncSession, now: datetime) -> None:
-    """Remove for good every question record of the wiki whose time has passed, archived hubs included. Commits."""
+    """Remove for good every question record of the wiki whose time has passed, archived hubs included, and every
+    acknowledgment of the AI notice no longer needed to show what a remaining record's asker was told. Commits.
+
+    An acknowledgment is no longer needed once it is not its user's latest and no record of that user asked between it
+    and their next acknowledgment remains. A user's latest acknowledgment stays while the account exists.
+    """
     await session.execute(delete(QuestionRecord).where(QuestionRecord.kept_until <= now))
+    acknowledgment = AiNoticeAcknowledgment
+    later = aliased(AiNoticeAcknowledgment)
+    next_acknowledged_at = (
+        select(func.min(later.acknowledged_at))
+        .where(
+            later.user_id == acknowledgment.user_id,
+            # The id settles two acknowledged at the same moment, as `ai_notice.has_acknowledged` does.
+            tuple_(later.acknowledged_at, later.id) > tuple_(acknowledgment.acknowledged_at, acknowledgment.id),
+        )
+        .scalar_subquery()
+    )
+    asked_under_it = select(QuestionRecord.id).where(
+        QuestionRecord.asker_id == acknowledgment.user_id,
+        QuestionRecord.asked_at >= acknowledgment.acknowledged_at,
+        QuestionRecord.asked_at < next_acknowledged_at,
+    )
+    await session.execute(delete(acknowledgment).where(next_acknowledged_at.is_not(None), ~asked_under_it.exists()))
     await session.commit()
 
 
