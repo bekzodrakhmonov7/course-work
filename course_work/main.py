@@ -204,6 +204,11 @@ def create_app() -> FastAPI:
         # `code` tells the chat to show the AI notice.
         return JSONResponse(status_code=403, content={"detail": str(exc), "code": "ai_notice_not_acknowledged"})
 
+    @app.exception_handler(ai_notice.NoticeChanged)
+    async def ai_notice_changed_handler(request: Request, exc: ai_notice.NoticeChanged):
+        # `code` tells the chat to read the notice again.
+        return JSONResponse(status_code=409, content={"detail": str(exc), "code": "ai_notice_changed"})
+
     @app.exception_handler(PasswordRefused)
     async def password_refused_handler(request: Request, exc: PasswordRefused):
         # A password that may not be set. `detail` is the sentence for the person;

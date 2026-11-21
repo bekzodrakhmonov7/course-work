@@ -8,7 +8,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime
 
-from sqlalchemy import exists, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from course_work.models import AiNoticeAcknowledgment
@@ -26,6 +26,13 @@ _POINTS = (
     "Records are used to improve the documentation and the assistant, never to judge you.",
     "Do not put anything personal in a question.",
 )
+
+
+class NoticeChanged(Exception):
+    """An acknowledgment of a version or period that is no longer the notice's."""
+
+    def __init__(self) -> None:
+        super().__init__("The AI notice has changed since it was shown. Read it again.")
 
 
 class NotAcknowledged(Exception):
@@ -50,18 +57,33 @@ async def current_notice(session: AsyncSession) -> Notice:
 
 
 async def has_acknowledged(session: AsyncSession, user_id: uuid.UUID) -> bool:
-    return bool(await session.scalar(select(exists().where(AiNoticeAcknowledgment.user_id == user_id))))
+    """Whether the user's latest acknowledgment is of the notice as it is now: its version and the period in force."""
+    notice = await current_notice(session)
+    latest = (
+        await session.execute(
+            select(AiNoticeAcknowledgment.version, AiNoticeAcknowledgment.kept_days)
+            .where(AiNoticeAcknowledgment.user_id == user_id)
+            .order_by(AiNoticeAcknowledgment.acknowledged_at.desc())
+            .limit(1)
+        )
+    ).first()
+    return latest is not None and tuple(latest) == (notice.version, notice.kept_days)
 
 
 async def ensure_acknowledged(session: AsyncSession, user_id: uuid.UUID) -> None:
-    """Raise `NotAcknowledged` unless the user has acknowledged the notice."""
+    """Raise `NotAcknowledged` unless the user has acknowledged the notice as it is now."""
     if not await has_acknowledged(session, user_id):
         raise NotAcknowledged()
 
 
-async def acknowledge(session: AsyncSession, user_id: uuid.UUID, now: datetime) -> AiNoticeAcknowledgment:
-    """Record that the user acknowledged the notice as it is now. Commits; adds a record, never changes one."""
+async def acknowledge(
+    session: AsyncSession, user_id: uuid.UUID, now: datetime, *, version: int, kept_days: int
+) -> AiNoticeAcknowledgment:
+    """Record that the user acknowledged the notice of `version` and `kept_days` they were shown. Commits; adds a
+    record, never changes one. Raises `NoticeChanged`, recording nothing, unless that is the notice as it is now."""
     notice = await current_notice(session)
+    if (version, kept_days) != (notice.version, notice.kept_days):
+        raise NoticeChanged()
     acknowledgment = AiNoticeAcknowledgment(
         user_id=user_id, acknowledged_at=now, version=notice.version, kept_days=notice.kept_days
     )
