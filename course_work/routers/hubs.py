@@ -118,10 +118,9 @@ async def change_hub_models(
     current_user: User = Depends(get_current_user),
     now: Callable[[], datetime] = Depends(get_now),
 ) -> HubModels:
-    """Change the hub's model policy, its answering model, its embedding model or its scan's model: a hub
-    administrator, in a hub that is not archived. A model the policy does not permit, or not registered for the use,
-    is refused with 400. A change of the answering or the scan's model takes effect with the next question and the
-    next scan, and an answer that is arriving finishes. A change of the embedding model, by choosing another or by
+    """Change the hub's model policy, its answering model or its embedding model: a hub administrator, in a hub that
+    is not archived. A model the policy does not permit, or not registered for the use, is refused with 400. A change
+    of the answering model takes effect with the next question and the next scan, and an answer that is arriving finishes. A change of the embedding model, by choosing another or by
     returning to "local only" from a cloud one, writes rebuild work for every current version of the hub, which puts
     it under maintenance, in the same act; so does another one chosen during the maintenance."""
     hub = (await hub_access.attend_to(hub_id)).hub
@@ -136,9 +135,6 @@ async def change_hub_models(
         for use, chosen in [(Use.answering, payload.answering_model), (Use.embedding, payload.embedding_model)]:
             if chosen is not None:
                 model_giver.choose(hub, use, Choice(chosen.provider, chosen.name), off)
-        if "scan_model" in payload.model_fields_set:
-            scan = payload.scan_model
-            model_giver.choose(hub, Use.scan, scan and Choice(scan.provider, scan.name), off)
     except ModelRefused as refused:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(refused)) from refused
     hub.replaced_models = []
@@ -152,8 +148,7 @@ async def change_hub_models(
     await session.commit()
     # A security event, written as the others are until the wiki keeps a record of them (FR-21).
     logger.warning(
-        "Model settings of hub %s changed by %r at %s: policy %s, answering model %s/%s, embedding model %s/%s, "
-        "scan's model %s",
+        "Model settings of hub %s changed by %r at %s: policy %s, answering model %s/%s, embedding model %s/%s",
         hub_id,
         by,
         now().isoformat(),
@@ -162,7 +157,6 @@ async def change_hub_models(
         models.answering_model.name,
         models.embedding_model.provider,
         models.embedding_model.name,
-        f"{models.scan_model.provider}/{models.scan_model.name}" if models.scan_model else "the answering model",
     )
     return models
 
@@ -178,7 +172,6 @@ async def _hub_models(session: AsyncSession, hub: Hub, model_giver: ModelGiver) 
         policy=hub.model_policy,
         answering_model=named(Use.answering),
         embedding_model=named(Use.embedding),
-        scan_model=named(Use.scan) if hub.scan_model is not None else None,
         models=[
             RegisteredModel(provider=p.name, name=m.name, purpose=m.purpose, location=p.location)
             for p, m in model_giver.choosable(hub.model_policy, await switched_off(session))

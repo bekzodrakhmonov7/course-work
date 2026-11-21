@@ -2,7 +2,7 @@
 
 Whether a provider is switched off is kept in the database; no row means switched on. A model is permitted in a hub
 only while its provider is switched on, and the module that gives a model reads that at every call. Switching a
-provider off gives the hubs that answer, scan or are indexed by it the installation's defaults, the last putting them
+provider off gives the hubs that answer or are indexed by it the installation's defaults, the last putting them
 under maintenance; switching it on changes no hub. The fake registry of tests/providers.toml has an on-premises
 provider "local" and a cloud provider "cloud", whose fakes record every text they are given.
 """
@@ -34,8 +34,6 @@ async def _a_hub_of_the_cloud(sessions) -> Hub:
             answering_model="cloud-answering",
             embedding_provider="cloud",
             embedding_model="cloud-embedding",
-            scan_provider="cloud",
-            scan_model="cloud-answering",
         )
         session.add(hub)
         await session.commit()
@@ -72,14 +70,14 @@ CLOUD_EMBEDDING = {"provider": "cloud", "name": "cloud-embedding"}
 
 
 async def _hubs_of_the_cloud(client) -> tuple[HubOverHttp, HubOverHttp]:
-    """"Tea" answers by the cloud, its scan following, and is indexed by it, a page of it indexed; "Coffee" answers
-    on-premises and scans by the cloud."""
+    """"Tea" answers by the cloud, and so scans by it, and is indexed by it, a page of it indexed; "Coffee" answers by
+    the cloud and is indexed on-premises."""
     tea = await _hub(client)
     token = tea.admin["Authorization"].removeprefix("Bearer ")
     coffee = HubOverHttp(client, (await create_hub(client, token, "Coffee"))["id"], tea.admin, tea.editor, tea.viewer)
     for hub, change in [
         (tea, {"answering_model": CLOUD_ANSWERING, "embedding_model": CLOUD_EMBEDDING}),
-        (coffee, {"scan_model": CLOUD_ANSWERING}),
+        (coffee, {"answering_model": CLOUD_ANSWERING}),
     ]:
         changed = await _change(hub, policy="any_configured_provider", **change)
         assert changed.status_code == 200, changed.text
@@ -109,8 +107,8 @@ async def test_the_list_of_providers_shows_their_models_whether_switched_on_and_
                 {"name": "fake-embedding", "purpose": "embedding"},
             ],
             "switched_on": True,
-            # "Starter Hub", "Coffee"; "Starter Hub", "Tea" scanning by the answering model; "Starter Hub", "Coffee".
-            "hubs": {"answering": 2, "scan": 1, "embedding": 2},
+            # "Starter Hub"; "Starter Hub", "Coffee".
+            "hubs": {"answering": 1, "embedding": 2},
         },
         {
             "name": "cloud",
@@ -120,7 +118,7 @@ async def test_the_list_of_providers_shows_their_models_whether_switched_on_and_
                 {"name": "cloud-embedding", "purpose": "embedding"},
             ],
             "switched_on": True,
-            "hubs": {"answering": 1, "scan": 2, "embedding": 1},
+            "hubs": {"answering": 2, "embedding": 1},
         },
     ]
     for hidden in ("Tea", "Coffee", "Starter Hub", "Oolong", "key", "127.0.0.1", "example.test"):
@@ -145,10 +143,9 @@ async def test_the_providers_and_their_switch_are_refused_to_everyone_but_system
 
 
 def _in_use(models: dict) -> dict[str, dict]:
-    """The models a hub's settings say it uses, the scan's being the answering model's when it names none."""
+    """The models a hub's settings say it uses."""
     return {
         "answering": models["answering_model"],
-        "scan": models["scan_model"] or models["answering_model"],
         "embedding": models["embedding_model"],
     }
 
@@ -165,12 +162,12 @@ async def test_switching_a_cloud_provider_off_gives_its_hubs_the_defaults_counte
 
     assert shown.status_code == 200, shown.text
     assert switched.status_code == 200, switched.text
-    assert (switched.json()["switched_on"], switched.json()["hubs"]) == (False, {"answering": 0, "scan": 0, "embedding": 0})
+    assert (switched.json()["switched_on"], switched.json()["hubs"]) == (False, {"answering": 0, "embedding": 0})
     after = {hub.id: (await _models(hub)).json() for hub in (tea, coffee)}
     changed = {use: sum(before[h][use] != _in_use(after[h])[use] for h in before) for use in shown.json()}
-    assert shown.json() == changed == {"answering": 1, "scan": 2, "embedding": 1}
+    assert shown.json() == changed == {"answering": 2, "embedding": 1}
     for models in after.values():
-        assert _in_use(models) == {"answering": LOCAL_ANSWERING, "scan": LOCAL_ANSWERING, "embedding": LOCAL_EMBEDDING}
+        assert _in_use(models) == {"answering": LOCAL_ANSWERING, "embedding": LOCAL_EMBEDDING}
     assert after[tea.id]["maintenance"] == {"rebuilt": 0, "left": 1}
     assert after[coffee.id]["maintenance"] is None
     asked = await client.post("/chat/sessions", headers=tea.viewer, json={"hub_id": tea.id})
@@ -195,10 +192,10 @@ async def test_a_hub_whose_model_was_replaced_says_so_in_its_settings_until_its_
         {"use": "answering", **CLOUD_ANSWERING},
         {"use": "embedding", **CLOUD_EMBEDDING},
     ]
-    assert (await _models(coffee)).json()["replaced_models"] == [{"use": "scan", **CLOUD_ANSWERING}]
-    changed = await _change(tea, scan_model=None)
+    assert (await _models(coffee)).json()["replaced_models"] == [{"use": "answering", **CLOUD_ANSWERING}]
+    changed = await _change(tea, policy="any_configured_provider")
     assert (changed.json()["replaced_models"], (await _models(tea)).json()["replaced_models"]) == ([], [])
-    assert (await _models(coffee)).json()["replaced_models"] == [{"use": "scan", **CLOUD_ANSWERING}]
+    assert (await _models(coffee)).json()["replaced_models"] == [{"use": "answering", **CLOUD_ANSWERING}]
 
 
 async def test_a_hub_administrator_cannot_choose_a_model_of_a_switched_off_provider_and_may_again_once_it_is_on(client):

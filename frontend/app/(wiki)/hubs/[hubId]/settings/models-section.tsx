@@ -44,7 +44,7 @@ const replacedMark = (replaced: ReplacedModel[], use: ReplacedModel["use"]): str
 };
 
 /**
- * The hub's model policy and its answering, embedding and scan's models, for its hub administrators (FR-18): each a
+ * The hub's model policy and its answering and embedding models, for its hub administrators (FR-18): each a
  * choice among the models the server says the hub may choose. A change of the policy or of the embedding model is sent
  * only once its warning is confirmed; the others at once. Read-only in an archived hub.
  */
@@ -116,7 +116,6 @@ export function ModelsSection() {
     });
   }
 
-  const answeringOptions = optionsFor(current.models, "answering");
   return (
     <Frame>
       <ErrorBanner message={sending.error} />
@@ -138,7 +137,7 @@ export function ModelsSection() {
         />
         <Select
           label="Answering model"
-          options={answeringOptions}
+          options={optionsFor(current.models, "answering")}
           value={keyOf(current.answering_model)}
           disabled={readOnly || sending.pending}
           hint={replacedMark(current.replaced_models, "answering")}
@@ -151,14 +150,6 @@ export function ModelsSection() {
           disabled={readOnly || sending.pending}
           hint={replacedMark(current.replaced_models, "embedding")}
           onChange={(e) => chooseEmbeddingModel(modelOf(e.target.value))}
-        />
-        <Select
-          label="Scan's model"
-          options={[{ value: "", label: "Same as the answering model" }, ...answeringOptions]}
-          value={current.scan_model ? keyOf(current.scan_model) : ""}
-          disabled={readOnly || sending.pending}
-          hint={replacedMark(current.replaced_models, "scan")}
-          onChange={(e) => void sending.run({ scan_model: e.target.value ? modelOf(e.target.value) : null })}
         />
       </div>
       {confirming && (
@@ -184,7 +175,7 @@ function Frame({ children }: { children: React.ReactNode }) {
       <div>
         <h2 className="text-xl font-semibold text-[#0B1C30]">Models</h2>
         <p className="mt-1 text-[13px] text-[#737686]">
-          Which models answer the hub&apos;s questions, turn its text into searchable form and scan it.
+          Which models answer the hub&apos;s questions and scan its text, and turn it into searchable form.
         </p>
       </div>
       {children}

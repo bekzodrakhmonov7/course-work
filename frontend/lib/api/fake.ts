@@ -394,7 +394,6 @@ export function fakeHubModels(overrides: Partial<FakeHubModels> = {}): FakeHubMo
     policy: "local_only",
     answering_model: { provider: "local", name: "local-answering" },
     embedding_model: { provider: "local", name: "bge-m3" },
-    scan_model: null,
     maintenance: null,
     replaced_models: [],
     ...overrides,
@@ -1332,14 +1331,10 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
           if (change.policy === "local_only") {
             if (!isOnPremises(next.answering_model, "answering")) next.answering_model = defaultOf("answering");
             if (!isOnPremises(next.embedding_model, "embedding")) next.embedding_model = defaultOf("embedding");
-            if (next.scan_model && !isOnPremises(next.scan_model, "answering")) next.scan_model = defaultOf("answering");
           }
         }
         if (change.answering_model) next.answering_model = permittedChoice(next.policy, change.answering_model, "answering");
         if (change.embedding_model) next.embedding_model = permittedChoice(next.policy, change.embedding_model, "embedding");
-        if (change.scan_model !== undefined) {
-          next.scan_model = change.scan_model && permittedChoice(next.policy, change.scan_model, "answering");
-        }
         const { provider, name } = was.embedding_model;
         if (next.embedding_model.provider !== provider || next.embedding_model.name !== name) {
           next.maintenance = rebuildOf(hubId);
@@ -1752,18 +1747,16 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         const defaults = state.providers.find((p) => p.location === "on_premises");
         if (defaults) {
           defaults.hubs.answering += provider.hubs.answering;
-          defaults.hubs.scan += provider.hubs.scan;
           defaults.hubs.embedding += provider.hubs.embedding;
         }
         provider.switched_on = false;
-        provider.hubs = { answering: 0, scan: 0, embedding: 0 };
+        provider.hubs = { answering: 0, embedding: 0 };
         // Each hub that used it gets the installation's default there and remembers what was replaced, a hub it
         // indexed going under maintenance, as the server does.
         for (const [hubId, models] of Object.entries(state.hubModels)) {
           const replaced: ReplacedModel[] = [];
           for (const [use, key, purpose] of [
             ["answering", "answering_model", "answering"],
-            ["scan", "scan_model", "answering"],
             ["embedding", "embedding_model", "embedding"],
           ] as const) {
             const model = models[key];

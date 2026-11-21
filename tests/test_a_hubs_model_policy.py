@@ -1,5 +1,5 @@
-"""A hub has a model policy, "local only" or "any configured provider", and its answering model, embedding model and
-scan's model; its hub administrator sets them (FR-18, docs/adr/0014).
+"""A hub has a model policy, "local only" or "any configured provider", and its answering model, which also makes the
+content scan, and its embedding model; its hub administrator sets them (FR-18, docs/adr/0014, docs/adr/0017).
 
 A model is permitted in a hub when its provider is on-premises or the hub's policy is "any configured provider". The
 module that gives a model reads the hub's row at each call and checks the rule itself. The fake registry of
@@ -22,8 +22,6 @@ from tests.test_index_status import Hub as HubOverHttp, _archive_and_bring_back,
 
 # ---------- the module ----------
 
-_NAMES = {Use.answering: "answering", Use.embedding: "embedding", Use.scan: "answering"}
-
 
 @pytest.mark.parametrize("use", list(Use))
 @pytest.mark.parametrize("location, provider", [("on_premises", "local"), ("cloud", "cloud")])
@@ -40,46 +38,18 @@ async def test_the_module_gives_a_hubs_model_only_when_its_policy_permits_the_lo
             answering_model=f"{provider}-answering",
             embedding_provider=provider,
             embedding_model="fake-embedding" if provider == "local" else "cloud-embedding",
-            scan_provider=provider,
-            scan_model=f"{provider}-answering",
         )
         session.add(hub)
         await session.commit()
 
     if location == "on_premises" or policy is ModelPolicy.any_configured_provider:
         given = await providers.model_giver.model(hub.id, use)
-        expected = "fake-embedding" if (use, provider) == (Use.embedding, "local") else f"{provider}-{_NAMES[use]}"
+        expected = "fake-embedding" if (use, provider) == (Use.embedding, "local") else f"{provider}-{use.value}"
         assert (given.provider, given.name, given.location) == (provider, expected, location)
         assert given.model is getattr(providers, provider).model(use)
     else:
         with pytest.raises(ModelRefused):
             await providers.model_giver.model(hub.id, use)
-
-
-async def test_with_the_scans_model_empty_the_scan_is_made_by_the_answering_model_and_with_it_set_by_the_model_set(
-    sessions,
-):
-    providers = FakeProviders(sessions)
-    async with sessions() as session:
-        hub = Hub(
-            name="Tea",
-            model_policy=ModelPolicy.any_configured_provider,
-            answering_provider="cloud",
-            answering_model="cloud-answering",
-        )
-        session.add(hub)
-        await session.commit()
-
-    scan = await providers.model_giver.model(hub.id, Use.scan)
-    assert (scan.provider, scan.name, scan.model) == ("cloud", "cloud-answering", providers.cloud.scan)
-
-    async with sessions() as session:
-        await session.execute(
-            update(Hub).where(Hub.id == hub.id).values(scan_provider="local", scan_model="local-answering")
-        )
-        await session.commit()
-    scan = await providers.model_giver.model(hub.id, Use.scan)
-    assert (scan.provider, scan.name, scan.model) == ("local", "local-answering", providers.local.scan)
 
 
 @pytest.mark.parametrize(
@@ -97,9 +67,8 @@ async def test_a_hub_whose_row_names_a_model_not_registered_for_the_use_is_refus
         session.add(hub)
         await session.commit()
 
-    for use in (Use.answering, Use.scan):
-        with pytest.raises(ModelRefused):
-            await providers.model_giver.model(hub.id, use)
+    with pytest.raises(ModelRefused):
+        await providers.model_giver.model(hub.id, Use.answering)
 
 
 # ---------- the hub's settings, over HTTP ----------
@@ -127,7 +96,6 @@ async def test_a_new_hub_is_local_only_with_the_installations_defaults_and_may_c
         "policy": "local_only",
         "answering_model": LOCAL_ANSWERING,
         "embedding_model": LOCAL_EMBEDDING,
-        "scan_model": None,
         "models": [
             {**LOCAL_ANSWERING, "purpose": "answering", "location": "on_premises"},
             {**LOCAL_EMBEDDING, "purpose": "embedding", "location": "on_premises"},
@@ -154,15 +122,13 @@ async def test_under_any_configured_provider_with_a_cloud_answering_model_the_ne
     assert "Before?" not in client.providers.cloud.received
 
 
-async def test_returning_to_local_only_sets_the_answering_and_scans_models_to_the_default_and_nothing_more_reaches_the_cloud(
+async def test_returning_to_local_only_sets_the_answering_model_to_the_default_and_nothing_more_reaches_the_cloud(
     client,
 ):
     hub = await _hub(client)
     page_id = await hub.create("Oolong is steeped at 90 degrees")
     await run_the_worker(client)
-    went_to_the_cloud = await _change(
-        hub, policy="any_configured_provider", answering_model=CLOUD_ANSWERING, scan_model=CLOUD_ANSWERING
-    )
+    went_to_the_cloud = await _change(hub, policy="any_configured_provider", answering_model=CLOUD_ANSWERING)
     assert went_to_the_cloud.status_code == 200, went_to_the_cloud.text
     await ask(client, hub, "Oolong?")
     await hub.save(page_id, "Sencha is steeped at 70 degrees")
@@ -176,10 +142,9 @@ async def test_returning_to_local_only_sets_the_answering_and_scans_models_to_th
     events = await ask(client, hub, "Assam?")
 
     assert returned.status_code == 200, returned.text
-    assert {k: returned.json()[k] for k in ("policy", "answering_model", "scan_model")} == {
+    assert {k: returned.json()[k] for k in ("policy", "answering_model")} == {
         "policy": "local_only",
         "answering_model": LOCAL_ANSWERING,
-        "scan_model": LOCAL_ANSWERING,
     }
     assert (await _models(hub)).json() == returned.json()
     assert [e["type"] for e in events] == ["token", "sources", "done"]
@@ -212,10 +177,6 @@ async def test_setting_the_policy_to_any_configured_provider_changes_no_model(cl
             '"cloud-answering" of provider "cloud" is not permitted by the hub\'s model policy',
         ),
         (
-            {"scan_model": CLOUD_ANSWERING},
-            '"cloud-answering" of provider "cloud" is not permitted by the hub\'s model policy',
-        ),
-        (
             {"policy": "local_only", "answering_model": CLOUD_ANSWERING},
             '"cloud-answering" of provider "cloud" is not permitted by the hub\'s model policy',
         ),
@@ -228,7 +189,6 @@ async def test_setting_the_policy_to_any_configured_provider_changes_no_model(cl
             '"local-answering" of provider "nowhere" is not a registered answering model',
         ),
         ({"answering_model": LOCAL_EMBEDDING}, '"fake-embedding" of provider "local" is not a registered answering model'),
-        ({"scan_model": LOCAL_EMBEDDING}, '"fake-embedding" of provider "local" is not a registered answering model'),
         (
             {"embedding_model": {"provider": "cloud", "name": "cloud-embedding"}},
             '"cloud-embedding" of provider "cloud" is not permitted by the hub\'s model policy',
@@ -255,7 +215,7 @@ async def test_a_refused_choice_leaves_the_policy_set_in_the_same_request_unchan
     hub = await _hub(client)
     await _change(hub, policy="any_configured_provider", answering_model=CLOUD_ANSWERING)
 
-    refused = await _change(hub, policy="local_only", scan_model=CLOUD_ANSWERING)
+    refused = await _change(hub, policy="local_only", answering_model=CLOUD_ANSWERING)
 
     assert refused.status_code == 400, refused.text
     read = (await _models(hub)).json()
@@ -278,7 +238,6 @@ async def test_a_local_only_hub_whose_row_names_a_cloud_model_is_refused_by_the_
 
     assert [e["type"] for e in events] == ["error"]
 
-    await _write_past_the_routes(client, hub, scan_provider="cloud", scan_model="cloud-answering")
     await hub.save(page_id, "Sencha")
     scanned = await client.worker.step()
     assert (scanned.state.value, scanned.failure) == ("queued", "content scan model failed (ModelRefused)")
@@ -288,8 +247,6 @@ async def test_a_local_only_hub_whose_row_names_a_cloud_model_is_refused_by_the_
         hub,
         answering_provider=None,
         answering_model=None,
-        scan_provider=None,
-        scan_model=None,
         embedding_provider="cloud",
         embedding_model="cloud-embedding",
     )
@@ -298,6 +255,72 @@ async def test_a_local_only_hub_whose_row_names_a_cloud_model_is_refused_by_the_
     assert (embedded.state.value, embedded.failure) == ("queued", "embedding provider failed (ModelRefused)")
     assert await hub.states(page_id, hub.editor) == [(2, "queued"), (1, "done")]
     assert client.providers.cloud.received == []
+
+
+# ---------- the scan ----------
+
+
+async def test_the_scan_is_made_by_the_answering_model_and_reaches_only_its_provider(client):
+    hub = await _hub(client)
+    page_id = await hub.create("Oolong is steeped at 90 degrees")
+    await run_the_worker(client)
+    assert "Oolong is steeped at 90 degrees" in client.providers.local.scan.asked
+    assert client.providers.cloud.received == []
+
+    await _change(hub, policy="any_configured_provider", answering_model=CLOUD_ANSWERING)
+    await hub.save(page_id, "Sencha is steeped at 70 degrees")
+    await run_the_worker(client)
+
+    assert await hub.states(page_id, hub.editor) == [(2, "done"), (1, "done")]
+    assert "Sencha is steeped at 70 degrees" in client.providers.cloud.scan.asked
+    assert "Sencha is steeped at 70 degrees" not in client.providers.local.scan.asked
+
+
+async def test_the_settings_offer_no_scans_model_and_refuse_one(client):
+    hub = await _hub(client)
+
+    refused = await _change(hub, scan_model=LOCAL_ANSWERING)
+
+    assert refused.status_code == 422, refused.text
+    assert "scan_model" not in (await _models(hub)).json()
+
+
+async def _a_save_after_the_default_answering_model_is_replaced_becomes_current(client, hub: HubOverHttp) -> None:
+    """The configuration's default answering model replaced by another and the wiki restarted: a new version is
+    scanned by the new default and becomes current."""
+    client.providers.rename_default_answering_model("qwen3")
+    await hub.save(hub.page_id, "Assam is steeped at 100 degrees")
+    await run_the_worker(client)
+
+    assert (await hub.states(hub.page_id, hub.editor))[0] == (3, "done")
+    assert client.providers.local.scan.asked[-1] == "Assam is steeped at 100 degrees"
+    assert (await _models(hub)).json()["answering_model"] == {"provider": "local", "name": "qwen3"}
+
+
+async def _a_hub_that_answered_by_the_cloud(client) -> HubOverHttp:
+    hub = await _hub(client)
+    hub.page_id = await hub.create("Oolong is steeped at 90 degrees")
+    await _change(hub, policy="any_configured_provider", answering_model=CLOUD_ANSWERING)
+    await hub.save(hub.page_id, "Sencha is steeped at 70 degrees")
+    await run_the_worker(client)
+    return hub
+
+
+async def test_after_a_return_to_local_only_the_scan_follows_a_new_default_answering_model(client):
+    hub = await _a_hub_that_answered_by_the_cloud(client)
+
+    await _change(hub, policy="local_only")
+
+    await _a_save_after_the_default_answering_model_is_replaced_becomes_current(client, hub)
+
+
+async def test_after_a_provider_is_switched_off_the_scan_follows_a_new_default_answering_model(client):
+    hub = await _a_hub_that_answered_by_the_cloud(client)
+
+    switched = await client.post("/admin/providers/cloud/switch-off", headers=hub.admin)
+    assert switched.status_code == 200, switched.text
+
+    await _a_save_after_the_default_answering_model_is_replaced_becomes_current(client, hub)
 
 
 # ---------- who may ----------
@@ -359,7 +382,7 @@ async def test_each_change_is_written_as_a_security_event_with_who_and_when(clie
     await _change(hub, policy="any_configured_provider", answering_model=CLOUD_ANSWERING)
     first_at = client.clock.now.isoformat()
     client.clock.pass_(hours=1)
-    await _change(hub, scan_model=LOCAL_ANSWERING)
+    await _change(hub, answering_model=LOCAL_ANSWERING)
     second_at = client.clock.now.isoformat()
     await _change(hub, answering_model={"provider": "local", "name": "no-such-model"})
     client.clock.pass_(hours=1)
@@ -368,9 +391,9 @@ async def test_each_change_is_written_as_a_security_event_with_who_and_when(clie
 
     assert [r.getMessage() for r in caplog.records if r.getMessage().startswith("Model settings")] == [
         f"Model settings of hub {hub.id} changed by 'admin@example.com' at {first_at}: policy any_configured_provider, "
-        "answering model cloud/cloud-answering, embedding model local/fake-embedding, scan's model the answering model",
+        "answering model cloud/cloud-answering, embedding model local/fake-embedding",
         f"Model settings of hub {hub.id} changed by 'admin@example.com' at {second_at}: policy any_configured_provider, "
-        "answering model cloud/cloud-answering, embedding model local/fake-embedding, scan's model local/local-answering",
+        "answering model local/local-answering, embedding model local/fake-embedding",
         f"Model settings of hub {hub.id} changed by 'admin@example.com' at {third_at}: policy any_configured_provider, "
-        "answering model cloud/cloud-answering, embedding model cloud/cloud-embedding, scan's model local/local-answering",
+        "answering model local/local-answering, embedding model cloud/cloud-embedding",
     ]

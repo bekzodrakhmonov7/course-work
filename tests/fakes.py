@@ -181,15 +181,22 @@ class FakeEmbedding(DeterministicFakeEmbedding):
 class FakeAnsweringModel(BaseChatModel):
     """The answering model: streams the tokens of `answer`, awaiting any step of it that is not text, as something
     that happens while the answer arrives. `received` records the text of every message it is given, the system
-    message with the passages first. Set `fail` to make it unavailable."""
+    message with the passages first. Set `fail` to make it unavailable.
+
+    Asked for the content scan's verdict, in a fixed structure, it is answered by `scan`, which records the passages
+    the scan asked about."""
 
     answer: list[Any] = Field(default_factory=lambda: ["Answer"])
     received: list[str] = Field(default_factory=list)
     fail: bool = False
+    scan: Any = None
 
     @property
     def _llm_type(self) -> str:
         return "fake-answering-model"
+
+    def bind_tools(self, tools, **kwargs):
+        return self.scan.bind_tools(tools, **kwargs)
 
     def _generate(self, messages, stop=None, run_manager=None, **kwargs) -> ChatResult:
         raise NotImplementedError("the answer is streamed")
@@ -256,15 +263,16 @@ PROVIDERS_FILE = Path(__file__).parent / "providers.toml"
 
 
 class FakeProvider:
-    """A registered provider's models as fakes: `answering`, `embedding` and `scan`."""
+    """A registered provider's models as fakes: `answering` and `embedding`, and `scan`, what its answering model
+    answers the content scan with."""
 
     def __init__(self, embedding=None, scan_model=None):
-        self.answering = FakeAnsweringModel()
-        self.embedding = embedding or fake_embedding()
         self.scan = scan_model or FakeScanModel()
+        self.answering = FakeAnsweringModel(scan=self.scan)
+        self.embedding = embedding or fake_embedding()
 
     def model(self, use: Use):
-        return {Use.answering: self.answering, Use.embedding: self.embedding, Use.scan: self.scan}[use]
+        return {Use.answering: self.answering, Use.embedding: self.embedding}[use]
 
     @property
     def received(self) -> list[str]:
@@ -287,11 +295,11 @@ class FakeProviders:
 
     def set_closeness_limit(self, limit: float | None) -> None:
         """As an installation restarted with `limit` as the closeness limit of its default embedding model."""
-        self._replace_default_embedding_model(closeness_limit=limit)
+        self._replace_default_model("embedding", closeness_limit=limit)
 
-    def _replace_default_embedding_model(self, **changes) -> None:
+    def _replace_default_model(self, purpose: str, **changes) -> None:
         def replaced(model):
-            return replace(model, **changes) if model.default and model.purpose == "embedding" else model
+            return replace(model, **changes) if model.default and model.purpose == purpose else model
 
         self.model_giver.providers = tuple(
             replace(provider, models=tuple(map(replaced, provider.models))) for provider in self.model_giver.providers
@@ -300,7 +308,12 @@ class FakeProviders:
     def rename_default_embedding_model(self, name: str) -> None:
         """As an installation restarted with another default embedding model: the name passages record changes, the
         fake that embeds them does not."""
-        self._replace_default_embedding_model(name=name)
+        self._replace_default_model("embedding", name=name)
+
+    def rename_default_answering_model(self, name: str) -> None:
+        """As an installation restarted with another default answering model in place of the old one, which is no
+        longer registered; the fake that answers and scans does not change."""
+        self._replace_default_model("answering", name=name)
 
 
 def make_search_index(

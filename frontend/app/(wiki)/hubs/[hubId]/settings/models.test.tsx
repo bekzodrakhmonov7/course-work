@@ -78,7 +78,6 @@ describe("the Models section of the hub's settings", () => {
     expect(chosen("Model policy", models)).toBe("Local only");
     expect(chosen("Answering model", models)).toBe("local-answering (local, on-premises)");
     expect(chosen("Embedding model", models)).toBe("bge-m3 (local, on-premises)");
-    expect(chosen("Scan's model", models)).toBe("Same as the answering model");
     expect(offered("Answering model", models)).toEqual(["local-answering (local, on-premises)"]);
     expect(offered("Embedding model", models)).toEqual(["bge-m3 (local, on-premises)"]);
   });
@@ -111,17 +110,15 @@ describe("the Models section of the hub's settings", () => {
     ]);
   });
 
-  it("changes the answering model and the scan's model at once, without a warning", async () => {
+  it("changes the answering model at once, without a warning, and offers no scan's model", async () => {
     const { api, hub } = renderSettings({ models: fakeHubModels({ policy: "any_configured_provider" }) });
     const models = await section();
 
     choose("Answering model", "cloud-answering (cloud, cloud)", models);
     await waitFor(() => expect(api.state.hubModels[hub.id].answering_model).toEqual(CLOUD_ANSWERING));
-    choose("Scan's model", "local-answering (local, on-premises)", models);
-    await waitFor(() => expect(chosen("Scan's model", models)).toBe("local-answering (local, on-premises)"));
 
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(api.state.hubModels[hub.id].scan_model).toEqual({ provider: "local", name: "local-answering" });
+    expect(models.queryByLabelText("Scan's model")).toBeNull();
   });
 
   it("warns before another embedding model, then shows the maintenance with its progress and still lets it be changed", async () => {
@@ -144,7 +141,6 @@ describe("the Models section of the hub's settings", () => {
         policy: "any_configured_provider",
         answering_model: CLOUD_ANSWERING,
         embedding_model: CLOUD_EMBEDDING,
-        scan_model: CLOUD_ANSWERING,
       }),
     });
     const models = await section();
@@ -160,7 +156,6 @@ describe("the Models section of the hub's settings", () => {
     await waitFor(() => expect(chosen("Model policy", models)).toBe("Local only"));
     expect(chosen("Answering model", models)).toBe("local-answering (local, on-premises)");
     expect(chosen("Embedding model", models)).toBe("bge-m3 (local, on-premises)");
-    expect(chosen("Scan's model", models)).toBe("local-answering (local, on-premises)");
     expect(models.getByText(/The hub is under maintenance/)).toBeTruthy();
   });
 
@@ -179,7 +174,7 @@ describe("the Models section of the hub's settings", () => {
       models: fakeHubModels({ policy: "any_configured_provider", replaced_models: [replaced] }),
     });
     api.state.providers = [
-      { name: "cloud", location: "cloud", models: [], switched_on: false, hubs: { answering: 0, scan: 0, embedding: 0 } },
+      { name: "cloud", location: "cloud", models: [], switched_on: false, hubs: { answering: 0, embedding: 0 } },
     ];
     const models = await section();
 
@@ -188,7 +183,8 @@ describe("the Models section of the hub's settings", () => {
     expect(offered("Answering model", models)).toEqual(["local-answering (local, on-premises)"]);
     expect(offered("Embedding model", models)).toEqual(["bge-m3 (local, on-premises)"]);
 
-    choose("Scan's model", "local-answering (local, on-premises)", models);
+    choose("Model policy", "Local only", models);
+    fireEvent.click(dialog().getByRole("button", { name: "Change" }));
     await waitFor(() => expect(models.queryByText(mark)).toBeNull());
   });
 
@@ -196,7 +192,7 @@ describe("the Models section of the hub's settings", () => {
     renderSettings({ archived: true });
     const models = await section();
 
-    for (const label of ["Model policy", "Answering model", "Embedding model", "Scan's model"]) {
+    for (const label of ["Model policy", "Answering model", "Embedding model"]) {
       expect((models.getByLabelText(label) as HTMLSelectElement).disabled).toBe(true);
     }
   });

@@ -43,7 +43,6 @@ describe("the fake API keeps a hub's model policy and models, as the server does
       policy: "local_only",
       answering_model: LOCAL_ANSWERING,
       embedding_model: LOCAL_EMBEDDING,
-      scan_model: null,
       maintenance: null,
       replaced_models: [],
     });
@@ -54,21 +53,21 @@ describe("the fake API keeps a hub's model policy and models, as the server does
   it("never offers nor takes a model of a switched-off provider, and changes nothing on a refusal", async () => {
     const { api, as, hub, hubAdministrator, systemAdministrator } = hubWithAPage();
     api.state.providers = [
-      { name: "cloud", location: "cloud", models: [], switched_on: true, hubs: { answering: 0, scan: 0, embedding: 0 } },
+      { name: "cloud", location: "cloud", models: [], switched_on: true, hubs: { answering: 0, embedding: 0 } },
     ];
     await as(systemAdministrator).providers.switchOff("cloud");
     as(hubAdministrator);
 
     const anyProvider = await api.hubs.changeModels(hub.id, { policy: "any_configured_provider" });
     await expect(
-      api.hubs.changeModels(hub.id, { answering_model: LOCAL_ANSWERING, scan_model: CLOUD_ANSWERING })
+      api.hubs.changeModels(hub.id, { answering_model: CLOUD_ANSWERING })
     ).rejects.toMatchObject({
       status: 400,
       message: '"cloud-answering" of provider "cloud" is not permitted: its provider is switched off',
     });
 
     expect(named(anyProvider.models)).toEqual(["local/local-answering", "local/bge-m3"]);
-    expect((await api.hubs.models(hub.id)).scan_model).toBeNull();
+    expect((await api.hubs.models(hub.id)).answering_model).toEqual(LOCAL_ANSWERING);
   });
 
   it("refuses a cloud model under local only", async () => {
@@ -119,7 +118,6 @@ describe("the fake API keeps a hub's model policy and models, as the server does
       policy: "any_configured_provider",
       answering_model: CLOUD_ANSWERING,
       embedding_model: CLOUD_EMBEDDING,
-      scan_model: CLOUD_ANSWERING,
     });
     api.makeCurrent();
 
@@ -129,7 +127,6 @@ describe("the fake API keeps a hub's model policy and models, as the server does
       policy: "local_only",
       answering_model: LOCAL_ANSWERING,
       embedding_model: LOCAL_EMBEDDING,
-      scan_model: LOCAL_ANSWERING,
       maintenance: { rebuilt: 0, left: 1 },
     });
   });
@@ -137,13 +134,12 @@ describe("the fake API keeps a hub's model policy and models, as the server does
   it("gives a hub the installation's defaults when its provider is switched off, marking what was replaced", async () => {
     const { api, as, hub, systemAdministrator } = hubWithAPage();
     api.state.providers = [
-      { name: "cloud", location: "cloud", models: [], switched_on: true, hubs: { answering: 1, scan: 1, embedding: 1 } },
+      { name: "cloud", location: "cloud", models: [], switched_on: true, hubs: { answering: 1, embedding: 1 } },
     ];
     await api.hubs.changeModels(hub.id, {
       policy: "any_configured_provider",
       answering_model: CLOUD_ANSWERING,
       embedding_model: CLOUD_EMBEDDING,
-      scan_model: CLOUD_ANSWERING,
     });
     api.makeCurrent();
 
@@ -153,11 +149,9 @@ describe("the fake API keeps a hub's model policy and models, as the server does
       policy: "any_configured_provider",
       answering_model: LOCAL_ANSWERING,
       embedding_model: LOCAL_EMBEDDING,
-      scan_model: LOCAL_ANSWERING,
       maintenance: { rebuilt: 0, left: 1 },
       replaced_models: [
         { use: "answering", ...CLOUD_ANSWERING },
-        { use: "scan", ...CLOUD_ANSWERING },
         { use: "embedding", ...CLOUD_EMBEDDING },
       ],
     });

@@ -187,7 +187,7 @@ export interface RegisteredModel extends ModelChoice {
 
 /** A hub's model replaced by the installation's default because its provider was switched off, as it was named. */
 export interface ReplacedModel extends ModelChoice {
-  use: "answering" | "embedding" | "scan";
+  use: "answering" | "embedding";
 }
 
 /** How far the rebuild of a hub under maintenance has come, in current versions that have passages. */
@@ -201,8 +201,6 @@ export interface HubModels {
   policy: ModelPolicy;
   answering_model: ModelChoice;
   embedding_model: ModelChoice;
-  /** Null: the scan is made by the answering model. */
-  scan_model: ModelChoice | null;
   /** The models the hub may choose among under its policy, switched-off providers' left out. */
   models: RegisteredModel[];
   /** Null while the hub is not under maintenance. */
@@ -217,8 +215,6 @@ export interface HubModelsChange {
   answering_model?: ModelChoice;
   /** Another one puts the hub under maintenance. */
   embedding_model?: ModelChoice;
-  /** Null: the scan is made by the answering model. */
-  scan_model?: ModelChoice | null;
 }
 
 export interface HubMembershipPublic {
@@ -308,11 +304,9 @@ export interface IndexingOverview {
   delay_notice_minutes: number;
 }
 
-/** How many hubs answer by a provider, scan by it and are indexed by it: counts only, no hub (ADR-0008). */
+/** How many hubs answer by a provider and how many are indexed by it: counts only, no hub (ADR-0008). */
 export interface HubsByUse {
   answering: number;
-  /** A scan that follows the answering model counts for the answering model's provider. */
-  scan: number;
   embedding: number;
 }
 

@@ -44,15 +44,13 @@ async def test_the_module_gives_each_use_the_installations_default_with_its_prov
 
     answering = await model_giver.model(hub_id, Use.answering)
     embedding = await model_giver.model(hub_id, Use.embedding)
-    scan = await model_giver.model(hub_id, Use.scan)
 
     assert (answering.provider, answering.name, answering.location) == ("local", "local-answering", "on_premises")
     assert (embedding.provider, embedding.name, embedding.location) == ("local", "fake-embedding", "on_premises")
-    assert (scan.provider, scan.name, scan.location) == ("local", "local-answering", "on_premises")
-    # Clients of the registered models at the provider's address; the answering and the scan's run at temperature 0.
+    # Clients of the registered models at the provider's address; the answering one, which also scans, at temperature 0.
     assert (answering.model.model, answering.model.base_url) == ("local-answering", "http://127.0.0.1:11434")
     assert (embedding.model.model, embedding.model.base_url) == ("fake-embedding", "http://127.0.0.1:11434")
-    assert (scan.model.model, scan.model.temperature, answering.model.temperature) == ("local-answering", 0, 0)
+    assert answering.model.temperature == 0
     # A built client is reused, for any hub.
     assert (await model_giver.model(other_hub_id, Use.answering)).model is answering.model
 
