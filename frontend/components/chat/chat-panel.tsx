@@ -124,6 +124,7 @@ export function ChatPanel({
       : null;
   const { user } = useAuth();
   const [input, setInput] = useState("");
+  const [noticeReopened, setNoticeReopened] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const busy = isBusy(status);
   const mayAsk = aiNotice?.mayAsk ?? true;
@@ -213,6 +214,9 @@ export function ChatPanel({
                 error={aiNotice.error}
               />
             )}
+            {!aiNotice?.due && noticeReopened && aiNotice?.notice && (
+              <AiNoticePanel notice={aiNotice.notice} onClose={() => setNoticeReopened(false)} />
+            )}
             <div className="relative">
               <textarea
                 disabled={!mayAsk}
@@ -232,9 +236,23 @@ export function ChatPanel({
                 <Icon name="arrow_upward" className="text-[16px]" />
               </button>
             </div>
-            <p className="text-[11px] text-[#94A3B8] mt-2 text-center">
-              AI responses are generated based on your knowledge base. Always verify important information.
-            </p>
+            {!aiNotice?.due && (
+              <p className="text-xs text-[#475569] mt-2 text-center">
+                AI answers may be wrong · Your questions are recorded
+                {aiNotice?.notice && (
+                  <>
+                    {" · "}
+                    <button
+                      type="button"
+                      onClick={() => setNoticeReopened(true)}
+                      className="font-medium text-[#2563EB] hover:underline"
+                    >
+                      Details
+                    </button>
+                  </>
+                )}
+              </p>
+            )}
           </form>
         )}
       </div>
