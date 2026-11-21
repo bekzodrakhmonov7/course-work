@@ -1,4 +1,4 @@
-"""The module that gives a model: the only place a model is built (FR-17, FR-18, docs/adr/0014).
+"""The module that gives a model: the only place a model is built (FR-17, FR-18, docs/adr/0014, docs/adr/0017).
 
 It is asked with a hub and a use immediately before each request to a provider, each batch of a large document's
 passages included, and again once a batch returns (`still_permits`), whose result is used only if so. It answers
@@ -36,6 +36,10 @@ class Choice(NamedTuple):
 
 
 _PURPOSE: dict[Use, Purpose] = {Use.answering: "answering", Use.embedding: "embedding"}
+# A hub's answering model where its row names none, as a change sets it and a record of a change names it.
+INSTALLATION_DEFAULT = "installation_default"
+# The model setting a hub administrator changes, as a record of a change names it.
+ANSWERING_MODEL = "answering_model"
 # The columns of the hub's row that name its model for each use: the provider's name and the model's.
 _COLUMNS: dict[Use, tuple[str, str]] = {use: (f"{use.value}_provider", f"{use.value}_model") for use in Use}
 
@@ -54,9 +58,15 @@ def store_choice(hub: Hub, use: Use, choice: Choice | None) -> None:
 
 def stored_name(hub: Hub, use: Use) -> str:
     """The hub's model for `use` as its row stores it, named for a record: a model by provider and name, or
-    "installation_default" where the row names none."""
+    `INSTALLATION_DEFAULT` where the row names none."""
     choice = stored_choice(hub, use)
-    return "installation_default" if choice is None else f"{choice.provider}/{choice.name}"
+    return INSTALLATION_DEFAULT if choice is None else f"{choice.provider}/{choice.name}"
+
+
+def default_choice(providers: tuple[Provider, ...], use: Use) -> Choice:
+    """The installation's default model for `use` among the registered `providers`."""
+    provider, model = default(providers, _PURPOSE[use])
+    return Choice(provider.name, model.name)
 
 
 def record_change(hub_id: UUID, setting: str, before: str, after: str, by: str, at: str) -> None:
@@ -167,8 +177,7 @@ class ModelGiver:
         none."""
         if (stored := stored_choice(hub, use)) is not None:
             return stored
-        provider, model = default(self.providers, _PURPOSE[use])
-        return Choice(provider.name, model.name)
+        return default_choice(self.providers, use)
 
     def choosable(self, policy: ModelPolicy, off: frozenset[str]) -> list[tuple[Provider, Model]]:
         """The registered models a hub under `policy` may choose among, the providers in `off` switched off."""
@@ -184,9 +193,7 @@ class ModelGiver:
         (docs/adr/0017): `embedding` a registered embedding model the policy permits, its provider not in `off`, or
         `None` for the installation's default; `ModelRefused` otherwise. The embedding model is stored by name, the
         default's too."""
-        if embedding is None:
-            provider, model = default(self.providers, "embedding")
-            embedding = Choice(provider.name, model.name)
+        embedding = embedding or default_choice(self.providers, Use.embedding)
         self._permitted(policy, embedding, Use.embedding, off)
         hub.model_policy = policy
         store_choice(hub, Use.embedding, embedding)

@@ -380,8 +380,8 @@ class SearchIndex:
             if finish is not None:
                 await finish(session, waiting)
             return await self._replace(
-                waiting,
                 session,
+                waiting,
                 of_page,
                 [
                     PageChunk(
@@ -461,8 +461,8 @@ class SearchIndex:
             if finish is not None:
                 await finish(session, waiting)
             return await self._replace(
-                waiting,
                 session,
+                waiting,
                 (of_attachment,),
                 [
                     PageChunk(
@@ -576,7 +576,7 @@ class SearchIndex:
         return [pad_vector(vector) for vector in vectors], len(vectors[0]), Choice(given.provider, given.name)
 
     async def _replace(
-        self, waiting: bool, session: AsyncSession, scope: tuple, passages: list[PageChunk]
+        self, session: AsyncSession, waiting: bool, scope: tuple, passages: list[PageChunk]
     ) -> SyncOutcome:
         """Swap the passages in `scope` for `passages` in one transaction; `waiting` when the passages wait for the
         hub's embedding model, and there are none."""

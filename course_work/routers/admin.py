@@ -48,7 +48,13 @@ from course_work.services.indexing import (
     write_rebuild_work,
 )
 from course_work.services.ai.factory import Use
-from course_work.services.ai.model_giver import ModelGiver, record_change, switched_off
+from course_work.services.ai.model_giver import (
+    ANSWERING_MODEL,
+    INSTALLATION_DEFAULT,
+    ModelGiver,
+    record_change,
+    switched_off,
+)
 from course_work.services.ai.providers import Provider
 from course_work.services.switching_providers import hubs_by_provider, switch_off, switch_on
 from course_work.services.pages import restorable_days, set_restorable_days
@@ -315,7 +321,7 @@ async def switch_provider_off(
     # (FR-21, SR-14).
     logger.warning("Provider %r switched off by %r at %s", name, by, at.isoformat())
     for hub_id, before in given_the_default:
-        record_change(hub_id, "answering_model", before, "installation_default", by, at.isoformat())
+        record_change(hub_id, ANSWERING_MODEL, before, INSTALLATION_DEFAULT, by, at.isoformat())
     return await _provider_entry(session, model_giver, name)
 
 

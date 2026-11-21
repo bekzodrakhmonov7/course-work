@@ -12,7 +12,7 @@ from datetime import datetime
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from course_work.services.ai.factory import Use
-from course_work.services.ai.model_giver import ModelGiver, record_change
+from course_work.services.ai.model_giver import ANSWERING_MODEL, INSTALLATION_DEFAULT, ModelGiver, record_change
 from course_work.services.switching_providers import give_the_default
 
 # Who a change made at start is recorded as done by.
@@ -29,4 +29,4 @@ async def at_start(sessions: async_sessionmaker, model_giver: ModelGiver, now: C
         at = now().isoformat()
         await session.commit()
     for hub_id, before in given_the_default:
-        record_change(hub_id, "answering_model", before, "installation_default", SYSTEM, at)
+        record_change(hub_id, ANSWERING_MODEL, before, INSTALLATION_DEFAULT, SYSTEM, at)
