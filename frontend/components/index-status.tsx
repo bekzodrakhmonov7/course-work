@@ -30,7 +30,13 @@ export function IndexStatusPill({ status }: { status?: IndexStatusPublic | null 
   return (
     <span
       data-testid="index-status"
-      title={status.delayed ? "Delayed: the wiki keeps trying" : (status.reason ?? status.note ?? undefined)}
+      title={
+        status.waiting_for_embedding_model
+          ? "Its passages wait for the hub's embedding model"
+          : status.delayed
+            ? "Delayed: the wiki keeps trying"
+            : (status.reason ?? status.note ?? undefined)
+      }
       className={`inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-[12px] font-semibold ${colours}`}
     >
       {READS[status.state]}
@@ -46,8 +52,9 @@ export interface IndexStatusNoteProps {
 
 /**
  * What follows the pill of a version that is delayed, failed or held: that the wiki keeps trying, with the time of the
- * save; the failure's reason, with "Try again"; or the fragments the content scan matched. DESIGN.md: Body XS, On
- * Surface Variant; the reason and the fragments in Error.
+ * save, and that its passages wait for the hub's embedding model when they do; the failure's reason, with "Try again";
+ * or the fragments the content scan matched. DESIGN.md: Body XS, On Surface Variant; the reason and the fragments in
+ * Error.
  */
 export function IndexStatusNote({ status, onTryAgain }: IndexStatusNoteProps) {
   const tryAgain = useAsyncAction(async () => onTryAgain?.(), { fallback: "Could not try again" });
@@ -68,7 +75,10 @@ export function IndexStatusNote({ status, onTryAgain }: IndexStatusNoteProps) {
   if (status?.delayed) {
     return (
       <span className="text-[13px] text-[#434655]">
-        Delayed: the wiki keeps trying. Saved{" "}
+        {status.waiting_for_embedding_model
+          ? "Its passages wait for the hub's embedding model: the wiki keeps trying."
+          : "Delayed: the wiki keeps trying."}{" "}
+        Saved{" "}
         <time dateTime={status.saved_at} title={parseApiDate(status.saved_at).toLocaleString()}>
           {timeAgo(status.saved_at)}
         </time>

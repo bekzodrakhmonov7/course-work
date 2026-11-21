@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from course_work.archived_hubs import is_archived
 from course_work.models import Hub, HubMembership, HubRole, Page, User
-from course_work.services.ai.model_giver import ModelGiver, switched_off
+from course_work.services.ai.model_giver import Choice, ModelGiver, switched_off
 from course_work.services.pages import DeletedPage, PageNotFound, Pages
 
 
@@ -229,7 +229,7 @@ class HubAccess:
     async def is_without_embedding_model(self, hub_id: UUID) -> bool:
         """Whether the hub is without its embedding model now; checks no access. The switched-off providers are read
         at this moment; a hub's embedding model never changes (docs/adr/0017)."""
-        # Read afresh, not from a hub this session loaded earlier.
+        # Read afresh, not from a hub this session loaded earlier, which is left as it is.
         row = (
             await self._session.execute(
                 select(Hub.model_policy, Hub.embedding_provider, Hub.embedding_model).where(Hub.id == hub_id)
@@ -237,8 +237,9 @@ class HubAccess:
         ).one_or_none()
         if row is None:
             return False
-        hub = Hub(model_policy=row[0], embedding_provider=row[1], embedding_model=row[2])
-        return self._model_giver.is_without_embedding_model(hub, await switched_off(self._session))
+        policy, provider, model = row
+        embedding = None if model is None else Choice(provider, model)
+        return self._model_giver.is_without(policy, embedding, await switched_off(self._session))
 
     async def _changer(self, hub_id: UUID) -> Access:
         access = await self._member(hub_id)

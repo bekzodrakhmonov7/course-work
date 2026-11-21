@@ -242,11 +242,14 @@ export default function PageReaderPage() {
 }
 
 /**
- * For editors and hub administrators, while the newest version is not current: its index status, with the delayed mark
- * or the reason of a failure and "Try again".
+ * For editors and hub administrators, while the newest version is not current, or is current with its passages waiting
+ * for the hub's embedding model: its index status, with the delayed mark or the reason of a failure and "Try again".
  */
 function NewestVersionStatus({ page, onTryAgain }: { page: PagePublic; onTryAgain?: () => Promise<void> }) {
-  if (!page.index_status || page.current_version_number === page.latest_version_number) return null;
+  if (!page.index_status) return null;
+  if (page.current_version_number === page.latest_version_number && !page.index_status.waiting_for_embedding_model) {
+    return null;
+  }
   return (
     <div
       role="status"

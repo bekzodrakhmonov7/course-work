@@ -183,8 +183,12 @@ async def test_versions_saved_meanwhile_are_scanned_and_become_current_and_their
         client.clock.pass_(hours=2)
 
     assert (await hub.page(hub.page_id, hub.viewer))["content"] == "Sencha is steeped at 70 degrees"
-    assert await hub.states(hub.page_id, hub.editor) == [(2, "done"), (1, "done")]
-    assert await hub.attachment_states(hub.page_id, uploaded["id"], hub.editor) == [(1, "done")]
+    assert await hub.states(hub.page_id, hub.editor) == [(2, "queued"), (1, "done")]
+    assert await hub.attachment_states(hub.page_id, uploaded["id"], hub.editor) == [(1, "queued")]
+    newest_page = (await hub.versions(hub.page_id, hub.editor))[0]["index_status"]
+    newest_file = (await hub.attachment_versions(hub.page_id, uploaded["id"], hub.editor))[0]["index_status"]
+    for status in (newest_page, newest_file):
+        assert (status["delayed"], status["waiting_for_embedding_model"]) == (True, True)
     assert "Sencha is steeped at 70 degrees" in client.providers.local.scan.asked
     assert client.providers.cloud.received == sent
     # Never by another model.
@@ -244,3 +248,43 @@ async def test_the_indexing_overview_says_which_hub_is_without_its_embedding_mod
     }
     for content in ("Notes", "Sencha", "Oolong"):
         assert content not in overview.text
+
+
+async def test_once_its_provider_is_switched_on_the_waiting_passages_are_due_at_once_whatever_their_pause(client):
+    hub = await _tea(client)
+    await _switch(hub, "off")
+    await hub.save(hub.page_id, "Sencha is steeped at 70 degrees")
+    # Tried again until the pause is the longest.
+    for _ in range(12):
+        await run_the_worker(client)
+        client.clock.pass_(hours=1)
+    await run_the_worker(client)
+
+    await _switch(hub, "on")
+    await run_the_worker(client)
+
+    assert "Sencha is steeped at 70 degrees" in client.providers.cloud.embedding.received
+    assert (await hub.versions(hub.page_id, hub.editor))[0]["index_status"]["state"] == "done"
+
+
+async def _waiting_in_overview(hub) -> tuple[int, dict | None]:
+    """How many of Tea's versions wait for its embedding model, and its rebuild, as the indexing overview says."""
+    overview = await hub.client.get("/admin/indexing", headers=hub.admin)
+    assert overview.status_code == 200, overview.text
+    (tea,) = (e for e in overview.json()["hubs"] if e["name"] == "Tea")
+    return tea["waiting_for_embedding_model"], tea["rebuild"]
+
+
+async def test_the_indexing_overview_counts_the_versions_whose_passages_wait_until_they_are_indexed(client):
+    hub = await _tea(client)
+    await _switch(hub, "off")
+    await hub.save(hub.page_id, "Sencha is steeped at 70 degrees")
+    await hub.upload(hub.page_id, "notes.pdf", PDF)
+    await run_the_worker(client)
+    assert await _waiting_in_overview(hub) == (2, None)
+
+    await _switch(hub, "on")
+    # The model is back, the work not yet done: they still wait.
+    assert await _waiting_in_overview(hub) == (2, None)
+    await run_the_worker(client)
+    assert await _waiting_in_overview(hub) == (0, None)

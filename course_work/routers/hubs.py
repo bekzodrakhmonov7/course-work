@@ -11,15 +11,17 @@ from course_work.deps import get_current_user, get_db, get_hub_access, get_model
 from course_work.hub_access import HubAccess
 from course_work.services.ai.factory import Use
 from course_work.services.ai.model_giver import (
+    ANSWERING_MODEL,
+    INSTALLATION_DEFAULT,
     Choice,
     ModelGiver,
     ModelRefused,
+    default_choice,
     record_change,
     stored_choice,
     stored_name,
     switched_off,
 )
-from course_work.services.ai.providers import default
 from course_work.hub_administrators import (
     get_user_to_add_by_email,
     get_user_to_name_hub_administrator,
@@ -159,29 +161,22 @@ async def change_hub_models(
     # change is committed, or is read here and refused.
     await session.refresh(hub, with_for_update=True)
     off = await switched_off(session)
-    before = _stored_settings(hub)
+    before = stored_name(hub, Use.answering)
     try:
-        if payload.answering_model == "installation_default":
+        if payload.answering_model == INSTALLATION_DEFAULT:
             model_giver.choose(hub, None, off)
         elif (chosen := payload.answering_model) is not None:
             model_giver.choose(hub, Choice(chosen.provider, chosen.name), off)
     except ModelRefused as refused:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(refused)) from refused
     models = await _hub_models(session, hub, model_giver)
-    after = _stored_settings(hub)
+    after = stored_name(hub, Use.answering)
     by, at = current_user.email, now().isoformat()  # read before the commit
     await session.commit()
-    # A security event for each stored value the change changed, written once the change is committed.
-    for setting in after:
-        if before[setting] != after[setting]:
-            record_change(hub_id, setting, before[setting], after[setting], by, at)
+    # A security event when the change changed the stored value, written once the change is committed.
+    if before != after:
+        record_change(hub_id, ANSWERING_MODEL, before, after, by, at)
     return models
-
-
-def _stored_settings(hub: Hub) -> dict[str, str]:
-    """The hub's model settings a hub administrator changes, as its row stores them, each named for the record of a
-    change."""
-    return {"answering_model": stored_name(hub, Use.answering)}
 
 
 async def _hub_models(session: AsyncSession, hub: Hub, model_giver: ModelGiver) -> HubModels:
@@ -190,13 +185,12 @@ async def _hub_models(session: AsyncSession, hub: Hub, model_giver: ModelGiver) 
     def named(use: Use) -> ModelChoice:
         return ModelChoice(**model_giver.chosen(hub, use)._asdict())
 
-    default_answering = default(model_giver.providers, "answering")
     return HubModels(
         policy=hub.model_policy,
         answering_model=AnsweringModel(
             **named(Use.answering).model_dump(), installation_default=stored_choice(hub, Use.answering) is None
         ),
-        default_answering_model=ModelChoice(provider=default_answering[0].name, name=default_answering[1].name),
+        default_answering_model=ModelChoice(**default_choice(model_giver.providers, Use.answering)._asdict()),
         embedding_model=named(Use.embedding),
         models=[
             RegisteredModel(provider=p.name, name=m.name, purpose=m.purpose, location=p.location)

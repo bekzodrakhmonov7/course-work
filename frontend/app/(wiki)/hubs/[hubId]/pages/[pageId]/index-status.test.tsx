@@ -117,6 +117,21 @@ describe("the page's header", () => {
     expect(inHeader().getByText("queued")).toBeTruthy();
   });
 
+  it("shows a current version whose passages wait for the hub's embedding model as queued and delayed", async () => {
+    const { api, me, hubId, pageId } = hubWithTea("editor");
+    const saved = await saveSencha(api, me, hubId, pageId);
+    api.makeCurrent();
+    workerLeaves(saved, { state: "queued", delayed: true, waiting_for_embedding_model: true });
+
+    render(api);
+
+    await screen.findByText("sencha");
+    expect(inHeader().getByText("queued")).toBeTruthy();
+    expect(
+      inHeader().getByText(/Its passages wait for the hub's embedding model: the wiki keeps trying\./)
+    ).toBeTruthy();
+  });
+
   it("shows a failure's reason with Try again, which queues the version again", async () => {
     const { api, me, hubId, pageId } = hubWithTea("editor");
     const saved = await saveSencha(api, me, hubId, pageId);

@@ -16,6 +16,7 @@ from course_work.models import (
     User,
 )
 from course_work.services.ai.factory import Use
+from course_work.services.ai.model_giver import INSTALLATION_DEFAULT
 from course_work.services.ai.providers import Location, Purpose
 from course_work.services.attachments import is_image, is_searchable
 from course_work.services.indexing import IndexStatus
@@ -293,7 +294,7 @@ class HubModelsChange(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     # "installation_default" follows the installation's default; a model by name stays, the default's too.
-    answering_model: ModelChoice | Literal["installation_default"] | None = None
+    answering_model: ModelChoice | Literal[INSTALLATION_DEFAULT] | None = None
 
 
 class HubsByUse(BaseModel):
@@ -425,6 +426,8 @@ class IndexStatusPublic(BaseModel):
     fragments: list[FragmentPublic] = Field(default_factory=list)
     # The note of the hub administrator who rejected it; null unless rejected.
     note: str | None = None
+    # Current with no passages, which wait for the hub's embedding model; it is then queued or indexing, and delayed.
+    waiting_for_embedding_model: bool = False
 
 
 class RejectionPublic(BaseModel):
@@ -773,6 +776,9 @@ class IndexingOverviewHub(BaseModel):
     rebuild: IndexingRebuildProgress | None
     # Whether the hub is without its embedding model: its new passages wait for it.
     without_embedding_model: bool
+    # Current versions with no passages, which wait for the hub's embedding model; counted until they are indexed, the
+    # model back or not, and never towards a rebuild.
+    waiting_for_embedding_model: int
 
 
 class IndexingOverview(BaseModel):

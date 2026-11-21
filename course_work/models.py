@@ -32,7 +32,8 @@ class InvitationStatus(str, enum.Enum):
 
 
 class ModelPolicy(str, enum.Enum):
-    """Which providers' models a hub may use (FR-18, docs/adr/0014)."""
+    """Which providers' models a hub may use (FR-18, docs/adr/0014): set when the hub is created and never changed
+    (docs/adr/0017)."""
 
     local_only = "local_only"
     any_configured_provider = "any_configured_provider"
