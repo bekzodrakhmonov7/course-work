@@ -29,7 +29,7 @@ NOTHING = {
     "delay_reasons": [],
     "oldest_delayed_saved_at": None,
     "rebuild": None,
-    "maintenance": None,
+    "without_embedding_model": False,
 }
 STARTER_HUB = "Starter Hub"
 

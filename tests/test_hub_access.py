@@ -16,12 +16,12 @@ from course_work.hub_access import (
     HubArchived,
     HubNotFound,
     HubReadOnly,
-    HubUnderMaintenance,
+    HubWithoutEmbeddingModel,
     InsufficientHubRole,
     NotAMember,
     NotCreatorOrHubAdministrator,
 )
-from course_work.models import Hub, HubMembership, ModelPolicy, HubRole, User
+from course_work.models import Hub, HubMembership, ModelPolicy, HubRole, SwitchedOffProvider, User
 from course_work.services.pages import PageNotFound
 from tests import api
 from tests.wiki import Wiki, add_user
@@ -30,7 +30,7 @@ ADMIN, EDITOR, VIEWER, NONE = HubRole.admin, HubRole.editor, HubRole.viewer, Non
 ANY = object()  # in a row of the table: whatever this is
 OK = "answered"
 
-# act, hub role, archived, under maintenance, creator of the page, deleted by a hub administrator -> what the asker
+# act, hub role, archived, without its embedding model, creator of the page, deleted by a hub administrator -> what the asker
 # gets, and last the order of checks the row pins, if it pins one. Every case has exactly one row.
 TABLE = [
     ("read", ADMIN, ANY, ANY, ANY, ANY, OK, None),
@@ -44,14 +44,14 @@ TABLE = [
     ("change", VIEWER, ANY, ANY, ANY, ANY, InsufficientHubRole, "hub role before the archive"),
     ("change", NONE, ANY, ANY, ANY, ANY, NotAMember, None),
     ("ask", ADMIN, False, False, ANY, ANY, OK, None),
-    ("ask", ADMIN, False, True, ANY, ANY, HubUnderMaintenance, None),
-    ("ask", ADMIN, True, ANY, ANY, ANY, HubArchived, "the archive before the maintenance"),
+    ("ask", ADMIN, False, True, ANY, ANY, HubWithoutEmbeddingModel, None),
+    ("ask", ADMIN, True, ANY, ANY, ANY, HubArchived, "the archive before the embedding model"),
     ("ask", EDITOR, False, False, ANY, ANY, OK, None),
-    ("ask", EDITOR, False, True, ANY, ANY, HubUnderMaintenance, None),
-    ("ask", EDITOR, True, ANY, ANY, ANY, HubArchived, "the archive before the maintenance"),
+    ("ask", EDITOR, False, True, ANY, ANY, HubWithoutEmbeddingModel, None),
+    ("ask", EDITOR, True, ANY, ANY, ANY, HubArchived, "the archive before the embedding model"),
     ("ask", VIEWER, False, False, ANY, ANY, OK, None),
-    ("ask", VIEWER, False, True, ANY, ANY, HubUnderMaintenance, None),
-    ("ask", VIEWER, True, ANY, ANY, ANY, HubArchived, "the archive before the maintenance"),
+    ("ask", VIEWER, False, True, ANY, ANY, HubWithoutEmbeddingModel, None),
+    ("ask", VIEWER, True, ANY, ANY, ANY, HubArchived, "the archive before the embedding model"),
     ("ask", NONE, ANY, ANY, ANY, ANY, NotAMember, None),
     ("administer", ADMIN, ANY, ANY, ANY, ANY, OK, None),
     ("administer", EDITOR, ANY, ANY, ANY, ANY, InsufficientHubRole, None),
@@ -93,9 +93,9 @@ ROLES = [ADMIN, EDITOR, VIEWER, NONE]
 ACTS = ["read", "change", "ask", "administer", "attend to", "list deleted", "dispose of", "read deleted", "restore deleted"]
 
 
-def _expected(act, role, archived, maintenance, creator, by_hub_administrator):
+def _expected(act, role, archived, without, creator, by_hub_administrator):
     """The one row of the table for this case."""
-    case = (archived, maintenance, creator, by_hub_administrator)
+    case = (archived, without, creator, by_hub_administrator)
     matching = [
         expected
         for row_act, row_role, *dims, expected, _ in TABLE
@@ -114,7 +114,7 @@ class _Hub:
     deleted: dict[tuple[bool, bool], uuid.UUID]  # by creator, then by whether a hub administrator deleted it
 
 
-async def _hub(wiki: Wiki, role: HubRole | None, archived: bool, maintenance: bool = False) -> _Hub:
+async def _hub(wiki: Wiki, role: HubRole | None, archived: bool, without: bool = False) -> _Hub:
     asker = await add_user(wiki, "asker@example.com")
     if role is not None:
         wiki.session.add(HubMembership(hub_id=wiki.hub_id, user_id=asker.id, role=role))
@@ -126,9 +126,9 @@ async def _hub(wiki: Wiki, role: HubRole | None, archived: bool, maintenance: bo
         page = await wiki.pages.create(wiki.hub_id, creators[mine], "Deleted")
         await wiki.pages.delete(wiki.hub_id, page.id, wiki.author, by_hub_administrator=by_hub_administrator)
         deleted[mine, by_hub_administrator] = page.id
-    if maintenance:
-        await _indexed_page(wiki)
-        await _embedding_model(wiki, "cloud", "cloud-embedding")
+    if without:
+        await _indexed_by_the_cloud(wiki)
+        await _switch_the_cloud_off(wiki)
     if archived:
         hub = await wiki.session.get(Hub, wiki.hub_id)
         hub.archived_at = datetime.now(UTC)
@@ -160,36 +160,37 @@ async def _ask(wiki: Wiki, hub: _Hub, act: str, creator: bool, by_hub_administra
             return await access.restore_deleted(hub_id, hub.deleted[creator, by_hub_administrator])
 
 
-async def _indexed_page(wiki: Wiki) -> None:
-    """A page whose passages the worker made by the hub's embedding model."""
-    await wiki.pages.create(wiki.hub_id, wiki.author, "Indexed", "Oolong is steeped at 90 degrees")
-    while await wiki.worker.step() is not None:
-        pass
-
-
-async def _embedding_model(wiki: Wiki, provider: str, name: str) -> None:
-    """Set the hub's embedding model, under "any configured provider", past the routes and through another session:
-    a hub whose passages are by another model is under maintenance."""
+async def _indexed_by_the_cloud(wiki: Wiki) -> None:
+    """The hub indexed by the cloud's embedding model, under "any configured provider", as if created so."""
     async with wiki.sessions() as other:
         await other.execute(
             update(Hub)
             .where(Hub.id == wiki.hub_id)
             .values(
-                model_policy=ModelPolicy.any_configured_provider, embedding_provider=provider, embedding_model=name
+                model_policy=ModelPolicy.any_configured_provider,
+                embedding_provider="cloud",
+                embedding_model="cloud-embedding",
             )
         )
         await other.commit()
 
 
-@pytest.mark.parametrize("maintenance", [False, True], ids=["not under maintenance", "under maintenance"])
+async def _switch_the_cloud_off(wiki: Wiki) -> None:
+    """The cloud provider switched off, through another session: a hub indexed by it is without its embedding model."""
+    async with wiki.sessions() as other:
+        other.add(SwitchedOffProvider(provider="cloud"))
+        await other.commit()
+
+
+@pytest.mark.parametrize("without", [False, True], ids=["with its embedding model", "without its embedding model"])
 @pytest.mark.parametrize("archived", [False, True], ids=["not archived", "archived"])
 @pytest.mark.parametrize("role", ROLES, ids=["hub administrator", "editor", "viewer", "not a member"])
-async def test_the_table_of_who_may_do_what(wiki: Wiki, role, archived, maintenance):
-    hub = await _hub(wiki, role, archived, maintenance)
+async def test_the_table_of_who_may_do_what(wiki: Wiki, role, archived, without):
+    hub = await _hub(wiki, role, archived, without)
     wrong = []
     for act, creator, by_hub_administrator in itertools.product(ACTS, (True, False), (True, False)):
         case = (act, "creator" if creator else "not creator", "by hub administrator" if by_hub_administrator else "")
-        expected = _expected(act, role, archived, maintenance, creator, by_hub_administrator)
+        expected = _expected(act, role, archived, without, creator, by_hub_administrator)
         try:
             answer = await _ask(wiki, hub, act, creator, by_hub_administrator)
         except (HubAccessRefused, PageNotFound) as refusal:
@@ -290,22 +291,24 @@ async def test_an_answer_that_is_arriving_stops_once_the_hub_is_archived_through
     assert (await access.ask(wiki.hub_id)).hub.archived_at is None
 
 
-async def test_an_answer_that_is_arriving_stops_once_the_hub_goes_under_maintenance_through_another_session(
+async def test_an_answer_that_is_arriving_stops_once_the_hub_loses_its_embedding_model_through_another_session(
     wiki: Wiki,
 ):
     hub = await _hub(wiki, VIEWER, archived=False)
-    await _indexed_page(wiki)
+    await _indexed_by_the_cloud(wiki)
     access = wiki.hub_access(hub.asker)
     await access.ask(wiki.hub_id)
 
-    await _embedding_model(wiki, "cloud", "cloud-embedding")
+    await _switch_the_cloud_off(wiki)
 
-    assert type(await access.answer_stopped_by(wiki.hub_id)) is HubUnderMaintenance
+    assert type(await access.answer_stopped_by(wiki.hub_id)) is HubWithoutEmbeddingModel
 
 
-async def test_an_answer_that_is_arriving_in_an_archived_hub_under_maintenance_is_stopped_by_the_archive(wiki: Wiki):
-    # Pins an order of checks: the archive before the maintenance.
-    hub = await _hub(wiki, VIEWER, archived=True, maintenance=True)
+async def test_an_answer_that_is_arriving_in_an_archived_hub_without_its_embedding_model_is_stopped_by_the_archive(
+    wiki: Wiki,
+):
+    # Pins an order of checks: the archive before the embedding model.
+    hub = await _hub(wiki, VIEWER, archived=True, without=True)
     assert type(await wiki.hub_access(hub.asker).answer_stopped_by(wiki.hub_id)) is HubArchived
 
 
@@ -317,7 +320,7 @@ async def test_an_answer_that_is_arriving_in_an_archived_hub_under_maintenance_i
         (InsufficientHubRole, 403, "Insufficient hub role"),
         (HubReadOnly, 403, "Hub is read-only"),
         (HubArchived, 403, "Hub is archived"),
-        (HubUnderMaintenance, 403, "Hub is under maintenance"),
+        (HubWithoutEmbeddingModel, 403, "The hub's search is unavailable: a system administrator can restore it"),
         (NotCreatorOrHubAdministrator, 403, "Only the page's creator or a hub administrator may move or delete it"),
     ],
 )

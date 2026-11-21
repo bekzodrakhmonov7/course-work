@@ -2,8 +2,8 @@
 
 Whether a provider is switched off is kept in the database; no row means switched on. A model is permitted in a hub
 only while its provider is switched on, and the module that gives a model reads that at every call. Switching a
-provider off gives the hubs that answer or are indexed by it the installation's defaults, the last putting them
-under maintenance; switching it on changes no hub. The fake registry of tests/providers.toml has an on-premises
+provider off gives the hubs that answer by it the installation's default answering model; a hub indexed by it keeps
+its embedding model and is without it while the provider is off. Switching it on changes no hub. The fake registry of tests/providers.toml has an on-premises
 provider "local" and a cloud provider "cloud", whose fakes record every text they are given.
 """
 
@@ -19,7 +19,6 @@ from tests.api import run_the_worker
 from tests.fakes import FakeProviders
 from tests.hubs import create_hub
 from tests.test_a_hubs_model_policy import _change, _models
-from tests.test_every_model_is_asked_of_one_module import ask
 from tests.test_index_status import Hub as HubOverHttp, _hub
 
 # ---------- the module ----------
@@ -148,36 +147,35 @@ def _in_use(models: dict) -> dict[str, dict]:
     }
 
 
-async def test_switching_a_cloud_provider_off_gives_its_hubs_the_defaults_counted_before_and_sends_it_nothing_more(
+async def test_switching_a_cloud_provider_off_gives_its_answering_hubs_the_default_and_touches_no_embedding_model(
     client,
 ):
     tea, coffee = await _hubs_of_the_cloud(client)
-    before = {hub.id: _in_use((await _models(hub)).json()) for hub in (tea, coffee)}
     sent = list(client.providers.cloud.received)
 
     shown = await client.get("/admin/providers/cloud/switching-off", headers=tea.admin)
     switched = await client.post("/admin/providers/cloud/switch-off", headers=tea.admin)
 
     assert shown.status_code == 200, shown.text
+    assert shown.json() == {"answering": 2, "embedding": 1}
     assert switched.status_code == 200, switched.text
-    assert (switched.json()["switched_on"], switched.json()["hubs"]) == (False, {"answering": 0, "embedding": 0})
-    after = {hub.id: (await _models(hub)).json() for hub in (tea, coffee)}
-    changed = {use: sum(before[h][use] != _in_use(after[h])[use] for h in before) for use in shown.json()}
-    assert shown.json() == changed == {"answering": 2, "embedding": 1}
-    for models in after.values():
-        assert _in_use(models) == {"answering": LOCAL_ANSWERING, "embedding": LOCAL_EMBEDDING}
-    assert after[tea.id]["maintenance"] == {"rebuilt": 0, "left": 1}
-    assert after[coffee.id]["maintenance"] is None
+    assert (switched.json()["switched_on"], switched.json()["hubs"]) == (False, {"answering": 0, "embedding": 1})
+    after = {hub.id: _in_use((await _models(hub)).json()) for hub in (tea, coffee)}
+    assert after == {
+        tea.id: {"answering": LOCAL_ANSWERING, "embedding": CLOUD_EMBEDDING},
+        coffee.id: {"answering": LOCAL_ANSWERING, "embedding": LOCAL_EMBEDDING},
+    }
     asked = await client.post("/chat/sessions", headers=tea.viewer, json={"hub_id": tea.id})
-    assert (asked.status_code, asked.json()["detail"]) == (403, "Hub is under maintenance")
+    assert (asked.status_code, asked.json()["detail"]) == (
+        403,
+        "The hub's search is unavailable: a system administrator can restore it",
+    )
 
     await tea.save(tea.page_id, "Sencha is steeped at 70 degrees")
     await run_the_worker(client)
-    events = await ask(client, tea, "Sencha?")
 
-    assert [e["type"] for e in events] == ["token", "sources", "done"]
-    assert client.providers.local.answering.received[-1] == "Sencha?"
     assert "Sencha is steeped at 70 degrees" in client.providers.local.scan.asked
+    assert (await tea.page(tea.page_id, tea.viewer))["content"] == "Sencha is steeped at 70 degrees"
     assert client.providers.cloud.received == sent
 
 

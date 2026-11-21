@@ -559,11 +559,10 @@ class PageChunk(TimestampMixin, Base):
     )
     embedding = mapped_column(Vector(MAX_EMBEDDING_DIM), nullable=True)
     dimension: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    # The name of the embedding model that made the passage (docs/adr/0014); empty for passages made before
-    # passages named it, until a rebuild replaces them.
+    # The name of the embedding model that made the passage (docs/adr/0014); passages made before passages named it
+    # name the installation's default embedding model, which made them (migration 0038).
     embedding_model: Mapped[str | None] = mapped_column(String(255))
-    # The registered provider of that model, since two providers may have models of one name; empty for passages made
-    # before passages named it, which are then of another model than any hub's until a rebuild replaces them.
+    # The registered provider of that model, since two providers may have models of one name.
     embedding_provider: Mapped[str | None] = mapped_column(String(200))
     # The distinct words of `content`, for word search (services/search_index/_words.py).
     words: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list)

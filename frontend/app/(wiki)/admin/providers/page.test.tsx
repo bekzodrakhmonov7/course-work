@@ -93,13 +93,14 @@ describe("ProvidersPage", () => {
     expect(await dialog.findByText(/3 hubs answer by it/)).toBeTruthy();
     expect(dialog.queryByText(/scan/)).toBeNull();
     expect(dialog.getByText(/1 hub is indexed by it/)).toBeTruthy();
-    expect(dialog.getByText(/takes no question until its passages are rebuilt by the default embedding model/)).toBeTruthy();
+    expect(dialog.getByText(/takes no question while the provider is off/)).toBeTruthy();
     expect(switchOff).not.toHaveBeenCalled();
 
     fireEvent.click(dialog.getByRole("button", { name: "Switch off" }));
 
     await vi.waitFor(() => expect(within(screen.getByText("acme").closest("tr")!).getByText("Switched off")).toBeTruthy());
-    expect(countsIn(await rowOf("acme"))).toEqual(["0", "0"]);
+    // The hub indexed by it keeps its embedding model.
+    expect(countsIn(await rowOf("acme"))).toEqual(["0", "1"]);
     expect(switchOff).toHaveBeenCalledWith("acme");
   });
 
@@ -117,7 +118,7 @@ describe("ProvidersPage", () => {
     expect(within(await rowOf("acme")).getByText("Switched on")).toBeTruthy();
   });
 
-  it("switches a provider on again, saying that no hub changes, and leaves the counts at zero", async () => {
+  it("switches a provider on again, saying that no hub changes, and leaves the counts as they were", async () => {
     const api = wikiWithProviders();
     await api.providers.switchOff("acme");
     renderWithApi(<ProvidersPage />, api);
@@ -128,7 +129,8 @@ describe("ProvidersPage", () => {
     fireEvent.click(dialog.getByRole("button", { name: "Switch on" }));
 
     await vi.waitFor(() => expect(within(screen.getByText("acme").closest("tr")!).getByText("Switched on")).toBeTruthy());
-    expect(countsIn(await rowOf("acme"))).toEqual(["0", "0"]);
+    // The hub indexed by it keeps its embedding model.
+    expect(countsIn(await rowOf("acme"))).toEqual(["0", "1"]);
   });
 
   it("sends anyone but a system administrator away and loads nothing", async () => {

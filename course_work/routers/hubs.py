@@ -12,7 +12,6 @@ from course_work.hub_access import HubAccess
 from course_work.services.ai.factory import Use
 from course_work.services.ai.model_giver import Choice, ModelGiver, ModelRefused, stored_choice, switched_off
 from course_work.services.ai.providers import default
-from course_work.services.maintenance import under_maintenance
 from course_work.hub_administrators import (
     get_user_to_add_by_email,
     get_user_to_name_hub_administrator,
@@ -27,7 +26,6 @@ from course_work.schemas import (
     HubMembershipAssign,
     HubModels,
     HubModelsChange,
-    MaintenanceProgress,
     ModelChoice,
     RegisteredModel,
     HubPublic,
@@ -103,10 +101,12 @@ async def read_hub(
     hub_id: UUID,
     hub_access: HubAccess = Depends(get_hub_access),
 ) -> HubRead:
-    """The hub, for every member: with whether it is under maintenance, so that the question box can say so."""
+    """The hub, for every member: with whether it is without its embedding model, so that the question box can say
+    so."""
     hub = (await hub_access.read(hub_id)).hub
     return HubRead(
-        **HubPublic.model_validate(hub).model_dump(), under_maintenance=await hub_access.is_under_maintenance(hub.id)
+        **HubPublic.model_validate(hub).model_dump(),
+        without_embedding_model=await hub_access.is_without_embedding_model(hub.id),
     )
 
 
@@ -125,8 +125,8 @@ async def read_hub_models(
     hub_access: HubAccess = Depends(get_hub_access),
     model_giver: ModelGiver = Depends(get_model_giver),
 ) -> HubModels:
-    """The hub's model policy and models, the answering models it may choose among, and how far the rebuild of a hub
-    under maintenance has come: for its hub administrators, archived hub or not."""
+    """The hub's model policy and models and the answering models it may choose among: for its hub administrators,
+    archived hub or not."""
     hub = (await hub_access.administer(hub_id)).hub
     return await _hub_models(session, hub, model_giver)
 
@@ -198,7 +198,6 @@ async def _hub_models(session: AsyncSession, hub: Hub, model_giver: ModelGiver) 
     def named(use: Use) -> ModelChoice:
         return ModelChoice(**model_giver.chosen(hub, use)._asdict())
 
-    maintenance = (await under_maintenance(session, model_giver, [hub.id])).get(hub.id)
     default_answering = default(model_giver.providers, "answering")
     return HubModels(
         policy=hub.model_policy,
@@ -212,7 +211,6 @@ async def _hub_models(session: AsyncSession, hub: Hub, model_giver: ModelGiver) 
             for p, m in model_giver.choosable(hub.model_policy, await switched_off(session))
             if m.purpose == "answering"
         ],
-        maintenance=maintenance and MaintenanceProgress(rebuilt=maintenance.rebuilt, left=maintenance.left),
     )
 
 

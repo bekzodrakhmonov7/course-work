@@ -34,7 +34,7 @@ from course_work.models import (
 )
 from course_work.services.attachments import is_searchable
 from course_work.services.content_scan import Fragment, described, record_flag
-from course_work.services.search_index import SearchIndex
+from course_work.services.search_index import WITHOUT_EMBEDDING_MODEL, SearchIndex
 
 logger = logging.getLogger(__name__)
 
@@ -138,10 +138,23 @@ class IndexingWorker:
         scanned = not rebuild and not approved
         done = Attempt(WorkState.done)
 
-        async def end_as_done(session: AsyncSession) -> None:
+        async def end_as_done(session: AsyncSession, waiting: bool) -> None:
             if (await session.execute(self._recording(work_id, attempts, done))).rowcount == 0:
                 # Cancelled, or taken again, while it was done: nothing of it is written.
                 raise _Abandoned()
+            if waiting:
+                # The version became current with no passages, its hub without its embedding model: a rebuild makes
+                # them once the model is available again, tried with the usual pauses and never failing on that
+                # account.
+                session.add(
+                    IndexingWork(
+                        page_version_id=page_version_id,
+                        attachment_version_id=attachment_version_id,
+                        rebuild=True,
+                        due_at=self._now() + FIRST_PAUSE,
+                        failure=WITHOUT_EMBEDDING_MODEL,
+                    )
+                )
 
         try:
             # The version becomes current, or a rebuilt one gets its new passages, in the transaction that ends
@@ -159,7 +172,7 @@ class IndexingWorker:
         except Exception as error:
             logger.exception("Indexing: the work %s will be tried again", work_id)
             return await self._finish(work_id, attempts, self._again(attempts, type(error).__name__))
-        if outcome.status in ("indexed", "cleared"):
+        if outcome.status in ("indexed", "cleared", "waiting"):
             return done
         if outcome.status in ("archived", "removed"):
             attempt = Attempt(WorkState.cancelled)
@@ -502,9 +515,9 @@ async def index_statuses_of_attachments(
 
 
 def _taken_out_of_search(version_id: Any, current: Any, its_passages: Any, its_work: str) -> Any:
-    """Why the newest rebuild of the version failed for good, while it is current and has no passages: its rebuild by
-    another model failed, and the passages the model the hub left had made were deleted (`SearchIndex.make_current`).
-    None otherwise, a rebuild by the same model that failed leaving its passages in search."""
+    """Why the newest rebuild of the version failed for good, while it is current and has no passages: it became
+    current while its hub was without its embedding model, and the rebuild that was to make its passages failed
+    (`SearchIndex.make_current`). None otherwise, a rebuild that failed leaving its passages in search."""
     rebuild = aliased(IndexingWork)
     newest_rebuild_failure = (
         select(case((rebuild.state == WorkState.failed, func.coalesce(rebuild.failure, "")), else_=null()))
@@ -560,8 +573,8 @@ async def _statuses(session: AsyncSession, versions: Select) -> dict[UUID, dict[
     type is searchable or its content type), each joined to its work, by owner and number. Rebuild work is not joined: a
     version under rebuild is current, and so done, and its rebuild never marks it delayed nor lets it be tried again.
 
-    A version that has been current is done, whatever later work it has, unless it is current and was taken out of
-    search when its rebuild by another model failed for good (`_taken_out_of_search`): then it is failed, for the
+    A version that has been current is done, whatever later work it has, unless it is current and was left with no
+    passages when the rebuild that was to make them failed for good (`_taken_out_of_search`): then it is failed, for the
     reason of that rebuild, and work trying it again tells while it waits. One of a type that gives no passages is not
     searchable. Of the others, the work waiting, or else the last ended, tells. Work cancelled, because the page or
     attachment was deleted or its hub archived, tells only when no other work does: the newest version then reads

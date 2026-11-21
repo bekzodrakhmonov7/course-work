@@ -1,12 +1,20 @@
 import { describe, expect, it } from "vitest";
 import type { ChatStreamEvent, ModelChoice } from "./types";
-import { createFakeApi, fakeHub, fakeHubModels, fakeMembership, fakePage, fakeUser } from "./fake";
+import {
+  createFakeApi,
+  fakeHub,
+  fakeHubModels,
+  fakeMembership,
+  fakePage,
+  fakeUser,
+  HUB_WITHOUT_EMBEDDING_MODEL,
+} from "./fake";
 
 const LOCAL_ANSWERING: ModelChoice = { provider: "local", name: "local-answering" };
 const LOCAL_EMBEDDING: ModelChoice = { provider: "local", name: "bge-m3" };
 const CLOUD_ANSWERING: ModelChoice = { provider: "cloud", name: "cloud-answering" };
 const CLOUD_EMBEDDING: ModelChoice = { provider: "cloud", name: "cloud-embedding" };
-const UNDER_MAINTENANCE = { status: 403, message: "Hub is under maintenance" };
+const WITHOUT_EMBEDDING_MODEL = { status: 403, message: HUB_WITHOUT_EMBEDDING_MODEL };
 
 /** The hub "Docs" with one page, its hub administrator signed in, an editor and a system administrator. */
 function hubWithAPage() {
@@ -44,7 +52,6 @@ describe("the fake API keeps a hub's model policy and models, as the server does
       answering_model: { ...LOCAL_ANSWERING, installation_default: true },
       default_answering_model: LOCAL_ANSWERING,
       embedding_model: LOCAL_EMBEDDING,
-      maintenance: null,
     });
     expect(named(models.models)).toEqual(["local/local-answering"]);
     await expect(as(editor).hubs.models(hub.id)).rejects.toMatchObject({ status: 403, message: "Insufficient hub role" });
@@ -92,21 +99,43 @@ describe("the fake API keeps a hub's model policy and models, as the server does
     });
   });
 
-  it("takes no question in a hub under maintenance until the worker's step", async () => {
-    const { api, as, hub, editor } = hubWithAPage();
-    const session = await api.chat.createSession({ hub_id: hub.id });
+  it("takes no question in a hub whose embedding model's provider is switched off, until it is switched on", async () => {
+    const { api, as, hub, editor, systemAdministrator } = hubWithAPage();
+    api.state.providers = [
+      { name: "cloud", location: "cloud", models: [], switched_on: true, hubs: { answering: 0, embedding: 1 } },
+    ];
+    api.state.hubModels[hub.id] = fakeHubModels({ policy: "any_configured_provider", embedding_model: CLOUD_EMBEDDING });
+    const session = await as(editor).chat.createSession({ hub_id: hub.id });
 
-    api.state.hubModels[hub.id] = fakeHubModels({ maintenance: { rebuilt: 0, left: 1 } });
+    await as(systemAdministrator).providers.switchOff("cloud");
+    as(editor);
 
-    expect((await as(editor).hubs.get(hub.id)).under_maintenance).toBe(true);
-    await expect(api.chat.createSession({ hub_id: hub.id })).rejects.toMatchObject(UNDER_MAINTENANCE);
-    await expect(eventsOf(api.chat.sendMessage(session.id, { content: "?" }))).rejects.toMatchObject(UNDER_MAINTENANCE);
-    api.makeCurrent();
-    expect((await api.hubs.get(hub.id)).under_maintenance).toBe(false);
-    expect((await as(editor).chat.createSession({ hub_id: hub.id })).hub_id).toBe(hub.id);
+    expect((await api.hubs.get(hub.id)).without_embedding_model).toBe(true);
+    await expect(api.chat.createSession({ hub_id: hub.id })).rejects.toMatchObject(WITHOUT_EMBEDDING_MODEL);
+    await expect(eventsOf(api.chat.sendMessage(session.id, { content: "?" }))).rejects.toMatchObject(
+      WITHOUT_EMBEDDING_MODEL
+    );
+    // Its chat sessions are still read, renamed and deleted.
+    expect((await api.chat.getSession(session.id)).id).toBe(session.id);
+    expect((await api.chat.renameSession(session.id, "Kept")).title).toBe("Kept");
+    await api.chat.deleteSession(session.id);
+    expect(await api.chat.listSessions(hub.id)).toEqual([]);
+
+    await as(systemAdministrator).providers.switchOn("cloud");
+    as(editor);
+    expect((await api.hubs.get(hub.id)).without_embedding_model).toBe(false);
+    expect((await api.chat.createSession({ hub_id: hub.id })).hub_id).toBe(hub.id);
   });
 
-  it("stops an answer that is arriving when the hub goes under maintenance", async () => {
+  it("takes no question in a hub whose embedding model is no longer registered", async () => {
+    const { api, hub } = hubWithAPage();
+    api.state.registeredModels = api.state.registeredModels.filter((m) => m.name !== LOCAL_EMBEDDING.name);
+
+    expect((await api.hubs.get(hub.id)).without_embedding_model).toBe(true);
+    await expect(api.chat.createSession({ hub_id: hub.id })).rejects.toMatchObject(WITHOUT_EMBEDDING_MODEL);
+  });
+
+  it("stops an answer that is arriving when the hub loses its embedding model", async () => {
     const { api, hub } = hubWithAPage();
     api.state.chatReplies = [{ type: "token", content: "First" }, { type: "token", content: " second" }, { type: "done" }];
     const session = await api.chat.createSession({ hub_id: hub.id });
@@ -114,16 +143,16 @@ describe("the fake API keeps a hub's model policy and models, as the server does
     const events: ChatStreamEvent[] = [];
     for await (const event of api.chat.sendMessage(session.id, { content: "?" })) {
       events.push(event);
-      if (events.length === 1) api.state.hubModels[hub.id] = fakeHubModels({ maintenance: { rebuilt: 0, left: 1 } });
+      if (events.length === 1) api.state.registeredModels = [];
     }
 
     expect(events).toEqual([
       { type: "token", content: "First" },
-      { type: "error", content: "Hub is under maintenance" },
+      { type: "error", content: HUB_WITHOUT_EMBEDDING_MODEL },
     ]);
   });
 
-  it("gives a hub the installation's defaults when its provider is switched off, marking what was replaced", async () => {
+  it("gives a hub the installation's default answering model when its provider is switched off, and keeps its embedding model", async () => {
     const { api, as, hub, systemAdministrator } = hubWithAPage();
     api.state.providers = [
       { name: "cloud", location: "cloud", models: [], switched_on: true, hubs: { answering: 1, embedding: 1 } },
@@ -140,9 +169,9 @@ describe("the fake API keeps a hub's model policy and models, as the server does
     expect(api.state.hubModels[hub.id]).toEqual({
       policy: "any_configured_provider",
       answering_model: "installation_default",
-      embedding_model: LOCAL_EMBEDDING,
-      maintenance: { rebuilt: 0, left: 1 },
+      embedding_model: CLOUD_EMBEDDING,
     });
+    expect((await api.hubs.get(hub.id)).without_embedding_model).toBe(true);
   });
 
   it("refuses a change in an archived hub", async () => {

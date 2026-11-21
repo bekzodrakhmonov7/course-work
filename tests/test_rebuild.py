@@ -2,17 +2,16 @@
 
 A system administrator asks for it over HTTP (`/admin/reindex`); the worker is
 the wiki's second process, which the test steps itself (`client.worker.step()`).
-The test renames the installation's default embedding model, and the model the hubs name with it
-(`_rename_the_default_embedding_model`), so that the passages a rebuild makes are told from those it replaces
-by the model that made them.
+A rebuild is by the hub's own embedding model, which never changes (docs/adr/0017): the passages it makes are told
+from those it replaces by their ids (`_ids`).
 """
 
 import asyncio
 import uuid
 
-from sqlalchemy import select, update
+from sqlalchemy import select
 
-from course_work.models import Hub as HubRow, PageChunk, WorkState
+from course_work.models import PageChunk, WorkState
 from course_work.services.indexing import IndexingWorker
 from tests.api import WikiClient, auth_header, run_the_worker, wiki_client
 from tests.fakes import fake_embedding, make_search_index
@@ -20,14 +19,6 @@ from tests.hubs import create_hub
 from tests.test_auth_hubs_pages import _setup_hub_with_members
 
 PDF = b"%PDF-1.4\n|darjeeling"
-
-
-async def _rename_the_default_embedding_model(client: WikiClient, name: str) -> None:
-    """The installation's default embedding model renamed `name`, and every hub indexed by it naming it so."""
-    client.providers.rename_default_embedding_model(name)
-    async with client.sessions() as session:
-        await session.execute(update(HubRow).where(HubRow.embedding_provider == "local").values(embedding_model=name))
-        await session.commit()
 
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
@@ -116,6 +107,15 @@ async def _passages(client: WikiClient, hub_id: str | None = None) -> list[tuple
         return sorted(tuple(row) for row in await session.execute(query))
 
 
+async def _ids(client: WikiClient, hub_id: str | None = None) -> set[uuid.UUID]:
+    """The ids of every passage of the hub, or of the wiki, current or not."""
+    query = select(PageChunk.id)
+    if hub_id is not None:
+        query = query.where(PageChunk.hub_id == uuid.UUID(hub_id))
+    async with client.sessions() as session:
+        return set(await session.scalars(query))
+
+
 async def _attempts(client: WikiClient) -> list[WorkState]:
     """Run the worker until nothing is due; what came of each piece of work it took."""
     attempts = []
@@ -182,7 +182,6 @@ async def test_a_save_during_a_rebuild_becomes_current_and_the_rebuild_of_the_ov
         hub = await _hub(client)
         page_id = await hub.create("oolong")
         await run_the_worker(client)
-        await _rename_the_default_embedding_model(client, "new-model")
         await hub.reindex()
         embedding.hold("oolong")
         rebuilding = asyncio.create_task(_attempts(client))
@@ -200,7 +199,7 @@ async def test_a_save_during_a_rebuild_becomes_current_and_the_rebuild_of_the_ov
         embedding.answer.set()
 
         assert WorkState.skipped in await rebuilding
-        assert await _passages(client, hub.id) == [("sencha", "new-model")]
+        assert await _passages(client, hub.id) == [("sencha", "fake-embedding")]
         assert await hub.answered_from() == ["sencha"]
         assert (await hub.read(page_id, hub.viewer))["content"] == "sencha"
 
@@ -211,16 +210,17 @@ async def test_a_newer_version_waiting_does_not_stop_the_rebuild_of_the_current_
         hub = await _hub(client)
         page_id = await hub.create("oolong")
         await run_the_worker(client)
-        await _rename_the_default_embedding_model(client, "new-model")
+        old = await _ids(client, hub.id)
         rebuilds = (await hub.reindex()).json()["versions"]
         client.clock.pass_(minutes=1)
         await hub.save(page_id, "sencha")
 
         # The rebuilds have waited longest: the current version gets its new passages, the save still waits.
         assert [(await client.worker.step()).state for _ in range(rebuilds)] == [WorkState.done] * rebuilds
-        assert await _passages(client, hub.id) == [("oolong", "new-model")]
+        assert await _passages(client, hub.id) == [("oolong", "fake-embedding")]
+        assert not (await _ids(client, hub.id)) & old
         assert await _attempts(client) == [WorkState.done]
-        assert await _passages(client, hub.id) == [("sencha", "new-model")]
+        assert await _passages(client, hub.id) == [("sencha", "fake-embedding")]
 
 
 async def test_the_reindex_endpoint_answers_before_any_work_is_done_and_every_current_version_is_rebuilt(sessions):
@@ -241,8 +241,7 @@ async def test_the_reindex_endpoint_answers_before_any_work_is_done_and_every_cu
         assert deleting.status_code in (200, 204), deleting.text
         archiving = await client.post(f"/admin/hubs/{archived}/archive", headers=hub.admin)
         assert archiving.status_code == 200, archiving.text
-        before = await _passages(client)
-        await _rename_the_default_embedding_model(client, "new-model")
+        before, old = await _passages(client), await _ids(client)
 
         for someone in (hub.editor, hub.viewer):
             assert (await client.post("/admin/reindex", headers=someone)).status_code == 403
@@ -253,9 +252,8 @@ async def test_the_reindex_endpoint_answers_before_any_work_is_done_and_every_cu
         assert reindexed.json() == {"versions": 5}
         assert await _passages(client) == before
         assert set(await _attempts(client)) == {WorkState.done}
-        after = await _passages(client)
-        assert {model for _, model in after} == {"new-model"}
-        assert [text for text, _ in after] == [text for text, _ in before]
+        assert await _passages(client) == before
+        assert not (await _ids(client)) & old
 
 
 # ---------- with deleting, restoring, archiving and bringing back ----------
@@ -271,8 +269,7 @@ async def test_a_rebuild_waiting_when_its_page_is_deleted_or_its_hub_archived_is
         await hub.upload(deleted_id, "notes.pdf", PDF)
         kept_id = await hub.create("assam")
         await run_the_worker(client)
-        before = await _passages(client, hub.id)
-        await _rename_the_default_embedding_model(client, "new-model")
+        before, old = await _passages(client, hub.id), await _ids(client, hub.id)
         rebuilds = (await hub.reindex()).json()["versions"]
         await hub.save(deleted_id, "sencha")
         await hub.save(kept_id, "pu-erh")
@@ -284,7 +281,8 @@ async def test_a_rebuild_waiting_when_its_page_is_deleted_or_its_hub_archived_is
 
         # Every rebuild is done, of the deleted page and its file in the archived hub too; the new versions are not.
         assert await _attempts(client) == [WorkState.done] * rebuilds
-        assert await _passages(client, hub.id) == [(text, "new-model") for text, _ in before]
+        assert await _passages(client, hub.id) == before
+        assert not (await _ids(client, hub.id)) & old
 
         # What was left is queued by bringing the hub back and restoring the page, as without a rebuild.
         brought_back = await client.post(f"/admin/hubs/{hub.id}/bring-back", headers=hub.admin)
@@ -302,7 +300,7 @@ async def test_a_rebuild_in_a_workers_hands_when_its_page_is_deleted_and_its_hub
         hub = await _hub(client)
         page_id = await hub.create("oolong")
         await run_the_worker(client)
-        await _rename_the_default_embedding_model(client, "new-model")
+        old = await _ids(client, hub.id)
         await hub.reindex()
         embedding.hold("oolong")
         rebuilding = asyncio.create_task(_attempts(client))
@@ -315,4 +313,5 @@ async def test_a_rebuild_in_a_workers_hands_when_its_page_is_deleted_and_its_hub
         embedding.answer.set()
 
         assert set(await rebuilding) == {WorkState.done}
-        assert ("oolong", "new-model") in await _passages(client, hub.id)
+        assert ("oolong", "fake-embedding") in await _passages(client, hub.id)
+        assert not (await _ids(client, hub.id)) & old

@@ -23,7 +23,6 @@ async def _run() -> None:
     from course_work.database import AsyncSessionLocal, engine
     from course_work.services.ai.model_giver import ModelGiver
     from course_work.services.ai.providers import installation_providers
-    from course_work.services.maintenance import rebuild_hubs_under_maintenance
     from course_work.services.search_index import DoclingExtractor, SearchIndex
     from course_work.services.storage import get_storage_service
 
@@ -37,11 +36,6 @@ async def _run() -> None:
     now = partial(datetime.now, UTC)
     worker = IndexingWorker(session_factory=AsyncSessionLocal, search_index=search_index, now=now)
     try:
-        # Hubs left with passages by another model than their own, as after the migration to the hub's model policy.
-        async with AsyncSessionLocal() as session:
-            if hub_ids := await rebuild_hubs_under_maintenance(session, model_giver, now()):
-                logging.getLogger(__name__).info("Indexing: rebuilding %d hubs under maintenance", len(hub_ids))
-            await session.commit()
         await asyncio.gather(worker.run(), keep_removing(AsyncSessionLocal, now))
     finally:
         await engine.dispose()

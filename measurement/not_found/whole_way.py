@@ -110,7 +110,7 @@ async def ask(index, model_giver: ModelGiver, sessions, hub: Hub, asker: User, q
         session.add(message)
         await session.commit()
         # The pages are not needed: whether an answer may go on asks only for the membership, the archive and the
-        # maintenance.
+        # embedding model.
         access = HubAccess(session, None, asker, model_giver)
         async for _ in stream_chat_response(index, model_giver, session, access, chat_session, message, asked_at):
             pass

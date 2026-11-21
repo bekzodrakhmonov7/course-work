@@ -11,7 +11,6 @@ from types import SimpleNamespace
 
 from tests.api import WikiClient, add_system_administrator, add_user, auth_header, login, signed_in
 from tests.hubs import add_member, create_hub, remove_member
-from tests.test_a_hub_under_maintenance import _replace_the_embedding_model
 from tests.test_archiving_hubs import archive
 from tests.test_chat import start_session
 from tests.test_keeping_question_records import run_the_removal
@@ -195,12 +194,15 @@ async def test_only_an_editor_or_hub_administrator_of_the_hub_reads_the_report(c
     assert (await client.get(f"/hubs/{hub_id}/gap-report")).status_code == 401
 
 
-async def test_the_report_is_read_in_a_hub_under_maintenance_and_in_an_archived_hub(client: WikiClient):
+async def test_the_report_is_read_in_a_hub_without_its_embedding_model_and_in_an_archived_hub(client: WikiClient):
     token, hub_id, session_id = await handbook(client)
     await ask(client, token, session_id, "What about holidays?", UNANSWERED)
 
-    await _replace_the_embedding_model(client, hub_id)
-    assert (await client.get(f"/hubs/{hub_id}", headers=auth_header(token))).json()["under_maintenance"] is True
+    client.providers.unregister("local", "fake-embedding")
+    assert (await client.get(f"/hubs/{hub_id}", headers=auth_header(token))).json()["without_embedding_model"] is True
+    assert [g["question"] for g in await gap_report(client, hub_id, auth_header(token))] == ["What about holidays?"]
+    client.providers.restore()
+
     assert [g["question"] for g in await gap_report(client, hub_id, auth_header(token))] == ["What about holidays?"]
 
     assert (await archive(client, token, hub_id)).status_code == 200

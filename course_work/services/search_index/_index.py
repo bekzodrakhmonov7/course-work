@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from typing import Any, Literal, NamedTuple
 from uuid import UUID
 
-from sqlalchemy import ColumnElement, delete, or_, select, update
+from sqlalchemy import ColumnElement, delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -24,7 +24,7 @@ from course_work.models import (
     PageVersion,
 )
 from course_work.services.ai.factory import Use
-from course_work.services.ai.model_giver import Choice, ModelGiver
+from course_work.services.ai.model_giver import Choice, ModelGiver, ModelRefused
 from course_work.services.attachments import is_searchable
 from course_work.services.content_scan import Fragment, ask_the_model, not_approved, scan
 
@@ -49,6 +49,9 @@ UNREADABLE_PAGE = (
     "The text of this version could not be read. Save the page again, "
     "and if it fails again, tell a system administrator."
 )
+# Why the passages of a version wait: its hub is without its embedding model (GLOSSARY "Hub without its embedding
+# model").
+WITHOUT_EMBEDDING_MODEL = "the hub's embedding model is unavailable"
 
 CANDIDATES = 20  # the best passages of each search that go into the joining
 PASSAGES_GIVEN = 8  # the passages a search returns, and the assistant is given
@@ -75,9 +78,12 @@ class SyncOutcome:
                 was written, the passages already in the index were kept.
                 The scan's model unreachable, or answering outside its
                 structure, is a `failed` outcome that is not `permanent`
+    waiting     the hub is without its embedding model: the version became
+                current with no passages, the old ones removed, and its
+                passages wait for the model
     """
 
-    status: Literal["indexed", "cleared", "removed", "superseded", "failed", "archived", "held"]
+    status: Literal["indexed", "cleared", "removed", "superseded", "failed", "archived", "held", "waiting"]
     passages: int = 0
     reason: str | None = None
     permanent: bool = False
@@ -106,6 +112,10 @@ class _SyncFailed(Exception):
         super().__init__(reason)
         self.reason = reason
         self.permanent = permanent
+
+
+class _WithoutEmbeddingModel(_SyncFailed):
+    """The hub's embedding model is not given: the hub is without it. Transient, never permanent."""
 
 
 class SearchIndex:
@@ -152,7 +162,7 @@ class SearchIndex:
         self,
         version_id: UUID,
         *,
-        finish: Callable[[AsyncSession], Awaitable[Any]] | None = None,
+        finish: Callable[[AsyncSession, bool], Awaitable[Any]] | None = None,
         rebuild: bool = False,
         scanned: bool = False,
     ) -> SyncOutcome:
@@ -162,9 +172,9 @@ class SearchIndex:
         versions are made current with `make_attachment_current`. The last step is one
         transaction: the passages of the page's previous current version are
         deleted, the version's own inserted, the page's pointer moved to it, the
-        version marked as having been current, and `finish(session)`, if given,
-        awaited for the caller to write what goes with it (the worker ends its
-        work there).
+        version marked as having been current, and `finish(session, waiting)`, if
+        given, awaited for the caller to write what goes with it (the worker ends
+        its work there).
 
         A version older than one that became current meanwhile is `superseded`:
         nothing is written, and it never becomes current. In an archived hub
@@ -174,10 +184,7 @@ class SearchIndex:
 
         A `rebuild` is of a version that is already current, which stays so: its
         passages are made again and replace the old ones in the last step, in an
-        archived hub too, so that the hub brought back answers at once. A
-        rebuild that fails for good, the text no longer readable, deletes the
-        version's passages that another model than the hub's made: none of
-        them is found, and the hub is not left under maintenance by them.
+        archived hub too, so that the hub brought back answers at once.
 
         With `scanned`, the text passes the content scan between extraction and
         embedding, both its patterns and its model, but only the passages whose
@@ -188,9 +195,11 @@ class SearchIndex:
         answers outside its structure, the outcome is a `failed` one that is not
         `permanent`: the version waits, and is never made current unscanned.
 
-        Passages made by an embedding model the hub left while they were made
-        are a `failed` outcome that is not `permanent`, so that the version is
-        tried again by the hub's new model (a hub under maintenance).
+        In a hub without its embedding model the version, scanned, still
+        becomes current, with no passages: the outcome is `waiting`, and
+        `finish` is told so, `waiting` true, for the caller to have them made
+        later by a rebuild. A rebuild there is a `failed` outcome that is not
+        `permanent`: the passages are never made by another model.
         """
         return await _outcome(
             "page version",
@@ -202,17 +211,17 @@ class SearchIndex:
         self,
         version_id: UUID,
         *,
-        finish: Callable[[AsyncSession], Awaitable[Any]] | None = None,
+        finish: Callable[[AsyncSession, bool], Awaitable[Any]] | None = None,
         rebuild: bool = False,
         scanned: bool = False,
     ) -> SyncOutcome:
         """Index the attachment version and make it its attachment's current version, as `make_current` does
         for a page version: the attachment's passages are replaced, its pointer moved and the version
-        marked as having been current in one transaction, with `finish(session)`.
+        marked as having been current in one transaction, with `finish(session, waiting)`.
 
         A version older than one that became current meanwhile is `superseded`, in an archived hub
-        nothing is written, a `rebuild` makes the passages of a current version again, and text `scanned`
-        and flagged is `held`, as with `make_current`.
+        nothing is written, a `rebuild` makes the passages of a current version again, text `scanned`
+        and flagged is `held`, and in a hub without its embedding model it is `waiting`, as with `make_current`.
         """
         return await _outcome(
             "attachment version",
@@ -316,7 +325,7 @@ class SearchIndex:
         *,
         skip_archived: bool,
         scanned: bool,
-        finish: Callable[[AsyncSession], Awaitable[Any]] | None,
+        finish: Callable[[AsyncSession, bool], Awaitable[Any]] | None,
     ) -> SyncOutcome:
         async with self._sessions() as session:
             version = await session.get(PageVersion, version_id)
@@ -331,15 +340,10 @@ class SearchIndex:
             approved = await _approved(session, of_it) if scanned else []
 
         of_page = (PageChunk.page_id == page_id, PageChunk.source_type == ChunkSourceType.page)
-        try:
-            texts = await self._extract(UNREADABLE_PAGE, self._extractor.html, content)
-        except _SyncFailed as failure:
-            if failure.permanent and not skip_archived:  # a rebuild
-                await self._take_out_passages_of_another_model(hub_id, of_page)
-            raise
+        texts = await self._extract(UNREADABLE_PAGE, self._extractor.html, content)
         if scanned and (fragments := await self._scan(hub_id, texts, of_page, approved)):
             return SyncOutcome("held", fragments=fragments)
-        vectors, dimension, made_by = await self._embed(hub_id, texts)
+        vectors, dimension, made_by, waiting = await self._embed_or_wait(hub_id, texts, rebuild=not skip_archived)
 
         async with self._sessions() as session:
             # Locked until the passages are committed, as a save locks it: two versions of one page are
@@ -358,7 +362,6 @@ class SearchIndex:
             )
             if newer_has_been_current is not None:
                 return SyncOutcome("superseded")
-            await self._still_the_hubs_model(session, hub_id, made_by)
             if skip_archived and await _hub_is_archived(session, hub_id):
                 return SyncOutcome("archived")
             # Moving the pointer is not a change of the page: it keeps its place among the recently changed.
@@ -371,8 +374,9 @@ class SearchIndex:
                 update(PageVersion).where(PageVersion.id == version_id).values(has_been_current=True)
             )
             if finish is not None:
-                await finish(session)
+                await finish(session, waiting)
             return await self._replace(
+                waiting,
                 session,
                 of_page,
                 [
@@ -399,7 +403,7 @@ class SearchIndex:
         *,
         skip_archived: bool,
         scanned: bool,
-        finish: Callable[[AsyncSession], Awaitable[Any]] | None,
+        finish: Callable[[AsyncSession, bool], Awaitable[Any]] | None,
     ) -> SyncOutcome:
         async with self._sessions() as session:
             version = await session.get(AttachmentVersion, version_id)
@@ -417,15 +421,10 @@ class SearchIndex:
 
         of_attachment = PageChunk.attachment_id == attachment_id
         # A type that is not searchable (the table of attachment types says which) gives no passages.
-        try:
-            texts = await self._read_file(path, content_type, filename) if is_searchable(content_type) else []
-        except _SyncFailed as failure:
-            if failure.permanent and not skip_archived:  # a rebuild
-                await self._take_out_passages_of_another_model(hub_id, (of_attachment,))
-            raise
+        texts = await self._read_file(path, content_type, filename) if is_searchable(content_type) else []
         if scanned and (fragments := await self._scan(hub_id, texts, (of_attachment,), approved)):
             return SyncOutcome("held", fragments=fragments)
-        vectors, dimension, made_by = await self._embed(hub_id, texts)
+        vectors, dimension, made_by, waiting = await self._embed_or_wait(hub_id, texts, rebuild=not skip_archived)
 
         async with self._sessions() as session:
             # Locked until the passages are committed, as an upload locks it: two versions of one attachment
@@ -444,7 +443,6 @@ class SearchIndex:
             )
             if newer_has_been_current is not None:
                 return SyncOutcome("superseded")
-            await self._still_the_hubs_model(session, hub_id, made_by)
             if skip_archived and await _hub_is_archived(session, hub_id):
                 return SyncOutcome("archived")
             # Moving the pointer is not a change of the attachment.
@@ -457,8 +455,9 @@ class SearchIndex:
                 update(AttachmentVersion).where(AttachmentVersion.id == version_id).values(has_been_current=True)
             )
             if finish is not None:
-                await finish(session)
+                await finish(session, waiting)
             return await self._replace(
+                waiting,
                 session,
                 (of_attachment,),
                 [
@@ -522,13 +521,29 @@ class SearchIndex:
             raise _SyncFailed(f"content scan model failed ({type(exc).__name__})") from None
         return tuple(dict.fromkeys(not_approved(scan(new) + by_model, approved)))
 
+    async def _embed_or_wait(
+        self, hub_id: UUID, texts: list[str], *, rebuild: bool
+    ) -> tuple[list[list[float]], int, Choice | None, bool]:
+        """What `_embed` gives, and whether the passages wait: in a hub without its embedding model a new version is
+        made current with none, and they wait; a rebuild there is a transient failure."""
+        try:
+            return *await self._embed(hub_id, texts), False
+        except _WithoutEmbeddingModel:
+            if rebuild:
+                raise
+            return [], 0, None, True
+
     async def _embed(self, hub_id: UUID, texts: list[str]) -> tuple[list[list[float]], int, Choice | None]:
         """Padded vectors for `texts` by the hub's embedding model, their real length and the model's provider and
-        name; nothing to embed gives ([], 0, None). A model not given or failing is a transient failure."""
+        name; nothing to embed gives ([], 0, None). A model not given (`_WithoutEmbeddingModel`) or failing is a
+        transient failure."""
         if not texts:
             return [], 0, None
         try:
             given = await self._model_giver.model(hub_id, Use.embedding)
+        except ModelRefused:
+            raise _WithoutEmbeddingModel(WITHOUT_EMBEDDING_MODEL) from None
+        try:
             vectors = await given.model.aembed_documents(texts)
         except Exception as exc:
             # The type only, and no chain, as for the scan.
@@ -537,39 +552,11 @@ class SearchIndex:
             raise _SyncFailed(f"embedding provider returned {len(vectors)} vectors for {len(texts)} passages")
         return [pad_vector(vector) for vector in vectors], len(vectors[0]), Choice(given.provider, given.name)
 
-    async def _still_the_hubs_model(self, session: AsyncSession, hub_id: UUID, made_by: Choice | None) -> None:
-        """A transient failure when the hub's embedding model is no longer `made_by`, which embedded the passages: the
-        work is tried again by the new one, so no current version is left with passages of the model the hub left.
-        The hub's row is locked against a change of its model until the passages are committed."""
-        if made_by is None:
-            return
-        hub = await session.get(Hub, hub_id, with_for_update={"read": True})
-        if hub is not None and self._model_giver.chosen(hub, Use.embedding) != made_by:
-            raise _SyncFailed("the hub's embedding model changed while the passages were made")
-
-    async def _take_out_passages_of_another_model(self, hub_id: UUID, scope: tuple) -> None:
-        """Delete the passages in `scope` that another model than the hub's embedding model made, once their rebuild by
-        the hub's model has failed for good: no search finds them, and kept they would keep the hub under maintenance
-        for ever. Its version then reads failed (`indexing.index_statuses_of_pages`). The hub's row is locked against a
-        change of its model meanwhile."""
-        async with self._sessions() as session:
-            hub = await session.get(Hub, hub_id, with_for_update={"read": True})
-            if hub is None:
-                return
-            provider, name = self._model_giver.chosen(hub, Use.embedding)
-            await session.execute(
-                delete(PageChunk).where(
-                    *scope,
-                    or_(
-                        PageChunk.embedding_provider.is_distinct_from(provider),
-                        PageChunk.embedding_model.is_distinct_from(name),
-                    ),
-                )
-            )
-            await session.commit()
-
-    async def _replace(self, session: AsyncSession, scope: tuple, passages: list[PageChunk]) -> SyncOutcome:
-        """Swap the passages in `scope` for `passages` in one transaction."""
+    async def _replace(
+        self, waiting: bool, session: AsyncSession, scope: tuple, passages: list[PageChunk]
+    ) -> SyncOutcome:
+        """Swap the passages in `scope` for `passages` in one transaction; `waiting` when the passages wait for the
+        hub's embedding model, and there are none."""
         await session.execute(delete(PageChunk).where(*scope))
         session.add_all(passages)
         try:
@@ -579,6 +566,8 @@ class SearchIndex:
             # commit; the database has already dropped its passages.
             await session.rollback()
             return SyncOutcome("removed")
+        if waiting:
+            return SyncOutcome("waiting", reason=WITHOUT_EMBEDDING_MODEL)
         return SyncOutcome("indexed", passages=len(passages)) if passages else SyncOutcome("cleared")
 
 

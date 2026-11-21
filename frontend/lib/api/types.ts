@@ -171,9 +171,9 @@ export interface MyHubRole {
 
 // ---- The hub's model policy and models (FR-18) ----
 
-/** A hub as a member reads it: with whether it is under maintenance, which every member is shown. */
+/** A hub as a member reads it: with whether it is without its embedding model, which every member is shown. */
 export interface HubRead extends HubPublic {
-  under_maintenance: boolean;
+  without_embedding_model: boolean;
 }
 
 export type ModelPolicy = "local_only" | "any_configured_provider";
@@ -199,12 +199,6 @@ export interface AnsweringModel extends ModelChoice {
   installation_default: boolean;
 }
 
-/** How far the rebuild of a hub under maintenance has come, in current versions that have passages. */
-export interface MaintenanceProgress {
-  rebuilt: number;
-  left: number;
-}
-
 /** A hub's model policy and models, as its hub administrators read them. */
 export interface HubModels {
   policy: ModelPolicy;
@@ -214,8 +208,6 @@ export interface HubModels {
   embedding_model: ModelChoice;
   /** The answering models the hub may choose among under its policy, switched-off providers' left out. */
   models: RegisteredModel[];
-  /** Null while the hub is not under maintenance. */
-  maintenance: MaintenanceProgress | null;
 }
 
 /** What a hub administrator changes: the answering model only, left out it stays. The policy and the embedding model
@@ -296,11 +288,8 @@ export interface IndexingOverviewHub {
   oldest_delayed_saved_at: string | null;
   /** How far a rebuild of the hub's current versions has come; null while none is in progress. */
   rebuild: { done: number; left: number } | null;
-  /**
-   * How far the rebuild of a hub under maintenance has come, in current versions with passages; null while the hub
-   * is not under maintenance.
-   */
-  maintenance: MaintenanceProgress | null;
+  /** Whether the hub is without its embedding model: its new passages wait for it. */
+  without_embedding_model: boolean;
 }
 
 /** What system administrators see of indexing across the wiki (GLOSSARY "Indexing overview"). */

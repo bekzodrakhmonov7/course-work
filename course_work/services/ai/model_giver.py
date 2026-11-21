@@ -113,6 +113,16 @@ class ModelGiver:
             closeness_limit=registered.closeness_limit,
         )
 
+    def is_without_embedding_model(self, hub: Hub, off: frozenset[str]) -> bool:
+        """Whether the hub is without its embedding model, the providers in `off` switched off: the model is no longer
+        registered, or not permitted, its provider switched off among them (GLOSSARY "Hub without its embedding
+        model"). Derived at every call, never stored."""
+        try:
+            self._permitted(hub.model_policy, self.chosen(hub, Use.embedding), Use.embedding, off)
+        except ModelRefused:
+            return True
+        return False
+
     def chosen(self, hub: Hub, use: Use) -> Choice:
         """The model the hub's row names for `use`, permitted or not: the installation's default where it names
         none."""

@@ -322,6 +322,19 @@ class FakeProviders:
         fake that embeds them does not."""
         self._replace_default_model("embedding", name=name)
 
+    def unregister(self, provider: str, name: str) -> None:
+        """As an installation restarted with the model `name` of `provider` no longer in its configuration; `restore`
+        brings it back."""
+        self._registered = getattr(self, "_registered", self.model_giver.providers)
+        self.model_giver.providers = tuple(
+            replace(p, models=tuple(m for m in p.models if (p.name, m.name) != (provider, name)))
+            for p in self.model_giver.providers
+        )
+
+    def restore(self) -> None:
+        """As an installation restarted with the configuration it had before `unregister`."""
+        self.model_giver.providers = self._registered
+
     def rename_default_answering_model(self, name: str) -> None:
         """As an installation restarted with another default answering model in place of the old one, which is no
         longer registered; the fake that answers and scans does not change."""
