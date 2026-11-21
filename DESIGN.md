@@ -146,6 +146,7 @@ Editor uses a **minimal full-width** layout:
 - **Invented passage number:** superscript like a passage number, Muted with a dotted underline, `cursor-help`, no link; title "Not in the documentation"
 - **Source popover:** shown while a chip or its number is pointed at or focused; white, `border-outline-variant`, rounded-lg, `shadow-lg`, `w-72`, `max-h-60` scrolling, `text-xs` in On Surface Variant: "Version N" in `font-semibold` On Surface when known, the passage's text, and for a gone source "Page deleted" or "Attachment deleted" in `font-semibold` Secondary
 - **AI notice:** until the user has acknowledged it, a card over the question box (`max-w-3xl`, `rounded-xl`, `border-[#E2E8F0]`, `bg-[#F8FAFC]`, `text-sm`): the title "Before you ask" in `font-semibold`, the notice's points as a bulleted list with the period of question records filled in, and an "I understand" primary button (`sm`) at its right; the question box and its send button stay disabled until it is pressed. No decline button: it informs, it asks no consent
+- **AI notice line:** once the notice is acknowledged, under the question box, centred `text-xs` in `#475569` (not a banner): "AI answers may be wrong · Your questions are recorded · Details", "Details" a `font-medium` Primary text button that reopens the notice read only over the question box, "Close" (secondary, `sm`) in place of "I understand", the question box left as it was
 
 ---
 

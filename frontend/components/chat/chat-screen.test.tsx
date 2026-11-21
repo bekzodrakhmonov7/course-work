@@ -104,6 +104,13 @@ function renderChat({
 const NAMES_NO_PASSAGE =
   "This answer names no passage of the hub, so it may not come from the hub's documentation.";
 
+/** The short line under the question box once the AI notice is acknowledged. */
+const SHORT_LINE = "AI answers may be wrong · Your questions are recorded · Details";
+
+/** Matches the paragraph whose whole text, its "Details" included, is the short line. */
+const isShortLine = (_: string, element: Element | null) =>
+  element?.tagName === "P" && element.textContent === SHORT_LINE;
+
 /** The question box once it takes questions: the AI notice is read and acknowledged. */
 async function questionBox(): Promise<HTMLTextAreaElement> {
   const box = (await screen.findByPlaceholderText("Ask anything...")) as HTMLTextAreaElement;
@@ -579,6 +586,37 @@ describe("ChatScreen", () => {
       fireEvent.click(screen.getByRole("button", { name: "I understand" }));
       await waitFor(() => expect(screen.queryByRole("region", { name: "Before you ask" })).toBeNull());
       await questionBox();
+    });
+
+    it('shows after "I understand" the short line under the question box in place of the old one', async () => {
+      renderChat({ archived: false, open: true, acknowledged: false });
+      expect(screen.queryByText(isShortLine)).toBeNull();
+
+      fireEvent.click(await screen.findByRole("button", { name: "I understand" }));
+
+      expect(await screen.findByText(isShortLine)).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Details" })).toBeTruthy();
+      expect(screen.queryByText(/AI responses are generated/)).toBeNull();
+    });
+
+    it('reopens the full notice read only from "Details", and closing it leaves the question box as it was', async () => {
+      renderChat({ archived: false, open: true, keptDays: 30 });
+      const box = await questionBox();
+      fireEvent.change(box, { target: { value: "What is a team?" } });
+
+      fireEvent.click(await screen.findByRole("button", { name: "Details" }));
+
+      const notice = await screen.findByRole("region", { name: "Before you ask" });
+      expect(within(notice).getByText(/kept as a record for 30 days/)).toBeTruthy();
+      expect(within(notice).queryByRole("button", { name: "I understand" })).toBeNull();
+      expect(box.disabled).toBe(false);
+
+      fireEvent.click(within(notice).getByRole("button", { name: "Close" }));
+
+      expect(screen.queryByRole("region", { name: "Before you ask" })).toBeNull();
+      expect(box.disabled).toBe(false);
+      expect(box.value).toBe("What is a team?");
+      expect(screen.getByText(isShortLine)).toBeTruthy();
     });
 
     it("shows a user who acknowledged it no notice", async () => {

@@ -5,13 +5,25 @@ import { Button } from "@/components/ui/button";
 
 export interface AiNoticePanelProps {
   notice: AiNotice;
-  onAcknowledge: () => void;
+  /** "I understand"; left out when the notice is reopened read only. */
+  onAcknowledge?: () => void;
+  /** "Close" of the notice reopened read only. */
+  onClose?: () => void;
   acknowledging?: boolean;
   error?: string;
 }
 
-/** The AI notice over the question box, until the user presses "I understand": informing, not asking consent. */
-export function AiNoticePanel({ notice, onAcknowledge, acknowledging = false, error = "" }: AiNoticePanelProps) {
+/**
+ * The AI notice over the question box, until the user presses "I understand": informing, not asking consent. Reopened
+ * read only from "Details", it has "Close" in its place.
+ */
+export function AiNoticePanel({
+  notice,
+  onAcknowledge,
+  onClose,
+  acknowledging = false,
+  error = "",
+}: AiNoticePanelProps) {
   return (
     <section
       aria-labelledby="ai-notice-title"
@@ -31,9 +43,15 @@ export function AiNoticePanel({ notice, onAcknowledge, acknowledging = false, er
         </p>
       )}
       <div className="mt-3 flex justify-end">
-        <Button size="sm" onClick={onAcknowledge} disabled={acknowledging}>
-          I understand
-        </Button>
+        {onAcknowledge ? (
+          <Button size="sm" onClick={onAcknowledge} disabled={acknowledging}>
+            I understand
+          </Button>
+        ) : (
+          <Button size="sm" variant="secondary" type="button" onClick={onClose}>
+            Close
+          </Button>
+        )}
       </div>
     </section>
   );
