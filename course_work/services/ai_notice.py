@@ -12,7 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from course_work.models import AiNoticeAcknowledgment
-from course_work.services.question_records import kept_days
+from course_work.services import question_records
 
 # Raised whenever the wording changes in meaning.
 VERSION = 1
@@ -49,10 +49,14 @@ class Notice:
     title: str
     points: list[str]
 
+    def is_shown_as(self, version: int, kept_days: int) -> bool:
+        """Whether a notice shown with `version` and `kept_days` is this one."""
+        return (version, kept_days) == (self.version, self.kept_days)
+
 
 async def current_notice(session: AsyncSession) -> Notice:
     """The notice as it is shown now, with the period in force."""
-    days = await kept_days(session)
+    days = await question_records.kept_days(session)
     return Notice(VERSION, days, TITLE, [point.format(days=days) for point in _POINTS])
 
 
@@ -63,11 +67,12 @@ async def has_acknowledged(session: AsyncSession, user_id: uuid.UUID) -> bool:
         await session.execute(
             select(AiNoticeAcknowledgment.version, AiNoticeAcknowledgment.kept_days)
             .where(AiNoticeAcknowledgment.user_id == user_id)
-            .order_by(AiNoticeAcknowledgment.acknowledged_at.desc())
+            # The id settles two acknowledged at the same moment, as the worker's removal does.
+            .order_by(AiNoticeAcknowledgment.acknowledged_at.desc(), AiNoticeAcknowledgment.id.desc())
             .limit(1)
         )
     ).first()
-    return latest is not None and tuple(latest) == (notice.version, notice.kept_days)
+    return latest is not None and notice.is_shown_as(latest.version, latest.kept_days)
 
 
 async def ensure_acknowledged(session: AsyncSession, user_id: uuid.UUID) -> None:
@@ -82,7 +87,7 @@ async def acknowledge(
     """Record that the user acknowledged the notice of `version` and `kept_days` they were shown. Commits; adds a
     record, never changes one. Raises `NoticeChanged`, recording nothing, unless that is the notice as it is now."""
     notice = await current_notice(session)
-    if (version, kept_days) != (notice.version, notice.kept_days):
+    if not notice.is_shown_as(version, kept_days):
         raise NoticeChanged()
     acknowledgment = AiNoticeAcknowledgment(
         user_id=user_id, acknowledged_at=now, version=notice.version, kept_days=notice.kept_days

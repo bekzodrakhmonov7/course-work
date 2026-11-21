@@ -14,7 +14,7 @@ import pytest
 from course_work.services.question_records import remove_past_their_time
 from tests.api import WikiClient, add_first_system_administrator, add_user, auth_header, login
 from tests.hubs import add_member, create_hub, remove_member
-from tests.test_ai_notice import acknowledge, acknowledgments
+from tests.test_ai_notice import acknowledge, acknowledgments, viewer_in_a_hub
 from tests.test_archiving_hubs import archive
 from tests.test_chat import add_indexed_page, ask, start_session
 from tests.test_question_records import records
@@ -113,17 +113,6 @@ async def test_the_worker_removes_a_record_once_its_time_has_passed_and_nothing_
     assert [r.question for r in await records(client)] == ["handbook text later"]
 
 
-async def _asker_in_a_hub(client: WikiClient, email: str = "asker@example.com") -> tuple[str, str, dict, str]:
-    """A hub with a page and a viewer of it, who acknowledged the notice when added: the hub, the root's token, the
-    viewer and their token."""
-    await add_first_system_administrator(client, "root@example.com")
-    root = await login(client, "root@example.com")
-    hub_id, _ = await add_indexed_page(client, root, "Handbook", "handbook text")
-    asker = await add_user(client, email)
-    await add_member(client, root, hub_id, asker["id"], "viewer")
-    return hub_id, root, asker, await login(client, email)
-
-
 async def _acknowledged_at(client: WikiClient, user: dict) -> list:
     return [a.acknowledged_at for a in await acknowledgments(client) if a.user_id == UUID(user["id"])]
 
@@ -131,7 +120,7 @@ async def _acknowledged_at(client: WikiClient, user: dict) -> list:
 async def test_an_older_acknowledgment_stays_while_a_record_asked_under_it_remains_and_goes_with_the_last_one(
     client: WikiClient,
 ):
-    hub_id, _, asker, token = await _asker_in_a_hub(client)
+    hub_id, _, asker, token = await viewer_in_a_hub(client, acknowledged=True)
     first_acknowledged_at = client.clock()
     session_id = await start_session(client, token, hub_id)
     await ask(client, token, session_id, "handbook text")
@@ -158,7 +147,7 @@ async def test_an_older_acknowledgment_stays_while_a_record_asked_under_it_remai
 async def test_an_older_acknowledgment_with_no_question_asked_under_it_goes_at_the_next_run_and_no_one_elses_does(
     client: WikiClient,
 ):
-    hub_id, root, asker, token = await _asker_in_a_hub(client)
+    hub_id, root, asker, token = await viewer_in_a_hub(client, acknowledged=True)
     other = await add_user(client, "other@example.com")
     await add_member(client, root, hub_id, other["id"], "viewer")
     other_token = await login(client, "other@example.com")
@@ -177,7 +166,7 @@ async def test_an_older_acknowledgment_with_no_question_asked_under_it_goes_at_t
 
 
 async def test_a_users_latest_acknowledgment_stays_after_deactivation_with_no_records_left(client: WikiClient):
-    hub_id, root, asker, token = await _asker_in_a_hub(client)
+    hub_id, root, asker, token = await viewer_in_a_hub(client, acknowledged=True)
     acknowledged_at = client.clock()
     await ask(client, token, await start_session(client, token, hub_id), "handbook text")
     deactivated = await client.patch(f"/users/{asker['id']}", headers=auth_header(root), json={"is_active": False})
@@ -188,3 +177,16 @@ async def test_a_users_latest_acknowledgment_stays_after_deactivation_with_no_re
 
     assert await records(client) == []
     assert await _acknowledged_at(client, asker) == [acknowledged_at]
+
+
+async def test_two_acknowledgments_at_the_same_moment_still_have_one_latest(client: WikiClient):
+    _, root, asker, token = await viewer_in_a_hub(client, acknowledged=True)
+    await _set_period(client, root, 30)
+    # Acknowledged again at the very moment of the first: neither is the later by time.
+    assert (await acknowledge(client, token)).status_code == 201
+
+    await run_the_removal(client)
+
+    [kept] = [a for a in await acknowledgments(client) if a.user_id == UUID(asker["id"])]
+    notice = (await client.get("/ai-notice", headers=auth_header(token))).json()
+    assert notice["acknowledged"] is (kept.kept_days == 30)

@@ -36,21 +36,21 @@ async def acknowledgments(client: WikiClient) -> list[AiNoticeAcknowledgment]:
         return list(await db.scalars(select(AiNoticeAcknowledgment).order_by(AiNoticeAcknowledgment.acknowledged_at)))
 
 
-async def _newcomer_in_a_hub(client: WikiClient) -> tuple[str, str, dict, str]:
-    """A hub with a page, and a viewer of it who never acknowledged the notice: the hub, the root's token, the
-    newcomer and their token."""
+async def viewer_in_a_hub(client: WikiClient, *, acknowledged: bool) -> tuple[str, str, dict, str]:
+    """A hub with a page, and a viewer of it who acknowledged the notice when added or never did: the hub, the root's
+    token, the viewer and their token."""
     await add_first_system_administrator(client, "root@example.com")
     root = await login(client, "root@example.com")
     hub_id, _ = await add_indexed_page(client, root, "Handbook", "handbook text")
-    newcomer = await add_user(client, "newcomer@example.com", acknowledged=False)
-    await add_member(client, root, hub_id, newcomer["id"], "viewer")
-    return hub_id, root, newcomer, await login(client, "newcomer@example.com")
+    viewer = await add_user(client, "viewer@example.com", acknowledged=acknowledged)
+    await add_member(client, root, hub_id, viewer["id"], "viewer")
+    return hub_id, root, viewer, await login(client, "viewer@example.com")
 
 
 async def test_a_question_of_a_user_who_never_acknowledged_the_notice_is_refused_and_leaves_no_record(
     client: WikiClient,
 ):
-    hub_id, _, _, token = await _newcomer_in_a_hub(client)
+    hub_id, _, _, token = await viewer_in_a_hub(client, acknowledged=False)
     session_id = await start_session(client, token, hub_id)
 
     refused = await ask(client, token, session_id, "handbook text")
@@ -66,8 +66,8 @@ async def test_a_question_of_a_user_who_never_acknowledged_the_notice_is_refused
 async def test_the_notice_is_read_with_its_text_the_period_in_force_and_whether_the_caller_acknowledged_it(
     client: WikiClient,
 ):
-    _, root, _, token = await _newcomer_in_a_hub(client)
-    changed = await client.put("/admin/question-records-period", json={"kept_days": 30}, headers=auth_header(root))
+    _, root, _, token = await viewer_in_a_hub(client, acknowledged=False)
+    changed = await client.put(PERIOD, json={"kept_days": 30}, headers=auth_header(root))
     assert changed.status_code == 200, changed.text
 
     read = await client.get(NOTICE, headers=auth_header(token))
@@ -89,7 +89,7 @@ async def test_the_notice_is_read_with_its_text_the_period_in_force_and_whether_
 
 
 async def test_acknowledging_records_who_when_and_which_notice_and_the_next_question_is_answered(client: WikiClient):
-    hub_id, _, newcomer, token = await _newcomer_in_a_hub(client)
+    hub_id, _, newcomer, token = await viewer_in_a_hub(client, acknowledged=False)
     session_id = await start_session(client, token, hub_id)
     acknowledged_at = client.clock()
 
@@ -109,7 +109,7 @@ async def test_acknowledging_records_who_when_and_which_notice_and_the_next_ques
 
 
 async def test_one_acknowledgment_lets_the_user_ask_in_every_hub_and_chat_session(client: WikiClient):
-    hub_id, root, newcomer, token = await _newcomer_in_a_hub(client)
+    hub_id, root, newcomer, token = await viewer_in_a_hub(client, acknowledged=False)
     other_hub_id, _ = await add_indexed_page(client, root, "Benefits", "benefits text")
     await add_member(client, root, other_hub_id, newcomer["id"], "viewer")
     assert (await acknowledge(client, token)).status_code == 201
@@ -125,7 +125,7 @@ async def test_one_acknowledgment_lets_the_user_ask_in_every_hub_and_chat_sessio
 async def test_without_an_acknowledgment_the_user_reads_pages_and_starts_reads_renames_and_deletes_chat_sessions(
     client: WikiClient,
 ):
-    hub_id, _, _, token = await _newcomer_in_a_hub(client)
+    hub_id, _, _, token = await viewer_in_a_hub(client, acknowledged=False)
     pages = await client.get(f"/hubs/{hub_id}/pages", headers=auth_header(token))
     assert pages.status_code == 200, pages.text
     page_id = pages.json()[0]["id"]
@@ -143,7 +143,7 @@ async def test_without_an_acknowledgment_the_user_reads_pages_and_starts_reads_r
 
 
 async def test_an_acknowledgment_is_never_changed_once_written(client: WikiClient):
-    hub_id, root, newcomer, token = await _newcomer_in_a_hub(client)
+    hub_id, root, newcomer, token = await viewer_in_a_hub(client, acknowledged=False)
     assert (await acknowledge(client, token)).status_code == 201
     [first] = [a for a in await acknowledgments(client) if a.user_id == UUID(newcomer["id"])]
     written = (first.id, first.acknowledged_at, first.version, first.kept_days)
@@ -152,7 +152,7 @@ async def test_an_acknowledgment_is_never_changed_once_written(client: WikiClien
     client.clock.pass_(days=1)
     session_id = await start_session(client, token, hub_id)
     await ask(client, token, session_id, "handbook text")
-    await client.put("/admin/question-records-period", json={"kept_days": 30}, headers=auth_header(root))
+    await client.put(PERIOD, json={"kept_days": 30}, headers=auth_header(root))
     assert (await acknowledge(client, token)).status_code == 201
     assert (await client.delete(f"/chat/sessions/{session_id}", headers=auth_header(token))).status_code == 204
     deactivated = await client.patch(f"/users/{newcomer['id']}", headers=auth_header(root), json={"is_active": False})
@@ -166,7 +166,7 @@ async def test_an_acknowledgment_is_never_changed_once_written(client: WikiClien
 async def test_after_the_period_is_changed_a_user_who_acknowledged_before_is_refused_until_they_acknowledge_again(
     client: WikiClient,
 ):
-    hub_id, root, _, token = await _newcomer_in_a_hub(client)
+    hub_id, root, _, token = await viewer_in_a_hub(client, acknowledged=False)
     assert (await acknowledge(client, token)).status_code == 201
     session_id = await start_session(client, token, hub_id)
     assert (await client.put(PERIOD, json={"kept_days": 30}, headers=auth_header(root))).status_code == 200
@@ -188,7 +188,7 @@ async def test_after_the_period_is_changed_a_user_who_acknowledged_before_is_ref
 
 
 async def test_a_period_changed_back_asks_again_who_was_last_told_another(client: WikiClient):
-    hub_id, root, _, token = await _newcomer_in_a_hub(client)
+    hub_id, root, _, token = await viewer_in_a_hub(client, acknowledged=False)
     assert (await acknowledge(client, token)).status_code == 201
     await client.put(PERIOD, json={"kept_days": 30}, headers=auth_header(root))
     client.clock.pass_(minutes=1)
@@ -204,7 +204,7 @@ async def test_a_period_changed_back_asks_again_who_was_last_told_another(client
 async def test_after_the_notice_version_is_raised_a_user_who_acknowledged_before_is_refused_until_they_acknowledge_again(
     client: WikiClient, monkeypatch
 ):
-    hub_id, _, _, token = await _newcomer_in_a_hub(client)
+    hub_id, _, _, token = await viewer_in_a_hub(client, acknowledged=False)
     assert (await acknowledge(client, token)).status_code == 201
     session_id = await start_session(client, token, hub_id)
     monkeypatch.setattr(ai_notice, "VERSION", 2)
@@ -228,7 +228,7 @@ async def test_after_the_notice_version_is_raised_a_user_who_acknowledged_before
 async def test_acknowledging_a_notice_no_longer_current_is_refused_and_records_nothing(
     client: WikiClient, monkeypatch, shown: dict
 ):
-    _, root, newcomer, token = await _newcomer_in_a_hub(client)
+    _, root, newcomer, token = await viewer_in_a_hub(client, acknowledged=False)
     await client.put(PERIOD, json={"kept_days": 30}, headers=auth_header(root))
     monkeypatch.setattr(ai_notice, "VERSION", 2)
 
@@ -241,7 +241,7 @@ async def test_acknowledging_a_notice_no_longer_current_is_refused_and_records_n
 
 
 async def test_saving_a_page_or_adding_an_attachment_asks_nobody_again(client: WikiClient):
-    hub_id, root, _, token = await _newcomer_in_a_hub(client)
+    hub_id, root, _, token = await viewer_in_a_hub(client, acknowledged=False)
     assert (await acknowledge(client, token)).status_code == 201
     page_id = (await client.get(f"/hubs/{hub_id}/pages", headers=auth_header(root))).json()[0]["id"]
     client.clock.pass_(days=1)

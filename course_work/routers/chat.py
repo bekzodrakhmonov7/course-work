@@ -38,8 +38,8 @@ from course_work.schemas import (
     ChatStreamEvent,
 )
 from course_work.services.ai.factory import Use
-from course_work.services.ai_notice import ensure_acknowledged
 from course_work.services.ai.model_giver import ModelGiver
+from course_work.services.ai_notice import ensure_acknowledged
 from course_work.services.question_records import kept_days
 from course_work.services.rag.ai_retrieval import (
     NOT_FOUND_SENTENCE,

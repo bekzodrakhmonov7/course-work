@@ -10,9 +10,9 @@ from course_work.database import AsyncSessionLocal
 from course_work.hub_access import HubAccessRefused, HubNotFound
 from course_work.password_rule import PasswordRefused
 from course_work.rate_limit import limiter
-from course_work.routers import admin, ai_notice as ai_notice_routes, attachments, auth, chat, deleted_pages, gap_report, invitations, needs_attention, pages, hubs, users
+from course_work.routers import admin, ai_notice, attachments, auth, chat, deleted_pages, gap_report, invitations, needs_attention, pages, hubs, users
 from course_work.schemas import UserBrief
-from course_work.services import ai_notice
+from course_work.services import ai_notice as ai_notice_rules
 from course_work.services import attachments as attachment_rules
 from course_work.services import invitations as invitation_rules
 from course_work.services.ai.model_giver import ModelGiver
@@ -199,13 +199,13 @@ def create_app() -> FastAPI:
     async def required_of_everyone_handler(request: Request, exc: RequiredOfEveryone):
         return JSONResponse(status_code=409, content={"detail": str(exc), "code": "two_step_sign_in_required"})
 
-    @app.exception_handler(ai_notice.NotAcknowledged)
-    async def ai_notice_not_acknowledged_handler(request: Request, exc: ai_notice.NotAcknowledged):
+    @app.exception_handler(ai_notice_rules.NotAcknowledged)
+    async def ai_notice_not_acknowledged_handler(request: Request, exc: ai_notice_rules.NotAcknowledged):
         # `code` tells the chat to show the AI notice.
         return JSONResponse(status_code=403, content={"detail": str(exc), "code": "ai_notice_not_acknowledged"})
 
-    @app.exception_handler(ai_notice.NoticeChanged)
-    async def ai_notice_changed_handler(request: Request, exc: ai_notice.NoticeChanged):
+    @app.exception_handler(ai_notice_rules.NoticeChanged)
+    async def ai_notice_changed_handler(request: Request, exc: ai_notice_rules.NoticeChanged):
         # `code` tells the chat to read the notice again.
         return JSONResponse(status_code=409, content={"detail": str(exc), "code": "ai_notice_changed"})
 
@@ -227,7 +227,7 @@ def create_app() -> FastAPI:
     app.include_router(admin.router)
     app.include_router(attachments.router)
     app.include_router(chat.router)
-    app.include_router(ai_notice_routes.router)
+    app.include_router(ai_notice.router)
     app.include_router(needs_attention.router)
     app.include_router(gap_report.router)
 

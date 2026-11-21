@@ -236,7 +236,8 @@ export function ChatPanel({
                 <Icon name="arrow_upward" className="text-[16px]" />
               </button>
             </div>
-            {!aiNotice?.due && (
+            {/* Only once the notice is known to be acknowledged: not while it is read, nor in place of it. */}
+            {(!aiNotice || aiNotice.notice?.acknowledged) && (
               <p className="text-xs text-[#475569] mt-2 text-center">
                 AI answers may be wrong · Your questions are recorded
                 {aiNotice?.notice && (
