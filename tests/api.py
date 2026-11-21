@@ -33,10 +33,10 @@ from course_work.schemas import UserPublic
 from course_work.security import create_access_token, hash_password
 from course_work.services import ai_notice
 from course_work.services.attachments import Attachments
-from course_work.services.question_records import KEPT_DAYS
 from course_work.services.indexing import IndexingWorker
 from course_work.services.mail import Email
 from course_work.services.pages import Pages
+from course_work.services.question_records import KEPT_DAYS
 from course_work.services.search_index import SearchIndex
 from tests.fakes import Clock, Deferred, FakeProviders, FakeStorageService, RecordingMailer, make_search_index
 
