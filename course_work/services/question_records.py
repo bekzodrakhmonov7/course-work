@@ -6,7 +6,7 @@ import logging
 from collections.abc import Callable
 from datetime import datetime
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, tuple_
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import aliased
@@ -60,7 +60,11 @@ async def remove_past_their_time(session: AsyncSession, now: datetime) -> None:
     later = aliased(AiNoticeAcknowledgment)
     next_acknowledged_at = (
         select(func.min(later.acknowledged_at))
-        .where(later.user_id == acknowledgment.user_id, later.acknowledged_at > acknowledgment.acknowledged_at)
+        .where(
+            later.user_id == acknowledgment.user_id,
+            # The id settles two acknowledged at the same moment, as `ai_notice.has_acknowledged` does.
+            tuple_(later.acknowledged_at, later.id) > tuple_(acknowledgment.acknowledged_at, acknowledgment.id),
+        )
         .scalar_subquery()
     )
     asked_under_it = select(QuestionRecord.id).where(
