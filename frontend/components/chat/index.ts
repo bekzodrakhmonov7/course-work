@@ -8,6 +8,7 @@
  * - `ChatScreen` is the chat page for both routes; `ChatPanel` is the
  *   presentational message list and input it renders.
  * - `SourceLinks` renders the sources an answer cited.
+ * - `useAiNotice` reads and acknowledges the user's AI notice; `AiNoticePanel` shows it over the question box.
  * - `isUserMessage` / `isAnswer` name the two kinds of message the UI tells apart.
  */
 export { applyChatEvent, initialChatState, isBusy } from "./chat-session";
@@ -19,3 +20,6 @@ export { ChatPanel } from "./chat-panel";
 export type { ChatPanelProps } from "./chat-panel";
 export { SourceLinks } from "./source-links";
 export { isAnswer, isUserMessage } from "./chat-messages";
+export { useAiNotice } from "./use-ai-notice";
+export type { AiNoticeHandle } from "./use-ai-notice";
+export { AiNoticePanel } from "./ai-notice";

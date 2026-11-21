@@ -6,6 +6,7 @@ import { useActiveHub, WikiTopbar } from "@/components/shell";
 import { isArchived } from "@/lib/permissions";
 import { ChatPanel } from "./chat-panel";
 import { useChatSession } from "./use-chat-session";
+import { useAiNotice } from "./use-ai-notice";
 
 /** The server's refusal of a question, and the note an answer stops with, while the hub is under maintenance. */
 const HUB_IS_UNDER_MAINTENANCE = "Hub is under maintenance";
@@ -23,6 +24,7 @@ export function ChatScreen() {
   const searchParams = useSearchParams();
   const sessionId = searchParams.get("session");
 
+  const aiNotice = useAiNotice();
   const chat = useChatSession(sessionId, hubId, {
     onSessionCreated: (session) => router.replace(`${pathname}?session=${session.id}`),
   });
@@ -51,6 +53,7 @@ export function ChatScreen() {
           onSend={(content) => void chat.send(content)}
           archived={isArchived(hub)}
           underMaintenance={hub.under_maintenance}
+          aiNotice={aiNotice}
         />
       </div>
     </>

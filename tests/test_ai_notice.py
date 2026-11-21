@@ -1,0 +1,152 @@
+"""Before a user's first question anywhere in the wiki they are shown the AI notice and acknowledge it, once for the
+whole wiki; until then the server refuses their questions, and nothing else (GLOSSARY "AI notice").
+
+The notice and the questions over HTTP with a fake answering model; the acknowledgments, which have no screen, read
+from the database.
+"""
+
+from datetime import timedelta
+from uuid import UUID
+
+from sqlalchemy import select
+
+from course_work.models import AiNoticeAcknowledgment
+from tests.api import WikiClient, add_first_system_administrator, add_user, auth_header, login
+from tests.hubs import add_member
+from tests.test_chat import add_indexed_page, ask, sse_events, start_session
+from tests.test_question_records import records
+
+NOTICE = "/ai-notice"
+ACKNOWLEDGE = "/ai-notice/acknowledgments"
+
+
+async def acknowledgments(client: WikiClient) -> list[AiNoticeAcknowledgment]:
+    async with client.sessions() as db:
+        return list(await db.scalars(select(AiNoticeAcknowledgment).order_by(AiNoticeAcknowledgment.acknowledged_at)))
+
+
+async def _newcomer_in_a_hub(client: WikiClient) -> tuple[str, str, dict, str]:
+    """A hub with a page, and a viewer of it who never acknowledged the notice: the hub, the root's token, the
+    newcomer and their token."""
+    await add_first_system_administrator(client, "root@example.com")
+    root = await login(client, "root@example.com")
+    hub_id, _ = await add_indexed_page(client, root, "Handbook", "handbook text")
+    newcomer = await add_user(client, "newcomer@example.com", acknowledged=False)
+    await add_member(client, root, hub_id, newcomer["id"], "viewer")
+    return hub_id, root, newcomer, await login(client, "newcomer@example.com")
+
+
+async def test_a_question_of_a_user_who_never_acknowledged_the_notice_is_refused_and_leaves_no_record(
+    client: WikiClient,
+):
+    hub_id, _, _, token = await _newcomer_in_a_hub(client)
+    session_id = await start_session(client, token, hub_id)
+
+    refused = await ask(client, token, session_id, "handbook text")
+
+    assert refused.status_code == 403, refused.text
+    assert refused.json()["code"] == "ai_notice_not_acknowledged"
+    assert await records(client) == []
+    # Nor is the question kept in the chat session.
+    read = await client.get(f"/chat/sessions/{session_id}", headers=auth_header(token))
+    assert read.json()["messages"] == []
+
+
+async def test_the_notice_is_read_with_its_text_the_period_in_force_and_whether_the_caller_acknowledged_it(
+    client: WikiClient,
+):
+    _, root, _, token = await _newcomer_in_a_hub(client)
+    changed = await client.put("/admin/question-records-period", json={"kept_days": 30}, headers=auth_header(root))
+    assert changed.status_code == 200, changed.text
+
+    read = await client.get(NOTICE, headers=auth_header(token))
+
+    assert read.status_code == 200, read.text
+    notice = read.json()
+    assert (notice["version"], notice["kept_days"], notice["acknowledged"]) == (1, 30, False)
+    assert notice["title"] == "Before you ask"
+    assert notice["points"] == [
+        "Answers are written by an AI from this hub's pages. They can be wrong or miss something. Before you act on "
+        "anything important, open the source under the answer or ask a person.",
+        "Every question and its answer are kept as a record for 30 days, even if you delete the chat.",
+        "The hub's editors and hub administrators may read questions to improve the documentation; your name is never "
+        "shown beside a question. System administrators see only how many questions you asked.",
+        "Records are used to improve the documentation and the assistant, never to judge you.",
+        "Do not put anything personal in a question.",
+    ]
+    assert (await client.get(NOTICE)).status_code == 401
+
+
+async def test_acknowledging_records_who_when_and_which_notice_and_the_next_question_is_answered(client: WikiClient):
+    hub_id, _, newcomer, token = await _newcomer_in_a_hub(client)
+    session_id = await start_session(client, token, hub_id)
+    acknowledged_at = client.clock()
+
+    acknowledged = await client.post(ACKNOWLEDGE, headers=auth_header(token))
+
+    assert acknowledged.status_code == 201, acknowledged.text
+    assert (await client.get(NOTICE, headers=auth_header(token))).json()["acknowledged"] is True
+    [acknowledgment] = [a for a in await acknowledgments(client) if a.user_id == UUID(newcomer["id"])]
+    assert (acknowledgment.acknowledged_at, acknowledgment.version, acknowledgment.kept_days) == (
+        acknowledged_at,
+        1,
+        180,
+    )
+    answered = await ask(client, token, session_id, "handbook text")
+    assert [e["type"] for e in sse_events(answered.text)] == ["token", "sources", "done"]
+    assert [r.question for r in await records(client)] == ["handbook text"]
+
+
+async def test_one_acknowledgment_lets_the_user_ask_in_every_hub_and_chat_session(client: WikiClient):
+    hub_id, root, newcomer, token = await _newcomer_in_a_hub(client)
+    other_hub_id, _ = await add_indexed_page(client, root, "Benefits", "benefits text")
+    await add_member(client, root, other_hub_id, newcomer["id"], "viewer")
+    assert (await client.post(ACKNOWLEDGE, headers=auth_header(token))).status_code == 201
+
+    for hub, question in ((hub_id, "handbook text"), (other_hub_id, "benefits text"), (hub_id, "handbook again")):
+        answered = await ask(client, token, await start_session(client, token, hub), question)
+        assert [e["type"] for e in sse_events(answered.text)] == ["token", "sources", "done"]
+
+    assert [r.question for r in await records(client)] == ["handbook text", "benefits text", "handbook again"]
+    assert len([a for a in await acknowledgments(client) if a.user_id == UUID(newcomer["id"])]) == 1
+
+
+async def test_without_an_acknowledgment_the_user_reads_pages_and_starts_reads_renames_and_deletes_chat_sessions(
+    client: WikiClient,
+):
+    hub_id, _, _, token = await _newcomer_in_a_hub(client)
+    pages = await client.get(f"/hubs/{hub_id}/pages", headers=auth_header(token))
+    assert pages.status_code == 200, pages.text
+    page_id = pages.json()[0]["id"]
+    assert (await client.get(f"/hubs/{hub_id}/pages/{page_id}", headers=auth_header(token))).status_code == 200
+
+    session_id = await start_session(client, token, hub_id, "Mine")
+    path = f"/chat/sessions/{session_id}"
+
+    assert (await client.get(path, headers=auth_header(token))).status_code == 200
+    listed = await client.get("/chat/sessions", params={"hub_id": hub_id}, headers=auth_header(token))
+    assert [s["id"] for s in listed.json()] == [session_id]
+    renamed = await client.patch(path, json={"title": "Renamed"}, headers=auth_header(token))
+    assert renamed.status_code == 200, renamed.text
+    assert (await client.delete(path, headers=auth_header(token))).status_code == 204
+
+
+async def test_an_acknowledgment_is_never_changed_once_written(client: WikiClient):
+    hub_id, root, newcomer, token = await _newcomer_in_a_hub(client)
+    assert (await client.post(ACKNOWLEDGE, headers=auth_header(token))).status_code == 201
+    [first] = [a for a in await acknowledgments(client) if a.user_id == UUID(newcomer["id"])]
+    written = (first.id, first.acknowledged_at, first.version, first.kept_days)
+
+    # Asking, a new period, acknowledging again, deleting the chat session and being deactivated leave it as it was.
+    client.clock.pass_(days=1)
+    session_id = await start_session(client, token, hub_id)
+    await ask(client, token, session_id, "handbook text")
+    await client.put("/admin/question-records-period", json={"kept_days": 30}, headers=auth_header(root))
+    assert (await client.post(ACKNOWLEDGE, headers=auth_header(token))).status_code == 201
+    assert (await client.delete(f"/chat/sessions/{session_id}", headers=auth_header(token))).status_code == 204
+    deactivated = await client.patch(f"/users/{newcomer['id']}", headers=auth_header(root), json={"is_active": False})
+    assert deactivated.status_code == 200, deactivated.text
+
+    first, second = [a for a in await acknowledgments(client) if a.user_id == UUID(newcomer["id"])]
+    assert (first.id, first.acknowledged_at, first.version, first.kept_days) == written
+    assert (second.acknowledged_at, second.version, second.kept_days) == (written[1] + timedelta(days=1), 1, 30)

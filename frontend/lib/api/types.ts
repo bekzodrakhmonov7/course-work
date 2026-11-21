@@ -41,6 +41,25 @@ export interface QuestionRecordsPeriod {
   kept_days: number;
 }
 
+/**
+ * The AI notice as the signed-in user is shown it before their first question: the same text for everyone, with the
+ * period of question records in force, and whether they have acknowledged it.
+ */
+export interface AiNotice {
+  version: number;
+  kept_days: number;
+  title: string;
+  points: string[];
+  acknowledged: boolean;
+}
+
+/** A user's acknowledgment of the AI notice: when, and which notice they were shown. */
+export interface AiNoticeAcknowledgment {
+  acknowledged_at: string;
+  version: number;
+  kept_days: number;
+}
+
 /** The wiki-wide settings of two-step sign-in, as system administrators read and change them. */
 export interface TwoStepSignInSettings {
   /** The two-step sign-in requirement. */

@@ -38,6 +38,7 @@ from course_work.schemas import (
     ChatStreamEvent,
 )
 from course_work.services.ai.factory import Use
+from course_work.services.ai_notice import ensure_acknowledged
 from course_work.services.ai.model_giver import ModelGiver
 from course_work.services.question_records import kept_days
 from course_work.services.rag.ai_retrieval import (
@@ -310,6 +311,8 @@ async def create_chat_message(
     chat_session = await _chat_session_or_404(db, session_id, user)
     # Nor is anything searched: no passage of an archived hub is found for a new question (docs/adr/0002).
     await hub_access.ask(chat_session.hub_id)
+    # Nor is a question taken from someone who was not told what the chat is: the API cannot go round the notice.
+    await ensure_acknowledged(db, user.id)
 
     # Save user message to Chat History DB
     user_msg = ChatMessage(
