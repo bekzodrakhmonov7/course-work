@@ -542,15 +542,56 @@ async def test_a_hub_that_existed_before_hubs_had_a_model_policy_is_local_only_w
         return connection.execute(
             text(
                 "SELECT name, model_policy::text, answering_provider, answering_model, embedding_provider, "
-                "embedding_model, scan_provider, scan_model FROM hubs"
+                "embedding_model FROM hubs"
             )
         ).all()
 
     async with empty_schema.begin() as connection:
         hubs = await connection.run_sync(migrate)
 
-    # An empty answering or embedding model is the installation's default; an empty scan's model the answering model.
-    assert [tuple(hub) for hub in hubs] == [("Research", "local_only", None, None, None, None, None, None)]
+    # An empty answering or embedding model is the installation's default.
+    assert [tuple(hub) for hub in hubs] == [("Research", "local_only", None, None, None, None)]
+
+
+async def test_the_scans_model_is_dropped_with_its_marks_of_replaced_models_and_comes_back_empty_when_undone(
+    empty_schema,
+):
+    def migrate(connection):
+        config = _alembic(connection)
+        run = connection.execute
+        command.upgrade(config, "0034")
+        run(
+            text(
+                "INSERT INTO hubs (id, name, model_policy, answering_provider, answering_model, scan_provider, "
+                "scan_model, replaced_models) VALUES (gen_random_uuid(), 'Tea', 'any_configured_provider', 'cloud', "
+                "'cloud-answering', 'local', 'local-answering', CAST(:replaced AS jsonb))"
+            ),
+            {
+                "replaced": '[{"use": "scan", "provider": "cloud", "name": "cloud-answering"}, '
+                '{"use": "embedding", "provider": "cloud", "name": "cloud-embedding"}]'
+            },
+        )
+        command.upgrade(config, "head")
+        upgraded = (
+            {column["name"] for column in inspect(connection).get_columns("hubs")},
+            run(text("SELECT answering_provider, answering_model, replaced_models FROM hubs")).one(),
+        )
+        command.downgrade(config, "0034")
+        undone = run(text("SELECT scan_provider, scan_model FROM hubs")).one()
+        command.upgrade(config, "head")
+        return upgraded, undone
+
+    async with empty_schema.begin() as connection:
+        (columns, hub), undone = await connection.run_sync(migrate)
+
+    # The hub answers, and so scans, by the model it answered by.
+    assert {"scan_provider", "scan_model"} & columns == set()
+    assert tuple(hub) == (
+        "cloud",
+        "cloud-answering",
+        [{"use": "embedding", "provider": "cloud", "name": "cloud-embedding"}],
+    )
+    assert tuple(undone) == (None, None)
 
 
 async def test_after_the_migration_and_the_first_start_every_hub_with_passages_of_another_model_is_rebuilt(empty_schema):

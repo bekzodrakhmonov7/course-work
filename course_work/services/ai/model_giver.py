@@ -30,7 +30,7 @@ class Choice(NamedTuple):
     name: str
 
 
-_PURPOSE: dict[Use, Purpose] = {Use.answering: "answering", Use.embedding: "embedding", Use.scan: "answering"}
+_PURPOSE: dict[Use, Purpose] = {Use.answering: "answering", Use.embedding: "embedding"}
 # The columns of the hub's row that name its model for each use: the provider's name and the model's.
 _COLUMNS: dict[Use, tuple[str, str]] = {use: (f"{use.value}_provider", f"{use.value}_model") for use in Use}
 
@@ -113,12 +113,10 @@ class ModelGiver:
         )
 
     def chosen(self, hub: Hub, use: Use) -> Choice:
-        """The model the hub's row names for `use`, permitted or not: the installation's default where it names no
-        answering or embedding model, the answering model where it names no scan's model."""
+        """The model the hub's row names for `use`, permitted or not: the installation's default where it names
+        none."""
         if (stored := stored_choice(hub, use)) is not None:
             return stored
-        if use is Use.scan:
-            return self.chosen(hub, Use.answering)
         provider, model = default(self.providers, _PURPOSE[use])
         return Choice(provider.name, model.name)
 
@@ -140,17 +138,12 @@ class ModelGiver:
         for use in (Use.answering, Use.embedding):
             if not self._on_premises(hub, use):
                 store_choice(hub, use, None)
-        if hub.scan_model is not None and not self._on_premises(hub, Use.scan):
-            provider, model = default(self.providers, "answering")
-            store_choice(hub, Use.scan, Choice(provider.name, model.name))
 
-    def choose(self, hub: Hub, use: Use, choice: Choice | None, off: frozenset[str]) -> None:
+    def choose(self, hub: Hub, use: Use, choice: Choice, off: frozenset[str]) -> None:
         """Set the hub's model for `use` to `choice`, a registered model of its purpose that the hub's policy
-        permits, its provider not in `off`, or `ModelRefused`. `None` sets the scan's model to the answering model. A
-        new embedding model puts the hub under maintenance once its caller writes the rebuild work
-        (`services.maintenance`)."""
-        if choice is not None:
-            self._permitted(hub.model_policy, choice, use, off)
+        permits, its provider not in `off`, or `ModelRefused`. A new embedding model puts the hub under maintenance
+        once its caller writes the rebuild work (`services.maintenance`)."""
+        self._permitted(hub.model_policy, choice, use, off)
         store_choice(hub, use, choice)
 
     def _on_premises(self, hub: Hub, use: Use) -> bool:

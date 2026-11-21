@@ -15,7 +15,7 @@ import { canSeeAdminArea } from "@/lib/permissions";
 
 /**
  * The providers registered in the installation's configuration, for system administrators: each with its location,
- * its models and whether it is switched on, and how many hubs answer by it, scan by it and are indexed by it.
+ * its models and whether it is switched on, and how many hubs answer by it and how many are indexed by it.
  * Counts only, nothing of a hub (ADR-0008); no key and no path. A cloud provider is switched off, after its counts
  * are shown and confirmed, and on again; the on-premises provider stays on.
  */
@@ -66,7 +66,6 @@ export default function ProvidersPage() {
                   <Th>Location</Th>
                   <Th>Models</Th>
                   <Th>Hubs answering by it</Th>
-                  <Th>Hubs scanning by it</Th>
                   <Th>Hubs indexed by it</Th>
                   <Th>Switched on</Th>
                 </Tr>
@@ -87,9 +86,6 @@ export default function ProvidersPage() {
                     </Td>
                     <Td aria-label="Hubs answering by it" className="text-[#434655]">
                       {provider.hubs.answering}
-                    </Td>
-                    <Td aria-label="Hubs scanning by it" className="text-[#434655]">
-                      {provider.hubs.scan}
                     </Td>
                     <Td aria-label="Hubs indexed by it" className="text-[#434655]">
                       {provider.hubs.embedding}
@@ -186,10 +182,6 @@ function SwitchOffModal({
           <ul className="list-disc space-y-1 pl-5">
             <li>
               {`${howMany(counts.answering, "hub")} ${counts.answering === 1 ? "answers" : "answer"} by it`}: it gets
-              the installation&apos;s default answering model.
-            </li>
-            <li>
-              {`${howMany(counts.scan, "hub")} ${counts.scan === 1 ? "scans" : "scan"} by it`}: its scan is made by
               the installation&apos;s default answering model.
             </li>
             <li>

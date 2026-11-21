@@ -278,8 +278,8 @@ async def what_switching_off_does(
     session: AsyncSession = Depends(get_db),
     model_giver: ModelGiver = Depends(get_model_giver),
 ) -> HubsByUse:
-    """What switching the provider off would do now: how many hubs get the installation's default answering model,
-    default scan's model and default embedding model, the last going under maintenance."""
+    """What switching the provider off would do now: how many hubs get the installation's default answering model
+    and how many its default embedding model, the latter going under maintenance."""
     _provider(model_giver, name)
     return HubsByUse.of((await hubs_by_provider(session, model_giver))[name])
 

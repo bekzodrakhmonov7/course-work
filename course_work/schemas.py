@@ -281,8 +281,6 @@ class HubModels(BaseModel):
     policy: ModelPolicy
     answering_model: ModelChoice
     embedding_model: ModelChoice
-    # Null: the scan is made by the answering model.
-    scan_model: ModelChoice | None
     # The registered models the hub may choose among under its policy.
     models: list[RegisteredModel]
     # How far the rebuild by the embedding model has come; null while the hub is not under maintenance.
@@ -295,22 +293,22 @@ class HubModels(BaseModel):
 class HubModelsChange(BaseModel):
     """What a hub administrator changes of the hub's model policy and models; what is left out stays.
 
-    The policy is applied first, and the models are chosen under it.
+    The policy is applied first, and the models are chosen under it. The scan is made by the answering model: a
+    scan's model, or anything else, is refused.
     """
+
+    model_config = ConfigDict(extra="forbid")
 
     policy: ModelPolicy | None = None
     answering_model: ModelChoice | None = None
     # Another one puts the hub under maintenance.
     embedding_model: ModelChoice | None = None
-    # Null sets it to the answering model.
-    scan_model: ModelChoice | None = None
 
 
 class HubsByUse(BaseModel):
-    """How many hubs answer by a provider, scan by it and are indexed by it: counts only, no hub (ADR 0008)."""
+    """How many hubs answer by a provider and how many are indexed by it: counts only, no hub (ADR 0008)."""
 
     answering: int
-    scan: int
     embedding: int
 
     @classmethod

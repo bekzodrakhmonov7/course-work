@@ -128,8 +128,8 @@ class SearchIndex:
       session_factory  opens a database session
       extractor        `.html(html)` and `.file(bytes, content_type, filename)`
                        return passage texts and raise ExtractionError
-      model_giver      the module that gives a model: asked for the hub's embedding model and its scan's model
-                       immediately before each request to them
+      model_giver      the module that gives a model: asked for the hub's embedding model and its answering model,
+                       which makes the scan, immediately before each request to them
       storage          the attachment storage (`.download_file(path)`)
     """
 
@@ -505,7 +505,7 @@ class SearchIndex:
     async def _scan(
         self, hub_id: UUID, texts: list[str], current: tuple, approved: list[str]
     ) -> tuple[Fragment, ...]:
-        """What the content scan, its patterns and the hub's scan's model, finds in those of `texts` that are not
+        """What the content scan, its patterns and the hub's answering model, finds in those of `texts` that are not
         among the passages in `current`, the current version's, other than the `approved` fragments; a transient
         failure while its model is not given, cannot be reached or answers outside its structure, approved fragments
         or not."""
@@ -515,7 +515,7 @@ class SearchIndex:
         if not new:
             return ()
         try:
-            given = await self._model_giver.model(hub_id, Use.scan)
+            given = await self._model_giver.model(hub_id, Use.answering)
             by_model = await ask_the_model(given.model, new)
         except Exception as exc:
             # The type only, and no chain: a provider's message may quote what it was sent, its key included.
@@ -531,7 +531,7 @@ class SearchIndex:
             given = await self._model_giver.model(hub_id, Use.embedding)
             vectors = await given.model.aembed_documents(texts)
         except Exception as exc:
-            # The type only, and no chain, as for the scan's model.
+            # The type only, and no chain, as for the scan.
             raise _SyncFailed(f"embedding provider failed ({type(exc).__name__})") from None
         if len(vectors) != len(texts):
             raise _SyncFailed(f"embedding provider returned {len(vectors)} vectors for {len(texts)} passages")

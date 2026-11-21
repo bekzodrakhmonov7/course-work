@@ -13,11 +13,10 @@ from .providers import KINDS, Provider
 class Use(enum.Enum):
     """What a model is asked for."""
 
+    # Answering a question, and the content scan.
     answering = "answering"
     # Turning text into searchable form.
     embedding = "embedding"
-    # The content scan's model.
-    scan = "scan"
 
 
 def _resolve_class(path: str) -> Any:
