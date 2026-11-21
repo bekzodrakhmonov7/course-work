@@ -22,8 +22,9 @@ export interface ChatPanelProps {
   onSend: (content: string) => void;
   /** The hub is archived: the messages are shown, and in place of the question box it says so. */
   archived?: boolean;
-  /** The hub is under maintenance: as when archived, with a note that questions return on their own. */
-  underMaintenance?: boolean;
+  /** The hub is without its embedding model: as when archived, with a note that its search is unavailable and that
+   * a system administrator can restore it. */
+  withoutEmbeddingModel?: boolean;
   /**
    * The user's AI notice: while it is due it is shown over the question box, which stays disabled until it is
    * acknowledged. Without it the box takes questions.
@@ -113,14 +114,14 @@ export function ChatPanel({
   error,
   onSend,
   archived = false,
-  underMaintenance = false,
+  withoutEmbeddingModel = false,
   aiNotice,
 }: ChatPanelProps) {
   // The archive is said first, as the server refuses for it first.
   const closedNote = archived
     ? "This hub is archived. No new question can be asked in it."
-    : underMaintenance
-      ? "This hub is under maintenance: its search is being rebuilt. Questions can be asked again as soon as it is done."
+    : withoutEmbeddingModel
+      ? "This hub's search is unavailable, so no question can be asked in it now. A system administrator can restore it."
       : null;
   const { user } = useAuth();
   const [input, setInput] = useState("");

@@ -31,7 +31,6 @@ from course_work.schemas import (
     IndexingOverview,
     IndexingOverviewHub,
     IndexingRebuildProgress,
-    MaintenanceProgress,
     ModelChoice,
     PeriodOfRestoringPublic,
     ProviderModelPublic,
@@ -51,7 +50,6 @@ from course_work.services.indexing import (
 from course_work.services.ai.factory import Use
 from course_work.services.ai.model_giver import ModelGiver, switched_off
 from course_work.services.ai.providers import Provider
-from course_work.services.maintenance import under_maintenance
 from course_work.services.switching_providers import hubs_by_provider, switch_off, switch_on
 from course_work.services.pages import restorable_days, set_restorable_days
 from course_work.services.question_records import kept_days, set_kept_days
@@ -89,14 +87,15 @@ async def indexing_overview(
     model_giver: ModelGiver = Depends(get_model_giver),
 ) -> IndexingOverview:
     """The indexing overview: for every hub, in the order of the hub directory, how many versions wait, how many
-    are delayed and why, how far a rebuild has come, and how far the rebuild of a hub under maintenance has come.
+    are delayed and why, how far a rebuild has come, and whether the hub is without its embedding model.
     Numbers and causes only, nothing of a hub's content (ADR 0008); and whether a version has been delayed for longer
     than the installation's setting since its save."""
     by_hub = await indexing_by_hub(session)
-    maintenance = await under_maintenance(session, model_giver)
+    off = await switched_off(session)
     notice_minutes = get_settings().indexing_delay_notice_minutes
     hubs = []
-    for hub_id, name in await session.execute(select(Hub.id, Hub.name).order_by(Hub.name, Hub.id)):
+    for row in await session.scalars(select(Hub).order_by(Hub.name, Hub.id)):
+        hub_id, name = row.id, row.name
         hub = by_hub.get(hub_id, HubIndexing())
         hubs.append(
             IndexingOverviewHub(
@@ -112,7 +111,7 @@ async def indexing_overview(
                 rebuild=IndexingRebuildProgress(done=hub.rebuild_done, left=hub.rebuild_left)
                 if hub.rebuild_left
                 else None,
-                maintenance=MaintenanceProgress(**vars(maintenance[hub_id])) if hub_id in maintenance else None,
+                without_embedding_model=model_giver.is_without_embedding_model(row, off),
             )
         )
     return IndexingOverview(
@@ -286,7 +285,7 @@ async def what_switching_off_does(
     model_giver: ModelGiver = Depends(get_model_giver),
 ) -> HubsByUse:
     """What switching the provider off would do now: how many hubs get the installation's default answering model
-    and how many its default embedding model, the latter going under maintenance."""
+    and how many are indexed by it, which are without their embedding model while it is off."""
     _provider(model_giver, name)
     return HubsByUse.of((await hubs_by_provider(session, model_giver))[name])
 
@@ -300,8 +299,8 @@ async def switch_provider_off(
     now: Callable[[], datetime] = Depends(get_now),
 ) -> ProviderPublic:
     """Switch a cloud provider off: from the next request no hub uses it. In the same act every hub that answers, and
-    so scans, by it gets the installation's default answering model, and every hub indexed by it the default
-    embedding model and goes under maintenance. The on-premises provider is refused with 400."""
+    so scans, by it gets the installation's default answering model; a hub indexed by it keeps its embedding model and
+    is without it while the provider is off. The on-premises provider is refused with 400."""
     provider = _provider(model_giver, name)
     if provider.location != "cloud":
         raise HTTPException(

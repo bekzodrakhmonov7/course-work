@@ -8,10 +8,12 @@ import {
   fakeHubModels,
   fakeMembership,
   groundedAnswer,
+  HUB_WITHOUT_EMBEDDING_MODEL,
   notFoundAnswer,
+  type FakeApi,
 } from "@/lib/api/fake";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
-import { MAINTENANCE_CHECK_MS, WikiProviders, WikiSidebar } from "@/components/shell";
+import { HUB_CHECK_MS, WikiProviders, WikiSidebar } from "@/components/shell";
 import HubLayout from "@/app/(wiki)/hubs/[hubId]/layout";
 import { ChatScreen } from "./chat-screen";
 import { ChatPanel } from "./chat-panel";
@@ -46,7 +48,7 @@ const ARCHIVED_AT = "2026-11-17T09:30:00Z";
 function renderChat({
   archived,
   open,
-  underMaintenance = false,
+  withoutEmbeddingModel = false,
   storedSources = null,
   acknowledged = true,
   keptDays = 180,
@@ -54,7 +56,8 @@ function renderChat({
 }: {
   archived: boolean;
   open: boolean;
-  underMaintenance?: boolean;
+  /** Whether the hub is without its embedding model: the cloud provider that indexes it is switched off. */
+  withoutEmbeddingModel?: boolean;
   storedSources?: ChatMessagePublic["sources"];
   /** Whether the viewer has acknowledged the AI notice. */
   acknowledged?: boolean;
@@ -73,7 +76,13 @@ function renderChat({
       return read();
     };
   }
-  if (underMaintenance) api.state.hubModels[hub.id] = fakeHubModels({ maintenance: { rebuilt: 1, left: 2 } });
+  api.state.providers = [
+    { name: "cloud", location: "cloud", models: [], switched_on: !withoutEmbeddingModel, hubs: { answering: 0, embedding: 1 } },
+  ];
+  api.state.hubModels[hub.id] = fakeHubModels({
+    policy: "any_configured_provider",
+    embedding_model: { provider: "cloud", name: "cloud-embedding" },
+  });
   api.state.members.push(fakeMembership(hub.id, user.id, "viewer"));
   const session: ChatSessionPublic = {
     id: "session-about-hubs",
@@ -135,8 +144,13 @@ async function ask(question: string) {
   fireEvent.submit(box.closest("form")!);
 }
 
-const UNDER_MAINTENANCE_NOTE =
-  "This hub is under maintenance: its search is being rebuilt. Questions can be asked again as soon as it is done.";
+const WITHOUT_EMBEDDING_MODEL_NOTE =
+  "This hub's search is unavailable, so no question can be asked in it now. A system administrator can restore it.";
+
+/** The cloud provider that indexes the hub switched on or off, as a system administrator does. */
+const switchCloud = (api: FakeApi, on: boolean) => {
+  api.state.providers[0].switched_on = on;
+};
 
 describe("ChatScreen", () => {
   it("takes a question in a hub that is not archived", async () => {
@@ -491,45 +505,61 @@ describe("ChatScreen", () => {
   });
 
   it.each([true, false])(
-    "says in place of the question box and of a new chat session that the hub is under maintenance (session open: %s)",
+    "says in place of the question box and of a new chat session that the hub's search is unavailable and who can restore it (session open: %s)",
     async (open) => {
-      renderChat({ archived: false, open, underMaintenance: true });
+      renderChat({ archived: false, open, withoutEmbeddingModel: true });
 
       if (open) expect(await screen.findByText("A hub is a space.")).toBeTruthy();
       else expect(await screen.findByText("Your earlier chats in this hub are still here to read.")).toBeTruthy();
-      expect(screen.getByText(UNDER_MAINTENANCE_NOTE)).toBeTruthy();
+      expect(screen.getByText(WITHOUT_EMBEDDING_MODEL_NOTE)).toBeTruthy();
       expect(screen.queryByRole("textbox")).toBeNull();
       expect(screen.queryByText("How can I help you today?")).toBeNull();
     }
   );
 
-  it("gives the question box back when the maintenance ends, without a reload", async () => {
+  it("gives the question box back once the embedding model is available again, without a reload", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     try {
-      const { api } = renderChat({ archived: false, open: true, underMaintenance: true });
-      await screen.findByText(UNDER_MAINTENANCE_NOTE);
+      const { api } = renderChat({ archived: false, open: true, withoutEmbeddingModel: true });
+      await screen.findByText(WITHOUT_EMBEDDING_MODEL_NOTE);
 
-      api.makeCurrent();
-      act(() => vi.advanceTimersByTime(MAINTENANCE_CHECK_MS));
+      switchCloud(api, true);
+      act(() => vi.advanceTimersByTime(HUB_CHECK_MS));
 
       expect(await screen.findByPlaceholderText("Ask anything...")).toBeTruthy();
-      expect(screen.queryByText(UNDER_MAINTENANCE_NOTE)).toBeNull();
+      expect(screen.queryByText(WITHOUT_EMBEDDING_MODEL_NOTE)).toBeNull();
     } finally {
       vi.useRealTimers();
     }
   });
 
-  it("shows why a question was refused when the hub went under maintenance, and the note in place of the question box", async () => {
-    const { api, hub } = renderChat({ archived: false, open: true });
+  it("shows why a question was refused when the hub lost its embedding model, and the note in place of the question box", async () => {
+    const { api } = renderChat({ archived: false, open: true });
     const box = await questionBox();
     fireEvent.change(box, { target: { value: "And a page?" } });
-    api.state.hubModels[hub.id] = fakeHubModels({ maintenance: { rebuilt: 0, left: 1 } });
+    switchCloud(api, false);
 
     fireEvent.keyDown(box, { key: "Enter" });
 
-    expect(await screen.findByText("Hub is under maintenance")).toBeTruthy();
-    expect(await screen.findByText(UNDER_MAINTENANCE_NOTE)).toBeTruthy();
+    expect(await screen.findByText(HUB_WITHOUT_EMBEDDING_MODEL)).toBeTruthy();
+    expect(await screen.findByText(WITHOUT_EMBEDDING_MODEL_NOTE)).toBeTruthy();
     expect(screen.queryByRole("textbox")).toBeNull();
+  });
+
+  it("still reads, renames and deletes the chat sessions of a hub without its embedding model", async () => {
+    const { api } = renderChat({ archived: false, open: true, withoutEmbeddingModel: true });
+
+    expect(await screen.findByText("What is a hub?")).toBeTruthy();
+    expect(await screen.findByText("A hub is a space.")).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: "Rename chat: About hubs" }));
+    const input = screen.getByLabelText<HTMLInputElement>("Chat session title");
+    fireEvent.change(input, { target: { value: "Hubs" } });
+    fireEvent.submit(input.closest("form")!);
+    await waitFor(() => expect(api.state.sessions.map((s) => s.title)).toEqual(["Hubs"]));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete chat: Hubs" }));
+
+    await waitFor(() => expect(api.state.sessions).toEqual([]));
+    expect(screen.getByText(WITHOUT_EMBEDDING_MODEL_NOTE)).toBeTruthy();
   });
 
   describe("the AI notice", () => {

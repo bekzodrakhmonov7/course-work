@@ -130,6 +130,21 @@ async def test_the_first_system_administrator_has_the_starter_hub(run_command, c
     assert [page["title"] for page in pages] == ["Getting Started"]
 
 
+async def test_the_starter_hub_is_local_only_and_names_the_installations_default_embedding_model(
+    run_command, sessions
+):
+    """The installation's default embedding model is the one tests/providers.toml registers: "fake-embedding" of
+    "local". It is stored by name, as every hub's is (docs/adr/0017)."""
+    await run_command(Terminal(email="olga.root@example.com"))
+
+    async with sessions() as session:
+        stored = (
+            await session.execute(select(Hub.model_policy, Hub.embedding_provider, Hub.embedding_model))
+        ).one()
+
+    assert (stored[0].value, stored[1], stored[2]) == ("local_only", "local", "fake-embedding")
+
+
 async def test_the_starter_page_is_in_the_search_index_once_the_indexing_worker_has_run(
     run_command, sessions, search_index
 ):

@@ -207,7 +207,7 @@ describe("createFakeApi: who may do what, as the server decides it", () => {
     expect(await as(hubAdministrator).hubs.get(hub.id)).toEqual({
       ...hub,
       archived_at: archived.archived_at,
-      under_maintenance: false,
+      without_embedding_model: false,
     });
 
     expect(await as(systemAdministrator).hubs.bringBack(hub.id)).toEqual(notArchived);

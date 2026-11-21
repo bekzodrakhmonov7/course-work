@@ -247,9 +247,9 @@ class HubPublic(BaseModel):
 
 
 class HubRead(HubPublic):
-    """A hub as a member reads it: with whether it is under maintenance, which every member is shown."""
+    """A hub as a member reads it: with whether it is without its embedding model, which every member is shown."""
 
-    under_maintenance: bool
+    without_embedding_model: bool
 
 
 class ModelChoice(BaseModel):
@@ -271,15 +271,6 @@ class AnsweringModel(ModelChoice):
     installation_default: bool
 
 
-class MaintenanceProgress(BaseModel):
-    """How far the rebuild of a hub under maintenance has come, in current versions that have passages."""
-
-    # Those whose passages are by the hub's embedding model.
-    rebuilt: int
-    # Those whose passages are by another model.
-    left: int
-
-
 class HubModels(BaseModel):
     """A hub's model policy and models, as its hub administrator reads them (FR-18)."""
 
@@ -290,8 +281,6 @@ class HubModels(BaseModel):
     embedding_model: ModelChoice
     # The registered models the hub may choose among under its policy.
     models: list[RegisteredModel]
-    # How far the rebuild by the embedding model has come; null while the hub is not under maintenance.
-    maintenance: MaintenanceProgress | None
 
 
 class HubModelsChange(BaseModel):
@@ -782,8 +771,8 @@ class IndexingOverviewHub(BaseModel):
     oldest_delayed_saved_at: datetime | None
     # How far a rebuild of the hub's current versions has come; null while none is in progress.
     rebuild: IndexingRebuildProgress | None
-    # How far the rebuild of a hub under maintenance has come; null while the hub is not under maintenance.
-    maintenance: MaintenanceProgress | None
+    # Whether the hub is without its embedding model: its new passages wait for it.
+    without_embedding_model: bool
 
 
 class IndexingOverview(BaseModel):

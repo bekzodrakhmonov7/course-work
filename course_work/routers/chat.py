@@ -16,7 +16,7 @@ from sqlalchemy.orm import selectinload
 
 from course_work.config import get_settings
 from course_work.deps import get_current_user, get_db, get_hub_access, get_model_giver, get_now, get_search_index
-from course_work.hub_access import HubAccess, HubAccessRefused, HubUnderMaintenance
+from course_work.hub_access import HubAccess, HubAccessRefused, HubWithoutEmbeddingModel
 from course_work.models import (
     ChatMessage,
     ChatMessageRole,
@@ -58,8 +58,8 @@ router = APIRouter(prefix="/chat", tags=["chat"])
 
 def _stopped(refusal: HubAccessRefused) -> str:
     """The note that ends an answer stopped while it was arriving: its asker was removed from the hub or the hub
-    archived, or the hub went under maintenance."""
-    note = str(refusal) if isinstance(refusal, HubUnderMaintenance) else "You no longer have access to this hub"
+    archived, or the hub lost its embedding model."""
+    note = str(refusal) if isinstance(refusal, HubWithoutEmbeddingModel) else "You no longer have access to this hub"
     return f"data: {json.dumps({'type': 'error', 'content': note})}\n\n"
 
 
@@ -167,8 +167,8 @@ async def stream_chat_response(
                 yield f"data: {json.dumps({'type': 'error', 'content': 'The AI provider returned an error. Please try again.'})}\n\n"
                 return
 
-        # The unfinished answer of someone removed meanwhile, or of a hub archived or under maintenance meanwhile, is
-        # not kept.
+        # The unfinished answer of someone removed meanwhile, or of a hub archived or without its embedding model
+        # meanwhile, is not kept.
         if stopped := await hub_access.answer_stopped_by(hub_id):
             yield _stopped(stopped)
             return

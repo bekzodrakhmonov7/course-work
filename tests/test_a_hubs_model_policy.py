@@ -269,7 +269,6 @@ async def test_a_new_hub_is_local_only_with_the_installations_defaults_and_may_c
         "default_answering_model": LOCAL_ANSWERING,
         "embedding_model": LOCAL_EMBEDDING,
         "models": [{**LOCAL_ANSWERING, "purpose": "answering", "location": "on_premises"}],
-        "maintenance": None,
     }
 
 
@@ -417,8 +416,12 @@ async def test_a_local_only_hub_whose_row_names_a_cloud_model_is_refused_by_the_
     )
     client.clock.pass_(hours=1)  # past the wait before the work is tried again
     embedded = await client.worker.step()
-    assert (embedded.state.value, embedded.failure) == ("queued", "embedding provider failed (ModelRefused)")
-    assert await hub.states(page_id, hub.editor) == [(2, "queued"), (1, "done")]
+    # The hub is without its embedding model: the version becomes current, and its passages wait.
+    assert (embedded.state.value, embedded.failure) == ("done", None)
+    assert await hub.states(page_id, hub.editor) == [(2, "done"), (1, "done")]
+    client.clock.pass_(hours=1)
+    waiting = await client.worker.step()
+    assert (waiting.state.value, waiting.failure) == ("queued", "the hub's embedding model is unavailable")
     assert client.providers.cloud.received == []
 
 

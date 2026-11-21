@@ -19,6 +19,6 @@ async def read_gap_report(
     hub_access: HubAccess = Depends(get_hub_access),
     session: AsyncSession = Depends(get_db),
 ) -> list[Gap]:
-    """The hub's gaps, already ordered; archived hub or under maintenance or not. Read only."""
+    """The hub's gaps, already ordered; archived hub or not, with its embedding model or not. Read only."""
     await hub_access.read_gap_report(hub_id)
     return await gap_report(session, hub_id)

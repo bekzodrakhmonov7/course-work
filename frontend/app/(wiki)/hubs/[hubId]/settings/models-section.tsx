@@ -39,7 +39,7 @@ export function ModelsSection() {
   });
   const readOnly = isArchived(hub);
 
-  // The hub is read again while it is under maintenance: the progress follows it.
+  // The hub is read again when it may have changed: its models follow it.
   const { reload } = models;
   const seenHub = useRef(hub);
   useEffect(() => {
@@ -78,13 +78,6 @@ export function ModelsSection() {
   return (
     <Frame>
       <ErrorBanner message={sending.error} />
-      {current.maintenance && (
-        <p role="status" className="rounded-lg bg-[#DBE1FF] px-3 py-2 text-[13px] text-[#434655]">
-          The hub is under maintenance: {current.maintenance.rebuilt} of{" "}
-          {current.maintenance.rebuilt + current.maintenance.left} current versions rebuilt so far by its embedding
-          model. It takes no question until the rebuild is complete, and then takes them again on its own.
-        </p>
-      )}
       {readOnly && <p className="text-[13px] text-[#737686]">The models are not changed while the hub is archived.</p>}
       <p className="text-[13px] text-[#737686]">
         The model policy and the embedding model were set when the hub was created, and nobody changes them.
