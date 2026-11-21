@@ -2,7 +2,7 @@ import "@/test/dialog-polyfills";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { ApiError, type HubRole, type UserPublic } from "@/lib/api";
-import { fakeHub, fakeUser, type FakeApi } from "@/lib/api/fake";
+import { fakeHub, fakeHubModels, fakeUser, type FakeApi } from "@/lib/api/fake";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
 import { HubListProvider } from "@/components/shell/hub-list-provider";
 import HubDirectoryPage from "./page";
@@ -71,7 +71,7 @@ describe("HubDirectoryPage", () => {
     renderPage(api);
 
     const header = (await screen.findAllByRole("columnheader")).map((th) => th.textContent);
-    expect(header).toEqual(["Name", "Description", "Hub administrator", "Archived"]);
+    expect(header).toEqual(["Name", "Description", "Model policy", "Embedding model", "Hub administrator", "Archived"]);
 
     const ledRow = await rowOf("Research");
     expect(within(ledRow).getByText("Lab notes")).toBeTruthy();
@@ -84,6 +84,25 @@ describe("HubDirectoryPage", () => {
 
     expect(within(await rowOf("Sandbox")).getByText(NO_ADMINISTRATOR)).toBeTruthy();
     expect(screen.getAllByText(NO_ADMINISTRATOR)).toHaveLength(2);
+  });
+
+  it("shows each hub's model policy and embedding model", async () => {
+    const local = fakeHub({ name: "Research" });
+    const cloud = fakeHub({ name: "Sales" });
+    const { api } = signedInFakeApi({ currentUser: systemAdministrator(), hubs: [local, cloud] });
+    api.state.hubModels[cloud.id] = fakeHubModels({
+      policy: "any_configured_provider",
+      embedding_model: { provider: "cloud", name: "cloud-embedding" },
+    });
+
+    renderPage(api);
+
+    const localRow = within(await rowOf("Research"));
+    expect(localRow.getByText("Local only")).toBeTruthy();
+    expect(localRow.getByText("bge-m3 (local)")).toBeTruthy();
+    const cloudRow = within(await rowOf("Sales"));
+    expect(cloudRow.getByText("Any configured provider")).toBeTruthy();
+    expect(cloudRow.getByText("cloud-embedding (cloud)")).toBeTruthy();
   });
 
   it("shows nothing of who the members are and links into no hub", async () => {

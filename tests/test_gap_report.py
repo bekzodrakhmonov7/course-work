@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 from tests.api import WikiClient, add_system_administrator, add_user, auth_header, login, signed_in
 from tests.hubs import add_member, create_hub, remove_member
-from tests.test_a_hub_under_maintenance import CLOUD_EMBEDDING
+from tests.test_a_hub_under_maintenance import _replace_the_embedding_model
 from tests.test_archiving_hubs import archive
 from tests.test_chat import start_session
 from tests.test_keeping_question_records import run_the_removal
@@ -199,12 +199,7 @@ async def test_the_report_is_read_in_a_hub_under_maintenance_and_in_an_archived_
     token, hub_id, session_id = await handbook(client)
     await ask(client, token, session_id, "What about holidays?", UNANSWERED)
 
-    changed = await client.patch(
-        f"/hubs/{hub_id}/models",
-        headers=auth_header(token),
-        json={"policy": "any_configured_provider", "embedding_model": CLOUD_EMBEDDING},
-    )
-    assert changed.status_code == 200, changed.text
+    await _replace_the_embedding_model(client, hub_id)
     assert (await client.get(f"/hubs/{hub_id}", headers=auth_header(token))).json()["under_maintenance"] is True
     assert [g["question"] for g in await gap_report(client, hub_id, auth_header(token))] == ["What about holidays?"]
 

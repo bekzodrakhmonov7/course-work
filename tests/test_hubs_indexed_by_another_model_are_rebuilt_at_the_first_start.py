@@ -5,15 +5,19 @@ whatever model the installation used before. When the worker starts, it writes r
 maintenance that has none waiting; the hub takes questions again once the worker has rebuilt it, with no one acting.
 
 The wiki is used over HTTP, and the test starts and steps the worker itself. The installation's default embedding
-model is renamed to stand for the restart with another model (`FakeProviders.rename_default_embedding_model`). The
-database the migration leaves is in tests/test_migrations.py.
+model is renamed to stand for the restart with another model (`FakeProviders.rename_default_embedding_model`), and the
+hubs that named the old default name the new one, as the migration that names every hub's embedding model leaves them
+(`_upgraded`). The database the migration leaves is in tests/test_migrations.py.
 """
 
+from sqlalchemy import update
+
+from course_work.models import Hub as HubRow
 from course_work.services.maintenance import rebuild_hubs_under_maintenance
 from tests.api import WikiClient, run_the_worker
 from tests.hubs import create_hub
-from tests.test_a_hub_under_maintenance import CLOUD_EMBEDDING, _refusal_of_a_new_chat_session
-from tests.test_a_hubs_model_policy import _change
+from tests.test_a_hub_under_maintenance import _refusal_of_a_new_chat_session
+from tests.test_a_hubs_model_policy import CLOUD_EMBEDDING
 from tests.test_every_model_is_asked_of_one_module import ask
 from tests.test_index_status import Hub, _hub
 
@@ -26,10 +30,20 @@ async def _start_the_worker(client: WikiClient) -> list:
     return started
 
 
-async def _other_hub(tea: Hub, name: str) -> Hub:
-    """Another hub of Tea's hub administrator, who also writes its pages."""
-    created = await create_hub(tea.client, tea.admin["Authorization"].split()[1], name)
+async def _other_hub(tea: Hub, name: str, **models) -> Hub:
+    """Another hub of Tea's hub administrator, who also writes its pages, created with `models`."""
+    created = await create_hub(tea.client, tea.admin["Authorization"].split()[1], name, **models)
     return Hub(tea.client, created["id"], tea.admin, tea.admin, tea.admin)
+
+
+async def _upgraded(client: WikiClient, new_default: str) -> None:
+    """Restarted with `new_default` as the installation's default embedding model, after the migration that names it in
+    every hub that followed the default: the passages of those hubs are by a model no hub uses now."""
+    client.providers.rename_default_embedding_model(new_default)
+    async with client.sessions() as session:
+        await session.execute(update(HubRow).where(HubRow.embedding_provider == "local").values(embedding_model=new_default))
+        await session.commit()
+    client.providers.local.embedding.received.clear()
 
 
 async def _overview(hub: Hub) -> dict[str, tuple]:
@@ -44,14 +58,12 @@ async def test_at_the_first_start_a_hub_indexed_by_another_model_is_rebuilt_and_
 ):
     tea = await _hub(client)
     await tea.create("Oolong is steeped at 90 degrees")
-    coffee = await _other_hub(tea, "Coffee")
-    await _change(coffee, policy="any_configured_provider", embedding_model=CLOUD_EMBEDDING)
+    coffee = await _other_hub(tea, "Coffee", policy="any_configured_provider", embedding_model=CLOUD_EMBEDDING)
     await coffee.create("Espresso is pressed at 9 bar")
     await _other_hub(tea, "Empty")
     await run_the_worker(client)
     # Restarted with another default: the passages of Tea and the starter hub are by a model no hub uses now.
-    client.providers.rename_default_embedding_model("bge-m3")
-    client.providers.local.embedding.received.clear()
+    await _upgraded(client, "bge-m3")
 
     started = await _start_the_worker(client)
 
@@ -79,8 +91,7 @@ async def test_starting_again_writes_no_second_rebuild_work_during_the_rebuild_o
     await tea.create("Oolong is steeped at 90 degrees")
     await tea.create("Sencha is steeped at 70 degrees")
     await run_the_worker(client)
-    client.providers.rename_default_embedding_model("bge-m3")
-    client.providers.local.embedding.received.clear()
+    await _upgraded(client, "bge-m3")
     assert len(await _start_the_worker(client)) == 2
 
     await client.worker.step()

@@ -34,7 +34,7 @@ async function eventsOf(stream: AsyncIterable<ChatStreamEvent>): Promise<ChatStr
 }
 
 describe("the fake API keeps a hub's model policy and models, as the server does", () => {
-  it("starts a hub local only with the on-premises defaults, offered only on-premises models, to hub administrators only", async () => {
+  it("starts a hub local only with the on-premises defaults, offered only on-premises answering models, to hub administrators only", async () => {
     const { api, as, hub, editor } = hubWithAPage();
 
     const models = await api.hubs.models(hub.id);
@@ -46,7 +46,7 @@ describe("the fake API keeps a hub's model policy and models, as the server does
       embedding_model: LOCAL_EMBEDDING,
       maintenance: null,
     });
-    expect(named(models.models)).toEqual(["local/local-answering", "local/bge-m3"]);
+    expect(named(models.models)).toEqual(["local/local-answering"]);
     await expect(as(editor).hubs.models(hub.id)).rejects.toMatchObject({ status: 403, message: "Insufficient hub role" });
   });
 
@@ -54,7 +54,7 @@ describe("the fake API keeps a hub's model policy and models, as the server does
     const { api, hub } = hubWithAPage();
 
     const byName = await api.hubs.changeModels(hub.id, { answering_model: LOCAL_ANSWERING });
-    const leftOut = await api.hubs.changeModels(hub.id, { policy: "local_only" });
+    const leftOut = await api.hubs.changeModels(hub.id, {});
     const following = await api.hubs.changeModels(hub.id, { answering_model: "installation_default" });
 
     expect(byName.answering_model).toEqual({ ...LOCAL_ANSWERING, installation_default: false });
@@ -67,10 +67,11 @@ describe("the fake API keeps a hub's model policy and models, as the server does
     api.state.providers = [
       { name: "cloud", location: "cloud", models: [], switched_on: true, hubs: { answering: 0, embedding: 0 } },
     ];
+    api.state.hubModels[hub.id] = fakeHubModels({ policy: "any_configured_provider" });
     await as(systemAdministrator).providers.switchOff("cloud");
     as(hubAdministrator);
 
-    const anyProvider = await api.hubs.changeModels(hub.id, { policy: "any_configured_provider" });
+    const anyProvider = await api.hubs.models(hub.id);
     await expect(
       api.hubs.changeModels(hub.id, { answering_model: CLOUD_ANSWERING })
     ).rejects.toMatchObject({
@@ -78,7 +79,7 @@ describe("the fake API keeps a hub's model policy and models, as the server does
       message: '"cloud-answering" of provider "cloud" is not permitted: its provider is switched off',
     });
 
-    expect(named(anyProvider.models)).toEqual(["local/local-answering", "local/bge-m3"]);
+    expect(named(anyProvider.models)).toEqual(["local/local-answering"]);
     expect((await api.hubs.models(hub.id)).answering_model).toEqual({ ...LOCAL_ANSWERING, installation_default: true });
   });
 
@@ -91,14 +92,12 @@ describe("the fake API keeps a hub's model policy and models, as the server does
     });
   });
 
-  it("puts the hub under maintenance for another embedding model: no question until the worker's step", async () => {
+  it("takes no question in a hub under maintenance until the worker's step", async () => {
     const { api, as, hub, editor } = hubWithAPage();
     const session = await api.chat.createSession({ hub_id: hub.id });
-    await api.hubs.changeModels(hub.id, { policy: "any_configured_provider" });
 
-    const changed = await api.hubs.changeModels(hub.id, { embedding_model: CLOUD_EMBEDDING });
+    api.state.hubModels[hub.id] = fakeHubModels({ maintenance: { rebuilt: 0, left: 1 } });
 
-    expect(changed.maintenance).toEqual({ rebuilt: 0, left: 1 });
     expect((await as(editor).hubs.get(hub.id)).under_maintenance).toBe(true);
     await expect(api.chat.createSession({ hub_id: hub.id })).rejects.toMatchObject(UNDER_MAINTENANCE);
     await expect(eventsOf(api.chat.sendMessage(session.id, { content: "?" }))).rejects.toMatchObject(UNDER_MAINTENANCE);
@@ -124,31 +123,12 @@ describe("the fake API keeps a hub's model policy and models, as the server does
     ]);
   });
 
-  it("returns every model not on-premises to the installation's default on local only, and under maintenance when a cloud model indexed it", async () => {
-    const { api, hub } = hubWithAPage();
-    await api.hubs.changeModels(hub.id, {
-      policy: "any_configured_provider",
-      answering_model: CLOUD_ANSWERING,
-      embedding_model: CLOUD_EMBEDDING,
-    });
-    api.makeCurrent();
-
-    const returned = await api.hubs.changeModels(hub.id, { policy: "local_only" });
-
-    expect(returned).toMatchObject({
-      policy: "local_only",
-      answering_model: { ...LOCAL_ANSWERING, installation_default: true },
-      embedding_model: LOCAL_EMBEDDING,
-      maintenance: { rebuilt: 0, left: 1 },
-    });
-  });
-
   it("gives a hub the installation's defaults when its provider is switched off, marking what was replaced", async () => {
     const { api, as, hub, systemAdministrator } = hubWithAPage();
     api.state.providers = [
       { name: "cloud", location: "cloud", models: [], switched_on: true, hubs: { answering: 1, embedding: 1 } },
     ];
-    await api.hubs.changeModels(hub.id, {
+    api.state.hubModels[hub.id] = fakeHubModels({
       policy: "any_configured_provider",
       answering_model: CLOUD_ANSWERING,
       embedding_model: CLOUD_EMBEDDING,
@@ -171,9 +151,49 @@ describe("the fake API keeps a hub's model policy and models, as the server does
     await as(systemAdministrator).hubs.archive(hub.id);
     as(hubAdministrator);
     expect((await api.hubs.models(hub.id)).policy).toBe("local_only");
-    await expect(api.hubs.changeModels(hub.id, { policy: "any_configured_provider" })).rejects.toMatchObject({
+    await expect(api.hubs.changeModels(hub.id, { answering_model: LOCAL_ANSWERING })).rejects.toMatchObject({
       status: 403,
       message: "Hub is read-only",
+    });
+  });
+
+  it("sets a hub's policy and embedding model when a system administrator creates it, and refuses a change of either", async () => {
+    const { api, as, hubAdministrator, systemAdministrator } = hubWithAPage();
+    as(systemAdministrator);
+
+    const local = await api.hubs.create({ name: "Local", hub_administrator_id: hubAdministrator.id });
+    const cloud = await api.hubs.create({
+      name: "Cloud",
+      hub_administrator_id: hubAdministrator.id,
+      policy: "any_configured_provider",
+      embedding_model: CLOUD_EMBEDDING,
+    });
+    await expect(
+      api.hubs.create({ name: "No", hub_administrator_id: hubAdministrator.id, embedding_model: CLOUD_EMBEDDING })
+    ).rejects.toMatchObject({
+      status: 400,
+      message: '"cloud-embedding" of provider "cloud" is not permitted by the hub\'s model policy',
+    });
+    await expect(
+      api.hubs.create({
+        name: "No",
+        hub_administrator_id: hubAdministrator.id,
+        policy: "any_configured_provider",
+        embedding_model: CLOUD_ANSWERING,
+      })
+    ).rejects.toMatchObject({ status: 400, message: '"cloud-answering" of provider "cloud" is not a registered embedding model' });
+
+    const directory = Object.fromEntries((await api.hubs.directory()).map((h) => [h.name, h]));
+    expect(directory.Local).toMatchObject({ id: local.id, policy: "local_only", embedding_model: LOCAL_EMBEDDING });
+    expect(directory.Cloud).toMatchObject({ id: cloud.id, policy: "any_configured_provider", embedding_model: CLOUD_EMBEDDING });
+    expect(directory.No).toBeUndefined();
+    as(hubAdministrator);
+    for (const change of [{ policy: "local_only" }, { embedding_model: LOCAL_EMBEDDING }]) {
+      await expect(api.hubs.changeModels(cloud.id, change as never)).rejects.toMatchObject({ status: 422 });
+    }
+    expect(await api.hubs.models(cloud.id)).toMatchObject({
+      policy: "any_configured_provider",
+      embedding_model: CLOUD_EMBEDDING,
     });
   });
 });

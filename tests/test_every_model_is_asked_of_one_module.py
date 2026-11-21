@@ -19,6 +19,8 @@ from tests.api import WikiClient, run_the_worker
 from tests.fakes import PROVIDERS_FILE
 from tests.test_index_status import PDF, Hub, _hub
 
+CLOUD_EMBEDDING = {"provider": "cloud", "name": "cloud-embedding"}
+
 
 async def ask(client: WikiClient, hub: Hub, question: str) -> list[dict]:
     """Ask in a new chat session of the hub's viewer; the events of the answer."""
@@ -76,14 +78,17 @@ async def test_a_question_a_save_and_a_scan_in_any_hub_reach_only_the_on_premise
 
 
 async def test_a_passage_records_the_name_its_model_is_registered_under(client):
-    hub = await _hub(client)
+    hub = await _hub(client, policy="any_configured_provider", embedding_model=CLOUD_EMBEDDING)
     await hub.create("oolong")
-    client.providers.rename_default_embedding_model("bge-m3")
     await run_the_worker(client)
 
     async with client.sessions() as session:
-        made_by = set(await session.scalars(select(PageChunk.embedding_model).where(PageChunk.content == "oolong")))
-    assert made_by == {"bge-m3"}
+        made_by = set(
+            await session.execute(
+                select(PageChunk.embedding_provider, PageChunk.embedding_model).where(PageChunk.content == "oolong")
+            )
+        )
+    assert made_by == {("cloud", "cloud-embedding")}
 
 
 # ---------- a model that fails is never replaced by another provider's ----------

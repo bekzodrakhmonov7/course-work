@@ -141,6 +141,11 @@ export interface HubCreatePayload {
   description?: string | null;
   /** The user who becomes the hub's first hub administrator; may be the creator. */
   hub_administrator_id: string;
+  /** The hub's model policy, which nobody changes afterwards; left out, "local only". */
+  policy?: ModelPolicy;
+  /** A registered embedding model the policy permits, which nobody changes afterwards; left out, the installation's
+   * default. */
+  embedding_model?: ModelChoice;
 }
 
 /** A hub as the hub directory shows it to system administrators: no content, no members. */
@@ -154,6 +159,9 @@ export interface HubDirectoryEntry {
   archived_at: string | null;
   /** The name of the system administrator who archived it; null when the hub is not archived or that user is gone. */
   archived_by_name: string | null;
+  /** Its model policy and embedding model, set when it was created. */
+  policy: ModelPolicy;
+  embedding_model: ModelChoice;
 }
 
 /** The caller's hub role in a hub they are a member of; a non-member is refused instead. */
@@ -204,19 +212,17 @@ export interface HubModels {
   /** The installation's default answering model now, which a hub following the default answers by. */
   default_answering_model: ModelChoice;
   embedding_model: ModelChoice;
-  /** The models the hub may choose among under its policy, switched-off providers' left out. */
+  /** The answering models the hub may choose among under its policy, switched-off providers' left out. */
   models: RegisteredModel[];
   /** Null while the hub is not under maintenance. */
   maintenance: MaintenanceProgress | null;
 }
 
-/** What a hub administrator changes; what is left out stays. The policy is applied first. */
+/** What a hub administrator changes: the answering model only, left out it stays. The policy and the embedding model
+ * are set when the hub is created, and the server refuses either here. */
 export interface HubModelsChange {
-  policy?: ModelPolicy;
   /** "installation_default" follows the installation's default; a model by name stays, the default's too. */
   answering_model?: ModelChoice | "installation_default";
-  /** Another one puts the hub under maintenance. */
-  embedding_model?: ModelChoice;
 }
 
 export interface HubMembershipPublic {

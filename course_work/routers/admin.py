@@ -32,6 +32,7 @@ from course_work.schemas import (
     IndexingOverviewHub,
     IndexingRebuildProgress,
     MaintenanceProgress,
+    ModelChoice,
     PeriodOfRestoringPublic,
     ProviderModelPublic,
     ProviderPublic,
@@ -47,6 +48,7 @@ from course_work.services.indexing import (
     indexing_by_hub,
     write_rebuild_work,
 )
+from course_work.services.ai.factory import Use
 from course_work.services.ai.model_giver import ModelGiver, switched_off
 from course_work.services.ai.providers import Provider
 from course_work.services.maintenance import under_maintenance
@@ -135,9 +137,11 @@ async def hurry_indexing(
 async def hub_directory(
     _: User = Depends(require_admin),
     session: AsyncSession = Depends(get_db),
+    model_giver: ModelGiver = Depends(get_model_giver),
 ) -> list[HubDirectoryEntry]:
-    """The hub directory: every hub, with nothing of its content and nothing of who its members are."""
-    return await _hub_directory_entries(session)
+    """The hub directory: every hub with its model policy and embedding model, with nothing of its content and
+    nothing of who its members are."""
+    return await _hub_directory_entries(session, model_giver)
 
 
 @router.post("/admin/hubs/{hub_id}/archive", response_model=HubDirectoryEntry)
@@ -146,10 +150,11 @@ async def archive_hub(
     current_user: User = Depends(require_admin),
     session: AsyncSession = Depends(get_db),
     now: Callable[[], datetime] = Depends(get_now),
+    model_giver: ModelGiver = Depends(get_model_giver),
 ) -> HubDirectoryEntry:
     """Archive a hub. Its membership is not needed: the act is on the hub as a whole, as creating is (ADR 0008)."""
     await archived_hubs.archive_hub(session, await get_hub_or_404(session, hub_id), by=current_user, at=now())
-    return await _hub_directory_entry(session, hub_id)
+    return await _hub_directory_entry(session, model_giver, hub_id)
 
 
 @router.post("/admin/hubs/{hub_id}/bring-back", response_model=HubDirectoryEntry)
@@ -158,22 +163,22 @@ async def bring_hub_back(
     _: User = Depends(require_admin),
     session: AsyncSession = Depends(get_db),
     now: Callable[[], datetime] = Depends(get_now),
+    model_giver: ModelGiver = Depends(get_model_giver),
 ) -> HubDirectoryEntry:
     """Bring an archived hub back, whoever archived it. Its pages and attachments are indexed again by the worker."""
     await archived_hubs.bring_hub_back(session, await get_hub_or_404(session, hub_id), now=now)
-    return await _hub_directory_entry(session, hub_id)
+    return await _hub_directory_entry(session, model_giver, hub_id)
 
 
-async def _hub_directory_entries(session: AsyncSession, hub_id: UUID | None = None) -> list[HubDirectoryEntry]:
+async def _hub_directory_entries(
+    session: AsyncSession, model_giver: ModelGiver, hub_id: UUID | None = None
+) -> list[HubDirectoryEntry]:
     """The entries of the hub directory in its order, or the one entry of the hub `hub_id`."""
     archived_by = aliased(User)
     query = (
         select(
-            Hub.id,
-            Hub.name,
-            Hub.description,
+            Hub,
             active_hub_administrator_exists(Hub.id),
-            Hub.archived_at,
             func.coalesce(archived_by.full_name, archived_by.email),
         )
         .outerjoin(archived_by, archived_by.id == Hub.archived_by_id)
@@ -183,19 +188,21 @@ async def _hub_directory_entries(session: AsyncSession, hub_id: UUID | None = No
         query = query.where(Hub.id == hub_id)
     return [
         HubDirectoryEntry(
-            id=id_,
-            name=name,
-            description=description,
+            id=hub.id,
+            name=hub.name,
+            description=hub.description,
             has_active_hub_administrator=has_administrator,
-            archived_at=archived_at,
+            archived_at=hub.archived_at,
             archived_by_name=archived_by_name,
+            policy=hub.model_policy,
+            embedding_model=ModelChoice(**model_giver.chosen(hub, Use.embedding)._asdict()),
         )
-        for id_, name, description, has_administrator, archived_at, archived_by_name in await session.execute(query)
+        for hub, has_administrator, archived_by_name in await session.execute(query)
     ]
 
 
-async def _hub_directory_entry(session: AsyncSession, hub_id: UUID) -> HubDirectoryEntry:
-    (entry,) = await _hub_directory_entries(session, hub_id)
+async def _hub_directory_entry(session: AsyncSession, model_giver: ModelGiver, hub_id: UUID) -> HubDirectoryEntry:
+    (entry,) = await _hub_directory_entries(session, model_giver, hub_id)
     return entry
 
 

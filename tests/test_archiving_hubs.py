@@ -57,6 +57,8 @@ async def test_a_system_administrator_who_is_not_a_member_archives_a_hub_and_bri
         "has_active_hub_administrator": True,
         "archived_at": NOW,
         "archived_by_name": "first",
+        "policy": "local_only",
+        "embedding_model": {"provider": "local", "name": "fake-embedding"},
     }
     assert (await hub_directory(client, first_token))["Research"] == archived.json()
 
@@ -70,6 +72,8 @@ async def test_a_system_administrator_who_is_not_a_member_archives_a_hub_and_bri
         "has_active_hub_administrator": True,
         "archived_at": None,
         "archived_by_name": None,
+        "policy": "local_only",
+        "embedding_model": {"provider": "local", "name": "fake-embedding"},
     }
     assert (await hub_directory(client, first_token))["Research"] == brought_back.json()
     # Neither act let the system administrator into the hub.
@@ -171,6 +175,8 @@ async def test_the_hub_directory_names_who_archived_each_hub_and_when_and_nobody
         "has_active_hub_administrator",
         "archived_at",
         "archived_by_name",
+        "policy",
+        "embedding_model",
     }
 
 

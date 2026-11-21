@@ -820,6 +820,8 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
       has_active_hub_administrator: hasActiveHubAdministrator(h.id),
       archived_at: h.archived_at,
       archived_by_name: archivedBy ? displayName(archivedBy) : null,
+      policy: modelsOf(h.id).policy,
+      embedding_model: { ...modelsOf(h.id).embedding_model },
     };
   };
   /** The user about to be named hub administrator: known and not deactivated. */
@@ -1079,8 +1081,6 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     const { provider, name } = state.registeredModels.find((m) => m.purpose === purpose && m.location === "on_premises")!;
     return { provider, name };
   };
-  const isOnPremises = (choice: ModelChoice, purpose: RegisteredModel["purpose"]): boolean =>
-    registered(choice, purpose)?.location === "on_premises";
   /** The maintenance a new embedding model begins: every current version of the hub is rebuilt, and a hub with none
    * is not under maintenance. */
   const rebuildOf = (hubId: string): HubModels["maintenance"] => {
@@ -1098,7 +1098,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
       installation_default: modelsOf(hubId).answering_model === "installation_default",
     },
     default_answering_model: defaultOf("answering"),
-    models: state.registeredModels.filter((m) => isPermitted(modelsOf(hubId).policy, m)),
+    models: state.registeredModels.filter((m) => m.purpose === "answering" && isPermitted(modelsOf(hubId).policy, m)),
   });
 
   let browsersRemembered = 0;
@@ -1310,8 +1310,12 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
       create: async (payload) => {
         requireSystemAdministrator();
         const named = userToNameHubAdministrator(payload.hub_administrator_id);
+        // Set once, as the server does: nothing changes them afterwards.
+        const policy = payload.policy ?? "local_only";
+        const embedding = permittedChoice(policy, payload.embedding_model ?? defaultOf("embedding"), "embedding");
         const created = fakeHub({ name: payload.name, description: payload.description ?? null });
         state.hubs.push(created);
+        state.hubModels[created.id] = fakeHubModels({ policy, embedding_model: embedding });
         // The named user is the hub's only member; the creator is one only by naming themselves.
         setHubRole(created.id, named.id, "admin");
         return created;
@@ -1333,24 +1337,14 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
       changeModels: async (hubId, change) => {
         requireHubAdministrator(hubId);
         if (isArchived(hubId)) throw new ApiError("Hub is read-only", 403);
-        const was = modelsOf(hubId);
-        // Worked on a copy: a refusal changes nothing, as the server rolls the request back.
-        const next: FakeHubModels = structuredClone(was);
-        if (change.policy) {
-          next.policy = change.policy;
-          if (change.policy === "local_only") {
-            if (!isOnPremises(answeringOf(next), "answering")) next.answering_model = "installation_default";
-            if (!isOnPremises(next.embedding_model, "embedding")) next.embedding_model = defaultOf("embedding");
-          }
+        // The policy and the embedding model are set when the hub is created: the server's schema refuses them.
+        if (Object.keys(change).some((key) => key !== "answering_model")) {
+          throw new ApiError("Only the answering model is changed", 422);
         }
+        const next: FakeHubModels = structuredClone(modelsOf(hubId));
         if (change.answering_model === "installation_default") next.answering_model = "installation_default";
         else if (change.answering_model) {
           next.answering_model = permittedChoice(next.policy, change.answering_model, "answering");
-        }
-        if (change.embedding_model) next.embedding_model = permittedChoice(next.policy, change.embedding_model, "embedding");
-        const { provider, name } = was.embedding_model;
-        if (next.embedding_model.provider !== provider || next.embedding_model.name !== name) {
-          next.maintenance = rebuildOf(hubId);
         }
         state.hubModels[hubId] = next;
         return hubModelsOf(hubId);

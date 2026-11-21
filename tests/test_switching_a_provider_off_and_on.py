@@ -72,14 +72,12 @@ CLOUD_EMBEDDING = {"provider": "cloud", "name": "cloud-embedding"}
 async def _hubs_of_the_cloud(client) -> tuple[HubOverHttp, HubOverHttp]:
     """"Tea" answers by the cloud, and so scans by it, and is indexed by it, a page of it indexed; "Coffee" answers by
     the cloud and is indexed on-premises."""
-    tea = await _hub(client)
+    tea = await _hub(client, policy="any_configured_provider", embedding_model=CLOUD_EMBEDDING)
     token = tea.admin["Authorization"].removeprefix("Bearer ")
-    coffee = HubOverHttp(client, (await create_hub(client, token, "Coffee"))["id"], tea.admin, tea.editor, tea.viewer)
-    for hub, change in [
-        (tea, {"answering_model": CLOUD_ANSWERING, "embedding_model": CLOUD_EMBEDDING}),
-        (coffee, {"answering_model": CLOUD_ANSWERING}),
-    ]:
-        changed = await _change(hub, policy="any_configured_provider", **change)
+    created = await create_hub(client, token, "Coffee", policy="any_configured_provider")
+    coffee = HubOverHttp(client, created["id"], tea.admin, tea.editor, tea.viewer)
+    for hub in (tea, coffee):
+        changed = await _change(hub, answering_model=CLOUD_ANSWERING)
         assert changed.status_code == 200, changed.text
     tea.page_id = await tea.create("Oolong is steeped at 90 degrees")
     await run_the_worker(client)
@@ -190,10 +188,7 @@ async def test_a_hub_administrator_cannot_choose_a_model_of_a_switched_off_provi
     read = await _models(tea)
     refused = await _change(tea, answering_model=CLOUD_ANSWERING)
 
-    assert {(m["provider"], m["name"]) for m in read.json()["models"]} == {
-        ("local", "local-answering"),
-        ("local", "fake-embedding"),
-    }
+    assert {(m["provider"], m["name"]) for m in read.json()["models"]} == {("local", "local-answering")}
     assert (refused.status_code, refused.json()["detail"]) == (
         400,
         '"cloud-answering" of provider "cloud" is not permitted: its provider is switched off',
@@ -208,7 +203,6 @@ async def test_a_hub_administrator_cannot_choose_a_model_of_a_switched_off_provi
         "models": [
             *read.json()["models"],
             {**CLOUD_ANSWERING, "purpose": "answering", "location": "cloud"},
-            {**CLOUD_EMBEDDING, "purpose": "embedding", "location": "cloud"},
         ],
     }
     chosen = await _change(tea, answering_model=CLOUD_ANSWERING)
