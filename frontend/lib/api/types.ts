@@ -185,6 +185,12 @@ export interface RegisteredModel extends ModelChoice {
   location: ProviderLocation;
 }
 
+/** A hub's answering model, named as the model in use: whether the hub follows the installation's default, which a
+ * change of the configuration's default then changes, or chose it by name, which stays. */
+export interface AnsweringModel extends ModelChoice {
+  installation_default: boolean;
+}
+
 /** A hub's model replaced by the installation's default because its provider was switched off, as it was named. */
 export interface ReplacedModel extends ModelChoice {
   use: "answering" | "embedding";
@@ -199,7 +205,9 @@ export interface MaintenanceProgress {
 /** A hub's model policy and models, as its hub administrators read them. */
 export interface HubModels {
   policy: ModelPolicy;
-  answering_model: ModelChoice;
+  answering_model: AnsweringModel;
+  /** The installation's default answering model now, which a hub following the default answers by. */
+  default_answering_model: ModelChoice;
   embedding_model: ModelChoice;
   /** The models the hub may choose among under its policy, switched-off providers' left out. */
   models: RegisteredModel[];
@@ -212,7 +220,8 @@ export interface HubModels {
 /** What a hub administrator changes; what is left out stays. The policy is applied first. */
 export interface HubModelsChange {
   policy?: ModelPolicy;
-  answering_model?: ModelChoice;
+  /** "installation_default" follows the installation's default; a model by name stays, the default's too. */
+  answering_model?: ModelChoice | "installation_default";
   /** Another one puts the hub under maintenance. */
   embedding_model?: ModelChoice;
 }

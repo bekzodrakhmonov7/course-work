@@ -260,6 +260,13 @@ class RegisteredModel(ModelChoice):
     location: Location
 
 
+class AnsweringModel(ModelChoice):
+    """A hub's answering model, named as the model in use: whether the hub follows the installation's default, which
+    a change of the configuration's default then changes, or chose it by name, which stays."""
+
+    installation_default: bool
+
+
 class ReplacedModel(ModelChoice):
     """A hub's model replaced because its provider was switched off: for what it was used, and its name then."""
 
@@ -279,7 +286,9 @@ class HubModels(BaseModel):
     """A hub's model policy and models, as its hub administrator reads them (FR-18)."""
 
     policy: ModelPolicy
-    answering_model: ModelChoice
+    answering_model: AnsweringModel
+    # The installation's default answering model now, which a hub following the default answers by.
+    default_answering_model: ModelChoice
     embedding_model: ModelChoice
     # The registered models the hub may choose among under its policy.
     models: list[RegisteredModel]
@@ -300,7 +309,8 @@ class HubModelsChange(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     policy: ModelPolicy | None = None
-    answering_model: ModelChoice | None = None
+    # "installation_default" follows the installation's default; a model by name stays, the default's too.
+    answering_model: ModelChoice | Literal["installation_default"] | None = None
     # Another one puts the hub under maintenance.
     embedding_model: ModelChoice | None = None
 

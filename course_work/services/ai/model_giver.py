@@ -141,9 +141,11 @@ class ModelGiver:
 
     def choose(self, hub: Hub, use: Use, choice: Choice, off: frozenset[str]) -> None:
         """Set the hub's model for `use` to `choice`, a registered model of its purpose that the hub's policy
-        permits, its provider not in `off`, or `ModelRefused`. A new embedding model puts the hub under maintenance
-        once its caller writes the rebuild work (`services.maintenance`)."""
-        self._permitted(hub.model_policy, choice, use, off)
+        permits, its provider not in `off`, or `ModelRefused`. `None` sets the answering model to the installation's
+        default, which the hub then follows. A new embedding model puts the hub under maintenance once its caller
+        writes the rebuild work (`services.maintenance`)."""
+        if choice is not None:
+            self._permitted(hub.model_policy, choice, use, off)
         store_choice(hub, use, choice)
 
     def _on_premises(self, hub: Hub, use: Use) -> bool:

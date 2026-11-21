@@ -176,8 +176,12 @@ export interface FakeApiState {
   hubModels: Record<string, FakeHubModels>;
 }
 
-/** A hub's model settings as the fake keeps them: what a hub administrator reads, but the models it may choose. */
-export type FakeHubModels = Omit<HubModels, "models">;
+/** A hub's model settings as the fake keeps them: what a hub administrator reads, but the models it may choose and the
+ * default's name, its answering model being "installation_default" while it follows the default, as the server keeps
+ * it. */
+export type FakeHubModels = Omit<HubModels, "models" | "answering_model" | "default_answering_model"> & {
+  answering_model: ModelChoice | "installation_default";
+};
 
 export interface FakeApi extends ApiClient {
   state: FakeApiState;
@@ -392,7 +396,7 @@ export const FAKE_REGISTERED_MODELS: RegisteredModel[] = [
 export function fakeHubModels(overrides: Partial<FakeHubModels> = {}): FakeHubModels {
   return {
     policy: "local_only",
-    answering_model: { provider: "local", name: "local-answering" },
+    answering_model: "installation_default",
     embedding_model: { provider: "local", name: "bge-m3" },
     maintenance: null,
     replaced_models: [],
@@ -1085,9 +1089,17 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     const left = state.pages.filter((p) => p.hub_id === hubId && !isDeleted(p)).length;
     return left ? { rebuilt: 0, left } : null;
   };
+  /** The answering model the hub's settings name: the installation's default while it follows the default. */
+  const answeringOf = (models: FakeHubModels): ModelChoice =>
+    models.answering_model === "installation_default" ? defaultOf("answering") : models.answering_model;
   /** The hub's model settings as its hub administrators read them. */
   const hubModelsOf = (hubId: string): HubModels => ({
     ...structuredClone(modelsOf(hubId)),
+    answering_model: {
+      ...answeringOf(modelsOf(hubId)),
+      installation_default: modelsOf(hubId).answering_model === "installation_default",
+    },
+    default_answering_model: defaultOf("answering"),
     models: state.registeredModels.filter((m) => isPermitted(modelsOf(hubId).policy, m)),
   });
 
@@ -1329,11 +1341,14 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         if (change.policy) {
           next.policy = change.policy;
           if (change.policy === "local_only") {
-            if (!isOnPremises(next.answering_model, "answering")) next.answering_model = defaultOf("answering");
+            if (!isOnPremises(answeringOf(next), "answering")) next.answering_model = "installation_default";
             if (!isOnPremises(next.embedding_model, "embedding")) next.embedding_model = defaultOf("embedding");
           }
         }
-        if (change.answering_model) next.answering_model = permittedChoice(next.policy, change.answering_model, "answering");
+        if (change.answering_model === "installation_default") next.answering_model = "installation_default";
+        else if (change.answering_model) {
+          next.answering_model = permittedChoice(next.policy, change.answering_model, "answering");
+        }
         if (change.embedding_model) next.embedding_model = permittedChoice(next.policy, change.embedding_model, "embedding");
         const { provider, name } = was.embedding_model;
         if (next.embedding_model.provider !== provider || next.embedding_model.name !== name) {
@@ -1755,8 +1770,13 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         // indexed going under maintenance, as the server does.
         for (const [hubId, models] of Object.entries(state.hubModels)) {
           const replaced: ReplacedModel[] = [];
+          // A replaced answering model follows the default, as the server keeps it.
+          const answering = answeringOf(models);
+          if (answering.provider === name) {
+            replaced.push({ use: "answering", ...answering });
+            models.answering_model = "installation_default";
+          }
           for (const [use, key, purpose] of [
-            ["answering", "answering_model", "answering"],
             ["embedding", "embedding_model", "embedding"],
           ] as const) {
             const model = models[key];

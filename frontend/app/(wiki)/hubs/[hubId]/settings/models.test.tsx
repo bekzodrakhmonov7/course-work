@@ -24,6 +24,8 @@ afterEach(() => {
 });
 
 const CLOUD_ANSWERING = { provider: "cloud", name: "cloud-answering" };
+const LOCAL_ANSWERING = { provider: "local", name: "local-answering" };
+const DEFAULT_ENTRY = "The installation's default (now local-answering)";
 const CLOUD_EMBEDDING = { provider: "cloud", name: "cloud-embedding" };
 const ANY_PROVIDER_WARNING =
   "The hub's passages, its questions and the earlier exchanges of its chat sessions may then be sent to the provider of each model you choose.";
@@ -76,9 +78,9 @@ describe("the Models section of the hub's settings", () => {
     const models = await section();
 
     expect(chosen("Model policy", models)).toBe("Local only");
-    expect(chosen("Answering model", models)).toBe("local-answering (local, on-premises)");
+    expect(chosen("Answering model", models)).toBe(DEFAULT_ENTRY);
     expect(chosen("Embedding model", models)).toBe("bge-m3 (local, on-premises)");
-    expect(offered("Answering model", models)).toEqual(["local-answering (local, on-premises)"]);
+    expect(offered("Answering model", models)).toEqual([DEFAULT_ENTRY, "local-answering (local, on-premises)"]);
     expect(offered("Embedding model", models)).toEqual(["bge-m3 (local, on-premises)"]);
   });
 
@@ -105,9 +107,32 @@ describe("the Models section of the hub's settings", () => {
     await waitFor(() => expect(chosen("Model policy", models)).toBe("Any configured provider"));
     expect(api.state.hubModels[hub.id].policy).toBe("any_configured_provider");
     expect(offered("Answering model", models)).toEqual([
+      DEFAULT_ENTRY,
       "local-answering (local, on-premises)",
       "cloud-answering (cloud, cloud)",
     ]);
+  });
+
+  it("keeps the default chosen by name by name, and returns to following the default on its entry", async () => {
+    const { api, hub, changeModels } = renderSettings();
+    const models = await section();
+
+    choose("Answering model", "local-answering (local, on-premises)", models);
+    await waitFor(() => expect(chosen("Answering model", models)).toBe("local-answering (local, on-premises)"));
+    expect(api.state.hubModels[hub.id].answering_model).toEqual(LOCAL_ANSWERING);
+
+    choose("Answering model", DEFAULT_ENTRY, models);
+    await waitFor(() => expect(chosen("Answering model", models)).toBe(DEFAULT_ENTRY));
+    expect(changeModels).toHaveBeenLastCalledWith(hub.id, { answering_model: "installation_default" });
+    expect(api.state.hubModels[hub.id].answering_model).toBe("installation_default");
+  });
+
+  it("names the installation's default in its entry while the hub answers by a model chosen by name", async () => {
+    renderSettings({ models: fakeHubModels({ policy: "any_configured_provider", answering_model: CLOUD_ANSWERING }) });
+    const models = await section();
+
+    expect(chosen("Answering model", models)).toBe("cloud-answering (cloud, cloud)");
+    expect(offered("Answering model", models)[0]).toBe(DEFAULT_ENTRY);
   });
 
   it("changes the answering model at once, without a warning, and offers no scan's model", async () => {
@@ -154,7 +179,7 @@ describe("the Models section of the hub's settings", () => {
     fireEvent.click(dialog().getByRole("button", { name: "Change" }));
 
     await waitFor(() => expect(chosen("Model policy", models)).toBe("Local only"));
-    expect(chosen("Answering model", models)).toBe("local-answering (local, on-premises)");
+    expect(chosen("Answering model", models)).toBe(DEFAULT_ENTRY);
     expect(chosen("Embedding model", models)).toBe("bge-m3 (local, on-premises)");
     expect(models.getByText(/The hub is under maintenance/)).toBeTruthy();
   });
@@ -180,7 +205,7 @@ describe("the Models section of the hub's settings", () => {
 
     const mark = 'Replaced: "cloud-answering" of provider "cloud", whose provider was switched off.';
     expect(models.getByText(mark)).toBeTruthy();
-    expect(offered("Answering model", models)).toEqual(["local-answering (local, on-premises)"]);
+    expect(offered("Answering model", models)).toEqual([DEFAULT_ENTRY, "local-answering (local, on-premises)"]);
     expect(offered("Embedding model", models)).toEqual(["bge-m3 (local, on-premises)"]);
 
     choose("Model policy", "Local only", models);

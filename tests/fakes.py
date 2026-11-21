@@ -305,6 +305,18 @@ class FakeProviders:
             replace(provider, models=tuple(map(replaced, provider.models))) for provider in self.model_giver.providers
         )
 
+    def make_default_answering_model(self, provider: str, name: str) -> None:
+        """As an installation restarted with the answering model `name` of `provider` as its default answering model."""
+
+        def defaulted(provider_name, model):
+            if model.purpose != "answering":
+                return model
+            return replace(model, default=(provider_name, model.name) == (provider, name))
+
+        self.model_giver.providers = tuple(
+            replace(p, models=tuple(defaulted(p.name, m) for m in p.models)) for p in self.model_giver.providers
+        )
+
     def rename_default_embedding_model(self, name: str) -> None:
         """As an installation restarted with another default embedding model: the name passages record changes, the
         fake that embeds them does not."""
