@@ -28,6 +28,9 @@ export const CODE_NEEDED = "code_needed";
 /** The code of the refusal (HTTP 403) a set-up session gets from everything but setting up an authenticator. */
 export const SET_UP_DUE = "set_up_due";
 
+/** The code of the refusal (HTTP 403) of a question from a user who has not acknowledged the AI notice. */
+export const AI_NOTICE_NOT_ACKNOWLEDGED = "ai_notice_not_acknowledged";
+
 /** What a refusal says about itself beyond its sentence, as the backend sends it. */
 export interface ApiRefusal {
   /** Which refusal this is, e.g. `"password_refused"`. */

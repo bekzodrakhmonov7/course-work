@@ -1,5 +1,7 @@
 import { ApiError, defaultMessageForStatus, type ApiRefusal, type DeactivatedUser } from "./errors";
 import type {
+  AiNotice,
+  AiNoticeAcknowledgment,
   AttachmentPublic,
   AttachmentVersionPublic,
   AuthenticatorSetUp,
@@ -293,6 +295,12 @@ export interface ApiClient {
      */
     accept(payload: InvitationAcceptPayload): Promise<SignInResult>;
   };
+  aiNotice: {
+    /** The AI notice as it is now, and whether the caller has acknowledged it. */
+    read(): Promise<AiNotice>;
+    /** "I understand": records that the caller was shown the notice as it is now, once for every hub. */
+    acknowledge(): Promise<AiNoticeAcknowledgment>;
+  };
   chat: {
     listSessions(hubId: string): Promise<ChatSessionPublic[]>;
     createSession(payload: ChatSessionCreatePayload): Promise<ChatSessionPublic>;
@@ -300,7 +308,10 @@ export interface ApiClient {
     /** The owner gives the session a new title; the session keeps its place in the list. */
     renameSession(sessionId: string, title: string): Promise<ChatSessionPublic>;
     deleteSession(sessionId: string): Promise<void>;
-    /** Streams server-sent events until a `done` or `error` event arrives. */
+    /**
+     * Streams server-sent events until a `done` or `error` event arrives. Refused with the code
+     * `ai_notice_not_acknowledged` until the caller has acknowledged the AI notice.
+     */
     sendMessage(
       sessionId: string,
       payload: ChatMessageCreatePayload,
@@ -596,6 +607,10 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
       resend: (invitationId) => request<InvitationPublic>(`/invitations/${invitationId}/resend`, { method: "POST" }),
       revoke: (invitationId) => request<void>(`/invitations/${invitationId}`, { method: "DELETE" }),
       accept: (payload) => sessionFrom("/invitations/accept", payload),
+    },
+    aiNotice: {
+      read: () => request<AiNotice>("/ai-notice"),
+      acknowledge: () => request<AiNoticeAcknowledgment>("/ai-notice/acknowledgments", { method: "POST" }),
     },
     chat: {
       listSessions: (hubId) =>

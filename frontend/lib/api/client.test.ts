@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { createApiClient, parseSseLine } from "./client";
-import { ApiError, deactivatedUserIn, describeError, isApiError } from "./errors";
+import { AI_NOTICE_NOT_ACKNOWLEDGED, ApiError, deactivatedUserIn, describeError, isApiError } from "./errors";
 
 type FetchMock = ReturnType<typeof vi.fn<typeof fetch>>;
 
@@ -500,6 +500,27 @@ describe("createApiClient: auth", () => {
     const { url, init } = lastRequest(fetchMock);
     expect([url, init.method]).toEqual(["/api/admin/question-records-period", "PUT"]);
     expect(JSON.parse(init.body as string)).toEqual({ kept_days: 90 });
+  });
+
+  it("reads the AI notice and acknowledges it, and tells a question refused for want of an acknowledgment by its code", async () => {
+    const notice = { version: 1, kept_days: 30, title: "Before you ask", points: ["One."], acknowledged: false };
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => jsonResponse(notice));
+    const { client } = makeClient(fetchMock);
+
+    expect(await client.aiNotice.read()).toEqual(notice);
+    expect(lastRequest(fetchMock)).toMatchObject({ url: "/api/ai-notice", init: { method: "GET" } });
+
+    fetchMock.mockImplementation(async () =>
+      jsonResponse({ acknowledged_at: "2026-11-21T10:00:00Z", version: 1, kept_days: 30 }, { status: 201 })
+    );
+    expect(await client.aiNotice.acknowledge()).toEqual({ acknowledged_at: "2026-11-21T10:00:00Z", version: 1, kept_days: 30 });
+    expect(lastRequest(fetchMock)).toMatchObject({ url: "/api/ai-notice/acknowledgments", init: { method: "POST" } });
+
+    fetchMock.mockImplementation(async () =>
+      jsonResponse({ detail: "Read the AI notice first.", code: "ai_notice_not_acknowledged" }, { status: 403 })
+    );
+    const refused = client.chat.sendMessage("s1", { content: "Hi?" })[Symbol.asyncIterator]().next();
+    await expect(refused).rejects.toMatchObject({ status: 403, code: AI_NOTICE_NOT_ACKNOWLEDGED });
   });
 
   it("signIn that needs a code says for how many days a browser is remembered, or null while remembering is off", async () => {

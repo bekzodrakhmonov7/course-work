@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import type { ChatMessagePublic, ChatSessionPublic } from "@/lib/api";
 import {
   answerNamingNoPassage,
@@ -48,14 +48,21 @@ function renderChat({
   open,
   underMaintenance = false,
   storedSources = null,
+  acknowledged = true,
+  keptDays = 180,
 }: {
   archived: boolean;
   open: boolean;
   underMaintenance?: boolean;
   storedSources?: ChatMessagePublic["sources"];
+  /** Whether the viewer has acknowledged the AI notice. */
+  acknowledged?: boolean;
+  /** The period of question records in force. */
+  keptDays?: number;
 }) {
   const hub = fakeHub({ name: "Docs", archived_at: archived ? ARCHIVED_AT : null });
-  const { api, user } = signedInFakeApi({ hubs: [hub] });
+  const { api, user } = signedInFakeApi({ hubs: [hub], questionRecordsKeptDays: keptDays });
+  if (!acknowledged) api.state.aiNoticeNotAcknowledgedBy.push(user.id);
   if (underMaintenance) api.state.hubModels[hub.id] = fakeHubModels({ maintenance: { rebuilt: 1, left: 2 } });
   api.state.members.push(fakeMembership(hub.id, user.id, "viewer"));
   const session: ChatSessionPublic = {
@@ -97,10 +104,18 @@ function renderChat({
 const NAMES_NO_PASSAGE =
   "This answer names no passage of the hub, so it may not come from the hub's documentation.";
 
+/** The question box once it takes questions: the AI notice is read and acknowledged. */
+async function questionBox(): Promise<HTMLTextAreaElement> {
+  const box = (await screen.findByPlaceholderText("Ask anything...")) as HTMLTextAreaElement;
+  await waitFor(() => expect(box.disabled).toBe(false));
+  return box;
+}
+
 /** Asks `question` in the open chat session. */
 async function ask(question: string) {
-  fireEvent.change(await screen.findByPlaceholderText("Ask anything..."), { target: { value: question } });
-  fireEvent.submit(screen.getByPlaceholderText("Ask anything...").closest("form")!);
+  const box = await questionBox();
+  fireEvent.change(box, { target: { value: question } });
+  fireEvent.submit(box.closest("form")!);
 }
 
 const UNDER_MAINTENANCE_NOTE =
@@ -119,8 +134,7 @@ describe("ChatScreen", () => {
     const { api } = renderChat({ archived: false, open: true });
     api.state.chatReplies = notFoundAnswer("Docs");
 
-    fireEvent.change(await screen.findByPlaceholderText("Ask anything..."), { target: { value: "Who are you?" } });
-    fireEvent.submit(screen.getByPlaceholderText("Ask anything...").closest("form")!);
+    await ask("Who are you?");
 
     const sentence = await screen.findByText('I couldn\'t find an answer to this in the "Docs" hub.');
     expect(sentence.closest(".chat-markdown")).toBeTruthy();
@@ -490,14 +504,54 @@ describe("ChatScreen", () => {
 
   it("shows why a question was refused when the hub went under maintenance, and the note in place of the question box", async () => {
     const { api, hub } = renderChat({ archived: false, open: true });
-    const questionBox = await screen.findByPlaceholderText("Ask anything...");
-    fireEvent.change(questionBox, { target: { value: "And a page?" } });
+    const box = await questionBox();
+    fireEvent.change(box, { target: { value: "And a page?" } });
     api.state.hubModels[hub.id] = fakeHubModels({ maintenance: { rebuilt: 0, left: 1 } });
 
-    fireEvent.keyDown(questionBox, { key: "Enter" });
+    fireEvent.keyDown(box, { key: "Enter" });
 
     expect(await screen.findByText("Hub is under maintenance")).toBeTruthy();
     expect(await screen.findByText(UNDER_MAINTENANCE_NOTE)).toBeTruthy();
     expect(screen.queryByRole("textbox")).toBeNull();
+  });
+
+  describe("the AI notice", () => {
+    it("shows a user who never acknowledged it the notice with the period in force over a disabled question box", async () => {
+      renderChat({ archived: false, open: true, acknowledged: false, keptDays: 30 });
+
+      const notice = await screen.findByRole("region", { name: "Before you ask" });
+      expect(within(notice).getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+        "Answers are written by an AI from this hub's pages. They can be wrong or miss something. Before you act on " +
+          "anything important, open the source under the answer or ask a person.",
+        "Every question and its answer are kept as a record for 30 days, even if you delete the chat.",
+        "The hub's editors and hub administrators may read questions to improve the documentation; your name is never " +
+          "shown beside a question. System administrators see only how many questions you asked.",
+        "Records are used to improve the documentation and the assistant, never to judge you.",
+        "Do not put anything personal in a question.",
+      ]);
+      expect((screen.getByPlaceholderText("Ask anything...") as HTMLTextAreaElement).disabled).toBe(true);
+      // The chat session stays readable.
+      expect(screen.getByText("A hub is a space.")).toBeTruthy();
+    });
+
+    it('enables the question box once "I understand" is pressed, and the question is answered', async () => {
+      const { api } = renderChat({ archived: false, open: true, acknowledged: false });
+      api.state.chatReplies = answerNamingNoPassage("Hubs are teams.");
+
+      fireEvent.click(await screen.findByRole("button", { name: "I understand" }));
+
+      await waitFor(() => expect(screen.queryByRole("region", { name: "Before you ask" })).toBeNull());
+      expect((screen.getByPlaceholderText("Ask anything...") as HTMLTextAreaElement).disabled).toBe(false);
+      await ask("What is a team?");
+      expect(await screen.findByText("Hubs are teams.")).toBeTruthy();
+    });
+
+    it("shows a user who acknowledged it no notice", async () => {
+      renderChat({ archived: false, open: true });
+
+      await screen.findByText("A hub is a space.");
+      await questionBox();
+      expect(screen.queryByRole("region", { name: "Before you ask" })).toBeNull();
+    });
   });
 });
