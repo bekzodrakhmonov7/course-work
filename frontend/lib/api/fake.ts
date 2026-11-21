@@ -312,10 +312,17 @@ export function groundedAnswer(text: string, sources: ChatSource[]): ChatStreamE
 }
 
 /** An answer naming no passage, as the server streams it: the text, no sources, and not grounded. */
+export function answerNamingNoPassage(text: string): ChatStreamEvent[] {
+  return [{ type: "token", content: text }, { type: "sources", sources: [] }, { type: "done", grounded: false }];
+}
+
+/** The version of the AI notice, as the server has it now. */
+const AI_NOTICE_VERSION = 1;
+
 /** The AI notice as the server words it, with the period `keptDays`. */
 export function fakeAiNotice(keptDays: number, acknowledged: boolean): AiNotice {
   return {
-    version: 1,
+    version: AI_NOTICE_VERSION,
     kept_days: keptDays,
     title: "Before you ask",
     points: [
@@ -329,10 +336,6 @@ export function fakeAiNotice(keptDays: number, acknowledged: boolean): AiNotice 
     ],
     acknowledged,
   };
-}
-
-export function answerNamingNoPassage(text: string): ChatStreamEvent[] {
-  return [{ type: "token", content: text }, { type: "sources", sources: [] }, { type: "done", grounded: false }];
 }
 
 /** A membership to seed `state.members` with: the user has this hub role in the hub. */
@@ -1877,13 +1880,13 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
       },
       acknowledge: async (shown) => {
         const user = requireUser();
-        if (shown.version !== 1 || shown.kept_days !== state.questionRecordsKeptDays) {
+        if (shown.version !== AI_NOTICE_VERSION || shown.kept_days !== state.questionRecordsKeptDays) {
           throw new ApiError("The AI notice has changed since it was shown. Read it again.", 409, undefined, {
             code: AI_NOTICE_CHANGED,
           });
         }
         state.aiNoticeNotAcknowledgedBy = state.aiNoticeNotAcknowledgedBy.filter((id) => id !== user.id);
-        return { acknowledged_at: now(), version: 1, kept_days: state.questionRecordsKeptDays };
+        return { acknowledged_at: now(), version: AI_NOTICE_VERSION, kept_days: state.questionRecordsKeptDays };
       },
     },
     chat: {
