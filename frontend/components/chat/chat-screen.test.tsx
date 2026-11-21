@@ -98,7 +98,7 @@ function renderChat({
     </WikiProviders>,
     api
   );
-  return { api, hub };
+  return { api, hub, user };
 }
 
 const NAMES_NO_PASSAGE =
@@ -544,6 +544,41 @@ describe("ChatScreen", () => {
       expect((screen.getByPlaceholderText("Ask anything...") as HTMLTextAreaElement).disabled).toBe(false);
       await ask("What is a team?");
       expect(await screen.findByText("Hubs are teams.")).toBeTruthy();
+    });
+
+    it('shows the notice again with the new period when a question is refused for want of an acknowledgment, and "I understand" lets it be asked', async () => {
+      const { api, user } = renderChat({ archived: false, open: true });
+      await questionBox();
+      // A system administrator changes the period: the acknowledgment made before no longer covers the notice.
+      api.state.questionRecordsKeptDays = 30;
+      api.state.aiNoticeNotAcknowledgedBy.push(user.id);
+
+      await ask("What is a team?");
+
+      const notice = await screen.findByRole("region", { name: "Before you ask" });
+      expect(within(notice).getByText(/kept as a record for 30 days/)).toBeTruthy();
+      expect((screen.getByPlaceholderText("Ask anything...") as HTMLTextAreaElement).disabled).toBe(true);
+
+      api.state.chatReplies = answerNamingNoPassage("Hubs are teams.");
+      fireEvent.click(within(notice).getByRole("button", { name: "I understand" }));
+      await waitFor(() => expect(screen.queryByRole("region", { name: "Before you ask" })).toBeNull());
+      await ask("What is a team?");
+      expect(await screen.findByText("Hubs are teams.")).toBeTruthy();
+    });
+
+    it('shows the notice as it is now when the period changed while it was shown, and records "I understand" of that one', async () => {
+      const { api } = renderChat({ archived: false, open: true, acknowledged: false });
+      const shown = await screen.findByRole("region", { name: "Before you ask" });
+      expect(within(shown).getByText(/kept as a record for 180 days/)).toBeTruthy();
+      api.state.questionRecordsKeptDays = 30;
+
+      fireEvent.click(within(shown).getByRole("button", { name: "I understand" }));
+
+      expect(await screen.findByText(/kept as a record for 30 days/)).toBeTruthy();
+      expect((screen.getByPlaceholderText("Ask anything...") as HTMLTextAreaElement).disabled).toBe(true);
+      fireEvent.click(screen.getByRole("button", { name: "I understand" }));
+      await waitFor(() => expect(screen.queryByRole("region", { name: "Before you ask" })).toBeNull());
+      await questionBox();
     });
 
     it("shows a user who acknowledged it no notice", async () => {

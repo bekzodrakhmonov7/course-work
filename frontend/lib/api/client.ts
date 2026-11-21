@@ -298,8 +298,11 @@ export interface ApiClient {
   aiNotice: {
     /** The AI notice as it is now, and whether the caller has acknowledged it. */
     read(): Promise<AiNotice>;
-    /** "I understand": records that the caller was shown the notice as it is now, once for every hub. */
-    acknowledge(): Promise<AiNoticeAcknowledgment>;
+    /**
+     * "I understand" of the notice the caller was shown, by its version and period, once for every hub. Refused with
+     * the code `ai_notice_changed` when that is no longer the notice as it is now.
+     */
+    acknowledge(shown: Pick<AiNotice, "version" | "kept_days">): Promise<AiNoticeAcknowledgment>;
   };
   chat: {
     listSessions(hubId: string): Promise<ChatSessionPublic[]>;
@@ -610,7 +613,11 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
     },
     aiNotice: {
       read: () => request<AiNotice>("/ai-notice"),
-      acknowledge: () => request<AiNoticeAcknowledgment>("/ai-notice/acknowledgments", { method: "POST" }),
+      acknowledge: ({ version, kept_days }) =>
+        request<AiNoticeAcknowledgment>("/ai-notice/acknowledgments", {
+          method: "POST",
+          body: json({ version, kept_days }),
+        }),
     },
     chat: {
       listSessions: (hubId) =>

@@ -2,7 +2,7 @@ import { pagesUnder, RESTORABLE_DAYS, restorableUntil } from "../deleted-pages";
 import { PASSWORD_REFUSALS, refusedRequirement, type PasswordOwner } from "../password-rule";
 import { foldedName } from "../attachment-types";
 import { displayName } from "../utils";
-import { AI_NOTICE_NOT_ACKNOWLEDGED, ApiError, CODE_NEEDED, LOCKOUT, SET_UP_DUE, USER_DEACTIVATED } from "./errors";
+import { AI_NOTICE_CHANGED, AI_NOTICE_NOT_ACKNOWLEDGED, ApiError, CODE_NEEDED, LOCKOUT, SET_UP_DUE, USER_DEACTIVATED } from "./errors";
 import type { ApiClient } from "./client";
 import { judgeUpload } from "./fake-uploads";
 import type {
@@ -144,7 +144,8 @@ export interface FakeApiState {
    */
   questionRecordsKeptDays: number;
   /**
-   * The ids of the users who have not acknowledged the AI notice; acknowledging takes a user off.
+   * The ids of the users who have not acknowledged the AI notice as it is now; acknowledging takes a user off. A test
+   * that changes `questionRecordsKeptDays` after a user acknowledged puts them on, as the server would.
    * shortcut: everyone else counts as having acknowledged, so a test seeds only the newcomer; the fake keeps no
    * acknowledgment records.
    */
@@ -1874,8 +1875,13 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         const user = requireUser();
         return fakeAiNotice(state.questionRecordsKeptDays, !state.aiNoticeNotAcknowledgedBy.includes(user.id));
       },
-      acknowledge: async () => {
+      acknowledge: async (shown) => {
         const user = requireUser();
+        if (shown.version !== 1 || shown.kept_days !== state.questionRecordsKeptDays) {
+          throw new ApiError("The AI notice has changed since it was shown. Read it again.", 409, undefined, {
+            code: AI_NOTICE_CHANGED,
+          });
+        }
         state.aiNoticeNotAcknowledgedBy = state.aiNoticeNotAcknowledgedBy.filter((id) => id !== user.id);
         return { acknowledged_at: now(), version: 1, kept_days: state.questionRecordsKeptDays };
       },

@@ -3,6 +3,7 @@
 import { useEffect } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useActiveHub, WikiTopbar } from "@/components/shell";
+import { AI_NOTICE_NOT_ACKNOWLEDGED, isApiError } from "@/lib/api";
 import { isArchived } from "@/lib/permissions";
 import { ChatPanel } from "./chat-panel";
 import { useChatSession } from "./use-chat-session";
@@ -27,6 +28,10 @@ export function ChatScreen() {
   const aiNotice = useAiNotice();
   const chat = useChatSession(sessionId, hubId, {
     onSessionCreated: (session) => router.replace(`${pathname}?session=${session.id}`),
+    // The notice changed since it was acknowledged (a new version or period): it is shown again, as it is now.
+    onSendFailed: (err) => {
+      if (isApiError(err) && err.code === AI_NOTICE_NOT_ACKNOWLEDGED) aiNotice.reread();
+    },
   });
 
   // A question refused, or an answer stopped, because the hub went under maintenance: the note takes the question
