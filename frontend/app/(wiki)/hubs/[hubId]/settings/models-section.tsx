@@ -8,7 +8,7 @@ import { Select } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import { useAsyncAction } from "@/components/ui/use-async-action";
 import { useResource } from "@/components/ui/use-resource";
-import type { HubModels, HubModelsChange, ModelChoice, ModelPolicy, RegisteredModel, ReplacedModel } from "@/lib/api";
+import type { HubModels, HubModelsChange, ModelChoice, ModelPolicy, RegisteredModel } from "@/lib/api";
 import { isArchived } from "@/lib/permissions";
 
 const POLICIES: { value: ModelPolicy; label: string }[] = [
@@ -39,11 +39,6 @@ const optionsFor = (models: RegisteredModel[], purpose: RegisteredModel["purpose
       value: keyOf(m),
       label: `${m.name} (${m.provider}, ${m.location === "on_premises" ? "on-premises" : "cloud"})`,
     }));
-/** The mark of a model replaced because its provider was switched off, until the settings are changed. */
-const replacedMark = (replaced: ReplacedModel[], use: ReplacedModel["use"]): string | undefined => {
-  const model = replaced.find((r) => r.use === use);
-  return model && `Replaced: "${model.name}" of provider "${model.provider}", whose provider was switched off.`;
-};
 
 /**
  * The hub's model policy and its answering and embedding models, for its hub administrators (FR-18): each a
@@ -147,7 +142,6 @@ export function ModelsSection() {
           options={answeringEntries}
           value={current.answering_model.installation_default ? INSTALLATION_DEFAULT : keyOf(current.answering_model)}
           disabled={readOnly || sending.pending}
-          hint={replacedMark(current.replaced_models, "answering")}
           onChange={(e) =>
             void sending.run({
               answering_model: e.target.value === INSTALLATION_DEFAULT ? INSTALLATION_DEFAULT : modelOf(e.target.value),
@@ -159,7 +153,6 @@ export function ModelsSection() {
           options={optionsFor(current.models, "embedding")}
           value={keyOf(current.embedding_model)}
           disabled={readOnly || sending.pending}
-          hint={replacedMark(current.replaced_models, "embedding")}
           onChange={(e) => chooseEmbeddingModel(modelOf(e.target.value))}
         />
       </div>

@@ -292,10 +292,9 @@ async def switch_provider_off(
     model_giver: ModelGiver = Depends(get_model_giver),
     now: Callable[[], datetime] = Depends(get_now),
 ) -> ProviderPublic:
-    """Switch a cloud provider off: from the next request no hub uses it. In the same act every hub that answers or
-    scans by it gets the installation's default answering model there, and every hub indexed by it the default
-    embedding model and goes under maintenance; each hub remembers what was replaced. The on-premises provider is
-    refused with 400."""
+    """Switch a cloud provider off: from the next request no hub uses it. In the same act every hub that answers, and
+    so scans, by it gets the installation's default answering model, and every hub indexed by it the default
+    embedding model and goes under maintenance. The on-premises provider is refused with 400."""
     provider = _provider(model_giver, name)
     if provider.location != "cloud":
         raise HTTPException(

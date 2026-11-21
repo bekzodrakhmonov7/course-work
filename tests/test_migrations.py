@@ -571,7 +571,7 @@ async def test_the_scans_model_is_dropped_with_its_marks_of_replaced_models_and_
                 '{"use": "embedding", "provider": "cloud", "name": "cloud-embedding"}]'
             },
         )
-        command.upgrade(config, "head")
+        command.upgrade(config, "0035")
         upgraded = (
             {column["name"] for column in inspect(connection).get_columns("hubs")},
             run(text("SELECT answering_provider, answering_model, replaced_models FROM hubs")).one(),
@@ -592,6 +592,37 @@ async def test_the_scans_model_is_dropped_with_its_marks_of_replaced_models_and_
         [{"use": "embedding", "provider": "cloud", "name": "cloud-embedding"}],
     )
     assert tuple(undone) == (None, None)
+
+
+async def test_the_marks_of_replaced_models_are_dropped_and_come_back_empty_when_undone(empty_schema):
+    def migrate(connection):
+        config = _alembic(connection)
+        run = connection.execute
+        command.upgrade(config, "0035")
+        run(
+            text(
+                "INSERT INTO hubs (id, name, model_policy, answering_provider, answering_model, replaced_models) "
+                "VALUES (gen_random_uuid(), 'Tea', 'any_configured_provider', 'cloud', 'cloud-answering', "
+                "CAST(:replaced AS jsonb))"
+            ),
+            {"replaced": '[{"use": "embedding", "provider": "cloud", "name": "cloud-embedding"}]'},
+        )
+        command.upgrade(config, "head")
+        upgraded = (
+            {column["name"] for column in inspect(connection).get_columns("hubs")},
+            run(text("SELECT name, answering_provider, answering_model FROM hubs")).one(),
+        )
+        command.downgrade(config, "0035")
+        undone = run(text("SELECT replaced_models FROM hubs")).scalar_one()
+        command.upgrade(config, "head")
+        return upgraded, undone
+
+    async with empty_schema.begin() as connection:
+        (columns, hub), undone = await connection.run_sync(migrate)
+
+    assert "replaced_models" not in columns
+    assert tuple(hub) == ("Tea", "cloud", "cloud-answering")
+    assert undone == []
 
 
 async def test_after_the_migration_and_the_first_start_every_hub_with_passages_of_another_model_is_rebuilt(empty_schema):

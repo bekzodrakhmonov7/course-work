@@ -30,8 +30,8 @@ async def hubs_by_provider(session: AsyncSession, model_giver: ModelGiver) -> di
 
 
 async def switch_off(session: AsyncSession, model_giver: ModelGiver, provider: Provider, by: User, now: datetime) -> None:
-    """Switch the cloud provider `provider` off and give the hubs that use it the installation's defaults, each hub
-    remembering what was replaced; a hub indexed by it goes under maintenance. Committed by the caller."""
+    """Switch the cloud provider `provider` off and give the hubs that use it the installation's defaults; a hub
+    indexed by it goes under maintenance. Committed by the caller."""
     assert provider.location == "cloud", "the on-premises provider is never switched off"
     if await session.get(SwitchedOffProvider, provider.name) is None:
         session.add(SwitchedOffProvider(provider=provider.name, switched_off_by_id=by.id, switched_off_at=now))
@@ -39,17 +39,13 @@ async def switch_off(session: AsyncSession, model_giver: ModelGiver, provider: P
     rebuilt = []
     # Locked: a hub administrator's change of a hub's models reads the switched-off providers once it holds its hub.
     for hub in await session.scalars(select(Hub).with_for_update()):
-        replaced = []
         for use in Use:
             stored = stored_choice(hub, use)
             if stored is None or stored.provider != provider.name:
                 continue
-            replaced.append({"use": use.value, **stored._asdict()})
             store_choice(hub, use, None)
             if use is Use.embedding:
                 rebuilt.append(hub.id)
-        if replaced:
-            hub.replaced_models = [*hub.replaced_models, *replaced]
     # The hubs' rows first, as a change of a hub's embedding model does (`routers.hubs.change_hub_models`).
     await session.flush()
     for hub_id in rebuilt:

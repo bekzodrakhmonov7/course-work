@@ -222,9 +222,6 @@ class Hub(TimestampMixin, Base):
     answering_model: Mapped[str | None] = mapped_column(String(200))
     embedding_provider: Mapped[str | None] = mapped_column(String(200))
     embedding_model: Mapped[str | None] = mapped_column(String(200))
-    # The models replaced because their provider was switched off, each {"use", "provider", "name"} as it was named;
-    # emptied when its hub administrator next changes the hub's models.
-    replaced_models: Mapped[list[dict]] = mapped_column(JSONB, default=list, server_default="[]")
 
 
 class SwitchedOffProvider(Base):

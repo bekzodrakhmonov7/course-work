@@ -183,21 +183,6 @@ async def test_switching_a_cloud_provider_off_gives_its_hubs_the_defaults_counte
     assert client.providers.cloud.received == sent
 
 
-async def test_a_hub_whose_model_was_replaced_says_so_in_its_settings_until_its_hub_administrator_changes_them(client):
-    tea, coffee = await _hubs_of_the_cloud(client)
-
-    await client.post("/admin/providers/cloud/switch-off", headers=tea.admin)
-
-    assert (await _models(tea)).json()["replaced_models"] == [
-        {"use": "answering", **CLOUD_ANSWERING},
-        {"use": "embedding", **CLOUD_EMBEDDING},
-    ]
-    assert (await _models(coffee)).json()["replaced_models"] == [{"use": "answering", **CLOUD_ANSWERING}]
-    changed = await _change(tea, policy="any_configured_provider")
-    assert (changed.json()["replaced_models"], (await _models(tea)).json()["replaced_models"]) == ([], [])
-    assert (await _models(coffee)).json()["replaced_models"] == [{"use": "answering", **CLOUD_ANSWERING}]
-
-
 async def test_a_hub_administrator_cannot_choose_a_model_of_a_switched_off_provider_and_may_again_once_it_is_on(client):
     tea, _ = await _hubs_of_the_cloud(client)
     await client.post("/admin/providers/cloud/switch-off", headers=tea.admin)
@@ -242,7 +227,6 @@ async def test_the_on_premises_provider_cannot_be_switched_off_and_an_unknown_on
     assert (refused.status_code, refused.json()["detail"]) == (400, "An on-premises provider cannot be switched off")
     assert (unknown.status_code, unknown.json()["detail"]) == (404, "Provider not found")
     assert (await _providers(client, tea.admin))["local"]["switched_on"] is True
-    assert (await _models(tea)).json()["replaced_models"] == []
 
 
 async def test_each_switch_is_written_as_a_security_event_with_who_and_when(client, caplog):
