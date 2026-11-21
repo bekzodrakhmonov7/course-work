@@ -12,6 +12,7 @@ import pytest
 from course_work.services.question_records import remove_past_their_time
 from tests.api import WikiClient, add_first_system_administrator, add_user, auth_header, login
 from tests.hubs import add_member, create_hub, remove_member
+from tests.test_ai_notice import acknowledge
 from tests.test_archiving_hubs import archive
 from tests.test_chat import add_indexed_page, ask, start_session
 from tests.test_question_records import records
@@ -64,6 +65,8 @@ async def test_a_record_is_kept_for_the_period_in_force_when_it_is_made_and_a_la
 
     await _set_period(client, root, 7)
     client.clock.pass_(days=1)
+    # The new period is a new AI notice, acknowledged before the next question.
+    assert (await acknowledge(client, root)).status_code == 201
     await ask(client, root, session_id, "handbook text again")
 
     first, second = await records(client)

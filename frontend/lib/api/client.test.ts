@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { createApiClient, parseSseLine } from "./client";
-import { AI_NOTICE_NOT_ACKNOWLEDGED, ApiError, deactivatedUserIn, describeError, isApiError } from "./errors";
+import { AI_NOTICE_CHANGED, AI_NOTICE_NOT_ACKNOWLEDGED, ApiError, deactivatedUserIn, describeError, isApiError } from "./errors";
 
 type FetchMock = ReturnType<typeof vi.fn<typeof fetch>>;
 
@@ -513,8 +513,15 @@ describe("createApiClient: auth", () => {
     fetchMock.mockImplementation(async () =>
       jsonResponse({ acknowledged_at: "2026-11-21T10:00:00Z", version: 1, kept_days: 30 }, { status: 201 })
     );
-    expect(await client.aiNotice.acknowledge()).toEqual({ acknowledged_at: "2026-11-21T10:00:00Z", version: 1, kept_days: 30 });
-    expect(lastRequest(fetchMock)).toMatchObject({ url: "/api/ai-notice/acknowledgments", init: { method: "POST" } });
+    expect(await client.aiNotice.acknowledge(notice)).toEqual({ acknowledged_at: "2026-11-21T10:00:00Z", version: 1, kept_days: 30 });
+    const acknowledged = lastRequest(fetchMock);
+    expect([acknowledged.url, acknowledged.init.method]).toEqual(["/api/ai-notice/acknowledgments", "POST"]);
+    expect(JSON.parse(acknowledged.init.body as string)).toEqual({ version: 1, kept_days: 30 });
+
+    fetchMock.mockImplementation(async () =>
+      jsonResponse({ detail: "The AI notice has changed.", code: "ai_notice_changed" }, { status: 409 })
+    );
+    await expect(client.aiNotice.acknowledge(notice)).rejects.toMatchObject({ status: 409, code: AI_NOTICE_CHANGED });
 
     fetchMock.mockImplementation(async () =>
       jsonResponse({ detail: "Read the AI notice first.", code: "ai_notice_not_acknowledged" }, { status: 403 })

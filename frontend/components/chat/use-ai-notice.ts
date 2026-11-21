@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import type { AiNotice } from "@/lib/api";
+import { AI_NOTICE_CHANGED, isApiError, type AiNotice } from "@/lib/api";
 import { useApi } from "@/components/auth-provider";
 import { useAsyncAction } from "@/components/ui/use-async-action";
 
@@ -17,6 +17,8 @@ export interface AiNoticeHandle {
   acknowledging: boolean;
   /** Why acknowledging failed, or "". */
   error: string;
+  /** Reads the notice again, as after a question refused for want of an acknowledgment of the notice as it is now. */
+  reread: () => void;
 }
 
 /**
@@ -27,6 +29,8 @@ export function useAiNotice(): AiNoticeHandle {
   const api = useApi();
   const [notice, setNotice] = useState<AiNotice | null>(null);
   const [read, setRead] = useState(false);
+  const [reading, setReading] = useState(0);
+  const reread = useCallback(() => setReading((n) => n + 1), []);
 
   useEffect(() => {
     if (!api) return;
@@ -39,17 +43,31 @@ export function useAiNotice(): AiNoticeHandle {
     return () => {
       current = false;
     };
-  }, [api]);
+  }, [api, reading]);
 
   const action = useAsyncAction(
     useCallback(async () => {
-      if (!api) return;
-      await api.aiNotice.acknowledge();
+      if (!api || !notice) return;
+      try {
+        await api.aiNotice.acknowledge(notice);
+      } catch (err) {
+        // Changed since it was shown: the notice as it is now takes its place, to be acknowledged in turn.
+        if (isApiError(err) && err.code === AI_NOTICE_CHANGED) reread();
+        throw err;
+      }
       setNotice((n) => n && { ...n, acknowledged: true });
-    }, [api]),
+    }, [api, notice, reread]),
     { fallback: "Could not record that you read the notice." }
   );
 
   const due = notice && !notice.acknowledged ? notice : null;
-  return { notice, due, mayAsk: read && !due, acknowledge: action.run, acknowledging: action.pending, error: action.error };
+  return {
+    notice,
+    due,
+    mayAsk: read && !due,
+    acknowledge: action.run,
+    acknowledging: action.pending,
+    error: action.error,
+    reread,
+  };
 }
