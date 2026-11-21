@@ -425,6 +425,8 @@ class IndexStatusPublic(BaseModel):
     fragments: list[FragmentPublic] = Field(default_factory=list)
     # The note of the hub administrator who rejected it; null unless rejected.
     note: str | None = None
+    # Current with no passages, which wait for the hub's embedding model; it is then queued or indexing, and delayed.
+    waiting_for_embedding_model: bool = False
 
 
 class RejectionPublic(BaseModel):
@@ -773,6 +775,9 @@ class IndexingOverviewHub(BaseModel):
     rebuild: IndexingRebuildProgress | None
     # Whether the hub is without its embedding model: its new passages wait for it.
     without_embedding_model: bool
+    # Current versions with no passages, which wait for the hub's embedding model; counted until they are indexed, the
+    # model back or not, and never towards a rebuild.
+    waiting_for_embedding_model: int
 
 
 class IndexingOverview(BaseModel):

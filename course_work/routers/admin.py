@@ -87,31 +87,32 @@ async def indexing_overview(
     model_giver: ModelGiver = Depends(get_model_giver),
 ) -> IndexingOverview:
     """The indexing overview: for every hub, in the order of the hub directory, how many versions wait, how many
-    are delayed and why, how far a rebuild has come, and whether the hub is without its embedding model.
+    are delayed and why, how far a rebuild has come, whether the hub is without its embedding model, and how many
+    versions wait for it.
     Numbers and causes only, nothing of a hub's content (ADR 0008); and whether a version has been delayed for longer
     than the installation's setting since its save."""
     by_hub = await indexing_by_hub(session)
     off = await switched_off(session)
     notice_minutes = get_settings().indexing_delay_notice_minutes
     hubs = []
-    for row in await session.scalars(select(Hub).order_by(Hub.name, Hub.id)):
-        hub_id, name = row.id, row.name
-        hub = by_hub.get(hub_id, HubIndexing())
+    for hub in await session.scalars(select(Hub).order_by(Hub.name, Hub.id)):
+        indexing = by_hub.get(hub.id, HubIndexing())
         hubs.append(
             IndexingOverviewHub(
-                id=hub_id,
-                name=name,
-                waiting=hub.waiting,
-                delayed=hub.delayed,
+                id=hub.id,
+                name=hub.name,
+                waiting=indexing.waiting,
+                delayed=indexing.delayed,
                 delay_reasons=[
                     IndexingDelayReason(reason=reason, versions=versions)
-                    for reason, versions in sorted(hub.delay_reasons.items(), key=lambda item: (-item[1], item[0]))
+                    for reason, versions in sorted(indexing.delay_reasons.items(), key=lambda item: (-item[1], item[0]))
                 ],
-                oldest_delayed_saved_at=hub.oldest_delayed_saved_at,
-                rebuild=IndexingRebuildProgress(done=hub.rebuild_done, left=hub.rebuild_left)
-                if hub.rebuild_left
+                oldest_delayed_saved_at=indexing.oldest_delayed_saved_at,
+                rebuild=IndexingRebuildProgress(done=indexing.rebuild_done, left=indexing.rebuild_left)
+                if indexing.rebuild_left
                 else None,
-                without_embedding_model=model_giver.is_without_embedding_model(row, off),
+                without_embedding_model=model_giver.is_without_embedding_model(hub, off),
+                waiting_for_embedding_model=indexing.waiting_for_embedding_model,
             )
         )
     return IndexingOverview(
@@ -326,10 +327,11 @@ async def switch_provider_on(
     model_giver: ModelGiver = Depends(get_model_giver),
     now: Callable[[], datetime] = Depends(get_now),
 ) -> ProviderPublic:
-    """Switch a provider on again: hub administrators may choose its models again. No hub changes."""
+    """Switch a provider on again: hub administrators may choose its models again. No hub changes; the work waiting
+    in the hubs indexed by it is due at once."""
     provider = _provider(model_giver, name)
     by, at = current_user.email, now()  # read before the commit
-    await switch_on(session, provider)
+    await switch_on(session, model_giver, provider, at)
     await session.commit()
     logger.warning("Provider %r switched on by %r at %s", name, by, at.isoformat())
     return await _provider_entry(session, model_giver, name)

@@ -451,6 +451,9 @@ class VersionIndexStatus:
     next_attempt_at  when it is tried again; None unless delayed and queued
     fragments        what the content scan matched, each with its passage; empty unless held
     note             the note of the hub administrator who rejected it; None unless rejected
+    waiting_for_embedding_model
+                     current with no passages, which wait for its hub's embedding model: it is then queued or
+                     indexing, and delayed
     """
 
     state: IndexStatus
@@ -461,6 +464,7 @@ class VersionIndexStatus:
     next_attempt_at: datetime | None = None
     fragments: tuple[Fragment, ...] = ()
     note: str | None = None
+    waiting_for_embedding_model: bool = False
 
 
 class TryAgainRefused(Exception):
@@ -481,6 +485,7 @@ async def index_statuses_of_pages(
             PageVersion.has_been_current,
             true(),
             _taken_out_of_search(PageVersion.id, Page.current_version_id, PageChunk.page_version_id, "page_version_id"),
+            *_passages_waiting(PageVersion.id, Page.current_version_id, PageChunk.page_version_id, "page_version_id"),
         )
         .outerjoin(IndexingWork, and_(IndexingWork.page_version_id == PageVersion.id, IndexingWork.rebuild.is_(False)))
         .where(PageVersion.page_id.in_(page_ids)),
@@ -504,6 +509,9 @@ async def index_statuses_of_attachments(
             PageChunk.attachment_version_id,
             "attachment_version_id",
         ),
+        *_passages_waiting(
+            AttachmentVersion.id, Attachment.current_version_id, PageChunk.attachment_version_id, "attachment_version_id"
+        ),
     )
     return await _statuses(
         session,
@@ -526,8 +534,28 @@ def _taken_out_of_search(version_id: Any, current: Any, its_passages: Any, its_w
         .limit(1)
         .scalar_subquery()
     )
-    left_with_none = and_(version_id.in_(select(current)), ~exists().where(its_passages == version_id))
-    return case((left_with_none, newest_rebuild_failure), else_=null())
+    return case((_left_with_none(version_id, current, its_passages), newest_rebuild_failure), else_=null())
+
+
+def _passages_waiting(version_id: Any, current: Any, its_passages: Any, its_work: str) -> tuple[Any, Any]:
+    """The state and the due time of the rebuild that waits to make the version's passages, while it is current and
+    has none: it became current while its hub was without its embedding model (`SearchIndex.make_current`), and its
+    passages wait for the model, after it is back too until the rebuild is done. Both None otherwise."""
+    rebuild = aliased(IndexingWork)
+    waiting = and_(getattr(rebuild, its_work) == version_id, rebuild.rebuild.is_(True), rebuild.state.in_(_WAITING))
+    left_with_none = _left_with_none(version_id, current, its_passages)
+    return tuple(
+        case(
+            (left_with_none, select(column).where(waiting).order_by(rebuild.due_at).limit(1).scalar_subquery()),
+            else_=null(),
+        )
+        for column in (rebuild.state, rebuild.due_at)
+    )
+
+
+def _left_with_none(version_id: Any, current: Any, its_passages: Any) -> Any:
+    """Whether the version is current and has no passages."""
+    return and_(version_id.in_(select(current)), ~exists().where(its_passages == version_id))
 
 
 def newest_number(statuses: dict[int, VersionIndexStatus]) -> int:
@@ -570,12 +598,15 @@ async def try_again(
 
 async def _statuses(session: AsyncSession, versions: Select) -> dict[UUID, dict[int, VersionIndexStatus]]:
     """The index status of each version `versions` selects (owner, id, number, saved at, has been current, whether its
-    type is searchable or its content type), each joined to its work, by owner and number. Rebuild work is not joined: a
-    version under rebuild is current, and so done, and its rebuild never marks it delayed nor lets it be tried again.
+    type is searchable or its content type, `_taken_out_of_search`, `_passages_waiting`), each joined to its work, by
+    owner and number. Rebuild work is not joined: a version under rebuild is current, and so done, and its rebuild
+    never lets it be tried again.
 
     A version that has been current is done, whatever later work it has, unless it is current and was left with no
-    passages when the rebuild that was to make them failed for good (`_taken_out_of_search`): then it is failed, for the
-    reason of that rebuild, and work trying it again tells while it waits. One of a type that gives no passages is not
+    passages: when the rebuild that was to make them failed for good (`_taken_out_of_search`) it is failed, for the
+    reason of that rebuild, and work trying it again tells while it waits; while that rebuild waits
+    (`_passages_waiting`) it is queued or indexing, delayed, its passages waiting for its hub's embedding model, and
+    the time the rebuild is tried again its next attempt. One of a type that gives no passages is not
     searchable. Of the others, the work waiting, or else the last ended, tells. Work cancelled, because the page or
     attachment was deleted or its hub archived, tells only when no other work does: the newest version then reads
     queued, as restoring the page or bringing the hub back queues it, and an older one skipped, as a newer one
@@ -592,7 +623,8 @@ async def _statuses(session: AsyncSession, versions: Select) -> dict[UUID, dict[
     found: dict[UUID, dict[int, VersionIndexStatus]] = {}
     # By owner, the numbers of the versions that only cancelled work tells of.
     cancelled: dict[UUID, set[int]] = {}
-    for owner_id, version_id, number, saved_at, been_current, searchable, taken_out, work in rows:
+    for owner_id, version_id, number, saved_at, been_current, searchable, taken_out, *passages_waiting, work in rows:
+        rebuild_state, rebuild_due = passages_waiting
         of_owner = found.setdefault(owner_id, {})
         if number in of_owner:
             continue
@@ -603,6 +635,16 @@ async def _statuses(session: AsyncSession, versions: Select) -> dict[UUID, dict[
         elif taken_out is not None and (work is None or work.state not in _WAITING):
             # Out of search since its rebuild failed for good; work tried again tells while it waits.
             of_owner[number] = VersionIndexStatus(IndexStatus.failed, version_id, saved_at, reason=taken_out or None)
+        elif rebuild_state is not None:
+            rebuild_state = WorkState(rebuild_state)
+            of_owner[number] = VersionIndexStatus(
+                IndexStatus(rebuild_state.value),
+                version_id,
+                saved_at,
+                delayed=True,
+                next_attempt_at=rebuild_due if rebuild_state == WorkState.queued else None,
+                waiting_for_embedding_model=True,
+            )
         elif (been_current and taken_out is None) or work is None:
             of_owner[number] = VersionIndexStatus(IndexStatus.done, version_id, saved_at)
         elif work.state == WorkState.cancelled:
@@ -658,6 +700,10 @@ class HubIndexing:
     rebuild_left             current versions a rebuild still waits for
     rebuild_done             current versions of a searchable type no rebuild waits for and whose last rebuild did not
                              fail; 0 while none is in progress
+    waiting_for_embedding_model
+                             current versions with no passages, which wait for the hub's embedding model: they became
+                             current while the hub was without it, and are counted until their rebuild is done, the
+                             model back or not; never towards a rebuild
     """
 
     waiting: int = 0
@@ -665,6 +711,7 @@ class HubIndexing:
     oldest_delayed_saved_at: datetime | None = None
     rebuild_left: int = 0
     rebuild_done: int = 0
+    waiting_for_embedding_model: int = 0
 
     @property
     def delayed(self) -> int:
@@ -674,12 +721,19 @@ class HubIndexing:
 async def indexing_by_hub(session: AsyncSession) -> dict[UUID, HubIndexing]:
     """How far indexing has come in each hub that has work waiting, by hub id.
 
-    A version is delayed as its index status says (`_is_delayed`); rebuild work counts only towards its rebuild.
+    A version is delayed as its index status says (`_is_delayed`); rebuild work counts only towards its rebuild, or,
+    for a current version with no passages, towards the versions waiting for the embedding model (`_passages_waiting`).
     """
     found: dict[UUID, HubIndexing] = {}
     seen: set[tuple[bool, UUID]] = set()
     page_work = (
-        select(Page.hub_id, IndexingWork, PageVersion.created_at, Page.current_version_id == PageVersion.id)
+        select(
+            Page.hub_id,
+            IndexingWork,
+            PageVersion.created_at,
+            Page.current_version_id == PageVersion.id,
+            exists().where(PageChunk.page_version_id == PageVersion.id),
+        )
         .join(PageVersion, PageVersion.id == IndexingWork.page_version_id)
         .join(Page, Page.id == PageVersion.page_id)
     )
@@ -689,19 +743,24 @@ async def indexing_by_hub(session: AsyncSession) -> dict[UUID, HubIndexing]:
             IndexingWork,
             AttachmentVersion.created_at,
             Attachment.current_version_id == AttachmentVersion.id,
+            exists().where(PageChunk.attachment_version_id == AttachmentVersion.id),
         )
         .join(AttachmentVersion, AttachmentVersion.id == IndexingWork.attachment_version_id)
         .join(Attachment, Attachment.id == AttachmentVersion.attachment_id)
         .join(Page, Page.id == Attachment.page_id)
     )
     for query in (page_work, attachment_work):
-        for hub_id, work, saved_at, is_current in await session.execute(query.where(IndexingWork.state.in_(_WAITING))):
+        waiting_work = await session.execute(query.where(IndexingWork.state.in_(_WAITING)))
+        for hub_id, work, saved_at, is_current, has_passages in waiting_work:
             # A version is counted once, whatever rows of work wait for it.
             version = (work.rebuild, work.page_version_id or work.attachment_version_id)
             if version in seen:
                 continue
             seen.add(version)
             hub = found.setdefault(hub_id, HubIndexing())
+            if work.rebuild and is_current and not has_passages:
+                hub.waiting_for_embedding_model += 1
+                continue
             if work.rebuild:
                 # The rebuild of a version a newer one has replaced as current is skipped when a worker takes it.
                 hub.rebuild_left += bool(is_current)
@@ -736,7 +795,7 @@ async def indexing_by_hub(session: AsyncSession) -> dict[UUID, HubIndexing]:
         # last is the one taken last, which is due last.
         last_rebuilt: dict[UUID, tuple[datetime, UUID, bool]] = {}
         for query in (page_work, attachment_work):
-            for hub_id, work, _, is_current in await session.execute(
+            for hub_id, work, _, is_current, _ in await session.execute(
                 query.where(
                     Page.hub_id.in_(rebuilding),
                     IndexingWork.rebuild.is_(True),
@@ -751,7 +810,8 @@ async def indexing_by_hub(session: AsyncSession) -> dict[UUID, HubIndexing]:
         for _, hub_id, failed in last_rebuilt.values():
             current[hub_id] -= failed
         for hub_id in rebuilding:
-            found[hub_id].rebuild_done = current.get(hub_id, 0) - found[hub_id].rebuild_left
+            hub = found[hub_id]
+            hub.rebuild_done = current.get(hub_id, 0) - hub.rebuild_left - hub.waiting_for_embedding_model
     return found
 
 

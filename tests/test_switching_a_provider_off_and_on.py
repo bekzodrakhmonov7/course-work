@@ -304,7 +304,7 @@ async def test_switching_off_while_a_large_attachment_is_indexed_sends_no_furthe
     in_flight = ["%PDF-1.4", *texts][:EMBEDDING_BATCH]
     assert embedding.received[before:] == in_flight
     assert await _refusals(hub) == ((403, UNAVAILABLE), (403, UNAVAILABLE))
-    assert await hub.attachment_states(hub.page_id, uploaded["id"], hub.editor) == [(1, "done")]
+    assert await hub.attachment_states(hub.page_id, uploaded["id"], hub.editor) == [(1, "queued")]
     assert (await hub.page(hub.page_id, hub.viewer))["content"] == "Sencha is steeped at 70 degrees"
 
     await _switch(hub, "on")

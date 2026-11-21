@@ -4,17 +4,28 @@ A provider is switched off while `switched_off_providers` holds a row of it; the
 before every request, each batch of a large document's passages included, so a switched-off provider receives nothing
 more from any work, work begun before included. Switching off gives every hub that answers by the provider the
 installation's default answering model in the same act; a hub indexed by it keeps its embedding model, which nothing
-changes, and is without it while the provider is off. Switching on changes no hub.
+changes, and is without it while the provider is off. Switching on changes no hub, and makes the work waiting in the
+hubs indexed by the provider due at once.
 """
 
 from collections.abc import Callable
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from course_work.models import Hub, SwitchedOffProvider, User
+from course_work.models import (
+    Attachment,
+    AttachmentVersion,
+    Hub,
+    IndexingWork,
+    Page,
+    PageVersion,
+    SwitchedOffProvider,
+    User,
+    WorkState,
+)
 from course_work.services.ai.factory import Use
 from course_work.services.ai.model_giver import Choice, ModelGiver, store_choice, stored_choice, stored_name
 from course_work.services.ai.providers import Provider
@@ -60,6 +71,34 @@ async def give_the_default(session: AsyncSession, replaced: Callable[[Choice], b
     return given_the_default
 
 
-async def switch_on(session: AsyncSession, provider: Provider) -> None:
-    """Switch the provider on again; no hub changes. Committed by the caller."""
+async def switch_on(session: AsyncSession, model_giver: ModelGiver, provider: Provider, now: datetime) -> None:
+    """Switch the provider on again; no hub changes. The work queued in the hubs indexed by it, the passages that
+    waited for their embedding model among it, is due `now`, not after its pause. Committed by the caller."""
     await session.execute(delete(SwitchedOffProvider).where(SwitchedOffProvider.provider == provider.name))
+    indexed_by_it = [
+        hub.id
+        for hub in await session.scalars(select(Hub))
+        if model_giver.chosen(hub, Use.embedding).provider == provider.name
+    ]
+    if not indexed_by_it:
+        return
+    in_them = Page.hub_id.in_(indexed_by_it)
+    page_versions = select(PageVersion.id).join(Page, Page.id == PageVersion.page_id).where(in_them)
+    attachment_versions = (
+        select(AttachmentVersion.id)
+        .join(Attachment, Attachment.id == AttachmentVersion.attachment_id)
+        .join(Page, Page.id == Attachment.page_id)
+        .where(in_them)
+    )
+    await session.execute(
+        update(IndexingWork)
+        .where(
+            IndexingWork.state == WorkState.queued,
+            IndexingWork.due_at > now,
+            or_(
+                IndexingWork.page_version_id.in_(page_versions),
+                IndexingWork.attachment_version_id.in_(attachment_versions),
+            ),
+        )
+        .values(due_at=now)
+    )
