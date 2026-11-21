@@ -1,18 +1,20 @@
 """How long question records are kept: one period for the whole wiki, set by a system administrator, 180 days until
 set. Each record is given the time until which it is kept when it is made, and the worker removes it once that time
-has passed (GLOSSARY "Question record").
+has passed (GLOSSARY "Question record"), and with the last record asked under an acknowledgment of the AI notice
+that is not its user's latest, the acknowledgment.
 
-The period over the HTTP API; the records, which have no screen, read from the database.
+The period over the HTTP API; the records and acknowledgments, which have no screen, read from the database.
 """
 
 from datetime import timedelta
+from uuid import UUID
 
 import pytest
 
 from course_work.services.question_records import remove_past_their_time
 from tests.api import WikiClient, add_first_system_administrator, add_user, auth_header, login
 from tests.hubs import add_member, create_hub, remove_member
-from tests.test_ai_notice import acknowledge
+from tests.test_ai_notice import acknowledge, acknowledgments
 from tests.test_archiving_hubs import archive
 from tests.test_chat import add_indexed_page, ask, start_session
 from tests.test_question_records import records
@@ -109,3 +111,80 @@ async def test_the_worker_removes_a_record_once_its_time_has_passed_and_nothing_
     await run_the_removal(client)
 
     assert [r.question for r in await records(client)] == ["handbook text later"]
+
+
+async def _asker_in_a_hub(client: WikiClient, email: str = "asker@example.com") -> tuple[str, str, dict, str]:
+    """A hub with a page and a viewer of it, who acknowledged the notice when added: the hub, the root's token, the
+    viewer and their token."""
+    await add_first_system_administrator(client, "root@example.com")
+    root = await login(client, "root@example.com")
+    hub_id, _ = await add_indexed_page(client, root, "Handbook", "handbook text")
+    asker = await add_user(client, email)
+    await add_member(client, root, hub_id, asker["id"], "viewer")
+    return hub_id, root, asker, await login(client, email)
+
+
+async def _acknowledged_at(client: WikiClient, user: dict) -> list:
+    return [a.acknowledged_at for a in await acknowledgments(client) if a.user_id == UUID(user["id"])]
+
+
+async def test_an_older_acknowledgment_stays_while_a_record_asked_under_it_remains_and_goes_with_the_last_one(
+    client: WikiClient,
+):
+    hub_id, _, asker, token = await _asker_in_a_hub(client)
+    first_acknowledged_at = client.clock()
+    session_id = await start_session(client, token, hub_id)
+    await ask(client, token, session_id, "handbook text")
+    client.clock.pass_(days=10)
+    await ask(client, token, session_id, "handbook text again")
+    client.clock.pass_(days=1)
+    assert (await acknowledge(client, token)).status_code == 201
+    second_acknowledged_at = client.clock()
+    await ask(client, token, session_id, "handbook text once more")
+
+    # The first record's time passes; the second, asked under the same acknowledgment, remains.
+    client.clock.now = first_acknowledged_at + timedelta(days=180)
+    await run_the_removal(client)
+    assert [r.question for r in await records(client)] == ["handbook text again", "handbook text once more"]
+    assert await _acknowledged_at(client, asker) == [first_acknowledged_at, second_acknowledged_at]
+
+    client.clock.now = first_acknowledged_at + timedelta(days=190)
+    await run_the_removal(client)
+
+    assert [r.question for r in await records(client)] == ["handbook text once more"]
+    assert await _acknowledged_at(client, asker) == [second_acknowledged_at]
+
+
+async def test_an_older_acknowledgment_with_no_question_asked_under_it_goes_at_the_next_run_and_no_one_elses_does(
+    client: WikiClient,
+):
+    hub_id, root, asker, token = await _asker_in_a_hub(client)
+    other = await add_user(client, "other@example.com")
+    await add_member(client, root, hub_id, other["id"], "viewer")
+    other_token = await login(client, "other@example.com")
+    # The other user asks under their first acknowledgment; the asker asks nothing under theirs.
+    await ask(client, other_token, await start_session(client, other_token, hub_id), "handbook text")
+    client.clock.pass_(minutes=1)
+    assert (await acknowledge(client, token)).status_code == 201
+    assert (await acknowledge(client, other_token)).status_code == 201
+    other_acknowledged_at = await _acknowledged_at(client, other)
+
+    await run_the_removal(client)
+
+    assert await _acknowledged_at(client, asker) == [client.clock()]
+    assert await _acknowledged_at(client, other) == other_acknowledged_at
+    assert len(other_acknowledged_at) == 2
+
+
+async def test_a_users_latest_acknowledgment_stays_after_deactivation_with_no_records_left(client: WikiClient):
+    hub_id, root, asker, token = await _asker_in_a_hub(client)
+    acknowledged_at = client.clock()
+    await ask(client, token, await start_session(client, token, hub_id), "handbook text")
+    deactivated = await client.patch(f"/users/{asker['id']}", headers=auth_header(root), json={"is_active": False})
+    assert deactivated.status_code == 200, deactivated.text
+
+    client.clock.pass_(days=400)
+    await run_the_removal(client)
+
+    assert await records(client) == []
+    assert await _acknowledged_at(client, asker) == [acknowledged_at]
