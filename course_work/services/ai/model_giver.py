@@ -199,6 +199,10 @@ class ModelGiver:
             self._permitted(hub.model_policy, choice, Use.answering, off)
         store_choice(hub, Use.answering, choice)
 
+    def is_registered(self, choice: Choice, use: Use) -> bool:
+        """Whether `choice` is a model the configuration registers for `use`, permitted anywhere or not."""
+        return self._registered(choice, use) is not None
+
     def _registered(self, choice: Choice, use: Use) -> tuple[Provider, Model] | None:
         return next(
             (

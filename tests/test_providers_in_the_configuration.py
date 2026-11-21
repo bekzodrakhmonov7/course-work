@@ -106,6 +106,17 @@ def test_the_wiki_starts_with_the_example_configuration(configured):
             LOCAL.replace('dimensions = 1024,', 'dimensions = 1024, closeness_limit = "0.4",'),
             'Provider "local": the closeness limit of its model "bge-m3" is not a cosine distance',
         ),
+        (
+            LOCAL.replace(
+                "default = true },\n]",
+                'default = true },\n    { name = "nomic-embed-text", purpose = "embedding", dimensions = 768 },\n]',
+            ),
+            'Provider "local": its embedding model "nomic-embed-text" is a second on-premises embedding model',
+        ),
+        (
+            LOCAL + LOCAL.replace('name = "local"', 'name = "local-too"').replace(", default = true", ""),
+            'Provider "local-too": its embedding model "bge-m3" is a second on-premises embedding model',
+        ),
     ],
     ids=[
         "key file missing",
@@ -117,6 +128,8 @@ def test_the_wiki_starts_with_the_example_configuration(configured):
         "too many dimensions",
         "on premises without an address",
         "closeness limit no distance",
+        "second on-premises embedding model",
+        "second on-premises embedding model of another provider",
     ],
 )
 def test_the_wiki_refuses_to_start_naming_the_provider_and_the_reason(configured, providers, refusal):

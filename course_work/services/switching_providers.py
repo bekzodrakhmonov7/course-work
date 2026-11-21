@@ -7,6 +7,7 @@ installation's default answering model in the same act; a hub indexed by it keep
 changes, and is without it while the provider is off. Switching on changes no hub.
 """
 
+from collections.abc import Callable
 from datetime import datetime
 from uuid import UUID
 
@@ -15,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from course_work.models import Hub, SwitchedOffProvider, User
 from course_work.services.ai.factory import Use
-from course_work.services.ai.model_giver import ModelGiver, store_choice, stored_choice, stored_name
+from course_work.services.ai.model_giver import Choice, ModelGiver, store_choice, stored_choice, stored_name
 from course_work.services.ai.providers import Provider
 
 
@@ -40,11 +41,20 @@ async def switch_off(
     if await session.get(SwitchedOffProvider, provider.name) is None:
         session.add(SwitchedOffProvider(provider=provider.name, switched_off_by_id=by.id, switched_off_at=now))
         await session.flush()
+    return await give_the_default(session, lambda chosen: chosen.provider == provider.name)
+
+
+async def give_the_default(session: AsyncSession, replaced: Callable[[Choice], bool]) -> list[tuple[UUID, str]]:
+    """Give the installation's default answering model to every hub whose answering model, chosen by name, is
+    `replaced`: by switching its provider off, or at start when it is no longer in the configuration. Returns each hub
+    given the default with its answering model before, for the record of the change. Committed by the caller."""
     given_the_default = []
-    # Locked: a hub administrator's change of a hub's models reads the switched-off providers once it holds its hub.
-    for hub in await session.scalars(select(Hub).with_for_update()):
+    # Locked, in one order: a hub administrator's change of a hub's models reads the switched-off providers once it
+    # holds its hub, and a second process starting meanwhile reads each hub once this one is committed, finding it
+    # given the default already.
+    for hub in await session.scalars(select(Hub).order_by(Hub.id).with_for_update()):
         stored = stored_choice(hub, Use.answering)
-        if stored is not None and stored.provider == provider.name:
+        if stored is not None and replaced(stored):
             given_the_default.append((hub.id, stored_name(hub, Use.answering)))
             store_choice(hub, Use.answering, None)
     return given_the_default
