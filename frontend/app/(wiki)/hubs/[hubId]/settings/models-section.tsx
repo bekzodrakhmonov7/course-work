@@ -29,6 +29,8 @@ const modelOf = (key: string): ModelChoice => {
   const [provider, name] = JSON.parse(key) as [string, string];
   return { provider, name };
 };
+// The entry of the installation's default, a value no model's key takes.
+const INSTALLATION_DEFAULT = "installation_default";
 const sameModel = (a: ModelChoice, b: ModelChoice) => a.provider === b.provider && a.name === b.name;
 const optionsFor = (models: RegisteredModel[], purpose: RegisteredModel["purpose"]) =>
   models
@@ -117,6 +119,11 @@ export function ModelsSection() {
   }
 
   const answeringOptions = optionsFor(current.models, "answering");
+  // The installation's default first, which the hub follows when it is changed; then each model by name, which stays.
+  const answeringEntries = [
+    { value: INSTALLATION_DEFAULT, label: `The installation's default (now ${current.default_answering_model.name})` },
+    ...answeringOptions,
+  ];
   return (
     <Frame>
       <ErrorBanner message={sending.error} />
@@ -138,11 +145,15 @@ export function ModelsSection() {
         />
         <Select
           label="Answering model"
-          options={answeringOptions}
-          value={keyOf(current.answering_model)}
+          options={answeringEntries}
+          value={current.answering_model.installation_default ? INSTALLATION_DEFAULT : keyOf(current.answering_model)}
           disabled={readOnly || sending.pending}
           hint={replacedMark(current.replaced_models, "answering")}
-          onChange={(e) => void sending.run({ answering_model: modelOf(e.target.value) })}
+          onChange={(e) =>
+            void sending.run({
+              answering_model: e.target.value === INSTALLATION_DEFAULT ? INSTALLATION_DEFAULT : modelOf(e.target.value),
+            })
+          }
         />
         <Select
           label="Embedding model"

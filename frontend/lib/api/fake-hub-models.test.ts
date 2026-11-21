@@ -41,7 +41,8 @@ describe("the fake API keeps a hub's model policy and models, as the server does
 
     expect(models).toMatchObject({
       policy: "local_only",
-      answering_model: LOCAL_ANSWERING,
+      answering_model: { ...LOCAL_ANSWERING, installation_default: true },
+      default_answering_model: LOCAL_ANSWERING,
       embedding_model: LOCAL_EMBEDDING,
       scan_model: null,
       maintenance: null,
@@ -49,6 +50,18 @@ describe("the fake API keeps a hub's model policy and models, as the server does
     });
     expect(named(models.models)).toEqual(["local/local-answering", "local/bge-m3"]);
     await expect(as(editor).hubs.models(hub.id)).rejects.toMatchObject({ status: 403, message: "Insufficient hub role" });
+  });
+
+  it("keeps the default chosen by name by name, returns to following the default on its entry, and leaves it as it is when left out", async () => {
+    const { api, hub } = hubWithAPage();
+
+    const byName = await api.hubs.changeModels(hub.id, { answering_model: LOCAL_ANSWERING });
+    const leftOut = await api.hubs.changeModels(hub.id, { scan_model: LOCAL_ANSWERING });
+    const following = await api.hubs.changeModels(hub.id, { answering_model: "installation_default" });
+
+    expect(byName.answering_model).toEqual({ ...LOCAL_ANSWERING, installation_default: false });
+    expect(leftOut.answering_model).toEqual({ ...LOCAL_ANSWERING, installation_default: false });
+    expect(following.answering_model).toEqual({ ...LOCAL_ANSWERING, installation_default: true });
   });
 
   it("never offers nor takes a model of a switched-off provider, and changes nothing on a refusal", async () => {
@@ -127,7 +140,7 @@ describe("the fake API keeps a hub's model policy and models, as the server does
 
     expect(returned).toMatchObject({
       policy: "local_only",
-      answering_model: LOCAL_ANSWERING,
+      answering_model: { ...LOCAL_ANSWERING, installation_default: true },
       embedding_model: LOCAL_EMBEDDING,
       scan_model: LOCAL_ANSWERING,
       maintenance: { rebuilt: 0, left: 1 },
@@ -151,7 +164,7 @@ describe("the fake API keeps a hub's model policy and models, as the server does
 
     expect(api.state.hubModels[hub.id]).toEqual({
       policy: "any_configured_provider",
-      answering_model: LOCAL_ANSWERING,
+      answering_model: "installation_default",
       embedding_model: LOCAL_EMBEDDING,
       scan_model: LOCAL_ANSWERING,
       maintenance: { rebuilt: 0, left: 1 },
