@@ -297,7 +297,7 @@ async def test_a_failing_provider_is_logged_and_raised_by_its_type_never_with_wh
     hub_id = await add_hub(sessions)
     version_id = await newest_page_version(sessions, await add_page(sessions, hub_id, "some text"))
     embedding_fails = make_search_index(sessions, embedding=LeakyEmbedding(size=16))
-    scan_fails = make_search_index(sessions, scan_model=LeakyScanModel())
+    scan_fails = make_search_index(sessions, scan_verdicts=LeakyScanModel())
 
     embedded = await embedding_fails.make_current(version_id)
     scanned = await scan_fails.make_current(version_id, scanned=True)
@@ -671,12 +671,19 @@ async def test_passages_from_another_embedding_model_are_not_found_by_words_nor_
     assert sorted(ranked) == ["budget plan", "invoice memo", "invoice note", "invoice plan"]
 
 
+async def _left_by_another_model(sessions) -> None:
+    """As if every passage stored so far had been made by another model of the on-premises provider, of the same
+    dimensions."""
+    async with sessions() as session:
+        await session.execute(update(PageChunk).values(embedding_model="another-model"))
+        await session.commit()
+
+
 async def test_a_hub_holding_passages_of_two_models_of_the_same_dimensions_finds_only_its_embedding_models(sessions):
-    providers = FakeProviders(sessions)
-    index = make_search_index(sessions, providers=providers)
+    index = make_search_index(sessions)
     hub_id = await add_hub(sessions)
     await index_page(index, sessions, await add_page(sessions, hub_id, "oolong"))
-    providers.rename_default_embedding_model("new-model")
+    await _left_by_another_model(sessions)
     await index_page(index, sessions, await add_page(sessions, hub_id, "oolong tea"))
 
     assert [p.text for p in await index.search("oolong", [hub_id])] == ["oolong tea"]
@@ -697,12 +704,11 @@ async def test_passages_of_another_providers_model_of_the_same_name_are_found_by
 
 
 async def test_the_rarity_of_a_word_is_counted_over_passages_of_the_hubs_embedding_model_only(sessions):
-    providers = FakeProviders(sessions)
-    index = make_search_index(sessions, providers=providers)
+    index = make_search_index(sessions)
     hub_id = await add_hub(sessions)
     # Counted with these, "tea" would be held by 26 of 27 passages, common, and find nothing.
     await index_page(index, sessions, await add_page(sessions, hub_id, "|".join(f"tea {i}" for i in range(25))))
-    providers.rename_default_embedding_model("new-model")
+    await _left_by_another_model(sessions)
     await index_page(index, sessions, await add_page(sessions, hub_id, "tea|coffee"))
 
     assert [p.text for p in await index.word_search("tea", [hub_id], limit=50)] == ["tea"]

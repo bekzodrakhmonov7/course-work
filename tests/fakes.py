@@ -158,6 +158,14 @@ class UnreliableEmbedding(DeterministicFakeEmbedding):
         return await super().aembed_documents(texts)
 
 
+async def _once(model: Any, hook: str) -> None:
+    """Await the coroutine function the fake `model` holds in `hook`, if any, and clear it: something that happens
+    while a request is in flight, once."""
+    if (meanwhile := getattr(model, hook)) is not None:
+        setattr(model, hook, None)
+        await meanwhile()
+
+
 class FakeEmbedding(DeterministicFakeEmbedding):
     """The fake embedding model: `received` records every text it is given, passages and questions. Set `fail` to
     make it unavailable, as a model runtime that is down. Set `while_embedding` to a coroutine function to await it
@@ -170,9 +178,7 @@ class FakeEmbedding(DeterministicFakeEmbedding):
 
     async def aembed_documents(self, texts: list[str]) -> list[list[float]]:
         self.received += texts
-        if (meanwhile := self.while_embedding) is not None:
-            self.while_embedding = None
-            await meanwhile()
+        await _once(self, "while_embedding")
         if self.fail:
             raise ConnectionError("the embedding model is unavailable")
         return await super().aembed_documents(texts)
@@ -251,9 +257,7 @@ class FakeScanModel(BaseChatModel):
     async def _agenerate(self, messages, stop=None, run_manager=None, **kwargs) -> ChatResult:
         passage = messages[-1].content
         self.asked.append(passage)
-        if (meanwhile := self.while_asked) is not None:
-            self.while_asked = None
-            await meanwhile()
+        await _once(self, "while_asked")
         if self.fail:
             raise ConnectionError("the scan's model is unavailable")
         if isinstance(self.answer, str):
@@ -277,8 +281,8 @@ class FakeProvider:
     """A registered provider's models as fakes: `answering` and `embedding`, and `scan`, what its answering model
     answers the content scan with."""
 
-    def __init__(self, embedding=None, scan_model=None):
-        self.scan = scan_model or FakeScanModel()
+    def __init__(self, embedding=None, scan_verdicts=None):
+        self.scan = scan_verdicts or FakeScanModel()
         self.answering = FakeAnsweringModel(scan=self.scan)
         self.embedding = embedding or fake_embedding()
 
@@ -294,10 +298,11 @@ class FakeProvider:
 class FakeProviders:
     """The fake registry: the providers of tests/providers.toml, "local" on-premises and "cloud", with fakes for their
     models (`local`, `cloud`), and the module that gives a model over them and the hubs of `sessions` (`model_giver`). A
-    test may hand in the on-premises provider's embedding model and scan's model."""
+    test may hand in the on-premises provider's embedding model and what its answering model answers the content scan
+    with (`scan_verdicts`, a `FakeScanModel`)."""
 
-    def __init__(self, sessions, *, embedding=None, scan_model=None):
-        self.local = FakeProvider(embedding, scan_model)
+    def __init__(self, sessions, *, embedding=None, scan_verdicts=None):
+        self.local = FakeProvider(embedding, scan_verdicts)
         self.cloud = FakeProvider()
         fakes = {"local": self.local, "cloud": self.cloud}
         self.model_giver = ModelGiver(
@@ -328,11 +333,6 @@ class FakeProviders:
             replace(p, models=tuple(defaulted(p.name, m) for m in p.models)) for p in self.model_giver.providers
         )
 
-    def rename_default_embedding_model(self, name: str) -> None:
-        """As an installation restarted with another default embedding model: the name passages record changes, the
-        fake that embeds them does not."""
-        self._replace_default_model("embedding", name=name)
-
     def unregister(self, provider: str, name: str) -> None:
         """As an installation restarted with the model `name` of `provider` no longer in its configuration; `restore`
         brings it back."""
@@ -353,12 +353,12 @@ class FakeProviders:
 
 
 def make_search_index(
-    session_factory, *, extractor=None, embedding=None, storage=None, scan_model=None, providers=None
+    session_factory, *, extractor=None, embedding=None, storage=None, scan_verdicts=None, providers=None
 ) -> SearchIndex:
     """A real SearchIndex over the test database with fakes at its seams: the extractor, storage, and the fake
-    registry `providers`, made with `embedding` and `scan_model` as the on-premises provider's unless given. The scan's
-    model flags nothing unless `scan_model` is one the test holds."""
-    providers = providers or FakeProviders(session_factory, embedding=embedding, scan_model=scan_model)
+    registry `providers`, made with `embedding` and `scan_verdicts` as the on-premises provider's unless given. The
+    scan flags nothing unless `scan_verdicts` is one the test holds."""
+    providers = providers or FakeProviders(session_factory, embedding=embedding, scan_verdicts=scan_verdicts)
     return SearchIndex(
         session_factory=session_factory,
         extractor=extractor or FakeExtractor(),
