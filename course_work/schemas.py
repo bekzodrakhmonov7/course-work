@@ -1,5 +1,5 @@
 from collections.abc import Callable
-from datetime import datetime
+from datetime import date, datetime
 from typing import Annotated, Literal, Self
 from uuid import UUID
 
@@ -609,14 +609,16 @@ class NeedsAttentionEntry(BaseModel):
     fragments: list[FragmentPublic]
 
 
-class NotFoundQuestion(BaseModel):
-    """A question of the hub that ended "not found", as its hub administrators are served it: never who asked."""
+class GapPublic(BaseModel):
+    """A gap of the hub's gap report, as its editors and hub administrators are served it: never who asked nor the
+    time of day."""
 
     model_config = ConfigDict(from_attributes=True)
 
     question: str
+    times_asked: int
+    last_asked_on: date
     reason: NotFoundReason
-    asked_at: datetime
 
 
 class DeletedPageInTree(BaseModel):

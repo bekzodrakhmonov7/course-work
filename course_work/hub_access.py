@@ -196,6 +196,10 @@ class HubAccess:
             raise InsufficientHubRole()
         return access
 
+    async def read_gap_report(self, hub_id: UUID) -> Access:
+        """Read the hub's gap report: an editor or hub administrator, archived hub or not, under maintenance or not."""
+        return await self._changer(hub_id)
+
     async def attend_to(self, hub_id: UUID) -> Access:
         """Take a version off the "needs attention" list, approve or reject a held one, or change the hub's model
         policy and models: a hub administrator, in a hub that is not archived.

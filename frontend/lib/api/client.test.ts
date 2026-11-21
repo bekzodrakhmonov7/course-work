@@ -151,13 +151,13 @@ describe("createApiClient: requests", () => {
     expect(init.headers).toMatchObject({ Authorization: "Bearer tok-1" });
   });
 
-  it("reads the hub's not found questions with the session", async () => {
+  it("reads the hub's gap report with the session", async () => {
     const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => Response.json([]));
     const { client } = makeClient(fetchMock);
 
-    expect(await client.notFoundQuestions.list("h1")).toEqual([]);
+    expect(await client.gapReport.read("h1")).toEqual([]);
     const { url, init } = lastRequest(fetchMock);
-    expect(url).toBe("/api/hubs/h1/not-found-questions");
+    expect(url).toBe("/api/hubs/h1/gap-report");
     expect(init.headers).toMatchObject({ Authorization: "Bearer tok-1" });
   });
 

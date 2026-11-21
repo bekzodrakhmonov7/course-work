@@ -11,6 +11,7 @@ import type {
   ChatStreamEvent,
   DeletedPagePublic,
   DeletedPageRead,
+  Gap,
   HubCreatePayload,
   HubDirectoryEntry,
   HubMemberPublic,
@@ -30,7 +31,6 @@ import type {
   Me,
   MyHubRole,
   NeedsAttentionEntry,
-  NotFoundQuestion,
   PageCreatePayload,
   PagePublic,
   PageUpdatePayload,
@@ -198,9 +198,9 @@ export interface ApiClient {
     /** Rejects a held version as a whole, with a short note to its editor or none: it never becomes current. Refused in an archived hub. */
     reject(hubId: string, versionId: string, note: string | null): Promise<void>;
   };
-  notFoundQuestions: {
-    /** The hub's questions that ended "not found", newest first; hub administrators only, archived hub or not. */
-    list(hubId: string): Promise<NotFoundQuestion[]>;
+  gapReport: {
+    /** The hub's gaps, most asked first; editors and hub administrators only, archived hub or not. */
+    read(hubId: string): Promise<Gap[]>;
   };
   attachments: {
     upload(hubId: string, pageId: string, file: File): Promise<AttachmentPublic>;
@@ -517,8 +517,8 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
       reject: (hubId, versionId, note) =>
         request<void>(`/hubs/${hubId}/needs-attention/${versionId}/reject`, { method: "POST", body: json({ note }) }),
     },
-    notFoundQuestions: {
-      list: (hubId) => request<NotFoundQuestion[]>(`/hubs/${hubId}/not-found-questions`),
+    gapReport: {
+      read: (hubId) => request<Gap[]>(`/hubs/${hubId}/gap-report`),
     },
     attachments: {
       upload: (hubId, pageId, file) => {
