@@ -50,6 +50,7 @@ function renderChat({
   storedSources = null,
   acknowledged = true,
   keptDays = 180,
+  noticeReadAfter,
 }: {
   archived: boolean;
   open: boolean;
@@ -59,10 +60,19 @@ function renderChat({
   acknowledged?: boolean;
   /** The period of question records in force. */
   keptDays?: number;
+  /** Holds the reading of the AI notice until it settles. */
+  noticeReadAfter?: Promise<void>;
 }) {
   const hub = fakeHub({ name: "Docs", archived_at: archived ? ARCHIVED_AT : null });
   const { api, user } = signedInFakeApi({ hubs: [hub], questionRecordsKeptDays: keptDays });
   if (!acknowledged) api.state.aiNoticeNotAcknowledgedBy.push(user.id);
+  if (noticeReadAfter) {
+    const read = api.aiNotice.read;
+    api.aiNotice.read = async () => {
+      await noticeReadAfter;
+      return read();
+    };
+  }
   if (underMaintenance) api.state.hubModels[hub.id] = fakeHubModels({ maintenance: { rebuilt: 1, left: 2 } });
   api.state.members.push(fakeMembership(hub.id, user.id, "viewer"));
   const session: ChatSessionPublic = {
@@ -597,6 +607,23 @@ describe("ChatScreen", () => {
       expect(await screen.findByText(isShortLine)).toBeTruthy();
       expect(screen.getByRole("button", { name: "Details" })).toBeTruthy();
       expect(screen.queryByText(/AI responses are generated/)).toBeNull();
+    });
+
+    it("shows a user who never acknowledged it no short line while the notice is still being read", async () => {
+      let finishReading!: () => void;
+      renderChat({
+        archived: false,
+        open: true,
+        acknowledged: false,
+        noticeReadAfter: new Promise((resolve) => (finishReading = resolve)),
+      });
+      await screen.findByPlaceholderText("Ask anything...");
+
+      expect(screen.queryByText(/AI answers may be wrong/)).toBeNull();
+
+      finishReading();
+      expect(await screen.findByRole("region", { name: "Before you ask" })).toBeTruthy();
+      expect(screen.queryByText(/AI answers may be wrong/)).toBeNull();
     });
 
     it('reopens the full notice read only from "Details", and closing it leaves the question box as it was', async () => {
