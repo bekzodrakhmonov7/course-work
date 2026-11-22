@@ -76,6 +76,12 @@ async def test_a_record_is_kept_for_the_period_in_force_when_it_is_made_and_a_la
     assert second.kept_until == first_asked_at + timedelta(days=1 + 7)
 
 
+def ask_in_the_past(client: WikiClient) -> None:
+    """Move the wiki's clock years back: the database removes a record only once its time has passed by its own clock
+    (ADR-0018), so a test that sees one removed asks it long ago."""
+    client.clock.pass_(days=-3 * 365)
+
+
 async def run_the_removal(client: WikiClient) -> None:
     """What the worker does every hour of its own accord, at the test's clock."""
     async with client.sessions() as session:
@@ -85,6 +91,7 @@ async def run_the_removal(client: WikiClient) -> None:
 async def test_the_worker_removes_a_record_once_its_time_has_passed_and_nothing_removes_it_before(
     client: WikiClient,
 ):
+    ask_in_the_past(client)
     await add_first_system_administrator(client, "root@example.com")
     root = await login(client, "root@example.com")
     hub_id, _ = await add_indexed_page(client, root, "Handbook", "handbook text")
@@ -120,6 +127,7 @@ async def _acknowledged_at(client: WikiClient, user: dict) -> list:
 async def test_an_older_acknowledgment_stays_while_a_record_asked_under_it_remains_and_goes_with_the_last_one(
     client: WikiClient,
 ):
+    ask_in_the_past(client)
     hub_id, _, asker, token = await viewer_in_a_hub(client, acknowledged=True)
     first_acknowledged_at = client.clock()
     session_id = await start_session(client, token, hub_id)
@@ -166,6 +174,7 @@ async def test_an_older_acknowledgment_with_no_question_asked_under_it_goes_at_t
 
 
 async def test_a_users_latest_acknowledgment_stays_after_deactivation_with_no_records_left(client: WikiClient):
+    ask_in_the_past(client)
     hub_id, root, asker, token = await viewer_in_a_hub(client, acknowledged=True)
     acknowledged_at = client.clock()
     await ask(client, token, await start_session(client, token, hub_id), "handbook text")

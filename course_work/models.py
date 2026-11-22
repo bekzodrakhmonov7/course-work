@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Any
 
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import JSON, BigInteger, Boolean, CheckConstraint, DateTime, Enum, ForeignKey, Index, Integer, ScalarSelect, String, Text, UniqueConstraint, Uuid, func, select, text
+from sqlalchemy import DDL, JSON, BigInteger, Boolean, CheckConstraint, DateTime, Enum, ForeignKey, Index, Integer, ScalarSelect, String, Text, UniqueConstraint, Uuid, event, func, select, text
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, column_property, mapped_column, query_expression, relationship
 
@@ -669,6 +669,28 @@ class QuestionRecord(Base):
     reason: Mapped[NotFoundReason | None] = mapped_column(Enum(NotFoundReason, native_enum=False, length=16))
     # Until when it is kept: the period in force when it is made, counted from `asked_at`, and never changed.
     kept_until: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+
+
+# The database refuses to change a question record, whatever the role (ADR-0018): an UPDATE or TRUNCATE always raises,
+# a DELETE raises until `kept_until` has passed by the database's clock. Migration 0041 installs the same statements.
+QUESTION_RECORDS_ARE_APPEND_ONLY = (
+    """CREATE FUNCTION question_records_are_append_only() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF TG_OP = 'DELETE' THEN
+        IF OLD.kept_until <= now() THEN
+            RETURN OLD;
+        END IF;
+    END IF;
+    RAISE EXCEPTION USING MESSAGE = 'question records are append-only, ' || TG_OP || ' refused (ADR-0018)';
+END
+$$""",
+    "CREATE TRIGGER question_records_are_append_only BEFORE UPDATE OR DELETE ON question_records "
+    "FOR EACH ROW EXECUTE FUNCTION question_records_are_append_only()",
+    "CREATE TRIGGER question_records_are_never_truncated BEFORE TRUNCATE ON question_records "
+    "FOR EACH STATEMENT EXECUTE FUNCTION question_records_are_append_only()",
+)
+for _statement in QUESTION_RECORDS_ARE_APPEND_ONLY:
+    event.listen(QuestionRecord.__table__, "after_create", DDL(_statement))
 
 
 class QuestionRecordsPeriod(Base):
