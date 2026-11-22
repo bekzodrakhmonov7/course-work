@@ -6,8 +6,13 @@ first, with the fields of the screen and no more, never who asked, the chat sess
 import csv
 import io
 import json
-from datetime import UTC, datetime
+import uuid
+from datetime import UTC, datetime, timedelta
+from uuid import UUID
 
+from sqlalchemy import select
+
+from course_work.models import QuestionRecord, User
 from tests.api import WikiClient, add_system_administrator, add_user, auth_header, security_events, signed_in
 from tests.hubs import add_member, create_hub
 from tests.test_archiving_hubs import archive
@@ -172,3 +177,35 @@ async def test_each_export_is_one_question_records_exported_event_with_the_actor
         ("asker@example.com", hub_id, "success", {"format": "csv"}),
     ]
     assert "handbook" not in str(events)
+
+
+
+async def test_a_text_a_spreadsheet_would_run_as_a_formula_is_written_after_an_apostrophe_in_csv(client: WikiClient):
+    token, hub_id, _ = await handbook(client)
+    texts = ['=HYPERLINK("http://x")', "+1+1", "-2+3", "@SUM(A1)", "\tTab", "\rReturn", "Plain - text"]
+    async with client.sessions() as db:
+        asker = await db.scalar(select(User.id).where(User.email == "asker@example.com"))
+        for day, text in enumerate(texts, start=1):
+            at = datetime(2026, 11, day, 9, tzinfo=UTC)
+            db.add(
+                QuestionRecord(
+                    asker_id=asker,
+                    hub_id=UUID(hub_id),
+                    session_id=uuid.uuid4(),
+                    question=text,
+                    found=[],
+                    answer=text,
+                    end="answered",
+                    asked_at=at,
+                    total_ms=1,
+                    kept_until=at + timedelta(days=365),
+                )
+            )
+        await db.commit()
+
+    as_json = (await export(client, hub_id, auth_header(token), "json")).json()
+    as_csv = rows(await export(client, hub_id, auth_header(token), "csv"))
+
+    assert [r["question"] for r in as_json] == texts[::-1]
+    expected = ["'" + t for t in texts[:-1]] + [texts[-1]]
+    assert [r["question"] for r in as_csv] == [r["answer"] for r in as_csv] == expected[::-1]

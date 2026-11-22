@@ -15,7 +15,7 @@ from course_work.models import AiNoticeAcknowledgment
 from course_work.services import question_records
 
 # Raised whenever the wording changes in meaning.
-VERSION = 2
+VERSION = 3
 TITLE = "Before you ask"
 _POINTS = (
     "Answers are written by an AI from this hub's pages. They can be wrong or miss something. Before you act on "
@@ -23,7 +23,7 @@ _POINTS = (
     "Every question and its answer are kept as a record for {days} days, even if you delete the chat.",
     "The hub's administrators may read questions and answers to improve the documentation, and its editors the "
     "questions that went unanswered; your name is never shown beside a question. System administrators see only how "
-    "many questions you asked.",
+    "many questions you asked and how many tokens their answers used.",
     "Records are used to improve the documentation and the assistant, never to judge you.",
     "Do not put anything personal in a question.",
 )

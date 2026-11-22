@@ -116,11 +116,12 @@ async def read_hub(
     hub_access: HubAccess = Depends(get_hub_access),
 ) -> HubRead:
     """The hub, for every member: with whether it is without its embedding model, so that the question box can say
-    so."""
+    so, and its model policy, so that every member knows whether its questions may leave the organisation (FR-18)."""
     hub = (await hub_access.read(hub_id)).hub
     return HubRead(
         **HubPublic.model_validate(hub).model_dump(),
         without_embedding_model=await hub_access.is_without_embedding_model(hub.id),
+        policy=hub.model_policy,
     )
 
 

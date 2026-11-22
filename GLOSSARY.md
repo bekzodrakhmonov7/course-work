@@ -14,9 +14,9 @@ _Avoid_: project, space, workspace
 A hub a system administrator has retired. Its members still read it; nobody changes its pages or attachments and no question is answered from it. Its hub administrators still decide who its members are. Any system administrator may bring it back, and then it is a hub like any other again.
 _Avoid_: closed hub, deleted hub, inactive hub
 
-**Hub under maintenance**:
-A hub whose passages are being rebuilt by another model than the one that made them. Its members still read and change it, but no question is taken in it until the rebuild is complete; then it ends on its own, and nobody can end it sooner. It begins when a hub administrator changes the hub's embedding model, when the model in use is no longer permitted there, or when the installation's default embedding model, which the hub follows, is changed.
-_Avoid_: locked hub, reindexing hub, paused hub
+**Hub without its embedding model**:
+A hub whose embedding model is unavailable, because its cloud provider is switched off; the wiki does not start while a hub's embedding model is no longer in the installation's configuration. Its members still read and change it, but no question is taken in it and new versions wait to be indexed, the versions before them staying current and searchable; it ends on its own when the model is available again. Its passages are never rebuilt by another model.
+_Avoid_: hub under maintenance, locked hub, reindexing hub, paused hub
 
 **Page**:
 A document inside a hub, with a title and rich-text content. Viewers see its current version, editors and hub administrators its newest one, always under its current title. Any editor edits any page of the hub, but moves and deletes only a page they created themselves; a hub administrator moves and deletes any. Deleting a page makes it a deleted page, with its versions and attachments.
@@ -110,12 +110,16 @@ _Avoid_: vendor, backend, gateway, LLM provider, runtime
 A provider the organisation declares to run on its own infrastructure; the location is declared, never guessed from the provider's name or address. Its models are permitted in every hub, and it cannot be switched off. One of its answering models and one of its embedding models are the installation's defaults, which a hub starts with and returns to.
 _Avoid_: local provider, self-hosted provider, Ollama (that is one kind of provider)
 
+**Installation's default**:
+The answering model and the embedding model of an on-premises provider that the system administrator names as the installation's defaults. A hub's answering model is either the installation's default, which the hub then follows when the default is changed, or a model its hub administrator chose by name, which stays when the default is changed, even if it is the default at the moment of choosing. The default embedding model is never changed after deployment: the wiki does not start with a configuration that changes it under the hubs it indexes.
+_Avoid_: fallback model, base model, unset model, pinned model
+
 **Cloud provider**:
 A provider run outside the organisation's infrastructure, by another company. It is registered only with a recorded data-processing agreement, and its models are permitted only in hubs whose model policy is "any configured provider".
 _Avoid_: external provider, remote provider, third-party API, a company's name
 
 **Model policy**:
-A hub's rule of which providers may receive its text, "local only" (on-premises providers only, as every hub starts) or "any configured provider", set by its hub administrator. It governs every model the hub uses: answering, embedding and the scan's model. A model is permitted in a hub when its provider is switched on and is either on-premises or the hub's policy is "any configured provider"; a model not permitted is never used, and no other provider stands in for it.
+A hub's rule of which providers may receive its text, "local only" (on-premises providers only, the starting value) or "any configured provider", set by the system administrator when creating the hub and never changed afterwards. It governs every model the hub uses: answering, embedding and the scan's model. A model is permitted in a hub when its provider is switched on and is either on-premises or the hub's policy is "any configured provider"; a model not permitted is never used, and no other provider stands in for it.
 _Avoid_: AI policy, privacy mode, data residency, provider policy
 
 **Answering model**:
@@ -123,11 +127,11 @@ The model that writes a hub's answers, one for the whole hub, chosen by its hub 
 _Avoid_: generation model, chat model, LLM, the assistant (that is what the members talk to)
 
 **Embedding model**:
-The model that turns a hub's passages and questions into the form the search by closeness of meaning compares, chosen by its hub administrator among the models its model policy permits. A question is compared only with passages made by the hub's own embedding model, so changing it puts the hub under maintenance.
+The model that turns a hub's passages and questions into the form the search by closeness of meaning compares. The system administrator sets it when creating the hub, among the models its model policy permits, and it never changes afterwards. A question is compared only with passages made by the hub's own embedding model.
 _Avoid_: indexing model, vectoriser, encoder
 
 **Scan's model**:
-The model that judges a hub's passages for the content scan: the hub's answering model, unless its hub administrator sets another answering model of a permitted provider for the scan.
+The model that judges a hub's passages for the content scan: always the hub's answering model.
 _Avoid_: moderation model, classifier, guard model
 
 ### Chat
@@ -137,8 +141,12 @@ The assistant's message in reply to a user message. It may still be arriving.
 _Avoid_: response, completion, reply
 
 **Passage number**:
-The number by which an answer names a passage it takes a statement from, in square brackets after the statement, such as [2], or [2][5] for two. The passages given for one question are numbered from one, so a number holds for that question's answer alone; a number that matches no passage given names nothing and stays plain text. Once the answer is complete, each passage number in it leads to its source. A statement saying what the passages do not tell carries none.
+The number by which an answer names a passage it takes a statement from, in square brackets after the statement, such as [2], or [2][5] for two. The passages given for one question are numbered from one, so a number holds for that question's answer alone; a number that matches no passage given names nothing and is an invented passage number. Once the answer is complete, each passage number in it shows its source when pointed at and leads where the source leads. A statement saying what the passages do not tell carries none.
 _Avoid_: citation, footnote, reference
+
+**Invented passage number**:
+A number in square brackets in an answer, outside code, that matches no passage given for its question. It names nothing and leads nowhere; it is set apart from the passage numbers in the answer and says, when pointed at, that it is not in the documentation. It touches only itself: the answer's other passage numbers and sources stay as they are, and an answer that names a passage beside it is still grounded. The question record keeps it.
+_Avoid_: unsupported citation, invalid reference, hallucinated citation
 
 **Grounded answer**:
 An answer that names at least one passage by its passage number. An answer that names none is not grounded: it has no sources, and a note under it says that it names no passage of the hub and so may not come from the hub's documentation. An answer ending "not found", and one given before answers named their passages, is neither.
@@ -149,7 +157,7 @@ The line under an answer naming the answering model that wrote it, by its name a
 _Avoid_: model badge, provenance, attribution
 
 **Chat Session**:
-A conversation with the assistant inside exactly one hub, visible only to the person who started it and only while they are a member of that hub. Its answers come from that hub alone. Holds an ordered list of messages and the sources each answer named. It has a title, taken from its first question until its owner renames it; renaming leaves it where it stood in the owner's list. While the hub is archived or under maintenance it takes no new question, but its owner still reads it and may rename or delete it.
+A conversation with the assistant inside exactly one hub, visible only to the person who started it and only while they are a member of that hub. Its answers come from that hub alone. Holds an ordered list of messages and the sources each answer named. It has a title, taken from its first question until its owner renames it; renaming leaves it where it stood in the owner's list. While the hub is archived or without its embedding model it takes no new question, but its owner still reads it and may rename or delete it.
 _Avoid_: thread, conversation, chat
 
 **Exchange**:
@@ -165,15 +173,23 @@ The way an exchange ends when the hub's content does not answer the question: ei
 _Avoid_: no answer, no results, refusal, fallback, unanswered
 
 **Question record**:
-The organisation's account of one question: who asked, in which hub, what was found, what was answered, which passages the answer named, by which model, how long it took and how it ended. Made for every question, whatever its end: answered, not found, failed, or stopped by the asker. What was found is kept as the versions the passages came from, not as a copy of their text. Kept for a set period, one for the whole wiki and set by a system administrator, whatever the asker does with their chat session, and never changed. A hub's administrators read its records and export them, with the day each was asked but no time of day, never who asked nor in which chat session; its editors see only its questions that ended "not found", as the gap report; a system administrator sees the text of no question, only how many questions each person asked. Nobody sees in the wiki who asked a question beside its text.
+The organisation's account of one question: who asked, in which hub and chat session, what was found, what was answered, which passages the answer named and which invented passage numbers it held, with which wording of the instructions to the answering model, by which provider and model, how long the search took, how long until the first words and how long in all, how much text went to the model and came back, and how it ended. Made for every question, whatever its end: answered; unsupported, an answer that arrived whole holding an invented passage number; not found; failed, the model not answering in time included; or stopped by the asker. An answer shown to the asker in full has its record, and the record says so, whatever happens to the connection afterwards. What was found is kept as the versions the passages came from, not as a copy of their text. Kept for a set period, one for the whole wiki and set by a system administrator, whatever the asker does with their chat session, and never changed. A hub's administrators read its records and export them, with the day each was asked but no time of day, never who asked nor in which chat session; its editors see only its questions that ended "not found", as the gap report; a system administrator sees the text of no question, only how many questions each person asked. Nobody sees in the wiki who asked a question beside its text.
 _Avoid_: log, audit entry, history
 
+**Gap report**:
+The gaps of a hub, shown to its editors and hub administrators alike, the gap asked most often first and, between equals, the one asked most recently. It shows nobody who asked and no time of day. It is made from the question records as they are, so a question leaves it when its record's period ends.
+_Avoid_: not found questions, unanswered questions, question analytics, question log
+
+**Gap**:
+One line of the gap report: the questions of a hub that ended "not found" and read the same once letter case, spacing, the marks on Latin letters and punctuation at either end are set aside. It shows the question, how many times it was asked (each asking counts, not each person), the day it was last asked, and which of the two ways of "not found" that last time ended. Differently worded questions are different gaps. Nothing marks a gap as dealt with: once the documentation answers it, it stops growing.
+_Avoid_: unanswered question, missing topic, report entry
+
 **AI notice**:
-What a user is told before their first question anywhere in the wiki: that answers are written by an AI from the hub's pages and may be wrong; that each question and its answer are kept as a question record for the set period, even if they delete the chat session; who sees those records: the hub's administrators its questions and answers, its editors the questions that went unanswered, and system administrators only how many questions each person asked, their name shown beside no question in the wiki; that the records serve the documentation, never the judging of employees; and that nothing personal belongs in a question. The user acknowledges it once, for the whole wiki; until then they may read but not ask. Whenever its text changes, the period included, everyone acknowledges it again before their next question.
+What a user is told before their first question anywhere in the wiki: that answers are written by an AI from the hub's pages and may be wrong, so that before acting on something important they open the source or ask a person; that each question and its answer are kept as a question record for the set period, even if they delete the chat session; who sees those records: the hub's administrators its questions and answers, its editors the questions that went unanswered, and system administrators only how many questions each person asked and how many tokens they used, their name shown beside no question in the wiki; that the records serve the documentation, never the judging of employees; and that nothing personal belongs in a question. The user acknowledges it once, for the whole wiki; until then they may read but not ask. Acknowledging is being informed, not consenting. The same text holds for everyone and nobody changes it. Whenever its text changes, the period included, everyone acknowledges it again before their next question; changes to the documentation never ask for that.
 _Avoid_: disclaimer, consent, terms, privacy policy, banner
 
 **Source**:
-A passage an answer names by its passage number, shown under the answer with that number and the title of its page or attachment; a passage given to the assistant that the answer does not name is no source of it. Two passages of one page or attachment are two sources.
+A passage an answer names by its passage number, shown under the answer with that number and the title its page or attachment had when the answer was given; a passage given to the assistant that the answer does not name is no source of it. Two passages of one page or attachment are two sources. It is kept with the answer as it was: its text and the version it came from, both shown when it is pointed at, and marked once that version is no longer the current one. It leads to its page as it is today, the page an attachment belongs to for an attachment; once its page or attachment is deleted it leads nowhere and says so, but its text stays readable with the answer.
 _Avoid_: citation, reference, chunk
 
 ### People and access
@@ -191,7 +207,7 @@ A user whose global role is `admin`. May create hubs, archive them and bring the
 _Avoid_: admin (unqualified), administrator (unqualified), global admin, superadmin, owner
 
 **Invitation**:
-An offer of an account that a system administrator sends to an email address, naming the global role the new user will have. The person accepts it once, within a limited time, by choosing their name and password, and only then becomes a user. A system administrator may revoke it or send it again, which voids the one sent before; an address has at most one pending invitation.
+An offer of an account that a system administrator sends to an email address, naming the global role the new user will have. The person accepts it once, within the invitation's lifetime, by choosing their name and password, and only then becomes a user. A system administrator may revoke it or send it again, which voids the one sent before; an address has at most one pending invitation.
 _Avoid_: invite, registration, sign-up, activation
 
 **Deactivated user**:
@@ -206,6 +222,14 @@ _Avoid_: blocked user, locked account, locked user, suspension, ban
 A single-use link emailed to a user at their own request during a lockout of their address. Opening it ends the lockout and nothing more: it does not sign the person in and does not change the password.
 _Avoid_: reset link (that one sets a new password), activation link, magic link
 
+**Reset link**:
+A single-use link emailed to a user who asked to reset their forgotten password. Opening it lets them choose a new password, and ends a lockout of their address; it does not sign them in. Asking again replaces it, at most once a minute.
+_Avoid_: unlock link (that one only ends a lockout), password link, magic link
+
+**Link lifetime**:
+For how long an invitation or a reset link works once sent: one lifetime for each, for the whole wiki, set by a system administrator in whole hours. A link keeps the expiry it was sent with, so a change holds only for links sent after it, an invitation sent again included.
+_Avoid_: link TTL, token expiry, validity period
+
 **Member**:
 A user who has been given a hub role in a specific hub. A hub administrator of that hub may remove a member, themselves included. Removing takes the access away and erases nothing: the versions the person saved keep their name, and their chat sessions there come back if they are made a member again, with whatever hub role they are given then.
 _Avoid_: participant, collaborator; for removing: kick, delete member, revoke access, leave
@@ -219,11 +243,11 @@ The hub role that may change membership and settings of that hub. A hub's last a
 _Avoid_: admin, administrator (unqualified), hub admin, owner
 
 **Hub directory**:
-The one list of all hubs that every system administrator sees: each hub's name, description, whether it is archived, and whether it has an active hub administrator. It is where a hub is archived and brought back. It shows nothing of a hub's content and nothing of who its members are.
+The one list of all hubs that every system administrator sees: each hub's name, description, model policy, embedding model, whether it is archived, and whether it has an active hub administrator. It is where a hub is archived and brought back. It shows nothing of a hub's content and nothing of who its members are.
 _Avoid_: hub list (that is what a member sees), hub admin panel
 
 **Indexing overview**:
-What every system administrator sees of indexing across the wiki: for each hub, how many versions are waiting, how many are delayed and why, and how far a rebuild of the search index has come. Like the hub directory, it shows nothing of a hub's content: no titles and no text.
+What every system administrator sees of indexing across the wiki: for each hub, how many versions are waiting, how many are delayed and why, how far a rebuild of the search index has come, and whether the hub is without its embedding model. Like the hub directory, it shows nothing of a hub's content: no titles and no text.
 _Avoid_: indexing dashboard, job monitor, queue view
 
 **Session**:
@@ -253,7 +277,7 @@ _Avoid_: trusted device, trusted browser, remembered device
 ### Oversight and limits
 
 **Security event**:
-The wiki's record of one act that matters to its security: a sign-in or a failed one, a lockout, an unlock or reset link sent or used, a change of two-step sign-in, an invitation, a change of an account, a role, a hub, a membership, a provider, a model or a period, a flag or a decision of the content scan, a refusal of access in a hub, a refusal by a limit, an error of a provider, and the reading or export of a hub's question records. It names the kind of act, who acted (the email given, for someone without an account), what it was about, the hub, how it ended (succeeded, failed or refused), the network address and the time, with a few short values of its kind; never a question, an answer or any text a user wrote. Kept with the act it records, or on its own when the act was refused; never changed or removed. System administrators read them; reading them is not itself one.
+The wiki's record of one act that matters to its security: a sign-in or a failed one, a lockout, an unlock or reset link sent or used, a change of two-step sign-in, an invitation, a change of an account, a role, a hub, a membership, a provider, a model, a period or a link lifetime, a flag or a decision of the content scan, a refusal of access in a hub, a refusal by a limit, an error of a provider, and the reading or export of a hub's question records. It names the kind of act, who acted (the email given, for someone without an account), what it was about, the hub, how it ended (succeeded, failed or refused), the network address and the time, with a few short values of its kind; never a question, an answer or any text a user wrote. Kept with the act it records, or on its own when the act was refused; never changed or removed. System administrators read them; reading them is not itself one.
 _Avoid_: audit log, log entry, audit event, activity
 
 **Usage**:

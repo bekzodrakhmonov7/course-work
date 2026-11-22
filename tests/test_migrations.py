@@ -5,7 +5,9 @@ would notice a model changed without a migration, or a migration that builds
 something the models do not describe.
 """
 
+import importlib.util
 from datetime import UTC, datetime
+from pathlib import Path
 
 from alembic import command
 from alembic.autogenerate import compare_metadata
@@ -16,11 +18,14 @@ from sqlalchemy import inspect, select, text
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from course_work.database import Base
-from course_work.models import MAX_EMBEDDING_DIM, PageChunk
+from course_work.models import MAX_EMBEDDING_DIM, VERSIONS_ARE_NEVER_CHANGED, PageChunk
 from course_work.services.indexing import IndexingWorker
 from course_work.services.search_index._vectors import pad_vector
 from tests.fakes import FakeProviders, FakeStorageService, fake_embedding, make_search_index
 from tests.test_search_index import add_hub, add_page, index_page
+
+
+MIGRATION_0047 = Path(__file__).parent.parent / "migrations" / "versions" / "0047_versions_are_never_changed.py"
 
 
 def _alembic(connection) -> Config:
@@ -860,3 +865,53 @@ async def test_undone_the_question_records_can_be_changed_again(empty_schema):
 
     async with empty_schema.begin() as connection:
         assert await connection.run_sync(migrate) == []
+
+
+def _versions_triggers(connection) -> list:
+    """How the database keeps versions as saved: each trigger on page_versions and attachment_versions as the database
+    states it, and the body of the function it runs."""
+    return connection.execute(
+        text(
+            "SELECT pg_get_triggerdef(pg_trigger.oid), pg_proc.prosrc FROM pg_trigger "
+            "JOIN pg_proc ON pg_proc.oid = tgfoid "
+            "WHERE tgrelid IN ('page_versions'::regclass, 'attachment_versions'::regclass) AND NOT tgisinternal "
+            "ORDER BY tgname"
+        )
+    ).all()
+
+
+def test_the_migration_holds_the_same_version_triggers_as_the_model():
+    spec = importlib.util.spec_from_file_location("migration_0047", MIGRATION_0047)
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+
+    assert migration.VERSIONS_ARE_NEVER_CHANGED == VERSIONS_ARE_NEVER_CHANGED
+
+
+async def test_the_migrations_and_the_models_keep_versions_by_the_same_triggers(empty_schema):
+    def migrated_then_created(connection):
+        config = _alembic(connection)
+        command.upgrade(config, "head")
+        migrated = _versions_triggers(connection)
+        command.downgrade(config, "base")
+        Base.metadata.create_all(connection)
+        return migrated, _versions_triggers(connection)
+
+    async with empty_schema.begin() as connection:
+        migrated, created = await connection.run_sync(migrated_then_created)
+
+    assert len(migrated) == 4
+    assert migrated == created
+
+
+async def test_undone_versions_can_be_changed_again(empty_schema):
+    def migrate(connection):
+        config = _alembic(connection)
+        command.upgrade(config, "head")
+        command.downgrade(config, "0046")
+        return _versions_triggers(connection), connection.scalar(
+            text("SELECT count(*) FROM pg_proc WHERE proname = 'versions_are_never_changed'")
+        )
+
+    async with empty_schema.begin() as connection:
+        assert await connection.run_sync(migrate) == ([], 0)

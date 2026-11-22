@@ -170,11 +170,12 @@ class FakeEmbedding(DeterministicFakeEmbedding):
     """The fake embedding model: `received` records every text it is given, passages and questions. Set `fail` to
     make it unavailable, as a model runtime that is down. Set `while_embedding` to a coroutine function to await it
     once, in the next request to embed passages, after the passages are received and before the answer: something that
-    happens while the request is in flight."""
+    happens while the request is in flight. `while_embedding_a_question` is the same for the next question."""
 
     received: list[str] = Field(default_factory=list)
     fail: bool = False  # its error quotes what it was given, as a provider's may
     while_embedding: Any = None
+    while_embedding_a_question: Any = None
 
     async def aembed_documents(self, texts: list[str]) -> list[list[float]]:
         self.received += texts
@@ -185,6 +186,7 @@ class FakeEmbedding(DeterministicFakeEmbedding):
 
     async def aembed_query(self, text: str) -> list[float]:
         self.received.append(text)
+        await _once(self, "while_embedding_a_question")
         if self.fail:
             raise ConnectionError(f"the embedding model is unavailable for {text!r}")
         return await super().aembed_query(text)
@@ -322,6 +324,7 @@ class FakeProviders:
         def replaced(model):
             return replace(model, **changes) if model.default and model.purpose == purpose else model
 
+        self._registered = getattr(self, "_registered", self.model_giver.providers)
         self.model_giver.providers = tuple(
             replace(provider, models=tuple(map(replaced, provider.models))) for provider in self.model_giver.providers
         )
@@ -355,6 +358,11 @@ class FakeProviders:
         """As an installation restarted with another default answering model in place of the old one, which is no
         longer registered; the fake that answers and scans does not change."""
         self._replace_default_model("answering", name=name)
+
+    def rename_default_embedding_model(self, name: str) -> None:
+        """As an installation restarted with another default embedding model in place of the old one, which is no
+        longer registered; `restore` brings the old one back."""
+        self._replace_default_model("embedding", name=name)
 
 
 def make_search_index(

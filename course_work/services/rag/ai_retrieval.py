@@ -236,7 +236,9 @@ async def retrieve_context(
 
     Access is the caller's to decide: the question comes from a chat session,
     which is only found while its owner is a member of its hub. The search
-    index looks wherever it is told to (see docs/adr/0002). Returns (passages,
+    index looks in the hubs it is told to (see docs/adr/0002), and itself
+    leaves out an archived hub's passages, a deleted page's and those of
+    versions no longer current (FR-10). Returns (passages,
     sources), where sources are the same passages as ChatSource schemas with
     page titles and file names added.
     """

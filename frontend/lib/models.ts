@@ -28,10 +28,21 @@ export const modelName = (model: ModelChoice): string => `${model.name} (${model
 export const modelNameWhere = (model: ModelChoice, location: ProviderLocation): string =>
   `${model.name} (${model.provider}, ${location === "on_premises" ? "on-premises" : "cloud"})`;
 
-/** The model label under an answer: which model wrote it and whether the question left the organisation. */
-export const modelLabel = (model: ModelLabel): string => `Written by ${modelName(model)} · ${WHERE_THE_QUESTION_WENT[model.location]}`;
+/**
+ * The model label under an answer: which model wrote it, if one did, and whether the question left the organisation.
+ */
+export const modelLabel = (model: ModelLabel): string =>
+  model.name !== null && model.provider !== null
+    ? `Written by ${modelName({ provider: model.provider, name: model.name })} · ${WHERE_THE_QUESTION_WENT[model.location]}`
+    : WHERE_THE_QUESTION_WENT[model.location];
 
-/** Whether a question left the organisation, by where the provider that answered it runs. */
+/** Where a hub's questions may go under its model policy, as every member is told under the question box (FR-18). */
+export const WHERE_QUESTIONS_GO: Record<ModelPolicy, string> = {
+  local_only: "This hub's questions stay on the organisation's own servers",
+  any_configured_provider: "This hub's questions may be sent to a cloud provider outside the organisation",
+};
+
+/** Whether a question left the organisation: sent to a cloud provider by the hub's embedding model or answering model. */
 const WHERE_THE_QUESTION_WENT: Record<ProviderLocation, string> = {
   on_premises: "Your question stayed on the organisation's own servers",
   cloud: "Your question was sent to a cloud provider outside the organisation",

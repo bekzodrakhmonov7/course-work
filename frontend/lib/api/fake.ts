@@ -249,7 +249,6 @@ const NOTHING_WAITING: Omit<IndexingOverviewHub, "id" | "name" | "without_embedd
   delay_reasons: [],
   oldest_delayed_saved_at: null,
   rebuild: null,
-  waiting_for_embedding_model: 0,
 };
 /** After how many minutes of a delay system administrators see the notice: the installation's default. */
 const DELAY_NOTICE_MINUTES = 15;
@@ -263,7 +262,6 @@ const indexStatus = (state: IndexStatus, of: { version_id: string; saved_at: str
   next_attempt_at: null,
   fragments: [],
   note: null,
-  waiting_for_embedding_model: false,
 });
 /** What a viewer is served of a page, an attachment or a version: no index status. */
 function withoutIndexStatus<T extends { index_status?: IndexStatusPublic | null }>(served: T): T {
@@ -362,16 +360,24 @@ export function fakeQuestionRecord(overrides: Partial<QuestionRecordPublic> = {}
 function recordsAsCsv(records: QuestionRecordPublic[]): string {
   const fields = Object.keys(fakeQuestionRecord()) as (keyof QuestionRecordPublic)[];
   const cell = (value: unknown) => {
-    const text = value === null ? "" : Array.isArray(value) ? JSON.stringify(value) : String(value);
+    const raw = value === null ? "" : Array.isArray(value) ? JSON.stringify(value) : String(value);
+    // A text a spreadsheet would run as a formula goes after an apostrophe, as the server writes it.
+    const text = typeof value === "string" && /^[=+\-@\t\r]/.test(value) ? `'${raw}` : raw;
     return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
   };
   const rows = [fields.join(","), ...records.map((r) => fields.map((f) => cell(r[f])).join(","))];
   return `﻿${rows.join("\r\n")}\r\n`;
 }
 
-/** The answer to a question that ends "not found", as the server streams it: the sentence alone, with no sources. */
+/**
+ * The answer to a question that ends "not found" with no model asked, as the server streams it: the sentence alone, with
+ * no sources, labelled with where the question went, the on-premises default embedding model's.
+ */
 export function notFoundAnswer(hubName: string): ChatStreamEvent[] {
-  return [{ type: "token", content: `I couldn't find an answer to this in the "${hubName}" hub.` }, { type: "done" }];
+  return [
+    { type: "token", content: `I couldn't find an answer to this in the "${hubName}" hub.` },
+    { type: "done", model: { provider: null, name: null, location: "on_premises" } },
+  ];
 }
 
 /** A passage as a source under an answer. */
@@ -412,7 +418,7 @@ export function answerNamingNoPassage(text: string): ChatStreamEvent[] {
 }
 
 /** The version of the AI notice, as the server has it now. */
-const AI_NOTICE_VERSION = 2;
+const AI_NOTICE_VERSION = 3;
 
 /** The AI notice as the server words it, with the period `keptDays`. */
 export function fakeAiNotice(keptDays: number, acknowledged: boolean): AiNotice {
@@ -426,7 +432,7 @@ export function fakeAiNotice(keptDays: number, acknowledged: boolean): AiNotice 
       `Every question and its answer are kept as a record for ${keptDays} days, even if you delete the chat.`,
       "The hub's administrators may read questions and answers to improve the documentation, and its editors the " +
         "questions that went unanswered; your name is never shown beside a question. System administrators see only " +
-        "how many questions you asked.",
+        "how many questions you asked and how many tokens their answers used.",
       "Records are used to improve the documentation and the assistant, never to judge you.",
       "Do not put anything personal in a question.",
     ],
@@ -1464,7 +1470,8 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         return state.hubs.filter((h) => state.members.some((m) => m.hub_id === h.id && m.user_id === user.id));
       },
       get: async (hubId): Promise<HubRead> => (
-        requireUser(), { ...hub(hubId), without_embedding_model: isWithoutEmbeddingModel(hubId) }
+        requireUser(),
+        { ...hub(hubId), without_embedding_model: isWithoutEmbeddingModel(hubId), policy: modelsOf(hubId).policy }
       ),
       create: async (payload) => {
         requireSystemAdministrator();

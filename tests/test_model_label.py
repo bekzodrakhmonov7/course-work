@@ -6,7 +6,7 @@ provider "local" and a cloud provider "cloud".
 """
 
 from tests.api import run_the_worker
-from tests.test_a_hubs_model_policy import CLOUD_ANSWERING, _change
+from tests.test_a_hubs_model_policy import CLOUD_ANSWERING, CLOUD_EMBEDDING, _change
 from tests.test_chat import sse_events
 from tests.test_index_status import Hub, _hub
 
@@ -50,10 +50,27 @@ async def test_answers_before_and_after_a_change_of_model_keep_the_labels_of_the
     assert (await _answer(hub, after))["model"] == CLOUD_LABEL
 
 
-async def test_a_not_found_sentence_no_model_was_asked_for_carries_no_label(client):
+async def test_a_not_found_sentence_no_model_was_asked_for_names_no_model_but_where_the_question_went(client):
     hub = await _hub(client)
 
     session_id, done = await _ask(hub, "Anything?")
 
-    assert (done["type"], done["model"]) == ("done", None)
-    assert (await _answer(hub, session_id))["model"] is None
+    expected = {"provider": None, "name": None, "location": "on_premises"}
+    assert (done["type"], done["model"]) == ("done", expected)
+    assert (await _answer(hub, session_id))["model"] == expected
+
+
+async def test_a_question_searched_by_a_cloud_embedding_model_was_sent_to_the_cloud_whatever_model_answered(client):
+    hub = await _hub(client, policy="any_configured_provider", embedding_model=CLOUD_EMBEDDING)
+    empty, done_empty = await _ask(hub, "Anything?")
+    await hub.create("Oolong is steeped at 90 degrees")
+    await run_the_worker(client)
+
+    answered, done_answered = await _ask(hub, "Oolong?")
+
+    not_found = {"provider": None, "name": None, "location": "cloud"}
+    local_answering_sent_to_cloud = {**LOCAL_LABEL, "location": "cloud"}
+    assert done_empty["model"] == not_found
+    assert done_answered["model"] == local_answering_sent_to_cloud
+    assert (await _answer(hub, empty))["model"] == not_found
+    assert (await _answer(hub, answered))["model"] == local_answering_sent_to_cloud

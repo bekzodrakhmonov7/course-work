@@ -19,7 +19,7 @@ from course_work.hub_administrators import (
     lock_hub,
     make_hub_administrator,
 )
-from course_work.models import Hub, HubMembership, HubRole, User
+from course_work.models import Hub, HubMembership, User
 from course_work.rate_limit import limiter
 from course_work.schemas import (
     HubAdministratorNomination,
@@ -118,7 +118,6 @@ async def indexing_overview(
                 if indexing.rebuild_left
                 else None,
                 without_embedding_model=model_giver.is_without_embedding_model(hub, off),
-                waiting_for_embedding_model=indexing.waiting_for_embedding_model,
             )
         )
     return IndexingOverview(

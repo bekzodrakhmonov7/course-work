@@ -213,6 +213,7 @@ function RecordRows({ record, open, onToggle }: { record: QuestionRecordPublic; 
                     <li key={i}>
                       {`[${i + 1}] ${passage.title ?? "No longer exists"}`}
                       {passage.version_number !== null && `, version ${passage.version_number}`}
+                      {passage.passage_id !== null && `; passage ${passage.passage_id}, position ${passage.position}`}
                       {`; distance ${passage.distance ?? "—"}, meaning place ${passage.meaning_place ?? "—"}, word place ${passage.word_place ?? "—"}`}
                       {record.named.includes(i + 1) && " (named)"}
                     </li>

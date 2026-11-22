@@ -6,6 +6,7 @@ import type { HubRole, IndexStatusPublic, UserPublic } from "@/lib/api";
 import { fakeHub, fakeMembership, fakePage, fakeUser, fakeVersion, type FakeApi } from "@/lib/api/fake";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
 import { WikiProviders } from "@/components/shell";
+import { INDEX_STATUS_CHECK_MS } from "@/components/index-status";
 import HubLayout from "../../layout";
 import PageLayout from "./layout";
 import PageReaderPage from "./page";
@@ -104,6 +105,23 @@ describe("the page's header", () => {
     }
   );
 
+  it("follows the worker on its own, without the page being opened again", async () => {
+    const { api, me, hubId, pageId } = hubWithTea("editor");
+    await saveSencha(api, me, hubId, pageId);
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      render(api);
+      await screen.findByText("sencha");
+      expect(inHeader().getByText("queued")).toBeTruthy();
+
+      api.makeCurrent();
+      await vi.advanceTimersByTimeAsync(INDEX_STATUS_CHECK_MS);
+      await waitFor(() => expect(header()).toBeNull());
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("shows a delayed version with the time of the save, and that the wiki keeps trying", async () => {
     const { api, me, hubId, pageId } = hubWithTea("editor");
     const saved = await saveSencha(api, me, hubId, pageId);
@@ -115,21 +133,6 @@ describe("the page's header", () => {
     const delayed = inHeader().getByText(/Delayed: the wiki keeps trying\./);
     expect(delayed.querySelector("time")?.getAttribute("datetime")).toBe(saved.index_status!.saved_at);
     expect(inHeader().getByText("queued")).toBeTruthy();
-  });
-
-  it("shows a current version whose passages wait for the hub's embedding model as queued and delayed", async () => {
-    const { api, me, hubId, pageId } = hubWithTea("editor");
-    const saved = await saveSencha(api, me, hubId, pageId);
-    api.makeCurrent();
-    workerLeaves(saved, { state: "queued", delayed: true, waiting_for_embedding_model: true });
-
-    render(api);
-
-    await screen.findByText("sencha");
-    expect(inHeader().getByText("queued")).toBeTruthy();
-    expect(
-      inHeader().getByText(/Its passages wait for the hub's embedding model: the wiki keeps trying\./)
-    ).toBeTruthy();
   });
 
   it("shows a failure's reason with Try again, which queues the version again", async () => {
@@ -172,6 +175,26 @@ describe("the attachment list", () => {
     fireEvent.click(within(row("report.pdf")).getByRole("button", { name: "report.pdf" }));
     const versions = await screen.findByRole("list", { name: "Versions of report.pdf" });
     expect(within(versions).getByText("queued")).toBeTruthy();
+  });
+
+  it("follows the worker on its own, without the page being opened again", async () => {
+    const { api, me, hubId, pageId } = hubWithTea("editor");
+    const report = await asTheEditor(api, me, () =>
+      api.attachments.upload(hubId, pageId, new File([PDF], "report.pdf"))
+    );
+    const version = api.state.attachmentVersions[report.id][0];
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      render(api);
+      const list = await screen.findByRole("list", { name: "Attachments" });
+      expect(within(list).getByText("queued")).toBeTruthy();
+
+      workerLeaves(version, { state: "done" });
+      await vi.advanceTimersByTimeAsync(INDEX_STATUS_CHECK_MS);
+      await waitFor(() => expect(within(list).getByText("done")).toBeTruthy());
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("after a rejection, Try again beside an attachment tries the last version not rejected", async () => {

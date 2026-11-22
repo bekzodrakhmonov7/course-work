@@ -62,6 +62,7 @@ export function ChatScreen() {
           withoutEmbeddingModel={hub.without_embedding_model}
           aiNotice={aiNotice}
           questionMaxChars={questionMaxChars}
+          policy={hub.policy}
         />
       </div>
     </>

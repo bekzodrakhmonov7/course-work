@@ -180,9 +180,11 @@ export interface MyHubRole {
 
 // ---- The hub's model policy and models (FR-18) ----
 
-/** A hub as a member reads it: with whether it is without its embedding model, which every member is shown. */
+/** A hub as a member reads it: with whether it is without its embedding model and its model policy, which every
+ * member is shown. */
 export interface HubRead extends HubPublic {
   without_embedding_model: boolean;
+  policy: ModelPolicy;
 }
 
 export type ModelPolicy = "local_only" | "any_configured_provider";
@@ -282,8 +284,6 @@ export interface IndexStatusPublic {
   fragments: ScanFragment[];
   /** The note of the hub administrator who rejected it; null unless rejected. */
   note: string | null;
-  /** Current with no passages, which wait for the hub's embedding model; it is then queued or indexing, and delayed. */
-  waiting_for_embedding_model: boolean;
 }
 
 /** A hub as the indexing overview shows it: numbers and causes, nothing of its content (ADR-0008). */
@@ -301,13 +301,8 @@ export interface IndexingOverviewHub {
   oldest_delayed_saved_at: string | null;
   /** How far a rebuild of the hub's current versions has come; null while none is in progress. */
   rebuild: { done: number; left: number } | null;
-  /** Whether the hub is without its embedding model: its new passages wait for it. */
+  /** Whether the hub is without its embedding model: its new versions wait for it. */
   without_embedding_model: boolean;
-  /**
-   * Current versions with no passages, which wait for the hub's embedding model; counted until they are indexed, the
-   * model back or not, and never towards a rebuild.
-   */
-  waiting_for_embedding_model: number;
 }
 
 /** What system administrators see of indexing across the wiki (GLOSSARY "Indexing overview"). */
@@ -439,6 +434,9 @@ export type QuestionEnd = "answered" | "unsupported" | "not_found" | "failed" | 
 
 /** A passage a question record found: its page or attachment, its title now, its version and its scores. */
 export interface FoundPassage {
+  /** The passage's id and its 0-based position within its page text or attachment; null for an older record. */
+  passage_id: string | null;
+  position: number | null;
   page_id: string | null;
   attachment_id: string | null;
   /** As it is now; null, with the page or attachment and the number, once the version no longer exists. */
@@ -644,18 +642,22 @@ export interface ChatMessagePublic {
    */
   grounded?: boolean | null;
   /**
-   * The model label: the model that wrote the answer and where its provider ran, as when it was written. Null (or
-   * absent) for a question, a "not found" sentence no model was asked for, and an answer stored before labels.
+   * The model label: the model that wrote the answer and where the question went, as when it was written. Null (or
+   * absent) for a question and an answer stored before labels.
    */
   model?: ModelLabel | null;
   created_at: string;
   updated_at: string;
 }
 
-/** The model that wrote an answer, by its provider's name and its own, and where that provider ran. */
+/**
+ * The model that wrote an answer, by its provider's name and its own (null for a "not found" sentence no model was asked
+ * for), and where the question went: "cloud" when the hub's embedding model or the answering model ran at a cloud
+ * provider.
+ */
 export interface ModelLabel {
-  provider: string;
-  name: string;
+  provider: string | null;
+  name: string | null;
   location: ProviderLocation;
 }
 

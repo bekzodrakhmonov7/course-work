@@ -179,7 +179,8 @@ async def test_an_upload_waiting_when_its_hub_is_archived_becomes_current_once_t
     assert (await client.post(f"/admin/hubs/{hub.id}/archive", headers=auth_header(admin))).status_code == 200
 
     await run_the_worker(client)
-    assert await hub.answered_from() == ["oolong"]
+    # An archived hub answers nothing (FR-10).
+    assert await hub.answered_from() == []
     assert (await hub.download(attachment["id"], hub.viewer)).content == FIRST
 
     assert (await client.post(f"/admin/hubs/{hub.id}/bring-back", headers=auth_header(admin))).status_code == 200

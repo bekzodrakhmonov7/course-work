@@ -35,8 +35,11 @@ class ExportFormat(str, enum.Enum):
 @dataclass(frozen=True)
 class FoundPassage:
     """A passage given to the answering model: its page or attachment, its title now, its version and its scores.
-    The page or attachment, title and number are None once the version no longer exists."""
+    The page or attachment, title and number are None once the version no longer exists; the passage's id and its
+    0-based position within its page text or attachment are None for a record made before they were kept."""
 
+    passage_id: UUID | None
+    position: int | None
     page_id: UUID | None
     attachment_id: UUID | None
     title: str | None
@@ -122,19 +125,26 @@ async def every_record(session: AsyncSession, hub_id: UUID, *, now: datetime) ->
 
 def as_csv(rows: list[dict]) -> bytes:
     """The records as CSV, one row per record, its lists written as JSON text, in UTF-8 with a BOM so that a
-    spreadsheet reads Lithuanian letters. `rows` are the records as JSON objects, all with the same keys."""
+    spreadsheet reads Lithuanian letters. `rows` are the records as JSON objects, all with the same keys. A text
+    that a spreadsheet would run as a formula is written after an apostrophe (OWASP "CSV injection")."""
     out = io.StringIO()
     writer = csv.writer(out)
     writer.writerow(CSV_FIELDS)
     for row in rows:
         writer.writerow(
-            json.dumps(row[field], ensure_ascii=False) if isinstance(row[field], list) else row[field]
+            json.dumps(row[field], ensure_ascii=False) if isinstance(row[field], list) else _not_a_formula(row[field])
             for field in CSV_FIELDS
         )
     return out.getvalue().encode("utf-8-sig")
 
 
 CSV_FIELDS = [field.name for field in fields(ServedRecord)]
+_FORMULA_STARTS = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _not_a_formula(value):
+    """`value`, after an apostrophe if it is a text a spreadsheet would read as a formula."""
+    return "'" + value if isinstance(value, str) and value.startswith(_FORMULA_STARTS) else value
 
 
 async def served(session: AsyncSession, records: list[QuestionRecord]) -> list[ServedRecord]:
@@ -180,6 +190,8 @@ def _passage(given: dict, pages: dict, attachments: dict) -> FoundPassage:
         attachment_id, title, number = attachments.get(version_id, (None, None, None))
         page_id = None
     return FoundPassage(
+        passage_id=UUID(given["passage_id"]) if given.get("passage_id") else None,
+        position=given.get("position"),
         page_id=page_id,
         attachment_id=attachment_id,
         title=title,

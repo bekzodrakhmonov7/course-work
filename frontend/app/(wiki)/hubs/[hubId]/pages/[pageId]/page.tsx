@@ -5,7 +5,7 @@ import { useParams, useRouter } from "next/navigation";
 import { useAuth } from "@/components/auth-provider";
 import { useActiveHub, useActivePage, useApiClient, useHubPermissions, WikiTopbar } from "@/components/shell";
 import { AttachmentList, DeleteAttachment, attachmentsReferencedIn } from "@/components/attachments";
-import { IndexStatusNote, IndexStatusPill } from "@/components/index-status";
+import { IndexStatusNote, IndexStatusPill, isMoving, useFollowIndexing } from "@/components/index-status";
 import { Icon } from "@/components/ui/icon";
 import { PageContent, VersionHistory, ViewingVersionBanner, useVersionHistory } from "@/components/page-content";
 import { PagePath, PagePicker } from "@/components/page-tree";
@@ -22,7 +22,8 @@ export default function PageReaderPage() {
   const { user, refreshUser } = useAuth();
   const { hub, pages, refreshPages } = useActiveHub();
   const { canEditPages, canSeeIndexStatus, canDisposeOf } = useHubPermissions();
-  const { page, replace } = useActivePage();
+  const { page, replace, reload } = useActivePage();
+  useFollowIndexing(canSeeIndexStatus && isMoving(page.index_status), reload);
 
   const history = useVersionHistory({
     hubId,
@@ -242,14 +243,12 @@ export default function PageReaderPage() {
 }
 
 /**
- * For editors and hub administrators, while the newest version is not current, or is current with its passages waiting
- * for the hub's embedding model: its index status, with the delayed mark or the reason of a failure and "Try again".
+ * For editors and hub administrators, while the newest version is not current: its index status, with the delayed mark
+ * or the reason of a failure and "Try again".
  */
 function NewestVersionStatus({ page, onTryAgain }: { page: PagePublic; onTryAgain?: () => Promise<void> }) {
   if (!page.index_status) return null;
-  if (page.current_version_number === page.latest_version_number && !page.index_status.waiting_for_embedding_model) {
-    return null;
-  }
+  if (page.current_version_number === page.latest_version_number) return null;
   return (
     <div
       role="status"

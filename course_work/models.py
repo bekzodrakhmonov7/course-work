@@ -513,6 +513,52 @@ class AttachmentVersion(Base):
     created_by: Mapped[User | None] = relationship()
 
 
+# The database keeps a page version and an attachment version as saved, whatever the role (docs/adr/0019): an UPDATE
+# raises unless it changes only `is_latest`, `has_been_current` from false to true, or `created_by_id` to NULL (its
+# author deleted); a DELETE raises unless the version's page or attachment is already gone, and a TRUNCATE always
+# raises. Installed by the model on `after_create` and by migration 0047, which holds a copy a test compares with
+# this one.
+VERSIONS_ARE_NEVER_CHANGED = (
+    """CREATE FUNCTION versions_are_never_changed() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF TG_OP = 'UPDATE' THEN
+        IF (to_jsonb(NEW) - 'is_latest' - 'has_been_current' - 'created_by_id')
+                = (to_jsonb(OLD) - 'is_latest' - 'has_been_current' - 'created_by_id')
+            AND (NEW.has_been_current OR NOT OLD.has_been_current)
+            AND (NEW.created_by_id IS NOT DISTINCT FROM OLD.created_by_id OR NEW.created_by_id IS NULL) THEN
+            RETURN NEW;
+        END IF;
+    ELSIF TG_OP = 'DELETE' THEN
+        IF TG_TABLE_NAME = 'page_versions' THEN
+            IF NOT EXISTS (SELECT FROM pages WHERE id = OLD.page_id) THEN
+                RETURN OLD;
+            END IF;
+        ELSIF NOT EXISTS (SELECT FROM attachments WHERE id = OLD.attachment_id) THEN
+            RETURN OLD;
+        END IF;
+    END IF;
+    RAISE EXCEPTION USING MESSAGE = TG_TABLE_NAME || ': versions are never changed, ' || TG_OP || ' refused';
+END
+$$""",
+    *(
+        statement
+        for table in ("page_versions", "attachment_versions")
+        for statement in (
+            f"CREATE TRIGGER {table}_are_never_changed BEFORE UPDATE OR DELETE ON {table} "
+            "FOR EACH ROW EXECUTE FUNCTION versions_are_never_changed()",
+            f"CREATE TRIGGER {table}_are_never_truncated BEFORE TRUNCATE ON {table} "
+            "FOR EACH STATEMENT EXECUTE FUNCTION versions_are_never_changed()",
+        )
+    ),
+)
+# The function before any table, the triggers with each table.
+event.listen(Base.metadata, "before_create", DDL(VERSIONS_ARE_NEVER_CHANGED[0]))
+for _statement in VERSIONS_ARE_NEVER_CHANGED[1:3]:
+    event.listen(PageVersion.__table__, "after_create", DDL(_statement))
+for _statement in VERSIONS_ARE_NEVER_CHANGED[3:]:
+    event.listen(AttachmentVersion.__table__, "after_create", DDL(_statement))
+
+
 def _of_shown_version(column):
     """A column of the attachment's current version, or of its newest while it has none, read in the same
     SELECT as the attachment."""
@@ -627,8 +673,10 @@ class ChatMessage(TimestampMixin, Base):
     # every answer stored before answers named their passages.
     grounded: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     # The model label of an answer (FR-19): the answering model that wrote it, by its provider's name and its own, and
-    # where that provider ran, "on_premises" or "cloud", as they were when it was written; never changed. None for a
-    # question, for the sentence of "not found" no model was asked for, and for every answer stored before.
+    # where the question went, "cloud" when the hub's embedding model or the answering model ran at a cloud provider,
+    # else "on_premises", as they were when it was written; never changed. The model's names are None for the sentence
+    # of "not found" no model was asked for, which keeps where the question went; all three are None for a question
+    # and for every answer stored before.
     model_provider: Mapped[str | None] = mapped_column(String(200), nullable=True)
     model_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
     model_location: Mapped[str | None] = mapped_column(String(16), nullable=True)
@@ -638,7 +686,7 @@ class ChatMessage(TimestampMixin, Base):
     @property
     def model(self) -> dict | None:
         """The model label as one, or None where there is none."""
-        if self.model_name is None:
+        if self.model_location is None:
             return None
         return {"provider": self.model_provider, "name": self.model_name, "location": self.model_location}
 
@@ -693,8 +741,9 @@ class QuestionRecord(Base):
     # before it was kept.
     session_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True))
     question: Mapped[str] = mapped_column(Text)
-    # Each passage given to the answering model, best first, as `{"page_version_id", "attachment_version_id",
-    # "distance", "meaning_place", "word_place"}`; the passage's text is not copied.
+    # Each passage given to the answering model, best first, as `{"passage_id", "position", "page_version_id",
+    # "attachment_version_id", "distance", "meaning_place", "word_place"}`; the passage's text is not copied. A record
+    # made before the passage's id and position were kept has neither.
     found: Mapped[list] = mapped_column(JSON)
     # The answer as far as it arrived: whole unless the question was stopped or failed.
     answer: Mapped[str] = mapped_column(Text)

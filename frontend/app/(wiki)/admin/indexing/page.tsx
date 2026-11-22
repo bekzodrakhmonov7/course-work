@@ -93,7 +93,6 @@ export default function IndexingPage() {
                   <Th>Delayed since</Th>
                   <Th>Rebuild</Th>
                   <Th>Search</Th>
-                  <Th>Waiting for its embedding model</Th>
                 </Tr>
               </Thead>
               <Tbody>
@@ -139,10 +138,7 @@ export default function IndexingPage() {
                           : "text-[13px] text-[#434655]"
                       }
                     >
-                      {hub.without_embedding_model ? "Unavailable: passages wait for its embedding model" : "—"}
-                    </Td>
-                    <Td className="text-[13px] text-[#434655]">
-                      {hub.waiting_for_embedding_model ? howMany(hub.waiting_for_embedding_model, "version") : "—"}
+                      {hub.without_embedding_model ? "Unavailable: new versions wait for its embedding model" : "—"}
                     </Td>
                   </Tr>
                 ))}

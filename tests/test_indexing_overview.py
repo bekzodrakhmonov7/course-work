@@ -30,7 +30,6 @@ NOTHING = {
     "oldest_delayed_saved_at": None,
     "rebuild": None,
     "without_embedding_model": False,
-    "waiting_for_embedding_model": 0,
 }
 STARTER_HUB = "Starter Hub"
 

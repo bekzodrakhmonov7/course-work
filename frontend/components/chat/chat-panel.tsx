@@ -1,14 +1,14 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import type { ChatMessagePublic } from "@/lib/api";
+import type { ChatMessagePublic, ModelPolicy } from "@/lib/api";
 import { useAuth } from "@/components/auth-provider";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { Spinner } from "@/components/ui/spinner";
 import { ErrorBanner } from "@/components/ui/error-banner";
 import { MarkdownRenderer } from "@/components/markdown-renderer";
-import { modelLabel } from "@/lib/models";
+import { WHERE_QUESTIONS_GO, modelLabel } from "@/lib/models";
 import { isBusy, type ChatStatus } from "./chat-session";
 import { isAnswer, isUserMessage } from "./chat-messages";
 import { SourceLinks, sourceNumberLinks } from "./source-links";
@@ -42,6 +42,8 @@ export interface ChatPanelProps {
   /** The longest question, in characters, as the installation sets it; null while it is not known, and then the box
    * blocks nothing. */
   questionMaxChars?: number | null;
+  /** The hub's model policy, said under the question box: whether its questions may leave the organisation. */
+  policy?: ModelPolicy;
 }
 
 /** Under an answer that names no passage, which has no sources. */
@@ -129,6 +131,7 @@ export function ChatPanel({
   withoutEmbeddingModel = false,
   aiNotice,
   questionMaxChars = null,
+  policy,
 }: ChatPanelProps) {
   // The archive is said first, as the server refuses for it first.
   const closedNote = archived
@@ -279,6 +282,7 @@ export function ChatPanel({
             {(!aiNotice || aiNotice.notice?.acknowledged) && (
               <p className="text-xs text-[#475569] mt-2 text-center">
                 AI answers may be wrong · Your questions are recorded
+                {policy && ` · ${WHERE_QUESTIONS_GO[policy]}`}
                 {aiNotice?.notice && (
                   <>
                     {" · "}

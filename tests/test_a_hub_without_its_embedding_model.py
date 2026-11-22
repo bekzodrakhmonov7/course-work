@@ -1,8 +1,10 @@
 """A hub is without its embedding model while that model is unavailable: its provider is switched off, or the model is
-no longer in the installation's configuration (FR-17, GLOSSARY "Hub without its embedding model").
+no longer in the installation's configuration (FR-17, GLOSSARY "Hub without its embedding model"). The wiki refuses to
+start with the model gone from the configuration (tests/test_at_start.py); the module that gives a model still treats it
+as unavailable, which the tests here use as a stand-in.
 
-It is read and changed as usual and takes no question; versions saved meanwhile are scanned and become current, and
-their passages wait to be indexed. It ends on its own when the model is available again; its passages are never
+It is read and changed as usual and takes no question; versions saved meanwhile are scanned and wait, as with any
+transient failure, the versions before them staying current with their passages (FR-08). It ends on its own when the model is available again; its passages are never
 rebuilt by another model.
 
 The hub is used over HTTP; the worker is the wiki's second process, which the test steps itself. The fake registry of
@@ -170,7 +172,7 @@ async def test_in_an_archived_hub_without_its_embedding_model_the_refusal_is_tha
 PDF = b"%PDF-1.4\n|darjeeling"
 
 
-async def test_versions_saved_meanwhile_are_scanned_and_become_current_and_their_passages_wait_without_failing(client):
+async def test_versions_saved_meanwhile_are_scanned_and_wait_without_failing_the_earlier_staying_current(client):
     hub = await _tea(client)
     await _switch(hub, "off")
     sent = list(client.providers.cloud.received)
@@ -182,13 +184,13 @@ async def test_versions_saved_meanwhile_are_scanned_and_become_current_and_their
         await run_the_worker(client)
         client.clock.pass_(hours=2)
 
-    assert (await hub.page(hub.page_id, hub.viewer))["content"] == "Sencha is steeped at 70 degrees"
+    assert (await hub.page(hub.page_id, hub.viewer))["content"] == "Oolong is steeped at 90 degrees"
     assert await hub.states(hub.page_id, hub.editor) == [(2, "queued"), (1, "done")]
     assert await hub.attachment_states(hub.page_id, uploaded["id"], hub.editor) == [(1, "queued")]
     newest_page = (await hub.versions(hub.page_id, hub.editor))[0]["index_status"]
     newest_file = (await hub.attachment_versions(hub.page_id, uploaded["id"], hub.editor))[0]["index_status"]
     for status in (newest_page, newest_file):
-        assert (status["delayed"], status["waiting_for_embedding_model"]) == (True, True)
+        assert status["delayed"] is True
     assert "Sencha is steeped at 70 degrees" in client.providers.local.scan.asked
     assert client.providers.cloud.received == sent
     # Never by another model.
@@ -222,7 +224,7 @@ async def test_once_its_model_is_back_in_the_configuration_the_waiting_passages_
     client.providers.unregister("cloud", "cloud-embedding")
     await hub.save(hub.page_id, "Sencha is steeped at 70 degrees")
     await run_the_worker(client)
-    assert (await hub.page(hub.page_id, hub.viewer))["content"] == "Sencha is steeped at 70 degrees"
+    assert (await hub.page(hub.page_id, hub.viewer))["content"] == "Oolong is steeped at 90 degrees"
 
     client.providers.restore()
     client.clock.pass_(hours=2)
@@ -231,6 +233,7 @@ async def test_once_its_model_is_back_in_the_configuration_the_waiting_passages_
     assert "Sencha is steeped at 70 degrees" in client.providers.cloud.embedding.received
     assert "Sencha is steeped at 70 degrees" not in client.providers.local.embedding.received
     assert [e["type"] for e in await ask(client, hub, "Sencha?")] == ["token", "sources", "done"]
+    assert (await hub.page(hub.page_id, hub.viewer))["content"] == "Sencha is steeped at 70 degrees"
 
 
 async def test_the_indexing_overview_says_which_hub_is_without_its_embedding_model_and_nothing_of_its_content(client):
@@ -267,24 +270,37 @@ async def test_once_its_provider_is_switched_on_the_waiting_passages_are_due_at_
     assert (await hub.versions(hub.page_id, hub.editor))[0]["index_status"]["state"] == "done"
 
 
-async def _waiting_in_overview(hub) -> tuple[int, dict | None]:
-    """How many of Tea's versions wait for its embedding model, and its rebuild, as the indexing overview says."""
-    overview = await hub.client.get("/admin/indexing", headers=hub.admin)
-    assert overview.status_code == 200, overview.text
-    (tea,) = (e for e in overview.json()["hubs"] if e["name"] == "Tea")
-    return tea["waiting_for_embedding_model"], tea["rebuild"]
-
-
-async def test_the_indexing_overview_counts_the_versions_whose_passages_wait_until_they_are_indexed(client):
+async def test_the_indexing_overview_counts_the_versions_saved_meanwhile_as_delayed_until_they_are_indexed(client):
     hub = await _tea(client)
     await _switch(hub, "off")
     await hub.save(hub.page_id, "Sencha is steeped at 70 degrees")
     await hub.upload(hub.page_id, "notes.pdf", PDF)
     await run_the_worker(client)
-    assert await _waiting_in_overview(hub) == (2, None)
-
-    await _switch(hub, "on")
-    # The model is back, the work not yet done: they still wait.
-    assert await _waiting_in_overview(hub) == (2, None)
     await run_the_worker(client)
-    assert await _waiting_in_overview(hub) == (0, None)
+
+    async def tea() -> tuple:
+        overview = await client.get("/admin/indexing", headers=hub.admin)
+        assert overview.status_code == 200, overview.text
+        (entry,) = (e for e in overview.json()["hubs"] if e["name"] == "Tea")
+        return entry["waiting"], entry["delayed"], entry["delay_reasons"], entry["rebuild"]
+
+    assert await tea() == (2, 2, [{"reason": "the hub's embedding model is unavailable", "versions": 2}], None)
+    await _switch(hub, "on")
+    await run_the_worker(client)
+    assert await tea() == (0, 0, [], None)
+
+
+async def test_a_page_saved_meanwhile_answers_from_its_previous_version_until_the_new_one_is_indexed(client):
+    """No gap with neither version (FR-08): once the model is back, questions are taken before the worker has run."""
+    hub = await _tea(client)
+    client.providers.unregister("cloud", "cloud-embedding")
+    await hub.save(hub.page_id, "Sencha is steeped at 70 degrees")
+    await run_the_worker(client)
+    assert (await hub.page(hub.page_id, hub.viewer))["content"] == "Oolong is steeped at 90 degrees"
+
+    client.providers.restore()
+    await ask(client, hub, "How hot is it steeped?")
+
+    prompt = "\n".join(client.providers.local.answering.received)
+    assert "Oolong is steeped at 90 degrees" in prompt
+    assert "Sencha" not in prompt

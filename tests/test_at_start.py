@@ -11,12 +11,15 @@ they are given.
 import asyncio
 from contextlib import asynccontextmanager
 
+import pytest
+
 from course_work.main import create_app
+from course_work.services.ai.providers import ProvidersRefused
 from course_work.services.at_start import at_start
 from tests.api import run_the_worker
 from tests.fakes import FakeProviders
 from tests.hubs import create_hub
-from tests.test_a_hub_without_its_embedding_model import UNAVAILABLE, _refusals, _tea
+from tests.test_a_hub_without_its_embedding_model import _tea
 from tests.test_a_hubs_model_policy import _change, _models, _records
 from tests.test_every_model_is_asked_of_one_module import ask
 from tests.test_index_status import Hub as HubOverHttp, _hub
@@ -139,27 +142,39 @@ async def test_the_api_starts_by_replacing_the_answering_models_that_left_the_co
     assert sorted(await _by_the_system(client), key=lambda record: record["hub_id"]) == _system_records(client, (tea, coffee))
 
 
-async def test_a_hub_whose_embedding_model_left_the_configuration_is_without_it_and_back_after_a_restart_unrebuilt(
-    client
-):
+async def test_the_wiki_refuses_to_start_while_a_hub_is_indexed_by_a_model_no_longer_in_the_configuration(client):
     hub = await _tea(client)
-    embedded = list(client.providers.local.embedding.received)
+    token = hub.admin["Authorization"].removeprefix("Bearer ")
+    coffee = await create_hub(client, token, "Coffee", policy="any_configured_provider", embedding_model=CLOUD_EMBEDDING)
+    # An archived hub counts: it is brought back with the passages it has.
+    archived = await client.post(f"/admin/hubs/{coffee['id']}/archive", headers=hub.admin)
+    assert archived.status_code == 200, archived.text
 
     client.providers.unregister("cloud", "cloud-embedding")
-    await at_start(client.sessions, client.providers.model_giver, client.clock)
-    await run_the_worker(client)
+    with pytest.raises(ProvidersRefused) as refused:
+        await at_start(client.sessions, client.providers.model_giver, client.clock)
 
-    assert await _refusals(hub) == ((403, UNAVAILABLE), (403, UNAVAILABLE))
-    assert (await _models(hub)).json()["embedding_model"] == CLOUD_EMBEDDING
+    assert str(refused.value) == (
+        'The embedding model "cloud-embedding" of provider "cloud" indexes 2 hubs and is not in the configuration of '
+        "providers; a hub's passages are never rebuilt by another model, so put it back (docs/adr/0017)."
+    )
     assert await _by_the_system(client) == []
+    assert (await _models(hub)).json()["embedding_model"] == CLOUD_EMBEDDING
+
+
+async def test_the_wiki_refuses_to_start_when_the_default_embedding_model_is_changed_under_hubs_it_indexes(client):
+    hub = await _hub(client)
+    app = create_app()
+    app.state.sessions = client.sessions
+    app.state.model_giver = client.providers.model_giver
+    app.state.now = client.clock
+
+    client.providers.rename_default_embedding_model("other-embedding")
+    # The hubs it indexes: the fixture's and "Tea".
+    with pytest.raises(ProvidersRefused, match='"fake-embedding" of provider "local" indexes 2 hubs and'):
+        async with app.router.lifespan_context(app):
+            pass
 
     client.providers.restore()
     await at_start(client.sessions, client.providers.model_giver, client.clock)
-    await run_the_worker(client)
-    events = await ask(client, hub, "Oolong?")
-
-    assert [e["type"] for e in events] == ["token", "sources", "done"]
-    # Nothing of the hub was embedded by another model.
-    assert [t for t in client.providers.local.embedding.received if "Oolong" in t] == [
-        t for t in embedded if "Oolong" in t
-    ]
+    assert (await _models(hub)).json()["embedding_model"]["name"] == "fake-embedding"

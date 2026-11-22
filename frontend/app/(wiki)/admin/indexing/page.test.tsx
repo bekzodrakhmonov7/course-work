@@ -59,23 +59,13 @@ describe("IndexingPage", () => {
     expect(coffee.queryByText(/versions done/)).toBeNull();
   });
 
-  it("marks a hub without its embedding model, whose passages wait for it, and no other hub", async () => {
+  it("marks a hub without its embedding model, whose new versions wait for it, and no other hub", async () => {
     const { api, tea } = wikiWithDelays();
     api.state.hubModels[tea.id] = fakeHubModels({ embedding_model: { provider: "local", name: "no-longer-registered" } });
     renderWithApi(<IndexingPage />, api);
 
-    expect(within(await rowOf("Tea")).getByText("Unavailable: passages wait for its embedding model")).toBeTruthy();
+    expect(within(await rowOf("Tea")).getByText("Unavailable: new versions wait for its embedding model")).toBeTruthy();
     expect(within(await rowOf("Coffee")).queryByText(/Unavailable/)).toBeNull();
-  });
-
-  it("counts the versions whose passages wait for the hub's embedding model, apart from the rebuild", async () => {
-    const { api, tea } = wikiWithDelays();
-    api.state.indexing[tea.id] = { ...api.state.indexing[tea.id], waiting_for_embedding_model: 2 };
-    renderWithApi(<IndexingPage />, api);
-
-    expect(within(await rowOf("Tea")).getByText("2 versions")).toBeTruthy();
-    expect(within(await rowOf("Tea")).getByText("1 of 3 versions done")).toBeTruthy();
-    expect(within(await rowOf("Coffee")).queryByText(/^\d+ versions?$/)).toBeNull();
   });
 
   it("tries the delayed work now and says how much", async () => {

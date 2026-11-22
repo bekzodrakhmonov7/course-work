@@ -45,6 +45,8 @@ function hubWithRecords(role: HubRole) {
           tokens_out: 37,
           found: [
             {
+              passage_id: "p1",
+              position: 4,
               page_id: "leave",
               attachment_id: null,
               title: "Leave",
@@ -120,7 +122,7 @@ describe("the Question records screen", () => {
     expect(within(details).getByText("Ask your lead [1]. See [7].")).toBeTruthy();
     expect(within(details).getByText(/local, on-premises/)).toBeTruthy();
     expect(within(details).getByText(/812 in, 37 out/)).toBeTruthy();
-    expect(within(details).getByText(/\[1\] Leave, version 3/)).toBeTruthy();
+    expect(within(details).getByText(/\[1\] Leave, version 3; passage p1, position 4/)).toBeTruthy();
     expect(within(details).getByText(/named/)).toBeTruthy();
     expect(within(details).getByText("Invented passage numbers: 7")).toBeTruthy();
   });

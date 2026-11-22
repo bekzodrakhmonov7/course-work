@@ -85,7 +85,7 @@ async def test_a_record_shows_its_day_what_was_asked_and_answered_its_model_time
         "Rules",
         1,
     )
-    assert UUID(first["version_id"])
+    assert UUID(first["version_id"]) and UUID(first["passage_id"]) and first["position"] == 0
     assert "distance" in first and "meaning_place" in first and "word_place" in first
 
 

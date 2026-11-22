@@ -2,7 +2,7 @@
 
 import { useState, type ReactNode } from "react";
 import { useApi } from "@/components/auth-provider";
-import { IndexStatusPill } from "@/components/index-status";
+import { IndexStatusPill, isMoving, useFollowIndexing } from "@/components/index-status";
 import { ErrorBanner } from "@/components/ui/error-banner";
 import { Icon } from "@/components/ui/icon";
 import { Spinner } from "@/components/ui/spinner";
@@ -41,6 +41,7 @@ export function AttachmentList({ hubId, pageId, mark, action }: AttachmentListPr
   const list = useResource((api) => api.attachments.list(hubId, pageId), [hubId, pageId], {
     fallback: "Could not load the attachments",
   });
+  useFollowIndexing(list.status === "ready" && list.data.some((a) => isMoving(a.index_status)), list.reload);
 
   return (
     <section aria-labelledby="page-attachments" className="mt-8">

@@ -168,6 +168,17 @@ async def test_a_hub_created_with_no_policy_named_is_local_only_with_the_default
     assert (entry["policy"], entry["embedding_model"]) == ("local_only", LOCAL_EMBEDDING)
 
 
+@pytest.mark.parametrize("policy", ["local_only", "any_configured_provider"])
+async def test_every_member_reads_the_hubs_policy_though_only_its_hub_administrator_reads_its_models(client, policy):
+    hub = await _hub(client, policy=policy)
+
+    for member in (hub.admin, hub.editor, hub.viewer):
+        read = await hub.client.get(f"/hubs/{hub.id}", headers=member)
+        assert read.status_code == 200, read.text
+        assert read.json()["policy"] == policy
+    assert (await _models(hub, hub.viewer)).status_code == 403
+
+
 @pytest.mark.parametrize(
     "models, detail",
     [
@@ -417,12 +428,9 @@ async def test_a_local_only_hub_whose_row_names_a_cloud_model_is_refused_by_the_
     )
     client.clock.pass_(hours=1)  # past the wait before the work is tried again
     embedded = await client.worker.step()
-    # The hub is without its embedding model: the version becomes current, and its passages wait.
-    assert (embedded.state.value, embedded.failure) == ("done", None)
+    # The hub is without its embedding model: the version waits, the earlier one staying current.
+    assert (embedded.state.value, embedded.failure) == ("queued", "the hub's embedding model is unavailable")
     assert await hub.states(page_id, hub.editor) == [(2, "queued"), (1, "done")]
-    client.clock.pass_(hours=1)
-    waiting = await client.worker.step()
-    assert (waiting.state.value, waiting.failure) == ("queued", "the hub's embedding model is unavailable")
     assert client.providers.cloud.received == []
 
 

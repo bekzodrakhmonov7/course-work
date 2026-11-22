@@ -45,7 +45,7 @@ from course_work.schemas import (
 from course_work.security_events import EventType, ObjectType, Outcome
 from course_work.security_events import record as record_event
 from course_work.services.ai.factory import Use
-from course_work.services.ai.model_giver import ModelGiver
+from course_work.services.ai.model_giver import ModelGiver, ModelRefused
 from course_work.services.ai_notice import ensure_acknowledged
 from course_work.services.question_records import kept_days
 from course_work.services.rag.ai_retrieval import (
@@ -65,6 +65,11 @@ from course_work.services.usage import tokens_today
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/chat", tags=["chat"])
+
+_ANSWERING_MODEL_UNAVAILABLE = "The hub's answering model is unavailable. Please tell a hub administrator."
+
+# An answer arrives part by part: no cache keeps it, and no proxy in front (nginx) holds it back until it is whole.
+_STREAM_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
 
 
 def _stopped(refusal: HubAccessRefused) -> str:
@@ -161,7 +166,9 @@ async def stream_chat_response(
         full_response = ""
         sent_sources = []  # the passages the answer named, kept without their state; none if no answer came
         grounded = None
-        label = None  # the model that wrote the answer, once one is asked; none for a "not found" no model was asked for
+        # Where the question went, once searched: the hub's embedding model turned it into searchable form. The
+        # answering model, once asked, is added to it.
+        label = ModelLabel(location=passages.embedded_at) if passages.embedded_at else None
         usage = Usage()
         # The closeness limit is the first question's only: the history holds just the question asked now. A later
         # one is searched without the earlier exchanges and would lie far from every passage for that alone. It is the
@@ -174,8 +181,13 @@ async def stream_chat_response(
                 # Asked immediately before the request; a model that is not given or fails is never replaced by another.
                 answering = await model_giver.model(hub_id, Use.answering)
                 # Kept with the answer as it is now: a later change of the hub's model or of the providers leaves it.
-                label = ModelLabel(provider=answering.provider, name=answering.name, location=answering.location)
-                record.provider, record.model, record.location = label.provider, label.name, label.location
+                went_to_cloud = "cloud" in (answering.location, label and label.location)
+                label = ModelLabel(
+                    provider=answering.provider,
+                    name=answering.name,
+                    location="cloud" if went_to_cloud else "on_premises",
+                )
+                record.provider, record.model, record.location = answering.provider, answering.name, answering.location
                 record.prompt_version = PROMPT_VERSION
                 settings = get_settings()
                 async for token in stream_answer(
@@ -198,17 +210,25 @@ async def stream_chat_response(
                     yield f"data: {event.model_dump_json()}\n\n"
             except NotFound as not_found:
                 reason = not_found.reason
+            except ModelRefused as refused:
+                # No provider was asked, so it is no provider's error, and asking again gets the same refusal. The
+                # refusal names the model and why, never a key. The record ends failed with no model, as no model
+                # was asked.
+                logger.warning("The hub's answering model is not given: %s", refused)
+                record.end = QuestionEnd.failed
+                yield _error(_ANSWERING_MODEL_UNAVAILABLE)
+                return
             except ModelTimedOut:
                 logger.warning("The answering model did not respond in time")
-                record.end, provider_error = QuestionEnd.failed, {"model": label.name, "timed_out": True}
+                record.end, provider_error = QuestionEnd.failed, {"model": record.model, "timed_out": True}
                 yield _error("The AI model did not respond in time. Please try again.")
                 return
             except Exception as exc:
                 # The type only: a provider's message may quote what it was sent.
                 logger.warning("The answering model failed: %s", type(exc).__name__)
                 record.end = QuestionEnd.failed
-                if label is not None:
-                    provider_error = {"model": label.name}
+                if record.model is not None:
+                    provider_error = {"model": record.model}
                 yield _error("The AI provider returned an error. Please try again.")
                 return
             finally:
@@ -475,4 +495,5 @@ async def create_chat_message(
     return StreamingResponse(
         stream_chat_response(search_index, model_giver, db, hub_access, chat_session, user_msg, now()),
         media_type="text/event-stream",
+        headers=_STREAM_HEADERS,
     )

@@ -198,8 +198,12 @@ async def test_what_was_found_is_kept_as_the_version_each_passage_came_from_with
     by_meaning = [d for d in distances if d is not None]
     assert by_meaning == sorted(by_meaning) and 0 < by_meaning[0] < 2
     # Where each came from, not what it said.
-    kept = {"page_version_id", "attachment_version_id", "distance", "meaning_place", "word_place"}
+    kept = {"passage_id", "position", "page_version_id", "attachment_version_id", "distance", "meaning_place", "word_place"}
     assert all(set(p) == kept for p in record.found)
+    # Which passage it was and its place in its page text or attachment, the same as the asker's source.
+    assert [(p["passage_id"], p["position"]) for p in record.found] == [
+        (s["chunk_id"], s["chunk_index"]) for s in sources
+    ]
 
 
 async def test_a_question_whose_search_fails_ends_failed_and_the_asker_sees_the_same_error(client: WikiClient):

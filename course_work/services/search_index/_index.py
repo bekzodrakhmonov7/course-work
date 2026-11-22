@@ -25,6 +25,7 @@ from course_work.models import (
 )
 from course_work.services.ai.factory import Use
 from course_work.services.ai.model_giver import Choice, ModelGiver, ModelRefused
+from course_work.services.ai.providers import Location
 from course_work.services.attachments import is_searchable
 from course_work.services.content_scan import Fragment, ask_the_model, not_approved, scan
 
@@ -82,12 +83,9 @@ class SyncOutcome:
                 was written, the passages already in the index were kept.
                 The scan's model unreachable, or answering outside its
                 structure, is a `failed` outcome that is not `permanent`
-    waiting     the hub is without its embedding model: the version became
-                current with no passages, the old ones removed, and its
-                passages wait for the model
     """
 
-    status: Literal["indexed", "cleared", "removed", "superseded", "failed", "archived", "held", "waiting"]
+    status: Literal["indexed", "cleared", "removed", "superseded", "failed", "archived", "held"]
     passages: int = 0
     reason: str | None = None
     permanent: bool = False
@@ -96,12 +94,13 @@ class SyncOutcome:
 
 class _Query(NamedTuple):
     """A question in searchable form: its vector padded to the stored width, its real length, and the embedding model
-    that made it with its closeness limit."""
+    that made it with its closeness limit and its provider's location."""
 
     vector: list[float]
     dimension: int
     model: Choice
     closeness_limit: float | None
+    location: Location
 
 
 class QuestionNotEmbedded(Exception):
@@ -166,7 +165,7 @@ class SearchIndex:
         self,
         version_id: UUID,
         *,
-        finish: Callable[[AsyncSession, bool], Awaitable[Any]] | None = None,
+        finish: Callable[[AsyncSession], Awaitable[Any]] | None = None,
         rebuild: bool = False,
         scanned: bool = False,
     ) -> SyncOutcome:
@@ -176,7 +175,7 @@ class SearchIndex:
         versions are made current with `make_attachment_current`. The last step is one
         transaction: the passages of the page's previous current version are
         deleted, the version's own inserted, the page's pointer moved to it, the
-        version marked as having been current, and `finish(session, waiting)`, if
+        version marked as having been current, and `finish(session)`, if
         given, awaited for the caller to write what goes with it (the worker ends
         its work there).
 
@@ -199,11 +198,10 @@ class SearchIndex:
         answers outside its structure, the outcome is a `failed` one that is not
         `permanent`: the version waits, and is never made current unscanned.
 
-        In a hub without its embedding model the version, scanned, still
-        becomes current, with no passages: the outcome is `waiting`, and
-        `finish` is told so, `waiting` true, for the caller to have them made
-        later by a rebuild. A rebuild there is a `failed` outcome that is not
-        `permanent`: the passages are never made by another model.
+        In a hub without its embedding model the outcome is a `failed` one that
+        is not `permanent`, for a new version and a rebuild alike: the version
+        waits and the current one keeps its passages, so that the page never
+        leaves search (FR-08). The passages are never made by another model.
         """
         return await _outcome(
             "page version",
@@ -215,17 +213,17 @@ class SearchIndex:
         self,
         version_id: UUID,
         *,
-        finish: Callable[[AsyncSession, bool], Awaitable[Any]] | None = None,
+        finish: Callable[[AsyncSession], Awaitable[Any]] | None = None,
         rebuild: bool = False,
         scanned: bool = False,
     ) -> SyncOutcome:
         """Index the attachment version and make it its attachment's current version, as `make_current` does
         for a page version: the attachment's passages are replaced, its pointer moved and the version
-        marked as having been current in one transaction, with `finish(session, waiting)`.
+        marked as having been current in one transaction, with `finish(session)`.
 
         A version older than one that became current meanwhile is `superseded`, in an archived hub
         nothing is written, a `rebuild` makes the passages of a current version again, text `scanned`
-        and flagged is `held`, and in a hub without its embedding model it is `waiting`, as with `make_current`.
+        and flagged is `held`, and in a hub without its embedding model it waits, as with `make_current`.
         """
         return await _outcome(
             "attachment version",
@@ -240,9 +238,9 @@ class SearchIndex:
 
         The hubs must share one embedding model, which turns the question into searchable form; given hubs of more
         than one, it raises ValueError. Both searches get `question` as it is; the `CANDIDATES` best of each are
-        joined by place (`_ranking.joined_by_place`). Each passage tells its place
-        in each list, and the result tells what the two lists held before the
-        joining and the closeness limit of the hubs' embedding model (`Found`). The caller decides which hubs the asker
+        joined by place (`_ranking.joined_by_place`). The two read one snapshot of the index, so both see the same
+        current versions, pages and hubs. Each passage tells its place in each list, and the result tells what the
+        two lists held before the joining and the closeness limit of the hubs' embedding model (`Found`). The caller decides which hubs the asker
         may read. Returns nothing for an empty hub set, asking no model.
         Unlike sync, a provider error (as `QuestionNotEmbedded`) or a database error here is raised, so nothing is
         ever given from word search alone: the caller must be able to tell
@@ -253,6 +251,11 @@ class SearchIndex:
         if query is None:
             return Found([], nearest=None, by_words=False)
         async with self._sessions() as session:
+            # One snapshot for both searches: under the default READ COMMITTED each statement would see what was
+            # committed before it, and a version made current or a page deleted between them would mix two moments.
+            await session.connection(
+                execution_options={"isolation_level": "REPEATABLE READ", "postgresql_readonly": True}
+            )
             by_meaning = await nearest_passages(
                 session, hub_ids, query.vector, query.dimension, query.model, CANDIDATES
             )
@@ -264,6 +267,7 @@ class SearchIndex:
             nearest=by_meaning[0].distance if by_meaning else None,
             by_words=bool(by_words),
             closeness_limit=query.closeness_limit,
+            embedded_at=query.location,
         )
 
     async def meaning_search(self, question: str, hub_ids: Iterable[UUID], limit: int) -> list[Passage]:
@@ -313,7 +317,11 @@ class SearchIndex:
         # Stored vectors are padded to one width and remember their real length,
         # so the query is padded the same way and matched on its real length.
         return _Query(
-            pad_vector(raw_vector), len(raw_vector), Choice(given[0].provider, given[0].name), given[0].closeness_limit
+            pad_vector(raw_vector),
+            len(raw_vector),
+            Choice(given[0].provider, given[0].name),
+            given[0].closeness_limit,
+            given[0].location,
         )
 
     # ----- implementation -----
@@ -329,7 +337,7 @@ class SearchIndex:
         *,
         skip_archived: bool,
         scanned: bool,
-        finish: Callable[[AsyncSession, bool], Awaitable[Any]] | None,
+        finish: Callable[[AsyncSession], Awaitable[Any]] | None,
     ) -> SyncOutcome:
         async with self._sessions() as session:
             version = await session.get(PageVersion, version_id)
@@ -347,7 +355,7 @@ class SearchIndex:
         texts = await self._extract(UNREADABLE_PAGE, self._extractor.html, content)
         if scanned and (fragments := await self._scan(hub_id, texts, of_page, approved)):
             return SyncOutcome("held", fragments=fragments)
-        vectors, dimension, made_by, waiting = await self._embed_or_wait(hub_id, texts, rebuild=not skip_archived)
+        vectors, dimension, made_by = await self._embed(hub_id, texts)
 
         async with self._sessions() as session:
             # Locked until the passages are committed, as a save locks it: two versions of one page are
@@ -378,10 +386,9 @@ class SearchIndex:
                 update(PageVersion).where(PageVersion.id == version_id).values(has_been_current=True)
             )
             if finish is not None:
-                await finish(session, waiting)
+                await finish(session)
             return await self._replace(
                 session,
-                waiting,
                 of_page,
                 [
                     PageChunk(
@@ -407,7 +414,7 @@ class SearchIndex:
         *,
         skip_archived: bool,
         scanned: bool,
-        finish: Callable[[AsyncSession, bool], Awaitable[Any]] | None,
+        finish: Callable[[AsyncSession], Awaitable[Any]] | None,
     ) -> SyncOutcome:
         async with self._sessions() as session:
             version = await session.get(AttachmentVersion, version_id)
@@ -428,7 +435,7 @@ class SearchIndex:
         texts = await self._read_file(path, content_type, filename) if is_searchable(content_type) else []
         if scanned and (fragments := await self._scan(hub_id, texts, (of_attachment,), approved)):
             return SyncOutcome("held", fragments=fragments)
-        vectors, dimension, made_by, waiting = await self._embed_or_wait(hub_id, texts, rebuild=not skip_archived)
+        vectors, dimension, made_by = await self._embed(hub_id, texts)
 
         async with self._sessions() as session:
             # Locked until the passages are committed, as an upload locks it: two versions of one attachment
@@ -459,10 +466,9 @@ class SearchIndex:
                 update(AttachmentVersion).where(AttachmentVersion.id == version_id).values(has_been_current=True)
             )
             if finish is not None:
-                await finish(session, waiting)
+                await finish(session)
             return await self._replace(
                 session,
-                waiting,
                 (of_attachment,),
                 [
                     PageChunk(
@@ -533,18 +539,6 @@ class SearchIndex:
             by_model += found
         return tuple(dict.fromkeys(not_approved(scan(new) + by_model, approved)))
 
-    async def _embed_or_wait(
-        self, hub_id: UUID, texts: list[str], *, rebuild: bool
-    ) -> tuple[list[list[float]], int, Choice | None, bool]:
-        """What `_embed` gives, and whether the passages wait: in a hub without its embedding model a new version is
-        made current with none, and they wait; a rebuild there is a transient failure."""
-        try:
-            return *await self._embed(hub_id, texts), False
-        except _WithoutEmbeddingModel:
-            if rebuild:
-                raise
-            return [], 0, None, True
-
     async def _embed(self, hub_id: UUID, texts: list[str]) -> tuple[list[list[float]], int, Choice | None]:
         """Padded vectors for `texts` by the hub's embedding model, their real length and the model's provider and
         name; nothing to embed gives ([], 0, None). A model not given (`_WithoutEmbeddingModel`) or failing is a
@@ -576,10 +570,9 @@ class SearchIndex:
         return [pad_vector(vector) for vector in vectors], len(vectors[0]), Choice(given.provider, given.name)
 
     async def _replace(
-        self, session: AsyncSession, waiting: bool, scope: tuple, passages: list[PageChunk]
+        self, session: AsyncSession, scope: tuple, passages: list[PageChunk]
     ) -> SyncOutcome:
-        """Swap the passages in `scope` for `passages` in one transaction; `waiting` when the passages wait for the
-        hub's embedding model, and there are none."""
+        """Swap the passages in `scope` for `passages` in one transaction."""
         await session.execute(delete(PageChunk).where(*scope))
         session.add_all(passages)
         try:
@@ -589,8 +582,6 @@ class SearchIndex:
             # commit; the database has already dropped its passages.
             await session.rollback()
             return SyncOutcome("removed")
-        if waiting:
-            return SyncOutcome("waiting", reason=WITHOUT_EMBEDDING_MODEL)
         return SyncOutcome("indexed", passages=len(passages)) if passages else SyncOutcome("cleared")
 
 

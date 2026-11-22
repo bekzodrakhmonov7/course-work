@@ -1,6 +1,11 @@
 """No question is answered from an archived hub; the chat sessions already there stay with their owner."""
 
+import json
+
 from httpx import AsyncClient
+from sqlalchemy import select
+
+from course_work.models import QuestionRecord
 
 from tests.api import add_first_system_administrator, add_user, auth_header, login
 from tests.hubs import add_member
@@ -148,3 +153,28 @@ async def test_a_question_in_another_hub_of_the_member_draws_nothing_from_the_ar
 
     (source,) = sources_of(sse_events(resp.text))
     assert (source["hub_id"], source["title"]) == (other_hub_id, "Manual")
+
+
+async def test_a_hub_archived_after_the_question_was_let_in_gives_it_no_passage_to_use_show_or_record(
+    client: AsyncClient,
+):
+    """The hub is archived after the asker's access was checked, while the question is embedded: the search itself
+    leaves the archived hub out (FR-10), so nothing of it reaches the model, the asker or the question record."""
+    ctx = await _hub_with_a_handbook_and_a_viewer(client)
+    hub_id, token, member_token = ctx["hub_id"], ctx["token"], ctx["member_token"]
+    session_id = await start_session(client, member_token, hub_id)
+
+    async def archiving():
+        assert (await archive(client, token, hub_id)).status_code == 200
+
+    client.providers.local.embedding.while_embedding_a_question = archiving
+    client.providers.local.answering.answer = NAMING_EVERY_PASSAGE
+    resp = await ask(client, member_token, session_id, "handbook text")
+
+    events = sse_events(resp.text)
+    # The answer may be stopped with an error, which names nothing of the hub; no other event shows its text.
+    assert "handbook text" not in json.dumps([e for e in events if e["type"] != "error"])
+    assert all("handbook text" not in received for received in client.providers.local.answering.received)
+    async with client.sessions() as db:
+        [record] = list(await db.scalars(select(QuestionRecord)))
+    assert record.found == []

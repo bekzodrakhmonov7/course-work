@@ -175,9 +175,20 @@ async def remove_attachment(sessions, attachment_id: uuid.UUID) -> None:
         await session.commit()
 
 
-async def indexed_texts(index, hub_id: uuid.UUID) -> list[str]:
-    """Every passage the index holds for a hub, as sorted text."""
-    return sorted(p.text for p in await index.meaning_search("anything", [hub_id], limit=50))
+async def indexed_texts(sessions, hub_id: uuid.UUID) -> list[str]:
+    """Every passage the index holds for a hub's current versions of pages not deleted, as sorted text; read from the
+    database, since no search finds the passages of an archived hub."""
+    async with sessions() as session:
+        return sorted(
+            await session.scalars(
+                select(PageChunk.content).where(
+                    PageChunk.hub_id == hub_id,
+                    PageChunk.page_id.in_(select(Page.id).where(Page.deletion_id.is_(None))),
+                    PageChunk.page_version_id.in_(select(Page.current_version_id))
+                    | PageChunk.attachment_version_id.in_(select(Attachment.current_version_id)),
+                )
+            )
+        )
 
 
 # ---------- make_current ----------
@@ -209,11 +220,11 @@ async def test_a_new_version_made_current_replaces_the_old_passages(sessions):
     await index_page(index, sessions, page_id)
 
     await set_page_content(sessions, page_id, "only")
-    assert await indexed_texts(index, hub_id) == ["first", "second"]
+    assert await indexed_texts(sessions, hub_id) == ["first", "second"]
     outcome = await index_page(index, sessions, page_id)
 
     assert (outcome.status, outcome.passages) == ("indexed", 1)
-    assert await indexed_texts(index, hub_id) == ["only"]
+    assert await indexed_texts(sessions, hub_id) == ["only"]
 
 
 async def test_a_rebuild_makes_the_passages_of_the_current_version_again(sessions):
@@ -228,7 +239,7 @@ async def test_a_rebuild_makes_the_passages_of_the_current_version_again(session
     outcome = await index.make_current(current_id, rebuild=True)
 
     assert (outcome.status, outcome.passages) == ("indexed", 2)
-    assert await indexed_texts(index, hub_id) == ["first", "second"]
+    assert await indexed_texts(sessions, hub_id) == ["first", "second"]
 
 
 async def test_a_page_with_no_text_is_cleared_from_the_index(sessions):
@@ -241,7 +252,7 @@ async def test_a_page_with_no_text_is_cleared_from_the_index(sessions):
     outcome = await index_page(index, sessions, page_id)
 
     assert outcome.status == "cleared"
-    assert await indexed_texts(index, hub_id) == []
+    assert await indexed_texts(sessions, hub_id) == []
 
 
 async def test_failed_extraction_keeps_the_old_passages(sessions):
@@ -257,7 +268,7 @@ async def test_failed_extraction_keeps_the_old_passages(sessions):
 
     assert outcome.status == "failed"
     assert outcome.reason
-    assert await indexed_texts(index, hub_id) == ["kept one", "kept two"]
+    assert await indexed_texts(sessions, hub_id) == ["kept one", "kept two"]
 
 
 async def test_a_rate_limited_embedding_provider_keeps_the_old_passages(sessions):
@@ -271,7 +282,7 @@ async def test_a_rate_limited_embedding_provider_keeps_the_old_passages(sessions
 
     assert outcome.status == "failed"
     assert outcome.passages == 0
-    assert await indexed_texts(make_search_index(sessions), hub_id) == ["kept one", "kept two"]
+    assert await indexed_texts(sessions, hub_id) == ["kept one", "kept two"]
 
 
 SECRET = "sk-the-secret-key"
@@ -329,7 +340,7 @@ async def test_a_deleted_page_takes_all_its_passages_along_and_its_version_is_no
     outcome = await index.make_current(version_id)
 
     assert outcome.status == "removed"
-    assert await indexed_texts(index, hub_id) == ["survivor"]
+    assert await indexed_texts(sessions, hub_id) == ["survivor"]
 
 
 async def test_a_version_older_than_one_made_current_while_it_was_indexed_never_becomes_current(sessions):
@@ -359,7 +370,7 @@ async def test_a_version_older_than_one_made_current_while_it_was_indexed_never_
     outcome = await slow.make_current(version_two)
 
     assert outcome.status == "superseded"
-    assert await indexed_texts(slow, hub_id) == ["version three"]
+    assert await indexed_texts(sessions, hub_id) == ["version three"]
 
 
 async def test_making_a_page_version_current_does_not_touch_its_attachments(sessions):
@@ -375,7 +386,7 @@ async def test_making_a_page_version_current_does_not_touch_its_attachments(sess
     await index_page(index, sessions, page_id)
 
     assert storage.downloads == downloads_before
-    assert await indexed_texts(index, hub_id) == ["file text", "page text edited"]
+    assert await indexed_texts(sessions, hub_id) == ["file text", "page text edited"]
 
 
 # ---------- make_attachment_current ----------
@@ -396,7 +407,7 @@ async def test_an_attachment_version_made_current_is_found_by_its_text(sessions)
     assert nearest.text == "plum is purple"
     assert (nearest.source_type, nearest.attachment_id) == ("attachment", attachment_id)
     assert (nearest.page_id, nearest.hub_id) == (page_id, hub_id)
-    assert await indexed_texts(index, hub_id) == ["kiwi is green", "page text", "plum is purple"]
+    assert await indexed_texts(sessions, hub_id) == ["kiwi is green", "page text", "plum is purple"]
 
 
 async def test_a_passage_of_an_attachment_names_the_attachment_version_it_came_from(sessions):
@@ -440,7 +451,7 @@ async def test_an_attachment_of_a_type_that_is_not_searchable_gives_no_passages_
     outcome = await index_attachment(index, sessions, attachment_id)
 
     assert (outcome.status, outcome.passages) == ("cleared", 0)
-    assert await indexed_texts(index, hub_id) == ["page text"]
+    assert await indexed_texts(sessions, hub_id) == ["page text"]
 
 
 async def test_a_failed_download_keeps_the_old_passages(sessions):
@@ -455,7 +466,7 @@ async def test_a_failed_download_keeps_the_old_passages(sessions):
     outcome = await index_attachment(index, sessions, attachment_id)
 
     assert outcome.status == "failed"
-    assert await indexed_texts(index, hub_id) == ["file text"]
+    assert await indexed_texts(sessions, hub_id) == ["file text"]
 
 
 async def test_a_deleted_attachment_takes_only_its_passages_along_and_its_version_is_not_made_current(sessions):
@@ -474,7 +485,7 @@ async def test_a_deleted_attachment_takes_only_its_passages_along_and_its_versio
     outcome = await index.make_attachment_current(version_id)
 
     assert outcome.status == "removed"
-    assert await indexed_texts(index, hub_id) == ["kept file", "page text"]
+    assert await indexed_texts(sessions, hub_id) == ["kept file", "page text"]
 
 
 # ---------- attachment versions ----------
@@ -495,7 +506,8 @@ async def test_once_a_new_version_is_indexed_a_search_finds_passages_of_that_ver
         inner = fake_embedding()
 
         async def aembed_documents(self, texts):
-            found_while_reading.extend(await indexed_texts(index, hub_id))
+            found = await make_search_index(sessions).meaning_search("anything", [hub_id], limit=50)
+            found_while_reading.extend(sorted(p.text for p in found))
             return await self.inner.aembed_documents(texts)
 
         async def aembed_query(self, query):
@@ -507,7 +519,7 @@ async def test_once_a_new_version_is_indexed_a_search_finds_passages_of_that_ver
     assert (outcome.status, outcome.passages) == ("indexed", 1)
     # Until the swap the earlier version answers, after it the new one alone: never both.
     assert found_while_reading == ["kiwi is green", "tea is green"]
-    assert await indexed_texts(index, hub_id) == ["tea is black"]
+    assert await indexed_texts(sessions, hub_id) == ["tea is black"]
 
 
 async def test_if_reading_a_new_version_fails_the_passages_of_the_previous_version_stay(sessions):
@@ -524,7 +536,7 @@ async def test_if_reading_a_new_version_fails_the_passages_of_the_previous_versi
     outcome = await index.make_attachment_current(version_id)
 
     assert outcome.status == "failed"
-    assert await indexed_texts(index, hub_id) == ["tea is green"]
+    assert await indexed_texts(sessions, hub_id) == ["tea is green"]
 
 
 async def test_a_new_version_of_a_type_that_is_not_searchable_leaves_no_passages_of_the_earlier_versions(sessions):
@@ -541,7 +553,7 @@ async def test_a_new_version_of_a_type_that_is_not_searchable_leaves_no_passages
     outcome = await index.make_attachment_current(version_id)
 
     assert outcome.status == "cleared"
-    assert await indexed_texts(index, hub_id) == []
+    assert await indexed_texts(sessions, hub_id) == []
 
 
 async def test_a_version_indexed_after_a_newer_version_became_current_writes_nothing(sessions):
@@ -570,7 +582,7 @@ async def test_a_version_indexed_after_a_newer_version_became_current_writes_not
 
     # The second version must not put itself back over the third.
     assert outcome.status == "superseded"
-    assert await indexed_texts(slow, hub_id) == ["tea is white"]
+    assert await indexed_texts(sessions, hub_id) == ["tea is white"]
 
 
 async def test_a_version_made_current_while_another_writes_its_passages_supersedes_the_other(sessions):
@@ -603,7 +615,7 @@ async def test_a_version_made_current_while_another_writes_its_passages_supersed
     # The second waits for it and writes nothing: the passages are the third version's own indexing's to write,
     # and those of the first, no longer current, answer no question.
     assert outcome.status == "superseded"
-    assert await indexed_texts(index, hub_id) == []
+    assert await indexed_texts(sessions, hub_id) == []
 
 
 # ---------- search ----------
@@ -1163,13 +1175,13 @@ async def test_saving_and_deleting_content_over_http_keeps_the_index_in_step(ses
         assert created.status_code == 201, created.text
         page_id = created.json()["id"]
         await run_the_worker(client)
-        assert await indexed_texts(index, hub) == ["green", "red"]
+        assert await indexed_texts(sessions, hub) == ["green", "red"]
 
         # save
         saved = await client.patch(f"{pages_url}/{page_id}", headers=headers, json={"content": "blue"})
         assert saved.status_code == 200, saved.text
         await run_the_worker(client)
-        assert await indexed_texts(index, hub) == ["blue"]
+        assert await indexed_texts(sessions, hub) == ["blue"]
 
         # restore the first version
         versions = (await client.get(f"{pages_url}/{page_id}/versions", headers=headers)).json()
@@ -1177,7 +1189,7 @@ async def test_saving_and_deleting_content_over_http_keeps_the_index_in_step(ses
         restored = await client.post(f"{pages_url}/{page_id}/versions/{first['id']}/restore", headers=headers)
         assert restored.status_code == 200, restored.text
         await run_the_worker(client)
-        assert await indexed_texts(index, hub) == ["green", "red"]
+        assert await indexed_texts(sessions, hub) == ["green", "red"]
 
         # upload and delete an attachment
         uploaded = await client.post(
@@ -1188,23 +1200,23 @@ async def test_saving_and_deleting_content_over_http_keeps_the_index_in_step(ses
         assert uploaded.status_code == 201, uploaded.text
         attachment_id = uploaded.json()["id"]
         await run_the_worker(client)
-        assert await indexed_texts(index, hub) == ["green", "kiwi", "plum", "red"]
+        assert await indexed_texts(sessions, hub) == ["green", "kiwi", "plum", "red"]
 
         removed = await client.delete(f"{pages_url}/{page_id}/attachments/{attachment_id}", headers=headers)
         assert removed.status_code == 204, removed.text
-        assert await indexed_texts(index, hub) == ["green", "red"]
+        assert await indexed_texts(sessions, hub) == ["green", "red"]
 
         # admin reindex rebuilds every current version, the starter page made with the first user's among them
         reindex = await client.post("/admin/reindex", headers=headers)
         assert reindex.status_code == 202, reindex.text
         assert reindex.json() == {"versions": 2}
         await run_the_worker(client)
-        assert await indexed_texts(index, hub) == ["green", "red"]
+        assert await indexed_texts(sessions, hub) == ["green", "red"]
 
         # delete the page
         deleted = await client.delete(f"{pages_url}/{page_id}", headers=headers)
         assert deleted.status_code == 204, deleted.text
-        assert await indexed_texts(index, hub) == []
+        assert await indexed_texts(sessions, hub) == []
 
 
 async def test_uploading_a_name_the_page_has_over_http_swaps_the_passages_for_the_new_versions(sessions):
@@ -1221,7 +1233,7 @@ async def test_uploading_a_name_the_page_has_over_http_swaps_the_passages_for_th
             assert uploaded.status_code == 201, uploaded.text
             await run_the_worker(client)
 
-        assert await indexed_texts(client.search_index, uuid.UUID(hub_id)) == ["pear"]
+        assert await indexed_texts(sessions, uuid.UUID(hub_id)) == ["pear"]
 
 
 # ---------- archived hubs ----------
@@ -1246,7 +1258,7 @@ async def test_making_a_page_version_current_in_an_archived_hub_changes_nothing_
     outcomes = [await index_page(index, sessions, page_id), await index_page(index, sessions, never_indexed_id)]
 
     assert [o.status for o in outcomes] == ["archived", "archived"]
-    assert await indexed_texts(index, hub_id) == ["indexed before"]
+    assert await indexed_texts(sessions, hub_id) == ["indexed before"]
 
 
 async def test_making_an_attachment_version_current_in_an_archived_hub_changes_nothing_in_the_index(sessions):
@@ -1267,7 +1279,7 @@ async def test_making_an_attachment_version_current_in_an_archived_hub_changes_n
 
     assert [o.status for o in outcomes] == ["archived", "archived"]
     assert storage.downloads == downloads_before
-    assert await indexed_texts(index, hub_id) == ["indexed before"]
+    assert await indexed_texts(sessions, hub_id) == ["indexed before"]
 
 
 async def test_a_hub_archived_while_a_version_is_made_current_is_left_as_it_was(sessions):
@@ -1297,7 +1309,7 @@ async def test_a_hub_archived_while_a_version_is_made_current_is_left_as_it_was(
     await set_archived(sessions, hub_id, False)
     assert (await index_attachment(slow, sessions, attachment_id)).status == "archived"
 
-    assert await indexed_texts(slow, hub_id) == ["file before", "page before"]
+    assert await indexed_texts(sessions, hub_id) == ["file before", "page before"]
 
 
 async def _hub_with_indexing_cut_off(client, sessions) -> tuple[dict, uuid.UUID, uuid.UUID]:
@@ -1324,7 +1336,7 @@ async def _hub_with_indexing_cut_off(client, sessions) -> tuple[dict, uuid.UUID,
     saved = await client.patch(f"{pages_url}/{page_id}", headers=headers, json={"content": "blue"})
     assert saved.status_code == 200, saved.text
     await add_attachment(sessions, client.storage, page_id, b"plum")
-    assert await indexed_texts(client.search_index, uuid.UUID(hub_id)) == ["green", "kiwi", "red"]
+    assert await indexed_texts(sessions, uuid.UUID(hub_id)) == ["green", "kiwi", "red"]
     return headers, uuid.UUID(hub_id), page_id
 
 
@@ -1335,18 +1347,18 @@ async def test_archiving_a_hub_removes_no_passages_and_bringing_it_back_indexes_
 
         archived = await client.post(f"/admin/hubs/{hub}/archive", headers=headers)
         assert archived.status_code == 200, archived.text
-        assert await indexed_texts(index, hub) == ["green", "kiwi", "red"]
+        assert await indexed_texts(sessions, hub) == ["green", "kiwi", "red"]
 
         # The indexing that was waiting comes to run only now.
         await run_the_worker(client)
-        assert await indexed_texts(index, hub) == ["green", "kiwi", "red"]
+        assert await indexed_texts(sessions, hub) == ["green", "kiwi", "red"]
 
         brought_back = await client.post(f"/admin/hubs/{hub}/bring-back", headers=headers)
         assert brought_back.status_code == 200, brought_back.text
         await run_the_worker(client)
         # The waiting save is indexed. "plum" was written current, straight into the database, with no passages:
         # bringing the hub back writes no work for a current version; only a rebuild makes its passages.
-        assert await indexed_texts(index, hub) == ["blue", "kiwi"]
+        assert await indexed_texts(sessions, hub) == ["blue", "kiwi"]
         assert [p.text for p in await index.search("blue", [hub], limit=1)] == ["blue"]
 
 
@@ -1361,7 +1373,72 @@ async def test_the_system_administrators_rebuild_covers_an_archived_hub(sessions
         assert reindex.status_code == 202, reindex.text
         await run_the_worker(client)
         # The current versions are rebuilt in the archived hub too; the saved page version is not made current there.
-        assert await indexed_texts(index, hub) == ["green", "kiwi", "plum", "red"]
+        assert await indexed_texts(sessions, hub) == ["green", "kiwi", "plum", "red"]
+
+
+# ---------- FR-10: what the index itself never gives, whatever hubs it is handed ----------
+
+
+async def everything_found(index, question: str, hub_ids) -> list[list[str]]:
+    """What each of the three searches gives for `question` in `hub_ids`, as sorted text."""
+    return [
+        sorted(p.text for p in await index.search(question, hub_ids, limit=50)),
+        sorted(p.text for p in await index.meaning_search(question, hub_ids, limit=50)),
+        sorted(p.text for p in await index.word_search(question, hub_ids, limit=50)),
+    ]
+
+
+async def test_handed_every_hub_with_no_access_check_the_index_gives_only_current_passages_of_live_hubs(sessions):
+    """The application's own hub filter is left out: the index is handed every hub of the wiki. What it never gives
+    is decided in the database query itself."""
+    storage = FakeStorageService()
+    index = make_search_index(sessions, storage=storage)
+    live_hub, archived_hub = await add_hub(sessions, "Live"), await add_hub(sessions, "Archived")
+    edited_id = await add_page(sessions, live_hub, "old fact")
+    await index_page(index, sessions, edited_id)
+    await set_page_content(sessions, edited_id, "new fact")
+    await index_page(index, sessions, edited_id)
+    deleted_id = await add_page(sessions, live_hub, "deleted fact")
+    await index_page(index, sessions, deleted_id)
+    await set_pages_deleted(sessions, live_hub, [deleted_id], deleted=True)
+    archived_page = await add_page(sessions, archived_hub, "archived fact")
+    await index_page(index, sessions, archived_page)
+    await index_attachment(index, sessions, await add_attachment(sessions, storage, archived_page, b"archived file"))
+    await set_archived(sessions, archived_hub)
+
+    every_hub = [live_hub, archived_hub]
+    assert await everything_found(index, "fact file", every_hub) == [["new fact"]] * 3
+    assert await everything_found(index, "fact file", [archived_hub]) == [[], [], []]
+
+    # Brought back, the archived hub is found again at once: its passages were kept.
+    await set_archived(sessions, archived_hub, False)
+    assert await everything_found(index, "fact file", [archived_hub]) == [["archived fact", "archived file"]] * 3
+
+
+async def test_both_searches_of_a_question_read_the_index_as_it_was_at_one_moment(sessions, monkeypatch):
+    """A page deleted between the search by meaning and the word search is in both lists or in neither: the two
+    read one snapshot, so a question is never answered from a mix of two moments."""
+    from course_work.services.search_index import _index
+
+    index = make_search_index(sessions)
+    hub_id = await add_hub(sessions)
+    page_id = await add_page(sessions, hub_id, "tea report")
+    await index_page(index, sessions, page_id)
+    by_meaning = _index.nearest_passages
+
+    async def deleted_meanwhile(*args, **kwargs):
+        found = await by_meaning(*args, **kwargs)
+        await set_pages_deleted(sessions, hub_id, [page_id], deleted=True)
+        return found
+
+    monkeypatch.setattr(_index, "nearest_passages", deleted_meanwhile)
+    found = await index.search("tea report", [hub_id])
+
+    assert [(p.text, p.meaning_place, p.word_place) for p in found] == [("tea report", 1, 1)]
+    assert found.by_words
+    # The next question reads the index after the deletion.
+    monkeypatch.setattr(_index, "nearest_passages", by_meaning)
+    assert await index.search("tea report", [hub_id]) == []
 
 
 # ---------- internal seams: vector padding and file-kind routing ----------

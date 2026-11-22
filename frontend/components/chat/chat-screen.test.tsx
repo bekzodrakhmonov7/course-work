@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import type { ChatMessagePublic, ChatSessionPublic } from "@/lib/api";
+import type { ChatMessagePublic, ChatSessionPublic, ModelPolicy } from "@/lib/api";
 import {
   answerNamingNoPassage,
   fakeChatSource,
@@ -56,6 +56,7 @@ function renderChat({
   noticeReadAfter,
   noticeReadFailsOnce = false,
   questionMaxChars,
+  policy = "any_configured_provider",
 }: {
   archived: boolean;
   open: boolean;
@@ -74,6 +75,8 @@ function renderChat({
   noticeReadFailsOnce?: boolean;
   /** The longest question the installation sets. */
   questionMaxChars?: number;
+  /** The hub's model policy; under "local only" it is indexed by the default embedding model. */
+  policy?: ModelPolicy;
 }) {
   const hub = fakeHub({ name: "Docs", archived_at: archived ? ARCHIVED_AT : null });
   const { api, user } = signedInFakeApi({ hubs: [hub], questionRecordsKeptDays: keptDays });
@@ -96,10 +99,10 @@ function renderChat({
   api.state.providers = [
     { name: "cloud", location: "cloud", models: [], switched_on: !withoutEmbeddingModel, hubs: { answering: 0, embedding: 1 } },
   ];
-  api.state.hubModels[hub.id] = fakeHubModels({
-    policy: "any_configured_provider",
-    embedding_model: { provider: "cloud", name: "cloud-embedding" },
-  });
+  api.state.hubModels[hub.id] =
+    policy === "local_only"
+      ? fakeHubModels({ policy })
+      : fakeHubModels({ policy, embedding_model: { provider: "cloud", name: "cloud-embedding" } });
   api.state.members.push(fakeMembership(hub.id, user.id, "viewer"));
   const session: ChatSessionPublic = {
     id: "session-about-hubs",
@@ -142,7 +145,9 @@ const NAMES_NO_PASSAGE =
   "This answer names no passage of the hub, so it may not come from the hub's documentation.";
 
 /** The short line under the question box once the AI notice is acknowledged. */
-const SHORT_LINE = "AI answers may be wrong · Your questions are recorded · Details";
+const SHORT_LINE =
+  "AI answers may be wrong · Your questions are recorded · " +
+  "This hub's questions may be sent to a cloud provider outside the organisation · Details";
 
 /** Matches the paragraph whose whole text, its "Details" included, is the short line. */
 const isShortLine = (_: string, element: Element | null) =>
@@ -521,14 +526,18 @@ describe("ChatScreen", () => {
       expect(screen.getByText(CLOUD_LABEL)).toBeTruthy();
     });
 
-    it("shows no label under an answer stored without one, nor under a not found sentence no model was asked for", async () => {
+    it("shows no label under an answer stored without one, and under a not found sentence no model was asked for only where the question went", async () => {
       const { api } = renderChat({ archived: false, open: true });
-      api.state.chatReplies = notFoundAnswer("Docs");
+      api.state.chatReplies = [
+        { type: "token", content: `I couldn't find an answer to this in the "Docs" hub.` },
+        { type: "done", model: { provider: null, name: null, location: "cloud" } },
+      ];
 
       await ask("Who are you?");
 
       await screen.findByText('I couldn\'t find an answer to this in the "Docs" hub.');
       expect(screen.queryByText(/Written by/)).toBeNull();
+      expect(await screen.findByText("Your question was sent to a cloud provider outside the organisation")).toBeTruthy();
     });
   });
 
@@ -728,7 +737,7 @@ describe("ChatScreen", () => {
         "Every question and its answer are kept as a record for 30 days, even if you delete the chat.",
         "The hub's administrators may read questions and answers to improve the documentation, and its editors the " +
           "questions that went unanswered; your name is never shown beside a question. System administrators see only " +
-          "how many questions you asked.",
+          "how many questions you asked and how many tokens their answers used.",
         "Records are used to improve the documentation and the assistant, never to judge you.",
         "Do not put anything personal in a question.",
       ]);
@@ -782,6 +791,16 @@ describe("ChatScreen", () => {
       fireEvent.click(screen.getByRole("button", { name: "I understand" }));
       await waitFor(() => expect(screen.queryByRole("region", { name: "Before you ask" })).toBeNull());
       await questionBox();
+    });
+
+    it.each([
+      ["local_only", "This hub's questions stay on the organisation's own servers"],
+      ["any_configured_provider", "This hub's questions may be sent to a cloud provider outside the organisation"],
+    ] as const)("tells a viewer of a hub under %s where its questions go, under the question box", async (policy, said) => {
+      renderChat({ archived: false, open: true, policy });
+      await questionBox();
+
+      expect(screen.getByText((_, el) => el?.tagName === "P" && !!el.textContent?.includes(` · ${said} · `))).toBeTruthy();
     });
 
     it('shows after "I understand" the short line under the question box in place of the old one', async () => {

@@ -6,7 +6,8 @@ passage of another embedding model, even one of the same width, or of none recor
 is never found, and of a page's text and of an attachment only at the passages of its
 current version (docs/adr/0005), so that both switch to a new version at the same
 moment. The database ranks with pgvector: cosine distance, nearest first.
-Passages of a deleted page stay in the index but are never found.
+Passages of a deleted page, and of an archived hub, stay in the index but are never found: the query itself leaves
+them out, whatever hubs it is given, so that a caller that fails to check the hub cannot reach them (FR-10).
 """
 
 from __future__ import annotations
@@ -21,8 +22,9 @@ from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import defer
 
-from course_work.models import MAX_EMBEDDING_DIM, Attachment, ChunkSourceType, Page, PageChunk
+from course_work.models import MAX_EMBEDDING_DIM, Attachment, ChunkSourceType, Hub, Page, PageChunk
 from course_work.services.ai.model_giver import Choice
+from course_work.services.ai.providers import Location
 
 
 @dataclass(frozen=True)
@@ -44,9 +46,11 @@ class Passage:
     word_place: int | None
 
     def recorded(self) -> dict[str, Any]:
-        """What a question record keeps of the passage: the version it came from, its distance and its places, as
-        JSON. Not its text."""
+        """What a question record keeps of the passage: its id and position, the version it came from, its distance
+        and its places, as JSON. Not its text."""
         return {
+            "passage_id": str(self.id),
+            "position": self.position,
             "page_version_id": str(self.page_version_id) if self.page_version_id else None,
             "attachment_version_id": str(self.attachment_version_id) if self.attachment_version_id else None,
             "distance": self.distance,
@@ -58,16 +62,24 @@ class Passage:
 class Found(list[Passage]):
     """The passages a search gives, best first, and beside them what the two searches found before the joining:
     the smallest distance of the meaning list (None when it was empty) and whether the word list held any passage,
-    with the closeness limit of the embedding model that searched (None when it has none).
+    with the closeness limit of the embedding model that searched (None when it has none) and where its provider ran,
+    which the question was sent to (None when no model was asked).
     """
 
     def __init__(
-        self, passages: list[Passage], *, nearest: float | None, by_words: bool, closeness_limit: float | None = None
+        self,
+        passages: list[Passage],
+        *,
+        nearest: float | None,
+        by_words: bool,
+        closeness_limit: float | None = None,
+        embedded_at: Location | None = None,
     ):
         super().__init__(passages)
         self.nearest = nearest
         self.by_words = by_words
         self.closeness_limit = closeness_limit
+        self.embedded_at = embedded_at
 
     def beyond(self, closeness_limit: float | None) -> bool:
         """Whether the question ends "not found", unrelated, before any model reads it (docs/adr/0016): the nearest
@@ -146,6 +158,7 @@ async def passages_holding_words(
         select(PageChunk.id, PageChunk.hub_id, PageChunk.words)
         .where(
             PageChunk.hub_id.in_(hub_ids),
+            PageChunk.hub_id.in_(select(Hub.id).where(Hub.archived_at.is_(None))),
             PageChunk.dimension == dimension,
             PageChunk.embedding_provider == model.provider,
             PageChunk.embedding_model == model.name,
@@ -243,6 +256,7 @@ async def _rank(
             embedding <=> :query_vec AS score
         FROM page_chunks
         WHERE hub_id IN ({hub_id_placeholders})
+          AND hub_id IN (SELECT id FROM hubs WHERE archived_at IS NULL)
           AND dimension = :dim
           AND embedding_provider = :provider
           AND embedding_model = :model

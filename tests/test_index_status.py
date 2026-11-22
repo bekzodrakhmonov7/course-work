@@ -220,7 +220,6 @@ async def test_while_the_embedding_model_fails_a_version_reads_queued_or_indexin
         assert version["index_status"] == {
             "state": "queued", "version_id": version["id"], "saved_at": version["created_at"], "reason": None,
             "delayed": False, "next_attempt_at": None, "fragments": [], "note": None,
-            "waiting_for_embedding_model": False,
         }
 
         # The model runtime is down: every attempt puts the work back.
@@ -535,8 +534,7 @@ async def test_a_current_version_under_rebuild_reads_done_never_delayed_and_cann
 
         def done() -> dict:
             return {"state": "done", "version_id": version["id"], "saved_at": version["created_at"], "reason": None,
-                    "delayed": False, "next_attempt_at": None, "fragments": [], "note": None,
-                    "waiting_for_embedding_model": False}
+                    "delayed": False, "next_attempt_at": None, "fragments": [], "note": None}
 
         async def read_done() -> None:
             assert [v["index_status"] for v in await hub.versions(page_id, hub.editor)] == [done()]

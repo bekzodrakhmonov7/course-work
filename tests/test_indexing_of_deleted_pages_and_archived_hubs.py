@@ -165,7 +165,8 @@ async def test_work_waiting_when_the_hub_is_archived_is_cancelled_and_runs_after
         assert refused.status_code == 403, refused.text
 
         assert await _attempts(client) == []
-        assert await _found(client, hub_id) == ["oolong"]
+        # An archived hub answers nothing (FR-10).
+        assert await _found(client, hub_id) == []
         assert (await client.post(f"/admin/hubs/{hub_id}/bring-back", headers=headers)).status_code == 200
         assert await _attempts(client) == [WorkState.done]
         assert await _found(client, hub_id) == ["sencha"]

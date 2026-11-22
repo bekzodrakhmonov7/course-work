@@ -266,9 +266,11 @@ class HubPublic(BaseModel):
 
 
 class HubRead(HubPublic):
-    """A hub as a member reads it: with whether it is without its embedding model, which every member is shown."""
+    """A hub as a member reads it: with whether it is without its embedding model and its model policy, which every
+    member is shown (FR-18)."""
 
     without_embedding_model: bool
+    policy: ModelPolicy
 
 
 class ModelChoice(BaseModel):
@@ -446,8 +448,6 @@ class IndexStatusPublic(BaseModel):
     fragments: list[FragmentPublic] = Field(default_factory=list)
     # The note of the hub administrator who rejected it; null unless rejected.
     note: str | None = None
-    # Current with no passages, which wait for the hub's embedding model; it is then queued or indexing, and delayed.
-    waiting_for_embedding_model: bool = False
 
 
 class RejectionPublic(BaseModel):
@@ -637,10 +637,13 @@ class GapPublic(BaseModel):
 
 
 class FoundPassagePublic(BaseModel):
-    """A passage a question record found: its page or attachment, its title now, its version and its scores."""
+    """A passage a question record found: its id and position, its page or attachment, its title now, its version and
+    its scores."""
 
     model_config = ConfigDict(from_attributes=True)
 
+    passage_id: UUID | None
+    position: int | None
     page_id: UUID | None
     attachment_id: UUID | None
     title: str | None
@@ -796,10 +799,15 @@ class ServedSource(ChatSource):
 
 
 class ModelLabel(BaseModel):
-    """The model that wrote an answer and where its provider ran, as when it was written (FR-19)."""
+    """The model that wrote an answer and where the question went, as when it was written (FR-19).
 
-    provider: str
-    name: str
+    `provider` and `name` are the answering model's, None for a "not found" sentence no model was asked for. `location`
+    is "cloud" when the question was sent to a cloud provider, the hub's embedding model's that searched for it or the
+    answering model's, and "on_premises" when both ran on the organisation's own servers.
+    """
+
+    provider: str | None = None
+    name: str | None = None
     location: Location
 
 
@@ -812,7 +820,7 @@ class ChatMessagePublic(BaseModel):
     content: str
     sources: list[ServedSource] | None = None
     grounded: bool | None = None
-    # None for a question, a "not found" sentence no model was asked for, and an answer stored before labels.
+    # None for a question and an answer stored before labels.
     model: ModelLabel | None = None
     created_at: datetime
     updated_at: datetime
@@ -865,11 +873,8 @@ class IndexingOverviewHub(BaseModel):
     oldest_delayed_saved_at: datetime | None
     # How far a rebuild of the hub's current versions has come; null while none is in progress.
     rebuild: IndexingRebuildProgress | None
-    # Whether the hub is without its embedding model: its new passages wait for it.
+    # Whether the hub is without its embedding model: its new versions wait for it.
     without_embedding_model: bool
-    # Current versions with no passages, which wait for the hub's embedding model; counted until they are indexed, the
-    # model back or not, and never towards a rebuild.
-    waiting_for_embedding_model: int
 
 
 class IndexingOverview(BaseModel):

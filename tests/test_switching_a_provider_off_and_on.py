@@ -177,7 +177,7 @@ async def test_switching_a_cloud_provider_off_gives_its_answering_hubs_the_defau
     await run_the_worker(client)
 
     assert "Sencha is steeped at 70 degrees" in client.providers.local.scan.asked
-    assert (await tea.page(tea.page_id, tea.viewer))["content"] == "Sencha is steeped at 70 degrees"
+    assert (await tea.page(tea.page_id, tea.viewer))["content"] == "Oolong is steeped at 90 degrees"
     assert client.providers.cloud.received == sent
 
 
@@ -311,7 +311,7 @@ async def test_switching_off_while_a_large_attachment_is_indexed_sends_no_furthe
     assert embedding.received[before:] == in_flight
     assert await _refusals(hub) == ((403, UNAVAILABLE), (403, UNAVAILABLE))
     assert await hub.attachment_states(hub.page_id, uploaded["id"], hub.editor) == [(1, "queued")]
-    assert (await hub.page(hub.page_id, hub.viewer))["content"] == "Sencha is steeped at 70 degrees"
+    assert (await hub.page(hub.page_id, hub.viewer))["content"] == "Oolong is steeped at 90 degrees"
 
     await _switch(hub, "on")
     client.clock.pass_(hours=2)
