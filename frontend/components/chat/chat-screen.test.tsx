@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import type { ChatMessagePublic, ChatSessionPublic } from "@/lib/api";
 import {
@@ -582,6 +582,26 @@ describe("ChatScreen", () => {
     expect(await screen.findByText(HUB_WITHOUT_EMBEDDING_MODEL)).toBeTruthy();
     expect(await screen.findByText(WITHOUT_EMBEDDING_MODEL_NOTE)).toBeTruthy();
     expect(screen.queryByRole("textbox")).toBeNull();
+  });
+
+  describe("a question refused by a limit", () => {
+    const zone = process.env.TZ;
+    beforeAll(() => {
+      process.env.TZ = "Europe/Vilnius";
+    });
+    afterAll(() => {
+      process.env.TZ = zone;
+    });
+
+    it("says in the error banner why and until when, in the person's own time, and leaves the question in the box", async () => {
+      const { api } = renderChat({ archived: false, open: true });
+      api.state.refusedByAddressRateUntil = "2026-11-22T12:05:00Z";
+
+      await ask("How do I join a hub?");
+
+      expect(await screen.findByText("Too many requests from your network. Try again at 14:05.")).toBeTruthy();
+      expect((screen.getByPlaceholderText("Ask anything...") as HTMLTextAreaElement).value).toBe("How do I join a hub?");
+    });
   });
 
   it("still reads, renames and deletes the chat sessions of a hub without its embedding model", async () => {

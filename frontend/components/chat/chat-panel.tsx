@@ -20,7 +20,8 @@ export interface ChatPanelProps {
   /** Id of the answer still arriving, or null. */
   streamingId: string | null;
   error: string | null;
-  onSend: (content: string) => void;
+  /** Sends a question; when it resolves `false` the question was not sent and goes back in the box. */
+  onSend: (content: string) => void | Promise<boolean>;
   /** The hub is archived: the messages are shown, and in place of the question box it says so. */
   archived?: boolean;
   /** The hub is without its embedding model: as when archived, with a note that its search is unavailable and that
@@ -141,7 +142,10 @@ export function ChatPanel({
     const content = input.trim();
     if (!content || busy || !mayAsk) return;
     setInput("");
-    onSend(content);
+    // A refused question stays the person's to send later, unless they have typed another meanwhile.
+    void Promise.resolve(onSend(content)).then((sent) => {
+      if (sent === false) setInput((typed) => typed || content);
+    });
   }
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {

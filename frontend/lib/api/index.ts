@@ -1,5 +1,6 @@
 export * from "./types";
 export {
+  ADDRESS_RATE,
   AI_NOTICE_CHANGED,
   AI_NOTICE_NOT_ACKNOWLEDGED,
   ApiError,

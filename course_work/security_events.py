@@ -17,6 +17,7 @@ from sqlalchemy import event as orm_event
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
+from course_work.limits import Limit
 from course_work.models import SECURITY_EVENTS_APPEND_ONLY as APPEND_ONLY
 from course_work.models import Hub, SecurityEvent, User
 from course_work.models import SecurityEventObject as ObjectType
@@ -32,6 +33,7 @@ logger = logging.getLogger(__name__)
 DETAILS: dict[EventType, dict[str, type]] = {
     EventType.provider_switched_off: {"hubs_given_the_default": int},
     EventType.provider_switched_on: {},
+    EventType.limit_refused: {"limit": Limit},
 }
 
 # The line each type writes to the application log.
@@ -41,6 +43,10 @@ LINES: dict[EventType, Callable[[SecurityEvent, str | None], str]] = {
     ),
     EventType.provider_switched_on: lambda event, by: (
         f"Provider {event.object_id!r} switched on by {by!r} at {event.occurred_at.isoformat()}"
+    ),
+    EventType.limit_refused: lambda event, by: (
+        f"Limit {event.details['limit']!r} refused a request from {event.source_address!r}"
+        f" at {event.occurred_at.isoformat()}"
     ),
 }
 

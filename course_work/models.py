@@ -703,6 +703,7 @@ class SecurityEventType(str, enum.Enum):
 
     provider_switched_off = "provider_switched_off"
     provider_switched_on = "provider_switched_on"
+    limit_refused = "limit_refused"
 
 
 class SecurityEventOutcome(str, enum.Enum):
