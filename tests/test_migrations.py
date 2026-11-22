@@ -821,3 +821,42 @@ async def test_a_record_made_before_every_field_of_fr_20_was_kept_keeps_its_time
         rows = await connection.run_sync(migrate)
 
     assert [tuple(row) for row in rows] == [(1234, None, None, None, None, None, None, None, None, "local-answering")]
+
+
+def _question_records_triggers(connection) -> list:
+    """How the database refuses to change a question record: each trigger on the table as the database states it, and
+    the body of the function it runs."""
+    return connection.execute(
+        text(
+            "SELECT pg_get_triggerdef(pg_trigger.oid), pg_proc.prosrc FROM pg_trigger "
+            "JOIN pg_proc ON pg_proc.oid = tgfoid "
+            "WHERE tgrelid = 'question_records'::regclass AND NOT tgisinternal ORDER BY tgname"
+        )
+    ).all()
+
+
+async def test_the_migrations_and_the_models_refuse_to_change_a_question_record_by_the_same_triggers(empty_schema):
+    def migrated_then_created(connection):
+        config = _alembic(connection)
+        command.upgrade(config, "head")
+        migrated = _question_records_triggers(connection)
+        command.downgrade(config, "base")
+        Base.metadata.create_all(connection)
+        return migrated, _question_records_triggers(connection)
+
+    async with empty_schema.begin() as connection:
+        migrated, created = await connection.run_sync(migrated_then_created)
+
+    assert len(migrated) == 2
+    assert migrated == created
+
+
+async def test_undone_the_question_records_can_be_changed_again(empty_schema):
+    def migrate(connection):
+        config = _alembic(connection)
+        command.upgrade(config, "head")
+        command.downgrade(config, "0040")
+        return _question_records_triggers(connection)
+
+    async with empty_schema.begin() as connection:
+        assert await connection.run_sync(migrate) == []
