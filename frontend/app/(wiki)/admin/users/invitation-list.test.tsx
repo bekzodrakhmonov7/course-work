@@ -119,7 +119,7 @@ describe("the invitation list on the users page", () => {
       await screen.findByText("Invitation sent again to late@example.com. The link sent before no longer works.")
     ).toBeTruthy();
     expect(resend.mock.calls).toEqual([[late.id]]);
-    // The 72 hours started anew, so the invitation is pending again and names who sent it last.
+    // The lifetime started anew, so the invitation is pending again and names who sent it last.
     const row = await invitationRow("late@example.com");
     await waitFor(() => expect(within(row).getByText("Pending")).toBeTruthy());
     expect(within(row).getByText("Root")).toBeTruthy();

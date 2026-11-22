@@ -118,6 +118,7 @@ DETAILS: dict[EventType, dict[str, type]] = {
     EventType.held_version_rejected: _VERSION,
     EventType.restoring_period_set: {"days": int},
     EventType.question_records_period_set: {"days": int},
+    EventType.link_lifetimes_set: {"invitation_hours": int, "reset_link_hours": int},
     # The filters of the page read, never more.
     EventType.question_records_viewed: {"end": QuestionEnd, "from": date, "to": date, "page": int},
     EventType.question_records_exported: {"format": ExportFormat},

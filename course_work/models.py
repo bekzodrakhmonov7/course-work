@@ -117,7 +117,20 @@ class PasswordReset(Base):
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
     # The SHA-256 of the token in the emailed link. The token itself is never stored.
     token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    # When the link was emailed, which asking again within a minute is held against.
+    sent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class LinkLifetimes(Base):
+    """How long an invitation link and a reset link work, in hours, wiki-wide. One row at most, with id 1; none means
+    they were never set."""
+
+    __tablename__ = "link_lifetimes"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    invitation_hours: Mapped[int] = mapped_column(Integer)
+    reset_link_hours: Mapped[int] = mapped_column(Integer)
 
 
 class FailedSignIns(Base):
@@ -809,6 +822,7 @@ class SecurityEventType(str, enum.Enum):
     # The periods; the period of question records is the AI notice's too.
     restoring_period_set = "restoring_period_set"
     question_records_period_set = "question_records_period_set"
+    link_lifetimes_set = "link_lifetimes_set"
     # A hub administrator reading the hub's question records.
     question_records_viewed = "question_records_viewed"
     # A hub administrator downloading the hub's question records.

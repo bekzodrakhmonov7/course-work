@@ -44,6 +44,7 @@ import type {
   IndexStatusPublic,
   IndexingOverviewHub,
   InvitationPublic,
+  LinkLifetimes,
   Me,
   ModelChoice,
   ModelLabel,
@@ -169,6 +170,8 @@ export interface FakeApiState {
    * shortcut: the fake keeps no question records, only the period; give it records when a page shows them.
    */
   questionRecordsKeptDays: number;
+  /** How long an invitation link and a reset link work, which a link is given when it is sent. */
+  linkLifetimes: LinkLifetimes;
   /**
    * The ids of the users who have not acknowledged the AI notice as it is now; acknowledging takes a user off. A test
    * that changes `questionRecordsKeptDays` after a user acknowledged puts them on, as the server would.
@@ -296,7 +299,7 @@ export function fakeUser(overrides: Partial<UserPublic> = {}): UserPublic {
   };
 }
 
-const INVITATION_LIFETIME_MS = 72 * 60 * 60 * 1000;
+const HOUR_MS = 60 * 60 * 1000;
 // The lockout's numbers, as the backend has them.
 const FAILED_SIGN_INS_FOR_A_LOCKOUT = 5;
 const FAILED_SIGN_IN_WINDOW_MS = 15 * 60 * 1000;
@@ -311,7 +314,7 @@ export function fakeInvitation(overrides: Partial<FakeInvitation> = {}): FakeInv
     email: "invited@example.com",
     role: "user",
     status: "pending",
-    expires_at: new Date(Date.now() + INVITATION_LIFETIME_MS).toISOString(),
+    expires_at: new Date(Date.now() + 72 * HOUR_MS).toISOString(),
     created_at: now(),
     invited_by: null,
     ...overrides,
@@ -532,6 +535,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     requirement: "optional",
     restorableDays: RESTORABLE_DAYS,
     questionRecordsKeptDays: 365,
+    linkLifetimes: { invitation_hours: 72, reset_link_hours: 1 },
     aiNoticeNotAcknowledgedBy: [],
     indexing: {},
     hurried: 0,
@@ -1971,6 +1975,18 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         return { kept_days: days };
       },
     },
+    linkLifetimes: {
+      get: async () => (requireSystemAdministrator(), { ...state.linkLifetimes }),
+      set: async ({ invitation_hours, reset_link_hours }) => {
+        requireSystemAdministrator();
+        const within = (hours: number, most: number) => Number.isInteger(hours) && hours >= 1 && hours <= most;
+        if (!(within(invitation_hours, 720) && within(reset_link_hours, 24))) {
+          throw new ApiError("Input should be a whole number of hours: 1 to 720 for an invitation, 1 to 24 for a reset", 422);
+        }
+        state.linkLifetimes = { invitation_hours, reset_link_hours };
+        return { ...state.linkLifetimes };
+      },
+    },
     securityEvents: {
       list: async (filters = {}) => {
         requireSystemAdministrator();
@@ -2020,6 +2036,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
           email,
           role: payload.role ?? "user",
           invited_by: briefOf(requireUser()),
+          expires_at: new Date(Date.now() + state.linkLifetimes.invitation_hours * HOUR_MS).toISOString(),
         });
         state.invitations.push(invitation);
         return invitation;
@@ -2038,7 +2055,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         for (const [token, id] of Object.entries(state.invitationTokens)) {
           if (id === invitationId) delete state.invitationTokens[token];
         }
-        invitation.expires_at = new Date(Date.now() + INVITATION_LIFETIME_MS).toISOString();
+        invitation.expires_at = new Date(Date.now() + state.linkLifetimes.invitation_hours * HOUR_MS).toISOString();
         invitation.invited_by = briefOf(sender);
         return invitation;
       },

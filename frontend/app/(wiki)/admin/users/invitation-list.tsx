@@ -11,7 +11,7 @@ import type { InvitationListed } from "@/lib/api";
 import { displayName, parseApiDate } from "@/lib/utils";
 import { GLOBAL_ROLE_LABELS } from "./global-role-labels";
 
-/** The 72 hours of an invitation are counted to the minute, so the expiry shows its time as well. */
+/** The lifetime of an invitation is counted to the minute, so the expiry shows its time as well. */
 function formatExpiry(iso: string): string {
   return parseApiDate(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 }
@@ -67,8 +67,8 @@ export function InvitationList({ version = 0 }: { version?: number }) {
           Invitations
         </h2>
         <p className="mt-1 text-[13px] text-[#737686]">
-          People who were invited and have not accepted yet. Sending an invitation again emails a new link, good for 72
-          hours, and the link sent before stops working.
+          People who were invited and have not accepted yet. Sending an invitation again emails a new link, good for the
+          whole invitation lifetime, and the link sent before stops working.
         </p>
       </div>
 

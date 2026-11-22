@@ -30,6 +30,7 @@ from course_work.schemas import (
     IndexingOverview,
     IndexingOverviewHub,
     IndexingRebuildProgress,
+    LinkLifetimesPublic,
     ModelChoice,
     PeriodOfRestoringPublic,
     ProviderModelPublic,
@@ -55,6 +56,7 @@ from course_work.services.indexing import (
     indexing_by_hub,
     write_rebuild_work,
 )
+from course_work.services.link_lifetimes import LinkLifetimes, link_lifetimes, set_link_lifetimes
 from course_work.services.pages import restorable_days, set_restorable_days
 from course_work.services.question_records import kept_days, set_kept_days
 from course_work.services.switching_providers import hubs_by_provider, switch_off, switch_on
@@ -427,3 +429,33 @@ async def set_question_records_period(
     """
     await set_kept_days(session, payload.kept_days, by=current_user)
     return QuestionRecordsPeriodPublic(kept_days=await kept_days(session))
+
+
+@router.get("/admin/link-lifetimes", response_model=LinkLifetimesPublic)
+async def read_link_lifetimes(
+    _: User = Depends(require_admin),
+    session: AsyncSession = Depends(get_db),
+) -> LinkLifetimesPublic:
+    """For how many hours an invitation link and a reset link work."""
+    return await _lifetimes_in_force(session)
+
+
+@router.put("/admin/link-lifetimes", response_model=LinkLifetimesPublic)
+async def change_link_lifetimes(
+    payload: LinkLifetimesPublic,
+    current_user: User = Depends(require_admin),
+    session: AsyncSession = Depends(get_db),
+) -> LinkLifetimesPublic:
+    """Sets for how many hours an invitation link (1 to 720) and a reset link (1 to 24) work.
+
+    They apply to links sent from now on, an invitation sent again included: a link sent before keeps its expiry.
+    """
+    await set_link_lifetimes(
+        session, LinkLifetimes(payload.invitation_hours, payload.reset_link_hours), by=current_user
+    )
+    return await _lifetimes_in_force(session)
+
+
+async def _lifetimes_in_force(session: AsyncSession) -> LinkLifetimesPublic:
+    lifetimes = await link_lifetimes(session)
+    return LinkLifetimesPublic(invitation_hours=lifetimes.invitation_hours, reset_link_hours=lifetimes.reset_link_hours)

@@ -42,6 +42,15 @@ export interface QuestionRecordsPeriod {
 }
 
 /**
+ * How long an emailed link works, as system administrators read and set them: an invitation link 1 to 720 whole hours,
+ * a password reset link 1 to 24. A link keeps the expiry it was sent with.
+ */
+export interface LinkLifetimes {
+  invitation_hours: number;
+  reset_link_hours: number;
+}
+
+/**
  * The AI notice as the signed-in user is shown it before their first question: the same text for everyone, with the
  * period of question records in force, and whether they have acknowledged it.
  */
@@ -717,6 +726,7 @@ export type SecurityEventType =
   | "held_version_rejected"
   | "restoring_period_set"
   | "question_records_period_set"
+  | "link_lifetimes_set"
   | "question_records_viewed"
   | "question_records_exported"
   | "limit_refused";

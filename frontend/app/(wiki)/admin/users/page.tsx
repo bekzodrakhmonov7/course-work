@@ -267,8 +267,8 @@ function InviteModal({
       errorFallback="Failed to send the invitation"
     >
       <p className="text-[13px] text-[#737686]">
-        The wiki emails this address a link that works once, for 72 hours. The person chooses their own name and
-        password.
+        The wiki emails this address a link that works once, for the invitation lifetime in force. The person
+        chooses their own name and password.
       </p>
       <Input label="Email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoFocus />
       <Select

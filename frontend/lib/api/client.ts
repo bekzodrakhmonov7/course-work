@@ -39,6 +39,7 @@ import type {
   InvitationCreatePayload,
   InvitationListed,
   InvitationPublic,
+  LinkLifetimes,
   Me,
   MyHubRole,
   NeedsAttentionEntry,
@@ -289,6 +290,12 @@ export interface ApiClient {
     /** Sets it, 1 to 3650 days, for records made from now on. Resolves with the period as it is now. */
     set(keptDays: number): Promise<QuestionRecordsPeriod>;
   };
+  linkLifetimes: {
+    /** For how many hours an invitation link and a reset link work, for system administrators only. */
+    get(): Promise<LinkLifetimes>;
+    /** Sets both, for links sent from now on. Resolves with the lifetimes as they are now. */
+    set(lifetimes: LinkLifetimes): Promise<LinkLifetimes>;
+  };
   securityEvents: {
     /** The security events, newest first, 50 a page, filtered; for system administrators only. */
     list(filters?: SecurityEventFilters): Promise<SecurityEventsPage>;
@@ -303,7 +310,7 @@ export interface ApiClient {
     /** The invitations that still need attention: pending ones, expired or not. Accepted and revoked ones are absent. */
     list(): Promise<InvitationListed[]>;
     /**
-     * Emails a new link: the one sent before stops working and the 72 hours start anew.
+     * Emails a new link: the one sent before stops working and its lifetime starts anew.
      * Fails, leaving the invitation as it was, when the email cannot be sent.
      */
     resend(invitationId: string): Promise<InvitationPublic>;
@@ -636,6 +643,14 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
         request<QuestionRecordsPeriod>("/admin/question-records-period", {
           method: "PUT",
           body: json({ kept_days: keptDays }),
+        }),
+    },
+    linkLifetimes: {
+      get: () => request<LinkLifetimes>("/admin/link-lifetimes"),
+      set: ({ invitation_hours, reset_link_hours }) =>
+        request<LinkLifetimes>("/admin/link-lifetimes", {
+          method: "PUT",
+          body: json({ invitation_hours, reset_link_hours }),
         }),
     },
     securityEvents: {

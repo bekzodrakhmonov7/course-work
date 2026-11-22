@@ -124,6 +124,7 @@ describe("WikiSidebar", () => {
     );
 
     expect((await screen.findByTitle("Period of restoring")).getAttribute("href")).toBe("/admin/period-of-restoring");
+    expect(screen.getByTitle("Link lifetimes").getAttribute("href")).toBe("/admin/link-lifetimes");
 
     cleanup();
     localStorage.clear();
@@ -131,6 +132,7 @@ describe("WikiSidebar", () => {
 
     expect(await screen.findByTitle("Docs")).toBeTruthy();
     expect(screen.queryByTitle("Period of restoring")).toBeNull();
+    expect(screen.queryByTitle("Link lifetimes")).toBeNull();
   });
 
   it("links a system administrator to the indexing overview, and a hub administrator to nothing of the kind", async () => {

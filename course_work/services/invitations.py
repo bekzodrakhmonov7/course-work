@@ -7,7 +7,7 @@ the database keeps only a hash of its token (ADR-0006).
 
 import uuid
 from collections.abc import Callable
-from datetime import datetime, timedelta
+from datetime import datetime
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -19,9 +19,8 @@ from course_work.models import GlobalRole, Invitation, InvitationStatus, User
 from course_work.password_rule import check_password
 from course_work.security import hash_link_token, hash_password, new_link_token
 from course_work.security_events import EventType, ObjectType
+from course_work.services.link_lifetimes import link_lifetimes
 from course_work.services.mail import Mailer, MailError, link_email
-
-INVITATION_LIFETIME = timedelta(hours=72)
 
 # The page of the frontend an invitation link opens.
 ACCEPT_INVITATION_PATH = "/accept-invitation"
@@ -111,7 +110,7 @@ class Invitations:
             role=role,
             token_hash=hash_link_token(token),
             invited_by_id=sender_id,
-            expires_at=self._now() + INVITATION_LIFETIME,
+            expires_at=self._now() + (await link_lifetimes(self._session)).invitation,
         )
         self._session.add(invitation)
         try:
@@ -151,7 +150,7 @@ class Invitations:
         return invitation.expires_at <= self._now()
 
     async def resend(self, invitation_id: uuid.UUID, *, sender: User) -> Invitation:
-        """Email the invitation's address a new link, good for 72 hours from now.
+        """Email the invitation's address a new link, good for the invitation lifetime in force from now.
 
         The link sent before stops working, and `sender` becomes who sent the
         invitation. If the email cannot be sent, the invitation is as it was:
@@ -163,7 +162,7 @@ class Invitations:
 
         token = new_link_token()
         invitation.token_hash = hash_link_token(token)
-        invitation.expires_at = self._now() + INVITATION_LIFETIME
+        invitation.expires_at = self._now() + (await link_lifetimes(self._session)).invitation
         invitation.invited_by_id = sender_id
         await self._session.flush()
         await self._email_link(

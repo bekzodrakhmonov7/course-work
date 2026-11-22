@@ -60,6 +60,7 @@ const TYPES: Record<SecurityEventType, string> = {
   held_version_rejected: "Held version rejected",
   restoring_period_set: "Period of restoring set",
   question_records_period_set: "Period of question records set",
+  link_lifetimes_set: "Link lifetimes set",
   question_records_viewed: "Question records viewed",
   question_records_exported: "Question records exported",
   limit_refused: "Refused by a limit",

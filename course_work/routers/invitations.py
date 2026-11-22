@@ -44,7 +44,7 @@ async def resend_invitation(
     invitations: Invitations = Depends(get_invitations),
     current_user: User = Depends(require_admin),
 ) -> Invitation:
-    """Emails a new link; the one sent before stops working and the 72 hours start anew."""
+    """Emails a new link; the one sent before stops working and its lifetime starts anew."""
     return await invitations.resend(invitation_id, sender=current_user)
 
 

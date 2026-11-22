@@ -24,6 +24,12 @@ from course_work.services.ai.model_giver import INSTALLATION_DEFAULT
 from course_work.services.ai.providers import Location, Purpose
 from course_work.services.attachments import is_image, is_searchable
 from course_work.services.indexing import IndexStatus
+from course_work.services.link_lifetimes import (
+    INVITATION_HOURS_AT_LEAST,
+    INVITATION_HOURS_AT_MOST,
+    RESET_LINK_HOURS_AT_LEAST,
+    RESET_LINK_HOURS_AT_MOST,
+)
 from course_work.services.pages import (
     RESTORABLE_DAYS_AT_LEAST,
     RESTORABLE_DAYS_AT_MOST,
@@ -182,6 +188,14 @@ class QuestionRecordsPeriodPublic(BaseModel):
     """For how many days a question record is kept, as system administrators read and set it: 1 to 3650 whole days."""
 
     kept_days: int = Field(strict=True, ge=KEPT_DAYS_AT_LEAST, le=KEPT_DAYS_AT_MOST)
+
+
+class LinkLifetimesPublic(BaseModel):
+    """How long an emailed link works, as system administrators read and set them: an invitation link 1 to 720 whole
+    hours, a reset link 1 to 24."""
+
+    invitation_hours: int = Field(strict=True, ge=INVITATION_HOURS_AT_LEAST, le=INVITATION_HOURS_AT_MOST)
+    reset_link_hours: int = Field(strict=True, ge=RESET_LINK_HOURS_AT_LEAST, le=RESET_LINK_HOURS_AT_MOST)
 
 
 class InvitationCreate(BaseModel):

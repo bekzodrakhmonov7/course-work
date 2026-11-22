@@ -41,7 +41,7 @@ export default function ForgotPasswordPage() {
         <p role="status" className="w-full text-center text-sm text-[#0F172A]">
           If this email address belongs to a user, we have sent it a link to set a new password.
         </p>
-        <p className="mt-2 w-full text-center text-sm text-[#6B7280]">The link works once, for one hour.</p>
+        <p className="mt-2 w-full text-center text-sm text-[#6B7280]">The link works once, until the time the email names.</p>
         <BackToSignIn />
       </SignedOutCard>
     );

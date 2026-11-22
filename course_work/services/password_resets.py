@@ -1,7 +1,7 @@
 """Password resets: how a user who forgot their password sets a new one.
 
 The user asks with their email address and the wiki emails them a single-use
-link that lives one hour. As with an invitation, the link reaches the person
+link that lives one hour, or as long as a system administrator set. As with an invitation, the link reaches the person
 only by email and the database keeps only a hash of its token (ADR-0006).
 """
 
@@ -20,13 +20,13 @@ from course_work.models import PasswordReset, User
 from course_work.password_rule import check_password
 from course_work.security import hash_link_token, hash_password, new_link_token
 from course_work.security_events import EventType, ObjectType
+from course_work.services.link_lifetimes import link_lifetimes
 from course_work.services.lockouts import Lockouts
 from course_work.services.mail import Mailer, MailError, link_email
 from course_work.services.two_step_sign_in import forget_remembered_browsers
 
 logger = logging.getLogger(__name__)
 
-RESET_LINK_LIFETIME = timedelta(hours=1)
 # A user is emailed at most one link in this time. Without it, whoever knows an
 # address could void each link before its owner opens it, and fill their inbox.
 RESET_LINK_INTERVAL = timedelta(minutes=1)
@@ -85,12 +85,13 @@ class PasswordResets:
             if user is None or not user.is_active:
                 return
             current = await self._session.get(PasswordReset, user.id)
-            if current is not None and current.expires_at - RESET_LINK_LIFETIME > self._now() - RESET_LINK_INTERVAL:
+            if current is not None and current.sent_at > self._now() - RESET_LINK_INTERVAL:
                 # They were emailed a link a moment ago, and it stays the one that works.
                 return
             token = new_link_token()
-            expires_at = self._now() + RESET_LINK_LIFETIME
-            current_link = {"token_hash": hash_link_token(token), "expires_at": expires_at}
+            sent_at = self._now()
+            expires_at = sent_at + (await link_lifetimes(self._session)).reset_link
+            current_link = {"token_hash": hash_link_token(token), "sent_at": sent_at, "expires_at": expires_at}
             # A user has one reset link at a time: asking again replaces it.
             await self._session.execute(
                 insert(PasswordReset)

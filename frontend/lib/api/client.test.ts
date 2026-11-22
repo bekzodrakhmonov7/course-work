@@ -639,6 +639,20 @@ describe("createApiClient: auth", () => {
     expect(JSON.parse(init.body as string)).toEqual({ kept_days: 90 });
   });
 
+  it("reads and sets how long an invitation link and a reset link work", async () => {
+    const lifetimes = { invitation_hours: 24, reset_link_hours: 2 };
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => jsonResponse(lifetimes));
+    const { client } = makeClient(fetchMock);
+
+    expect(await client.linkLifetimes.get()).toEqual(lifetimes);
+    expect(lastRequest(fetchMock)).toMatchObject({ url: "/api/admin/link-lifetimes", init: { method: "GET" } });
+
+    expect(await client.linkLifetimes.set(lifetimes)).toEqual(lifetimes);
+    const { url, init } = lastRequest(fetchMock);
+    expect([url, init.method]).toEqual(["/api/admin/link-lifetimes", "PUT"]);
+    expect(JSON.parse(init.body as string)).toEqual(lifetimes);
+  });
+
   it("reads the security events with only the filters given", async () => {
     const page = { events: [], page: 2, pages: 2, total: 51 };
     const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => jsonResponse(page));
