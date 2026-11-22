@@ -112,6 +112,8 @@ async def stream_chat_response(
         end=QuestionEnd.stopped,
     )
 
+    kept = False  # whether the record is committed, with the answer if one is kept
+
     try:
         result = await session.scalars(
             select(ChatMessage)
@@ -178,16 +180,14 @@ async def stream_chat_response(
             return
         if reason is not None:
             full_response = record.answer = NOT_FOUND_SENTENCE.format(hub=hub_name)
-            event = ChatStreamEvent(type="token", content=full_response)
-            yield f"data: {event.model_dump_json()}\n\n"
+            record.end, record.reason = QuestionEnd.not_found, reason
         else:
             # The numbers are read once the answer is whole: one may arrive split across tokens.
             record.named, record.invented = passage_numbers(full_response, len(sources))
             named = [sources[n - 1].model_copy(update={"number": n}) for n in record.named]
             sent_sources = [source.model_dump(mode="json") for source in named]
             grounded = bool(record.named)
-            marked = [s.model_dump(mode="json") for s in await mark_outdated_and_gone(session, hub_id, named)]
-            yield f"data: {json.dumps({'type': 'sources', 'sources': marked})}\n\n"
+            record.end = QuestionEnd.answered
         assistant_msg = ChatMessage(
             session_id=chat_session.id,
             role=ChatMessageRole.assistant,
@@ -198,29 +198,51 @@ async def stream_chat_response(
             model_name=label and label.name,
             model_location=label and label.location,
         )
-        session.add(assistant_msg)
-        await session.commit()
-        await session.refresh(assistant_msg)
+        # The answer is whole: it and its record are kept together, before anything more is sent, and the asker
+        # leaving now cuts neither short. A failed commit keeps neither; the record is then written failed.
+        with anyio.CancelScope(shield=True):
+            await _keep(session, record, started, asked_at, assistant_msg)
+            kept = True
+            await session.refresh(assistant_msg)
 
-        record.end, record.reason = (QuestionEnd.not_found, reason) if reason else (QuestionEnd.answered, None)
+        if reason is not None:
+            event = ChatStreamEvent(type="token", content=full_response)
+            yield f"data: {event.model_dump_json()}\n\n"
+        else:
+            marked = [s.model_dump(mode="json") for s in await mark_outdated_and_gone(session, hub_id, named)]
+            yield f"data: {json.dumps({'type': 'sources', 'sources': marked})}\n\n"
         event = ChatStreamEvent(type="done", message_id=assistant_msg.id, grounded=grounded, model=label)
         yield f"data: {event.model_dump_json()}\n\n"
 
     except Exception:
         logger.exception("Chat streaming error")
-        record.end = QuestionEnd.failed
+        if not kept:
+            record.end = QuestionEnd.failed
         yield f"data: {json.dumps({'type': 'error', 'content': 'An internal error occurred. Please try again.'})}\n\n"
     finally:
-        # Also when the asker leaves: the stream is then cancelled, or closed where it stood.
-        with anyio.CancelScope(shield=True):
-            record.took_ms = round((time.monotonic() - started) * 1000)
-            # A stopped or failed answer, whose numbers were not read yet, is read as far as it arrived.
-            if record.named is None and record.end != QuestionEnd.not_found:
-                record.named, record.invented = passage_numbers(record.answer, len(record.found))
-            await session.rollback()  # a failure may have left the transaction unusable
-            record.kept_until = asked_at + timedelta(days=await kept_days(session))
-            session.add(record)
-            await session.commit()
+        # Also when the asker leaves: the stream is then cancelled, or closed where it stood. Only a question that
+        # stopped or failed before its answer was kept is written here.
+        if not kept:
+            with anyio.CancelScope(shield=True):
+                # A stopped or failed answer, whose numbers were not read yet, is read as far as it arrived.
+                if record.named is None:
+                    record.named, record.invented = passage_numbers(record.answer, len(record.found))
+                await session.rollback()  # a failure may have left the transaction unusable
+                await _keep(session, record, started, asked_at)
+
+
+async def _keep(
+    session: AsyncSession, record: QuestionRecord, started: float, asked_at: datetime, *with_it: ChatMessage
+) -> None:
+    """Commit the question record, and the answer kept with it if any, in one transaction; a failure rolls back both."""
+    record.took_ms = round((time.monotonic() - started) * 1000)
+    record.kept_until = asked_at + timedelta(days=await kept_days(session))
+    session.add_all([*with_it, record])
+    try:
+        await session.commit()
+    except Exception:
+        await session.rollback()
+        raise
 
 
 @router.get("/sessions", response_model=list[ChatSessionPublic])
