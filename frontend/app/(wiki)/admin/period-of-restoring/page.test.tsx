@@ -54,17 +54,17 @@ describe("PeriodOfRestoringPage", () => {
     renderWithApi(<PeriodOfRestoringPage />, api);
     const input = (await screen.findByLabelText(KEPT)) as HTMLInputElement;
     const saveKept = () => fireEvent.click(screen.getByRole("button", { name: "Save the period of question records" }));
-    expect(input.value).toBe("180");
+    expect(input.value).toBe("365");
 
     fireEvent.change(input, { target: { value: "3651" } });
     saveKept();
     expect(await screen.findByText("Enter a whole number of days from 1 to 3650.")).toBeTruthy();
-    expect(api.state.questionRecordsKeptDays).toBe(180);
-
-    fireEvent.change(input, { target: { value: "365" } });
-    saveKept();
-    expect(await screen.findByText("The record of a question asked from now on is kept for 365 days.")).toBeTruthy();
     expect(api.state.questionRecordsKeptDays).toBe(365);
+
+    fireEvent.change(input, { target: { value: "730" } });
+    saveKept();
+    expect(await screen.findByText("The record of a question asked from now on is kept for 730 days.")).toBeTruthy();
+    expect(api.state.questionRecordsKeptDays).toBe(730);
     expect(api.state.restorableDays).toBe(30);
   });
 

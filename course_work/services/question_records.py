@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 
 # For how many days a question record is kept, counted from when the question was asked,
 # until a system administrator sets another period.
-KEPT_DAYS = 180
+KEPT_DAYS = 365
 # The bounds of the period a system administrator sets.
 KEPT_DAYS_AT_LEAST = 1
 KEPT_DAYS_AT_MOST = 3650

@@ -48,10 +48,10 @@ describe("the fake API holds the period of restoring as the server does", () => 
     expect(await as(root).periodOfRestoring.get()).toEqual({ restorable_days: 365 });
   });
 
-  it("holds for how many days a question record is kept: 180 until set, 1 to 3650, a system administrator's only", async () => {
+  it("holds for how many days a question record is kept: 365 until set, 1 to 3650, a system administrator's only", async () => {
     const { as, root, hubAdministrator } = wiki();
 
-    expect(await as(root).questionRecordsPeriod.get()).toEqual({ kept_days: 180 });
+    expect(await as(root).questionRecordsPeriod.get()).toEqual({ kept_days: 365 });
     await expect(as(hubAdministrator).questionRecordsPeriod.get()).rejects.toMatchObject({ status: 403 });
     await expect(as(hubAdministrator).questionRecordsPeriod.set(7)).rejects.toMatchObject({ status: 403 });
     for (const days of [0, 3651, 1.5]) {

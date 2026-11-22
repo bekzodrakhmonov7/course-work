@@ -52,7 +52,7 @@ function renderChat({
   storedSources = null,
   storedModel = null,
   acknowledged = true,
-  keptDays = 180,
+  keptDays = 365,
   noticeReadAfter,
 }: {
   archived: boolean;
@@ -654,7 +654,7 @@ describe("ChatScreen", () => {
     it('shows the notice as it is now when the period changed while it was shown, and records "I understand" of that one', async () => {
       const { api } = renderChat({ archived: false, open: true, acknowledged: false });
       const shown = await screen.findByRole("region", { name: "Before you ask" });
-      expect(within(shown).getByText(/kept as a record for 180 days/)).toBeTruthy();
+      expect(within(shown).getByText(/kept as a record for 365 days/)).toBeTruthy();
       api.state.questionRecordsKeptDays = 30;
 
       fireEvent.click(within(shown).getByRole("button", { name: "I understand" }));
