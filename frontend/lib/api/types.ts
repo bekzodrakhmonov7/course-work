@@ -481,6 +481,15 @@ export interface QuestionRecordFilters {
   page?: number;
 }
 
+/** The formats a hub's records are exported in. */
+export type QuestionRecordsFormat = "csv" | "json";
+
+/** A downloaded export of a hub's records, with the file name the server gave it. */
+export interface QuestionRecordsExport {
+  blob: Blob;
+  filename: string;
+}
+
 /** A deleted page as the list of deleted pages shows it. */
 export interface DeletedPagePublic {
   id: string;
@@ -702,6 +711,7 @@ export type SecurityEventType =
   | "restoring_period_set"
   | "question_records_period_set"
   | "question_records_viewed"
+  | "question_records_exported"
   | "limit_refused";
 export type SecurityEventObject = "provider" | "hub" | "user" | "invitation" | "page_version" | "attachment_version";
 export type SecurityEventOutcome = "success" | "failure" | "refused";

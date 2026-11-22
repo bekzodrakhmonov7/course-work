@@ -60,6 +60,7 @@ const TYPES: Record<SecurityEventType, string> = {
   restoring_period_set: "Period of restoring set",
   question_records_period_set: "Period of question records set",
   question_records_viewed: "Question records viewed",
+  question_records_exported: "Question records exported",
   limit_refused: "Refused by a limit",
 };
 const OUTCOMES: Record<SecurityEventOutcome, string> = {

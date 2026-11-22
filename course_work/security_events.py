@@ -99,6 +99,7 @@ DETAILS: dict[EventType, dict[str, type]] = {
     EventType.question_records_period_set: {"days": int},
     # The filters of the page read, never more.
     EventType.question_records_viewed: {"end": QuestionEnd, "from": date, "to": date, "page": int},
+    EventType.question_records_exported: {"format": str},
     # A question too long also gives its length, never its text.
     EventType.limit_refused: {"limit": Limit, "length": int},
 }

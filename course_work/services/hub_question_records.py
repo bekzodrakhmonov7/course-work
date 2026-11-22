@@ -5,7 +5,10 @@ query asks for the hub's records alone and is joined to no user and no chat sess
 their page or attachment as it is now.
 """
 
-from dataclasses import dataclass
+import csv
+import io
+import json
+from dataclasses import dataclass, fields
 from datetime import UTC, date, datetime, time, timedelta
 from math import ceil
 from uuid import UUID
@@ -103,6 +106,33 @@ async def records_page(
         )
     )
     return RecordsPage(records=await served(session, records), page=page, pages=ceil(total / PER_PAGE), total=total)
+
+
+async def every_record(session: AsyncSession, hub_id: UUID) -> list[ServedRecord]:
+    """Every record of the hub still kept, newest first, as an export holds them."""
+    records = await session.scalars(
+        select(QuestionRecord)
+        .where(QuestionRecord.hub_id == hub_id)
+        .order_by(QuestionRecord.asked_at.desc(), QuestionRecord.id.desc())
+    )
+    return await served(session, list(records))
+
+
+def as_csv(rows: list[dict]) -> bytes:
+    """The records as CSV, one row per record, its lists written as JSON text, in UTF-8 with a BOM so that a
+    spreadsheet reads Lithuanian letters. `rows` are the records as JSON objects, all with the same keys."""
+    out = io.StringIO()
+    writer = csv.writer(out)
+    writer.writerow(CSV_FIELDS)
+    for row in rows:
+        writer.writerow(
+            json.dumps(row[field], ensure_ascii=False) if isinstance(row[field], list) else row[field]
+            for field in CSV_FIELDS
+        )
+    return out.getvalue().encode("utf-8-sig")
+
+
+CSV_FIELDS = [field.name for field in fields(ServedRecord)]
 
 
 async def served(session: AsyncSession, records: list[QuestionRecord]) -> list[ServedRecord]:

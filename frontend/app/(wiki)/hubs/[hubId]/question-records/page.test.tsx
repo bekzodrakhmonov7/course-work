@@ -136,6 +136,40 @@ describe("the Question records screen", () => {
     expect(screen.getByRole("button", { name: "Kas yra atostogos?" })).toBeTruthy();
   });
 
+  it.each(["CSV", "JSON"] as const)("downloads every record as %s, one question_records_exported event", async (format) => {
+    const { api, hubId } = hubWithRecords("admin");
+    const saved: { blob: Blob; name: string }[] = [];
+    // jsdom makes no object URLs and saves nothing; a download is a click on a link with a file name.
+    Object.assign(URL, {
+      createObjectURL: (blob: Blob) => (saved.push({ blob, name: "" }), "blob:test/records"),
+      revokeObjectURL: vi.fn(),
+    });
+    const click = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(function (this: HTMLAnchorElement) {
+        saved[saved.length - 1].name = this.download;
+      });
+
+    render(api);
+    fireEvent.click(await screen.findByRole("button", { name: `Export ${format}` }));
+
+    await waitFor(() => expect(click).toHaveBeenCalledTimes(1));
+    const extension = format.toLowerCase();
+    expect(saved[0].name).toBe(`question-records-${hubId}.${extension}`);
+    // jsdom's Blob has no `text()`.
+    const text = await new Promise<string>((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result as string);
+      reader.readAsText(saved[0].blob);
+    });
+    expect(text).toContain("How do I book leave?");
+    expect(text).toContain("Kas yra atostogos?");
+    expect(text.indexOf("How do I book leave?")).toBeLessThan(text.indexOf("Kas yra atostogos?"));
+    const exported = api.state.securityEvents.filter((e) => e.type === "question_records_exported");
+    expect(exported.map((e) => [e.hub?.id, e.details])).toEqual([[hubId, { format: extension }]]);
+    click.mockRestore();
+  });
+
   it.each<HubRole>(["editor", "viewer"])("sends a member with hub role %s back to the hub, with no link", async (role) => {
     const { api, hubId } = hubWithRecords(role);
 
@@ -145,5 +179,6 @@ describe("the Question records screen", () => {
     expect(sidebarLink()).toBeNull();
     expect(screen.queryByRole("table", { name: "Question records" })).toBeNull();
     await expect(api.questionRecords.list(hubId)).rejects.toMatchObject({ status: 403 });
+    await expect(api.questionRecords.export(hubId, "json")).rejects.toMatchObject({ status: 403 });
   });
 });

@@ -2,6 +2,9 @@
 
 import { useState } from "react";
 import { useParams } from "next/navigation";
+import { triggerBlobDownload } from "@/components/attachments/download";
+import { signedIn } from "@/components/attachments/signed-in";
+import { useApi } from "@/components/auth-provider";
 import { useActiveHub, useRequireAccess, WikiTopbar } from "@/components/shell";
 import { Button } from "@/components/ui/button";
 import { ErrorBanner } from "@/components/ui/error-banner";
@@ -9,8 +12,9 @@ import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import { Table, Tbody, Td, Th, Thead, Tr } from "@/components/ui/table";
+import { useAsyncAction } from "@/components/ui/use-async-action";
 import { useResource } from "@/components/ui/use-resource";
-import type { QuestionEnd, QuestionRecordPublic } from "@/lib/api";
+import type { QuestionEnd, QuestionRecordPublic, QuestionRecordsFormat } from "@/lib/api";
 import { howMany } from "@/lib/deleted-pages";
 import { canSeeQuestionRecords } from "@/lib/permissions";
 import { formatDay } from "@/lib/utils";
@@ -41,6 +45,15 @@ export default function QuestionRecordsPage() {
   const [to, setTo] = useState("");
   const [page, setPage] = useState(1);
   const [open, setOpen] = useState<string | null>(null);
+  const api = useApi();
+  // Every record of the hub still kept, downloaded under the name the server gives the file.
+  const exporting = useAsyncAction(
+    async (format: QuestionRecordsFormat) => {
+      const { blob, filename } = await signedIn(api).questionRecords.export(hubId, format);
+      triggerBlobDownload(blob, filename);
+    },
+    { fallback: "Failed to export the question records" }
+  );
 
   const records = useResource(
     (client) =>
@@ -73,12 +86,27 @@ export default function QuestionRecordsPage() {
       />
       <main className="flex-1 overflow-y-auto px-6 py-6">
         <div className="mx-auto max-w-6xl space-y-4">
-          <div>
-            <h1 className="text-2xl font-semibold text-[#0B1C30]">Question records</h1>
-            <p className="mt-1 text-[13px] text-[#737686]">
-              Every question asked here and what the assistant answered, newest first. Who asked is never shown.
-            </p>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h1 className="text-2xl font-semibold text-[#0B1C30]">Question records</h1>
+              <p className="mt-1 text-[13px] text-[#737686]">
+                Every question asked here and what the assistant answered, newest first. Who asked is never shown.
+              </p>
+            </div>
+            <div className="flex gap-2">
+              {(["csv", "json"] as const).map((format) => (
+                <Button
+                  key={format}
+                  variant="secondary"
+                  disabled={exporting.pending}
+                  onClick={() => void exporting.run(format)}
+                >
+                  {`Export ${format.toUpperCase()}`}
+                </Button>
+              ))}
+            </div>
           </div>
+          {exporting.error && <ErrorBanner message={exporting.error} />}
 
           <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
             <Select

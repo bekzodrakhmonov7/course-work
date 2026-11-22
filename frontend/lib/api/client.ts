@@ -4,6 +4,8 @@ import type {
   SecurityEventFilters,
   QuestionRecordFilters,
   QuestionRecordsPage,
+  QuestionRecordsExport,
+  QuestionRecordsFormat,
   SecurityEventsPage,
   Usage,
   UsagePeriod,
@@ -210,6 +212,8 @@ export interface ApiClient {
   questionRecords: {
     /** The hub's question records, newest first, 50 a page, filtered; hub administrators only, archived hub or not. */
     list(hubId: string, filters?: QuestionRecordFilters): Promise<QuestionRecordsPage>;
+    /** Every record of the hub still kept, newest first, as a CSV or JSON file; hub administrators only. */
+    export(hubId: string, format: QuestionRecordsFormat): Promise<QuestionRecordsExport>;
   };
   attachments: {
     upload(hubId: string, pageId: string, file: File): Promise<AttachmentPublic>;
@@ -554,6 +558,11 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
       list: (hubId, filters = {}) => {
         const query = queryOf(filters);
         return request<QuestionRecordsPage>(`/hubs/${hubId}/question-records${query ? `?${query}` : ""}`);
+      },
+      export: async (hubId, format) => {
+        const res = await send(`/hubs/${hubId}/question-records/export?format=${format}`);
+        const named = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") ?? "");
+        return { blob: await res.blob(), filename: named?.[1] ?? `question-records.${format}` };
       },
     },
     attachments: {

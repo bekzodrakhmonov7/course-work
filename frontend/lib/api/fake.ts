@@ -354,6 +354,17 @@ export function fakeQuestionRecord(overrides: Partial<QuestionRecordPublic> = {}
   };
 }
 
+/** A hub's records as the server exports them in CSV: one row each, lists as JSON text, UTF-8 with a BOM. */
+function recordsAsCsv(records: QuestionRecordPublic[]): string {
+  const fields = Object.keys(fakeQuestionRecord()) as (keyof QuestionRecordPublic)[];
+  const cell = (value: unknown) => {
+    const text = value === null ? "" : Array.isArray(value) ? JSON.stringify(value) : String(value);
+    return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
+  };
+  const rows = [fields.join(","), ...records.map((r) => fields.map((f) => cell(r[f])).join(","))];
+  return `﻿${rows.join("\r\n")}\r\n`;
+}
+
 /** The answer to a question that ends "not found", as the server streams it: the sentence alone, with no sources. */
 export function notFoundAnswer(hubName: string): ChatStreamEvent[] {
   return [{ type: "token", content: `I couldn't find an answer to this in the "${hubName}" hub.` }, { type: "done" }];
@@ -646,6 +657,26 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
   };
   const requireHubAdministrator = (hubId: string): void => {
     if (requireMember(hubId).role !== "admin") throw new ApiError("Insufficient hub role", 403);
+  };
+  /** Records the signed-in hub administrator's viewing or export of the hub's question records. */
+  const recordsRead = (
+    hubId: string,
+    type: "question_records_viewed" | "question_records_exported",
+    details: Record<string, string | number>
+  ): void => {
+    const by = requireUser();
+    state.securityEvents.push({
+      occurred_at: new Date().toISOString(),
+      type,
+      actor: { id: by.id, name: by.full_name || by.email, email: by.email },
+      actor_email: null,
+      object_type: null,
+      object_id: null,
+      hub: { id: hubId, name: hub(hubId).name },
+      outcome: "success",
+      source_address: "127.0.0.1",
+      details,
+    });
   };
   /** Whether the page is deleted: out of view, as a page that does not exist. */
   const isDeleted = (p: PagePublic): boolean => p.id in state.deletedPages;
@@ -1621,8 +1652,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     },
     questionRecords: {
       list: async (hubId, filters = {}) => {
-        const member = requireMember(hubId);
-        if (member.role !== "admin") throw new ApiError("Insufficient hub role", 403);
+        requireHubAdministrator(hubId);
         const page = filters.page ?? 1;
         const matching = (state.questionRecords[hubId] ?? []).filter(
           (r) =>
@@ -1630,27 +1660,25 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
             (!filters.from || r.asked_on >= filters.from) &&
             (!filters.to || r.asked_on <= filters.to)
         );
-        const by = requireUser();
         const details: Record<string, string | number> = { page };
         for (const name of ["end", "from", "to"] as const) if (filters[name]) details[name] = filters[name];
-        state.securityEvents.push({
-          occurred_at: new Date().toISOString(),
-          type: "question_records_viewed",
-          actor: { id: by.id, name: by.full_name || by.email, email: by.email },
-          actor_email: null,
-          object_type: null,
-          object_id: null,
-          hub: { id: hubId, name: hub(hubId).name },
-          outcome: "success",
-          source_address: "127.0.0.1",
-          details,
-        });
+        recordsRead(hubId, "question_records_viewed", details);
         return {
           records: structuredClone(matching.slice((page - 1) * 50, page * 50)),
           page,
           pages: Math.ceil(matching.length / 50),
           total: matching.length,
         };
+      },
+      export: async (hubId, format) => {
+        requireHubAdministrator(hubId);
+        const records = state.questionRecords[hubId] ?? [];
+        recordsRead(hubId, "question_records_exported", { format });
+        const filename = `question-records-${hubId}.${format}`;
+        if (format === "json") {
+          return { blob: new Blob([JSON.stringify(records)], { type: "application/json" }), filename };
+        }
+        return { blob: new Blob([recordsAsCsv(records)], { type: "text/csv; charset=utf-8" }), filename };
       },
     },
     needsAttention: {
