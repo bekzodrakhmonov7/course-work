@@ -15,6 +15,7 @@ from sqlalchemy import delete, select
 
 from course_work.deps import get_search_index
 from course_work.models import ChatMessage, ChatSession, QuestionRecord
+from course_work.routers import chat
 from course_work.services.rag.ai_retrieval import PROMPT_VERSION
 from tests.api import WikiClient, add_first_system_administrator, add_user, auth_header, login, run_the_worker
 from tests.fakes import make_search_index
@@ -254,10 +255,10 @@ async def test_a_question_whose_model_fails_ends_failed_with_what_had_arrived(cl
 
 
 async def ask_and_leave(
-    client: WikiClient, token: str, session_id: str, question: str, at: str = "token"
+    client: WikiClient, token: str, session_id: str, question: str, at: str = "token", sent: list | None = None
 ) -> list[dict]:
     """Ask, and leave as soon as an event of the type `at` arrives (by default the first part of the answer), as the
-    browser does when the asker stops it or closes the page.
+    browser does when the asker stops it or closes the page. Each part of the body that arrives is added to `sent`.
 
     Goes to the application itself: the test client reads every answer to its end. Returns the events that came.
     """
@@ -275,6 +276,8 @@ async def ask_and_leave(
     async def send(message):
         nonlocal body
         body += message.get("body", b"")
+        if sent is not None and message.get("body"):
+            sent.append(message["body"].decode())
         if f'"type": "{at}"'.encode() in body or f'"type":"{at}"'.encode() in body:
             arrived.set()
 
@@ -397,6 +400,39 @@ async def test_an_asker_who_leaves_at_the_sentence_of_not_found_keeps_it_and_the
     [record] = await records(client)
     assert (record.end, record.reason, record.answer) == ("not_found", "unrelated", events[0]["content"])
     assert await stored(client, token, session_id) == [("user", "handbook text"), ("assistant", events[0]["content"])]
+
+
+async def test_the_sentence_of_not_found_reaches_the_asker_before_it_and_its_record_are_kept(
+    client: WikiClient, monkeypatch
+):
+    await add_first_system_administrator(client, "asker@example.com")
+    token = await login(client, "asker@example.com")
+    hub_id, _ = await add_indexed_page(client, token, "Handbook", "handbook text")
+    session_id = await start_session(client, token, hub_id)
+    client.providers.local.answering.answer = ["[[NOT FOUND: unrelated]]"]
+    sent = []
+    arrived_while_keeping = []
+    kept_days = chat.kept_days
+
+    async def slow_kept_days(session):
+        # Keeping waits up to a second for the sentence to reach the asker.
+        for _ in range(20):
+            if any('"type":"token"' in part for part in sent):
+                break
+            await asyncio.sleep(0.05)
+        arrived_while_keeping.append(list(sent))
+        await asyncio.sleep(0.3)
+        return await kept_days(session)
+
+    monkeypatch.setattr(chat, "kept_days", slow_kept_days)
+
+    await asyncio.wait_for(ask_and_leave(client, token, session_id, "handbook text", at="done", sent=sent), timeout=10)
+
+    [before_keeping] = arrived_while_keeping
+    assert ['"type":"token"' in part for part in before_keeping] == [True]
+    [record] = await records(client)
+    assert record.end == "not_found"
+    assert record.first_words_ms <= record.total_ms
 
 
 async def test_an_answer_that_cannot_be_stored_is_kept_nowhere_the_asker_sees_an_error_and_the_record_ends_failed(

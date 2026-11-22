@@ -19,13 +19,17 @@ TIMED_OUT = "The AI model did not respond in time. Please try again."
 
 
 def chunk(text: str):
-    return type("Chunk", (), {"content": text})()
+    return SimpleNamespace(content=text)
+
+
+def set_waits(monkeypatch, first_token: float, between_tokens: float):
+    monkeypatch.setattr(get_settings(), "answer_first_token_wait_seconds", first_token)
+    monkeypatch.setattr(get_settings(), "answer_between_tokens_wait_seconds", between_tokens)
 
 
 @pytest.fixture
 def waits(monkeypatch):
-    monkeypatch.setattr(get_settings(), "answer_first_token_wait_seconds", 0.3)
-    monkeypatch.setattr(get_settings(), "answer_between_tokens_wait_seconds", 0.3)
+    set_waits(monkeypatch, 0.3, 0.3)
 
 
 async def ask_a_model_that(client: WikiClient, writes) -> list[dict]:
@@ -83,6 +87,42 @@ async def test_a_slow_model_that_never_exceeds_either_wait_answers_normally(clie
     assert events[-1]["type"] == "done"
     [record] = await records(client)
     assert record.end == "answered"
+
+
+async def test_a_chunk_without_text_first_leaves_the_first_token_wait_for_the_first_words(
+    client: WikiClient, monkeypatch
+):
+    # Such as the chunk naming only the role that OpenAI sends first.
+    set_waits(monkeypatch, first_token=1.0, between_tokens=0.2)
+
+    async def role_first(messages):
+        yield chunk("")
+        await asyncio.sleep(0.5)
+        yield chunk("The handbook [1]")
+
+    events = await ask_a_model_that(client, role_first)
+
+    assert "".join(e["content"] for e in events if e["type"] == "token") == "The handbook [1]"
+    [record] = await records(client)
+    assert record.end == "answered"
+
+
+async def test_a_model_sending_only_chunks_without_text_past_the_first_token_wait_ends_failed(
+    client: WikiClient, monkeypatch
+):
+    set_waits(monkeypatch, first_token=0.5, between_tokens=0.3)
+
+    async def empty_chunks(messages):
+        for _ in range(20):
+            await asyncio.sleep(0.1)
+            yield chunk("")
+        yield chunk("Too late")
+
+    events = await ask_a_model_that(client, empty_chunks)
+
+    assert events == [{"type": "error", "content": TIMED_OUT}]
+    [record] = await records(client)
+    assert (record.end, record.answer) == ("failed", "")
 
 
 def test_the_model_waits_120_seconds_for_the_first_token_and_60_between_tokens_when_unset():
