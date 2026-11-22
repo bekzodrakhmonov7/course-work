@@ -1,6 +1,6 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createApiClient, parseSseLine } from "./client";
-import { AI_NOTICE_CHANGED, AI_NOTICE_NOT_ACKNOWLEDGED, ApiError, deactivatedUserIn, describeError, isApiError } from "./errors";
+import { ADDRESS_RATE, AI_NOTICE_CHANGED, AI_NOTICE_NOT_ACKNOWLEDGED, ApiError, deactivatedUserIn, describeError, isApiError } from "./errors";
 
 type FetchMock = ReturnType<typeof vi.fn<typeof fetch>>;
 
@@ -271,6 +271,52 @@ describe("createApiClient: errors", () => {
     const err = await client.invitations.create({ email: "ann@example.com" }).catch((e) => e);
     expect(err.code).toBeUndefined();
     expect(deactivatedUserIn(err)).toBeNull();
+  });
+
+  describe("a refusal by a limit", () => {
+    const zone = process.env.TZ;
+    beforeAll(() => {
+      process.env.TZ = "Europe/Vilnius";
+    });
+    afterAll(() => {
+      process.env.TZ = zone;
+    });
+
+    it("says why and until when, the time in the person's own time zone, and keeps the code and the time", async () => {
+      const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
+        jsonResponse(
+          {
+            detail: "Too many requests from your network. Try again at 12:05 UTC.",
+            code: "address_rate",
+            retry_at: "2026-11-22T12:05:00Z",
+          },
+          { status: 429, headers: { "Content-Type": "application/json", "Retry-After": "42" } }
+        )
+      );
+      const { client } = makeClient(fetchMock);
+
+      const err = await client.hubs.get("h1").catch((e) => e);
+      expect(err).toBeInstanceOf(ApiError);
+      expect(err).toMatchObject({
+        status: 429,
+        message: "Too many requests from your network. Try again at 14:05.",
+        code: ADDRESS_RATE,
+        retryAt: "2026-11-22T12:05:00Z",
+      });
+    });
+
+    it("of a code the client does not know keeps the server's sentence", async () => {
+      const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
+        jsonResponse(
+          { detail: "Some new limit. Try again at 12:05 UTC.", code: "a_new_limit", retry_at: "2026-11-22T12:05:00Z" },
+          { status: 429 }
+        )
+      );
+      const { client } = makeClient(fetchMock);
+
+      const err = await client.hubs.get("h1").catch((e) => e);
+      expect(err.message).toBe("Some new limit. Try again at 12:05 UTC.");
+    });
   });
 
   it("falls back to a status message when the error body is not JSON", async () => {

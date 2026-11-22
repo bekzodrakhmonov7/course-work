@@ -605,7 +605,7 @@ export type ChatStreamEvent =
   | { type: "error"; content?: string | null };
 
 /** The kinds of security event the wiki records. */
-export type SecurityEventType = "provider_switched_off" | "provider_switched_on";
+export type SecurityEventType = "provider_switched_off" | "provider_switched_on" | "limit_refused";
 export type SecurityEventOutcome = "success" | "failure" | "refused";
 
 /** A security event as system administrators read it: who, what, how it ended, from where and when. */

@@ -18,6 +18,7 @@ import { displayName, parseApiDate } from "@/lib/utils";
 const TYPES: Record<SecurityEventType, string> = {
   provider_switched_off: "Provider switched off",
   provider_switched_on: "Provider switched on",
+  limit_refused: "Refused by a limit",
 };
 const OUTCOMES: Record<SecurityEventOutcome, string> = {
   success: "Success",
