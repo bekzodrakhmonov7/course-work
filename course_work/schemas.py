@@ -742,6 +742,12 @@ class ChatMessageCreate(BaseModel):
     content: str = Field(min_length=1)
 
 
+class ChatLimits(BaseModel):
+    """What the question box keeps to: the longest question, in characters."""
+
+    question_max_chars: int
+
+
 class ChatSource(BaseModel):
     chunk_id: UUID
     page_id: UUID

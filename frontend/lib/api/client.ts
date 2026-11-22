@@ -14,6 +14,7 @@ import type {
   AttachmentVersionPublic,
   AuthenticatorSetUp,
   AuthenticatorSetUpCompleted,
+  ChatLimits,
   ChatMessageCreatePayload,
   ChatSessionCreatePayload,
   ChatSessionDetailPublic,
@@ -325,6 +326,8 @@ export interface ApiClient {
     acknowledge(shown: Pick<AiNotice, "version" | "kept_days">): Promise<AiNoticeAcknowledgment>;
   };
   chat: {
+    /** What the question box keeps to, as the installation sets it. */
+    limits(): Promise<ChatLimits>;
     listSessions(hubId: string): Promise<ChatSessionPublic[]>;
     createSession(payload: ChatSessionCreatePayload): Promise<ChatSessionPublic>;
     getSession(sessionId: string): Promise<ChatSessionDetailPublic>;
@@ -665,6 +668,7 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
         }),
     },
     chat: {
+      limits: () => request<ChatLimits>("/chat/limits"),
       listSessions: (hubId) =>
         request<ChatSessionPublic[]>(`/chat/sessions?hub_id=${encodeURIComponent(hubId)}`),
       createSession: (payload) =>
@@ -702,6 +706,7 @@ async function errorFromResponse(res: Response): Promise<ApiError> {
     user?: unknown;
     remembered_browser_days?: unknown;
     retry_at?: unknown;
+    questions?: unknown;
   } = {};
   try {
     const parsed: unknown = await res.json();
@@ -721,8 +726,9 @@ async function errorFromResponse(res: Response): Promise<ApiError> {
   };
   // A refusal by a limit the client knows says its time in the person's own time zone.
   const detail = detailMessage(body.detail);
+  const numbers = { questions: typeof body.questions === "number" ? body.questions : undefined };
   const message =
-    limitSentence(refusal.code, refusal.retryAt, detail ?? "") ?? detail ?? defaultMessageForStatus(res.status);
+    limitSentence(refusal.code, refusal.retryAt, numbers) ?? detail ?? defaultMessageForStatus(res.status);
   return new ApiError(message, res.status, undefined, refusal);
 }
 

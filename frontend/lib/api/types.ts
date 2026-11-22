@@ -661,6 +661,12 @@ export interface ChatMessageCreatePayload {
   content: string;
 }
 
+/** What the question box keeps to, as the installation sets it. */
+export interface ChatLimits {
+  /** The longest question, in characters. */
+  question_max_chars: number;
+}
+
 /**
  * One server-sent event while an answer streams: `token`s, then `sources` (the passages the answer named) once it
  * is whole, then exactly one of `done` or `error`. A "not found" answer has no `sources`.
@@ -675,6 +681,7 @@ export type ChatStreamEvent =
 export type SecurityEventType =
   | "provider_switched_off"
   | "provider_switched_on"
+  | "provider_error"
   | "sign_in_succeeded"
   | "sign_in_failed"
   | "lockout_started"

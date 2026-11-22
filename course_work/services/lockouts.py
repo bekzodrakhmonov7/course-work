@@ -8,6 +8,7 @@ import logging
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import Any
+from uuid import UUID
 
 from sqlalchemy import case, delete, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
@@ -49,10 +50,12 @@ class LockedOut(Exception):
 
 
 class UnlockLinkNotValid(Exception):
-    """The link cannot be used. One refusal for every reason, so the answer does not say which."""
+    """The link cannot be used. One refusal for every reason, so the answer does not say which. `user_id` is the user
+    it was emailed to, when it names one, for its security event."""
 
-    def __init__(self) -> None:
+    def __init__(self, user_id: UUID | None = None) -> None:
         super().__init__("This link is no longer valid.")
+        self.user_id = user_id
 
 
 class Lockouts:
@@ -138,9 +141,11 @@ class Lockouts:
             await security_events.record(
                 self._session,
                 EventType.lockout_started,
+                actor=user,
                 actor_email=given,
+                target=user and (ObjectType.user, user.id),
                 outcome=Outcome.refused,
-                details={"failed_sign_ins": FAILED_SIGN_INS_FOR_A_LOCKOUT},
+                details={"failed_sign_ins": FAILED_SIGN_INS_FOR_A_LOCKOUT, "locked_until": started_lockout_until},
             )
         await self._session.commit()
 
@@ -156,9 +161,9 @@ class Lockouts:
             EventType.sign_in_failed,
             actor=user,
             actor_email=email[:_LONGEST_ADDRESS],
-            object=user and (ObjectType.user, user.id),
+            target=user and (ObjectType.user, user.id),
             outcome=Outcome.refused if reason is SignInFailure.locked_out else Outcome.failure,
-            details={"reason": reason, "in_session": in_session or None},
+            details={"reason": reason, "in_session": in_session},
         )
 
     async def record_successful_sign_in(
@@ -170,8 +175,8 @@ class Lockouts:
             self._session,
             EventType.sign_in_succeeded,
             actor=user,
-            object=(ObjectType.user, user.id),
-            details={"recovery_code": recovery_code or None, "remembered_browser": remembered_browser or None},
+            target=(ObjectType.user, user.id),
+            details={"recovery_code": recovery_code, "remembered_browser": remembered_browser},
         )
         await self._forget_failed_sign_ins(user.email)
         await self._session.commit()
@@ -199,13 +204,15 @@ class Lockouts:
         link = await self._session.scalar(
             select(UnlockLink).where(UnlockLink.token_hash == hash_link_token(token)).with_for_update()
         )
-        if link is None or link.expires_at <= self._now():
+        if link is None:
             raise UnlockLinkNotValid()
+        if link.expires_at <= self._now():
+            raise UnlockLinkNotValid(link.user_id)
         user = await self._session.get(User, link.user_id)
         if user is None or not user.is_active:
-            raise UnlockLinkNotValid()
+            raise UnlockLinkNotValid(link.user_id)
         await self.end_lockout_of(user)
-        await security_events.record(self._session, EventType.unlock_link_used, actor=user, object=(ObjectType.user, user.id))
+        await security_events.record(self._session, EventType.unlock_link_used, actor=user, target=(ObjectType.user, user.id))
         await self._session.commit()
 
     async def request_unlock_link(self, *, email: str) -> None:
@@ -258,7 +265,7 @@ class Lockouts:
                 .on_conflict_do_update(index_elements=[UnlockLink.user_id], set_=current_link)
             )
             await security_events.record(
-                self._session, EventType.unlock_link_sent, actor=user, object=(ObjectType.user, user.id)
+                self._session, EventType.unlock_link_sent, actor=user, target=(ObjectType.user, user.id)
             )
             to = user.email
             await self._session.commit()

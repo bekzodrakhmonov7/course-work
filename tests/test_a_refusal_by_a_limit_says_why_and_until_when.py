@@ -59,7 +59,19 @@ async def test_each_refusal_by_the_per_address_limit_is_one_limit_refused_event_
         read = await reader.get("/admin/security-events", params={"type": "limit_refused"}, headers=signed_in(admin))
     assert read.status_code == 200, read.text
     events = read.json()["events"]
-    assert [(e["type"], e["outcome"], e["source_address"], e["details"]) for e in events] == [
-        ("limit_refused", "refused", address, {"limit": "address_rate"}),
-        ("limit_refused", "refused", address, {"limit": "address_rate"}),
+    assert [(e["type"], e["outcome"], e["source_address"], e["details"], e["actor"]) for e in events] == [
+        ("limit_refused", "refused", address, {"limit": "address_rate"}, None),
+        ("limit_refused", "refused", address, {"limit": "address_rate"}, None),
     ]
+
+
+async def test_a_refusal_by_the_per_address_limit_of_someone_signed_in_names_them(client):
+    admin = await add_first_system_administrator(client, "admin@example.com")
+    async with from_elsewhere(client) as someone:
+        someone.headers.update(signed_in(admin))
+        assert (await _past_the_address_limit(someone)).status_code == 429
+
+    async with from_elsewhere(client) as reader:
+        read = await reader.get("/admin/security-events", params={"type": "limit_refused"}, headers=signed_in(admin))
+    [event] = read.json()["events"]
+    assert (event["actor"]["email"], event["details"]) == ("admin@example.com", {"limit": "address_rate"})

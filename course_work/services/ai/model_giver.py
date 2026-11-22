@@ -76,9 +76,9 @@ async def record_change(
         session,
         EventType.hub_model_changed,
         actor=by,
-        object=(ObjectType.hub, hub_id),
+        target=(ObjectType.hub, hub_id),
         hub=hub_id,
-        details={"setting": setting, "before": before, "after": after, "by_system": by is None or None},
+        details={"setting": setting, "before": before, "after": after, "by_system": by is None},
     )
 
 

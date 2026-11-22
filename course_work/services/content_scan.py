@@ -173,7 +173,7 @@ async def _record(
         session,
         event_type,
         actor=by,
-        object=(kind, version.version_id),
+        target=(kind, version.version_id),
         hub=version.hub_id,
         details={
             "version_number": version.version_number,

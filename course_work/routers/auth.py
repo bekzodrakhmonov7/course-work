@@ -215,7 +215,7 @@ async def change_own_password(
     # The count of failed sign-ins goes with it, as on a successful sign-in.
     await lockouts.end_lockout_of(current_user)
     await security_events.record(
-        session, EventType.password_changed, actor=current_user, object=(ObjectType.user, current_user.id)
+        session, EventType.password_changed, actor=current_user, target=(ObjectType.user, current_user.id)
     )
     await session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
@@ -332,7 +332,7 @@ async def forget_all_browsers(
     """Forgets all remembered browsers of the signed-in user: each is asked for a code at its next sign-in."""
     await forget_remembered_browsers(session, current_user)
     await security_events.record(
-        session, EventType.remembered_browsers_forgotten, actor=current_user, object=(ObjectType.user, current_user.id)
+        session, EventType.remembered_browsers_forgotten, actor=current_user, target=(ObjectType.user, current_user.id)
     )
     await session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)

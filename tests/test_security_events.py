@@ -117,7 +117,7 @@ async def test_an_event_of_an_act_that_rolls_back_is_neither_kept_nor_logged(cli
 
     async with client.sessions() as session:
         user = await session.get(User, UUID(wiki["admin"]["id"]))
-        await security_events.record(session, EventType.provider_switched_on, actor=user, object=_cloud(client))
+        await security_events.record(session, EventType.provider_switched_on, actor=user, target=_cloud(client))
         await session.rollback()
 
     assert (await _events(client, signed_in(wiki["admin"])))["events"] == []
@@ -169,16 +169,29 @@ async def test_an_event_refuses_details_outside_its_types_closed_set(client, det
     wiki = await _wiki(client)
 
     with pytest.raises((TypeError, ValueError)):
-        await _record(client, EventType.provider_switched_off, actor=wiki["admin"]["id"], object=_cloud(client), details=details)
+        await _record(client, EventType.provider_switched_off, actor=wiki["admin"]["id"], target=_cloud(client), details=details)
 
     assert (await _events(client, signed_in(wiki["admin"])))["events"] == []
+
+
+async def test_a_detail_that_is_a_value_of_an_enumeration_refuses_free_text(client):
+    wiki = await _wiki(client)
+
+    with pytest.raises(TypeError):
+        await _record(
+            client,
+            EventType.member_removed,
+            actor=wiki["admin"]["id"],
+            target=(ObjectType.hub, wiki["tea"]),
+            details={"role": "What is our leave policy?"},
+        )
 
 
 async def test_an_event_refuses_an_object_given_as_free_text(client):
     wiki = await _wiki(client)
 
     with pytest.raises(TypeError):
-        await _record(client, EventType.provider_switched_off, actor=wiki["admin"]["id"], object=(ObjectType.hub, "Tea"))
+        await _record(client, EventType.provider_switched_off, actor=wiki["admin"]["id"], target=(ObjectType.hub, "Tea"))
 
 
 # ---------- reading them ----------
@@ -187,12 +200,12 @@ async def test_an_event_refuses_an_object_given_as_free_text(client):
 async def test_the_events_are_filtered_by_type_hub_person_outcome_and_period_newest_first(client):
     wiki = await _wiki(client)
     admin = signed_in(wiki["admin"])
-    await _record(client, EventType.provider_switched_off, actor=wiki["admin"]["id"], object=_cloud(client))
+    await _record(client, EventType.provider_switched_off, actor=wiki["admin"]["id"], target=_cloud(client))
     await _record(
         client,
         EventType.provider_switched_on,
         actor=wiki["other"]["id"],
-        object=(ObjectType.hub, wiki["tea"]),
+        target=(ObjectType.hub, wiki["tea"]),
         hub=wiki["tea"],
         outcome=Outcome.refused,
         source_address="10.0.0.7",
@@ -201,7 +214,7 @@ async def test_the_events_are_filtered_by_type_hub_person_outcome_and_period_new
         client,
         EventType.provider_switched_on,
         actor=wiki["admin"]["id"],
-        object=(ObjectType.hub, wiki["starter"]),
+        target=(ObjectType.hub, wiki["starter"]),
         hub=wiki["starter"],
         outcome=Outcome.failure,
     )
@@ -247,9 +260,9 @@ async def test_the_events_come_50_a_page(client):
     async with client.sessions() as session:
         user = await session.get(User, UUID(wiki["admin"]["id"]))
         for _ in range(51):
-            await security_events.record(session, EventType.provider_switched_on, actor=user, object=_cloud(client))
+            await security_events.record(session, EventType.provider_switched_on, actor=user, target=_cloud(client))
         await session.commit()
-    await _record(client, EventType.provider_switched_off, actor=wiki["admin"]["id"], object=_cloud(client))
+    await _record(client, EventType.provider_switched_off, actor=wiki["admin"]["id"], target=_cloud(client))
 
     first = await _events(client, admin)
     second = await _events(client, admin, page=2)

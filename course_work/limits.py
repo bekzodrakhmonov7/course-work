@@ -1,8 +1,9 @@
 """Limits that say why and until when (SR-12): every refusal by a limit has one shape.
 
-HTTP 429 (a question too long: 422) with `{"detail": sentence, "code": the limit, "retry_at": ISO-8601 UTC or null}`
-and, when there is a time to try again, a `Retry-After` header in seconds. The sentence names the time in UTC; a client
-puts in the person's local time from `retry_at`.
+HTTP 429 (a question too long: 422) with `{"detail": sentence, "code": the limit, "retry_at": ISO-8601 UTC or null}`,
+the numbers its sentence names as fields of their own, and, when there is a time to try again, a `Retry-After` header
+in seconds. The sentence names the time in UTC, and the day when it is not today's; a client puts in the person's local
+time from `retry_at` and the numbers from their fields.
 """
 
 import enum
@@ -10,14 +11,6 @@ import math
 from datetime import UTC, datetime, time, timedelta
 
 from fastapi.responses import JSONResponse
-from sqlalchemy import func
-
-from course_work.models import QuestionRecord
-
-# The tokens in and out of the question records summed, a missing count as 0: what a daily limit counts.
-TOKENS_USED = func.coalesce(
-    func.sum(func.coalesce(QuestionRecord.tokens_in, 0) + func.coalesce(QuestionRecord.tokens_out, 0)), 0
-)
 
 
 def utc_day(now: datetime) -> tuple[datetime, datetime]:
@@ -41,27 +34,29 @@ class Limit(str, enum.Enum):
     hub_daily_tokens = "hub_daily_tokens"
 
 
-def refusal(sentence: str, limit: Limit, retry_at: datetime, *, now: datetime) -> JSONResponse:
-    """The refusal by `limit`, with `{time}` in `sentence` put in as the time of `retry_at` in UTC."""
-    retry_at = retry_at.astimezone(UTC)
-    return JSONResponse(
-        status_code=429,
-        content={
-            "detail": sentence.format(time=f"{retry_at:%H:%M} UTC"),
-            "code": limit.value,
-            "retry_at": retry_at.isoformat().replace("+00:00", "Z"),
-        },
-        headers={"Retry-After": str(max(1, math.ceil((retry_at - now).total_seconds())))},
-    )
+# The sentence of each refusal: `{time}` is when to try again, the rest the numbers the refusal is given.
+SENTENCES = {
+    Limit.address_rate: "Too many requests from your network. Try again at {time}.",
+    Limit.question_length: "A question can be at most {longest:,} characters long. This one is {length:,}.",
+    Limit.question_rate: "You have asked {questions} questions in the last minute. You can ask again at {time}.",
+    Limit.user_daily_tokens: "You have used today's allowance of the assistant. You can ask again at {time}.",
+    Limit.hub_daily_tokens: "This hub has used today's allowance of the assistant. You can ask again at {time}.",
+}
 
 
-def length_refusal(longest: int, length: int) -> JSONResponse:
-    """The refusal of a question of `length` characters, past the `longest` a question may be; no time makes it fit."""
+def refusal(limit: Limit, *, retry_at: datetime | None = None, now: datetime | None = None, **numbers: int) -> JSONResponse:
+    """The refusal by `limit`, to try again at `retry_at` as of `now`; none is given for a question too long, which no
+    time makes fit. `numbers` are those the limit's sentence names."""
+    content = {"code": limit.value, "retry_at": None, **numbers}
+    headers = {}
+    when = None
+    if retry_at is not None:
+        retry_at, now = retry_at.astimezone(UTC), now.astimezone(UTC)
+        when = f"{retry_at:%H:%M} UTC" + (" tomorrow" if retry_at.date() > now.date() else "")
+        content["retry_at"] = retry_at.isoformat().replace("+00:00", "Z")
+        headers["Retry-After"] = str(max(1, math.ceil((retry_at - now).total_seconds())))
     return JSONResponse(
-        status_code=422,
-        content={
-            "detail": f"A question can be at most {longest:,} characters long. This one is {length:,}.",
-            "code": Limit.question_length.value,
-            "retry_at": None,
-        },
+        status_code=422 if limit is Limit.question_length else 429,
+        content={"detail": SENTENCES[limit].format(time=when, **numbers), **content},
+        headers=headers,
     )

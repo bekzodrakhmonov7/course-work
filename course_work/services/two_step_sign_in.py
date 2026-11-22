@@ -179,7 +179,7 @@ class TwoStepSignIn:
             self._session,
             EventType.remembered_browsers_period_set,
             actor=by,
-            details={"days": days, "switched_off": days is None or None},
+            details={"days": days, "switched_off": days is None},
         )
         await self._change_settings(remembered_browser_days=days)
 
@@ -271,7 +271,7 @@ class TwoStepSignIn:
             self._session,
             EventType.authenticator_moved if moving else EventType.authenticator_set_up,
             actor=user,
-            object=(ObjectType.user, user.id),
+            target=(ObjectType.user, user.id),
         )
         await self._session.commit()
         if moving:
@@ -306,7 +306,7 @@ class TwoStepSignIn:
         email = user.email
         await self._remove(authenticator, user)
         await security_events.record(
-            self._session, EventType.authenticator_turned_off, actor=user, object=(ObjectType.user, user.id)
+            self._session, EventType.authenticator_turned_off, actor=user, target=(ObjectType.user, user.id)
         )
         await self._session.commit()
         self._notify(
@@ -337,8 +337,8 @@ class TwoStepSignIn:
             self._session,
             EventType.authenticator_reset,
             actor=by,
-            object=(ObjectType.user, user.id),
-            details={"by_command": by is None or None},
+            target=(ObjectType.user, user.id),
+            details={"by_command": by is None},
         )
         await self._session.commit()
         self._notify(
@@ -393,7 +393,7 @@ class TwoStepSignIn:
             self._session,
             EventType.recovery_code_used,
             actor=user,
-            object=(ObjectType.user, user.id),
+            target=(ObjectType.user, user.id),
             details={"left": left},
         )
         are_left = "1 recovery code is left" if left == 1 else f"{left} recovery codes are left"
@@ -458,7 +458,7 @@ class TwoStepSignIn:
         await self._authenticator_proved_by(user, code)
         recovery_codes = await self._issue_recovery_codes(user)
         await security_events.record(
-            self._session, EventType.recovery_codes_renewed, actor=user, object=(ObjectType.user, user.id)
+            self._session, EventType.recovery_codes_renewed, actor=user, target=(ObjectType.user, user.id)
         )
         await self._session.commit()
         return recovery_codes

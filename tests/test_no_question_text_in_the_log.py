@@ -6,7 +6,7 @@ import logging
 import pytest
 from httpx import AsyncClient
 
-from tests.api import add_first_system_administrator, auth_header, login
+from tests.api import add_first_system_administrator, auth_header, login, security_events
 from tests.test_chat import add_indexed_page, sse_events, start_session
 
 QUESTION = "What is the salary of Jane Doe in accounting?"
@@ -65,3 +65,17 @@ async def test_when_a_provider_fails_quoting_the_question_no_question_text_is_lo
     assert events[-1]["type"] == "error"
     assert caplog.records
     assert_no_text_in(caplog.text)
+
+
+async def test_a_failure_of_the_answering_model_is_one_provider_error_event_with_its_provider_and_model_only(
+    client: AsyncClient,
+):
+    token, session_id = await ask(client, "provider-error@test.com")
+    client.providers.local.answering.fail = True
+
+    await send(client, token, session_id)
+
+    [event] = await security_events(client, type="provider_error")
+    assert (event["actor"]["email"], event["hub"]["name"], event["outcome"]) == ("provider-error@test.com", "Pay hub", "failure")
+    assert (event["object_type"], event["object_id"], event["details"]) == ("provider", "local", {"model": "local-answering"})
+    assert_no_text_in(str(event))

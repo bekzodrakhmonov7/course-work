@@ -46,6 +46,9 @@ def _a_request_to(route: APIRoute, hub_id: str) -> dict:
     """What to send `route` so that nothing but hub access can refuse it: a valid body, any ids."""
     path = {field.name: _a_value_of(field.field_info.annotation) for field in route.dependant.path_params}
     request = {"url": route.path.format(**{**path, "hub_id": hub_id})}
+    query = {field.alias: _a_value_of(field.field_info.annotation) for field in route.dependant.query_params if field.field_info.is_required()}
+    if query:
+        request["params"] = query
     for field in route.dependant.body_params:
         if isinstance(field.field_info, params.File):
             request.setdefault("files", {})[field.alias] = ("notes.txt", b"notes", "text/plain")

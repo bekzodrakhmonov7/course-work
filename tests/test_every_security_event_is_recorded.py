@@ -103,7 +103,15 @@ async def test_a_sign_in_refused_during_a_lockout_is_kept_although_it_changes_no
 
     newest, lockout = (await _events(client))[:2]
     assert newest == _event("sign_in_failed", actor_email="nina@example.com", outcome="refused", reason="locked_out")
-    assert lockout == _event("lockout_started", actor_email="nina@example.com", outcome="refused", failed_sign_ins=5)
+    assert lockout == _event(
+        "lockout_started",
+        by="nina@example.com",
+        object_type="user",
+        object_id=nina["id"],
+        outcome="refused",
+        failed_sign_ins=5,
+        locked_until="2026-11-17T09:45:00+00:00",
+    )
 
 
 # ---------- two-step sign-in ----------
@@ -176,6 +184,46 @@ async def test_a_reset_link_sent_and_used_and_a_changed_password_are_recorded(cl
         _event("password_changed", **user),
         _event("password_reset", **user),
         _event("password_reset_link_sent", **user),
+    ]
+
+
+async def test_a_reset_link_that_cannot_be_used_is_a_failed_reset_of_its_user_or_of_nobody(client):
+    await _admin(client)
+    nina = await add_user(client, "nina@example.com")
+    async with from_elsewhere(client) as someone:
+        assert (await someone.post("/auth/password-reset", json={"email": nina["email"]})).status_code == 204
+    token = token_in(client.mailer.sent[-1])
+    client.clock.pass_(hours=1)
+
+    async with from_elsewhere(client) as someone:
+        for used in (token, "no-such-token"):
+            answer = await someone.post("/auth/password-reset/confirm", json={"token": used, "password": NEW_PASSWORD})
+            assert answer.status_code == 410
+
+    assert (await _events(client))[:2] == [
+        _event("password_reset", outcome="failure"),
+        _event("password_reset", by="nina@example.com", object_type="user", object_id=nina["id"], outcome="failure"),
+    ]
+
+
+async def test_an_unlock_link_that_cannot_be_used_is_a_failed_unlock_of_its_user_or_of_nobody(client):
+    await _admin(client)
+    nina = await add_user(client, "nina@example.com")
+    async with from_elsewhere(client) as someone:
+        for _ in range(5):
+            await someone.post("/auth/token", data={"username": nina["email"], "password": WRONG_PASSWORD})
+    async with from_elsewhere(client) as someone:
+        assert (await someone.post("/auth/unlock-link", json={"email": nina["email"]})).status_code == 204
+    token = token_in(client.mailer.sent[-1])
+    client.clock.pass_(minutes=15)
+
+    async with from_elsewhere(client) as someone:
+        for used in (token, "no-such-token"):
+            assert (await someone.post("/auth/unlock", json={"token": used})).status_code == 410
+
+    assert (await _events(client))[:2] == [
+        _event("unlock_link_used", outcome="failure"),
+        _event("unlock_link_used", by="nina@example.com", object_type="user", object_id=nina["id"], outcome="failure"),
     ]
 
 

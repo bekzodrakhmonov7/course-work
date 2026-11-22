@@ -49,37 +49,58 @@ export const HUB_DAILY_TOKENS = "hub_daily_tokens";
 /** The code of the refusal (HTTP 422) of a question longer than a question may be; it has no time to try again. */
 export const QUESTION_LENGTH = "question_length";
 
-/** The longest question, in characters, as the installation's default sets it; the question box blocks past it. */
-export const QUESTION_MAX_CHARS = 2000;
+/** The numbers a refusal by a limit names, each a field of the server's answer. */
+export interface LimitNumbers {
+  /** For `"question_rate"`: how many questions a person may post in a minute. */
+  questions?: number;
+}
 
 /**
  * The sentence of each refusal by a limit the client knows, with the time from which the person may try again in
- * their own time zone; null when the server's sentence lacks what it needs. The server's sentence names the time in UTC.
+ * their own time zone; null when the server's answer lacks a number it needs. The server's sentence names the time in UTC.
  */
-const LIMIT_SENTENCES: Record<string, (time: string, detail: string) => string | null> = {
+const LIMIT_SENTENCES: Record<string, (time: string, numbers: LimitNumbers) => string | null> = {
   [ADDRESS_RATE]: (time) => `Too many requests from your network. Try again at ${time}.`,
-  [QUESTION_RATE]: (time, detail) => {
-    const asked = /You have asked (\d+) questions/.exec(detail)?.[1];
-    return asked ? `You have asked ${asked} questions in the last minute. You can ask again at ${time}.` : null;
-  },
+  [QUESTION_RATE]: (time, { questions }) =>
+    questions === undefined
+      ? null
+      : `You have asked ${questions} questions in the last minute. You can ask again at ${time}.`,
   [USER_DAILY_TOKENS]: (time) => `You have used today's allowance of the assistant. You can ask again at ${time}.`,
   [HUB_DAILY_TOKENS]: (time) => `This hub has used today's allowance of the assistant. You can ask again at ${time}.`,
 };
 
-/**
- * The sentence of a refusal by a limit, the time put in in local time, from the server's sentence `detail`; null for
- * a code it does not know.
- */
-export function limitSentence(code: string | undefined, retryAt: string | null | undefined, detail = ""): string | null {
-  const sentence = code ? LIMIT_SENTENCES[code] : undefined;
-  if (!sentence || !retryAt) return null;
-  const time = new Date(retryAt).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
-  return sentence(time, detail);
+/** The local midnight of the day `days` after that of `moment`, as a time value. */
+const localDay = (moment: Date, days = 0) =>
+  new Date(moment.getFullYear(), moment.getMonth(), moment.getDate() + days).getTime();
+
+/** `retryAt` in the person's own time: its time of day, and "tomorrow" or the date when it is not today. */
+function localTime(retryAt: string): string {
+  const moment = new Date(retryAt);
+  const time = moment.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  const now = new Date();
+  const day = localDay(moment);
+  if (day <= localDay(now)) return time;
+  if (day === localDay(now, 1)) return `${time} tomorrow`;
+  return `${time} on ${moment.toLocaleDateString(undefined, { day: "numeric", month: "long" })}`;
 }
 
-/** A refusal by a limit, as the client makes it from the server's answer and its sentence `detail`. */
-export function limitRefusal(code: string, retryAt: string, detail = ""): ApiError {
-  return new ApiError(limitSentence(code, retryAt, detail) ?? (detail || "Too many requests"), 429, undefined, {
+/**
+ * The sentence of a refusal by a limit, the time put in in local time and the numbers from the server's fields; null
+ * for a code it does not know.
+ */
+export function limitSentence(
+  code: string | undefined,
+  retryAt: string | null | undefined,
+  numbers: LimitNumbers = {}
+): string | null {
+  const sentence = code ? LIMIT_SENTENCES[code] : undefined;
+  if (!sentence || !retryAt) return null;
+  return sentence(localTime(retryAt), numbers);
+}
+
+/** A refusal by a limit, as the client makes it from the server's answer: its sentence `detail` and numbers. */
+export function limitRefusal(code: string, retryAt: string, detail = "", numbers: LimitNumbers = {}): ApiError {
+  return new ApiError(limitSentence(code, retryAt, numbers) ?? (detail || "Too many requests"), 429, undefined, {
     code,
     retryAt,
   });

@@ -340,13 +340,14 @@ describe("createApiClient: errors", () => {
       });
     });
 
-    it("by questions per minute keeps how many were asked and puts in the time in the person's own time zone", async () => {
+    it("by questions per minute takes how many were asked from its field and puts in the time in the person's own time zone", async () => {
       const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
         jsonResponse(
           {
-            detail: "You have asked 20 questions in the last minute. You can ask again at 12:05 UTC.",
+            detail: "A sentence the client does not read numbers from.",
             code: "question_rate",
             retry_at: "2026-11-22T12:05:00Z",
+            questions: 30,
           },
           { status: 429, headers: { "Content-Type": "application/json", "Retry-After": "42" } }
         )
@@ -356,9 +357,32 @@ describe("createApiClient: errors", () => {
       const err = await client.hubs.get("h1").catch((e) => e);
       expect(err).toMatchObject({
         status: 429,
-        message: "You have asked 20 questions in the last minute. You can ask again at 14:05.",
+        message: "You have asked 30 questions in the last minute. You can ask again at 14:05.",
         code: QUESTION_RATE,
       });
+    });
+
+    it("by the daily quota says the person can ask again tomorrow when the time falls on their next day", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2026-11-22T15:00:00Z"));
+      try {
+        const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
+          jsonResponse(
+            {
+              detail: "You have used today's allowance of the assistant. You can ask again at 00:00 UTC tomorrow.",
+              code: "user_daily_tokens",
+              retry_at: "2026-11-23T00:00:00Z",
+            },
+            { status: 429 }
+          )
+        );
+        const { client } = makeClient(fetchMock);
+
+        const err = await client.hubs.get("h1").catch((e) => e);
+        expect(err.message).toBe("You have used today's allowance of the assistant. You can ask again at 02:00 tomorrow.");
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it("of a question too long keeps the server's sentence, with no time to try again", async () => {

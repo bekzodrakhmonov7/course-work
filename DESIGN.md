@@ -248,6 +248,13 @@ Editor uses a **minimal full-width** layout:
 - Heading "Gap report" with one line under it: "Questions asked here that the hub's content did not answer, the most asked first. Unrelated: nothing found relates to the question. Unanswered: what was found relates to it but does not answer it."
 - Read only, the same in an archived hub. One bordered list (`divide-y`) of gaps, as the server orders them: per gap the question as last asked (`text-sm`, as written, wrapping) and a `text-[12px]` line with "Asked N times", the reason of the last asking in a pill (`bg-[#EAEDFF]`) and the day it was last asked, a date with no time. Nothing names who asked. With nothing to show: "No question asked here has ended “not found”."
 
+### Question records (`/hubs/[hubId]/question-records`)
+- Hub administrators only, from "Question records" (`forum` icon) under the active hub in the sidebar, after "Gap report"; anyone else has no link and is sent back to the hub; breadcrumbs Home / {hub} / Question records
+- Heading "Question records" with one line under it saying what a record holds and that it never names who asked; beside it the secondary buttons "Export CSV" and "Export JSON", which download every record of the hub still kept; a refusal shows in the error banner
+- Filters above the table: End (select, "All ends" first) and From / To (dates, both days included, UTC); a change goes back to the first page
+- A table, newest first, 50 a page: Day (a date with no time), Question, End (with the reason of a "not found"), Model; a row opens to show the answer, the prompt version, the provider and whether it is on-premises or in the cloud, the three times, the tokens in and out, the passages found as "[n] {title}" with the version number and scores ("No longer exists" for a version gone), the passage numbers the answer named and the invented ones. Read only, the same in an archived hub. Nothing names who asked nor the chat session
+- Under it "Page {p} of {n}, {total} records" and Previous / Next secondary buttons; "No question records." when nothing matches
+
 ### Wiki Editor (`/hubs/[hubId]/pages/[pageId]/edit`)
 - Minimal top bar: `h-12`, back arrow, hub name, Cancel/Save/Close buttons
 - Formatting toolbar: Bold, Italic, H1-H3, Lists, Blockquote, Code Block, Link, Attach (`p-1.5` icon buttons)
@@ -305,6 +312,12 @@ Editor uses a **minimal full-width** layout:
 - Filters above the table: Type, Hub, Person, Outcome (selects, "All ..." / "Everyone" first) and From / To (dates, both days included); a change goes back to the first page
 - A table, newest first, 50 a page: When (local time), Type, Who (name, email on hover; the email given for someone without an account), Object, Hub, Outcome, Address, Details (short values only); "—" where there is nothing. Never a question, an answer or any text a user wrote
 - Under it "Page {p} of {n}, {total} events" and Previous / Next secondary buttons; "No security events." when nothing matches
+
+### Admin: Usage (`/admin/usage`)
+- System administrators only, from "Usage" (`monitoring` icon) in the Admin group of the sidebar, after "Security events"; breadcrumbs Home / Admin / Usage
+- Heading "Usage" with a line saying it counts questions and tokens in and out per hub and per person, the questions of deleted chat sessions and removed members included; From / To dates (both days included) pick the period, every record kept when neither is set
+- "Today": tokens used today (UTC) against the daily budget per hub and the daily quota per person, with the share used and when the day ends; "No one asked today." when nobody did
+- "Hubs": a table of every hub with Questions, Tokens in, Tokens out (numbers right-aligned). "People": per person their name, email and totals, then a row per hub they asked in; "No questions were asked in this period." when nobody did. Numbers and names only, never a question or an answer
 
 ### Admin: Users (`/admin/users`)
 - The table of users has a column "Authenticator", reading "Set up" or "Not set up"

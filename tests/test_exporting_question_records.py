@@ -66,6 +66,19 @@ async def test_each_hubs_export_holds_exactly_its_own_records_newest_first_in_bo
     assert [r["id"] for r in theirs_csv] == [r["id"] for r in theirs_json]
 
 
+async def test_a_record_past_its_period_is_neither_exported_nor_listed_before_the_worker_removes_it(client: WikiClient):
+    token, hub_id, _ = await handbook(client)
+    # Kept a year: the first until 1 November 2026, before the clock's 17 November; the second until next year.
+    await seed(client, hub_id, [datetime(2025, 11, 1, 9, tzinfo=UTC), datetime(2026, 11, 1, 9, tzinfo=UTC)])
+
+    exported = (await export(client, hub_id, auth_header(token), "json")).json()
+    listed = (await client.get(f"/hubs/{hub_id}/question-records", headers=auth_header(token))).json()
+
+    assert [r["asked_on"] for r in exported] == ["2026-11-01"]
+    assert [r["asked_on"] for r in rows(await export(client, hub_id, auth_header(token), "csv"))] == ["2026-11-01"]
+    assert ([r["asked_on"] for r in listed["records"]], listed["total"]) == (["2026-11-01"], 1)
+
+
 async def test_the_export_has_the_fields_of_the_screen_and_no_asker_session_nor_time_of_day(client: WikiClient):
     token, hub_id, session_id = await handbook(client)
     await ask(client, token, session_id, "Ką sako handbook?", ["The handbook says so [1]."])

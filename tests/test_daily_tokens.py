@@ -58,7 +58,7 @@ async def test_a_person_past_200000_tokens_today_is_refused_until_the_next_utc_m
 
     assert refused.status_code == 429
     assert refused.json() == {
-        "detail": "You have used today's allowance of the assistant. You can ask again at 00:00 UTC.",
+        "detail": "You have used today's allowance of the assistant. You can ask again at 00:00 UTC tomorrow.",
         "code": "user_daily_tokens",
         "retry_at": "2026-11-18T00:00:00Z",
     }
@@ -83,10 +83,11 @@ async def test_a_question_past_the_quota_makes_no_record_asks_no_model_and_is_on
     assert await _record_count(client) == records
     assert client.providers.local.answering.received == asked
     [event] = await _limit_events(client, token)
-    assert (event["outcome"], event["details"], event["actor"]["name"]) == (
+    assert (event["outcome"], event["details"], event["actor"]["name"], event["hub"]["name"]) == (
         "refused",
         {"limit": "user_daily_tokens"},
         "asker",
+        "Handbook hub",
     )
 
 
@@ -107,7 +108,7 @@ async def test_a_hub_past_its_budget_refuses_every_member_and_other_hubs_still_a
 
     assert refused.status_code == 429
     assert refused.json() == {
-        "detail": "This hub has used today's allowance of the assistant. You can ask again at 00:00 UTC.",
+        "detail": "This hub has used today's allowance of the assistant. You can ask again at 00:00 UTC tomorrow.",
         "code": "hub_daily_tokens",
         "retry_at": "2026-11-18T00:00:00Z",
     }
@@ -115,9 +116,9 @@ async def test_a_hub_past_its_budget_refuses_every_member_and_other_hubs_still_a
     assert await _record_count(client) == records
     assert (await ask(client, token, other_session, QUESTION)).status_code == 200
     events = await _limit_events(client, token)
-    assert sorted((e["actor"]["name"], e["details"]["limit"]) for e in events) == [
-        ("asker", "hub_daily_tokens"),
-        ("colleague", "hub_daily_tokens"),
+    assert sorted((e["actor"]["name"], e["details"]["limit"], e["hub"]["id"]) for e in events) == [
+        ("asker", "hub_daily_tokens", hub_id),
+        ("colleague", "hub_daily_tokens", hub_id),
     ]
 
 
