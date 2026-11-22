@@ -4,6 +4,7 @@ went in and out over a period. Derived from the question records, with no counte
 are kept. Numbers and names only, never a question or an answer."""
 
 from collections import defaultdict
+from collections.abc import Callable
 from datetime import datetime
 from uuid import UUID
 
@@ -11,9 +12,11 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from course_work.deps import get_db, require_admin
+from course_work.config import get_settings
+from course_work.deps import get_db, get_now, require_admin
+from course_work.limits import TOKENS_USED, utc_day
 from course_work.models import Hub, QuestionRecord, User
-from course_work.schemas import HubUsage, PersonUsage, Usage
+from course_work.schemas import HubUsage, PersonUsage, TokensToday, Usage, UsageToday
 
 router = APIRouter(prefix="/admin/usage", tags=["usage"])
 
@@ -24,6 +27,7 @@ async def read_usage(
     to: datetime | None = None,
     _: User = Depends(require_admin),
     session: AsyncSession = Depends(get_db),
+    now: Callable[[], datetime] = Depends(get_now),
 ) -> Usage:
     """The usage of the period, from inclusive, to exclusive; every record kept when neither is given. Every hub is
     listed, by name, one without questions with 0; a person only once they asked, by name, each with their hubs."""
@@ -72,4 +76,36 @@ async def read_usage(
             for hub_id, name, n, t_in, t_out in hubs
         ],
         people=list(people.values()),
+        today=await _today(session, now()),
+    )
+
+
+async def _today(session: AsyncSession, now: datetime) -> UsageToday:
+    """Today's tokens (UTC) of every hub and of every person who asked today, most used first, as the daily limits
+    count them."""
+    start, next_day = utc_day(now)
+    today = and_(QuestionRecord.asked_at >= start, QuestionRecord.asked_at < next_day)
+    hubs = await session.execute(
+        select(Hub.id, Hub.name, TOKENS_USED)
+        .outerjoin(QuestionRecord, and_(QuestionRecord.hub_id == Hub.id, today))
+        .group_by(Hub.id)
+        .order_by(TOKENS_USED.desc(), Hub.name, Hub.id)
+    )
+    people = await session.execute(
+        select(User.id, User.full_name, User.email, TOKENS_USED)
+        .join(QuestionRecord, QuestionRecord.asker_id == User.id)
+        .where(today)
+        .group_by(User.id)
+        .order_by(TOKENS_USED.desc(), func.coalesce(User.full_name, User.email), User.id)
+    )
+    settings = get_settings()
+    return UsageToday(
+        user_daily_tokens=settings.user_daily_tokens,
+        hub_daily_tokens=settings.hub_daily_tokens,
+        resets_at=next_day,
+        hubs=[TokensToday(id=hub_id, name=name, tokens=tokens) for hub_id, name, tokens in hubs],
+        people=[
+            TokensToday(id=user_id, name=full_name or email, email=email, tokens=tokens)
+            for user_id, full_name, email, tokens in people
+        ],
     )

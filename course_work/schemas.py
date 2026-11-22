@@ -901,8 +901,29 @@ class PersonUsage(BaseModel):
     per_hub: list[HubUsage] = []
 
 
+class TokensToday(BaseModel):
+    """The tokens, in and out, a hub or a person used today (UTC), to set against its daily limit."""
+
+    id: UUID
+    name: str
+    email: str | None = None
+    tokens: int
+
+
+class UsageToday(BaseModel):
+    """Today's use (UTC) against each person's daily quota and each hub's daily budget (SR-12): every hub, and every
+    person who asked today; both open again at `resets_at`, the next UTC midnight."""
+
+    user_daily_tokens: int
+    hub_daily_tokens: int
+    resets_at: datetime
+    hubs: list[TokensToday]
+    people: list[TokensToday]
+
+
 class Usage(BaseModel):
     """Usage for system administrators: numbers and names only, no text taken from a record (FR-21)."""
 
     hubs: list[HubUsage]
     people: list[PersonUsage]
+    today: UsageToday
