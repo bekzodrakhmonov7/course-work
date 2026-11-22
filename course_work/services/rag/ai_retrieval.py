@@ -260,8 +260,9 @@ async def stream_answer(
     history: list[ChatMessage],
     exchanges: int,
     usage: Usage | None = None,
-    first_token_wait: float | None = None,
-    between_tokens_wait: float | None = None,
+    *,
+    first_token_wait: float,
+    between_tokens_wait: float,
 ) -> AsyncGenerator[str, None]:
     """AI Retrieval Logic: send prompt+context to the answering model `answering_model`, yield the answer as it arrives.
 
@@ -270,8 +271,8 @@ async def stream_answer(
     mark later in the answer is cut out of it, to the end if it is never closed.
     `history` is every message of the chat session, the question asked now last; the model receives its last
     `exchanges` exchanges and that question. Once the model has finished, `usage` gets the tokens it reported.
-    ModelTimedOut is raised when the model sends nothing for `first_token_wait` seconds at first, or for
-    `between_tokens_wait` seconds after anything it sent; the whole answer has no cap.
+    ModelTimedOut is raised when the model sends no text for `first_token_wait` seconds at first, or nothing for
+    `between_tokens_wait` seconds after its first text; the whole answer has no cap.
     Raises whatever reaching the model raises.
     """
     context = _format_passages(passages)
@@ -281,8 +282,11 @@ async def stream_answer(
     async def written():
         reported = None
         stream = aiter(answering_model.astream(messages))
-        wait = first_token_wait
+        # Chunks without text, such as the one naming only the role that OpenAI sends first, leave the first wait running.
+        first_text_by = anyio.current_time() + first_token_wait
+        texted = False
         while True:
+            wait = between_tokens_wait if texted else first_text_by - anyio.current_time()
             try:
                 with anyio.fail_after(wait):
                     chunk = await anext(stream)
@@ -291,7 +295,6 @@ async def stream_answer(
             except TimeoutError:
                 await stream.aclose()  # the request to the model is given up
                 raise ModelTimedOut() from None
-            wait = between_tokens_wait
             if getattr(chunk, "usage_metadata", None):
                 reported = add_usage(reported, chunk.usage_metadata)
             content = chunk.content if hasattr(chunk, "content") else str(chunk)
@@ -303,6 +306,7 @@ async def stream_answer(
                     for block in content
                 )
             if content:
+                texted = True
                 yield content
         if reported and usage is not None:
             usage.tokens_in, usage.tokens_out = reported["input_tokens"], reported["output_tokens"]
