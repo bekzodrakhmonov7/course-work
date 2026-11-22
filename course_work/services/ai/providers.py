@@ -47,6 +47,9 @@ class Kind:
     embedding_model_kwarg: str = "model"
     embedding_key_kwarg: str | None = "api_key"
     embedding_base_url_kwarg: str | None = "base_url"
+    # Whether its answering client must be asked to report the tokens of a streamed answer; the others report them
+    # unasked.
+    llm_asked_for_usage: bool = False
 
 
 KINDS: dict[str, Kind] = {
@@ -54,6 +57,7 @@ KINDS: dict[str, Kind] = {
         llm_class_path="langchain_openai:ChatOpenAI",
         embedding_class_path="langchain_openai:OpenAIEmbeddings",
         default_base_url="https://api.openai.com/v1",
+        llm_asked_for_usage=True,
     ),
     "anthropic": Kind(
         llm_class_path="langchain_anthropic:ChatAnthropic",
