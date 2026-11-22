@@ -1,4 +1,4 @@
-"""How long question records are kept: one period for the whole wiki, set by a system administrator, 180 days until
+"""How long question records are kept: one period for the whole wiki, set by a system administrator, 365 days until
 set. Each record is given the time until which it is kept when it is made, and the worker removes it once that time
 has passed (GLOSSARY "Question record"), and with the last record asked under an acknowledgment of the AI notice
 that is not its user's latest, the acknowledgment.
@@ -26,7 +26,7 @@ async def _set_period(client: WikiClient, token: str, days):
     return await client.put(PERIOD, json={"kept_days": days}, headers=auth_header(token))
 
 
-async def test_the_period_is_180_days_until_set_and_only_a_system_administrator_reads_and_sets_it(
+async def test_the_period_is_365_days_until_set_and_only_a_system_administrator_reads_and_sets_it(
     client: WikiClient,
 ):
     await add_first_system_administrator(client, "root@example.com")
@@ -35,7 +35,7 @@ async def test_the_period_is_180_days_until_set_and_only_a_system_administrator_
     await create_hub(client, root, hub_administrator_id=boris["id"])
     hub_administrator = await login(client, "boris@example.com")
 
-    assert (await client.get(PERIOD, headers=auth_header(root))).json() == {"kept_days": 180}
+    assert (await client.get(PERIOD, headers=auth_header(root))).json() == {"kept_days": 365}
     assert (await client.get(PERIOD, headers=auth_header(hub_administrator))).status_code == 403
     assert (await _set_period(client, hub_administrator, 7)).status_code == 403
     assert (await client.put(PERIOD, json={"kept_days": 7})).status_code == 401
@@ -52,7 +52,7 @@ async def test_a_period_outside_1_to_3650_whole_days_or_an_empty_one_is_refused(
     root = await login(client, "root@example.com")
 
     assert (await _set_period(client, root, days)).status_code == 422
-    assert (await client.get(PERIOD, headers=auth_header(root))).json() == {"kept_days": 180}
+    assert (await client.get(PERIOD, headers=auth_header(root))).json() == {"kept_days": 365}
 
 
 async def test_a_record_is_kept_for_the_period_in_force_when_it_is_made_and_a_later_change_does_not_move_it(
@@ -72,7 +72,7 @@ async def test_a_record_is_kept_for_the_period_in_force_when_it_is_made_and_a_la
     await ask(client, root, session_id, "handbook text again")
 
     first, second = await records(client)
-    assert first.kept_until == first_asked_at + timedelta(days=180)
+    assert first.kept_until == first_asked_at + timedelta(days=365)
     assert second.kept_until == first_asked_at + timedelta(days=1 + 7)
 
 
@@ -132,12 +132,12 @@ async def test_an_older_acknowledgment_stays_while_a_record_asked_under_it_remai
     await ask(client, token, session_id, "handbook text once more")
 
     # The first record's time passes; the second, asked under the same acknowledgment, remains.
-    client.clock.now = first_acknowledged_at + timedelta(days=180)
+    client.clock.now = first_acknowledged_at + timedelta(days=365)
     await run_the_removal(client)
     assert [r.question for r in await records(client)] == ["handbook text again", "handbook text once more"]
     assert await _acknowledged_at(client, asker) == [first_acknowledged_at, second_acknowledged_at]
 
-    client.clock.now = first_acknowledged_at + timedelta(days=190)
+    client.clock.now = first_acknowledged_at + timedelta(days=375)
     await run_the_removal(client)
 
     assert [r.question for r in await records(client)] == ["handbook text once more"]

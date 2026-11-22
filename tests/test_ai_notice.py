@@ -101,7 +101,7 @@ async def test_acknowledging_records_who_when_and_which_notice_and_the_next_ques
     assert (acknowledgment.acknowledged_at, acknowledgment.version, acknowledgment.kept_days) == (
         acknowledged_at,
         1,
-        180,
+        365,
     )
     answered = await ask(client, token, session_id, "handbook text")
     assert [e["type"] for e in sse_events(answered.text)] == ["token", "sources", "done"]
@@ -193,12 +193,40 @@ async def test_a_period_changed_back_asks_again_who_was_last_told_another(client
     await client.put(PERIOD, json={"kept_days": 30}, headers=auth_header(root))
     client.clock.pass_(minutes=1)
     assert (await acknowledge(client, token)).status_code == 201
-    await client.put(PERIOD, json={"kept_days": 180}, headers=auth_header(root))
+    await client.put(PERIOD, json={"kept_days": 365}, headers=auth_header(root))
 
     refused = await ask(client, token, await start_session(client, token, hub_id), "handbook text")
 
     assert refused.status_code == 403, refused.text
     assert refused.json()["code"] == "ai_notice_not_acknowledged"
+
+
+async def test_a_user_who_acknowledged_the_former_180_days_is_shown_365_days_and_refused_until_they_acknowledge_again(
+    client: WikiClient,
+):
+    hub_id, _, viewer, token = await viewer_in_a_hub(client, acknowledged=False)
+    # An acknowledgment made before the period in force with none set became 365 days.
+    async with client.sessions() as db:
+        db.add(
+            AiNoticeAcknowledgment(
+                user_id=UUID(viewer["id"]), acknowledged_at=client.clock(), version=ai_notice.VERSION, kept_days=180
+            )
+        )
+        await db.commit()
+    session_id = await start_session(client, token, hub_id)
+
+    refused = await ask(client, token, session_id, "handbook text")
+
+    assert refused.status_code == 403, refused.text
+    assert refused.json()["code"] == "ai_notice_not_acknowledged"
+    notice = (await client.get(NOTICE, headers=auth_header(token))).json()
+    assert (notice["kept_days"], notice["acknowledged"]) == (365, False)
+    assert "kept as a record for 365 days" in notice["points"][1]
+
+    client.clock.pass_(minutes=1)
+    assert (await acknowledge(client, token)).status_code == 201
+    answered = await ask(client, token, session_id, "handbook text")
+    assert [e["type"] for e in sse_events(answered.text)] == ["token", "sources", "done"]
 
 
 async def test_after_the_notice_version_is_raised_a_user_who_acknowledged_before_is_refused_until_they_acknowledge_again(
@@ -223,7 +251,7 @@ async def test_after_the_notice_version_is_raised_a_user_who_acknowledged_before
 
 
 @pytest.mark.parametrize(
-    "shown", [{"version": 1, "kept_days": 30}, {"version": 2, "kept_days": 180}, {"version": 1, "kept_days": 180}]
+    "shown", [{"version": 1, "kept_days": 30}, {"version": 2, "kept_days": 365}, {"version": 1, "kept_days": 365}]
 )
 async def test_acknowledging_a_notice_no_longer_current_is_refused_and_records_nothing(
     client: WikiClient, monkeypatch, shown: dict
