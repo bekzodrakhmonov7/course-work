@@ -54,6 +54,7 @@ import type {
   ProviderPublic,
   SecurityEventPublic,
   SecurityEventType,
+  Usage,
   UserPublic,
 } from "./types";
 
@@ -189,6 +190,8 @@ export interface FakeApiState {
    * and on records its event here, as the server does.
    */
   securityEvents: SecurityEventPublic[];
+  /** The usage served to a system administrator, whatever the period. Seed it: the fake keeps no question records. */
+  usage: Usage;
   /** Whether the session of `currentUser` is a set-up session: good for setting up an authenticator and nothing else. */
   setUpSession: boolean;
   /**
@@ -485,6 +488,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     gapReports: {},
     providers: [],
     securityEvents: [],
+    usage: { hubs: [], people: [] },
     setUpSession: false,
     registeredModels: FAKE_REGISTERED_MODELS,
     hubModels: {},
@@ -1884,6 +1888,9 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
           total: matching.length,
         };
       },
+    },
+    usage: {
+      read: async () => (requireSystemAdministrator(), structuredClone(state.usage)),
     },
     invitations: {
       create: async (payload) => {

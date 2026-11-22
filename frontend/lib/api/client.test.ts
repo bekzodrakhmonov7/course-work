@@ -592,6 +592,18 @@ describe("createApiClient: auth", () => {
     expect(lastRequest(fetchMock).url).toBe("/api/admin/security-events?type=provider_switched_off&hub_id=h1&page=2");
   });
 
+  it("reads the usage with only the period given", async () => {
+    const usage = { hubs: [], people: [] };
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => jsonResponse(usage));
+    const { client } = makeClient(fetchMock);
+
+    expect(await client.usage.read()).toEqual(usage);
+    expect(lastRequest(fetchMock)).toMatchObject({ url: "/api/admin/usage", init: { method: "GET" } });
+
+    await client.usage.read({ from: "2026-11-01T00:00:00.000Z", to: undefined });
+    expect(lastRequest(fetchMock).url).toBe("/api/admin/usage?from=2026-11-01T00%3A00%3A00.000Z");
+  });
+
   it("reads the AI notice and acknowledges it, and tells a question refused for want of an acknowledgment by its code", async () => {
     const notice = { version: 1, kept_days: 30, title: "Before you ask", points: ["One."], acknowledged: false };
     const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => jsonResponse(notice));

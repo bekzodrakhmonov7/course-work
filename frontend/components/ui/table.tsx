@@ -1,9 +1,11 @@
 import { cn } from "@/lib/utils";
 
-export function Table({ children, className }: { children: React.ReactNode; className?: string }) {
+export function Table({ children, className, label }: { children: React.ReactNode; className?: string; label?: string }) {
   return (
     <div className={cn("w-full overflow-hidden rounded-lg border border-[#C3C6D7]", className)}>
-      <table className="w-full border-collapse text-[13px]">{children}</table>
+      <table aria-label={label} className="w-full border-collapse text-[13px]">
+        {children}
+      </table>
     </div>
   );
 }
