@@ -54,6 +54,10 @@ class Settings(BaseSettings):
 
     # How many of the chat session's last exchanges the answering model receives with the question asked now.
     chat_exchanges_sent: int = Field(default=3, ge=0)
+    # How long the answering model is waited for, in seconds: for its first token, and between one token and the
+    # next. Past either the question ends failed; the whole answer has no cap.
+    answer_first_token_wait_seconds: float = Field(default=120, gt=0)
+    answer_between_tokens_wait_seconds: float = Field(default=60, gt=0)
 
     # The configuration file that registers the providers and their models (see providers.example.toml). A
     # relative path is taken from the project root.

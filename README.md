@@ -64,6 +64,8 @@ A model that cannot be reached is never replaced by another provider's: a questi
 
 With each question, the answering model receives the last exchanges of its chat session, never the whole session: `WIKI_CHAT_EXCHANGES_SENT` of them, 3 when unset, 0 for none. An exchange is a question with the answer stored after it; a question that got no answer is not sent again. The wiki refuses to start when the setting is not a whole number of zero or more.
 
+The answering model is waited for `WIKI_ANSWER_FIRST_TOKEN_WAIT_SECONDS` for its first token, 120 when unset, and `WIKI_ANSWER_BETWEEN_TOKENS_WAIT_SECONDS` between one token and the next, 60 when unset; the whole answer has no cap. Past either wait the question ends failed and the asker sees "The AI model did not respond in time. Please try again.".
+
 A hub's embedding model is never changed, so its passages are never rebuilt by another model. A hub whose embedding model is unavailable, because its provider is switched off or the model is no longer in `providers.toml`, is without its embedding model: it is read and changed as usual and takes no question, refused with "The hub's search is unavailable: a system administrator can restore it". Versions saved meanwhile are scanned and become current, and their passages wait, tried again with the usual pauses; the indexing overview in the admin area marks the hub in its "Search" column. Switching the provider on, or restoring the model and restarting, ends it on its own. `alembic upgrade head` records the default embedding model in passages that record none, which it made, and rebuilds nothing.
 
 ## Run
