@@ -193,7 +193,8 @@ class FakeEmbedding(DeterministicFakeEmbedding):
 class FakeAnsweringModel(BaseChatModel):
     """The answering model: streams the tokens of `answer`, awaiting any step of it that is not text, as something
     that happens while the answer arrives. `received` records the text of every message it is given, the system
-    message with the passages first. Set `fail` to make it unavailable.
+    message with the passages first. Set `fail` to make it unavailable, and `usage` to the tokens its provider reports
+    once the answer has ended (by default it reports none).
 
     Asked for the content scan's verdict, in a fixed structure, it is answered by `scan`, which records the passages
     the scan asked about."""
@@ -202,6 +203,7 @@ class FakeAnsweringModel(BaseChatModel):
     received: list[str] = Field(default_factory=list)
     fail: bool = False
     scan: Any = None
+    usage: dict | None = None
 
     @property
     def _llm_type(self) -> str:
@@ -222,6 +224,8 @@ class FakeAnsweringModel(BaseChatModel):
                 yield ChatGenerationChunk(message=AIMessageChunk(content=token))
             else:
                 await token()
+        if self.usage:
+            yield ChatGenerationChunk(message=AIMessageChunk(content="", usage_metadata=self.usage))
 
 
 class FakeScanModel(BaseChatModel):

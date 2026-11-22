@@ -44,7 +44,9 @@ from course_work.services.ai_notice import ensure_acknowledged
 from course_work.services.question_records import kept_days
 from course_work.services.rag.ai_retrieval import (
     NOT_FOUND_SENTENCE,
+    PROMPT_VERSION,
     NotFound,
+    Usage,
     passage_numbers,
     retrieve_context,
     stream_answer,
@@ -105,6 +107,7 @@ async def stream_chat_response(
     record = QuestionRecord(
         asker_id=chat_session.user_id,
         hub_id=hub_id,
+        session_id=chat_session.id,
         question=user_message.content,
         found=[],
         answer="",
@@ -124,12 +127,14 @@ async def stream_chat_response(
         # The sentence of "not found" names the hub as it is when the question is asked.
         hub_name = await session.scalar(select(Hub.name).where(Hub.id == hub_id))
 
+        searching = time.monotonic()
         passages, sources = await retrieve_context(
             search_index=search_index,
             session=session,
             query=user_message.content,
             hub_id=chat_session.hub_id,
         )
+        record.search_ms = _ms_since(searching)
         record.found = [passage.recorded() for passage in passages]
 
         if stopped := await hub_access.answer_stopped_by(hub_id):
@@ -151,21 +156,27 @@ async def stream_chat_response(
             try:
                 # Asked immediately before the request; a model that is not given or fails is never replaced by another.
                 answering = await model_giver.model(hub_id, Use.answering)
-                record.model = answering.name
+                record.model, record.provider, record.location = answering.name, answering.provider, answering.location
+                record.prompt_version = PROMPT_VERSION
                 # Kept with the answer as it is now: a later change of the hub's model or of the providers leaves it.
                 label = ModelLabel(provider=answering.provider, name=answering.name, location=answering.location)
+                usage = Usage()
                 async for token in stream_answer(
-                    answering.model, passages, history, get_settings().chat_exchanges_sent
+                    answering.model, passages, history, get_settings().chat_exchanges_sent, usage
                 ):
                     if stopped := await hub_access.answer_stopped_by(hub_id):
                         yield _stopped(stopped)
                         return
                     full_response += token
                     record.answer = full_response
+                    if record.first_words_ms is None:
+                        record.first_words_ms = _ms_since(started)
                     event = ChatStreamEvent(type="token", content=token)
                     yield f"data: {event.model_dump_json()}\n\n"
+                record.tokens_in, record.tokens_out = usage.tokens_in, usage.tokens_out
             except NotFound as not_found:
                 reason = not_found.reason
+                record.tokens_in, record.tokens_out = usage.tokens_in, usage.tokens_out
             except Exception as exc:
                 # The type only: a provider's message may quote what it was sent.
                 logger.warning("The answering model failed: %s", type(exc).__name__)
@@ -180,6 +191,8 @@ async def stream_chat_response(
             return
         if reason is not None:
             full_response = record.answer = NOT_FOUND_SENTENCE.format(hub=hub_name)
+            # Sent as soon as it and its record are kept, a moment later.
+            record.first_words_ms = _ms_since(started)
             record.end, record.reason = QuestionEnd.not_found, reason
         else:
             # The numbers are read once the answer is whole: one may arrive split across tokens.
@@ -231,11 +244,15 @@ async def stream_chat_response(
                 await _keep(session, record, started, asked_at)
 
 
+def _ms_since(moment: float) -> int:
+    return round((time.monotonic() - moment) * 1000)
+
+
 async def _keep(
     session: AsyncSession, record: QuestionRecord, started: float, asked_at: datetime, *with_it: ChatMessage
 ) -> None:
     """Commit the question record, and the answer kept with it if any, in one transaction; a failure rolls back both."""
-    record.took_ms = round((time.monotonic() - started) * 1000)
+    record.total_ms = _ms_since(started)
     record.kept_until = asked_at + timedelta(days=await kept_days(session))
     session.add_all([*with_it, record])
     try:

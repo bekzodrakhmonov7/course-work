@@ -792,6 +792,37 @@ async def test_a_record_made_while_the_period_not_set_was_180_days_keeps_its_tim
     assert period == [30]
 
 
+async def test_a_record_made_before_every_field_of_fr_20_was_kept_keeps_its_time_as_the_total_and_has_none_of_the_rest(
+    empty_schema,
+):
+    def migrate(connection):
+        config = _alembic(connection)
+        command.upgrade(config, "0041")
+        run = connection.execute
+        run(text("INSERT INTO users (id, email, password_hash) VALUES (gen_random_uuid(), 'ed@example.com', 'x')"))
+        run(text("INSERT INTO hubs (id, name) VALUES (gen_random_uuid(), 'Research')"))
+        run(
+            text(
+                "INSERT INTO question_records (id, asker_id, hub_id, question, found, answer, named, invented, model, "
+                "asked_at, took_ms, \"end\", reason, kept_until) SELECT gen_random_uuid(), users.id, hubs.id, 'q', "
+                "'[]', 'a', '[]', '[]', 'local-answering', '2026-11-01T09:00:00Z', 1234, 'answered', NULL, "
+                "'2027-11-01T09:00:00Z' FROM users, hubs"
+            )
+        )
+        command.upgrade(config, "head")
+        return run(
+            text(
+                "SELECT total_ms, session_id, prompt_version, provider, location, search_ms, first_words_ms, "
+                "tokens_in, tokens_out, model FROM question_records"
+            )
+        ).all()
+
+    async with empty_schema.begin() as connection:
+        rows = await connection.run_sync(migrate)
+
+    assert [tuple(row) for row in rows] == [(1234, None, None, None, None, None, None, None, None, "local-answering")]
+
+
 def _question_records_triggers(connection) -> list:
     """How the database refuses to change a question record: each trigger on the table as the database states it, and
     the body of the function it runs."""
