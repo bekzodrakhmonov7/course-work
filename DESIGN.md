@@ -300,6 +300,12 @@ Editor uses a **minimal full-width** layout:
 - A table of every hub in the order of the hub directory: Hub, Waiting, Delayed (Error and semibold when not 0), Why (each reason with its count in brackets, one per line), Delayed since (the save of the oldest delayed version, as time ago), Rebuild ("{done} of {n} versions done" while one is in progress), Search ("Unavailable: passages wait for its embedding model", semibold, while the hub is without its embedding model) and Waiting for its embedding model ("{n} versions" current with no passages, which wait for it, counted apart from the rebuild and shown until they are indexed, after the model is back too); "—" where there is nothing. Numbers and causes only: no title, no attachment name, no text (ADR-0008)
 - While a version has been delayed for longer than the installation's threshold (15 minutes by default), every system administrator sees above every screen a full-width link to this screen on Error Container: a `warning` icon, "Indexing has been delayed for longer than 15 minutes." and "See the indexing overview" (Body SM, Error). It is read again at each change of address and goes once nothing is delayed
 
+### Admin: Security events (`/admin/security-events`)
+- System administrators only, from "Security events" (`policy` icon) in the Admin group of the sidebar; breadcrumbs Home / Admin / Security events
+- Filters above the table: Type, Hub, Person, Outcome (selects, "All ..." / "Everyone" first) and From / To (dates, both days included); a change goes back to the first page
+- A table, newest first, 50 a page: When (local time), Type, Who (name, email on hover; the email given for someone without an account), Object, Hub, Outcome, Address, Details (short values only); "—" where there is nothing. Never a question, an answer or any text a user wrote
+- Under it "Page {p} of {n}, {total} events" and Previous / Next secondary buttons; "No security events." when nothing matches
+
 ### Admin: Users (`/admin/users`)
 - The table of users has a column "Authenticator", reading "Set up" or "Not set up"
 - In the "Action" column, before the edit button, an icon button "Reset authenticator" (`phonelink_erase`, red on hover), only on the row of another user who has an authenticator

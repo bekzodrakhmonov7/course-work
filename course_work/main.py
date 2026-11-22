@@ -14,7 +14,7 @@ from course_work.database import AsyncSessionLocal
 from course_work.hub_access import HubAccessRefused, HubNotFound
 from course_work.password_rule import PasswordRefused
 from course_work.rate_limit import limiter
-from course_work.routers import admin, ai_notice, attachments, auth, chat, deleted_pages, gap_report, invitations, needs_attention, pages, hubs, users
+from course_work.routers import admin, ai_notice, attachments, auth, chat, deleted_pages, gap_report, invitations, needs_attention, pages, hubs, security_events, users
 from course_work.schemas import UserBrief
 from course_work.services import ai_notice as ai_notice_rules
 from course_work.services import attachments as attachment_rules
@@ -244,6 +244,7 @@ def create_app() -> FastAPI:
     app.include_router(ai_notice.router)
     app.include_router(needs_attention.router)
     app.include_router(gap_report.router)
+    app.include_router(security_events.router)
 
     @app.get("/health", tags=["health"])
     async def health() -> dict[str, str]:
