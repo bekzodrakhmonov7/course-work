@@ -1,4 +1,4 @@
-import { ApiError, defaultMessageForStatus, type ApiRefusal, type DeactivatedUser } from "./errors";
+import { ApiError, defaultMessageForStatus, limitSentence, type ApiRefusal, type DeactivatedUser } from "./errors";
 import type {
   AiNotice,
   SecurityEventFilters,
@@ -670,6 +670,7 @@ async function errorFromResponse(res: Response): Promise<ApiError> {
     requirement?: unknown;
     user?: unknown;
     remembered_browser_days?: unknown;
+    retry_at?: unknown;
   } = {};
   try {
     const parsed: unknown = await res.json();
@@ -685,8 +686,12 @@ async function errorFromResponse(res: Response): Promise<ApiError> {
       typeof body.remembered_browser_days === "number" || body.remembered_browser_days === null
         ? body.remembered_browser_days
         : undefined,
+    retryAt: typeof body.retry_at === "string" || body.retry_at === null ? body.retry_at : undefined,
   };
-  const message = detailMessage(body.detail) ?? defaultMessageForStatus(res.status);
+  // A refusal by a limit the client knows says its time in the person's own time zone.
+  const detail = detailMessage(body.detail);
+  const message =
+    limitSentence(refusal.code, refusal.retryAt, detail ?? "") ?? detail ?? defaultMessageForStatus(res.status);
   return new ApiError(message, res.status, undefined, refusal);
 }
 

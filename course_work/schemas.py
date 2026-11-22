@@ -685,7 +685,8 @@ class ChatSessionPublic(BaseModel):
 
 
 class ChatMessageCreate(BaseModel):
-    content: str = Field(min_length=1, max_length=50000)
+    # Its longest is the installation's `question_max_chars`, refused by the chat with its own sentence.
+    content: str = Field(min_length=1)
 
 
 class ChatSource(BaseModel):

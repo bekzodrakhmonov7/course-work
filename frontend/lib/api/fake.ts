@@ -2,7 +2,20 @@ import { pagesUnder, RESTORABLE_DAYS, restorableUntil } from "../deleted-pages";
 import { PASSWORD_REFUSALS, refusedRequirement, type PasswordOwner } from "../password-rule";
 import { foldedName } from "../attachment-types";
 import { displayName } from "../utils";
-import { AI_NOTICE_CHANGED, AI_NOTICE_NOT_ACKNOWLEDGED, ApiError, CODE_NEEDED, LOCKOUT, SET_UP_DUE, USER_DEACTIVATED } from "./errors";
+import {
+  ADDRESS_RATE,
+  AI_NOTICE_CHANGED,
+  AI_NOTICE_NOT_ACKNOWLEDGED,
+  ApiError,
+  CODE_NEEDED,
+  limitRefusal,
+  LOCKOUT,
+  QUESTION_LENGTH,
+  QUESTION_MAX_CHARS,
+  QUESTION_RATE,
+  SET_UP_DUE,
+  USER_DEACTIVATED,
+} from "./errors";
 import type { ApiClient } from "./client";
 import { judgeUpload } from "./fake-uploads";
 import type {
@@ -117,6 +130,10 @@ export interface FakeApiState {
   messages: ChatMessagePublic[];
   /** Events the assistant streams back for every sent message. */
   chatReplies: ChatStreamEvent[];
+  /** While set, a question is refused by the limit per network address until this time (ISO-8601, UTC). */
+  refusedByAddressRateUntil: string | null;
+  /** While set, a question is refused by the questions per minute, 20 asked, until this time (ISO-8601, UTC). */
+  refusedByQuestionRateUntil: string | null;
   /** The one password every user signs in with; a change of password replaces it. */
   signInPassword: string;
   /** Passwords refused as being on the list of unsafe passwords. */
@@ -449,6 +466,8 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     sessions: [],
     messages: [],
     chatReplies: answerNamingNoPassage("Hello"),
+    refusedByAddressRateUntil: null,
+    refusedByQuestionRateUntil: null,
     signInPassword: "password",
     unsafePasswords: [],
     authenticatorCode: "123456",
@@ -1989,6 +2008,8 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
       },
       sendMessage: (sessionId, payload) => ({
         async *[Symbol.asyncIterator]() {
+          // The limit per address refuses before anything else, as the server's middleware does.
+          if (state.refusedByAddressRateUntil) throw limitRefusal(ADDRESS_RATE, state.refusedByAddressRateUntil);
           requireUser();
           const session = state.sessions.find((s) => s.id === sessionId) ?? raise(notFound("Chat session"));
           // Refused before the question is kept. Without membership the chat session is out of reach, as on the server.
@@ -1997,6 +2018,19 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
             throw new ApiError('Read the AI notice and press "I understand" before you ask.', 403, undefined, {
               code: AI_NOTICE_NOT_ACKNOWLEDGED,
             });
+          }
+          // Past the notice, before the question is kept: as on the server, length and then questions per minute.
+          const length = [...payload.content].length;
+          if (length > QUESTION_MAX_CHARS) {
+            const longest = QUESTION_MAX_CHARS.toLocaleString("en-US");
+            const sentence = `A question can be at most ${longest} characters long. This one is ${length.toLocaleString("en-US")}.`;
+            throw new ApiError(sentence, 422, undefined, { code: QUESTION_LENGTH, retryAt: null });
+          }
+          if (state.refusedByQuestionRateUntil) {
+            const until = state.refusedByQuestionRateUntil;
+            const utc = `${until.slice(11, 16)} UTC`;
+            const sentence = `You have asked 20 questions in the last minute. You can ask again at ${utc}.`;
+            throw limitRefusal(QUESTION_RATE, until, sentence);
           }
           state.messages.push({
             id: nextId("msg"),

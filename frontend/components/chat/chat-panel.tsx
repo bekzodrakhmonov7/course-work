@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import type { ChatMessagePublic } from "@/lib/api";
+import { QUESTION_MAX_CHARS, type ChatMessagePublic } from "@/lib/api";
 import { useAuth } from "@/components/auth-provider";
 import { Icon } from "@/components/ui/icon";
 import { Spinner } from "@/components/ui/spinner";
@@ -14,13 +14,20 @@ import { SourceLinks, sourceNumberLinks } from "./source-links";
 import { AiNoticePanel } from "./ai-notice";
 import type { AiNoticeHandle } from "./use-ai-notice";
 
+/** From how many characters the question box counts them. */
+const COUNTED_FROM = 1800;
+
+/** The characters of a question as the server counts them: code points, not UTF-16 units. */
+const charactersOf = (text: string) => [...text].length;
+
 export interface ChatPanelProps {
   messages: ChatMessagePublic[];
   status: ChatStatus;
   /** Id of the answer still arriving, or null. */
   streamingId: string | null;
   error: string | null;
-  onSend: (content: string) => void;
+  /** Sends a question; when it resolves `false` the question was not sent and goes back in the box. */
+  onSend: (content: string) => void | Promise<boolean>;
   /** The hub is archived: the messages are shown, and in place of the question box it says so. */
   archived?: boolean;
   /** The hub is without its embedding model: as when archived, with a note that its search is unavailable and that
@@ -130,6 +137,8 @@ export function ChatPanel({
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const busy = isBusy(status);
   const mayAsk = aiNotice?.mayAsk ?? true;
+  const length = charactersOf(input.trim());
+  const tooLong = length > QUESTION_MAX_CHARS;
   const initial = user?.full_name?.[0]?.toUpperCase() || user?.email?.[0]?.toUpperCase() || "U";
 
   useEffect(() => {
@@ -139,9 +148,12 @@ export function ChatPanel({
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     const content = input.trim();
-    if (!content || busy || !mayAsk) return;
+    if (!content || busy || !mayAsk || tooLong) return;
     setInput("");
-    onSend(content);
+    // A refused question stays the person's to send later, unless they have typed another meanwhile.
+    void Promise.resolve(onSend(content)).then((sent) => {
+      if (sent === false) setInput((typed) => typed || content);
+    });
   }
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -233,12 +245,19 @@ export function ChatPanel({
               />
               <button
                 type="submit"
-                disabled={!input.trim() || busy || !mayAsk}
+                aria-label="Send"
+                disabled={!input.trim() || busy || !mayAsk || tooLong}
                 className="absolute right-2 bottom-2 p-2 bg-[#2563EB] text-white rounded-lg hover:bg-[#1D4ED8] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
               >
                 <Icon name="arrow_upward" className="text-[16px]" />
               </button>
             </div>
+            {length >= COUNTED_FROM && (
+              <p className={`text-xs mt-1 text-right ${tooLong ? "text-[#DC2626]" : "text-[#475569]"}`}>
+                {tooLong && `A question can be at most ${QUESTION_MAX_CHARS.toLocaleString("en-US")} characters long. `}
+                <span>{`${length.toLocaleString("en-US")} / ${QUESTION_MAX_CHARS.toLocaleString("en-US")}`}</span>
+              </p>
+            )}
             {/* Only once the notice is known to be acknowledged: not while it is read, nor in place of it. */}
             {(!aiNotice || aiNotice.notice?.acknowledged) && (
               <p className="text-xs text-[#475569] mt-2 text-center">

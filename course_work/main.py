@@ -8,15 +8,21 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
+from starlette.background import BackgroundTask
 
 from course_work import security_events as security_event_records
 from course_work.config import get_settings
 from course_work.database import AsyncSessionLocal
+from course_work.deps import get_db
 from course_work.hub_access import HubAccessRefused, HubNotFound
+from course_work.limits import Limit
+from course_work.limits import refusal as limit_refusal
 from course_work.password_rule import PasswordRefused
 from course_work.rate_limit import limiter
 from course_work.routers import admin, ai_notice, attachments, auth, chat, deleted_pages, gap_report, invitations, needs_attention, pages, hubs, security_events, users
 from course_work.schemas import UserBrief
+from course_work.security_events import EventType, Outcome, source_address
+from course_work.security_events import record as record_event
 from course_work.services import ai_notice as ai_notice_rules
 from course_work.services import attachments as attachment_rules
 from course_work.services import invitations as invitation_rules
@@ -110,12 +116,37 @@ def create_app() -> FastAPI:
         )
         return response
 
+    async def record_address_refusal(request: Request) -> None:
+        # The refused request did nothing else: its event is kept in a session of its own.
+        provide = request.app.dependency_overrides.get(get_db, get_db)()
+        session = await anext(provide)
+        try:
+            await record_event(
+                session,
+                EventType.limit_refused,
+                outcome=Outcome.refused,
+                source_address=source_address(request),
+                details={"limit": Limit.address_rate},
+            )
+            await session.commit()
+        finally:
+            await provide.aclose()
+
+    # Synchronous: slowapi's middleware runs only a synchronous handler for the limit on every route. The event is
+    # recorded by the response's background task, which the middleware awaits before the request ends.
     @app.exception_handler(RateLimitExceeded)
-    async def rate_limit_handler(request: Request, exc: RateLimitExceeded):
-        return JSONResponse(
-            status_code=429,
-            content={"detail": "Too many requests. Please slow down."},
+    def rate_limit_handler(request: Request, exc: RateLimitExceeded):
+        # The limit the address went past, and when its window lets the address in again (by the limiter's clock).
+        limit, keys = request.state.view_rate_limit
+        reset_at, _ = request.app.state.limiter.limiter.get_window_stats(limit, *keys)
+        response = limit_refusal(
+            "Too many requests from your network. Try again at {time}.",
+            Limit.address_rate,
+            datetime.fromtimestamp(reset_at, UTC),
+            now=datetime.now(UTC),
         )
+        response.background = BackgroundTask(record_address_refusal, request)
+        return response
 
     @app.exception_handler(PageError)
     async def page_error_handler(request: Request, exc: PageError):

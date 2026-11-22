@@ -34,6 +34,49 @@ export const AI_NOTICE_NOT_ACKNOWLEDGED = "ai_notice_not_acknowledged";
 /** The code of the refusal (HTTP 409) of an acknowledgment of a notice that has changed since it was shown. */
 export const AI_NOTICE_CHANGED = "ai_notice_changed";
 
+/** The code of the refusal (HTTP 429) by the general limit of requests per network address. */
+export const ADDRESS_RATE = "address_rate";
+
+/** The code of the refusal (HTTP 429) of a question past the questions one person may post in a minute. */
+export const QUESTION_RATE = "question_rate";
+
+/** The code of the refusal (HTTP 422) of a question longer than a question may be; it has no time to try again. */
+export const QUESTION_LENGTH = "question_length";
+
+/** The longest question, in characters, as the installation's default sets it; the question box blocks past it. */
+export const QUESTION_MAX_CHARS = 2000;
+
+/**
+ * The sentence of each refusal by a limit the client knows, with the time from which the person may try again in
+ * their own time zone; null when the server's sentence lacks what it needs. The server's sentence names the time in UTC.
+ */
+const LIMIT_SENTENCES: Record<string, (time: string, detail: string) => string | null> = {
+  [ADDRESS_RATE]: (time) => `Too many requests from your network. Try again at ${time}.`,
+  [QUESTION_RATE]: (time, detail) => {
+    const asked = /You have asked (\d+) questions/.exec(detail)?.[1];
+    return asked ? `You have asked ${asked} questions in the last minute. You can ask again at ${time}.` : null;
+  },
+};
+
+/**
+ * The sentence of a refusal by a limit, the time put in in local time, from the server's sentence `detail`; null for
+ * a code it does not know.
+ */
+export function limitSentence(code: string | undefined, retryAt: string | null | undefined, detail = ""): string | null {
+  const sentence = code ? LIMIT_SENTENCES[code] : undefined;
+  if (!sentence || !retryAt) return null;
+  const time = new Date(retryAt).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  return sentence(time, detail);
+}
+
+/** A refusal by a limit, as the client makes it from the server's answer and its sentence `detail`. */
+export function limitRefusal(code: string, retryAt: string, detail = ""): ApiError {
+  return new ApiError(limitSentence(code, retryAt, detail) ?? (detail || "Too many requests"), 429, undefined, {
+    code,
+    retryAt,
+  });
+}
+
 /** What a refusal says about itself beyond its sentence, as the backend sends it. */
 export interface ApiRefusal {
   /** Which refusal this is, e.g. `"password_refused"`. */
@@ -44,6 +87,8 @@ export interface ApiRefusal {
   user?: DeactivatedUser;
   /** For `"code_needed"`: for how many days a browser is remembered; null while remembering is switched off. */
   rememberedBrowserDays?: number | null;
+  /** For a refusal by a limit: the time (ISO-8601, UTC) from which the person may try again. */
+  retryAt?: string | null;
 }
 
 /**
@@ -59,6 +104,7 @@ export class ApiError extends Error {
   readonly requirement?: string;
   readonly user?: DeactivatedUser;
   readonly rememberedBrowserDays?: number | null;
+  readonly retryAt?: string | null;
 
   constructor(
     message: string,
@@ -74,6 +120,7 @@ export class ApiError extends Error {
     this.requirement = refusal.requirement;
     this.user = refusal.user;
     this.rememberedBrowserDays = refusal.rememberedBrowserDays;
+    this.retryAt = refusal.retryAt;
   }
 
   static network(): ApiError {

@@ -4,12 +4,13 @@ import json
 import logging
 import time
 import uuid
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import AsyncGenerator, Callable
 
 import anyio
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
+from limits import parse as parse_limit
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -17,6 +18,8 @@ from sqlalchemy.orm import selectinload
 from course_work.config import get_settings
 from course_work.deps import get_current_user, get_db, get_hub_access, get_model_giver, get_now, get_search_index
 from course_work.hub_access import HubAccess, HubAccessRefused, HubWithoutEmbeddingModel
+from course_work.limits import Limit, length_refusal
+from course_work.limits import refusal as limit_refusal
 from course_work.models import (
     ChatMessage,
     ChatMessageRole,
@@ -38,6 +41,8 @@ from course_work.schemas import (
     ChatStreamEvent,
     ModelLabel,
 )
+from course_work.security_events import EventType, Outcome, source_address
+from course_work.security_events import record as record_event
 from course_work.services.ai.factory import Use
 from course_work.services.ai.model_giver import ModelGiver
 from course_work.services.ai_notice import ensure_acknowledged
@@ -306,6 +311,43 @@ async def delete_chat_session(
     return None
 
 
+async def _past_a_limit(request: Request, db: AsyncSession, user: User, question: str) -> JSONResponse | None:
+    """The refusal of `question` by the first limit it is past, length then questions per minute, recorded as a
+    `limit_refused` event; None when it is past none, and then it counts towards the person's questions per minute."""
+    settings = get_settings()
+    if len(question) > settings.question_max_chars:
+        response = length_refusal(settings.question_max_chars, len(question))
+        # Its length and never its text.
+        details = {"limit": Limit.question_length, "length": len(question)}
+    else:
+        # Held by the wiki's limiter, keyed by the person and not the address: people behind one address each get
+        # theirs. A refused question is not counted.
+        per_minute = parse_limit(f"{settings.questions_per_minute}/minute")
+        keys = (Limit.question_rate.value, str(user.id))
+        window = request.app.state.limiter.limiter
+        if window.hit(per_minute, *keys):
+            return None
+        reset_at, _ = window.get_window_stats(per_minute, *keys)
+        response = limit_refusal(
+            f"You have asked {settings.questions_per_minute} questions in the last minute."
+            " You can ask again at {time}.",
+            Limit.question_rate,
+            datetime.fromtimestamp(reset_at, UTC),
+            now=datetime.now(UTC),
+        )
+        details = {"limit": Limit.question_rate}
+    await record_event(
+        db,
+        EventType.limit_refused,
+        actor=user,
+        outcome=Outcome.refused,
+        source_address=source_address(request),
+        details=details,
+    )
+    await db.commit()
+    return response
+
+
 @router.post("/sessions/{session_id}/messages")
 async def create_chat_message(
     session_id: uuid.UUID,
@@ -324,6 +366,10 @@ async def create_chat_message(
     await hub_access.ask(chat_session.hub_id)
     # Nor is a question taken from someone who was not told what the chat is: the API cannot go round the notice.
     await ensure_acknowledged(db, user.id)
+    # Nor is a question past a limit searched or recorded, nor does it reach a model (SR-12).
+    refused = await _past_a_limit(request, db, user, payload.content)
+    if refused is not None:
+        return refused
 
     # Save user message to Chat History DB
     user_msg = ChatMessage(

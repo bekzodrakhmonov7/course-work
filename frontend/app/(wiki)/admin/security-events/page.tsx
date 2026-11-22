@@ -59,6 +59,7 @@ const TYPES: Record<SecurityEventType, string> = {
   held_version_rejected: "Held version rejected",
   restoring_period_set: "Period of restoring set",
   question_records_period_set: "Period of question records set",
+  limit_refused: "Refused by a limit",
 };
 const OUTCOMES: Record<SecurityEventOutcome, string> = {
   success: "Success",

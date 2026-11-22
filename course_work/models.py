@@ -744,6 +744,7 @@ class SecurityEventType(str, enum.Enum):
     # The periods; the period of question records is the AI notice's too.
     restoring_period_set = "restoring_period_set"
     question_records_period_set = "question_records_period_set"
+    limit_refused = "limit_refused"
 
 
 class SecurityEventOutcome(str, enum.Enum):

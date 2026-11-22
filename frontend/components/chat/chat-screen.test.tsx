@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import type { ChatMessagePublic, ChatSessionPublic } from "@/lib/api";
 import {
@@ -582,6 +582,77 @@ describe("ChatScreen", () => {
     expect(await screen.findByText(HUB_WITHOUT_EMBEDDING_MODEL)).toBeTruthy();
     expect(await screen.findByText(WITHOUT_EMBEDDING_MODEL_NOTE)).toBeTruthy();
     expect(screen.queryByRole("textbox")).toBeNull();
+  });
+
+  describe("a question refused by a limit", () => {
+    const zone = process.env.TZ;
+    beforeAll(() => {
+      process.env.TZ = "Europe/Vilnius";
+    });
+    afterAll(() => {
+      process.env.TZ = zone;
+    });
+
+    it("says in the error banner why and until when, in the person's own time, and leaves the question in the box", async () => {
+      const { api } = renderChat({ archived: false, open: true });
+      api.state.refusedByAddressRateUntil = "2026-11-22T12:05:00Z";
+
+      await ask("How do I join a hub?");
+
+      expect(await screen.findByText("Too many requests from your network. Try again at 14:05.")).toBeTruthy();
+      expect((screen.getByPlaceholderText("Ask anything...") as HTMLTextAreaElement).value).toBe("How do I join a hub?");
+    });
+
+    it("by questions per minute says how many were asked and when to ask again, in the person's own time", async () => {
+      const { api } = renderChat({ archived: false, open: true });
+      api.state.refusedByQuestionRateUntil = "2026-11-22T12:05:00Z";
+
+      await ask("How do I join a hub?");
+
+      expect(
+        await screen.findByText("You have asked 20 questions in the last minute. You can ask again at 14:05.")
+      ).toBeTruthy();
+      expect((screen.getByPlaceholderText("Ask anything...") as HTMLTextAreaElement).value).toBe("How do I join a hub?");
+    });
+  });
+
+  describe("the question box's length", () => {
+    const send = () => screen.getByRole("button", { name: "Send" }) as HTMLButtonElement;
+
+    it("counts nothing below 1,800 characters and counts from 1,800", async () => {
+      renderChat({ archived: false, open: true });
+      const box = await questionBox();
+
+      fireEvent.change(box, { target: { value: "x".repeat(1799) } });
+      expect(screen.queryByText(/\/ 2,000$/)).toBeNull();
+
+      fireEvent.change(box, { target: { value: "x".repeat(1800) } });
+      expect(screen.getByText("1,800 / 2,000")).toBeTruthy();
+      expect(send().disabled).toBe(false);
+    });
+
+    it("sends a question of 2,000 characters", async () => {
+      const { api } = renderChat({ archived: false, open: true });
+
+      await ask("x".repeat(2000));
+
+      await waitFor(() => expect(api.state.messages.some((m) => m.content === "x".repeat(2000))).toBe(true));
+    });
+
+    it("blocks sending past 2,000 characters, by the button and by Enter, and says so", async () => {
+      const { api } = renderChat({ archived: false, open: true });
+      const box = await questionBox();
+      const before = api.state.messages.length;
+
+      fireEvent.change(box, { target: { value: "x".repeat(2001) } });
+      expect(screen.getByText("2,001 / 2,000")).toBeTruthy();
+      expect(send().disabled).toBe(true);
+      fireEvent.keyDown(box, { key: "Enter" });
+      fireEvent.submit(box.closest("form")!);
+
+      expect(api.state.messages.length).toBe(before);
+      expect(box.value).toBe("x".repeat(2001));
+    });
   });
 
   it("still reads, renames and deletes the chat sessions of a hub without its embedding model", async () => {

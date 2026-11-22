@@ -24,8 +24,11 @@ export interface ChatSessionHandle {
   /** Id of the answer still arriving, or null. */
   streamingId: string | null;
   error: string | null;
-  /** Sends the user's message and streams the answer in. Ignored while loading or streaming. */
-  send: (content: string) => Promise<void>;
+  /**
+   * Sends the user's message and streams the answer in. Ignored while loading or streaming. Resolves `false` when the
+   * message was not sent or its sending failed, `true` otherwise.
+   */
+  send: (content: string) => Promise<boolean>;
 }
 
 let localSeq = 0;
@@ -86,9 +89,9 @@ export function useChatSession(
   useEffect(() => () => abortRef.current?.abort(), []);
 
   const send = useCallback(
-    async (content: string) => {
+    async (content: string): Promise<boolean> => {
       content = content.trim();
-      if (!api || !content || isBusy(statusRef.current)) return;
+      if (!api || !content || isBusy(statusRef.current)) return false;
       // The reducer refuses this submit under the same condition; mirror it here
       // at once so a second send in the same tick is refused before the render.
       statusRef.current = "streaming";
@@ -102,20 +105,22 @@ export function useChatSession(
           // The session exists on the server either way, so the sidebar learns of
           // it even if the user has already moved on; only the URL follows a live send.
           chatSessions.add(session);
-          if (controller.signal.aborted) return;
+          if (controller.signal.aborted) return true;
           activeRef.current = session.id;
           setActiveId(session.id);
           onCreatedRef.current?.(session);
           target = session.id;
         }
         for await (const event of api.chat.sendMessage(target, { content }, { signal: controller.signal })) {
-          if (controller.signal.aborted) return;
+          if (controller.signal.aborted) return true;
           dispatch(event);
         }
+        return true;
       } catch (err) {
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted) return true;
         dispatch({ type: "failed", error: describeError(err, "Failed to send message") });
         onFailedRef.current?.(err);
+        return false;
       }
     },
     [api, hubId, chatSessions]

@@ -21,6 +21,7 @@ from sqlalchemy import event as orm_event
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import Session
 
+from course_work.limits import Limit
 from course_work.models import SECURITY_EVENTS_APPEND_ONLY as APPEND_ONLY
 from course_work.models import Hub, SecurityEvent, User
 from course_work.models import SecurityEventObject as ObjectType
@@ -95,6 +96,8 @@ DETAILS: dict[EventType, dict[str, type]] = {
     EventType.held_version_rejected: _VERSION,
     EventType.restoring_period_set: {"days": int},
     EventType.question_records_period_set: {"days": int},
+    # A question too long also gives its length, never its text.
+    EventType.limit_refused: {"limit": Limit, "length": int},
 }
 
 
@@ -116,6 +119,10 @@ LINES: dict[EventType, Callable[[SecurityEvent, str | None], str]] = {
     ),
     EventType.provider_switched_on: lambda event, by: (
         f"Provider {event.object_id!r} switched on by {by!r} at {event.occurred_at.isoformat()}"
+    ),
+    EventType.limit_refused: lambda event, by: (
+        f"Limit {event.details['limit']!r} refused a request{f' by {by!r}' if by else ''} from {event.source_address!r}"
+        f" at {event.occurred_at.isoformat()}"
     ),
 }
 

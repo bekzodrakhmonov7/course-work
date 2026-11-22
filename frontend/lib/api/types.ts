@@ -642,7 +642,8 @@ export type SecurityEventType =
   | "held_version_approved"
   | "held_version_rejected"
   | "restoring_period_set"
-  | "question_records_period_set";
+  | "question_records_period_set"
+  | "limit_refused";
 export type SecurityEventObject = "provider" | "hub" | "user" | "invitation" | "page_version" | "attachment_version";
 export type SecurityEventOutcome = "success" | "failure" | "refused";
 
