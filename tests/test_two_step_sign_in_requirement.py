@@ -10,13 +10,13 @@ from tests.api import (
     add_user,
     auth_header,
     from_elsewhere,
+    security_events,
     signed_in,
 )
 from tests.test_accepting_invitations import accept, invited
 from tests.test_moving_and_turning_off_an_authenticator import move, turn_off
 from tests.test_recovery_codes import add_user_with_recovery_codes
 from tests.test_two_step_sign_in import CODE_NEEDED, begin_set_up, code_of, complete_set_up, sign_in
-from tests.wiki import warnings_naming
 
 SETTINGS = "/admin/two-step-sign-in"
 SET_UP_DUE = {"detail": "Set up an authenticator to go on.", "code": "set_up_due"}
@@ -42,6 +42,14 @@ async def require_of_everyone(client: WikiClient) -> dict:
     return root
 
 
+async def _requirement_events(client: WikiClient) -> list[tuple[str, dict]]:
+    """The security events of the requirement set, newest first: who set it, and to what."""
+    return [
+        (event["actor"]["email"], event["details"])
+        for event in await security_events(client, type="two_step_sign_in_requirement_set")
+    ]
+
+
 async def me(client: WikiClient, header: dict) -> dict:
     return (await client.get("/auth/me", headers=header)).json()
 
@@ -64,7 +72,7 @@ async def test_the_requirement_is_optional_on_a_fresh_database_and_only_a_system
     assert (await client.get(SETTINGS, headers=root)).json() == {"requirement": "optional", "remembered_browser_days": 7}
 
 
-async def test_a_system_administrator_with_an_authenticator_sets_required_and_one_without_cannot(client, caplog):
+async def test_a_system_administrator_with_an_authenticator_sets_required_and_one_without_cannot(client):
     root, _ = await add_system_administrator_with_authenticator(client, "root@example.com")
     other = signed_in(await add_system_administrator(client, "other@example.com"))
 
@@ -82,11 +90,11 @@ async def test_a_system_administrator_with_an_authenticator_sets_required_and_on
     assert changed.status_code == 200, changed.text
     assert changed.json() == {"requirement": "required", "remembered_browser_days": 7}
     assert (await client.get(SETTINGS, headers=other)).json() == {"requirement": "required", "remembered_browser_days": 7}
-    [logged] = warnings_naming(caplog, "requirement")
-    assert "required" in logged and "root@example.com" in logged
+    [recorded] = await _requirement_events(client)
+    assert recorded == ("root@example.com", {"requirement": "required"})
     # Any system administrator may relax it, with or without an authenticator.
     assert (await set_requirement(client, other, "optional")).json() == {"requirement": "optional", "remembered_browser_days": 7}
-    assert "other@example.com" in warnings_naming(caplog, "requirement")[-1]
+    assert (await _requirement_events(client))[0] == ("other@example.com", {"requirement": "optional"})
 
 
 # The set-up session

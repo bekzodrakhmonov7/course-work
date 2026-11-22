@@ -5,11 +5,10 @@ clock stands at 17 November 2026, 09:30 UTC, so a lockout started at once
 ends at 09:45.
 """
 
-import logging
 from uuid import UUID
 
 from course_work.models import User
-from tests.api import LOCKED_OUT, PASSWORD, WikiClient, add_user, from_elsewhere, signed_in, token_in
+from tests.api import LOCKED_OUT, PASSWORD, WikiClient, add_user, from_elsewhere, security_events, signed_in, token_in
 from tests.api import ask_for_unlock_link as ask
 from tests.api import fail_to_sign_in as fail
 from tests.api import sign_in_from_elsewhere as sign_in
@@ -171,21 +170,16 @@ async def test_the_link_works_with_someone_signed_in_and_that_session_still_answ
     assert (await sign_in(client, "nina@example.com", PASSWORD)).status_code == 200
 
 
-async def test_the_use_of_an_unlock_link_is_written_to_the_application_log_with_the_address(client, caplog):
-    await add_user(client, "nina@example.com")
+async def test_sending_and_using_an_unlock_link_are_security_events_of_its_user(client):
+    nina = await add_user(client, "nina@example.com")
     token = await locked_out_with_a_link(client)
 
-    with caplog.at_level(logging.INFO, logger="course_work"):
-        await use(client, token)
-        # A refused link unlocks nothing and writes nothing.
-        await use(client, token)
+    await use(client, token)
+    # A refused link unlocks nothing and records nothing.
+    await use(client, token)
 
-    written = [
-        record.getMessage()
-        for record in caplog.records
-        # A warning: the application sets up no logging, so nothing below a warning reaches the operator.
-        if record.levelname == "WARNING"
-        and "nlock link" in record.getMessage()
-        and "nina@example.com" in record.getMessage()
+    events = [event for event in await security_events(client) if event["type"].startswith("unlock_link")]
+    assert [(event["type"], event["actor"]["email"], event["object_id"]) for event in events] == [
+        ("unlock_link_used", "nina@example.com", nina["id"]),
+        ("unlock_link_sent", "nina@example.com", nina["id"]),
     ]
-    assert len(written) == 1

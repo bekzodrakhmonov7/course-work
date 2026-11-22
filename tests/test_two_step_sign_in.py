@@ -13,8 +13,7 @@ import pyotp
 from cryptography.fernet import Fernet
 from sqlalchemy import text
 
-from tests.api import LOCKED_OUT, PASSWORD, WRONG_PASSWORD, WikiClient, add_user, auth_header, from_elsewhere, signed_in
-from tests.wiki import warnings_naming
+from tests.api import LOCKED_OUT, PASSWORD, WRONG_PASSWORD, WikiClient, add_user, auth_header, from_elsewhere, security_events, signed_in
 
 CODE_NEEDED = {"detail": "Enter the code from your authenticator.", "code": "code_needed", "remembered_browser_days": 7}
 WRONG_CODE = {"detail": "That code is not correct.", "code": "wrong_code"}
@@ -129,7 +128,7 @@ async def test_a_wrong_first_code_confirms_nothing_and_a_right_one_does(client, 
     assert (await sign_in(client, "nina@example.com")).json() == CODE_NEEDED
 
 
-async def test_the_user_is_emailed_that_an_authenticator_was_set_up_and_it_is_logged(client, mailer, caplog):
+async def test_the_user_is_emailed_that_an_authenticator_was_set_up_and_it_is_recorded(client, mailer):
     header = signed_in(await add_user(client, "nina@example.com"))
     secret = (await begin_set_up(client, header)).json()["secret"]
 
@@ -144,7 +143,8 @@ async def test_the_user_is_emailed_that_an_authenticator_was_set_up_and_it_is_lo
     # A notice: it carries no link and no secret.
     assert "http" not in email.text and "href" not in email.html
     assert secret not in email.text and secret not in email.html
-    assert warnings_naming(caplog, "nina@example.com") == ["Authenticator set up for 'nina@example.com'"]
+    [set_up] = await security_events(client, type="authenticator_set_up")
+    assert (set_up["actor"]["email"], set_up["object_type"]) == ("nina@example.com", "user")
 
 
 async def test_beginning_again_replaces_the_pending_set_up(client):

@@ -28,12 +28,11 @@ from course_work.models import (
     Page,
     PageChunk,
     PageVersion,
-    User,
     WorkState,
     newest_version_number,
 )
 from course_work.services.attachments import is_searchable
-from course_work.services.content_scan import Fragment, described, record_flag
+from course_work.services.content_scan import Fragment, ScannedVersion, record_flag
 from course_work.services.search_index import WITHOUT_EMBEDDING_MODEL, SearchIndex
 
 logger = logging.getLogger(__name__)
@@ -254,30 +253,36 @@ class IndexingWorker:
             )
 
     async def _record_flag(self, page_version_id: UUID | None, attachment_version_id: UUID | None) -> None:
-        """Record as a security event that the scan flagged the version: who saved it, in which hub, and now."""
+        """Record as a security event that the scan flagged the version: who saved it, and in which hub."""
         async with self._sessions() as session:
             if page_version_id is not None:
                 found = (
                     await session.execute(
-                        select(PageVersion.version_number, Page.id, null(), Page.hub_id, User.email)
+                        select(PageVersion.version_number, Page.id, null(), Page.hub_id, PageVersion.created_by_id)
                         .join(Page, Page.id == PageVersion.page_id)
-                        .outerjoin(User, User.id == PageVersion.created_by_id)
                         .where(PageVersion.id == page_version_id)
                     )
                 ).first()
             else:
                 found = (
                     await session.execute(
-                        select(AttachmentVersion.version_number, Page.id, Attachment.id, Page.hub_id, User.email)
+                        select(
+                            AttachmentVersion.version_number,
+                            Page.id,
+                            Attachment.id,
+                            Page.hub_id,
+                            AttachmentVersion.created_by_id,
+                        )
                         .join(Attachment, Attachment.id == AttachmentVersion.attachment_id)
                         .join(Page, Page.id == Attachment.page_id)
-                        .outerjoin(User, User.id == AttachmentVersion.created_by_id)
                         .where(AttachmentVersion.id == attachment_version_id)
                     )
                 ).first()
-        if found is not None:
-            number, page_id, attachment_id, hub_id, saved_by = found
-            record_flag(described(number, page_id, attachment_id), hub_id, saved_by, self._now())
+            if found is not None:
+                number, page_id, attachment_id, hub_id, saved_by = found
+                version = ScannedVersion(page_version_id or attachment_version_id, number, page_id, attachment_id, hub_id)
+                await record_flag(session, version, saved_by)
+                await session.commit()
 
     def _again(self, attempts: int, failure: str | None) -> Attempt:
         pause = min(FIRST_PAUSE * 2 ** min(attempts - 1, 10), LONGEST_PAUSE)

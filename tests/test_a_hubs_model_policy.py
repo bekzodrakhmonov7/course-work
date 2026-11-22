@@ -9,7 +9,6 @@ tests/providers.toml has an on-premises provider "local" and a cloud provider "c
 they are given.
 """
 
-import logging
 
 import pytest
 from sqlalchemy import update
@@ -18,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from course_work.models import Hub, ModelPolicy
 from course_work.services.ai.factory import Use
 from course_work.services.ai.model_giver import ModelRefused
-from tests.api import add_system_administrator, add_user, run_the_worker, signed_in
+from tests.api import add_system_administrator, add_user, run_the_worker, security_events, signed_in
 from tests.fakes import FakeProviders
 from tests.hubs import create_hub
 from tests.test_every_model_is_asked_of_one_module import ask
@@ -109,9 +108,17 @@ async def _create(client, token: str, name: str = "Coffee", **models):
     )
 
 
-def _creations(caplog) -> list[dict]:
-    """The records of hubs created, each as its fields."""
-    return [r.hub_creation for r in caplog.records if hasattr(r, "hub_creation")]
+async def _creations(client) -> list[dict]:
+    """The security events of hubs created, oldest first, each as its fields."""
+    return [
+        {
+            "hub_id": event["object_id"],
+            "policy": event["details"]["policy"],
+            "embedding_model": event["details"]["embedding_model"],
+            "by": event["actor"]["email"],
+        }
+        for event in reversed(await security_events(client, type="hub_created"))
+    ]
 
 
 async def _directory(hub: HubOverHttp) -> dict[str, dict]:
@@ -183,25 +190,23 @@ async def test_a_hub_created_with_no_policy_named_is_local_only_with_the_default
     ],
 )
 async def test_an_embedding_model_the_policy_does_not_permit_or_not_registered_for_embedding_is_refused_and_no_hub_is_left(
-    client, models, detail, caplog
+    client, models, detail
 ):
     hub = await _hub(client)
-    caplog.clear()
-    caplog.set_level(logging.WARNING)
+    before = await _creations(client)
 
     refused = await _create(client, hub.admin["Authorization"].removeprefix("Bearer "), **models)
 
     assert (refused.status_code, refused.json()["detail"]) == (400, detail)
     assert set(await _directory(hub)) == {"Starter Hub", "Tea"}
-    assert _creations(caplog) == []
+    assert await _creations(client) == before
 
 
 async def test_only_a_system_administrator_creates_a_hub_and_the_creation_records_its_policy_and_embedding_model(
-    client, caplog
+    client,
 ):
     hub = await _hub(client)
-    caplog.clear()
-    caplog.set_level(logging.WARNING)
+    before = len(await _creations(client))
     editor = hub.editor["Authorization"].removeprefix("Bearer ")
     admin = hub.admin["Authorization"].removeprefix("Bearer ")
 
@@ -211,21 +216,18 @@ async def test_only_a_system_administrator_creates_a_hub_and_the_creation_record
 
     assert refused.status_code == 403, refused.text
     assert (created.status_code, local.status_code) == (201, 201)
-    at = client.clock.now.isoformat()
-    assert _creations(caplog) == [
+    assert (await _creations(client))[before:] == [
         {
             "hub_id": created.json()["id"],
             "policy": "any_configured_provider",
             "embedding_model": "cloud/cloud-embedding",
             "by": "admin@example.com",
-            "at": at,
         },
         {
             "hub_id": local.json()["id"],
             "policy": "local_only",
             "embedding_model": "local/fake-embedding",
             "by": "admin@example.com",
-            "at": at,
         },
     ]
 
@@ -241,18 +243,17 @@ async def test_only_a_system_administrator_creates_a_hub_and_the_creation_record
     ],
 )
 async def test_nobody_changes_a_hubs_policy_or_embedding_model_afterwards_its_system_administrator_and_hub_administrator_included(
-    client, change, caplog
+    client, change
 ):
     # Tea's hub administrator is the first system administrator.
     hub = await _hub(client, policy="any_configured_provider", embedding_model=CLOUD_EMBEDDING)
     before = (await _models(hub)).json()
-    caplog.set_level(logging.WARNING)
 
     refused = await _change(hub, **change)
 
     assert refused.status_code == 422, refused.text
     assert (await _models(hub)).json() == before
-    assert _records(caplog) == []
+    assert await _records(client) == []
 
 
 async def test_a_new_hub_is_local_only_with_the_installations_defaults_and_may_choose_among_local_answering_models(
@@ -542,14 +543,20 @@ async def test_in_an_archived_hub_the_settings_are_read_and_not_changed(client):
 # ---------- the record ----------
 
 
-def _records(caplog) -> list[dict]:
-    """The records of model changes written, each as its fields."""
-    return [r.model_change for r in caplog.records if hasattr(r, "model_change")]
+async def _records(client) -> list[dict]:
+    """The security events of model changes, oldest first, each as its fields: by the system where no one acted."""
+    return [
+        {
+            "hub_id": event["object_id"],
+            **{name: event["details"][name] for name in ("setting", "before", "after")},
+            "by": "system" if event["details"].get("by_system") else event["actor"]["email"],
+        }
+        for event in reversed(await security_events(client, type="hub_model_changed"))
+    ]
 
 
-async def test_a_save_that_changes_nothing_writes_no_record(client, caplog):
+async def test_a_save_that_changes_nothing_writes_no_record(client):
     hub = await _hub(client)
-    caplog.set_level(logging.WARNING)
 
     saves = [
         await _change(hub),
@@ -557,38 +564,35 @@ async def test_a_save_that_changes_nothing_writes_no_record(client, caplog):
     ]
 
     assert [s.status_code for s in saves] == [200] * 2
-    assert _records(caplog) == []
+    assert await _records(client) == []
 
 
-async def test_a_real_change_of_the_answering_model_writes_one_record_with_before_after_who_and_when(client, caplog):
+async def test_a_real_change_of_the_answering_model_writes_one_record_with_before_after_and_who(client):
     hub = await _hub(client, policy="any_configured_provider")
-    caplog.clear()
-    caplog.set_level(logging.WARNING)
 
     client.clock.pass_(hours=1)
     await _change(hub, answering_model=CLOUD_ANSWERING)
-    first_at = client.clock.now.isoformat()
+
     await _change(hub, answering_model=CLOUD_ANSWERING)
     client.clock.pass_(hours=1)
     await _change(hub, answering_model=LOCAL_ANSWERING)
-    second_at = client.clock.now.isoformat()
+
     client.clock.pass_(hours=1)
     await _change(hub, answering_model="installation_default")
-    third_at = client.clock.now.isoformat()
+
 
     by = {"hub_id": str(hub.id), "setting": "answering_model", "by": "admin@example.com"}
-    assert _records(caplog) == [
-        {**by, "before": "installation_default", "after": "cloud/cloud-answering", "at": first_at},
+    assert await _records(client) == [
+        {**by, "before": "installation_default", "after": "cloud/cloud-answering"},
         # The installation's default, chosen by name, is a change of its own.
-        {**by, "before": "cloud/cloud-answering", "after": "local/local-answering", "at": second_at},
-        {**by, "before": "local/local-answering", "after": "installation_default", "at": third_at},
+        {**by, "before": "cloud/cloud-answering", "after": "local/local-answering"},
+        {**by, "before": "local/local-answering", "after": "installation_default"},
     ]
 
 
-async def test_a_change_refused_by_the_policy_or_the_permission_check_writes_no_record(client, caplog):
+async def test_a_change_refused_by_the_policy_or_the_permission_check_writes_no_record(client):
     hub = await _hub(client)
     outsider = signed_in(await add_user(client, "outsider@example.com"))
-    caplog.set_level(logging.WARNING)
 
     refused = [
         await _change(hub, answering_model=CLOUD_ANSWERING),
@@ -603,13 +607,12 @@ async def test_a_change_refused_by_the_policy_or_the_permission_check_writes_no_
 
     await _archive_and_bring_back(hub, while_archived)
     assert [r.status_code for r in refused] == [400, 400, 403, 403, 403, 403]
-    assert _records(caplog) == []
+    assert await _records(client) == []
 
 
-async def test_a_change_whose_transaction_fails_writes_no_record_and_changes_nothing(client, caplog, monkeypatch):
+async def test_a_change_whose_transaction_fails_writes_no_record_and_changes_nothing(client, monkeypatch):
     hub = await _hub(client)
     before = (await _models(hub)).json()
-    caplog.set_level(logging.WARNING)
 
     async def failing(self) -> None:
         raise ConnectionError("the database went away")
@@ -619,5 +622,5 @@ async def test_a_change_whose_transaction_fails_writes_no_record_and_changes_not
         await _change(hub, answering_model=LOCAL_ANSWERING)
     monkeypatch.undo()
 
-    assert _records(caplog) == []
+    assert await _records(client) == []
     assert (await _models(hub)).json() == before

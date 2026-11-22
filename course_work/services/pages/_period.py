@@ -1,14 +1,12 @@
 """The period of restoring: for how many days a deleted page can be restored, one for the whole wiki."""
 
-import logging
-
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from course_work import security_events
 from course_work.models import PeriodOfRestoring, User
-
-logger = logging.getLogger(__name__)
+from course_work.security_events import EventType
 
 # For how many days a deleted page can be restored, counted from when it was deleted,
 # until a system administrator sets another period of restoring.
@@ -31,11 +29,10 @@ async def set_restorable_days(session: AsyncSession, days: int, *, by: User) -> 
     A deletion already made keeps the date it was given. The caller has checked
     that `by` is a system administrator and that `days` is within its bounds.
     """
-    email = by.email
     await session.execute(
         insert(PeriodOfRestoring)
         .values(id=_ID, days=days)
         .on_conflict_do_update(index_elements=[PeriodOfRestoring.id], set_={"days": days})
     )
+    await security_events.record(session, EventType.restoring_period_set, actor=by, details={"days": days})
     await session.commit()
-    logger.warning("Period of restoring set to %d days by %r", days, email)

@@ -605,7 +605,46 @@ export type ChatStreamEvent =
   | { type: "error"; content?: string | null };
 
 /** The kinds of security event the wiki records. */
-export type SecurityEventType = "provider_switched_off" | "provider_switched_on" | "limit_refused";
+export type SecurityEventType =
+  | "provider_switched_off"
+  | "provider_switched_on"
+  | "sign_in_succeeded"
+  | "sign_in_failed"
+  | "lockout_started"
+  | "unlock_link_sent"
+  | "unlock_link_used"
+  | "authenticator_set_up"
+  | "authenticator_moved"
+  | "authenticator_turned_off"
+  | "authenticator_reset"
+  | "recovery_code_used"
+  | "recovery_codes_renewed"
+  | "remembered_browsers_forgotten"
+  | "two_step_sign_in_requirement_set"
+  | "remembered_browsers_period_set"
+  | "invitation_sent"
+  | "invitation_resent"
+  | "invitation_revoked"
+  | "invitation_accepted"
+  | "password_reset_link_sent"
+  | "password_reset"
+  | "password_changed"
+  | "account_changed"
+  | "global_role_changed"
+  | "hub_created"
+  | "hub_archived"
+  | "hub_brought_back"
+  | "hub_role_given"
+  | "member_removed"
+  | "hub_model_changed"
+  | "hub_access_refused"
+  | "content_flagged"
+  | "held_version_approved"
+  | "held_version_rejected"
+  | "restoring_period_set"
+  | "question_records_period_set"
+  | "limit_refused";
+export type SecurityEventObject = "provider" | "hub" | "user" | "invitation" | "page_version" | "attachment_version";
 export type SecurityEventOutcome = "success" | "failure" | "refused";
 
 /** A security event as system administrators read it: who, what, how it ended, from where and when. */
@@ -616,7 +655,7 @@ export interface SecurityEventPublic {
   actor: { id: string; name: string; email: string } | null;
   /** The email address as given, for an event of someone without an account. */
   actor_email: string | null;
-  object_type: "provider" | "hub" | "user" | null;
+  object_type: SecurityEventObject | null;
   object_id: string | null;
   hub: { id: string; name: string } | null;
   outcome: SecurityEventOutcome;

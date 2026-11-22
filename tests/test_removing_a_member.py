@@ -1,11 +1,9 @@
 """A hub administrator removes a member; a hub's last active hub administrator stays a member."""
 
-import logging
-
 import pytest
 from httpx import AsyncClient
 
-from tests.api import add_first_system_administrator, add_user, auth_header, login, run_the_worker
+from tests.api import add_first_system_administrator, add_user, auth_header, login, run_the_worker, security_events
 from tests.hubs import add_member, create_hub, hub_roles, remove_member
 from tests.test_chat import add_indexed_page, ask, sse_events, start_session
 
@@ -117,17 +115,19 @@ async def test_a_removed_member_is_added_again_with_the_hub_role_given_then(clie
     assert (await hub_roles(client, token, hub_id))[member_id] == "viewer"
 
 
-async def test_removing_a_member_is_written_to_the_application_log(client: AsyncClient, caplog):
+async def test_removing_a_member_is_a_security_event_with_who_whom_which_hub_and_their_hub_role(client: AsyncClient):
     ctx = await _hub_with_a_member(client)
-    caplog.clear()  # the hub's creation is recorded too
 
-    with caplog.at_level(logging.WARNING, logger="course_work.routers.hubs"):
-        assert (await remove_member(client, ctx["token"], ctx["hub_id"], ctx["member"]["id"])).status_code == 204
+    assert (await remove_member(client, ctx["token"], ctx["hub_id"], ctx["member"]["id"])).status_code == 204
 
-    (record,) = [r for r in caplog.records if r.name == "course_work.routers.hubs"]
-    assert record.levelno == logging.WARNING
-    message = record.getMessage()
-    assert ctx["member"]["id"] in message and ctx["hub_id"] in message and ctx["creator"]["id"] in message
+    [removed] = await security_events(client, type="member_removed")
+    assert (
+        removed["actor"]["id"],
+        removed["object_type"],
+        removed["object_id"],
+        removed["hub"]["id"],
+        removed["details"],
+    ) == (ctx["creator"]["id"], "user", ctx["member"]["id"], ctx["hub_id"], {"role": "viewer"})
 
 
 async def test_a_member_removed_while_an_answer_is_arriving_gets_no_further_part_and_the_answer_is_not_kept(

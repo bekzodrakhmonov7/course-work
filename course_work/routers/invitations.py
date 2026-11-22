@@ -54,7 +54,7 @@ async def revoke_invitation(
     invitations: Invitations = Depends(get_invitations),
     current_user: User = Depends(require_admin),
 ) -> None:
-    await invitations.revoke(invitation_id)
+    await invitations.revoke(invitation_id, by=current_user)
 
 
 @router.post("/accept", response_model=Token)

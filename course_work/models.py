@@ -703,6 +703,47 @@ class SecurityEventType(str, enum.Enum):
 
     provider_switched_off = "provider_switched_off"
     provider_switched_on = "provider_switched_on"
+    # Signing in, lockouts and unlock links.
+    sign_in_succeeded = "sign_in_succeeded"
+    sign_in_failed = "sign_in_failed"
+    lockout_started = "lockout_started"
+    unlock_link_sent = "unlock_link_sent"
+    unlock_link_used = "unlock_link_used"
+    # Two-step sign-in.
+    authenticator_set_up = "authenticator_set_up"
+    authenticator_moved = "authenticator_moved"
+    authenticator_turned_off = "authenticator_turned_off"
+    authenticator_reset = "authenticator_reset"
+    recovery_code_used = "recovery_code_used"
+    recovery_codes_renewed = "recovery_codes_renewed"
+    remembered_browsers_forgotten = "remembered_browsers_forgotten"
+    two_step_sign_in_requirement_set = "two_step_sign_in_requirement_set"
+    remembered_browsers_period_set = "remembered_browsers_period_set"
+    # Invitations, passwords and accounts.
+    invitation_sent = "invitation_sent"
+    invitation_resent = "invitation_resent"
+    invitation_revoked = "invitation_revoked"
+    invitation_accepted = "invitation_accepted"
+    password_reset_link_sent = "password_reset_link_sent"
+    password_reset = "password_reset"
+    password_changed = "password_changed"
+    account_changed = "account_changed"
+    global_role_changed = "global_role_changed"
+    # Hubs, memberships and models.
+    hub_created = "hub_created"
+    hub_archived = "hub_archived"
+    hub_brought_back = "hub_brought_back"
+    hub_role_given = "hub_role_given"
+    member_removed = "member_removed"
+    hub_model_changed = "hub_model_changed"
+    hub_access_refused = "hub_access_refused"
+    # The content scan.
+    content_flagged = "content_flagged"
+    held_version_approved = "held_version_approved"
+    held_version_rejected = "held_version_rejected"
+    # The periods; the period of question records is the AI notice's too.
+    restoring_period_set = "restoring_period_set"
+    question_records_period_set = "question_records_period_set"
     limit_refused = "limit_refused"
 
 
@@ -718,6 +759,9 @@ class SecurityEventObject(str, enum.Enum):
     provider = "provider"
     hub = "hub"
     user = "user"
+    invitation = "invitation"
+    page_version = "page_version"
+    attachment_version = "attachment_version"
 
 
 # Security events are append-only whatever the role (docs/adr/0018): an UPDATE, a DELETE or a TRUNCATE always raises.

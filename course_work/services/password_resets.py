@@ -14,9 +14,11 @@ from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from course_work import security_events
 from course_work.models import PasswordReset, User
 from course_work.password_rule import check_password
 from course_work.security import hash_link_token, hash_password, new_link_token
+from course_work.security_events import EventType, ObjectType
 from course_work.services.lockouts import Lockouts
 from course_work.services.mail import Mailer, MailError, link_email
 from course_work.services.two_step_sign_in import forget_remembered_browsers
@@ -92,6 +94,9 @@ class PasswordResets:
                 .values(user_id=user.id, **current_link)
                 .on_conflict_do_update(index_elements=[PasswordReset.user_id], set_=current_link)
             )
+            await security_events.record(
+                self._session, EventType.password_reset_link_sent, actor=user, object=(ObjectType.user, user.id)
+            )
             await self._session.commit()
         finally:
             # The request is over: whether or not it has closed its session by now, nothing stays open here.
@@ -146,4 +151,5 @@ class PasswordResets:
         await self._session.delete(password_reset)
         await self._lockouts.end_lockout_of(user)
         await forget_remembered_browsers(self._session, user)
+        await security_events.record(self._session, EventType.password_reset, actor=user, object=(ObjectType.user, user.id))
         await self._session.commit()

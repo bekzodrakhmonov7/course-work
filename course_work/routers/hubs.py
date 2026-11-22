@@ -1,13 +1,11 @@
-import logging
-from collections.abc import Callable
-from datetime import datetime
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from course_work.deps import get_current_user, get_db, get_hub_access, get_model_giver, get_now, require_admin
+from course_work import security_events
+from course_work.deps import get_current_user, get_db, get_hub_access, get_model_giver, require_admin
 from course_work.hub_access import HubAccess
 from course_work.services.ai.factory import Use
 from course_work.services.ai.model_giver import (
@@ -29,6 +27,7 @@ from course_work.hub_administrators import (
     remove_member,
 )
 from course_work.models import Hub, HubMembership, HubRole, User
+from course_work.security_events import EventType, ObjectType
 from course_work.schemas import (
     AnsweringModel,
     HubCreate,
@@ -43,7 +42,6 @@ from course_work.schemas import (
     MyHubRoleResponse,
 )
 
-logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/hubs", tags=["hubs"])
 
@@ -54,7 +52,6 @@ async def create_hub(
     session: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_admin),
     model_giver: ModelGiver = Depends(get_model_giver),
-    now: Callable[[], datetime] = Depends(get_now),
 ) -> Hub:
     """Create a hub together with its first hub administrator, with its model policy and embedding model, which
     nothing changes afterwards (docs/adr/0017). An embedding model the policy does not permit, or not registered for
@@ -73,20 +70,24 @@ async def create_hub(
     session.add(hub)
     await session.flush()
     session.add(HubMembership(hub_id=hub.id, user_id=hub_administrator.id, role=HubRole.admin))
-    creation = {
-        "hub_id": str(hub.id),
-        "policy": hub.model_policy.value,
-        "embedding_model": stored_name(hub, Use.embedding),
-        "by": current_user.email,
-        "at": now().isoformat(),
-    }  # read before the commit
-    await session.commit()
-    # A security event, written once the creation is committed, as a change of a hub's models is (SR-14).
-    logger.warning(
-        "Hub %s created with model policy %s and embedding model %s by %r at %s",
-        *creation.values(),
-        extra={"hub_creation": creation},
+    # Security events, kept with the creation (SR-14).
+    await security_events.record(
+        session,
+        EventType.hub_created,
+        actor=current_user,
+        object=(ObjectType.hub, hub.id),
+        hub=hub,
+        details={"policy": hub.model_policy, "embedding_model": stored_name(hub, Use.embedding)},
     )
+    await security_events.record(
+        session,
+        EventType.hub_role_given,
+        actor=current_user,
+        object=(ObjectType.user, hub_administrator.id),
+        hub=hub,
+        details={"role": HubRole.admin, "by_system_administrator": True},
+    )
+    await session.commit()
     await session.refresh(hub)
     return hub
 
@@ -149,7 +150,6 @@ async def change_hub_models(
     hub_access: HubAccess = Depends(get_hub_access),
     model_giver: ModelGiver = Depends(get_model_giver),
     current_user: User = Depends(get_current_user),
-    now: Callable[[], datetime] = Depends(get_now),
 ) -> HubModels:
     """Change the hub's answering model: a hub administrator, in a hub that is not archived. A model the policy does
     not permit, or not registered for answering, is refused with 400. The change takes effect with the next question
@@ -171,11 +171,10 @@ async def change_hub_models(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(refused)) from refused
     models = await _hub_models(session, hub, model_giver)
     after = stored_name(hub, Use.answering)
-    by, at = current_user.email, now().isoformat()  # read before the commit
-    await session.commit()
-    # A security event when the change changed the stored value, written once the change is committed.
+    # A security event when the change changed the stored value, kept with the change.
     if before != after:
-        record_change(hub_id, ANSWERING_MODEL, before, after, by, at)
+        await record_change(session, hub_id, ANSWERING_MODEL, before, after, by=current_user)
+    await session.commit()
     return models
 
 
@@ -206,6 +205,7 @@ async def assign_hub_member(
     payload: HubMembershipAssign,
     session: AsyncSession = Depends(get_db),
     hub_access: HubAccess = Depends(get_hub_access),
+    current_user: User = Depends(get_current_user),
 ) -> HubMemberPublic:
     """Give a hub role to a user: a new member by exact email address, or anyone by user id.
 
@@ -218,7 +218,7 @@ async def assign_hub_member(
         user = await session.get(User, payload.user_id)
         if user is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
-    return HubMemberPublic.of(await give_hub_role(session, hub_id, user.id, payload.role), user)
+    return HubMemberPublic.of(await give_hub_role(session, hub_id, user.id, payload.role, by=current_user), user)
 
 
 @router.delete("/{hub_id}/members/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -231,10 +231,7 @@ async def remove_hub_member(
 ) -> None:
     """Remove a member from the hub, the caller themselves included: the access ends, nothing is erased."""
     await hub_access.administer(hub_id)
-    remover_id = current_user.id  # read before the commit expires the loaded user
-    await remove_member(session, hub_id, user_id)
-    # A warning, as the start of a lockout is: the application sets up no logging, so INFO is never written.
-    logger.warning("Member removed: user %s from hub %s by user %s", user_id, hub_id, remover_id)
+    await remove_member(session, hub_id, user_id, by=current_user)
 
 
 @router.get("/{hub_id}/members", response_model=list[HubMemberPublic])
