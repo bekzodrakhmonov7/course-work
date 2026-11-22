@@ -8,6 +8,7 @@ import { isArchived } from "@/lib/permissions";
 import { ChatPanel } from "./chat-panel";
 import { useChatSession } from "./use-chat-session";
 import { useAiNotice } from "./use-ai-notice";
+import { useQuestionMaxChars } from "./use-chat-limits";
 
 /** The server's refusal of a question, and the note an answer stops with, in a hub without its embedding model. */
 const HUB_WITHOUT_EMBEDDING_MODEL = "The hub's search is unavailable: a system administrator can restore it";
@@ -26,6 +27,7 @@ export function ChatScreen() {
   const sessionId = searchParams.get("session");
 
   const aiNotice = useAiNotice();
+  const questionMaxChars = useQuestionMaxChars();
   const chat = useChatSession(sessionId, hubId, {
     onSessionCreated: (session) => router.replace(`${pathname}?session=${session.id}`),
     // The notice changed since it was acknowledged (a new version or period): it is shown again, as it is now.
@@ -55,10 +57,11 @@ export function ChatScreen() {
           status={chat.status}
           streamingId={chat.streamingId}
           error={chat.error}
-          onSend={(content) => void chat.send(content)}
+          onSend={chat.send}
           archived={isArchived(hub)}
           withoutEmbeddingModel={hub.without_embedding_model}
           aiNotice={aiNotice}
+          questionMaxChars={questionMaxChars}
         />
       </div>
     </>

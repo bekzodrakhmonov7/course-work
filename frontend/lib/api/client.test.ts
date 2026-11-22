@@ -1,6 +1,6 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createApiClient, parseSseLine } from "./client";
-import { AI_NOTICE_CHANGED, AI_NOTICE_NOT_ACKNOWLEDGED, ApiError, deactivatedUserIn, describeError, isApiError } from "./errors";
+import { ADDRESS_RATE, AI_NOTICE_CHANGED, AI_NOTICE_NOT_ACKNOWLEDGED, ApiError, deactivatedUserIn, describeError, isApiError, QUESTION_LENGTH, QUESTION_RATE } from "./errors";
 
 type FetchMock = ReturnType<typeof vi.fn<typeof fetch>>;
 
@@ -161,6 +161,41 @@ describe("createApiClient: requests", () => {
     expect(init.headers).toMatchObject({ Authorization: "Bearer tok-1" });
   });
 
+  it("reads the hub's question records with the session and only the filters given", async () => {
+    const page = { records: [], page: 1, pages: 0, total: 0 };
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => jsonResponse(page));
+    const { client } = makeClient(fetchMock);
+
+    expect(await client.questionRecords.list("h1")).toEqual(page);
+    const { url, init } = lastRequest(fetchMock);
+    expect(url).toBe("/api/hubs/h1/question-records");
+    expect(init.headers).toMatchObject({ Authorization: "Bearer tok-1" });
+
+    await client.questionRecords.list("h1", { end: "not_found", from: "2026-11-01", to: undefined, page: 2 });
+    expect(lastRequest(fetchMock).url).toBe("/api/hubs/h1/question-records?end=not_found&from=2026-11-01&page=2");
+  });
+
+  it("exports the hub's question records with the session, as a file named by the server", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(
+      async () =>
+        new Response("﻿id,asked_on\n", {
+          headers: {
+            "Content-Type": "text/csv; charset=utf-8",
+            "Content-Disposition": 'attachment; filename="question-records-h1.csv"',
+          },
+        })
+    );
+    const { client } = makeClient(fetchMock);
+
+    const { blob, filename } = await client.questionRecords.export("h1", "csv");
+
+    expect(filename).toBe("question-records-h1.csv");
+    expect(blob.type).toMatch(/^text\/csv/);
+    const { url, init } = lastRequest(fetchMock);
+    expect(url).toBe("/api/hubs/h1/question-records/export?format=csv");
+    expect(init.headers).toMatchObject({ Authorization: "Bearer tok-1" });
+  });
+
   it("approves a held version and rejects one with a note, with the session", async () => {
     const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => new Response(null, { status: 204 }));
     const { client } = makeClient(fetchMock);
@@ -271,6 +306,108 @@ describe("createApiClient: errors", () => {
     const err = await client.invitations.create({ email: "ann@example.com" }).catch((e) => e);
     expect(err.code).toBeUndefined();
     expect(deactivatedUserIn(err)).toBeNull();
+  });
+
+  describe("a refusal by a limit", () => {
+    const zone = process.env.TZ;
+    beforeAll(() => {
+      process.env.TZ = "Europe/Vilnius";
+    });
+    afterAll(() => {
+      process.env.TZ = zone;
+    });
+
+    it("says why and until when, the time in the person's own time zone, and keeps the code and the time", async () => {
+      const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
+        jsonResponse(
+          {
+            detail: "Too many requests from your network. Try again at 12:05 UTC.",
+            code: "address_rate",
+            retry_at: "2026-11-22T12:05:00Z",
+          },
+          { status: 429, headers: { "Content-Type": "application/json", "Retry-After": "42" } }
+        )
+      );
+      const { client } = makeClient(fetchMock);
+
+      const err = await client.hubs.get("h1").catch((e) => e);
+      expect(err).toBeInstanceOf(ApiError);
+      expect(err).toMatchObject({
+        status: 429,
+        message: "Too many requests from your network. Try again at 14:05.",
+        code: ADDRESS_RATE,
+        retryAt: "2026-11-22T12:05:00Z",
+      });
+    });
+
+    it("by questions per minute takes how many were asked from its field and puts in the time in the person's own time zone", async () => {
+      const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
+        jsonResponse(
+          {
+            detail: "A sentence the client does not read numbers from.",
+            code: "question_rate",
+            retry_at: "2026-11-22T12:05:00Z",
+            questions: 30,
+          },
+          { status: 429, headers: { "Content-Type": "application/json", "Retry-After": "42" } }
+        )
+      );
+      const { client } = makeClient(fetchMock);
+
+      const err = await client.hubs.get("h1").catch((e) => e);
+      expect(err).toMatchObject({
+        status: 429,
+        message: "You have asked 30 questions in the last minute. You can ask again at 14:05.",
+        code: QUESTION_RATE,
+      });
+    });
+
+    it("by the daily quota says the person can ask again tomorrow when the time falls on their next day", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2026-11-22T15:00:00Z"));
+      try {
+        const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
+          jsonResponse(
+            {
+              detail: "You have used today's allowance of the assistant. You can ask again at 00:00 UTC tomorrow.",
+              code: "user_daily_tokens",
+              retry_at: "2026-11-23T00:00:00Z",
+            },
+            { status: 429 }
+          )
+        );
+        const { client } = makeClient(fetchMock);
+
+        const err = await client.hubs.get("h1").catch((e) => e);
+        expect(err.message).toBe("You have used today's allowance of the assistant. You can ask again at 02:00 tomorrow.");
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("of a question too long keeps the server's sentence, with no time to try again", async () => {
+      const detail = "A question can be at most 2,000 characters long. This one is 2,001.";
+      const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
+        jsonResponse({ detail, code: "question_length", retry_at: null }, { status: 422 })
+      );
+      const { client } = makeClient(fetchMock);
+
+      const err = await client.hubs.get("h1").catch((e) => e);
+      expect(err).toMatchObject({ status: 422, message: detail, code: QUESTION_LENGTH, retryAt: null });
+    });
+
+    it("of a code the client does not know keeps the server's sentence", async () => {
+      const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
+        jsonResponse(
+          { detail: "Some new limit. Try again at 12:05 UTC.", code: "a_new_limit", retry_at: "2026-11-22T12:05:00Z" },
+          { status: 429 }
+        )
+      );
+      const { client } = makeClient(fetchMock);
+
+      const err = await client.hubs.get("h1").catch((e) => e);
+      expect(err.message).toBe("Some new limit. Try again at 12:05 UTC.");
+    });
   });
 
   it("falls back to a status message when the error body is not JSON", async () => {
@@ -500,6 +637,30 @@ describe("createApiClient: auth", () => {
     const { url, init } = lastRequest(fetchMock);
     expect([url, init.method]).toEqual(["/api/admin/question-records-period", "PUT"]);
     expect(JSON.parse(init.body as string)).toEqual({ kept_days: 90 });
+  });
+
+  it("reads the security events with only the filters given", async () => {
+    const page = { events: [], page: 2, pages: 2, total: 51 };
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => jsonResponse(page));
+    const { client } = makeClient(fetchMock);
+
+    expect(await client.securityEvents.list()).toEqual(page);
+    expect(lastRequest(fetchMock)).toMatchObject({ url: "/api/admin/security-events", init: { method: "GET" } });
+
+    await client.securityEvents.list({ type: "provider_switched_off", outcome: undefined, hub_id: "h1", page: 2 });
+    expect(lastRequest(fetchMock).url).toBe("/api/admin/security-events?type=provider_switched_off&hub_id=h1&page=2");
+  });
+
+  it("reads the usage with only the period given", async () => {
+    const usage = { hubs: [], people: [] };
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => jsonResponse(usage));
+    const { client } = makeClient(fetchMock);
+
+    expect(await client.usage.read()).toEqual(usage);
+    expect(lastRequest(fetchMock)).toMatchObject({ url: "/api/admin/usage", init: { method: "GET" } });
+
+    await client.usage.read({ from: "2026-11-01T00:00:00.000Z", to: undefined });
+    expect(lastRequest(fetchMock).url).toBe("/api/admin/usage?from=2026-11-01T00%3A00%3A00.000Z");
   });
 
   it("reads the AI notice and acknowledges it, and tells a question refused for want of an acknowledgment by its code", async () => {

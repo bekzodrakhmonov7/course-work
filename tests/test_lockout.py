@@ -6,15 +6,13 @@ times a minute.
 """
 
 import asyncio
-import logging
 
 from sqlalchemy import select
 
 from course_work.models import FailedSignIns
-from tests.api import LOCKED_OUT, PASSWORD, WRONG_PASSWORD, add_user
+from tests.api import LOCKED_OUT, PASSWORD, WRONG_PASSWORD, add_user, security_events
 from tests.api import fail_to_sign_in as fail
 from tests.api import sign_in_from_elsewhere as sign_in
-from tests.wiki import warnings_naming
 
 
 async def test_four_failed_sign_ins_leave_the_address_open_and_the_fifth_closes_it(client):
@@ -148,17 +146,35 @@ async def test_a_right_password_sent_with_many_wrong_ones_does_not_undo_the_lock
     assert (await sign_in(client, "nina@example.com", PASSWORD)).json() == LOCKED_OUT
 
 
-async def test_the_start_of_a_lockout_is_written_to_the_application_log_with_the_address(client, caplog):
-    with caplog.at_level(logging.INFO, logger="course_work"):
-        await fail(client, "Nobody@example.com", 4)
-        assert warnings_naming(caplog, "nobody@example.com") == []
+async def test_the_start_of_a_lockout_is_a_security_event_with_the_address_as_typed(client):
+    await fail(client, "Nobody@example.com", 4)
+    assert await security_events(client, type="lockout_started") == []
 
-        await fail(client, "Nobody@example.com", 3)
+    await fail(client, "Nobody@example.com", 3)
 
     # Once: the attempts made during the lockout start nothing.
-    [written] = warnings_naming(caplog, "nobody@example.com")
-    # The clock stands at 09:30 UTC, and a lockout lasts 15 minutes.
-    assert "2026-11-17T09:45:00+00:00" in written
+    [started] = await security_events(client, type="lockout_started")
+    assert (started["actor"], started["actor_email"], started["details"]) == (
+        None,
+        "Nobody@example.com",
+        {"failed_sign_ins": 5, "locked_until": "2026-11-17T09:45:00+00:00"},
+    )
+    refused = await security_events(client, type="sign_in_failed", outcome="refused")
+    assert [event["details"]["reason"] for event in refused] == ["locked_out", "locked_out"]
+
+
+async def test_the_lockout_of_a_users_address_names_the_user_and_when_it_ends(client, clock):
+    await add_user(client, "nina@example.com")
+    clock.pass_(minutes=5)
+
+    await fail(client, "Nina@example.com", 5)
+
+    [started] = await security_events(client, type="lockout_started")
+    assert (started["actor"]["email"], started["object_type"], started["details"]) == (
+        "nina@example.com",
+        "user",
+        {"failed_sign_ins": 5, "locked_until": "2026-11-17T09:50:00+00:00"},
+    )
 
 
 async def test_recording_a_failed_sign_in_removes_the_records_that_no_longer_matter(client, sessions, clock):

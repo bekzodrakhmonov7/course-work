@@ -15,18 +15,14 @@ from course_work.services.ai.factory import Use
 from course_work.services.ai.model_giver import ANSWERING_MODEL, INSTALLATION_DEFAULT, ModelGiver, record_change
 from course_work.services.switching_providers import give_the_default
 
-# Who a change made at start is recorded as done by.
-SYSTEM = "system"
-
 
 async def at_start(sessions: async_sessionmaker, model_giver: ModelGiver, now: Callable[[], datetime]) -> None:
     """Give the installation's default answering model to every hub whose answering model `model_giver`'s
-    configuration no longer registers, and record each once committed."""
+    configuration no longer registers, each a security event done by the system."""
     async with sessions() as session:
         given_the_default = await give_the_default(
             session, lambda chosen: not model_giver.is_registered(chosen, Use.answering)
         )
-        at = now().isoformat()
+        for hub_id, before in given_the_default:
+            await record_change(session, hub_id, ANSWERING_MODEL, before, INSTALLATION_DEFAULT, by=None)
         await session.commit()
-    for hub_id, before in given_the_default:
-        record_change(hub_id, ANSWERING_MODEL, before, INSTALLATION_DEFAULT, SYSTEM, at)

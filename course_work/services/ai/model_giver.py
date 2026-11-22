@@ -11,7 +11,6 @@ that rule.
 
 from __future__ import annotations
 
-import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, NamedTuple
@@ -20,13 +19,12 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from course_work.models import Hub, ModelPolicy, SwitchedOffProvider
+from course_work import security_events
+from course_work.models import Hub, ModelPolicy, SwitchedOffProvider, User
+from course_work.security_events import EventType, ObjectType
 
 from .factory import Use, build_client
 from .providers import Location, Model, Provider, Purpose, default
-
-logger = logging.getLogger(__name__)
-
 
 class Choice(NamedTuple):
     """A registered model as a hub names it: its provider's name and its own."""
@@ -69,17 +67,18 @@ def default_choice(providers: tuple[Provider, ...], use: Use) -> Choice:
     return Choice(provider.name, model.name)
 
 
-def record_change(hub_id: UUID, setting: str, before: str, after: str, by: str, at: str) -> None:
-    """Record a change of the hub's model `setting` from `before` to `after`, by the user with the address `by`, at
-    `at`: a security event, written once the change is committed, as the others are until the wiki keeps a record of
-    them (SR-14)."""
-    change = {"hub_id": str(hub_id), "setting": setting, "before": before, "after": after}
-    logger.warning(
-        "Model settings of hub %s: %s changed from %s to %s by %r at %s",
-        *change.values(),
-        by,
-        at,
-        extra={"model_change": {**change, "by": by, "at": at}},
+async def record_change(
+    session: AsyncSession, hub_id: UUID, setting: str, before: str, after: str, *, by: User | None
+) -> None:
+    """Record a change of the hub's model `setting` from `before` to `after` by the user `by`, or by the system for
+    None: a security event, kept with the change when the caller commits it (SR-14)."""
+    await security_events.record(
+        session,
+        EventType.hub_model_changed,
+        actor=by,
+        target=(ObjectType.hub, hub_id),
+        hub=hub_id,
+        details={"setting": setting, "before": before, "after": after, "by_system": by is None},
     )
 
 

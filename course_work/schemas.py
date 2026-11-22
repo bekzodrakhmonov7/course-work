@@ -12,6 +12,10 @@ from course_work.models import (
     InvitationStatus,
     ModelPolicy,
     NotFoundReason,
+    QuestionEnd,
+    SecurityEventObject,
+    SecurityEventOutcome,
+    SecurityEventType,
     TwoStepSignInRequirement,
     User,
 )
@@ -616,6 +620,58 @@ class GapPublic(BaseModel):
     reason: NotFoundReason
 
 
+class FoundPassagePublic(BaseModel):
+    """A passage a question record found: its page or attachment, its title now, its version and its scores."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    page_id: UUID | None
+    attachment_id: UUID | None
+    title: str | None
+    version_id: UUID
+    version_number: int | None
+    distance: float | None
+    meaning_place: int | None
+    word_place: int | None
+
+
+class QuestionRecordPublic(BaseModel):
+    """A question record as a hub administrator is served it: the day it was asked, never the time of day, who asked
+    nor the chat session."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    asked_on: date
+    question: str
+    answer: str
+    end: QuestionEnd
+    reason: NotFoundReason | None
+    prompt_version: int | None
+    provider: str | None
+    location: str | None
+    model: str | None
+    search_ms: int | None
+    first_words_ms: int | None
+    total_ms: int
+    tokens_in: int | None
+    tokens_out: int | None
+    found: list[FoundPassagePublic]
+    named: list[int]
+    invented: list[int]
+
+
+class QuestionRecordsPage(BaseModel):
+    """A page of a hub's question records, newest first; `pages` is 0 when there are none."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    records: list[QuestionRecordPublic]
+    page: int
+    pages: int
+    total: int
+
+
 class DeletedPageInTree(BaseModel):
     """A page under a deleted page that would come back with it, as reading the deleted page shows it."""
 
@@ -682,7 +738,14 @@ class ChatSessionPublic(BaseModel):
 
 
 class ChatMessageCreate(BaseModel):
-    content: str = Field(min_length=1, max_length=50000)
+    # Its longest is the installation's `question_max_chars`, refused by the chat with its own sentence.
+    content: str = Field(min_length=1)
+
+
+class ChatLimits(BaseModel):
+    """What the question box keeps to: the longest question, in characters."""
+
+    question_max_chars: int
 
 
 class ChatSource(BaseModel):
@@ -835,3 +898,91 @@ class AiNoticeAcknowledgmentPublic(BaseModel):
     acknowledged_at: datetime
     version: int
     kept_days: int
+
+
+class SecurityEventActor(BaseModel):
+    """Who acted, as the security events name them: their name, their email address when they have no name."""
+
+    id: UUID
+    name: str
+    email: str
+
+
+class SecurityEventHub(BaseModel):
+    id: UUID
+    name: str
+
+
+class SecurityEventPublic(BaseModel):
+    """A security event as system administrators read it."""
+
+    occurred_at: datetime
+    type: SecurityEventType
+    actor: SecurityEventActor | None
+    # The email address as given, for an event of someone without an account.
+    actor_email: str | None
+    object_type: SecurityEventObject | None
+    object_id: str | None
+    hub: SecurityEventHub | None
+    outcome: SecurityEventOutcome
+    source_address: str | None
+    details: dict
+
+
+class SecurityEventsPage(BaseModel):
+    """A page of the security events, newest first; `pages` is 0 when there are none."""
+
+    events: list[SecurityEventPublic]
+    page: int
+    pages: int
+    total: int
+
+
+class HubUsage(BaseModel):
+    """A hub's usage over a period: its questions and the tokens in and out, a missing count as 0."""
+
+    hub_id: UUID
+    name: str
+    questions: int
+    tokens_in: int
+    tokens_out: int
+
+
+class PersonUsage(BaseModel):
+    """A person's usage over a period, across hubs and within each hub they asked in."""
+
+    user_id: UUID
+    name: str
+    email: str
+    questions: int
+    tokens_in: int
+    tokens_out: int
+    per_hub: list[HubUsage] = []
+
+
+class TokensToday(BaseModel):
+    """The tokens, in and out, a hub or a person used today (UTC), to set against its daily limit."""
+
+    id: UUID
+    name: str
+    email: str | None = None
+    tokens: int
+
+
+class UsageToday(BaseModel):
+    """Today's use (UTC) against each person's daily quota and each hub's daily budget (SR-12): every hub, and every
+    person who asked today; both open again at `resets_at`, the next UTC midnight."""
+
+    user_daily_tokens: int
+    hub_daily_tokens: int
+    resets_at: datetime
+    hubs: list[TokensToday]
+    people: list[TokensToday]
+
+
+class Usage(BaseModel):
+    """Usage for system administrators: numbers and names only, no text taken from a record (FR-21)."""
+
+    hubs: list[HubUsage]
+    people: list[PersonUsage]
+    today: UsageToday

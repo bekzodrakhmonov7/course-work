@@ -1,11 +1,20 @@
-import { ApiError, defaultMessageForStatus, type ApiRefusal, type DeactivatedUser } from "./errors";
+import { ApiError, defaultMessageForStatus, limitSentence, type ApiRefusal, type DeactivatedUser } from "./errors";
 import type {
   AiNotice,
+  SecurityEventFilters,
+  QuestionRecordFilters,
+  QuestionRecordsPage,
+  QuestionRecordsExport,
+  QuestionRecordsFormat,
+  SecurityEventsPage,
+  Usage,
+  UsagePeriod,
   AiNoticeAcknowledgment,
   AttachmentPublic,
   AttachmentVersionPublic,
   AuthenticatorSetUp,
   AuthenticatorSetUpCompleted,
+  ChatLimits,
   ChatMessageCreatePayload,
   ChatSessionCreatePayload,
   ChatSessionDetailPublic,
@@ -201,6 +210,12 @@ export interface ApiClient {
     /** The hub's gaps, most asked first; editors and hub administrators only, archived hub or not. */
     read(hubId: string): Promise<Gap[]>;
   };
+  questionRecords: {
+    /** The hub's question records, newest first, 50 a page, filtered; hub administrators only, archived hub or not. */
+    list(hubId: string, filters?: QuestionRecordFilters): Promise<QuestionRecordsPage>;
+    /** Every record of the hub still kept, newest first, as a CSV or JSON file; hub administrators only. */
+    export(hubId: string, format: QuestionRecordsFormat): Promise<QuestionRecordsExport>;
+  };
   attachments: {
     upload(hubId: string, pageId: string, file: File): Promise<AttachmentPublic>;
     /** The page's attachments, newest first, for every member who reads the page. */
@@ -274,6 +289,14 @@ export interface ApiClient {
     /** Sets it, 1 to 3650 days, for records made from now on. Resolves with the period as it is now. */
     set(keptDays: number): Promise<QuestionRecordsPeriod>;
   };
+  securityEvents: {
+    /** The security events, newest first, 50 a page, filtered; for system administrators only. */
+    list(filters?: SecurityEventFilters): Promise<SecurityEventsPage>;
+  };
+  usage: {
+    /** The questions and tokens per hub and per person over the period; for system administrators only. */
+    read(period?: UsagePeriod): Promise<Usage>;
+  };
   invitations: {
     /** Emails the address an invitation. Fails, creating nothing, when the email cannot be sent. */
     create(payload: InvitationCreatePayload): Promise<InvitationPublic>;
@@ -303,6 +326,8 @@ export interface ApiClient {
     acknowledge(shown: Pick<AiNotice, "version" | "kept_days">): Promise<AiNoticeAcknowledgment>;
   };
   chat: {
+    /** What the question box keeps to, as the installation sets it. */
+    limits(): Promise<ChatLimits>;
     listSessions(hubId: string): Promise<ChatSessionPublic[]>;
     createSession(payload: ChatSessionCreatePayload): Promise<ChatSessionPublic>;
     getSession(sessionId: string): Promise<ChatSessionDetailPublic>;
@@ -532,6 +557,17 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
     gapReport: {
       read: (hubId) => request<Gap[]>(`/hubs/${hubId}/gap-report`),
     },
+    questionRecords: {
+      list: (hubId, filters = {}) => {
+        const query = queryOf(filters);
+        return request<QuestionRecordsPage>(`/hubs/${hubId}/question-records${query ? `?${query}` : ""}`);
+      },
+      export: async (hubId, format) => {
+        const res = await send(`/hubs/${hubId}/question-records/export?format=${format}`);
+        const named = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") ?? "");
+        return { blob: await res.blob(), filename: named?.[1] ?? `question-records.${format}` };
+      },
+    },
     attachments: {
       upload: (hubId, pageId, file) => {
         const form = new FormData();
@@ -602,6 +638,20 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
           body: json({ kept_days: keptDays }),
         }),
     },
+    securityEvents: {
+      list: (filters = {}) => {
+        const query = queryOf(filters);
+        return request<SecurityEventsPage>(`/admin/security-events${query ? `?${query}` : ""}`);
+      },
+    },
+    usage: {
+      read: (period = {}) => {
+        const query = new URLSearchParams(
+          Object.entries(period).filter((entry): entry is [string, string] => Boolean(entry[1]))
+        ).toString();
+        return request<Usage>(`/admin/usage${query ? `?${query}` : ""}`);
+      },
+    },
     invitations: {
       create: (payload) => request<InvitationPublic>("/invitations", { method: "POST", body: json(payload) }),
       list: () => request<InvitationListed[]>("/invitations"),
@@ -618,6 +668,7 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
         }),
     },
     chat: {
+      limits: () => request<ChatLimits>("/chat/limits"),
       listSessions: (hubId) =>
         request<ChatSessionPublic[]>(`/chat/sessions?hub_id=${encodeURIComponent(hubId)}`),
       createSession: (payload) =>
@@ -654,6 +705,8 @@ async function errorFromResponse(res: Response): Promise<ApiError> {
     requirement?: unknown;
     user?: unknown;
     remembered_browser_days?: unknown;
+    retry_at?: unknown;
+    questions?: unknown;
   } = {};
   try {
     const parsed: unknown = await res.json();
@@ -669,9 +722,23 @@ async function errorFromResponse(res: Response): Promise<ApiError> {
       typeof body.remembered_browser_days === "number" || body.remembered_browser_days === null
         ? body.remembered_browser_days
         : undefined,
+    retryAt: typeof body.retry_at === "string" || body.retry_at === null ? body.retry_at : undefined,
   };
-  const message = detailMessage(body.detail) ?? defaultMessageForStatus(res.status);
+  // A refusal by a limit the client knows says its time in the person's own time zone.
+  const detail = detailMessage(body.detail);
+  const numbers = { questions: typeof body.questions === "number" ? body.questions : undefined };
+  const message =
+    limitSentence(refusal.code, refusal.retryAt, numbers) ?? detail ?? defaultMessageForStatus(res.status);
   return new ApiError(message, res.status, undefined, refusal);
+}
+
+/** The query string of a list's filters, those not given or empty left out. */
+function queryOf(filters: object): string {
+  return new URLSearchParams(
+    Object.entries(filters)
+      .filter(([, value]) => value !== undefined && value !== "")
+      .map(([key, value]) => [key, String(value)])
+  ).toString();
 }
 
 /** The user a refusal names, when the body carries one with an id and an address. */

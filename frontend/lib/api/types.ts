@@ -423,6 +423,73 @@ export interface Gap {
   reason: "unrelated" | "unanswered";
 }
 
+/** How a question ended. */
+export type QuestionEnd = "answered" | "unsupported" | "not_found" | "failed" | "stopped";
+
+/** A passage a question record found: its page or attachment, its title now, its version and its scores. */
+export interface FoundPassage {
+  page_id: string | null;
+  attachment_id: string | null;
+  /** As it is now; null, with the page or attachment and the number, once the version no longer exists. */
+  title: string | null;
+  version_id: string;
+  version_number: number | null;
+  distance: number | null;
+  meaning_place: number | null;
+  word_place: number | null;
+}
+
+/** A question record as a hub administrator is served it: the day, never the time of day, who asked nor the chat session. */
+export interface QuestionRecordPublic {
+  id: string;
+  /** The UTC day it was asked, `YYYY-MM-DD`. */
+  asked_on: string;
+  question: string;
+  /** As far as it arrived. */
+  answer: string;
+  end: QuestionEnd;
+  reason: "unrelated" | "unanswered" | null;
+  prompt_version: number | null;
+  provider: string | null;
+  location: ProviderLocation | null;
+  model: string | null;
+  search_ms: number | null;
+  first_words_ms: number | null;
+  total_ms: number;
+  tokens_in: number | null;
+  tokens_out: number | null;
+  /** Best first; a passage's number is its place here counted from 1. */
+  found: FoundPassage[];
+  /** The numbers of the passages the answer named. */
+  named: number[];
+  /** The numbers the answer named that match no passage found. */
+  invented: number[];
+}
+
+export interface QuestionRecordsPage {
+  records: QuestionRecordPublic[];
+  page: number;
+  pages: number;
+  total: number;
+}
+
+/** What a hub's records are filtered by; a period is of UTC days, `YYYY-MM-DD`, both included. */
+export interface QuestionRecordFilters {
+  end?: QuestionEnd;
+  from?: string;
+  to?: string;
+  page?: number;
+}
+
+/** The formats a hub's records are exported in. */
+export type QuestionRecordsFormat = "csv" | "json";
+
+/** A downloaded export of a hub's records, with the file name the server gave it. */
+export interface QuestionRecordsExport {
+  blob: Blob;
+  filename: string;
+}
+
 /** A deleted page as the list of deleted pages shows it. */
 export interface DeletedPagePublic {
   id: string;
@@ -594,6 +661,12 @@ export interface ChatMessageCreatePayload {
   content: string;
 }
 
+/** What the question box keeps to, as the installation sets it. */
+export interface ChatLimits {
+  /** The longest question, in characters. */
+  question_max_chars: number;
+}
+
 /**
  * One server-sent event while an answer streams: `token`s, then `sources` (the passages the answer named) once it
  * is whole, then exactly one of `done` or `error`. A "not found" answer has no `sources`.
@@ -603,3 +676,141 @@ export type ChatStreamEvent =
   | { type: "token"; content?: string | null }
   | { type: "done"; message_id?: string | null; grounded?: boolean | null; model?: ModelLabel | null }
   | { type: "error"; content?: string | null };
+
+/** The kinds of security event the wiki records. */
+export type SecurityEventType =
+  | "provider_switched_off"
+  | "provider_switched_on"
+  | "provider_error"
+  | "sign_in_succeeded"
+  | "sign_in_failed"
+  | "lockout_started"
+  | "unlock_link_sent"
+  | "unlock_link_used"
+  | "authenticator_set_up"
+  | "authenticator_moved"
+  | "authenticator_turned_off"
+  | "authenticator_reset"
+  | "recovery_code_used"
+  | "recovery_codes_renewed"
+  | "remembered_browsers_forgotten"
+  | "two_step_sign_in_requirement_set"
+  | "remembered_browsers_period_set"
+  | "invitation_sent"
+  | "invitation_resent"
+  | "invitation_revoked"
+  | "invitation_accepted"
+  | "password_reset_link_sent"
+  | "password_reset"
+  | "password_changed"
+  | "account_changed"
+  | "global_role_changed"
+  | "hub_created"
+  | "hub_archived"
+  | "hub_brought_back"
+  | "hub_role_given"
+  | "member_removed"
+  | "hub_model_changed"
+  | "hub_access_refused"
+  | "content_flagged"
+  | "held_version_approved"
+  | "held_version_rejected"
+  | "restoring_period_set"
+  | "question_records_period_set"
+  | "question_records_viewed"
+  | "question_records_exported"
+  | "limit_refused";
+export type SecurityEventObject = "provider" | "hub" | "user" | "invitation" | "page_version" | "attachment_version";
+export type SecurityEventOutcome = "success" | "failure" | "refused";
+
+/** A security event as system administrators read it: who, what, how it ended, from where and when. */
+export interface SecurityEventPublic {
+  occurred_at: string;
+  type: SecurityEventType;
+  /** Who acted: their name, their email address when they have no name. */
+  actor: { id: string; name: string; email: string } | null;
+  /** The email address as given, for an event of someone without an account. */
+  actor_email: string | null;
+  object_type: SecurityEventObject | null;
+  object_id: string | null;
+  hub: { id: string; name: string } | null;
+  outcome: SecurityEventOutcome;
+  source_address: string | null;
+  /** Short values of the event's type; never text a user wrote. */
+  details: Record<string, string | number | boolean>;
+}
+
+/** A page of the security events, newest first, 50 a page; `pages` is 0 when there are none. */
+export interface SecurityEventsPage {
+  events: SecurityEventPublic[];
+  page: number;
+  pages: number;
+  total: number;
+}
+
+/** A hub's usage over a period: its questions and the tokens in and out, a missing count as 0. */
+export interface HubUsage {
+  hub_id: string;
+  name: string;
+  questions: number;
+  tokens_in: number;
+  tokens_out: number;
+}
+
+/** A person's usage over a period, across hubs and within each hub they asked in. */
+export interface PersonUsage {
+  user_id: string;
+  name: string;
+  email: string;
+  questions: number;
+  tokens_in: number;
+  tokens_out: number;
+  per_hub: HubUsage[];
+}
+
+/**
+ * Usage for system administrators, derived from the question records: every hub by name, and each person who asked.
+ * Numbers and names only, never a question or an answer.
+ */
+export interface Usage {
+  hubs: HubUsage[];
+  people: PersonUsage[];
+  today: UsageToday;
+}
+
+/** The tokens, in and out, a hub or a person used today (UTC); a person has their email. */
+export interface TokensToday {
+  id: string;
+  name: string;
+  email?: string | null;
+  tokens: number;
+}
+
+/**
+ * Today's use (UTC) against each person's daily quota and each hub's daily budget: every hub, most used first, and
+ * every person who asked today. Both open again at `resets_at`, the next UTC midnight.
+ */
+export interface UsageToday {
+  user_daily_tokens: number;
+  hub_daily_tokens: number;
+  resets_at: string;
+  hubs: TokensToday[];
+  people: TokensToday[];
+}
+
+/** The period of the usage: from inclusive, to exclusive, as ISO date-times; every record kept without either. */
+export interface UsagePeriod {
+  from?: string;
+  to?: string;
+}
+
+/** What the security events are filtered by; a period is from inclusive, to exclusive, as ISO date-times. */
+export interface SecurityEventFilters {
+  type?: SecurityEventType;
+  hub_id?: string;
+  actor_id?: string;
+  outcome?: SecurityEventOutcome;
+  from?: string;
+  to?: string;
+  page?: number;
+}

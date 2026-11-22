@@ -9,7 +9,6 @@ they are given.
 """
 
 import asyncio
-import logging
 from contextlib import asynccontextmanager
 
 from course_work.main import create_app
@@ -40,8 +39,12 @@ async def _hubs_answering_by_the_cloud(client) -> tuple[HubOverHttp, HubOverHttp
     return tea, coffee
 
 
+async def _by_the_system(client) -> list[dict]:
+    """The security events of model changes done by the system."""
+    return [record for record in await _records(client) if record["by"] == "system"]
+
+
 def _system_records(client, hubs) -> list[dict]:
-    at = client.clock.now.isoformat()
     return sorted(
         (
             {
@@ -50,7 +53,6 @@ def _system_records(client, hubs) -> list[dict]:
                 "before": "cloud/cloud-answering",
                 "after": "installation_default",
                 "by": "system",
-                "at": at,
             }
             for hub in hubs
         ),
@@ -59,16 +61,14 @@ def _system_records(client, hubs) -> list[dict]:
 
 
 async def test_a_hub_whose_answering_model_left_the_configuration_answers_by_the_default_with_a_record_by_the_system(
-    client, caplog
+    client
 ):
     tea, coffee = await _hubs_answering_by_the_cloud(client)
-    caplog.set_level(logging.WARNING)
-    caplog.clear()
 
     client.providers.unregister("cloud", "cloud-answering")
     await at_start(client.sessions, client.providers.model_giver, client.clock)
 
-    assert sorted(_records(caplog), key=lambda record: record["hub_id"]) == _system_records(client, (tea, coffee))
+    assert sorted(await _by_the_system(client), key=lambda record: record["hub_id"]) == _system_records(client, (tea, coffee))
     for hub in (tea, coffee):
         assert (await _models(hub)).json()["answering_model"] == {
             "provider": "local",
@@ -82,22 +82,18 @@ async def test_a_hub_whose_answering_model_left_the_configuration_answers_by_the
     assert client.providers.cloud.received == sent
 
 
-async def test_a_start_with_every_answering_model_in_the_configuration_changes_and_records_nothing(client, caplog):
+async def test_a_start_with_every_answering_model_in_the_configuration_changes_and_records_nothing(client):
     tea, coffee = await _hubs_answering_by_the_cloud(client)
-    caplog.set_level(logging.WARNING)
-    caplog.clear()
 
     await at_start(client.sessions, client.providers.model_giver, client.clock)
 
-    assert _records(caplog) == []
+    assert await _by_the_system(client) == []
     for hub in (tea, coffee):
         assert (await _models(hub)).json()["answering_model"] == {**CLOUD_ANSWERING, "installation_default": False}
 
 
-async def test_the_api_and_the_worker_starting_together_replace_each_hubs_answering_model_once(client, caplog):
+async def test_the_api_and_the_worker_starting_together_replace_each_hubs_answering_model_once(client):
     tea, coffee = await _hubs_answering_by_the_cloud(client)
-    caplog.set_level(logging.WARNING)
-    caplog.clear()
     # Each process reads the configuration itself.
     api, worker = FakeProviders(client.sessions), FakeProviders(client.sessions)
     for process in (api, worker):
@@ -126,13 +122,11 @@ async def test_the_api_and_the_worker_starting_together_replace_each_hubs_answer
     await asyncio.gather(api_starting, worker_starting)
     await at_start(client.sessions, api.model_giver, client.clock)
 
-    assert sorted(_records(caplog), key=lambda record: record["hub_id"]) == _system_records(client, (tea, coffee))
+    assert sorted(await _by_the_system(client), key=lambda record: record["hub_id"]) == _system_records(client, (tea, coffee))
 
 
-async def test_the_api_starts_by_replacing_the_answering_models_that_left_the_configuration(client, caplog):
+async def test_the_api_starts_by_replacing_the_answering_models_that_left_the_configuration(client):
     tea, coffee = await _hubs_answering_by_the_cloud(client)
-    caplog.set_level(logging.WARNING)
-    caplog.clear()
     client.providers.unregister("cloud", "cloud-answering")
     app = create_app()
     app.state.sessions = client.sessions
@@ -142,16 +136,14 @@ async def test_the_api_starts_by_replacing_the_answering_models_that_left_the_co
     async with app.router.lifespan_context(app):
         pass
 
-    assert sorted(_records(caplog), key=lambda record: record["hub_id"]) == _system_records(client, (tea, coffee))
+    assert sorted(await _by_the_system(client), key=lambda record: record["hub_id"]) == _system_records(client, (tea, coffee))
 
 
 async def test_a_hub_whose_embedding_model_left_the_configuration_is_without_it_and_back_after_a_restart_unrebuilt(
-    client, caplog
+    client
 ):
     hub = await _tea(client)
     embedded = list(client.providers.local.embedding.received)
-    caplog.set_level(logging.WARNING)
-    caplog.clear()
 
     client.providers.unregister("cloud", "cloud-embedding")
     await at_start(client.sessions, client.providers.model_giver, client.clock)
@@ -159,7 +151,7 @@ async def test_a_hub_whose_embedding_model_left_the_configuration_is_without_it_
 
     assert await _refusals(hub) == ((403, UNAVAILABLE), (403, UNAVAILABLE))
     assert (await _models(hub)).json()["embedding_model"] == CLOUD_EMBEDDING
-    assert _records(caplog) == []
+    assert await _by_the_system(client) == []
 
     client.providers.restore()
     await at_start(client.sessions, client.providers.model_giver, client.clock)

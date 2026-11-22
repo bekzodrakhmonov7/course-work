@@ -23,6 +23,7 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from course_work import security_events
 from course_work.models import (
     REMEMBERED_BROWSER_DAYS,
     Authenticator,
@@ -33,6 +34,7 @@ from course_work.models import (
     User,
 )
 from course_work.security import hash_link_token, new_link_token
+from course_work.security_events import EventType, ObjectType
 from course_work.services.mail import Email, Mailer, MailError, notice_email
 
 logger = logging.getLogger(__name__)
@@ -156,10 +158,10 @@ class TwoStepSignIn:
         """
         if requirement is TwoStepSignInRequirement.required and not await self._has_authenticator(by):
             raise NoAuthenticator("Set up your own authenticator before requiring two-step sign-in of everyone.")
-        email = by.email
+        await security_events.record(
+            self._session, EventType.two_step_sign_in_requirement_set, actor=by, details={"requirement": requirement}
+        )
         await self._change_settings(requirement=requirement)
-        # A warning, as every change to two-step sign-in is logged.
-        logger.warning("Two-step sign-in requirement set to %r by %r", requirement.value, email)
 
     async def remembered_browser_days(self) -> int | None:
         """For how many days a browser is remembered; None while remembering is switched off."""
@@ -173,12 +175,13 @@ class TwoStepSignIn:
         counts is worked out from when it was remembered. The caller has checked
         that `by` is a system administrator and that `days` is within its bounds.
         """
-        email = by.email
+        await security_events.record(
+            self._session,
+            EventType.remembered_browsers_period_set,
+            actor=by,
+            details={"days": days, "switched_off": days is None},
+        )
         await self._change_settings(remembered_browser_days=days)
-        if days is None:
-            logger.warning("Remembered browsers switched off by %r", email)
-        else:
-            logger.warning("Period of remembered browsers set to %d days by %r", days, email)
 
     async def _change_settings(self, **changed: Any) -> None:
         """Change the wiki-wide settings named; the others stay, or start as they are on a fresh database. Commits."""
@@ -264,10 +267,14 @@ class TwoStepSignIn:
         email = user.email
         recovery_codes = await self._issue_recovery_codes(user)
         await forget_remembered_browsers(self._session, user)
+        await security_events.record(
+            self._session,
+            EventType.authenticator_moved if moving else EventType.authenticator_set_up,
+            actor=user,
+            target=(ObjectType.user, user.id),
+        )
         await self._session.commit()
-        # A warning: the application sets up no logging, so INFO is never written.
         if moving:
-            logger.warning("Authenticator moved for %r", email)
             self._notify(
                 email,
                 f"Your authenticator at {self._wiki_name} was moved to another device",
@@ -275,7 +282,6 @@ class TwoStepSignIn:
                 "and the recovery codes you had no longer work.",
             )
         else:
-            logger.warning("Authenticator set up for %r", email)
             self._notify(
                 email,
                 f"An authenticator was set up for your account at {self._wiki_name}",
@@ -299,19 +305,22 @@ class TwoStepSignIn:
         authenticator = await self._authenticator_proved_by(user, code)
         email = user.email
         await self._remove(authenticator, user)
+        await security_events.record(
+            self._session, EventType.authenticator_turned_off, actor=user, target=(ObjectType.user, user.id)
+        )
         await self._session.commit()
-        logger.warning("Authenticator turned off for %r", email)
         self._notify(
             email,
             f"The authenticator of your account at {self._wiki_name} was turned off",
             "From now on, signing in asks for your password only.",
         )
 
-    async def reset(self, user: User, *, by: str) -> None:
+    async def reset(self, user: User, *, by: User | None) -> None:
         """Remove the user's authenticator, recovery codes and remembered browsers on a system administrator's word.
 
         For a user who lost their device and their recovery codes: nothing is
-        proved. `by` names who did it, for the application log. The user is
+        proved. `by` is the system administrator who did it, for its security
+        event, or None for the command run on the server. The user is
         emailed that it happened; a session of theirs that is open keeps
         working. Commits.
 
@@ -324,8 +333,14 @@ class TwoStepSignIn:
             raise NoAuthenticator("This user has no authenticator set up.")
         email = user.email
         await self._remove(authenticator, user)
+        await security_events.record(
+            self._session,
+            EventType.authenticator_reset,
+            actor=by,
+            target=(ObjectType.user, user.id),
+            details={"by_command": by is None},
+        )
         await self._session.commit()
-        logger.warning("Authenticator of %r reset by %r", email, by)
         self._notify(
             email,
             f"A system administrator reset the authenticator of your account at {self._wiki_name}",
@@ -374,7 +389,13 @@ class TwoStepSignIn:
             .select_from(RecoveryCode)
             .where(RecoveryCode.user_id == user.id, RecoveryCode.used_at.is_(None))
         )
-        logger.warning("Recovery code used to sign in as %r, %d left", user.email, left)
+        await security_events.record(
+            self._session,
+            EventType.recovery_code_used,
+            actor=user,
+            target=(ObjectType.user, user.id),
+            details={"left": left},
+        )
         are_left = "1 recovery code is left" if left == 1 else f"{left} recovery codes are left"
         self._defer(
             self._send,
@@ -436,6 +457,9 @@ class TwoStepSignIn:
         """
         await self._authenticator_proved_by(user, code)
         recovery_codes = await self._issue_recovery_codes(user)
+        await security_events.record(
+            self._session, EventType.recovery_codes_renewed, actor=user, target=(ObjectType.user, user.id)
+        )
         await self._session.commit()
         return recovery_codes
 

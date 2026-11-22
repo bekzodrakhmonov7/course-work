@@ -2,7 +2,21 @@ import { pagesUnder, RESTORABLE_DAYS, restorableUntil } from "../deleted-pages";
 import { PASSWORD_REFUSALS, refusedRequirement, type PasswordOwner } from "../password-rule";
 import { foldedName } from "../attachment-types";
 import { displayName } from "../utils";
-import { AI_NOTICE_CHANGED, AI_NOTICE_NOT_ACKNOWLEDGED, ApiError, CODE_NEEDED, LOCKOUT, SET_UP_DUE, USER_DEACTIVATED } from "./errors";
+import {
+  ADDRESS_RATE,
+  AI_NOTICE_CHANGED,
+  AI_NOTICE_NOT_ACKNOWLEDGED,
+  ApiError,
+  CODE_NEEDED,
+  HUB_DAILY_TOKENS,
+  limitRefusal,
+  LOCKOUT,
+  QUESTION_LENGTH,
+  QUESTION_RATE,
+  SET_UP_DUE,
+  USER_DAILY_TOKENS,
+  USER_DEACTIVATED,
+} from "./errors";
 import type { ApiClient } from "./client";
 import { judgeUpload } from "./fake-uploads";
 import type {
@@ -18,6 +32,7 @@ import type {
   DeletedPagePublic,
   DeletedPageRead,
   Gap,
+  QuestionRecordPublic,
   HubDirectoryEntry,
   HubMemberPublic,
   HubMembershipPublic,
@@ -39,6 +54,9 @@ import type {
   PagePublic,
   PageVersionPublic,
   ProviderPublic,
+  SecurityEventPublic,
+  SecurityEventType,
+  Usage,
   UserPublic,
 } from "./types";
 
@@ -115,6 +133,14 @@ export interface FakeApiState {
   messages: ChatMessagePublic[];
   /** Events the assistant streams back for every sent message. */
   chatReplies: ChatStreamEvent[];
+  /** While set, a question is refused by the limit per network address until this time (ISO-8601, UTC). */
+  refusedByAddressRateUntil: string | null;
+  /** While set, a question is refused by the questions per minute, 20 asked, until this time (ISO-8601, UTC). */
+  refusedByQuestionRateUntil: string | null;
+  /** The longest question, in characters, as the installation sets it. */
+  questionMaxChars: number;
+  /** While set, a question is refused by the person's or the hub's tokens of the day until this time (ISO-8601, UTC). */
+  refusedByDailyTokens: { code: typeof USER_DAILY_TOKENS | typeof HUB_DAILY_TOKENS; until: string } | null;
   /** The one password every user signs in with; a change of password replaces it. */
   signInPassword: string;
   /** Passwords refused as being on the list of unsafe passwords. */
@@ -161,10 +187,22 @@ export interface FakeApiState {
   /** The gap report of each hub, by the hub's id, already grouped and ordered as the server serves it. Seed it: the fake keeps no question records. */
   gapReports: Record<string, Gap[]>;
   /**
+   * The question records of each hub, by the hub's id, newest first as the server serves them. Seed it: asking in the
+   * fake makes no record. Reading a page of them records its `question_records_viewed` event, as the server does.
+   */
+  questionRecords: Record<string, QuestionRecordPublic[]>;
+  /**
    * The registered providers, in the configuration's order, with the hubs using each. Seed it: the fake keeps no
    * hub's models. Switching a cloud provider off moves its counts to the first on-premises provider, the defaults'.
    */
   providers: ProviderPublic[];
+  /**
+   * The security events, oldest first, as recorded; served newest first, 50 a page. Seed it; switching a provider off
+   * and on records its event here, as the server does.
+   */
+  securityEvents: SecurityEventPublic[];
+  /** The usage served to a system administrator, whatever the period. Seed it: the fake keeps no question records. */
+  usage: Usage;
   /** Whether the session of `currentUser` is a set-up session: good for setting up an authenticator and nothing else. */
   setUpSession: boolean;
   /**
@@ -292,6 +330,42 @@ export function fakeHub(overrides: Partial<HubPublic> = {}): HubPublic {
   };
 }
 
+/** A question record as the server serves it to a hub administrator: an answered question, unless overridden. */
+export function fakeQuestionRecord(overrides: Partial<QuestionRecordPublic> = {}): QuestionRecordPublic {
+  return {
+    id: nextId("record"),
+    asked_on: "2026-11-17",
+    question: "What is the handbook?",
+    answer: "The handbook [1].",
+    end: "answered",
+    reason: null,
+    prompt_version: 1,
+    provider: "local",
+    location: "on_premises",
+    model: "local-answering",
+    search_ms: 12,
+    first_words_ms: 340,
+    total_ms: 1200,
+    tokens_in: null,
+    tokens_out: null,
+    found: [],
+    named: [],
+    invented: [],
+    ...overrides,
+  };
+}
+
+/** A hub's records as the server exports them in CSV: one row each, lists as JSON text, UTF-8 with a BOM. */
+function recordsAsCsv(records: QuestionRecordPublic[]): string {
+  const fields = Object.keys(fakeQuestionRecord()) as (keyof QuestionRecordPublic)[];
+  const cell = (value: unknown) => {
+    const text = value === null ? "" : Array.isArray(value) ? JSON.stringify(value) : String(value);
+    return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
+  };
+  const rows = [fields.join(","), ...records.map((r) => fields.map((f) => cell(r[f])).join(","))];
+  return `﻿${rows.join("\r\n")}\r\n`;
+}
+
 /** The answer to a question that ends "not found", as the server streams it: the sentence alone, with no sources. */
 export function notFoundAnswer(hubName: string): ChatStreamEvent[] {
   return [{ type: "token", content: `I couldn't find an answer to this in the "${hubName}" hub.` }, { type: "done" }];
@@ -335,7 +409,7 @@ export function answerNamingNoPassage(text: string): ChatStreamEvent[] {
 }
 
 /** The version of the AI notice, as the server has it now. */
-const AI_NOTICE_VERSION = 1;
+const AI_NOTICE_VERSION = 2;
 
 /** The AI notice as the server words it, with the period `keptDays`. */
 export function fakeAiNotice(keptDays: number, acknowledged: boolean): AiNotice {
@@ -347,8 +421,9 @@ export function fakeAiNotice(keptDays: number, acknowledged: boolean): AiNotice 
       "Answers are written by an AI from this hub's pages. They can be wrong or miss something. Before you act on " +
         "anything important, open the source under the answer or ask a person.",
       `Every question and its answer are kept as a record for ${keptDays} days, even if you delete the chat.`,
-      "The hub's editors and hub administrators may read questions to improve the documentation; your name is never " +
-        "shown beside a question. System administrators see only how many questions you asked.",
+      "The hub's administrators may read questions and answers to improve the documentation, and its editors the " +
+        "questions that went unanswered; your name is never shown beside a question. System administrators see only " +
+        "how many questions you asked.",
       "Records are used to improve the documentation and the assistant, never to judge you.",
       "Do not put anything personal in a question.",
     ],
@@ -442,6 +517,10 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     sessions: [],
     messages: [],
     chatReplies: answerNamingNoPassage("Hello"),
+    refusedByAddressRateUntil: null,
+    refusedByQuestionRateUntil: null,
+    questionMaxChars: 2000,
+    refusedByDailyTokens: null,
     signInPassword: "password",
     unsafePasswords: [],
     authenticatorCode: "123456",
@@ -457,7 +536,14 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     indexing: {},
     hurried: 0,
     gapReports: {},
+    questionRecords: {},
     providers: [],
+    securityEvents: [],
+    usage: {
+      hubs: [],
+      people: [],
+      today: { user_daily_tokens: 200000, hub_daily_tokens: 2000000, resets_at: "2026-11-23T00:00:00Z", hubs: [], people: [] },
+    },
     setUpSession: false,
     registeredModels: FAKE_REGISTERED_MODELS,
     hubModels: {},
@@ -507,6 +593,25 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     if (user.role !== "admin") throw new ApiError("Administrator access required", 403);
     return user;
   };
+  /** Records a security event of a provider by the caller, as the server does. */
+  const recordProviderEvent = (
+    type: SecurityEventType,
+    by: UserPublic,
+    name: string,
+    details: SecurityEventPublic["details"] = {}
+  ) =>
+    state.securityEvents.push({
+      occurred_at: new Date().toISOString(),
+      type,
+      actor: { id: by.id, name: by.full_name || by.email, email: by.email },
+      actor_email: null,
+      object_type: "provider",
+      object_id: name,
+      hub: null,
+      outcome: "success",
+      source_address: "127.0.0.1",
+      details,
+    });
   const providerNamed = (name: string) =>
     state.providers.find((p) => p.name === name) ?? raise(notFound("Provider"));
   const pendingInvitation = (id: string) =>
@@ -554,6 +659,26 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
   };
   const requireHubAdministrator = (hubId: string): void => {
     if (requireMember(hubId).role !== "admin") throw new ApiError("Insufficient hub role", 403);
+  };
+  /** Records the signed-in hub administrator's viewing or export of the hub's question records. */
+  const recordsRead = (
+    hubId: string,
+    type: "question_records_viewed" | "question_records_exported",
+    details: Record<string, string | number>
+  ): void => {
+    const by = requireUser();
+    state.securityEvents.push({
+      occurred_at: new Date().toISOString(),
+      type,
+      actor: { id: by.id, name: by.full_name || by.email, email: by.email },
+      actor_email: null,
+      object_type: null,
+      object_id: null,
+      hub: { id: hubId, name: hub(hubId).name },
+      outcome: "success",
+      source_address: "127.0.0.1",
+      details,
+    });
   };
   /** Whether the page is deleted: out of view, as a page that does not exist. */
   const isDeleted = (p: PagePublic): boolean => p.id in state.deletedPages;
@@ -1527,6 +1652,37 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         return [...(state.gapReports[hubId] ?? [])];
       },
     },
+    questionRecords: {
+      list: async (hubId, filters = {}) => {
+        requireHubAdministrator(hubId);
+        const page = filters.page ?? 1;
+        const matching = (state.questionRecords[hubId] ?? []).filter(
+          (r) =>
+            (!filters.end || r.end === filters.end) &&
+            (!filters.from || r.asked_on >= filters.from) &&
+            (!filters.to || r.asked_on <= filters.to)
+        );
+        const details: Record<string, string | number> = { page };
+        for (const name of ["end", "from", "to"] as const) if (filters[name]) details[name] = filters[name];
+        recordsRead(hubId, "question_records_viewed", details);
+        return {
+          records: structuredClone(matching.slice((page - 1) * 50, page * 50)),
+          page,
+          pages: Math.ceil(matching.length / 50),
+          total: matching.length,
+        };
+      },
+      export: async (hubId, format) => {
+        requireHubAdministrator(hubId);
+        const records = state.questionRecords[hubId] ?? [];
+        recordsRead(hubId, "question_records_exported", { format });
+        const filename = `question-records-${hubId}.${format}`;
+        if (format === "json") {
+          return { blob: new Blob([JSON.stringify(records)], { type: "application/json" }), filename };
+        }
+        return { blob: new Blob([recordsAsCsv(records)], { type: "text/csv; charset=utf-8" }), filename };
+      },
+    },
     needsAttention: {
       list: async (hubId) => {
         requireHubAdministrator(hubId);
@@ -1767,7 +1923,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
       list: async () => (requireSystemAdministrator(), structuredClone(state.providers)),
       switchingOff: async (name) => (requireSystemAdministrator(), { ...providerNamed(name).hubs }),
       switchOff: async (name) => {
-        requireSystemAdministrator();
+        const by = requireSystemAdministrator();
         const provider = providerNamed(name);
         if (provider.location !== "cloud") {
           throw new ApiError("An on-premises provider cannot be switched off", 400);
@@ -1776,6 +1932,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         // keep their embedding model and are without it while it is off, as on the server.
         const defaults = state.providers.find((p) => p.location === "on_premises");
         if (defaults) defaults.hubs.answering += provider.hubs.answering;
+        recordProviderEvent("provider_switched_off", by, name, { hubs_given_the_default: provider.hubs.answering });
         provider.switched_on = false;
         provider.hubs = { ...provider.hubs, answering: 0 };
         for (const models of Object.values(state.hubModels)) {
@@ -1785,8 +1942,9 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         return structuredClone(provider);
       },
       switchOn: async (name) => {
-        requireSystemAdministrator();
+        const by = requireSystemAdministrator();
         const provider = providerNamed(name);
+        recordProviderEvent("provider_switched_on", by, name);
         provider.switched_on = true;
         return structuredClone(provider);
       },
@@ -1812,6 +1970,33 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         state.questionRecordsKeptDays = days;
         return { kept_days: days };
       },
+    },
+    securityEvents: {
+      list: async (filters = {}) => {
+        requireSystemAdministrator();
+        const page = filters.page ?? 1;
+        const at = (iso: string) => Date.parse(iso);
+        const matching = state.securityEvents
+          .filter(
+            (e) =>
+              (!filters.type || e.type === filters.type) &&
+              (!filters.hub_id || e.hub?.id === filters.hub_id) &&
+              (!filters.actor_id || e.actor?.id === filters.actor_id) &&
+              (!filters.outcome || e.outcome === filters.outcome) &&
+              (!filters.from || at(e.occurred_at) >= at(filters.from)) &&
+              (!filters.to || at(e.occurred_at) < at(filters.to))
+          )
+          .reverse();
+        return {
+          events: structuredClone(matching.slice((page - 1) * 50, page * 50)),
+          page,
+          pages: Math.ceil(matching.length / 50),
+          total: matching.length,
+        };
+      },
+    },
+    usage: {
+      read: async () => (requireSystemAdministrator(), structuredClone(state.usage)),
     },
     invitations: {
       create: async (payload) => {
@@ -1898,6 +2083,10 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
       },
     },
     chat: {
+      limits: async () => {
+        requireUser();
+        return { question_max_chars: state.questionMaxChars };
+      },
       listSessions: async (hubId) => {
         requireUser();
         return state.sessions.filter((s) => s.hub_id === hubId);
@@ -1936,6 +2125,8 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
       },
       sendMessage: (sessionId, payload) => ({
         async *[Symbol.asyncIterator]() {
+          // The limit per address refuses before anything else, as the server's middleware does.
+          if (state.refusedByAddressRateUntil) throw limitRefusal(ADDRESS_RATE, state.refusedByAddressRateUntil);
           requireUser();
           const session = state.sessions.find((s) => s.id === sessionId) ?? raise(notFound("Chat session"));
           // Refused before the question is kept. Without membership the chat session is out of reach, as on the server.
@@ -1944,6 +2135,25 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
             throw new ApiError('Read the AI notice and press "I understand" before you ask.', 403, undefined, {
               code: AI_NOTICE_NOT_ACKNOWLEDGED,
             });
+          }
+          // Past the notice, before the question is kept: as on the server, length and then questions per minute.
+          const length = [...payload.content].length;
+          if (length > state.questionMaxChars) {
+            const longest = state.questionMaxChars.toLocaleString("en-US");
+            const sentence = `A question can be at most ${longest} characters long. This one is ${length.toLocaleString("en-US")}.`;
+            throw new ApiError(sentence, 422, undefined, { code: QUESTION_LENGTH, retryAt: null });
+          }
+          if (state.refusedByQuestionRateUntil) {
+            const until = state.refusedByQuestionRateUntil;
+            const utc = `${until.slice(11, 16)} UTC`;
+            const sentence = `You have asked 20 questions in the last minute. You can ask again at ${utc}.`;
+            throw limitRefusal(QUESTION_RATE, until, sentence, { questions: 20 });
+          }
+          if (state.refusedByDailyTokens) {
+            const { code, until } = state.refusedByDailyTokens;
+            const who = code === USER_DAILY_TOKENS ? "You have" : "This hub has";
+            const sentence = `${who} used today's allowance of the assistant. You can ask again at ${until.slice(11, 16)} UTC.`;
+            throw limitRefusal(code, until, sentence);
           }
           state.messages.push({
             id: nextId("msg"),

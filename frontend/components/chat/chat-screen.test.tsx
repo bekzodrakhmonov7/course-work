@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import type { ChatMessagePublic, ChatSessionPublic } from "@/lib/api";
 import {
@@ -54,6 +54,7 @@ function renderChat({
   acknowledged = true,
   keptDays = 365,
   noticeReadAfter,
+  questionMaxChars,
 }: {
   archived: boolean;
   open: boolean;
@@ -68,10 +69,13 @@ function renderChat({
   keptDays?: number;
   /** Holds the reading of the AI notice until it settles. */
   noticeReadAfter?: Promise<void>;
+  /** The longest question the installation sets. */
+  questionMaxChars?: number;
 }) {
   const hub = fakeHub({ name: "Docs", archived_at: archived ? ARCHIVED_AT : null });
   const { api, user } = signedInFakeApi({ hubs: [hub], questionRecordsKeptDays: keptDays });
   if (!acknowledged) api.state.aiNoticeNotAcknowledgedBy.push(user.id);
+  if (questionMaxChars !== undefined) api.state.questionMaxChars = questionMaxChars;
   if (noticeReadAfter) {
     const read = api.aiNotice.read;
     api.aiNotice.read = async () => {
@@ -584,6 +588,109 @@ describe("ChatScreen", () => {
     expect(screen.queryByRole("textbox")).toBeNull();
   });
 
+  describe("a question refused by a limit", () => {
+    const zone = process.env.TZ;
+    beforeAll(() => {
+      process.env.TZ = "Europe/Vilnius";
+    });
+    afterAll(() => {
+      process.env.TZ = zone;
+    });
+    // Midday of 22 November in Vilnius: 02:00 there on the 23rd is tomorrow.
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2026-11-22T10:00:00Z"));
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("says in the error banner why and until when, in the person's own time, and leaves the question in the box", async () => {
+      const { api } = renderChat({ archived: false, open: true });
+      api.state.refusedByAddressRateUntil = "2026-11-22T12:05:00Z";
+
+      await ask("How do I join a hub?");
+
+      expect(await screen.findByText("Too many requests from your network. Try again at 14:05.")).toBeTruthy();
+      expect((screen.getByPlaceholderText("Ask anything...") as HTMLTextAreaElement).value).toBe("How do I join a hub?");
+    });
+
+    it("by questions per minute says how many were asked and when to ask again, in the person's own time", async () => {
+      const { api } = renderChat({ archived: false, open: true });
+      api.state.refusedByQuestionRateUntil = "2026-11-22T12:05:00Z";
+
+      await ask("How do I join a hub?");
+
+      expect(
+        await screen.findByText("You have asked 20 questions in the last minute. You can ask again at 14:05.")
+      ).toBeTruthy();
+      expect((screen.getByPlaceholderText("Ask anything...") as HTMLTextAreaElement).value).toBe("How do I join a hub?");
+    });
+
+    it.each([
+      ["user_daily_tokens", "You have used today's allowance of the assistant. You can ask again at 02:00 tomorrow."],
+      ["hub_daily_tokens", "This hub has used today's allowance of the assistant. You can ask again at 02:00 tomorrow."],
+    ] as const)("by %s says the allowance is used and that one may ask again tomorrow, in the person's own time", async (code, sentence) => {
+      const { api } = renderChat({ archived: false, open: true });
+      api.state.refusedByDailyTokens = { code, until: "2026-11-23T00:00:00Z" };
+
+      await ask("How do I join a hub?");
+
+      expect(await screen.findByText(sentence)).toBeTruthy();
+      expect((screen.getByPlaceholderText("Ask anything...") as HTMLTextAreaElement).value).toBe("How do I join a hub?");
+    });
+  });
+
+  describe("the question box's length", () => {
+    const send = () => screen.getByRole("button", { name: "Send" }) as HTMLButtonElement;
+
+    it("counts nothing below 1,800 characters and counts from 1,800", async () => {
+      renderChat({ archived: false, open: true });
+      const box = await questionBox();
+
+      fireEvent.change(box, { target: { value: "x".repeat(1799) } });
+      expect(screen.queryByText(/\/ 2,000$/)).toBeNull();
+
+      fireEvent.change(box, { target: { value: "x".repeat(1800) } });
+      expect(screen.getByText("1,800 / 2,000")).toBeTruthy();
+      expect(send().disabled).toBe(false);
+    });
+
+    it("sends a question of 2,000 characters", async () => {
+      const { api } = renderChat({ archived: false, open: true });
+
+      await ask("x".repeat(2000));
+
+      await waitFor(() => expect(api.state.messages.some((m) => m.content === "x".repeat(2000))).toBe(true));
+    });
+
+    it("blocks sending past 2,000 characters, by the button and by Enter, and says so", async () => {
+      const { api } = renderChat({ archived: false, open: true });
+      const box = await questionBox();
+      const before = api.state.messages.length;
+
+      fireEvent.change(box, { target: { value: "x".repeat(2001) } });
+      expect(screen.getByText("2,001 / 2,000")).toBeTruthy();
+      expect(send().disabled).toBe(true);
+      fireEvent.keyDown(box, { key: "Enter" });
+      fireEvent.submit(box.closest("form")!);
+
+      expect(api.state.messages.length).toBe(before);
+      expect(box.value).toBe("x".repeat(2001));
+    });
+
+    it("keeps to the longest question the installation sets", async () => {
+      renderChat({ archived: false, open: true, questionMaxChars: 100 });
+      const box = await questionBox();
+
+      fireEvent.change(box, { target: { value: "x".repeat(101) } });
+
+      expect(await screen.findByText("101 / 100")).toBeTruthy();
+      expect(screen.getByText(/A question can be at most 100 characters long/)).toBeTruthy();
+      expect(send().disabled).toBe(true);
+    });
+  });
+
   it("still reads, renames and deletes the chat sessions of a hub without its embedding model", async () => {
     const { api } = renderChat({ archived: false, open: true, withoutEmbeddingModel: true });
 
@@ -609,8 +716,9 @@ describe("ChatScreen", () => {
         "Answers are written by an AI from this hub's pages. They can be wrong or miss something. Before you act on " +
           "anything important, open the source under the answer or ask a person.",
         "Every question and its answer are kept as a record for 30 days, even if you delete the chat.",
-        "The hub's editors and hub administrators may read questions to improve the documentation; your name is never " +
-          "shown beside a question. System administrators see only how many questions you asked.",
+        "The hub's administrators may read questions and answers to improve the documentation, and its editors the " +
+          "questions that went unanswered; your name is never shown beside a question. System administrators see only " +
+          "how many questions you asked.",
         "Records are used to improve the documentation and the assistant, never to judge you.",
         "Do not put anything personal in a question.",
       ]);

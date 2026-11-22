@@ -5,11 +5,10 @@ Over the HTTP API, as tests/test_remembered_browsers.py, whose helpers these tes
 
 import pytest
 
-from tests.api import WikiClient, add_system_administrator, add_user, signed_in
+from tests.api import WikiClient, add_system_administrator, add_user, security_events, signed_in
 from tests.test_recovery_codes import add_user_with_recovery_codes
 from tests.test_remembered_browsers import add_user_with_remembered_browser, sign_in
 from tests.test_two_step_sign_in import code_of
-from tests.wiki import warnings_naming
 
 SETTINGS = "/admin/two-step-sign-in"
 
@@ -27,7 +26,7 @@ async def system_administrator(client: WikiClient) -> dict:
 
 
 async def test_the_period_is_7_days_on_a_fresh_database_and_only_a_system_administrator_reads_and_changes_it(
-    client, caplog
+    client,
 ):
     root = await system_administrator(client)
     nina = signed_in(await add_user(client, "nina@example.com"))
@@ -41,8 +40,8 @@ async def test_the_period_is_7_days_on_a_fresh_database_and_only_a_system_admini
     assert changed.status_code == 200, changed.text
     assert changed.json() == {"requirement": "optional", "remembered_browser_days": 3}
     assert (await client.get(SETTINGS, headers=root)).json() == changed.json()
-    [logged] = warnings_naming(caplog, "remembered")
-    assert "3" in logged and "root@example.com" in logged
+    [recorded] = await security_events(client, type="remembered_browsers_period_set")
+    assert (recorded["actor"]["email"], recorded["details"]) == ("root@example.com", {"days": 3})
     for days in (1, 30):
         assert (await set_period(client, root, days)).json()["remembered_browser_days"] == days
 
@@ -100,14 +99,15 @@ async def test_lengthening_the_period_to_30_days_makes_a_token_from_day_10_work(
 
 
 async def test_with_remembering_off_every_token_is_refused_and_a_right_code_with_the_request_to_remember_returns_none(
-    client, caplog
+    client,
 ):
     root = await system_administrator(client)
     _, secret, token = await add_user_with_remembered_browser(client, "nina@example.com")
 
     assert (await set_period(client, root, None)).status_code == 200
 
-    assert "root@example.com" in warnings_naming(caplog, "switched off")[-1]
+    recorded = (await security_events(client, type="remembered_browsers_period_set"))[0]
+    assert (recorded["actor"]["email"], recorded["details"]) == ("root@example.com", {"switched_off": True})
     assert (await sign_in(client, "nina@example.com", browser=token)).json() == code_needed(None)
     with_code = await sign_in(client, "nina@example.com", code=code_of(client, secret), remember=True, browser=token)
     assert with_code.status_code == 200, with_code.text

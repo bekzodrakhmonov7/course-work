@@ -1,6 +1,7 @@
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from functools import partial
+from uuid import UUID
 
 import uvicorn
 from fastapi import FastAPI, Request
@@ -8,14 +9,17 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
+from starlette.background import BackgroundTask
 
 from course_work.config import get_settings
 from course_work.database import AsyncSessionLocal
 from course_work.hub_access import HubAccessRefused, HubNotFound
+from course_work.limits import Limit, refusal
 from course_work.password_rule import PasswordRefused
-from course_work.rate_limit import limiter
-from course_work.routers import admin, ai_notice, attachments, auth, chat, deleted_pages, gap_report, invitations, needs_attention, pages, hubs, users
+from course_work.rate_limit import limiter, signed_in_user_id
+from course_work.routers import admin, ai_notice, attachments, auth, chat, deleted_pages, gap_report, invitations, needs_attention, pages, hubs, question_records, security_events, usage, users
 from course_work.schemas import UserBrief
+from course_work.security_events import EventType, ObjectType, Outcome, record_alone, remember_source_address, source_address
 from course_work.services import ai_notice as ai_notice_rules
 from course_work.services import attachments as attachment_rules
 from course_work.services import invitations as invitation_rules
@@ -94,6 +98,7 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
     app.add_middleware(SlowAPIMiddleware)
+    app.middleware("http")(remember_source_address)
 
     @app.middleware("http")
     async def add_security_headers(request: Request, call_next):
@@ -108,12 +113,25 @@ def create_app() -> FastAPI:
         )
         return response
 
+    # Synchronous: slowapi's middleware runs only a synchronous handler for the limit on every route. The event is
+    # recorded by the response's background task, which the middleware awaits before the request ends; the refused
+    # request did nothing else, so the event is kept in a session of its own.
     @app.exception_handler(RateLimitExceeded)
-    async def rate_limit_handler(request: Request, exc: RateLimitExceeded):
-        return JSONResponse(
-            status_code=429,
-            content={"detail": "Too many requests. Please slow down."},
+    def rate_limit_handler(request: Request, exc: RateLimitExceeded):
+        # The limit the address went past, and when its window lets the address in again (by the limiter's clock).
+        limit, keys = request.state.view_rate_limit
+        reset_at, _ = request.app.state.limiter.limiter.get_window_stats(limit, *keys)
+        response = refusal(Limit.address_rate, retry_at=datetime.fromtimestamp(reset_at, UTC), now=datetime.now(UTC))
+        response.background = BackgroundTask(
+            record_alone,
+            request.app.state.sessions,
+            EventType.limit_refused,
+            actor_id=signed_in_user_id(request),
+            outcome=Outcome.refused,
+            source_address=source_address(request),
+            details={"limit": Limit.address_rate},
         )
+        return response
 
     @app.exception_handler(PageError)
     async def page_error_handler(request: Request, exc: PageError):
@@ -125,7 +143,8 @@ def create_app() -> FastAPI:
 
     @app.exception_handler(HubAccessRefused)
     async def hub_access_refused_handler(request: Request, exc: HubAccessRefused):
-        # An act refused in a hub: 404 for a hub that does not exist, 403 for every other refusal.
+        # An act refused in a hub: 404 for a hub that does not exist, 403 for every other refusal. Its security event
+        # is the hub-access module's.
         return JSONResponse(status_code=404 if isinstance(exc, HubNotFound) else 403, content={"detail": str(exc)})
 
     @app.exception_handler(attachment_rules.AttachmentError)
@@ -151,14 +170,27 @@ def create_app() -> FastAPI:
             content["user"] = UserBrief.model_validate(exc.user).model_dump(mode="json")
         return JSONResponse(status_code=status_code, content=content)
 
+    async def record_failed_link(request: Request, event_type: EventType, user_id: UUID | None) -> None:
+        # A link that cannot be used changed nothing, and its transaction rolls back: a failure of the user it was
+        # emailed to, if it names one, kept in a session of its own.
+        await record_alone(
+            request.app.state.sessions,
+            event_type,
+            actor_id=user_id,
+            target=user_id and (ObjectType.user, user_id),
+            outcome=Outcome.failure,
+        )
+
     @app.exception_handler(ResetLinkNotValid)
     async def reset_link_not_valid_handler(request: Request, exc: ResetLinkNotValid):
         # A reset link that cannot be used, answered as an invitation link that cannot be accepted is.
+        await record_failed_link(request, EventType.password_reset, exc.user_id)
         return JSONResponse(status_code=410, content={"detail": str(exc), "code": "reset_link_not_valid"})
 
     @app.exception_handler(UnlockLinkNotValid)
     async def unlock_link_not_valid_handler(request: Request, exc: UnlockLinkNotValid):
         # Answered as a reset link that cannot be used is.
+        await record_failed_link(request, EventType.unlock_link_used, exc.user_id)
         return JSONResponse(status_code=410, content={"detail": str(exc), "code": "unlock_link_not_valid"})
 
     @app.exception_handler(LockedOut)
@@ -244,6 +276,9 @@ def create_app() -> FastAPI:
     app.include_router(ai_notice.router)
     app.include_router(needs_attention.router)
     app.include_router(gap_report.router)
+    app.include_router(question_records.router)
+    app.include_router(security_events.router)
+    app.include_router(usage.router)
 
     @app.get("/health", tags=["health"])
     async def health() -> dict[str, str]:

@@ -6,6 +6,7 @@ from typing import Any
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import DDL, JSON, BigInteger, Boolean, CheckConstraint, DateTime, Enum, ForeignKey, Index, Integer, ScalarSelect, String, Text, UniqueConstraint, Uuid, event, func, select, text
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
+from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import Mapped, column_property, mapped_column, query_expression, relationship
 
 from course_work.config import get_settings
@@ -66,6 +67,16 @@ class User(TimestampMixin, Base):
     role: Mapped[GlobalRole] = mapped_column(
         Enum(GlobalRole, name="global_role"), default=GlobalRole.user, server_default=GlobalRole.user.value
     )
+
+    @hybrid_property
+    def display_name(self) -> str:
+        """The name a list shows them by: their full name, or their email while they have none."""
+        return self.full_name or self.email
+
+    @display_name.inplace.expression
+    @classmethod
+    def _display_name(cls):
+        return func.coalesce(func.nullif(cls.full_name, ""), cls.email)
 
 
 class Invitation(TimestampMixin, Base):
@@ -653,10 +664,15 @@ class QuestionRecord(Base):
     """
 
     __tablename__ = "question_records"
+    # Usage and the daily limits sum a person's or a hub's records over a span of time.
+    __table_args__ = (
+        Index("ix_question_records_asker_id_asked_at", "asker_id", "asked_at"),
+        Index("ix_question_records_hub_id_asked_at", "hub_id", "asked_at"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
     asker_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
-    hub_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("hubs.id"), index=True)
+    hub_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("hubs.id"))
     # The chat session it was asked in, no foreign key: kept after the session is deleted. None for a record made
     # before it was kept.
     session_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True))
@@ -742,3 +758,122 @@ class AiNoticeAcknowledgment(Base):
     # The notice shown: the version of its text and the period of question records it named.
     version: Mapped[int] = mapped_column(Integer)
     kept_days: Mapped[int] = mapped_column(Integer)
+
+
+class SecurityEventType(str, enum.Enum):
+    """The kinds of security event the wiki records (FR-21, SR-14); each has its closed set of details in
+    `course_work.security_events`."""
+
+    provider_switched_off = "provider_switched_off"
+    provider_switched_on = "provider_switched_on"
+    # The answering model failed or did not answer in time.
+    provider_error = "provider_error"
+    # Signing in, lockouts and unlock links.
+    sign_in_succeeded = "sign_in_succeeded"
+    sign_in_failed = "sign_in_failed"
+    lockout_started = "lockout_started"
+    unlock_link_sent = "unlock_link_sent"
+    unlock_link_used = "unlock_link_used"
+    # Two-step sign-in.
+    authenticator_set_up = "authenticator_set_up"
+    authenticator_moved = "authenticator_moved"
+    authenticator_turned_off = "authenticator_turned_off"
+    authenticator_reset = "authenticator_reset"
+    recovery_code_used = "recovery_code_used"
+    recovery_codes_renewed = "recovery_codes_renewed"
+    remembered_browsers_forgotten = "remembered_browsers_forgotten"
+    two_step_sign_in_requirement_set = "two_step_sign_in_requirement_set"
+    remembered_browsers_period_set = "remembered_browsers_period_set"
+    # Invitations, passwords and accounts.
+    invitation_sent = "invitation_sent"
+    invitation_resent = "invitation_resent"
+    invitation_revoked = "invitation_revoked"
+    invitation_accepted = "invitation_accepted"
+    password_reset_link_sent = "password_reset_link_sent"
+    password_reset = "password_reset"
+    password_changed = "password_changed"
+    account_changed = "account_changed"
+    global_role_changed = "global_role_changed"
+    # Hubs, memberships and models.
+    hub_created = "hub_created"
+    hub_archived = "hub_archived"
+    hub_brought_back = "hub_brought_back"
+    hub_role_given = "hub_role_given"
+    member_removed = "member_removed"
+    hub_model_changed = "hub_model_changed"
+    hub_access_refused = "hub_access_refused"
+    # The content scan.
+    content_flagged = "content_flagged"
+    held_version_approved = "held_version_approved"
+    held_version_rejected = "held_version_rejected"
+    # The periods; the period of question records is the AI notice's too.
+    restoring_period_set = "restoring_period_set"
+    question_records_period_set = "question_records_period_set"
+    # A hub administrator reading the hub's question records.
+    question_records_viewed = "question_records_viewed"
+    # A hub administrator downloading the hub's question records.
+    question_records_exported = "question_records_exported"
+    limit_refused = "limit_refused"
+
+
+class SecurityEventOutcome(str, enum.Enum):
+    success = "success"
+    failure = "failure"
+    refused = "refused"
+
+
+class SecurityEventObject(str, enum.Enum):
+    """What kind of thing an event is about."""
+
+    provider = "provider"
+    hub = "hub"
+    user = "user"
+    invitation = "invitation"
+    page_version = "page_version"
+    attachment_version = "attachment_version"
+
+
+# Security events are append-only whatever the role (docs/adr/0018): an UPDATE, a DELETE or a TRUNCATE always raises.
+# Installed by the model on `after_create` and by migration 0040, which holds a copy a test compares with this one.
+SECURITY_EVENTS_APPEND_ONLY = (
+    """CREATE FUNCTION security_events_are_append_only() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    RAISE EXCEPTION USING MESSAGE = 'security events are append-only: ' || TG_OP || ' refused';
+END
+$$""",
+    """CREATE TRIGGER security_events_are_never_changed BEFORE UPDATE OR DELETE ON security_events
+    FOR EACH ROW EXECUTE FUNCTION security_events_are_append_only()""",
+    """CREATE TRIGGER security_events_are_never_emptied BEFORE TRUNCATE ON security_events
+    FOR EACH STATEMENT EXECUTE FUNCTION security_events_are_append_only()""",
+)
+
+
+class SecurityEvent(Base):
+    """One security event (GLOSSARY "Security event"): written once, with the act it records, and never changed or
+    removed. Recorded only through `course_work.security_events`."""
+
+    __tablename__ = "security_events"
+    # `occurred_at` comes back from the insert, for the line written to the application log.
+    __mapper_args__ = {"eager_defaults": True}
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    # The database's clock, at the start of the transaction the event commits in.
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
+    event_type: Mapped[SecurityEventType] = mapped_column(Enum(SecurityEventType, native_enum=False, length=64))
+    actor_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), index=True)
+    # The email address as given, for an event of someone without an account; null when `actor_id` is set.
+    actor_email: Mapped[str | None] = mapped_column(String(320))
+    object_type: Mapped[SecurityEventObject | None] = mapped_column(
+        Enum(SecurityEventObject, native_enum=False, length=32)
+    )
+    # A UUID, or a provider's name from the configuration.
+    object_id: Mapped[str | None] = mapped_column(String(200))
+    hub_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("hubs.id"), index=True)
+    outcome: Mapped[SecurityEventOutcome] = mapped_column(Enum(SecurityEventOutcome, native_enum=False, length=16))
+    source_address: Mapped[str | None] = mapped_column(String(64))
+    # Short values of the closed set of the event's type; never text a user wrote.
+    details: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+for _statement in SECURITY_EVENTS_APPEND_ONLY:
+    event.listen(SecurityEvent.__table__, "after_create", DDL(_statement))

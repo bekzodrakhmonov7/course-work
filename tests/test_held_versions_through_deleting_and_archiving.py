@@ -5,8 +5,6 @@ Pages and files are saved, deleted, restored and their hub archived over HTTP; t
 which the test steps itself. That a version is not scanned again shows as no new flag among the security events.
 """
 
-import logging
-
 from tests.api import run_the_worker, wiki_client
 from tests.test_content_scan import (
     IN_ENGLISH,
@@ -31,15 +29,15 @@ async def _delete_and_restore(hub, page_id: str, while_deleted=None) -> None:
     assert restored.status_code == 200, restored.text
 
 
-async def _flags(caplog) -> list[str]:
-    return [event for event in _security_events(caplog) if "flagged" in event]
+async def _flags(client) -> list[tuple]:
+    return [event for event in await _security_events(client) if event[0] == "content_flagged"]
 
 
 # ---------- deleting and restoring a page ----------
 
 
 async def test_a_held_version_leaves_the_list_with_its_deleted_page_and_is_back_held_unscanned_after_restoring(
-    sessions, caplog
+    sessions
 ):
     async with wiki_client(sessions) as client:
         hub = await _hub(client)
@@ -47,8 +45,7 @@ async def test_a_held_version_leaves_the_list_with_its_deleted_page_and_is_back_
         report = await hub.upload(page_id, "report.pdf", PDF + f"|{IN_ENGLISH}".encode())
         await run_the_worker(client)
         [held_upload] = [entry["version_id"] for entry in await _list(hub) if entry["attachment_name"] == "report.pdf"]
-        caplog.clear()
-        caplog.set_level(logging.WARNING)
+        flags = await _flags(client)
 
         async def while_deleted() -> None:
             assert await _list(hub) == []
@@ -61,7 +58,7 @@ async def test_a_held_version_leaves_the_list_with_its_deleted_page_and_is_back_
         await run_the_worker(client)
         assert await hub.states(page_id, hub.editor) == [(2, "held"), (1, "done")]
         assert await hub.attachment_states(page_id, report["id"], hub.editor) == [(1, "held")]
-        assert await _flags(caplog) == []
+        assert await _flags(client) == flags
 
 
 async def test_restoring_makes_no_held_or_rejected_version_current(sessions):
@@ -107,13 +104,12 @@ async def test_in_an_archived_hub_a_held_version_is_neither_approved_nor_rejecte
 
 
 async def test_after_the_hub_is_brought_back_the_held_version_is_on_the_list_and_approved_becomes_current(
-    sessions, caplog
+    sessions
 ):
     async with wiki_client(sessions) as client:
         hub = await _hub(client)
         page_id, held = await _a_page_with_a_held_second_version(client, hub)
-        caplog.clear()
-        caplog.set_level(logging.WARNING)
+        flags = await _flags(client)
 
         await _archive_and_bring_back(hub)
 
@@ -124,7 +120,7 @@ async def test_after_the_hub_is_brought_back_the_held_version_is_on_the_list_and
         await run_the_worker(client)
         assert await hub.states(page_id, hub.editor) == [(2, "done"), (1, "done")]
         assert (await hub.page(page_id, hub.viewer))["content"] == f"sencha|{IN_ENGLISH}"
-        assert await _flags(caplog) == []
+        assert await _flags(client) == flags
 
 
 async def test_bringing_a_hub_back_leaves_a_rejected_version_rejected(sessions):

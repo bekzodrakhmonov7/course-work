@@ -173,20 +173,20 @@ class FakeEmbedding(DeterministicFakeEmbedding):
     happens while the request is in flight."""
 
     received: list[str] = Field(default_factory=list)
-    fail: bool = False
+    fail: bool = False  # its error quotes what it was given, as a provider's may
     while_embedding: Any = None
 
     async def aembed_documents(self, texts: list[str]) -> list[list[float]]:
         self.received += texts
         await _once(self, "while_embedding")
         if self.fail:
-            raise ConnectionError("the embedding model is unavailable")
+            raise ConnectionError(f"the embedding model is unavailable for {texts!r}")
         return await super().aembed_documents(texts)
 
     async def aembed_query(self, text: str) -> list[float]:
         self.received.append(text)
         if self.fail:
-            raise ConnectionError("the embedding model is unavailable")
+            raise ConnectionError(f"the embedding model is unavailable for {text!r}")
         return await super().aembed_query(text)
 
 
@@ -218,7 +218,8 @@ class FakeAnsweringModel(BaseChatModel):
     async def _astream(self, messages, stop=None, run_manager=None, **kwargs):
         self.received += [message.content for message in messages]
         if self.fail:
-            raise ConnectionError("the answering model is unavailable")
+            # Quoting what it was sent, as a provider's error may.
+            raise ConnectionError(f"the answering model is unavailable for {messages[-1].content!r}")
         for token in self.answer:
             if isinstance(token, str):
                 yield ChatGenerationChunk(message=AIMessageChunk(content=token))

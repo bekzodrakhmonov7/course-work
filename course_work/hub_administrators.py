@@ -6,7 +6,9 @@ from fastapi import HTTPException, status
 from sqlalchemy import ColumnElement, SQLColumnExpression, exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from course_work import security_events
 from course_work.models import HubMembership, HubRole, User
+from course_work.security_events import EventType, ObjectType
 
 LAST_ACTIVE_HUB_ADMINISTRATOR = (
     "This is the hub's last active hub administrator. Name another hub administrator first."
@@ -66,13 +68,27 @@ async def get_user_to_add_by_email(session: AsyncSession, email: str) -> User:
     return user
 
 
-async def give_hub_role(session: AsyncSession, hub_id: UUID, user_id: UUID, role: HubRole) -> HubMembership:
-    """Make the user a member of the hub with this hub role, or change the hub role they have.
+async def give_hub_role(session: AsyncSession, hub_id: UUID, user_id: UUID, role: HubRole, *, by: User) -> HubMembership:
+    """Make the user a member of the hub with this hub role, or change the hub role they have: a security event of
+    `by`, a hub administrator of the hub.
 
     Refused with 400 when it would take the role from the hub's last active hub administrator.
     The caller has checked that the hub and the user exist and that the request is allowed.
     """
+    return await _give_hub_role(session, hub_id, user_id, role, by=by, by_system_administrator=False)
+
+
+async def make_hub_administrator(session: AsyncSession, hub_id: UUID, user_id: UUID, *, by: User) -> HubMembership:
+    """Make the user a hub administrator of the hub: a security event of `by`, a system administrator, who need not
+    be a member. The caller has checked that the hub and the user exist and that the request is allowed."""
+    return await _give_hub_role(session, hub_id, user_id, HubRole.admin, by=by, by_system_administrator=True)
+
+
+async def _give_hub_role(
+    session: AsyncSession, hub_id: UUID, user_id: UUID, role: HubRole, *, by: User, by_system_administrator: bool
+) -> HubMembership:
     membership = await session.get(HubMembership, {"hub_id": hub_id, "user_id": user_id})
+    before = membership and membership.role
     if membership is None:
         membership = HubMembership(hub_id=hub_id, user_id=user_id)
         session.add(membership)
@@ -83,13 +99,21 @@ async def give_hub_role(session: AsyncSession, hub_id: UUID, user_id: UUID, role
     ):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=LAST_ACTIVE_HUB_ADMINISTRATOR)
     membership.role = role
+    await security_events.record(
+        session,
+        EventType.hub_role_given,
+        actor=by,
+        target=(ObjectType.user, user_id),
+        hub=hub_id,
+        details={"role": role, "before": before, "by_system_administrator": by_system_administrator},
+    )
     await session.commit()
     await session.refresh(membership)
     return membership
 
 
-async def remove_member(session: AsyncSession, hub_id: UUID, user_id: UUID) -> None:
-    """End the user's membership of the hub. Nothing else of theirs is touched.
+async def remove_member(session: AsyncSession, hub_id: UUID, user_id: UUID, *, by: User) -> None:
+    """End the user's membership of the hub, a security event of `by`. Nothing else of theirs is touched.
 
     404 when the user is not a member; 400 for the hub's last active hub administrator.
     A deactivated hub administrator is not an active one, so they can always be removed.
@@ -105,4 +129,12 @@ async def remove_member(session: AsyncSession, hub_id: UUID, user_id: UUID) -> N
         if user is not None and user.is_active:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=LAST_ACTIVE_HUB_ADMINISTRATOR)
     await session.delete(membership)
+    await security_events.record(
+        session,
+        EventType.member_removed,
+        actor=by,
+        target=(ObjectType.user, user_id),
+        hub=hub_id,
+        details={"role": membership.role},
+    )
     await session.commit()

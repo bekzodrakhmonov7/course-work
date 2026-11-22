@@ -9,14 +9,17 @@ import logging
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import Any
+from uuid import UUID
 
 from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from course_work import security_events
 from course_work.models import PasswordReset, User
 from course_work.password_rule import check_password
 from course_work.security import hash_link_token, hash_password, new_link_token
+from course_work.security_events import EventType, ObjectType
 from course_work.services.lockouts import Lockouts
 from course_work.services.mail import Mailer, MailError, link_email
 from course_work.services.two_step_sign_in import forget_remembered_browsers
@@ -33,10 +36,12 @@ RESET_PASSWORD_PATH = "/reset-password"
 
 
 class ResetLinkNotValid(Exception):
-    """The link cannot be used. One refusal for every reason, so the answer does not say which."""
+    """The link cannot be used. One refusal for every reason, so the answer does not say which. `user_id` is the user
+    it was emailed to, when it names one, for its security event."""
 
-    def __init__(self) -> None:
+    def __init__(self, user_id: UUID | None = None) -> None:
         super().__init__("This reset link is no longer valid. Ask for a new one")
+        self.user_id = user_id
 
 
 class PasswordResets:
@@ -92,6 +97,9 @@ class PasswordResets:
                 .values(user_id=user.id, **current_link)
                 .on_conflict_do_update(index_elements=[PasswordReset.user_id], set_=current_link)
             )
+            await security_events.record(
+                self._session, EventType.password_reset_link_sent, actor=user, target=(ObjectType.user, user.id)
+            )
             await self._session.commit()
         finally:
             # The request is over: whether or not it has closed its session by now, nothing stays open here.
@@ -134,11 +142,13 @@ class PasswordResets:
         password_reset = await self._session.scalar(
             select(PasswordReset).where(PasswordReset.token_hash == hash_link_token(token)).with_for_update()
         )
-        if password_reset is None or password_reset.expires_at <= self._now():
+        if password_reset is None:
             raise ResetLinkNotValid()
+        if password_reset.expires_at <= self._now():
+            raise ResetLinkNotValid(password_reset.user_id)
         user = await self._session.get(User, password_reset.user_id)
         if user is None or not user.is_active:
-            raise ResetLinkNotValid()
+            raise ResetLinkNotValid(password_reset.user_id)
 
         check_password(password, email=user.email, name=user.full_name)
 
@@ -146,4 +156,5 @@ class PasswordResets:
         await self._session.delete(password_reset)
         await self._lockouts.end_lockout_of(user)
         await forget_remembered_browsers(self._session, user)
+        await security_events.record(self._session, EventType.password_reset, actor=user, target=(ObjectType.user, user.id))
         await self._session.commit()

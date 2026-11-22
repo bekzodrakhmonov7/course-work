@@ -14,9 +14,11 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from course_work import security_events
 from course_work.models import GlobalRole, Invitation, InvitationStatus, User
 from course_work.password_rule import check_password
 from course_work.security import hash_link_token, hash_password, new_link_token
+from course_work.security_events import EventType, ObjectType
 from course_work.services.mail import Mailer, MailError, link_email
 
 INVITATION_LIFETIME = timedelta(hours=72)
@@ -120,6 +122,13 @@ class Invitations:
             raise AlreadyInvited() from None
 
         await self._email_link(invitation, token, sender_name=sender_name, or_else="nobody was invited")
+        await security_events.record(
+            self._session,
+            EventType.invitation_sent,
+            actor=sender,
+            target=(ObjectType.invitation, invitation.id),
+            details={"role": role},
+        )
         await self._session.commit()
         await self._session.refresh(invitation)
         return invitation
@@ -160,14 +169,20 @@ class Invitations:
         await self._email_link(
             invitation, token, sender_name=sender_name, or_else="the invitation is as it was before"
         )
+        await security_events.record(
+            self._session, EventType.invitation_resent, actor=sender, target=(ObjectType.invitation, invitation.id)
+        )
         await self._session.commit()
         await self._session.refresh(invitation)
         return invitation
 
-    async def revoke(self, invitation_id: uuid.UUID) -> None:
+    async def revoke(self, invitation_id: uuid.UUID, *, by: User) -> None:
         """Make the invitation's link invalid at once and free its address to be invited again."""
         invitation = await self._pending(invitation_id)
         invitation.status = InvitationStatus.revoked
+        await security_events.record(
+            self._session, EventType.invitation_revoked, actor=by, target=(ObjectType.invitation, invitation.id)
+        )
         await self._session.commit()
 
     async def _pending(self, invitation_id: uuid.UUID) -> Invitation:
@@ -234,6 +249,14 @@ class Invitations:
         self._session.add(user)
         invitation.status = InvitationStatus.accepted
         try:
+            await self._session.flush()
+            await security_events.record(
+                self._session,
+                EventType.invitation_accepted,
+                actor=user,
+                target=(ObjectType.invitation, invitation.id),
+                details={"role": invitation.role},
+            )
             await self._session.commit()
         except IntegrityError:
             # A user took the address in the same moment; the database's rule decided.

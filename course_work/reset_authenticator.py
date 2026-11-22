@@ -29,10 +29,6 @@ from course_work.security import authenticator_secret_key
 from course_work.services.mail import Mailer
 from course_work.services.two_step_sign_in import NoAuthenticator, TwoStepSignIn
 
-# Who the application log names as having done the reset.
-BY = "the command on the server"
-
-
 class Refused(Exception):
     """The command reset nothing; the message says why."""
 
@@ -66,7 +62,7 @@ async def reset_authenticator(
             secret_key=authenticator_secret_key(),
         )
         try:
-            await two_step_sign_in.reset(user, by=BY)
+            await two_step_sign_in.reset(user, by=None)
         except NoAuthenticator:
             raise Refused(f"{stored_email} has no authenticator set up") from None
 

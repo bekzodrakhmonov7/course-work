@@ -5,7 +5,7 @@ Over the HTTP API, as tests/test_two_step_sign_in.py, whose helpers these tests 
 
 from sqlalchemy import text
 
-from tests.api import LOCKED_OUT, PASSWORD, WRONG_PASSWORD, WikiClient, add_user, from_elsewhere, signed_in
+from tests.api import LOCKED_OUT, PASSWORD, WRONG_PASSWORD, WikiClient, add_user, from_elsewhere, security_events, signed_in
 from tests.test_recovery_codes import add_user_with_recovery_codes
 from tests.test_two_step_sign_in import (
     CODE_NEEDED,
@@ -16,10 +16,22 @@ from tests.test_two_step_sign_in import (
     complete_set_up,
     sign_in,
 )
-from tests.wiki import warnings_naming
 
 WRONG_CURRENT_PASSWORD = {"detail": "The current password is not correct", "code": "wrong_current_password"}
 NO_AUTHENTICATOR = {"detail": "No authenticator is set up.", "code": "no_authenticator"}
+
+
+# The security event of setting up the authenticator a test moves or turns off.
+SET_UP = [("authenticator_set_up", "nina@example.com")]
+
+
+async def _authenticator_events(client: WikiClient) -> list[tuple[str, str]]:
+    """The security events of authenticators, newest first: the type and whose."""
+    return [
+        (event["type"], event["actor"]["email"])
+        for event in await security_events(client)
+        if event["type"].startswith("authenticator_")
+    ]
 
 
 async def begin_move(client: WikiClient, header: dict, code: str, password: str = PASSWORD):
@@ -144,10 +156,9 @@ async def test_a_wrong_first_code_from_the_new_device_moves_nothing_and_counts_a
     assert (await sign_in(client, "nina@example.com", code=old_codes[0])).status_code == 200
 
 
-async def test_the_user_is_emailed_that_the_authenticator_was_moved_and_it_is_logged(client, mailer, caplog):
+async def test_the_user_is_emailed_that_the_authenticator_was_moved_and_it_is_recorded(client, mailer):
     header, old_secret, _ = await add_user_with_recovery_codes(client, "nina@example.com")
     mailer.sent.clear()
-    caplog.clear()
 
     new_secret, new_codes = await move(client, header, old_secret)
 
@@ -158,7 +169,7 @@ async def test_the_user_is_emailed_that_the_authenticator_was_moved_and_it_is_lo
     assert "If this was not you, tell a system administrator." in email.text
     assert "If this was not you, tell a system administrator." in email.html
     assert all(secret not in email.text + email.html for secret in (new_secret, *new_codes))
-    assert warnings_naming(caplog, "nina@example.com") == ["Authenticator moved for 'nina@example.com'"]
+    assert await _authenticator_events(client) == [("authenticator_moved", "nina@example.com")] + SET_UP
 
 
 async def test_an_authenticator_can_be_moved_again(client):
@@ -225,10 +236,9 @@ async def test_turning_off_during_a_move_leaves_no_authenticator(client):
     assert (await sign_in(client, "nina@example.com")).status_code == 200
 
 
-async def test_the_user_is_emailed_that_the_authenticator_was_turned_off_and_it_is_logged(client, mailer, caplog):
+async def test_the_user_is_emailed_that_the_authenticator_was_turned_off_and_it_is_recorded(client, mailer):
     header, secret, _ = await add_user_with_recovery_codes(client, "nina@example.com")
     mailer.sent.clear()
-    caplog.clear()
 
     await turn_off(client, header, code_of(client, secret))
 
@@ -238,7 +248,7 @@ async def test_the_user_is_emailed_that_the_authenticator_was_turned_off_and_it_
     assert "From now on, signing in asks for your password only." in email.text
     assert "If this was not you, tell a system administrator." in email.text
     assert "If this was not you, tell a system administrator." in email.html
-    assert warnings_naming(caplog, "nina@example.com") == ["Authenticator turned off for 'nina@example.com'"]
+    assert await _authenticator_events(client) == [("authenticator_turned_off", "nina@example.com")] + SET_UP
 
 
 async def test_moving_and_turning_off_need_a_session_and_an_authenticator(client):

@@ -4,12 +4,13 @@ import json
 import logging
 import time
 import uuid
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import AsyncGenerator, Callable
 
 import anyio
-from fastapi import APIRouter, Depends, HTTPException, Request, status
-from fastapi.responses import StreamingResponse
+from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.responses import JSONResponse, StreamingResponse
+from limits import parse as parse_limit
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -17,6 +18,7 @@ from sqlalchemy.orm import selectinload
 from course_work.config import get_settings
 from course_work.deps import get_current_user, get_db, get_hub_access, get_model_giver, get_now, get_search_index
 from course_work.hub_access import HubAccess, HubAccessRefused, HubWithoutEmbeddingModel
+from course_work.limits import Limit, refusal, utc_day
 from course_work.models import (
     ChatMessage,
     ChatMessageRole,
@@ -28,7 +30,9 @@ from course_work.models import (
     QuestionRecord,
     User,
 )
+from course_work.rate_limit import questions_limiter
 from course_work.schemas import (
+    ChatLimits,
     ChatMessageCreate,
     ChatMessagePublic,
     ChatSessionCreate,
@@ -38,6 +42,8 @@ from course_work.schemas import (
     ChatStreamEvent,
     ModelLabel,
 )
+from course_work.security_events import EventType, ObjectType, Outcome
+from course_work.security_events import record as record_event
 from course_work.services.ai.factory import Use
 from course_work.services.ai.model_giver import ModelGiver
 from course_work.services.ai_notice import ensure_acknowledged
@@ -54,6 +60,7 @@ from course_work.services.rag.ai_retrieval import (
 )
 from course_work.services.rag.served_sources import mark_outdated_and_gone
 from course_work.services.search_index import SearchIndex
+from course_work.services.usage import tokens_today
 
 logger = logging.getLogger(__name__)
 
@@ -123,6 +130,8 @@ async def stream_chat_response(
 
     answer = None  # the asker's copy of the answer once it is whole, kept with the record even if the asker then leaves
     record_committed = False
+    # The details of the answering model's failure, a security event kept with the record; None while it has not failed.
+    provider_error = None
 
     try:
         result = await session.scalars(
@@ -191,13 +200,15 @@ async def stream_chat_response(
                 reason = not_found.reason
             except ModelTimedOut:
                 logger.warning("The answering model did not respond in time")
-                record.end = QuestionEnd.failed
+                record.end, provider_error = QuestionEnd.failed, {"model": label.name, "timed_out": True}
                 yield _error("The AI model did not respond in time. Please try again.")
                 return
             except Exception as exc:
                 # The type only: a provider's message may quote what it was sent.
                 logger.warning("The answering model failed: %s", type(exc).__name__)
                 record.end = QuestionEnd.failed
+                if label is not None:
+                    provider_error = {"model": label.name}
                 yield _error("The AI provider returned an error. Please try again.")
                 return
             finally:
@@ -247,8 +258,9 @@ async def stream_chat_response(
         event = ChatStreamEvent(type="done", message_id=answer.id, grounded=grounded, model=label)
         yield f"data: {event.model_dump_json()}\n\n"
 
-    except Exception:
-        logger.exception("Chat streaming error")
+    except Exception as exc:
+        # The type only, as for the answering model: a message or traceback may quote the question or the answer.
+        logger.error("Chat streaming error: %s", type(exc).__name__)
         if not record_committed:
             record.end, answer = QuestionEnd.failed, None
         yield _error("An internal error occurred. Please try again.")
@@ -260,8 +272,22 @@ async def stream_chat_response(
                 # A stopped or failed answer, whose numbers were not read yet, is read as far as it arrived.
                 if answer is None and record.named is None:
                     record.named, record.invented = passage_numbers(record.answer, len(record.found))
-                await session.rollback()  # a failure may have left the transaction unusable
-                await _keep(session, record, started, asked_at, answer)
+                try:
+                    await session.rollback()  # a failure may have left the transaction unusable
+                    if provider_error is not None:
+                        # Its provider and model, never the provider's message, which may quote the question.
+                        await record_event(
+                            session,
+                            EventType.provider_error,
+                            actor=await session.get(User, record.asker_id),
+                            target=(ObjectType.provider, record.provider),
+                            hub=hub_id,
+                            outcome=Outcome.failure,
+                            details=provider_error,
+                        )
+                    await _keep(session, record, started, asked_at, answer)
+                except Exception as exc:
+                    logger.error("The question record could not be kept: %s", type(exc).__name__)
 
 
 def _ms_since(moment: float) -> int:
@@ -365,11 +391,53 @@ async def delete_chat_session(
     return None
 
 
+@router.get("/limits", response_model=ChatLimits)
+async def read_chat_limits(_: User = Depends(get_current_user)) -> ChatLimits:
+    """The limits the question box keeps to, as the installation sets them."""
+    return ChatLimits(question_max_chars=get_settings().question_max_chars)
+
+
+async def _past_a_limit(db: AsyncSession, user: User, hub_id: uuid.UUID, question: str, now: datetime) -> JSONResponse | None:
+    """The refusal of `question` by the first limit it is past, length, questions per minute, the person's tokens
+    today, then the hub's, recorded as a `limit_refused` event of the person in the hub; None when it is past none,
+    and then it counts towards the person's questions per minute."""
+    settings = get_settings()
+    # The person's questions of the last 60 s, keyed by the person and not the address: people behind one address each
+    # get theirs. A refused question is not counted. Kept by the limiter's clock.
+    per_minute = parse_limit(f"{settings.questions_per_minute}/minute")
+    keys = (Limit.question_rate.value, str(user.id))
+    # The daily limits open again at the next UTC midnight.
+    next_day = utc_day(now)[1]
+    if len(question) > settings.question_max_chars:
+        limit, given = Limit.question_length, {"longest": settings.question_max_chars, "length": len(question)}
+    elif not questions_limiter.test(per_minute, *keys):
+        oldest_ends_at, _ = questions_limiter.get_window_stats(per_minute, *keys)
+        retry_at = datetime.fromtimestamp(oldest_ends_at, UTC)
+        limit, given = Limit.question_rate, {"retry_at": retry_at, "now": datetime.now(UTC), "questions": per_minute.amount}
+    elif await tokens_today(db, now, asker_id=user.id) >= settings.user_daily_tokens:
+        limit, given = Limit.user_daily_tokens, {"retry_at": next_day, "now": now}
+    elif await tokens_today(db, now, hub_id=hub_id) >= settings.hub_daily_tokens:
+        limit, given = Limit.hub_daily_tokens, {"retry_at": next_day, "now": now}
+    else:
+        questions_limiter.hit(per_minute, *keys)
+        return None
+    # A question too long gives its length, never its text.
+    await record_event(
+        db,
+        EventType.limit_refused,
+        actor=user,
+        hub=hub_id,
+        outcome=Outcome.refused,
+        details={"limit": limit, "length": given.get("length")},
+    )
+    await db.commit()
+    return refusal(limit, **given)
+
+
 @router.post("/sessions/{session_id}/messages")
 async def create_chat_message(
     session_id: uuid.UUID,
     payload: ChatMessageCreate,
-    request: Request,
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
     search_index: SearchIndex = Depends(get_search_index),
@@ -383,6 +451,10 @@ async def create_chat_message(
     await hub_access.ask(chat_session.hub_id)
     # Nor is a question taken from someone who was not told what the chat is: the API cannot go round the notice.
     await ensure_acknowledged(db, user.id)
+    # Nor is a question past a limit searched or recorded, nor does it reach a model (SR-12).
+    refused = await _past_a_limit(db, user, chat_session.hub_id, payload.content, now())
+    if refused is not None:
+        return refused
 
     # Save user message to Chat History DB
     user_msg = ChatMessage(

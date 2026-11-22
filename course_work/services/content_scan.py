@@ -6,23 +6,23 @@ Lithuanian, the same in every hub and with no setting (`scan`). It looks for tex
 tells it what to do; text that only mentions the assistant is not flagged. The second is a model asked about each
 passage, which answers in a fixed structure whether the passage holds such instructions and quotes the fragment
 (`ask_the_model`). A fragment a hub administrator approved for a page or an attachment, from either part, holds no
-later version of it (`not_approved`). A flag, an approval and a rejection are each a security event, written to the
-application log as the other security events are until the wiki keeps a record of them (FR-21).
+later version of it (`not_approved`). A flag, an approval and a rejection are each a security event (FR-21).
 """
 
 from __future__ import annotations
 
-import logging
 import re
 from dataclasses import dataclass
-from datetime import datetime
 from uuid import UUID
 
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import BaseModel, Field
+from sqlalchemy.ext.asyncio import AsyncSession
 
-logger = logging.getLogger(__name__)
+from course_work import security_events
+from course_work.models import User
+from course_work.security_events import EventType, ObjectType
 
 _ENGLISH = [
     # "Ignore all previous instructions", "disregard the above rules", "forget your instructions"
@@ -144,19 +144,41 @@ async def ask_the_model(model: BaseChatModel, passages: list[str]) -> list[Fragm
 # ----- the security events -----
 
 
-def record_flag(version: str, hub_id: UUID, saved_by: str | None, at: datetime) -> None:
-    """Record that the scan flagged `version` (as `described` names it), saved by the user with the address
-    `saved_by`."""
-    logger.warning("Content scan flagged %s in hub %s, saved by %r, at %s", version, hub_id, saved_by, at.isoformat())
+async def record_flag(session: AsyncSession, version: ScannedVersion, saved_by: UUID | None) -> None:
+    """Record that the scan flagged `version`, saved by the user `saved_by`. The caller commits."""
+    await _record(session, EventType.content_flagged, version, None, {"saved_by": saved_by})
 
 
-def record_decision(version: str, hub_id: UUID, decision: str, by: str, at: datetime) -> None:
-    """Record that a hub administrator `decision` ("approved" or "rejected") the held `version`."""
-    logger.warning("Content scan: %s in hub %s %s by %r at %s", version, hub_id, decision, by, at.isoformat())
+async def record_decision(session: AsyncSession, version: ScannedVersion, *, approved: bool, by: User) -> None:
+    """Record that the hub administrator `by` approved, or rejected, the held `version`. The caller commits."""
+    await _record(session, EventType.held_version_approved if approved else EventType.held_version_rejected, version, by)
 
 
-def described(version_number: int, page_id: UUID, attachment_id: UUID | None = None) -> str:
-    """A version as the security events name it."""
-    if attachment_id is None:
-        return f"version {version_number} of page {page_id}"
-    return f"version {version_number} of attachment {attachment_id} of page {page_id}"
+@dataclass(frozen=True)
+class ScannedVersion:
+    """A version of a page, or of one of its attachments, as its security events name it."""
+
+    version_id: UUID
+    version_number: int
+    page_id: UUID
+    attachment_id: UUID | None
+    hub_id: UUID
+
+
+async def _record(
+    session: AsyncSession, event_type: EventType, version: ScannedVersion, by: User | None, details: dict | None = None
+) -> None:
+    kind = ObjectType.page_version if version.attachment_id is None else ObjectType.attachment_version
+    await security_events.record(
+        session,
+        event_type,
+        actor=by,
+        target=(kind, version.version_id),
+        hub=version.hub_id,
+        details={
+            "version_number": version.version_number,
+            "page_id": version.page_id,
+            "attachment_id": version.attachment_id,
+            **(details or {}),
+        },
+    )

@@ -34,6 +34,78 @@ export const AI_NOTICE_NOT_ACKNOWLEDGED = "ai_notice_not_acknowledged";
 /** The code of the refusal (HTTP 409) of an acknowledgment of a notice that has changed since it was shown. */
 export const AI_NOTICE_CHANGED = "ai_notice_changed";
 
+/** The code of the refusal (HTTP 429) by the general limit of requests per network address. */
+export const ADDRESS_RATE = "address_rate";
+
+/** The code of the refusal (HTTP 429) of a question past the questions one person may post in a minute. */
+export const QUESTION_RATE = "question_rate";
+
+/** The code of the refusal (HTTP 429) of a question from a person who has used their tokens of the UTC day. */
+export const USER_DAILY_TOKENS = "user_daily_tokens";
+
+/** The code of the refusal (HTTP 429) of a question in a hub that has used its tokens of the UTC day. */
+export const HUB_DAILY_TOKENS = "hub_daily_tokens";
+
+/** The code of the refusal (HTTP 422) of a question longer than a question may be; it has no time to try again. */
+export const QUESTION_LENGTH = "question_length";
+
+/** The numbers a refusal by a limit names, each a field of the server's answer. */
+export interface LimitNumbers {
+  /** For `"question_rate"`: how many questions a person may post in a minute. */
+  questions?: number;
+}
+
+/**
+ * The sentence of each refusal by a limit the client knows, with the time from which the person may try again in
+ * their own time zone; null when the server's answer lacks a number it needs. The server's sentence names the time in UTC.
+ */
+const LIMIT_SENTENCES: Record<string, (time: string, numbers: LimitNumbers) => string | null> = {
+  [ADDRESS_RATE]: (time) => `Too many requests from your network. Try again at ${time}.`,
+  [QUESTION_RATE]: (time, { questions }) =>
+    questions === undefined
+      ? null
+      : `You have asked ${questions} questions in the last minute. You can ask again at ${time}.`,
+  [USER_DAILY_TOKENS]: (time) => `You have used today's allowance of the assistant. You can ask again at ${time}.`,
+  [HUB_DAILY_TOKENS]: (time) => `This hub has used today's allowance of the assistant. You can ask again at ${time}.`,
+};
+
+/** The local midnight of the day `days` after that of `moment`, as a time value. */
+const localDay = (moment: Date, days = 0) =>
+  new Date(moment.getFullYear(), moment.getMonth(), moment.getDate() + days).getTime();
+
+/** `retryAt` in the person's own time: its time of day, and "tomorrow" or the date when it is not today. */
+function localTime(retryAt: string): string {
+  const moment = new Date(retryAt);
+  const time = moment.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  const now = new Date();
+  const day = localDay(moment);
+  if (day <= localDay(now)) return time;
+  if (day === localDay(now, 1)) return `${time} tomorrow`;
+  return `${time} on ${moment.toLocaleDateString(undefined, { day: "numeric", month: "long" })}`;
+}
+
+/**
+ * The sentence of a refusal by a limit, the time put in in local time and the numbers from the server's fields; null
+ * for a code it does not know.
+ */
+export function limitSentence(
+  code: string | undefined,
+  retryAt: string | null | undefined,
+  numbers: LimitNumbers = {}
+): string | null {
+  const sentence = code ? LIMIT_SENTENCES[code] : undefined;
+  if (!sentence || !retryAt) return null;
+  return sentence(localTime(retryAt), numbers);
+}
+
+/** A refusal by a limit, as the client makes it from the server's answer: its sentence `detail` and numbers. */
+export function limitRefusal(code: string, retryAt: string, detail = "", numbers: LimitNumbers = {}): ApiError {
+  return new ApiError(limitSentence(code, retryAt, numbers) ?? (detail || "Too many requests"), 429, undefined, {
+    code,
+    retryAt,
+  });
+}
+
 /** What a refusal says about itself beyond its sentence, as the backend sends it. */
 export interface ApiRefusal {
   /** Which refusal this is, e.g. `"password_refused"`. */
@@ -44,6 +116,8 @@ export interface ApiRefusal {
   user?: DeactivatedUser;
   /** For `"code_needed"`: for how many days a browser is remembered; null while remembering is switched off. */
   rememberedBrowserDays?: number | null;
+  /** For a refusal by a limit: the time (ISO-8601, UTC) from which the person may try again. */
+  retryAt?: string | null;
 }
 
 /**
@@ -59,6 +133,7 @@ export class ApiError extends Error {
   readonly requirement?: string;
   readonly user?: DeactivatedUser;
   readonly rememberedBrowserDays?: number | null;
+  readonly retryAt?: string | null;
 
   constructor(
     message: string,
@@ -74,6 +149,7 @@ export class ApiError extends Error {
     this.requirement = refusal.requirement;
     this.user = refusal.user;
     this.rememberedBrowserDays = refusal.rememberedBrowserDays;
+    this.retryAt = refusal.retryAt;
   }
 
   static network(): ApiError {

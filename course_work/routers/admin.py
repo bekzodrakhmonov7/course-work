@@ -1,6 +1,5 @@
 """Admin router — admin-only operations."""
 
-import logging
 from collections.abc import Callable, Iterable
 from datetime import datetime
 from uuid import UUID
@@ -10,14 +9,14 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from course_work import archived_hubs
+from course_work import archived_hubs, security_events
 from course_work.config import get_settings
 from course_work.deps import get_db, get_hub_or_404, get_model_giver, get_now, get_two_step_sign_in, require_admin
 from course_work.hub_administrators import (
     active_hub_administrator_exists,
     get_user_to_name_hub_administrator,
-    give_hub_role,
     has_active_hub_administrator,
+    make_hub_administrator,
 )
 from course_work.models import Hub, HubMembership, HubRole, User
 from course_work.rate_limit import limiter
@@ -40,13 +39,6 @@ from course_work.schemas import (
     TwoStepSignInSettingsChange,
     TwoStepSignInSettingsPublic,
 )
-from course_work.services.indexing import (
-    HubIndexing,
-    delayed_too_long,
-    hurry_delayed_work,
-    indexing_by_hub,
-    write_rebuild_work,
-)
 from course_work.services.ai.factory import Use
 from course_work.services.ai.model_giver import (
     ANSWERING_MODEL,
@@ -56,12 +48,17 @@ from course_work.services.ai.model_giver import (
     switched_off,
 )
 from course_work.services.ai.providers import Provider
-from course_work.services.switching_providers import hubs_by_provider, switch_off, switch_on
+from course_work.services.indexing import (
+    HubIndexing,
+    delayed_too_long,
+    hurry_delayed_work,
+    indexing_by_hub,
+    write_rebuild_work,
+)
 from course_work.services.pages import restorable_days, set_restorable_days
 from course_work.services.question_records import kept_days, set_kept_days
+from course_work.services.switching_providers import hubs_by_provider, switch_off, switch_on
 from course_work.services.two_step_sign_in import TwoStepSignIn
-
-logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["admin"])
 
@@ -158,7 +155,8 @@ async def archive_hub(
     now: Callable[[], datetime] = Depends(get_now),
     model_giver: ModelGiver = Depends(get_model_giver),
 ) -> HubDirectoryEntry:
-    """Archive a hub. Its membership is not needed: the act is on the hub as a whole, as creating is (ADR 0008)."""
+    """Archive a hub. Its membership is not needed: the act is on the hub as a whole, as creating is (ADR 0008).
+    A security event."""
     await archived_hubs.archive_hub(session, await get_hub_or_404(session, hub_id), by=current_user, at=now())
     return await _hub_directory_entry(session, model_giver, hub_id)
 
@@ -166,13 +164,14 @@ async def archive_hub(
 @router.post("/admin/hubs/{hub_id}/bring-back", response_model=HubDirectoryEntry)
 async def bring_hub_back(
     hub_id: UUID,
-    _: User = Depends(require_admin),
+    current_user: User = Depends(require_admin),
     session: AsyncSession = Depends(get_db),
     now: Callable[[], datetime] = Depends(get_now),
     model_giver: ModelGiver = Depends(get_model_giver),
 ) -> HubDirectoryEntry:
-    """Bring an archived hub back, whoever archived it. Its pages and attachments are indexed again by the worker."""
-    await archived_hubs.bring_hub_back(session, await get_hub_or_404(session, hub_id), now=now)
+    """Bring an archived hub back, whoever archived it. Its pages and attachments are indexed again by the worker.
+    A security event."""
+    await archived_hubs.bring_hub_back(session, await get_hub_or_404(session, hub_id), by=current_user, now=now)
     return await _hub_directory_entry(session, model_giver, hub_id)
 
 
@@ -216,7 +215,7 @@ async def _hub_directory_entry(session: AsyncSession, model_giver: ModelGiver, h
 async def name_hub_administrator(
     hub_id: UUID,
     payload: HubAdministratorNomination,
-    _: User = Depends(require_admin),
+    current_user: User = Depends(require_admin),
     session: AsyncSession = Depends(get_db),
 ) -> HubMembership:
     """Name a hub administrator for a hub that has no active one.
@@ -230,7 +229,7 @@ async def name_hub_administrator(
             detail="This hub already has an active hub administrator. Hub roles in it are given by its hub administrators.",
         )
     user = await get_user_to_name_hub_administrator(session, payload.user_id)
-    return await give_hub_role(session, hub_id, user.id, HubRole.admin)
+    return await make_hub_administrator(session, hub_id, user.id, by=current_user)
 
 
 @router.get("/admin/two-step-sign-in", response_model=TwoStepSignInSettingsPublic)
@@ -300,6 +299,7 @@ async def what_switching_off_does(
 @router.post("/admin/providers/{name}/switch-off", response_model=ProviderPublic)
 async def switch_provider_off(
     name: str,
+    request: Request,
     current_user: User = Depends(require_admin),
     session: AsyncSession = Depends(get_db),
     model_giver: ModelGiver = Depends(get_model_giver),
@@ -314,20 +314,26 @@ async def switch_provider_off(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="An on-premises provider cannot be switched off"
         )
-    by, at = current_user.email, now()  # read before the commit
-    given_the_default = await switch_off(session, model_giver, provider, current_user, at)
-    await session.commit()
-    # Security events, written once the switch is committed, as the others are until the wiki keeps a record of them
-    # (FR-21, SR-14).
-    logger.warning("Provider %r switched off by %r at %s", name, by, at.isoformat())
+    given_the_default = await switch_off(session, model_giver, provider, current_user, now())
+    # Each hub given the default is a change of its answering model, recorded with the switch.
     for hub_id, before in given_the_default:
-        record_change(hub_id, ANSWERING_MODEL, before, INSTALLATION_DEFAULT, by, at.isoformat())
+        await record_change(session, hub_id, ANSWERING_MODEL, before, INSTALLATION_DEFAULT, by=current_user)
+    await security_events.record(
+        session,
+        security_events.EventType.provider_switched_off,
+        actor=current_user,
+        target=provider,
+        source_address=security_events.source_address(request),
+        details={"hubs_given_the_default": len(given_the_default)},
+    )
+    await session.commit()
     return await _provider_entry(session, model_giver, name)
 
 
 @router.post("/admin/providers/{name}/switch-on", response_model=ProviderPublic)
 async def switch_provider_on(
     name: str,
+    request: Request,
     current_user: User = Depends(require_admin),
     session: AsyncSession = Depends(get_db),
     model_giver: ModelGiver = Depends(get_model_giver),
@@ -336,10 +342,15 @@ async def switch_provider_on(
     """Switch a provider on again: hub administrators may choose its models again. No hub changes; the work waiting
     in the hubs indexed by it is due at once."""
     provider = _provider(model_giver, name)
-    by, at = current_user.email, now()  # read before the commit
-    await switch_on(session, model_giver, provider, at)
+    await switch_on(session, model_giver, provider, now())
+    await security_events.record(
+        session,
+        security_events.EventType.provider_switched_on,
+        actor=current_user,
+        target=provider,
+        source_address=security_events.source_address(request),
+    )
     await session.commit()
-    logger.warning("Provider %r switched on by %r at %s", name, by, at.isoformat())
     return await _provider_entry(session, model_giver, name)
 
 

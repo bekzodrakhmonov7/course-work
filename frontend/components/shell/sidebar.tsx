@@ -11,7 +11,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { ArchivedBadge } from "@/components/ui/archived-badge";
 import { Icon } from "@/components/ui/icon";
 import { cn } from "@/lib/utils";
-import { canEditPages, canSeeAdminArea, canSeeDeletedPages, canSeeGapReport, canSeeNeedsAttention, isArchived } from "@/lib/permissions";
+import { canEditPages, canSeeAdminArea, canSeeDeletedPages, canSeeGapReport, canSeeNeedsAttention, canSeeQuestionRecords, isArchived } from "@/lib/permissions";
 import { pagePath, pageTree } from "@/lib/page-tree";
 import { PageTree, useOpenBranches } from "@/components/page-tree";
 import { useHubs } from "./hub-list-provider";
@@ -48,6 +48,8 @@ export function WikiSidebar() {
   const needsAttention = useNeedsAttention();
   const showGapReport = hubReady && canSeeGapReport(activeHub.myRole);
   const onGapReport = hubId ? pathname?.startsWith(`/hubs/${hubId}/gap-report`) : false;
+  const showQuestionRecords = hubReady && canSeeQuestionRecords(activeHub.myRole);
+  const onQuestionRecords = hubId ? pathname?.startsWith(`/hubs/${hubId}/question-records`) : false;
   const { sessions: chatSessions, remove: removeChatSession, rename: renameChatSession } = useChatSessions();
   // The chat session whose title is being typed anew in its row, if any.
   const [renamingSessionId, setRenamingSessionId] = useState<string | null>(null);
@@ -310,6 +312,22 @@ export function WikiSidebar() {
             </Link>
           )}
 
+          {/* The active hub's question records: only for its hub administrators */}
+          {showQuestionRecords && (
+            <Link
+              href={`/hubs/${hubId}/question-records`}
+              title="Question records"
+              className={cn(
+                "flex items-center gap-3 transition-all px-3 py-1.5 rounded-lg",
+                collapsed ? "justify-center px-2" : "",
+                onQuestionRecords ? "text-[#2563EB] font-medium bg-[#EAEDFF]" : "text-[#737686] hover:bg-[#EAEDFF]"
+              )}
+            >
+              <Icon name="forum" className="text-[18px]" />
+              {!collapsed && <span className="text-[13px] font-medium">Question records</span>}
+            </Link>
+          )}
+
           {/* Hubs Section */}
           <div className="mt-4">
             {!collapsed && (
@@ -467,6 +485,28 @@ export function WikiSidebar() {
                 >
                   <Icon name="dns" className="text-[18px]" />
                   {!collapsed && <span className="text-[13px] font-medium">Providers</span>}
+                </Link>
+                <Link
+                  href="/admin/security-events"
+                  title="Security events"
+                  className={cn(
+                    "flex items-center gap-3 text-[#737686] hover:bg-[#EAEDFF] transition-all px-3 py-1.5 rounded-lg",
+                    collapsed && "justify-center px-2"
+                  )}
+                >
+                  <Icon name="policy" className="text-[18px]" />
+                  {!collapsed && <span className="text-[13px] font-medium">Security events</span>}
+                </Link>
+                <Link
+                  href="/admin/usage"
+                  title="Usage"
+                  className={cn(
+                    "flex items-center gap-3 text-[#737686] hover:bg-[#EAEDFF] transition-all px-3 py-1.5 rounded-lg",
+                    collapsed && "justify-center px-2"
+                  )}
+                >
+                  <Icon name="monitoring" className="text-[18px]" />
+                  {!collapsed && <span className="text-[13px] font-medium">Usage</span>}
                 </Link>
               </div>
             </div>

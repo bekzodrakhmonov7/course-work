@@ -6,13 +6,16 @@ raises the first refusal its act meets. Nothing is written, flushed or committed
 nothing is remembered between calls.
 """
 
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from functools import wraps
 from uuid import UUID
 
 from sqlalchemy import exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from course_work.archived_hubs import is_archived
+from course_work.hub_acts import HubAct
 from course_work.models import Hub, HubMembership, HubRole, Page, User
 from course_work.services.ai.model_giver import Choice, ModelGiver, switched_off
 from course_work.services.pages import DeletedPage, PageNotFound, Pages
@@ -20,6 +23,34 @@ from course_work.services.pages import DeletedPage, PageNotFound, Pages
 
 class HubAccessRefused(Exception):
     """The act is refused. `str()` of it is the sentence shown to the user."""
+
+
+# Told of each refusal by an act of `HubAccess` but that of a hub that does not exist: the act, the hub and the
+# refusal. It records the refusal's security event; `HubAccess` itself writes nothing.
+OnRefused = Callable[[HubAct, UUID, HubAccessRefused], Awaitable[None]]
+
+
+async def _ignore(act: HubAct, hub_id: UUID, refused: HubAccessRefused) -> None:
+    return None
+
+
+def _act[Method: Callable[..., Awaitable]](act: HubAct) -> Callable[[Method], Method]:
+    """An act of `HubAccess`: a refusal it raises is told to the module's `on_refused`, naming the act. No act asks
+    another, so a refusal is told once, naming the act the caller asked."""
+
+    def decorate(method: Method) -> Method:
+        @wraps(method)
+        async def asking(self: "HubAccess", hub_id: UUID, *args, **kwargs):
+            try:
+                return await method(self, hub_id, *args, **kwargs)
+            except HubAccessRefused as refused:
+                if not isinstance(refused, HubNotFound):
+                    await self._on_refused(act, hub_id, refused)
+                raise
+
+        return asking
+
+    return decorate
 
 
 class HubNotFound(HubAccessRefused):
@@ -121,26 +152,35 @@ class DeletedPageAccess(DeletedPagesAccess):
 class HubAccess:
     """Who may do what in a hub, asked for one user."""
 
-    def __init__(self, session: AsyncSession, pages: Pages, user: User, model_giver: ModelGiver):
+    def __init__(
+        self,
+        session: AsyncSession,
+        pages: Pages,
+        user: User,
+        model_giver: ModelGiver,
+        on_refused: OnRefused = _ignore,
+    ):
         self._session = session
         self._pages = pages
         self._user_id = user.id
         # Whether a hub's embedding model is available.
         self._model_giver = model_giver
+        self._on_refused = on_refused
 
+    @_act(HubAct.read)
     async def read(self, hub_id: UUID) -> Access:
         """Read the hub, its pages, their versions and its attachments: any member."""
         return await self._member(hub_id)
 
+    @_act(HubAct.change)
     async def change(self, hub_id: UUID) -> Access:
         """Change pages and attachments: an editor or hub administrator, in a hub that is not archived.
 
         The hub role is checked before the archive.
         """
-        access = await self._changer(hub_id)
-        _require_not_archived(access.hub)
-        return access
+        return await self._change(hub_id)
 
+    @_act(HubAct.dispose_of)
     async def dispose_of(self, hub_id: UUID, page_id: UUID) -> DisposingAccess:
         """Move or delete the page: as `change`, then the page in view in the hub (`PageNotFound`),
         then its creator or a hub administrator (ADR 0012). The archive is checked before the page.
@@ -148,36 +188,35 @@ class HubAccess:
         Only the page itself is looked at, not the pages under it; a page with no recorded
         creator is disposed of by hub administrators only.
         """
-        access = await self.change(hub_id)
+        access = await self._change(hub_id)
         page = await self._pages.get(hub_id, page_id)
         if not (access.is_hub_administrator or page.created_by_id == self._user_id):
             raise NotCreatorOrHubAdministrator()
         return DisposingAccess(**vars(access), page=page)
 
+    @_act(HubAct.list_deleted)
     async def list_deleted(self, hub_id: UUID) -> DeletedPagesAccess:
         """List the deleted pages: an editor or hub administrator, archived hub or not."""
         access = await self._changer(hub_id)
         return DeletedPagesAccess(**vars(access))
 
+    @_act(HubAct.read_deleted)
     async def read_deleted(self, hub_id: UUID, page_id: UUID) -> DeletedPageAccess:
         """Read a deleted page: a member who may restore it, archived hub or not.
 
         A page that is not a deleted page that can still be restored, or one the member may
         not restore, is refused as a page that does not exist (`PageNotFound`).
         """
-        access = await self._member(hub_id)
-        deleted = await self._pages.deleted_page(hub_id, page_id)
-        deleted_access = DeletedPageAccess(**vars(access), deleted=deleted)
-        if not deleted_access.may_restore(deleted):
-            raise PageNotFound()
-        return deleted_access
+        return await self._read_deleted(hub_id, page_id)
 
+    @_act(HubAct.restore_deleted)
     async def restore_deleted(self, hub_id: UUID, page_id: UUID) -> DeletedPageAccess:
         """Restore a deleted page: as `read_deleted`, then a hub that is not archived."""
-        access = await self.read_deleted(hub_id, page_id)
+        access = await self._read_deleted(hub_id, page_id)
         _require_not_archived(access.hub)
         return access
 
+    @_act(HubAct.ask)
     async def ask(self, hub_id: UUID) -> Access:
         """Start a chat session or ask a question: any member, in a hub that is not archived, then not without its
         embedding model."""
@@ -188,24 +227,30 @@ class HubAccess:
             raise HubWithoutEmbeddingModel()
         return access
 
+    @_act(HubAct.administer)
     async def administer(self, hub_id: UUID) -> Access:
         """Manage the members and settings of the hub: a hub administrator."""
-        access = await self._member(hub_id)
-        if not access.is_hub_administrator:
-            raise InsufficientHubRole()
-        return access
+        return await self._administer(hub_id)
 
+    @_act(HubAct.read_gap_report)
     async def read_gap_report(self, hub_id: UUID) -> Access:
         """Read the hub's gap report: an editor or hub administrator, archived hub or not, with its embedding model or not."""
         return await self._changer(hub_id)
 
+    @_act(HubAct.read_question_records)
+    async def read_question_records(self, hub_id: UUID) -> Access:
+        """Read the hub's question records: a hub administrator, archived hub or not, with its embedding model or
+        not."""
+        return await self._administer(hub_id)
+
+    @_act(HubAct.attend_to)
     async def attend_to(self, hub_id: UUID) -> Access:
         """Take a version off the "needs attention" list, approve or reject a held one, or change the hub's model
         policy and models: a hub administrator, in a hub that is not archived.
 
         The hub role is checked before the archive. Listing the versions that need attention is `administer`.
         """
-        access = await self.administer(hub_id)
+        access = await self._administer(hub_id)
         _require_not_archived(access.hub)
         return access
 
@@ -240,6 +285,25 @@ class HubAccess:
         policy, provider, model = row
         embedding = None if model is None else Choice(provider, model)
         return self._model_giver.is_without(policy, embedding, await switched_off(self._session))
+
+    async def _change(self, hub_id: UUID) -> Access:
+        access = await self._changer(hub_id)
+        _require_not_archived(access.hub)
+        return access
+
+    async def _read_deleted(self, hub_id: UUID, page_id: UUID) -> DeletedPageAccess:
+        access = await self._member(hub_id)
+        deleted = await self._pages.deleted_page(hub_id, page_id)
+        deleted_access = DeletedPageAccess(**vars(access), deleted=deleted)
+        if not deleted_access.may_restore(deleted):
+            raise PageNotFound()
+        return deleted_access
+
+    async def _administer(self, hub_id: UUID) -> Access:
+        access = await self._member(hub_id)
+        if not access.is_hub_administrator:
+            raise InsufficientHubRole()
+        return access
 
     async def _changer(self, hub_id: UUID) -> Access:
         access = await self._member(hub_id)

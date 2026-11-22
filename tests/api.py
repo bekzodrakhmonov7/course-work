@@ -93,6 +93,8 @@ async def wiki_client(
     search_index = make_search_index(sessions, storage=storage, extractor=extractor, providers=providers)
     app = create_app()
     app.dependency_overrides[get_db] = override_get_db
+    # What the app opens a session of its own from, a refused act's security event among them.
+    app.state.sessions = sessions
     app.dependency_overrides[get_search_index] = lambda: search_index
     app.dependency_overrides[get_model_giver] = lambda: providers.model_giver
     app.dependency_overrides[get_storage] = lambda: storage
@@ -214,6 +216,17 @@ async def add_user(
     return await _add(
         client, email, GlobalRole.user, full_name=full_name, is_active=is_active, acknowledged=acknowledged
     )
+
+
+async def security_events(client: WikiClient, **query) -> list[dict]:
+    """The first page of the security events, newest first, as a system administrator reads them: one stored for
+    reading them, at the first call, if the test has none of its own to read with."""
+    reader = getattr(client, "events_reader", None)
+    if reader is None:
+        reader = client.events_reader = await _add(client, "events-reader@example.com", GlobalRole.admin)
+    read = await client.get("/admin/security-events", headers=signed_in(reader), params=query)
+    assert read.status_code == 200, read.text
+    return read.json()["events"]
 
 
 def signed_in(user: dict) -> dict[str, str]:

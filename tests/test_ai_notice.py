@@ -19,6 +19,8 @@ from tests.test_chat import add_indexed_page, ask, sse_events, start_session
 from tests.test_question_records import records
 
 NOTICE = "/ai-notice"
+# A version past the notice's, as if its wording were changed.
+NEXT = ai_notice.VERSION + 1
 ACKNOWLEDGE = "/ai-notice/acknowledgments"
 PERIOD = "/admin/question-records-period"
 
@@ -74,14 +76,15 @@ async def test_the_notice_is_read_with_its_text_the_period_in_force_and_whether_
 
     assert read.status_code == 200, read.text
     notice = read.json()
-    assert (notice["version"], notice["kept_days"], notice["acknowledged"]) == (1, 30, False)
+    assert (notice["version"], notice["kept_days"], notice["acknowledged"]) == (2, 30, False)
     assert notice["title"] == "Before you ask"
     assert notice["points"] == [
         "Answers are written by an AI from this hub's pages. They can be wrong or miss something. Before you act on "
         "anything important, open the source under the answer or ask a person.",
         "Every question and its answer are kept as a record for 30 days, even if you delete the chat.",
-        "The hub's editors and hub administrators may read questions to improve the documentation; your name is never "
-        "shown beside a question. System administrators see only how many questions you asked.",
+        "The hub's administrators may read questions and answers to improve the documentation, and its editors the "
+        "questions that went unanswered; your name is never shown beside a question. System administrators see only "
+        "how many questions you asked.",
         "Records are used to improve the documentation and the assistant, never to judge you.",
         "Do not put anything personal in a question.",
     ]
@@ -100,7 +103,7 @@ async def test_acknowledging_records_who_when_and_which_notice_and_the_next_ques
     [acknowledgment] = [a for a in await acknowledgments(client) if a.user_id == UUID(newcomer["id"])]
     assert (acknowledgment.acknowledged_at, acknowledgment.version, acknowledgment.kept_days) == (
         acknowledged_at,
-        1,
+        ai_notice.VERSION,
         365,
     )
     answered = await ask(client, token, session_id, "handbook text")
@@ -160,7 +163,8 @@ async def test_an_acknowledgment_is_never_changed_once_written(client: WikiClien
 
     first, second = [a for a in await acknowledgments(client) if a.user_id == UUID(newcomer["id"])]
     assert (first.id, first.acknowledged_at, first.version, first.kept_days) == written
-    assert (second.acknowledged_at, second.version, second.kept_days) == (written[1] + timedelta(days=1), 1, 30)
+    later = (written[1] + timedelta(days=1), ai_notice.VERSION, 30)
+    assert (second.acknowledged_at, second.version, second.kept_days) == later
 
 
 async def test_after_the_period_is_changed_a_user_who_acknowledged_before_is_refused_until_they_acknowledge_again(
@@ -235,14 +239,14 @@ async def test_after_the_notice_version_is_raised_a_user_who_acknowledged_before
     hub_id, _, _, token = await viewer_in_a_hub(client, acknowledged=False)
     assert (await acknowledge(client, token)).status_code == 201
     session_id = await start_session(client, token, hub_id)
-    monkeypatch.setattr(ai_notice, "VERSION", 2)
+    monkeypatch.setattr(ai_notice, "VERSION", NEXT)
 
     refused = await ask(client, token, session_id, "handbook text")
 
     assert refused.status_code == 403, refused.text
     assert refused.json()["code"] == "ai_notice_not_acknowledged"
     notice = (await client.get(NOTICE, headers=auth_header(token))).json()
-    assert (notice["version"], notice["acknowledged"]) == (2, False)
+    assert (notice["version"], notice["acknowledged"]) == (NEXT, False)
 
     client.clock.pass_(minutes=1)
     assert (await acknowledge(client, token)).status_code == 201
@@ -251,14 +255,19 @@ async def test_after_the_notice_version_is_raised_a_user_who_acknowledged_before
 
 
 @pytest.mark.parametrize(
-    "shown", [{"version": 1, "kept_days": 30}, {"version": 2, "kept_days": 365}, {"version": 1, "kept_days": 365}]
+    "shown",
+    [
+        {"version": ai_notice.VERSION, "kept_days": 30},
+        {"version": NEXT, "kept_days": 365},
+        {"version": ai_notice.VERSION, "kept_days": 365},
+    ],
 )
 async def test_acknowledging_a_notice_no_longer_current_is_refused_and_records_nothing(
     client: WikiClient, monkeypatch, shown: dict
 ):
     _, root, newcomer, token = await viewer_in_a_hub(client, acknowledged=False)
     await client.put(PERIOD, json={"kept_days": 30}, headers=auth_header(root))
-    monkeypatch.setattr(ai_notice, "VERSION", 2)
+    monkeypatch.setattr(ai_notice, "VERSION", NEXT)
 
     refused = await client.post(ACKNOWLEDGE, json=shown, headers=auth_header(token))
 
