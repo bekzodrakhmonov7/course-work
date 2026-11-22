@@ -10,7 +10,10 @@ class Base(DeclarativeBase):
     pass
 
 
-engine = create_async_engine(get_settings().sqlalchemy_database_url, pool_pre_ping=True)
+# A database error logs no bound parameters: they may hold a question or an answer.
+ENGINE_OPTIONS = {"pool_pre_ping": True, "hide_parameters": True}
+
+engine = create_async_engine(get_settings().sqlalchemy_database_url, **ENGINE_OPTIONS)
 AsyncSessionLocal = async_sessionmaker(engine, expire_on_commit=False)
 
 # pgvector type registration: pgvector.sqlalchemy.Vector handles serialization
