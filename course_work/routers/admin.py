@@ -1,6 +1,5 @@
 """Admin router — admin-only operations."""
 
-import logging
 from collections.abc import Callable, Iterable
 from datetime import datetime
 from uuid import UUID
@@ -21,6 +20,8 @@ from course_work.hub_administrators import (
 )
 from course_work.models import Hub, HubMembership, HubRole, User
 from course_work.rate_limit import limiter
+from course_work import security_events
+from course_work.security_events import EventType
 from course_work.schemas import (
     HubAdministratorNomination,
     HubDirectoryEntry,
@@ -60,8 +61,6 @@ from course_work.services.switching_providers import hubs_by_provider, switch_of
 from course_work.services.pages import restorable_days, set_restorable_days
 from course_work.services.question_records import kept_days, set_kept_days
 from course_work.services.two_step_sign_in import TwoStepSignIn
-
-logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["admin"])
 
@@ -300,6 +299,7 @@ async def what_switching_off_does(
 @router.post("/admin/providers/{name}/switch-off", response_model=ProviderPublic)
 async def switch_provider_off(
     name: str,
+    request: Request,
     current_user: User = Depends(require_admin),
     session: AsyncSession = Depends(get_db),
     model_giver: ModelGiver = Depends(get_model_giver),
@@ -316,10 +316,16 @@ async def switch_provider_off(
         )
     by, at = current_user.email, now()  # read before the commit
     given_the_default = await switch_off(session, model_giver, provider, current_user, at)
+    await security_events.record(
+        session,
+        EventType.provider_switched_off,
+        actor=current_user,
+        object=provider,
+        source_address=security_events.source_address(request),
+        details={"hubs_given_the_default": len(given_the_default)},
+    )
     await session.commit()
-    # Security events, written once the switch is committed, as the others are until the wiki keeps a record of them
-    # (FR-21, SR-14).
-    logger.warning("Provider %r switched off by %r at %s", name, by, at.isoformat())
+    # The changes of the hubs' answering models, written to the log once the switch is committed (FR-21, SR-14).
     for hub_id, before in given_the_default:
         record_change(hub_id, ANSWERING_MODEL, before, INSTALLATION_DEFAULT, by, at.isoformat())
     return await _provider_entry(session, model_giver, name)
@@ -328,6 +334,7 @@ async def switch_provider_off(
 @router.post("/admin/providers/{name}/switch-on", response_model=ProviderPublic)
 async def switch_provider_on(
     name: str,
+    request: Request,
     current_user: User = Depends(require_admin),
     session: AsyncSession = Depends(get_db),
     model_giver: ModelGiver = Depends(get_model_giver),
@@ -336,10 +343,15 @@ async def switch_provider_on(
     """Switch a provider on again: hub administrators may choose its models again. No hub changes; the work waiting
     in the hubs indexed by it is due at once."""
     provider = _provider(model_giver, name)
-    by, at = current_user.email, now()  # read before the commit
-    await switch_on(session, model_giver, provider, at)
+    await switch_on(session, model_giver, provider, now())
+    await security_events.record(
+        session,
+        EventType.provider_switched_on,
+        actor=current_user,
+        object=provider,
+        source_address=security_events.source_address(request),
+    )
     await session.commit()
-    logger.warning("Provider %r switched on by %r at %s", name, by, at.isoformat())
     return await _provider_entry(session, model_giver, name)
 
 

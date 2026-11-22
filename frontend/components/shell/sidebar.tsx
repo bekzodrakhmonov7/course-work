@@ -468,6 +468,17 @@ export function WikiSidebar() {
                   <Icon name="dns" className="text-[18px]" />
                   {!collapsed && <span className="text-[13px] font-medium">Providers</span>}
                 </Link>
+                <Link
+                  href="/admin/security-events"
+                  title="Security events"
+                  className={cn(
+                    "flex items-center gap-3 text-[#737686] hover:bg-[#EAEDFF] transition-all px-3 py-1.5 rounded-lg",
+                    collapsed && "justify-center px-2"
+                  )}
+                >
+                  <Icon name="policy" className="text-[18px]" />
+                  {!collapsed && <span className="text-[13px] font-medium">Security events</span>}
+                </Link>
               </div>
             </div>
           )}

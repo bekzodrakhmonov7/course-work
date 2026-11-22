@@ -1,6 +1,8 @@
 import { ApiError, defaultMessageForStatus, type ApiRefusal, type DeactivatedUser } from "./errors";
 import type {
   AiNotice,
+  SecurityEventFilters,
+  SecurityEventsPage,
   AiNoticeAcknowledgment,
   AttachmentPublic,
   AttachmentVersionPublic,
@@ -273,6 +275,10 @@ export interface ApiClient {
     get(): Promise<QuestionRecordsPeriod>;
     /** Sets it, 1 to 3650 days, for records made from now on. Resolves with the period as it is now. */
     set(keptDays: number): Promise<QuestionRecordsPeriod>;
+  };
+  securityEvents: {
+    /** The security events, newest first, 50 a page, filtered; for system administrators only. */
+    list(filters?: SecurityEventFilters): Promise<SecurityEventsPage>;
   };
   invitations: {
     /** Emails the address an invitation. Fails, creating nothing, when the email cannot be sent. */
@@ -601,6 +607,16 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
           method: "PUT",
           body: json({ kept_days: keptDays }),
         }),
+    },
+    securityEvents: {
+      list: (filters = {}) => {
+        const query = new URLSearchParams(
+          Object.entries(filters)
+            .filter(([, value]) => value !== undefined && value !== "")
+            .map(([key, value]) => [key, String(value)])
+        ).toString();
+        return request<SecurityEventsPage>(`/admin/security-events${query ? `?${query}` : ""}`);
+      },
     },
     invitations: {
       create: (payload) => request<InvitationPublic>("/invitations", { method: "POST", body: json(payload) }),

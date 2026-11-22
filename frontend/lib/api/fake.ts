@@ -39,6 +39,8 @@ import type {
   PagePublic,
   PageVersionPublic,
   ProviderPublic,
+  SecurityEventPublic,
+  SecurityEventType,
   UserPublic,
 } from "./types";
 
@@ -165,6 +167,11 @@ export interface FakeApiState {
    * hub's models. Switching a cloud provider off moves its counts to the first on-premises provider, the defaults'.
    */
   providers: ProviderPublic[];
+  /**
+   * The security events, oldest first, as recorded; served newest first, 50 a page. Seed it; switching a provider off
+   * and on records its event here, as the server does.
+   */
+  securityEvents: SecurityEventPublic[];
   /** Whether the session of `currentUser` is a set-up session: good for setting up an authenticator and nothing else. */
   setUpSession: boolean;
   /**
@@ -458,6 +465,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     hurried: 0,
     gapReports: {},
     providers: [],
+    securityEvents: [],
     setUpSession: false,
     registeredModels: FAKE_REGISTERED_MODELS,
     hubModels: {},
@@ -507,6 +515,25 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     if (user.role !== "admin") throw new ApiError("Administrator access required", 403);
     return user;
   };
+  /** Records a security event of a provider by the caller, as the server does. */
+  const recordProviderEvent = (
+    type: SecurityEventType,
+    by: UserPublic,
+    name: string,
+    details: SecurityEventPublic["details"] = {}
+  ) =>
+    state.securityEvents.push({
+      occurred_at: new Date().toISOString(),
+      type,
+      actor: { id: by.id, name: by.full_name || by.email, email: by.email },
+      actor_email: null,
+      object_type: "provider",
+      object_id: name,
+      hub: null,
+      outcome: "success",
+      source_address: "127.0.0.1",
+      details,
+    });
   const providerNamed = (name: string) =>
     state.providers.find((p) => p.name === name) ?? raise(notFound("Provider"));
   const pendingInvitation = (id: string) =>
@@ -1767,7 +1794,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
       list: async () => (requireSystemAdministrator(), structuredClone(state.providers)),
       switchingOff: async (name) => (requireSystemAdministrator(), { ...providerNamed(name).hubs }),
       switchOff: async (name) => {
-        requireSystemAdministrator();
+        const by = requireSystemAdministrator();
         const provider = providerNamed(name);
         if (provider.location !== "cloud") {
           throw new ApiError("An on-premises provider cannot be switched off", 400);
@@ -1776,6 +1803,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         // keep their embedding model and are without it while it is off, as on the server.
         const defaults = state.providers.find((p) => p.location === "on_premises");
         if (defaults) defaults.hubs.answering += provider.hubs.answering;
+        recordProviderEvent("provider_switched_off", by, name, { hubs_given_the_default: provider.hubs.answering });
         provider.switched_on = false;
         provider.hubs = { ...provider.hubs, answering: 0 };
         for (const models of Object.values(state.hubModels)) {
@@ -1785,8 +1813,9 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         return structuredClone(provider);
       },
       switchOn: async (name) => {
-        requireSystemAdministrator();
+        const by = requireSystemAdministrator();
         const provider = providerNamed(name);
+        recordProviderEvent("provider_switched_on", by, name);
         provider.switched_on = true;
         return structuredClone(provider);
       },
@@ -1811,6 +1840,30 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         }
         state.questionRecordsKeptDays = days;
         return { kept_days: days };
+      },
+    },
+    securityEvents: {
+      list: async (filters = {}) => {
+        requireSystemAdministrator();
+        const page = filters.page ?? 1;
+        const at = (iso: string) => Date.parse(iso);
+        const matching = state.securityEvents
+          .filter(
+            (e) =>
+              (!filters.type || e.type === filters.type) &&
+              (!filters.hub_id || e.hub?.id === filters.hub_id) &&
+              (!filters.actor_id || e.actor?.id === filters.actor_id) &&
+              (!filters.outcome || e.outcome === filters.outcome) &&
+              (!filters.from || at(e.occurred_at) >= at(filters.from)) &&
+              (!filters.to || at(e.occurred_at) < at(filters.to))
+          )
+          .reverse();
+        return {
+          events: structuredClone(matching.slice((page - 1) * 50, page * 50)),
+          page,
+          pages: Math.ceil(matching.length / 50),
+          total: matching.length,
+        };
       },
     },
     invitations: {

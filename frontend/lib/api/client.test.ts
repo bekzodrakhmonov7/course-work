@@ -502,6 +502,18 @@ describe("createApiClient: auth", () => {
     expect(JSON.parse(init.body as string)).toEqual({ kept_days: 90 });
   });
 
+  it("reads the security events with only the filters given", async () => {
+    const page = { events: [], page: 2, pages: 2, total: 51 };
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => jsonResponse(page));
+    const { client } = makeClient(fetchMock);
+
+    expect(await client.securityEvents.list()).toEqual(page);
+    expect(lastRequest(fetchMock)).toMatchObject({ url: "/api/admin/security-events", init: { method: "GET" } });
+
+    await client.securityEvents.list({ type: "provider_switched_off", outcome: undefined, hub_id: "h1", page: 2 });
+    expect(lastRequest(fetchMock).url).toBe("/api/admin/security-events?type=provider_switched_off&hub_id=h1&page=2");
+  });
+
   it("reads the AI notice and acknowledges it, and tells a question refused for want of an acknowledgment by its code", async () => {
     const notice = { version: 1, kept_days: 30, title: "Before you ask", points: ["One."], acknowledged: false };
     const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => jsonResponse(notice));

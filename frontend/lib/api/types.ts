@@ -603,3 +603,43 @@ export type ChatStreamEvent =
   | { type: "token"; content?: string | null }
   | { type: "done"; message_id?: string | null; grounded?: boolean | null; model?: ModelLabel | null }
   | { type: "error"; content?: string | null };
+
+/** The kinds of security event the wiki records. */
+export type SecurityEventType = "provider_switched_off" | "provider_switched_on";
+export type SecurityEventOutcome = "success" | "failure" | "refused";
+
+/** A security event as system administrators read it: who, what, how it ended, from where and when. */
+export interface SecurityEventPublic {
+  occurred_at: string;
+  type: SecurityEventType;
+  /** Who acted: their name, their email address when they have no name. */
+  actor: { id: string; name: string; email: string } | null;
+  /** The email address as given, for an event of someone without an account. */
+  actor_email: string | null;
+  object_type: "provider" | "hub" | "user" | null;
+  object_id: string | null;
+  hub: { id: string; name: string } | null;
+  outcome: SecurityEventOutcome;
+  source_address: string | null;
+  /** Short values of the event's type; never text a user wrote. */
+  details: Record<string, string | number | boolean>;
+}
+
+/** A page of the security events, newest first, 50 a page; `pages` is 0 when there are none. */
+export interface SecurityEventsPage {
+  events: SecurityEventPublic[];
+  page: number;
+  pages: number;
+  total: number;
+}
+
+/** What the security events are filtered by; a period is from inclusive, to exclusive, as ISO date-times. */
+export interface SecurityEventFilters {
+  type?: SecurityEventType;
+  hub_id?: string;
+  actor_id?: string;
+  outcome?: SecurityEventOutcome;
+  from?: string;
+  to?: string;
+  page?: number;
+}

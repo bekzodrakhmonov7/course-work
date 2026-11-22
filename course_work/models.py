@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Any
 
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import JSON, BigInteger, Boolean, CheckConstraint, DateTime, Enum, ForeignKey, Index, Integer, ScalarSelect, String, Text, UniqueConstraint, Uuid, func, select, text
+from sqlalchemy import DDL, JSON, BigInteger, Boolean, CheckConstraint, DateTime, Enum, ForeignKey, Index, Integer, ScalarSelect, String, Text, UniqueConstraint, Uuid, event, func, select, text
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, column_property, mapped_column, query_expression, relationship
 
@@ -695,3 +695,71 @@ class AiNoticeAcknowledgment(Base):
     # The notice shown: the version of its text and the period of question records it named.
     version: Mapped[int] = mapped_column(Integer)
     kept_days: Mapped[int] = mapped_column(Integer)
+
+
+class SecurityEventType(str, enum.Enum):
+    """The kinds of security event the wiki records (FR-21, SR-14); each has its closed set of details in
+    `course_work.security_events`."""
+
+    provider_switched_off = "provider_switched_off"
+    provider_switched_on = "provider_switched_on"
+
+
+class SecurityEventOutcome(str, enum.Enum):
+    success = "success"
+    failure = "failure"
+    refused = "refused"
+
+
+class SecurityEventObject(str, enum.Enum):
+    """What kind of thing an event is about."""
+
+    provider = "provider"
+    hub = "hub"
+    user = "user"
+
+
+# Security events are append-only whatever the role (docs/adr/0018): an UPDATE, a DELETE or a TRUNCATE always raises.
+# Installed by the model on `after_create` and by migration 0040, which holds a copy a test compares with this one.
+SECURITY_EVENTS_APPEND_ONLY = (
+    """CREATE FUNCTION security_events_are_append_only() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    RAISE EXCEPTION USING MESSAGE = 'security events are append-only: ' || TG_OP || ' refused';
+END
+$$""",
+    """CREATE TRIGGER security_events_are_never_changed BEFORE UPDATE OR DELETE ON security_events
+    FOR EACH ROW EXECUTE FUNCTION security_events_are_append_only()""",
+    """CREATE TRIGGER security_events_are_never_emptied BEFORE TRUNCATE ON security_events
+    FOR EACH STATEMENT EXECUTE FUNCTION security_events_are_append_only()""",
+)
+
+
+class SecurityEvent(Base):
+    """One security event (GLOSSARY "Security event"): written once, with the act it records, and never changed or
+    removed. Recorded only through `course_work.security_events`."""
+
+    __tablename__ = "security_events"
+    # `occurred_at` comes back from the insert, for the line written to the application log.
+    __mapper_args__ = {"eager_defaults": True}
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    # The database's clock, at the start of the transaction the event commits in.
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
+    event_type: Mapped[SecurityEventType] = mapped_column(Enum(SecurityEventType, native_enum=False, length=64))
+    actor_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), index=True)
+    # The email address as given, for an event of someone without an account; null when `actor_id` is set.
+    actor_email: Mapped[str | None] = mapped_column(String(320))
+    object_type: Mapped[SecurityEventObject | None] = mapped_column(
+        Enum(SecurityEventObject, native_enum=False, length=32)
+    )
+    # A UUID, or a provider's name from the configuration.
+    object_id: Mapped[str | None] = mapped_column(String(200))
+    hub_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("hubs.id"), index=True)
+    outcome: Mapped[SecurityEventOutcome] = mapped_column(Enum(SecurityEventOutcome, native_enum=False, length=16))
+    source_address: Mapped[str | None] = mapped_column(String(64))
+    # Short values of the closed set of the event's type; never text a user wrote.
+    details: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+for _statement in SECURITY_EVENTS_APPEND_ONLY:
+    event.listen(SecurityEvent.__table__, "after_create", DDL(_statement))

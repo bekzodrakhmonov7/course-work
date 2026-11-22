@@ -12,6 +12,9 @@ from course_work.models import (
     InvitationStatus,
     ModelPolicy,
     NotFoundReason,
+    SecurityEventObject,
+    SecurityEventOutcome,
+    SecurityEventType,
     TwoStepSignInRequirement,
     User,
 )
@@ -835,3 +838,41 @@ class AiNoticeAcknowledgmentPublic(BaseModel):
     acknowledged_at: datetime
     version: int
     kept_days: int
+
+
+class SecurityEventActor(BaseModel):
+    """Who acted, as the security events name them: their name, their email address when they have no name."""
+
+    id: UUID
+    name: str
+    email: str
+
+
+class SecurityEventHub(BaseModel):
+    id: UUID
+    name: str
+
+
+class SecurityEventPublic(BaseModel):
+    """A security event as system administrators read it."""
+
+    occurred_at: datetime
+    type: SecurityEventType
+    actor: SecurityEventActor | None
+    # The email address as given, for an event of someone without an account.
+    actor_email: str | None
+    object_type: SecurityEventObject | None
+    object_id: str | None
+    hub: SecurityEventHub | None
+    outcome: SecurityEventOutcome
+    source_address: str | None
+    details: dict
+
+
+class SecurityEventsPage(BaseModel):
+    """A page of the security events, newest first; `pages` is 0 when there are none."""
+
+    events: list[SecurityEventPublic]
+    page: int
+    pages: int
+    total: int
