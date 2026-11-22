@@ -19,7 +19,7 @@ from course_work.limits import Limit
 from course_work.limits import refusal as limit_refusal
 from course_work.password_rule import PasswordRefused
 from course_work.rate_limit import limiter
-from course_work.routers import admin, ai_notice, attachments, auth, chat, deleted_pages, gap_report, invitations, needs_attention, pages, hubs, security_events, users
+from course_work.routers import admin, ai_notice, attachments, auth, chat, deleted_pages, gap_report, invitations, needs_attention, pages, hubs, security_events, usage, users
 from course_work.schemas import UserBrief
 from course_work.security_events import EventType, Outcome, source_address
 from course_work.security_events import record as record_event
@@ -289,6 +289,7 @@ def create_app() -> FastAPI:
     app.include_router(needs_attention.router)
     app.include_router(gap_report.router)
     app.include_router(security_events.router)
+    app.include_router(usage.router)
 
     @app.get("/health", tags=["health"])
     async def health() -> dict[str, str]:

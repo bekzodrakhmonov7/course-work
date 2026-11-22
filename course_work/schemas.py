@@ -877,3 +877,32 @@ class SecurityEventsPage(BaseModel):
     page: int
     pages: int
     total: int
+
+
+class HubUsage(BaseModel):
+    """A hub's usage over a period: its questions and the tokens in and out, a missing count as 0."""
+
+    hub_id: UUID
+    name: str
+    questions: int
+    tokens_in: int
+    tokens_out: int
+
+
+class PersonUsage(BaseModel):
+    """A person's usage over a period, across hubs and within each hub they asked in."""
+
+    user_id: UUID
+    name: str
+    email: str
+    questions: int
+    tokens_in: int
+    tokens_out: int
+    per_hub: list[HubUsage] = []
+
+
+class Usage(BaseModel):
+    """Usage for system administrators: numbers and names only, no text taken from a record (FR-21)."""
+
+    hubs: list[HubUsage]
+    people: list[PersonUsage]

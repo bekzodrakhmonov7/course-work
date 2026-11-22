@@ -3,6 +3,8 @@ import type {
   AiNotice,
   SecurityEventFilters,
   SecurityEventsPage,
+  Usage,
+  UsagePeriod,
   AiNoticeAcknowledgment,
   AttachmentPublic,
   AttachmentVersionPublic,
@@ -279,6 +281,10 @@ export interface ApiClient {
   securityEvents: {
     /** The security events, newest first, 50 a page, filtered; for system administrators only. */
     list(filters?: SecurityEventFilters): Promise<SecurityEventsPage>;
+  };
+  usage: {
+    /** The questions and tokens per hub and per person over the period; for system administrators only. */
+    read(period?: UsagePeriod): Promise<Usage>;
   };
   invitations: {
     /** Emails the address an invitation. Fails, creating nothing, when the email cannot be sent. */
@@ -616,6 +622,14 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
             .map(([key, value]) => [key, String(value)])
         ).toString();
         return request<SecurityEventsPage>(`/admin/security-events${query ? `?${query}` : ""}`);
+      },
+    },
+    usage: {
+      read: (period = {}) => {
+        const query = new URLSearchParams(
+          Object.entries(period).filter((entry): entry is [string, string] => Boolean(entry[1]))
+        ).toString();
+        return request<Usage>(`/admin/usage${query ? `?${query}` : ""}`);
       },
     },
     invitations: {
