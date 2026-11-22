@@ -11,10 +11,10 @@ from types import SimpleNamespace
 from uuid import UUID
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from course_work.deps import get_search_index
-from course_work.models import QuestionRecord
+from course_work.models import ChatMessage, ChatSession, QuestionRecord
 from tests.api import WikiClient, add_first_system_administrator, add_user, auth_header, login, run_the_worker
 from tests.fakes import make_search_index
 from tests.hubs import add_member, remove_member
@@ -143,8 +143,11 @@ async def test_a_question_whose_model_fails_ends_failed_with_what_had_arrived(cl
     )
 
 
-async def ask_and_leave(client: WikiClient, token: str, session_id: str, question: str) -> list[dict]:
-    """Ask, and leave as soon as the first part of the answer arrives, as the browser does when the asker stops it.
+async def ask_and_leave(
+    client: WikiClient, token: str, session_id: str, question: str, at: str = "token"
+) -> list[dict]:
+    """Ask, and leave as soon as an event of the type `at` arrives (by default the first part of the answer), as the
+    browser does when the asker stops it or closes the page.
 
     Goes to the application itself: the test client reads every answer to its end. Returns the events that came.
     """
@@ -162,7 +165,7 @@ async def ask_and_leave(client: WikiClient, token: str, session_id: str, questio
     async def send(message):
         nonlocal body
         body += message.get("body", b"")
-        if b'"token"' in body:
+        if f'"type": "{at}"'.encode() in body or f'"type":"{at}"'.encode() in body:
             arrived.set()
 
     path = f"/chat/sessions/{session_id}/messages"
@@ -243,3 +246,70 @@ async def test_deleting_the_chat_session_leaving_the_hub_and_deactivation_leave_
 
     assert list(map(columns, await records(client))) == [before]
     assert (before["asker_id"], before["end"]) == (UUID(asker["id"]), "answered")
+
+
+async def stored(client: WikiClient, token: str, session_id: str) -> list[tuple[str, str]]:
+    kept = (await client.get(f"/chat/sessions/{session_id}", headers=auth_header(token))).json()["messages"]
+    return [(m["role"], m["content"]) for m in kept]
+
+
+@pytest.mark.parametrize("at", ["sources", "done"])
+async def test_an_asker_who_leaves_after_the_whole_answer_keeps_it_and_the_record_ends_answered(
+    client: WikiClient, at: str
+):
+    await add_first_system_administrator(client, "asker@example.com")
+    token = await login(client, "asker@example.com")
+    hub_id, _ = await add_indexed_page(client, token, "Handbook", "handbook text")
+    session_id = await start_session(client, token, hub_id)
+
+    events = await asyncio.wait_for(ask_and_leave(client, token, session_id, "handbook text", at=at), timeout=10)
+
+    assert at in [e["type"] for e in events]
+    [record] = await records(client)
+    assert (record.end, record.answer) == ("answered", "Answer")
+    assert await stored(client, token, session_id) == [("user", "handbook text"), ("assistant", "Answer")]
+
+
+async def test_an_asker_who_leaves_at_the_sentence_of_not_found_keeps_it_and_the_record_ends_not_found(
+    client: WikiClient,
+):
+    await add_first_system_administrator(client, "asker@example.com")
+    token = await login(client, "asker@example.com")
+    hub_id, _ = await add_indexed_page(client, token, "Handbook", "handbook text")
+    session_id = await start_session(client, token, hub_id)
+    client.providers.local.answering.answer = ["[[NOT FOUND: unrelated]]"]
+
+    events = await asyncio.wait_for(ask_and_leave(client, token, session_id, "handbook text"), timeout=10)
+
+    assert events[0]["type"] == "token"
+    [record] = await records(client)
+    assert (record.end, record.reason, record.answer) == ("not_found", "unrelated", events[0]["content"])
+    assert await stored(client, token, session_id) == [("user", "handbook text"), ("assistant", events[0]["content"])]
+
+
+async def test_an_answer_that_cannot_be_stored_is_kept_nowhere_the_asker_sees_an_error_and_the_record_ends_failed(
+    client: WikiClient,
+):
+    await add_first_system_administrator(client, "asker@example.com")
+    token = await login(client, "asker@example.com")
+    hub_id, _ = await add_indexed_page(client, token, "Handbook", "handbook text")
+    session_id = await start_session(client, token, hub_id)
+
+    async def answer_as_the_session_is_deleted(messages):
+        # The chat session goes while the answer arrives: the answer has nowhere to be kept, and its commit fails.
+        async with client.sessions() as db:
+            await db.execute(delete(ChatSession).where(ChatSession.id == UUID(session_id)))
+            await db.commit()
+        yield type("Chunk", (), {"content": "Answer"})()
+
+    client.providers.local.answering = SimpleNamespace(astream=answer_as_the_session_is_deleted)
+    resp = await client.post(
+        f"/chat/sessions/{session_id}/messages", headers=auth_header(token), json={"content": "handbook text"}
+    )
+
+    assert [e["type"] for e in sse_events(resp.text)] == ["token", "error"]
+    assert sse_events(resp.text)[-1]["content"] == "An internal error occurred. Please try again."
+    [record] = await records(client)
+    assert (record.end, record.answer) == ("failed", "Answer")
+    async with client.sessions() as db:
+        assert list(await db.scalars(select(ChatMessage))) == []
