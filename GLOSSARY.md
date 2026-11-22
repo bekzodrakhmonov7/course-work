@@ -249,3 +249,29 @@ _Avoid_: backup code, emergency code, one-time password
 **Remembered browser**:
 A browser in which a user, having just entered a code from their authenticator, chose not to be asked for a code again for a limited time. It spares the code only, never the password. The time is set by a system administrator, who may also switch remembering off, and it is not extended by signing in. All of a user's remembered browsers are forgotten when their password is changed or reset, when their authenticator is moved, turned off or reset, when they are deactivated, or when they ask.
 _Avoid_: trusted device, trusted browser, remembered device
+
+### Oversight and limits
+
+**Security event**:
+The wiki's record of one act that matters to its security: a sign-in or a failed one, a lockout, an unlock or reset link sent or used, a change of two-step sign-in, an invitation, a change of an account, a role, a hub, a membership, a provider, a model or a period, a flag or a decision of the content scan, a refusal of access in a hub, a refusal by a limit, an error of a provider, and the reading or export of a hub's question records. It names the kind of act, who acted (the email given, for someone without an account), what it was about, the hub, how it ended (succeeded, failed or refused), the network address and the time, with a few short values of its kind; never a question, an answer or any text a user wrote. Kept with the act it records, or on its own when the act was refused; never changed or removed. System administrators read them; reading them is not itself one.
+_Avoid_: audit log, log entry, audit event, activity
+
+**Usage**:
+How much the assistant is used, per hub and per person, over a period: the questions asked and the tokens that went in and out, counted from the question records, those of deleted chat sessions and removed members included. System administrators read it, as numbers and names, never a question or an answer.
+_Avoid_: statistics, analytics, metrics, consumption, usage counter
+
+**Daily token quota**:
+How many tokens, in and out, one person may use a day across hubs, a setting of the installation. The day is the UTC day; past the quota a person's questions are refused until the next UTC midnight. A question still running counts once its record is written.
+_Avoid_: credit, budget (that is the hub's); the person is told of "today's allowance"
+
+**Daily token budget**:
+How many tokens, in and out, all the members of one hub may use together a day, a setting of the installation, counted like the daily token quota. Past it every question in the hub is refused until the next UTC midnight, whoever asks.
+_Avoid_: quota (that is the person's), hub limit, cap
+
+**Questions per minute**:
+How many questions one person may post in the last 60 seconds, across hubs, a setting of the installation. A question past it is refused until a minute after the oldest of those counted; a refused question is not counted.
+_Avoid_: rate limit (unqualified, that is also the limit per network address), throttle
+
+**Longest question**:
+How many characters a question may have, a setting of the installation. The question box counts the characters near it and stops at it; the server refuses a longer question with the same sentence, giving its length.
+_Avoid_: question length limit, max length, character limit
