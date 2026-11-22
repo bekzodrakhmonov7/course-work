@@ -16,6 +16,7 @@ from course_work.models import (
     User,
 )
 from course_work.services.ai.factory import Use
+from course_work.services.ai.model_giver import INSTALLATION_DEFAULT
 from course_work.services.ai.providers import Location, Purpose
 from course_work.services.attachments import is_image, is_searchable
 from course_work.services.indexing import IndexStatus
@@ -228,6 +229,10 @@ class HubCreate(BaseModel):
     description: str | None = None
     # The user who becomes the hub's first hub administrator; may be the creator.
     hub_administrator_id: UUID
+    # The hub's model policy and embedding model, which nothing changes afterwards (docs/adr/0017). The embedding
+    # model is a registered one the policy permits; left out, the installation's default.
+    policy: ModelPolicy = ModelPolicy.local_only
+    embedding_model: "ModelChoice | None" = None
 
 
 class HubPublic(BaseModel):
@@ -243,9 +248,9 @@ class HubPublic(BaseModel):
 
 
 class HubRead(HubPublic):
-    """A hub as a member reads it: with whether it is under maintenance, which every member is shown."""
+    """A hub as a member reads it: with whether it is without its embedding model, which every member is shown."""
 
-    under_maintenance: bool
+    without_embedding_model: bool
 
 
 class ModelChoice(BaseModel):
@@ -260,57 +265,42 @@ class RegisteredModel(ModelChoice):
     location: Location
 
 
-class ReplacedModel(ModelChoice):
-    """A hub's model replaced because its provider was switched off: for what it was used, and its name then."""
+class AnsweringModel(ModelChoice):
+    """A hub's answering model, named as the model in use: whether the hub follows the installation's default, which
+    a change of the configuration's default then changes, or chose it by name, which stays."""
 
-    use: Use
-
-
-class MaintenanceProgress(BaseModel):
-    """How far the rebuild of a hub under maintenance has come, in current versions that have passages."""
-
-    # Those whose passages are by the hub's embedding model.
-    rebuilt: int
-    # Those whose passages are by another model.
-    left: int
+    installation_default: bool
 
 
 class HubModels(BaseModel):
     """A hub's model policy and models, as its hub administrator reads them (FR-18)."""
 
     policy: ModelPolicy
-    answering_model: ModelChoice
+    answering_model: AnsweringModel
+    # The installation's default answering model now, which a hub following the default answers by.
+    default_answering_model: ModelChoice
     embedding_model: ModelChoice
-    # Null: the scan is made by the answering model.
-    scan_model: ModelChoice | None
     # The registered models the hub may choose among under its policy.
     models: list[RegisteredModel]
-    # How far the rebuild by the embedding model has come; null while the hub is not under maintenance.
-    maintenance: MaintenanceProgress | None
-    # The models replaced by the installation's defaults because their provider was switched off, as they were named,
-    # since its hub administrator last changed these settings.
-    replaced_models: list[ReplacedModel]
 
 
 class HubModelsChange(BaseModel):
-    """What a hub administrator changes of the hub's model policy and models; what is left out stays.
+    """What a hub administrator changes of the hub's models: its answering model only; left out, it stays.
 
-    The policy is applied first, and the models are chosen under it.
+    The policy and the embedding model are set when the hub is created and never changed (docs/adr/0017), and the
+    scan is made by the answering model: either of them, or anything else, is refused.
     """
 
-    policy: ModelPolicy | None = None
-    answering_model: ModelChoice | None = None
-    # Another one puts the hub under maintenance.
-    embedding_model: ModelChoice | None = None
-    # Null sets it to the answering model.
-    scan_model: ModelChoice | None = None
+    model_config = ConfigDict(extra="forbid")
+
+    # "installation_default" follows the installation's default; a model by name stays, the default's too.
+    answering_model: ModelChoice | Literal[INSTALLATION_DEFAULT] | None = None
 
 
 class HubsByUse(BaseModel):
-    """How many hubs answer by a provider, scan by it and are indexed by it: counts only, no hub (ADR 0008)."""
+    """How many hubs answer by a provider and how many are indexed by it: counts only, no hub (ADR 0008)."""
 
     answering: int
-    scan: int
     embedding: int
 
     @classmethod
@@ -345,6 +335,9 @@ class HubDirectoryEntry(BaseModel):
     # The name of the system administrator who archived it, their email address when they have no name;
     # null for a hub that is not archived, or when that user is gone.
     archived_by_name: str | None
+    # Its model policy and embedding model, set when it was created.
+    policy: ModelPolicy
+    embedding_model: ModelChoice
 
 
 class HubAdministratorNomination(BaseModel):
@@ -433,6 +426,8 @@ class IndexStatusPublic(BaseModel):
     fragments: list[FragmentPublic] = Field(default_factory=list)
     # The note of the hub administrator who rejected it; null unless rejected.
     note: str | None = None
+    # Current with no passages, which wait for the hub's embedding model; it is then queued or indexing, and delayed.
+    waiting_for_embedding_model: bool = False
 
 
 class RejectionPublic(BaseModel):
@@ -779,8 +774,11 @@ class IndexingOverviewHub(BaseModel):
     oldest_delayed_saved_at: datetime | None
     # How far a rebuild of the hub's current versions has come; null while none is in progress.
     rebuild: IndexingRebuildProgress | None
-    # How far the rebuild of a hub under maintenance has come; null while the hub is not under maintenance.
-    maintenance: MaintenanceProgress | None
+    # Whether the hub is without its embedding model: its new passages wait for it.
+    without_embedding_model: bool
+    # Current versions with no passages, which wait for the hub's embedding model; counted until they are indexed, the
+    # model back or not, and never towards a rebuild.
+    waiting_for_embedding_model: int
 
 
 class IndexingOverview(BaseModel):

@@ -10,9 +10,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from course_work.deps import get_current_user, get_db, get_hub_access, get_model_giver, get_now, require_admin
 from course_work.hub_access import HubAccess
 from course_work.services.ai.factory import Use
-from course_work.services.ai.model_giver import Choice, ModelGiver, ModelRefused, switched_off
-from course_work.services.indexing import write_rebuild_work
-from course_work.services.maintenance import under_maintenance
+from course_work.services.ai.model_giver import (
+    ANSWERING_MODEL,
+    INSTALLATION_DEFAULT,
+    Choice,
+    ModelGiver,
+    ModelRefused,
+    default_choice,
+    record_change,
+    stored_choice,
+    stored_name,
+    switched_off,
+)
 from course_work.hub_administrators import (
     get_user_to_add_by_email,
     get_user_to_name_hub_administrator,
@@ -21,12 +30,12 @@ from course_work.hub_administrators import (
 )
 from course_work.models import Hub, HubMembership, HubRole, User
 from course_work.schemas import (
+    AnsweringModel,
     HubCreate,
     HubMemberPublic,
     HubMembershipAssign,
     HubModels,
     HubModelsChange,
-    MaintenanceProgress,
     ModelChoice,
     RegisteredModel,
     HubPublic,
@@ -44,18 +53,40 @@ async def create_hub(
     payload: HubCreate,
     session: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_admin),
+    model_giver: ModelGiver = Depends(get_model_giver),
+    now: Callable[[], datetime] = Depends(get_now),
 ) -> Hub:
-    """Create a hub together with its first hub administrator.
+    """Create a hub together with its first hub administrator, with its model policy and embedding model, which
+    nothing changes afterwards (docs/adr/0017). An embedding model the policy does not permit, or not registered for
+    embedding, is refused with 400. The creation is recorded once it is committed.
 
     The creator becomes a member only by naming themselves.
     """
     hub_administrator = await get_user_to_name_hub_administrator(session, payload.hub_administrator_id)
 
     hub = Hub(name=payload.name, description=payload.description)
+    embedding = payload.embedding_model and Choice(payload.embedding_model.provider, payload.embedding_model.name)
+    try:
+        model_giver.set_at_creation(hub, payload.policy, embedding, await switched_off(session))
+    except ModelRefused as refused:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(refused)) from refused
     session.add(hub)
     await session.flush()
     session.add(HubMembership(hub_id=hub.id, user_id=hub_administrator.id, role=HubRole.admin))
+    creation = {
+        "hub_id": str(hub.id),
+        "policy": hub.model_policy.value,
+        "embedding_model": stored_name(hub, Use.embedding),
+        "by": current_user.email,
+        "at": now().isoformat(),
+    }  # read before the commit
     await session.commit()
+    # A security event, written once the creation is committed, as a change of a hub's models is (SR-14).
+    logger.warning(
+        "Hub %s created with model policy %s and embedding model %s by %r at %s",
+        *creation.values(),
+        extra={"hub_creation": creation},
+    )
     await session.refresh(hub)
     return hub
 
@@ -80,10 +111,12 @@ async def read_hub(
     hub_id: UUID,
     hub_access: HubAccess = Depends(get_hub_access),
 ) -> HubRead:
-    """The hub, for every member: with whether it is under maintenance, so that the question box can say so."""
+    """The hub, for every member: with whether it is without its embedding model, so that the question box can say
+    so."""
     hub = (await hub_access.read(hub_id)).hub
     return HubRead(
-        **HubPublic.model_validate(hub).model_dump(), under_maintenance=await hub_access.is_under_maintenance(hub.id)
+        **HubPublic.model_validate(hub).model_dump(),
+        without_embedding_model=await hub_access.is_without_embedding_model(hub.id),
     )
 
 
@@ -102,8 +135,8 @@ async def read_hub_models(
     hub_access: HubAccess = Depends(get_hub_access),
     model_giver: ModelGiver = Depends(get_model_giver),
 ) -> HubModels:
-    """The hub's model policy and models, the models it may choose among, and how far the rebuild of a hub under
-    maintenance has come: for its hub administrators, archived hub or not."""
+    """The hub's model policy and models and the answering models it may choose among: for its hub administrators,
+    archived hub or not."""
     hub = (await hub_access.administer(hub_id)).hub
     return await _hub_models(session, hub, model_giver)
 
@@ -118,52 +151,31 @@ async def change_hub_models(
     current_user: User = Depends(get_current_user),
     now: Callable[[], datetime] = Depends(get_now),
 ) -> HubModels:
-    """Change the hub's model policy, its answering model, its embedding model or its scan's model: a hub
-    administrator, in a hub that is not archived. A model the policy does not permit, or not registered for the use,
-    is refused with 400. A change of the answering or the scan's model takes effect with the next question and the
-    next scan, and an answer that is arriving finishes. A change of the embedding model, by choosing another or by
-    returning to "local only" from a cloud one, writes rebuild work for every current version of the hub, which puts
-    it under maintenance, in the same act; so does another one chosen during the maintenance."""
+    """Change the hub's answering model: a hub administrator, in a hub that is not archived. A model the policy does
+    not permit, or not registered for answering, is refused with 400. The change takes effect with the next question
+    and the next scan, and an answer that is arriving finishes. The policy and the embedding model are set when the
+    hub is created and never changed: either is refused with 422 (`HubModelsChange`). The change is recorded only when
+    it changed the stored value, once it is committed; a refused or failed change records nothing."""
     hub = (await hub_access.attend_to(hub_id)).hub
     # Locked before the switched-off providers are read: a provider switched off meanwhile resets the hub after this
     # change is committed, or is read here and refused.
     await session.refresh(hub, with_for_update=True)
     off = await switched_off(session)
-    embedding = model_giver.chosen(hub, Use.embedding)
+    before = stored_name(hub, Use.answering)
     try:
-        if payload.policy is not None:
-            model_giver.set_policy(hub, payload.policy)
-        for use, chosen in [(Use.answering, payload.answering_model), (Use.embedding, payload.embedding_model)]:
-            if chosen is not None:
-                model_giver.choose(hub, use, Choice(chosen.provider, chosen.name), off)
-        if "scan_model" in payload.model_fields_set:
-            scan = payload.scan_model
-            model_giver.choose(hub, Use.scan, scan and Choice(scan.provider, scan.name), off)
+        if payload.answering_model == INSTALLATION_DEFAULT:
+            model_giver.choose(hub, None, off)
+        elif (chosen := payload.answering_model) is not None:
+            model_giver.choose(hub, Choice(chosen.provider, chosen.name), off)
     except ModelRefused as refused:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(refused)) from refused
-    hub.replaced_models = []
-    if model_giver.chosen(hub, Use.embedding) != embedding:
-        # The hub's row first: a worker making passages by the old model holds it until they are committed, and the
-        # versions read after it include whatever that worker made current.
-        await session.flush()
-        await write_rebuild_work(session, now(), hub_id)
     models = await _hub_models(session, hub, model_giver)
-    by = current_user.email  # read before the commit
+    after = stored_name(hub, Use.answering)
+    by, at = current_user.email, now().isoformat()  # read before the commit
     await session.commit()
-    # A security event, written as the others are until the wiki keeps a record of them (FR-21).
-    logger.warning(
-        "Model settings of hub %s changed by %r at %s: policy %s, answering model %s/%s, embedding model %s/%s, "
-        "scan's model %s",
-        hub_id,
-        by,
-        now().isoformat(),
-        models.policy.value,
-        models.answering_model.provider,
-        models.answering_model.name,
-        models.embedding_model.provider,
-        models.embedding_model.name,
-        f"{models.scan_model.provider}/{models.scan_model.name}" if models.scan_model else "the answering model",
-    )
+    # A security event when the change changed the stored value, written once the change is committed.
+    if before != after:
+        record_change(hub_id, ANSWERING_MODEL, before, after, by, at)
     return models
 
 
@@ -173,18 +185,18 @@ async def _hub_models(session: AsyncSession, hub: Hub, model_giver: ModelGiver) 
     def named(use: Use) -> ModelChoice:
         return ModelChoice(**model_giver.chosen(hub, use)._asdict())
 
-    maintenance = (await under_maintenance(session, model_giver, [hub.id])).get(hub.id)
     return HubModels(
         policy=hub.model_policy,
-        answering_model=named(Use.answering),
+        answering_model=AnsweringModel(
+            **named(Use.answering).model_dump(), installation_default=stored_choice(hub, Use.answering) is None
+        ),
+        default_answering_model=ModelChoice(**default_choice(model_giver.providers, Use.answering)._asdict()),
         embedding_model=named(Use.embedding),
-        scan_model=named(Use.scan) if hub.scan_model is not None else None,
         models=[
             RegisteredModel(provider=p.name, name=m.name, purpose=m.purpose, location=p.location)
             for p, m in model_giver.choosable(hub.model_policy, await switched_off(session))
+            if m.purpose == "answering"
         ],
-        maintenance=maintenance and MaintenanceProgress(rebuilt=maintenance.rebuilt, left=maintenance.left),
-        replaced_models=hub.replaced_models,
     )
 
 

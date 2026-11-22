@@ -119,6 +119,7 @@ async def test_a_removed_member_is_added_again_with_the_hub_role_given_then(clie
 
 async def test_removing_a_member_is_written_to_the_application_log(client: AsyncClient, caplog):
     ctx = await _hub_with_a_member(client)
+    caplog.clear()  # the hub's creation is recorded too
 
     with caplog.at_level(logging.WARNING, logger="course_work.routers.hubs"):
         assert (await remove_member(client, ctx["token"], ctx["hub_id"], ctx["member"]["id"])).status_code == 204

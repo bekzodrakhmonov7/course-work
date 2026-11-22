@@ -1,14 +1,17 @@
-"""The module that gives a model: the only place a model is built (FR-17, FR-18, docs/adr/0014).
+"""The module that gives a model: the only place a model is built (FR-17, FR-18, docs/adr/0014, docs/adr/0017).
 
-It is asked with a hub and a use immediately before each request to a provider, and answers with the model, its
-provider's name, its own name and its provider's location, or refuses (`ModelRefused`). It reads the hub's model
+It is asked with a hub and a use immediately before each request to a provider, each batch of a large document's
+passages included, and again once a batch returns (`still_permits`), whose result is used only if so. It answers
+with the model, its provider's name, its own name and its provider's location, or refuses (`ModelRefused`). It reads the hub's model
 policy and models and the switched-off providers at each call and checks the rule itself: a model is permitted in a
 hub when its provider is switched on and either on-premises or the hub's policy is "any configured provider". It also
-changes a hub's policy and models by that rule, for the hub's settings.
+sets a hub's policy and embedding model when the hub is created, and its answering model for the hub's settings, by
+that rule.
 """
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, NamedTuple
@@ -22,6 +25,8 @@ from course_work.models import Hub, ModelPolicy, SwitchedOffProvider
 from .factory import Use, build_client
 from .providers import Location, Model, Provider, Purpose, default
 
+logger = logging.getLogger(__name__)
+
 
 class Choice(NamedTuple):
     """A registered model as a hub names it: its provider's name and its own."""
@@ -30,7 +35,11 @@ class Choice(NamedTuple):
     name: str
 
 
-_PURPOSE: dict[Use, Purpose] = {Use.answering: "answering", Use.embedding: "embedding", Use.scan: "answering"}
+_PURPOSE: dict[Use, Purpose] = {Use.answering: "answering", Use.embedding: "embedding"}
+# A hub's answering model where its row names none, as a change sets it and a record of a change names it.
+INSTALLATION_DEFAULT = "installation_default"
+# The model setting a hub administrator changes, as a record of a change names it.
+ANSWERING_MODEL = "answering_model"
 # The columns of the hub's row that name its model for each use: the provider's name and the model's.
 _COLUMNS: dict[Use, tuple[str, str]] = {use: (f"{use.value}_provider", f"{use.value}_model") for use in Use}
 
@@ -45,6 +54,33 @@ def store_choice(hub: Hub, use: Use, choice: Choice | None) -> None:
     """Name `choice` for `use` in the hub's row, or none."""
     for column, value in zip(_COLUMNS[use], choice or (None, None)):
         setattr(hub, column, value)
+
+
+def stored_name(hub: Hub, use: Use) -> str:
+    """The hub's model for `use` as its row stores it, named for a record: a model by provider and name, or
+    `INSTALLATION_DEFAULT` where the row names none."""
+    choice = stored_choice(hub, use)
+    return INSTALLATION_DEFAULT if choice is None else f"{choice.provider}/{choice.name}"
+
+
+def default_choice(providers: tuple[Provider, ...], use: Use) -> Choice:
+    """The installation's default model for `use` among the registered `providers`."""
+    provider, model = default(providers, _PURPOSE[use])
+    return Choice(provider.name, model.name)
+
+
+def record_change(hub_id: UUID, setting: str, before: str, after: str, by: str, at: str) -> None:
+    """Record a change of the hub's model `setting` from `before` to `after`, by the user with the address `by`, at
+    `at`: a security event, written once the change is committed, as the others are until the wiki keeps a record of
+    them (SR-14)."""
+    change = {"hub_id": str(hub_id), "setting": setting, "before": before, "after": after}
+    logger.warning(
+        "Model settings of hub %s: %s changed from %s to %s by %r at %s",
+        *change.values(),
+        by,
+        at,
+        extra={"model_change": {**change, "by": by, "at": at}},
+    )
 
 
 class ModelRefused(Exception):
@@ -98,12 +134,7 @@ class ModelGiver:
 
     async def model(self, hub_id: UUID, use: Use) -> GivenModel:
         """The model the hub `hub_id` uses for `use`; `ModelRefused` when there is none it may use."""
-        async with self._sessions() as session:
-            hub = await session.get(Hub, hub_id)
-            off = await switched_off(session)
-        if hub is None:
-            raise ModelRefused(f"Hub {hub_id} does not exist")
-        provider, registered = self._permitted(hub.model_policy, self.chosen(hub, use), use, off)
+        provider, registered = await self._given(hub_id, use)
         return GivenModel(
             model=self._build(provider, registered.name, use),
             provider=provider.name,
@@ -112,15 +143,46 @@ class ModelGiver:
             closeness_limit=registered.closeness_limit,
         )
 
+    async def still_permits(self, hub_id: UUID, use: Use, given: GivenModel) -> bool:
+        """Whether the model `given` for `use` is still permitted in the hub `hub_id`, building nothing: asked when a
+        request to it returns, whose answer is used only if so, since its provider may have been switched off while
+        it was in flight (docs/adr/0017)."""
+        try:
+            await self._given(hub_id, use, Choice(given.provider, given.name))
+        except ModelRefused:
+            return False
+        return True
+
+    async def _given(self, hub_id: UUID, use: Use, choice: Choice | None = None) -> tuple[Provider, Model]:
+        """The registered model `choice`, or the hub's for `use` where None, if the hub may use it now."""
+        async with self._sessions() as session:
+            hub = await session.get(Hub, hub_id)
+            off = await switched_off(session)
+        if hub is None:
+            raise ModelRefused(f"Hub {hub_id} does not exist")
+        return self._permitted(hub.model_policy, choice or self.chosen(hub, use), use, off)
+
+    def is_without_embedding_model(self, hub: Hub, off: frozenset[str]) -> bool:
+        """Whether the hub is without its embedding model, the providers in `off` switched off: the model is no longer
+        registered, or not permitted, its provider switched off among them (GLOSSARY "Hub without its embedding
+        model"). Derived at every call, never stored."""
+        return self.is_without(hub.model_policy, stored_choice(hub, Use.embedding), off)
+
+    def is_without(self, policy: ModelPolicy, embedding: Choice | None, off: frozenset[str]) -> bool:
+        """`is_without_embedding_model` for a hub under `policy` whose row names `embedding`, or none for the
+        installation's default."""
+        try:
+            self._permitted(policy, embedding or default_choice(self.providers, Use.embedding), Use.embedding, off)
+        except ModelRefused:
+            return True
+        return False
+
     def chosen(self, hub: Hub, use: Use) -> Choice:
-        """The model the hub's row names for `use`, permitted or not: the installation's default where it names no
-        answering or embedding model, the answering model where it names no scan's model."""
+        """The model the hub's row names for `use`, permitted or not: the installation's default where it names
+        none."""
         if (stored := stored_choice(hub, use)) is not None:
             return stored
-        if use is Use.scan:
-            return self.chosen(hub, Use.answering)
-        provider, model = default(self.providers, _PURPOSE[use])
-        return Choice(provider.name, model.name)
+        return default_choice(self.providers, use)
 
     def choosable(self, policy: ModelPolicy, off: frozenset[str]) -> list[tuple[Provider, Model]]:
         """The registered models a hub under `policy` may choose among, the providers in `off` switched off."""
@@ -131,31 +193,27 @@ class ModelGiver:
             for model in provider.models
         ]
 
-    def set_policy(self, hub: Hub, policy: ModelPolicy) -> None:
-        """Set the hub's policy. "Local only" replaces, in the same act, every model of the hub that is not
-        on-premises with the installation's default; "any configured provider" changes no model."""
+    def set_at_creation(self, hub: Hub, policy: ModelPolicy, embedding: Choice | None, off: frozenset[str]) -> None:
+        """Give a hub being created its policy and its embedding model, which nothing changes afterwards
+        (docs/adr/0017): `embedding` a registered embedding model the policy permits, its provider not in `off`, or
+        `None` for the installation's default; `ModelRefused` otherwise. The embedding model is stored by name, the
+        default's too."""
+        embedding = embedding or default_choice(self.providers, Use.embedding)
+        self._permitted(policy, embedding, Use.embedding, off)
         hub.model_policy = policy
-        if policy is not ModelPolicy.local_only:
-            return
-        for use in (Use.answering, Use.embedding):
-            if not self._on_premises(hub, use):
-                store_choice(hub, use, None)
-        if hub.scan_model is not None and not self._on_premises(hub, Use.scan):
-            provider, model = default(self.providers, "answering")
-            store_choice(hub, Use.scan, Choice(provider.name, model.name))
+        store_choice(hub, Use.embedding, embedding)
 
-    def choose(self, hub: Hub, use: Use, choice: Choice | None, off: frozenset[str]) -> None:
-        """Set the hub's model for `use` to `choice`, a registered model of its purpose that the hub's policy
-        permits, its provider not in `off`, or `ModelRefused`. `None` sets the scan's model to the answering model. A
-        new embedding model puts the hub under maintenance once its caller writes the rebuild work
-        (`services.maintenance`)."""
+    def choose(self, hub: Hub, choice: Choice | None, off: frozenset[str]) -> None:
+        """Set the hub's answering model to `choice`, a registered answering model that the hub's policy permits, its
+        provider not in `off`, or `ModelRefused`. `None` sets it to the installation's default, which the hub then
+        follows."""
         if choice is not None:
-            self._permitted(hub.model_policy, choice, use, off)
-        store_choice(hub, use, choice)
+            self._permitted(hub.model_policy, choice, Use.answering, off)
+        store_choice(hub, Use.answering, choice)
 
-    def _on_premises(self, hub: Hub, use: Use) -> bool:
-        provider = self._registered(self.chosen(hub, use), use)
-        return provider is not None and provider[0].location == "on_premises"
+    def is_registered(self, choice: Choice, use: Use) -> bool:
+        """Whether `choice` is a model the configuration registers for `use`, permitted anywhere or not."""
+        return self._registered(choice, use) is not None
 
     def _registered(self, choice: Choice, use: Use) -> tuple[Provider, Model] | None:
         return next(

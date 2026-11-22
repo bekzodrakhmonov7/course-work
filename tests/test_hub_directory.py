@@ -41,8 +41,14 @@ async def test_a_system_administrator_gets_every_hub_the_ones_they_are_not_a_mem
         "has_active_hub_administrator": True,
         "archived_at": None,
         "archived_by_name": None,
+        "policy": "local_only",
+        "embedding_model": {"provider": "local", "name": "fake-embedding"},
     }
     assert directory[STARTER_HUB]["has_active_hub_administrator"] is True
+    assert (directory[STARTER_HUB]["policy"], directory[STARTER_HUB]["embedding_model"]) == (
+        "local_only",
+        {"provider": "local", "name": "fake-embedding"},
+    )
 
 
 async def test_a_hub_whose_only_hub_administrator_is_deactivated_has_none_until_they_are_reactivated(

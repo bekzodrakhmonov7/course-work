@@ -32,7 +32,8 @@ class InvitationStatus(str, enum.Enum):
 
 
 class ModelPolicy(str, enum.Enum):
-    """Which providers' models a hub may use (FR-18, docs/adr/0014)."""
+    """Which providers' models a hub may use (FR-18, docs/adr/0014): set when the hub is created and never changed
+    (docs/adr/0017)."""
 
     local_only = "local_only"
     any_configured_provider = "any_configured_provider"
@@ -212,7 +213,9 @@ class Hub(TimestampMixin, Base):
     # The system administrator who archived it. The hub stays archived if that user is deleted.
     archived_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     # Its model policy and models, each a registered provider's name and the model's name there (FR-18). An empty
-    # answering or embedding model is the installation's default; an empty scan's model is the answering model.
+    # answering model is the installation's default, which the hub follows. The policy and the embedding model are set
+    # when the hub is created and never changed (docs/adr/0017); the embedding model is named, the default's too. The
+    # content scan is made by the answering model.
     model_policy: Mapped[ModelPolicy] = mapped_column(
         Enum(ModelPolicy, name="model_policy"),
         default=ModelPolicy.local_only,
@@ -222,11 +225,6 @@ class Hub(TimestampMixin, Base):
     answering_model: Mapped[str | None] = mapped_column(String(200))
     embedding_provider: Mapped[str | None] = mapped_column(String(200))
     embedding_model: Mapped[str | None] = mapped_column(String(200))
-    scan_provider: Mapped[str | None] = mapped_column(String(200))
-    scan_model: Mapped[str | None] = mapped_column(String(200))
-    # The models replaced because their provider was switched off, each {"use", "provider", "name"} as it was named;
-    # emptied when its hub administrator next changes the hub's models.
-    replaced_models: Mapped[list[dict]] = mapped_column(JSONB, default=list, server_default="[]")
 
 
 class SwitchedOffProvider(Base):
@@ -562,11 +560,10 @@ class PageChunk(TimestampMixin, Base):
     )
     embedding = mapped_column(Vector(MAX_EMBEDDING_DIM), nullable=True)
     dimension: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    # The name of the embedding model that made the passage (docs/adr/0014); empty for passages made before
-    # passages named it, until a rebuild replaces them.
+    # The name of the embedding model that made the passage (docs/adr/0014); passages made before passages named it
+    # name the installation's default embedding model, which made them (migration 0038).
     embedding_model: Mapped[str | None] = mapped_column(String(255))
-    # The registered provider of that model, since two providers may have models of one name; empty for passages made
-    # before passages named it, which are then of another model than any hub's until a rebuild replaces them.
+    # The registered provider of that model, since two providers may have models of one name.
     embedding_provider: Mapped[str | None] = mapped_column(String(200))
     # The distinct words of `content`, for word search (services/search_index/_words.py).
     words: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list)

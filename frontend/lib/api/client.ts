@@ -148,10 +148,7 @@ export interface ApiClient {
     removeMember(hubId: string, userId: string): Promise<void>;
     /** The hub's model policy and models, for its hub administrators, archived hub or not. */
     models(hubId: string): Promise<HubModels>;
-    /**
-     * Changes them, refused in an archived hub and with 400 for a model the policy does not permit. Another embedding
-     * model, or "local only" while a cloud model indexes the hub, puts it under maintenance.
-     */
+    /** Changes the answering model, refused in an archived hub and with 400 for a model the policy does not permit. */
     changeModels(hubId: string, change: HubModelsChange): Promise<HubModels>;
     /** The hub directory: every hub, for system administrators only. */
     directory(): Promise<HubDirectoryEntry[]>;
@@ -257,8 +254,9 @@ export interface ApiClient {
     /** How many hubs switching the provider off would change now. */
     switchingOff(name: string): Promise<HubsByUse>;
     /**
-     * Switches a cloud provider off: its hubs get the installation's default models, those it indexed going under
-     * maintenance. The on-premises provider is refused. Resolves with the provider's entry as it is now.
+     * Switches a cloud provider off: the hubs that answer by it get the installation's default answering model; those
+     * it indexes are without their embedding model while it is off. The on-premises provider is refused. Resolves
+     * with the provider's entry as it is now.
      */
     switchOff(name: string): Promise<ProviderPublic>;
     /** Switches a provider on again; no hub changes. Resolves with the provider's entry as it is now. */

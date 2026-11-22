@@ -149,6 +149,16 @@ def load_providers(path: Path) -> tuple[Provider, ...]:
                 f"No on-premises default {purpose} model: mark exactly one {purpose} model of an on-premises "
                 "provider with default = true."
             )
+    # The default embedding model is the only on-premises one (docs/adr/0017): another may be registered only for a
+    # cloud provider.
+    for provider in providers:
+        for model in provider.models:
+            if provider.location == "on_premises" and model.purpose == "embedding" and not model.default:
+                raise ProvidersRefused(
+                    f'Provider "{provider.name}": its embedding model "{model.name}" is a second on-premises '
+                    "embedding model; the default is the only one, another may be registered only for a cloud "
+                    "provider."
+                )
     return providers
 
 

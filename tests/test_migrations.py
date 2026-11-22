@@ -18,7 +18,6 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from course_work.database import Base
 from course_work.models import MAX_EMBEDDING_DIM, PageChunk
 from course_work.services.indexing import IndexingWorker
-from course_work.services.maintenance import Maintenance, rebuild_hubs_under_maintenance, under_maintenance
 from course_work.services.search_index._vectors import pad_vector
 from tests.fakes import FakeProviders, FakeStorageService, fake_embedding, make_search_index
 from tests.test_search_index import add_hub, add_page, index_page
@@ -294,10 +293,11 @@ async def test_after_the_current_version_came_every_page_answers_from_its_newest
     assert current == [2]
     assert have_been_current == [True, True]
     assert passages == [2]
-    # Made before passages recorded their model, it is found by no search until it is rebuilt.
+    # Made before passages recorded their model, it records the installation's default embedding model, which made
+    # it, and is found.
     index = make_search_index(async_sessionmaker(empty_schema, expire_on_commit=False))
-    assert await index.search("plans text", [hub_id]) == []
-    assert await index.word_search("plans", [hub_id], limit=10) == []
+    assert [p.text for p in await index.search("plans text", [hub_id])] == ["plans text"]
+    assert [p.text for p in await index.word_search("plans", [hub_id], limit=10)] == ["plans text"]
 
 
 async def test_after_the_current_attachment_version_came_every_attachment_answers_from_its_newest_version(empty_schema):
@@ -353,10 +353,11 @@ async def test_after_the_current_attachment_version_came_every_attachment_answer
         ("report.pdf", 1, True, False, "done"),
         ("report.pdf", 2, True, True, "done"),
     ]
-    # Made before passages recorded their model, it is found by no search until it is rebuilt.
+    # Made before passages recorded their model, it records the installation's default embedding model, which made
+    # it, and is found.
     index = make_search_index(async_sessionmaker(empty_schema, expire_on_commit=False))
-    assert await index.search("report text", [hub_id]) == []
-    assert await index.word_search("report", [hub_id], limit=10) == []
+    assert [p.text for p in await index.search("report text", [hub_id])] == ["report text"]
+    assert [p.text for p in await index.word_search("report", [hub_id], limit=10)] == ["report text"]
 
 
 async def test_after_the_migration_rebuild_work_waits_for_every_current_version_and_then_no_passage_carries_a_title(
@@ -416,7 +417,8 @@ async def test_after_the_migration_rebuild_work_waits_for_every_current_version_
             vector=vectors["report text"],
         )
 
-        command.upgrade(config, "head")
+        # Up to the last migration before waiting rebuild work was removed (0038).
+        command.upgrade(config, "0037")
         waiting = run(
             "SELECT coalesce(pv.content, av.storage_path), w.state FROM indexing_work w "
             "LEFT JOIN page_versions pv ON pv.id = w.page_version_id "
@@ -538,118 +540,224 @@ async def test_a_hub_that_existed_before_hubs_had_a_model_policy_is_local_only_w
         config = _alembic(connection)
         command.upgrade(config, "0025")
         connection.execute(text("INSERT INTO hubs (id, name) VALUES (gen_random_uuid(), 'Research')"))
-        command.upgrade(config, "head")
+        command.upgrade(config, "0036")
         return connection.execute(
             text(
                 "SELECT name, model_policy::text, answering_provider, answering_model, embedding_provider, "
-                "embedding_model, scan_provider, scan_model FROM hubs"
+                "embedding_model FROM hubs"
             )
         ).all()
 
     async with empty_schema.begin() as connection:
         hubs = await connection.run_sync(migrate)
 
-    # An empty answering or embedding model is the installation's default; an empty scan's model the answering model.
-    assert [tuple(hub) for hub in hubs] == [("Research", "local_only", None, None, None, None, None, None)]
+    # An empty answering or embedding model is the installation's default.
+    assert [tuple(hub) for hub in hubs] == [("Research", "local_only", None, None, None, None)]
 
 
-async def test_after_the_migration_and_the_first_start_every_hub_with_passages_of_another_model_is_rebuilt(empty_schema):
-    vector = Vector._to_db(pad_vector(await fake_embedding().aembed_query("old")), MAX_EMBEDDING_DIM)
+async def test_every_hub_gets_its_embedding_model_by_name_the_installations_default_where_it_named_none_and_keeps_its_policy(
+    empty_schema,
+):
+    """The installation's default embedding model is the one tests/providers.toml registers: "fake-embedding" of
+    "local"."""
+
+    def hubs(connection) -> dict[str, tuple]:
+        return {
+            name: tuple(rest)
+            for name, *rest in connection.execute(
+                text(
+                    "SELECT name, model_policy::text, answering_provider, answering_model, embedding_provider, "
+                    "embedding_model FROM hubs"
+                )
+            )
+        }
 
     def migrate(connection):
         config = _alembic(connection)
-        command.upgrade(config, "0025")
-        run = lambda sql, **values: connection.execute(text(sql), values)  # noqa: E731
-
-        def page(hub: str, content: str, model: str | None) -> None:
-            """A page of `hub` with one current version and, unless `content` is empty, a passage of it by `model`."""
-            page_id = run(
-                "INSERT INTO pages (id, hub_id, title, content) SELECT gen_random_uuid(), id, name, :content "
-                "FROM hubs WHERE name = :hub RETURNING id",
-                hub=hub, content=content,
-            ).scalar()
-            run(
-                "INSERT INTO page_versions (id, page_id, version_number, title, content, is_latest, has_been_current) "
-                "VALUES (gen_random_uuid(), :page_id, 1, :hub, :content, true, true)",
-                page_id=page_id, hub=hub, content=content,
+        command.upgrade(config, "0036")
+        connection.execute(
+            text(
+                "INSERT INTO hubs (id, name, model_policy, answering_provider, answering_model, embedding_provider, "
+                "embedding_model) VALUES "
+                "(gen_random_uuid(), 'Research', 'local_only', NULL, NULL, NULL, NULL), "
+                "(gen_random_uuid(), 'Sales', 'any_configured_provider', 'cloud', 'cloud-answering', NULL, NULL), "
+                "(gen_random_uuid(), 'Tea', 'any_configured_provider', NULL, NULL, 'cloud', 'cloud-embedding')"
             )
-            run("UPDATE pages SET current_version_id = (SELECT id FROM page_versions WHERE page_id = :page_id) "
-                "WHERE id = :page_id", page_id=page_id)
-            if content:
-                run(
-                    "INSERT INTO page_chunks (id, page_id, hub_id, chunk_index, content, words, source_type, "
-                    "page_version_id, embedding, dimension, embedding_model) SELECT gen_random_uuid(), id, hub_id, 0, "
-                    ":content, '{}', 'page', current_version_id, CAST(:vector AS vector), 16, :model "
-                    "FROM pages WHERE id = :page_id",
-                    content=content, vector=vector, model=model, page_id=page_id,
-                )
-
-        for name in ("Research", "Archived", "Empty"):
-            run("INSERT INTO hubs (id, name) VALUES (gen_random_uuid(), :name)", name=name)
-        run("UPDATE hubs SET archived_at = now() WHERE name = 'Archived'")
-        page("Research", "plans text", "text-embedding-3-small")
-        page("Archived", "minutes text", None)
-        page("Empty", "", None)
-        # An attachment of Research whose passage records no model.
-        attachment_id = run(
-            "INSERT INTO attachments (id, page_id, filename, folded_name) "
-            "SELECT gen_random_uuid(), id, 'report.pdf', 'report.pdf' FROM pages WHERE title = 'Research' RETURNING id"
-        ).scalar()
-        run(
-            "INSERT INTO attachment_versions "
-            "(id, attachment_id, version_number, content_type, file_size, storage_path, has_been_current) "
-            "VALUES (gen_random_uuid(), :attachment_id, 1, 'application/pdf', 1, 'report.pdf', true)",
-            attachment_id=attachment_id,
         )
-        run("UPDATE attachments SET current_version_id = (SELECT id FROM attachment_versions)")
-        run(
-            "INSERT INTO page_chunks (id, page_id, hub_id, chunk_index, content, words, source_type, attachment_id, "
-            "attachment_version_id, embedding, dimension) "
-            "SELECT gen_random_uuid(), a.page_id, p.hub_id, 0, 'report text', '{}', 'attachment', a.id, "
-            "a.current_version_id, CAST(:vector AS vector), 16 FROM attachments a JOIN pages p ON p.id = a.page_id",
-            vector=vector,
-        )
-
         command.upgrade(config, "head")
-        return dict(run("SELECT name, id FROM hubs").all())
+        upgraded = hubs(connection)
+        command.downgrade(config, "0036")
+        undone = hubs(connection)
+        command.upgrade(config, "head")
+        return upgraded, undone, hubs(connection)
 
     async with empty_schema.begin() as connection:
-        hubs = await connection.run_sync(migrate)
+        upgraded, undone, again = await connection.run_sync(migrate)
 
-    sessions = async_sessionmaker(empty_schema, expire_on_commit=False)
-    storage = FakeStorageService()
-    await storage.upload_file("report.pdf", b"report text")
-    providers = FakeProviders(sessions)
-    index = make_search_index(sessions, storage=storage, providers=providers)
-    async with sessions() as session:
-        started = await rebuild_hubs_under_maintenance(session, providers.model_giver, datetime.now(UTC))
-        await session.commit()
-        maintenance = await under_maintenance(session, providers.model_giver)
-        waiting = (
-            await session.execute(
-                text(
-                    "SELECT coalesce(pv.content, av.storage_path), w.state FROM indexing_work w "
-                    "LEFT JOIN page_versions pv ON pv.id = w.page_version_id "
-                    "LEFT JOIN attachment_versions av ON av.id = w.attachment_version_id "
-                    "WHERE w.rebuild ORDER BY 1"
-                )
+    assert upgraded == {
+        "Research": ("local_only", None, None, "local", "fake-embedding"),
+        "Sales": ("any_configured_provider", "cloud", "cloud-answering", "local", "fake-embedding"),
+        "Tea": ("any_configured_provider", None, None, "cloud", "cloud-embedding"),
+    }
+    # Undone, the installation's default is named by none again.
+    assert undone == {
+        "Research": ("local_only", None, None, None, None),
+        "Sales": ("any_configured_provider", "cloud", "cloud-answering", None, None),
+        "Tea": ("any_configured_provider", None, None, "cloud", "cloud-embedding"),
+    }
+    assert again == upgraded
+
+
+async def test_the_scans_model_is_dropped_with_its_marks_of_replaced_models_and_comes_back_empty_when_undone(
+    empty_schema,
+):
+    def migrate(connection):
+        config = _alembic(connection)
+        run = connection.execute
+        command.upgrade(config, "0034")
+        run(
+            text(
+                "INSERT INTO hubs (id, name, model_policy, answering_provider, answering_model, scan_provider, "
+                "scan_model, replaced_models) VALUES (gen_random_uuid(), 'Tea', 'any_configured_provider', 'cloud', "
+                "'cloud-answering', 'local', 'local-answering', CAST(:replaced AS jsonb))"
+            ),
+            {
+                "replaced": '[{"use": "scan", "provider": "cloud", "name": "cloud-answering"}, '
+                '{"use": "embedding", "provider": "cloud", "name": "cloud-embedding"}]'
+            },
+        )
+        command.upgrade(config, "0035")
+        upgraded = (
+            {column["name"] for column in inspect(connection).get_columns("hubs")},
+            run(text("SELECT answering_provider, answering_model, replaced_models FROM hubs")).one(),
+        )
+        command.downgrade(config, "0034")
+        undone = run(text("SELECT scan_provider, scan_model FROM hubs")).one()
+        command.upgrade(config, "head")
+        return upgraded, undone
+
+    async with empty_schema.begin() as connection:
+        (columns, hub), undone = await connection.run_sync(migrate)
+
+    # The hub answers, and so scans, by the model it answered by.
+    assert {"scan_provider", "scan_model"} & columns == set()
+    assert tuple(hub) == (
+        "cloud",
+        "cloud-answering",
+        [{"use": "embedding", "provider": "cloud", "name": "cloud-embedding"}],
+    )
+    assert tuple(undone) == (None, None)
+
+
+async def test_the_marks_of_replaced_models_are_dropped_and_come_back_empty_when_undone(empty_schema):
+    def migrate(connection):
+        config = _alembic(connection)
+        run = connection.execute
+        command.upgrade(config, "0035")
+        run(
+            text(
+                "INSERT INTO hubs (id, name, model_policy, answering_provider, answering_model, replaced_models) "
+                "VALUES (gen_random_uuid(), 'Tea', 'any_configured_provider', 'cloud', 'cloud-answering', "
+                "CAST(:replaced AS jsonb))"
+            ),
+            {"replaced": '[{"use": "embedding", "provider": "cloud", "name": "cloud-embedding"}]'},
+        )
+        command.upgrade(config, "head")
+        upgraded = (
+            {column["name"] for column in inspect(connection).get_columns("hubs")},
+            run(text("SELECT name, answering_provider, answering_model FROM hubs")).one(),
+        )
+        command.downgrade(config, "0035")
+        undone = run(text("SELECT replaced_models FROM hubs")).scalar_one()
+        command.upgrade(config, "head")
+        return upgraded, undone
+
+    async with empty_schema.begin() as connection:
+        (columns, hub), undone = await connection.run_sync(migrate)
+
+    assert "replaced_models" not in columns
+    assert tuple(hub) == ("Tea", "cloud", "cloud-answering")
+    assert undone == []
+
+
+async def test_passages_that_record_no_model_get_the_default_embedding_model_waiting_rebuilds_go_and_nothing_is_rebuilt(
+    empty_schema,
+):
+    """The installation's default embedding model is the one tests/providers.toml registers: "fake-embedding" of
+    "local"."""
+    vector = Vector._to_db(pad_vector(await fake_embedding().aembed_query("plans text")), MAX_EMBEDDING_DIM)
+
+    def passages(connection) -> list[tuple]:
+        return [
+            tuple(row)
+            for row in connection.execute(
+                text("SELECT content, embedding_provider, embedding_model FROM page_chunks ORDER BY content")
             )
-        ).all()
+        ]
 
-    # The archived hub too, as a rebuild covers it; the hub with no passages is not under maintenance.
-    assert sorted(started) == sorted([hubs["Research"], hubs["Archived"]])
-    assert maintenance == {hubs["Research"]: Maintenance(0, 2), hubs["Archived"]: Maintenance(0, 1)}
-    assert [tuple(row) for row in waiting] == [
-        ("minutes text", "queued"),
-        ("plans text", "queued"),
-        ("report.pdf", "queued"),
-    ]
+    def work(connection) -> list[tuple]:
+        return [
+            tuple(row)
+            for row in connection.execute(
+                text("SELECT rebuild, state::text FROM indexing_work ORDER BY rebuild, state::text")
+            )
+        ]
 
-    worker = IndexingWorker(session_factory=sessions, search_index=index, now=lambda: datetime.now(UTC))
-    while await worker.step() is not None:
-        pass
+    def migrate(connection):
+        config = _alembic(connection)
+        command.upgrade(config, "0037")
+        run = lambda sql, **values: connection.execute(text(sql), values)  # noqa: E731
+        run(
+            "INSERT INTO hubs (id, name, model_policy, embedding_provider, embedding_model) VALUES "
+            "(gen_random_uuid(), 'Research', 'local_only', 'local', 'fake-embedding')"
+        )
+        page_id = run(
+            "INSERT INTO pages (id, hub_id, title, content) SELECT gen_random_uuid(), id, 'Plans', 'plans text' "
+            "FROM hubs RETURNING id"
+        ).scalar()
+        version_id = run(
+            "INSERT INTO page_versions (id, page_id, version_number, title, content, is_latest, has_been_current) "
+            "VALUES (gen_random_uuid(), :page_id, 1, 'Plans', 'plans text', true, true) RETURNING id",
+            page_id=page_id,
+        ).scalar()
+        run("UPDATE pages SET current_version_id = :version_id", version_id=version_id)
+        for position, (content, provider, model) in enumerate(
+            [("plans text", None, None), ("cloud text", "cloud", "cloud-embedding")]
+        ):
+            run(
+                "INSERT INTO page_chunks (id, page_id, hub_id, chunk_index, content, words, source_type, "
+                "page_version_id, embedding, dimension, embedding_provider, embedding_model) "
+                "SELECT gen_random_uuid(), id, hub_id, :position, :content, '{plans,text}', 'page', "
+                "current_version_id, CAST(:vector AS vector), 16, :provider, :model FROM pages",
+                position=position, content=content, vector=vector, provider=provider, model=model,
+            )
+        for rebuild, state in [(False, "queued"), (False, "done"), (True, "queued"), (True, "indexing"), (True, "done")]:
+            run(
+                "INSERT INTO indexing_work (id, page_version_id, state, attempts, due_at, rebuild) "
+                "VALUES (gen_random_uuid(), :version_id, :state, 0, now(), :rebuild)",
+                version_id=version_id, state=state, rebuild=rebuild,
+            )
+        command.upgrade(config, "head")
+        upgraded = passages(connection), work(connection)
+        command.downgrade(config, "0037")
+        undone = passages(connection), work(connection)
+        command.upgrade(config, "head")
+        return upgraded, undone, (passages(connection), work(connection)), run("SELECT id FROM hubs").scalar()
 
-    async with sessions() as session:
-        assert await under_maintenance(session, providers.model_giver) == {}
-    found = await index.search("plans text", [hubs["Research"]])
-    assert sorted(p.text for p in found) == ["plans text", "report text"]
+    async with empty_schema.begin() as connection:
+        upgraded, undone, again, hub_id = await connection.run_sync(migrate)
+
+    assert upgraded == (
+        [("cloud text", "cloud", "cloud-embedding"), ("plans text", "local", "fake-embedding")],
+        # Rebuild work that waited is gone; the rest stays.
+        [(False, "done"), (False, "queued"), (True, "done")],
+    )
+    # Undone, the passages keep the model they record now; the rebuild work removed does not come back.
+    assert undone == upgraded
+    assert again == upgraded
+    # Found at once, by the default embedding model: nothing was rebuilt, and nothing was sent anywhere.
+    sessions = async_sessionmaker(empty_schema, expire_on_commit=False)
+    providers = FakeProviders(sessions)
+    index = make_search_index(sessions, providers=providers)
+    assert [p.text for p in await index.search("plans text", [hub_id])] == ["plans text"]
+    assert providers.local.embedding.received == ["plans text"]

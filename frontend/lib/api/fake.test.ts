@@ -193,6 +193,8 @@ describe("createFakeApi: who may do what, as the server decides it", () => {
       has_active_hub_administrator: true,
       archived_at: null,
       archived_by_name: null,
+      policy: "local_only",
+      embedding_model: { provider: "local", name: "bge-m3" },
     };
     expect(await as(systemAdministrator).hubs.directory()).toEqual([notArchived]);
 
@@ -205,7 +207,7 @@ describe("createFakeApi: who may do what, as the server decides it", () => {
     expect(await as(hubAdministrator).hubs.get(hub.id)).toEqual({
       ...hub,
       archived_at: archived.archived_at,
-      under_maintenance: false,
+      without_embedding_model: false,
     });
 
     expect(await as(systemAdministrator).hubs.bringBack(hub.id)).toEqual(notArchived);

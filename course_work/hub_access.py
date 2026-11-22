@@ -14,8 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from course_work.archived_hubs import is_archived
 from course_work.models import Hub, HubMembership, HubRole, Page, User
-from course_work.services.ai.model_giver import ModelGiver
-from course_work.services.maintenance import under_maintenance
+from course_work.services.ai.model_giver import Choice, ModelGiver, switched_off
 from course_work.services.pages import DeletedPage, PageNotFound, Pages
 
 
@@ -52,11 +51,11 @@ class HubArchived(HubAccessRefused):
         super().__init__("Hub is archived")
 
 
-class HubUnderMaintenance(HubAccessRefused):
-    """A chat session started, or a question asked, in a hub whose passages another model is rebuilding."""
+class HubWithoutEmbeddingModel(HubAccessRefused):
+    """A chat session started, or a question asked, in a hub without its embedding model."""
 
     def __init__(self):
-        super().__init__("Hub is under maintenance")
+        super().__init__("The hub's search is unavailable: a system administrator can restore it")
 
 
 class NotCreatorOrHubAdministrator(HubAccessRefused):
@@ -126,7 +125,7 @@ class HubAccess:
         self._session = session
         self._pages = pages
         self._user_id = user.id
-        # Which embedding model a hub's passages must be by for it not to be under maintenance.
+        # Whether a hub's embedding model is available.
         self._model_giver = model_giver
 
     async def read(self, hub_id: UUID) -> Access:
@@ -180,13 +179,13 @@ class HubAccess:
         return access
 
     async def ask(self, hub_id: UUID) -> Access:
-        """Start a chat session or ask a question: any member, in a hub that is not archived, then not under
-        maintenance."""
+        """Start a chat session or ask a question: any member, in a hub that is not archived, then not without its
+        embedding model."""
         access = await self._member(hub_id)
         if is_archived(access.hub):
             raise HubArchived()
-        if await self.is_under_maintenance(hub_id):
-            raise HubUnderMaintenance()
+        if await self.is_without_embedding_model(hub_id):
+            raise HubWithoutEmbeddingModel()
         return access
 
     async def administer(self, hub_id: UUID) -> Access:
@@ -197,7 +196,7 @@ class HubAccess:
         return access
 
     async def read_gap_report(self, hub_id: UUID) -> Access:
-        """Read the hub's gap report: an editor or hub administrator, archived hub or not, under maintenance or not."""
+        """Read the hub's gap report: an editor or hub administrator, archived hub or not, with its embedding model or not."""
         return await self._changer(hub_id)
 
     async def attend_to(self, hub_id: UUID) -> Access:
@@ -212,7 +211,7 @@ class HubAccess:
 
     async def answer_stopped_by(self, hub_id: UUID) -> HubAccessRefused | None:
         """What stops an answer that is arriving, or None while it may go on: the asker is no longer a member, then
-        the hub is archived, then it is under maintenance.
+        the hub is archived, then it is without its embedding model.
 
         Each is read from the database at this moment, not from a hub loaded earlier. Never raises.
         """
@@ -223,13 +222,24 @@ class HubAccess:
             return NotAMember()
         if await self._session.scalar(select(exists().where(Hub.id == hub_id, Hub.archived_at.is_not(None)))):
             return HubArchived()
-        if await self.is_under_maintenance(hub_id):
-            return HubUnderMaintenance()
+        if await self.is_without_embedding_model(hub_id):
+            return HubWithoutEmbeddingModel()
         return None
 
-    async def is_under_maintenance(self, hub_id: UUID) -> bool:
-        """Whether the hub is under maintenance now; checks no access."""
-        return hub_id in await under_maintenance(self._session, self._model_giver, [hub_id])
+    async def is_without_embedding_model(self, hub_id: UUID) -> bool:
+        """Whether the hub is without its embedding model now; checks no access. The switched-off providers are read
+        at this moment; a hub's embedding model never changes (docs/adr/0017)."""
+        # Read afresh, not from a hub this session loaded earlier, which is left as it is.
+        row = (
+            await self._session.execute(
+                select(Hub.model_policy, Hub.embedding_provider, Hub.embedding_model).where(Hub.id == hub_id)
+            )
+        ).one_or_none()
+        if row is None:
+            return False
+        policy, provider, model = row
+        embedding = None if model is None else Choice(provider, model)
+        return self._model_giver.is_without(policy, embedding, await switched_off(self._session))
 
     async def _changer(self, hub_id: UUID) -> Access:
         access = await self._member(hub_id)

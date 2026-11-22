@@ -9,8 +9,8 @@ import { ChatPanel } from "./chat-panel";
 import { useChatSession } from "./use-chat-session";
 import { useAiNotice } from "./use-ai-notice";
 
-/** The server's refusal of a question, and the note an answer stops with, while the hub is under maintenance. */
-const HUB_IS_UNDER_MAINTENANCE = "Hub is under maintenance";
+/** The server's refusal of a question, and the note an answer stops with, in a hub without its embedding model. */
+const HUB_WITHOUT_EMBEDDING_MODEL = "The hub's search is unavailable: a system administrator can restore it";
 
 /**
  * The chat page's content, for `/hubs/[hubId]/chat`: a chat exists only inside
@@ -34,10 +34,10 @@ export function ChatScreen() {
     },
   });
 
-  // A question refused, or an answer stopped, because the hub went under maintenance: the note takes the question
-  // box's place until it ends.
+  // A question refused, or an answer stopped, because the hub lost its embedding model: the note takes the question
+  // box's place until the model is available again.
   useEffect(() => {
-    if (chat.error === HUB_IS_UNDER_MAINTENANCE) void refreshHub();
+    if (chat.error === HUB_WITHOUT_EMBEDDING_MODEL) void refreshHub();
   }, [chat.error, refreshHub]);
 
   return (
@@ -57,7 +57,7 @@ export function ChatScreen() {
           error={chat.error}
           onSend={(content) => void chat.send(content)}
           archived={isArchived(hub)}
-          underMaintenance={hub.under_maintenance}
+          withoutEmbeddingModel={hub.without_embedding_model}
           aiNotice={aiNotice}
         />
       </div>

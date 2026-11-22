@@ -31,7 +31,7 @@ from course_work.schemas import (
     IndexingOverview,
     IndexingOverviewHub,
     IndexingRebuildProgress,
-    MaintenanceProgress,
+    ModelChoice,
     PeriodOfRestoringPublic,
     ProviderModelPublic,
     ProviderPublic,
@@ -47,9 +47,15 @@ from course_work.services.indexing import (
     indexing_by_hub,
     write_rebuild_work,
 )
-from course_work.services.ai.model_giver import ModelGiver, switched_off
+from course_work.services.ai.factory import Use
+from course_work.services.ai.model_giver import (
+    ANSWERING_MODEL,
+    INSTALLATION_DEFAULT,
+    ModelGiver,
+    record_change,
+    switched_off,
+)
 from course_work.services.ai.providers import Provider
-from course_work.services.maintenance import under_maintenance
 from course_work.services.switching_providers import hubs_by_provider, switch_off, switch_on
 from course_work.services.pages import restorable_days, set_restorable_days
 from course_work.services.question_records import kept_days, set_kept_days
@@ -87,30 +93,32 @@ async def indexing_overview(
     model_giver: ModelGiver = Depends(get_model_giver),
 ) -> IndexingOverview:
     """The indexing overview: for every hub, in the order of the hub directory, how many versions wait, how many
-    are delayed and why, how far a rebuild has come, and how far the rebuild of a hub under maintenance has come.
+    are delayed and why, how far a rebuild has come, whether the hub is without its embedding model, and how many
+    versions wait for it.
     Numbers and causes only, nothing of a hub's content (ADR 0008); and whether a version has been delayed for longer
     than the installation's setting since its save."""
     by_hub = await indexing_by_hub(session)
-    maintenance = await under_maintenance(session, model_giver)
+    off = await switched_off(session)
     notice_minutes = get_settings().indexing_delay_notice_minutes
     hubs = []
-    for hub_id, name in await session.execute(select(Hub.id, Hub.name).order_by(Hub.name, Hub.id)):
-        hub = by_hub.get(hub_id, HubIndexing())
+    for hub in await session.scalars(select(Hub).order_by(Hub.name, Hub.id)):
+        indexing = by_hub.get(hub.id, HubIndexing())
         hubs.append(
             IndexingOverviewHub(
-                id=hub_id,
-                name=name,
-                waiting=hub.waiting,
-                delayed=hub.delayed,
+                id=hub.id,
+                name=hub.name,
+                waiting=indexing.waiting,
+                delayed=indexing.delayed,
                 delay_reasons=[
                     IndexingDelayReason(reason=reason, versions=versions)
-                    for reason, versions in sorted(hub.delay_reasons.items(), key=lambda item: (-item[1], item[0]))
+                    for reason, versions in sorted(indexing.delay_reasons.items(), key=lambda item: (-item[1], item[0]))
                 ],
-                oldest_delayed_saved_at=hub.oldest_delayed_saved_at,
-                rebuild=IndexingRebuildProgress(done=hub.rebuild_done, left=hub.rebuild_left)
-                if hub.rebuild_left
+                oldest_delayed_saved_at=indexing.oldest_delayed_saved_at,
+                rebuild=IndexingRebuildProgress(done=indexing.rebuild_done, left=indexing.rebuild_left)
+                if indexing.rebuild_left
                 else None,
-                maintenance=MaintenanceProgress(**vars(maintenance[hub_id])) if hub_id in maintenance else None,
+                without_embedding_model=model_giver.is_without_embedding_model(hub, off),
+                waiting_for_embedding_model=indexing.waiting_for_embedding_model,
             )
         )
     return IndexingOverview(
@@ -135,9 +143,11 @@ async def hurry_indexing(
 async def hub_directory(
     _: User = Depends(require_admin),
     session: AsyncSession = Depends(get_db),
+    model_giver: ModelGiver = Depends(get_model_giver),
 ) -> list[HubDirectoryEntry]:
-    """The hub directory: every hub, with nothing of its content and nothing of who its members are."""
-    return await _hub_directory_entries(session)
+    """The hub directory: every hub with its model policy and embedding model, with nothing of its content and
+    nothing of who its members are."""
+    return await _hub_directory_entries(session, model_giver)
 
 
 @router.post("/admin/hubs/{hub_id}/archive", response_model=HubDirectoryEntry)
@@ -146,10 +156,11 @@ async def archive_hub(
     current_user: User = Depends(require_admin),
     session: AsyncSession = Depends(get_db),
     now: Callable[[], datetime] = Depends(get_now),
+    model_giver: ModelGiver = Depends(get_model_giver),
 ) -> HubDirectoryEntry:
     """Archive a hub. Its membership is not needed: the act is on the hub as a whole, as creating is (ADR 0008)."""
     await archived_hubs.archive_hub(session, await get_hub_or_404(session, hub_id), by=current_user, at=now())
-    return await _hub_directory_entry(session, hub_id)
+    return await _hub_directory_entry(session, model_giver, hub_id)
 
 
 @router.post("/admin/hubs/{hub_id}/bring-back", response_model=HubDirectoryEntry)
@@ -158,22 +169,22 @@ async def bring_hub_back(
     _: User = Depends(require_admin),
     session: AsyncSession = Depends(get_db),
     now: Callable[[], datetime] = Depends(get_now),
+    model_giver: ModelGiver = Depends(get_model_giver),
 ) -> HubDirectoryEntry:
     """Bring an archived hub back, whoever archived it. Its pages and attachments are indexed again by the worker."""
     await archived_hubs.bring_hub_back(session, await get_hub_or_404(session, hub_id), now=now)
-    return await _hub_directory_entry(session, hub_id)
+    return await _hub_directory_entry(session, model_giver, hub_id)
 
 
-async def _hub_directory_entries(session: AsyncSession, hub_id: UUID | None = None) -> list[HubDirectoryEntry]:
+async def _hub_directory_entries(
+    session: AsyncSession, model_giver: ModelGiver, hub_id: UUID | None = None
+) -> list[HubDirectoryEntry]:
     """The entries of the hub directory in its order, or the one entry of the hub `hub_id`."""
     archived_by = aliased(User)
     query = (
         select(
-            Hub.id,
-            Hub.name,
-            Hub.description,
+            Hub,
             active_hub_administrator_exists(Hub.id),
-            Hub.archived_at,
             func.coalesce(archived_by.full_name, archived_by.email),
         )
         .outerjoin(archived_by, archived_by.id == Hub.archived_by_id)
@@ -183,19 +194,21 @@ async def _hub_directory_entries(session: AsyncSession, hub_id: UUID | None = No
         query = query.where(Hub.id == hub_id)
     return [
         HubDirectoryEntry(
-            id=id_,
-            name=name,
-            description=description,
+            id=hub.id,
+            name=hub.name,
+            description=hub.description,
             has_active_hub_administrator=has_administrator,
-            archived_at=archived_at,
+            archived_at=hub.archived_at,
             archived_by_name=archived_by_name,
+            policy=hub.model_policy,
+            embedding_model=ModelChoice(**model_giver.chosen(hub, Use.embedding)._asdict()),
         )
-        for id_, name, description, has_administrator, archived_at, archived_by_name in await session.execute(query)
+        for hub, has_administrator, archived_by_name in await session.execute(query)
     ]
 
 
-async def _hub_directory_entry(session: AsyncSession, hub_id: UUID) -> HubDirectoryEntry:
-    (entry,) = await _hub_directory_entries(session, hub_id)
+async def _hub_directory_entry(session: AsyncSession, model_giver: ModelGiver, hub_id: UUID) -> HubDirectoryEntry:
+    (entry,) = await _hub_directory_entries(session, model_giver, hub_id)
     return entry
 
 
@@ -278,8 +291,8 @@ async def what_switching_off_does(
     session: AsyncSession = Depends(get_db),
     model_giver: ModelGiver = Depends(get_model_giver),
 ) -> HubsByUse:
-    """What switching the provider off would do now: how many hubs get the installation's default answering model,
-    default scan's model and default embedding model, the last going under maintenance."""
+    """What switching the provider off would do now: how many hubs get the installation's default answering model
+    and how many are indexed by it, which are without their embedding model while it is off."""
     _provider(model_giver, name)
     return HubsByUse.of((await hubs_by_provider(session, model_giver))[name])
 
@@ -292,20 +305,23 @@ async def switch_provider_off(
     model_giver: ModelGiver = Depends(get_model_giver),
     now: Callable[[], datetime] = Depends(get_now),
 ) -> ProviderPublic:
-    """Switch a cloud provider off: from the next request no hub uses it. In the same act every hub that answers or
-    scans by it gets the installation's default answering model there, and every hub indexed by it the default
-    embedding model and goes under maintenance; each hub remembers what was replaced. The on-premises provider is
-    refused with 400."""
+    """Switch a cloud provider off: from the next request no hub uses it, nor any work begun before, a large document
+    being sent in batches. In the same act every hub that answers, and so scans, by it gets the installation's default
+    answering model, recorded for each hub; a hub indexed by it keeps its embedding model and is without it while the
+    provider is off. The on-premises provider is refused with 400."""
     provider = _provider(model_giver, name)
     if provider.location != "cloud":
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="An on-premises provider cannot be switched off"
         )
     by, at = current_user.email, now()  # read before the commit
-    await switch_off(session, model_giver, provider, current_user, at)
+    given_the_default = await switch_off(session, model_giver, provider, current_user, at)
     await session.commit()
-    # A security event, written as the others are until the wiki keeps a record of them (FR-21).
+    # Security events, written once the switch is committed, as the others are until the wiki keeps a record of them
+    # (FR-21, SR-14).
     logger.warning("Provider %r switched off by %r at %s", name, by, at.isoformat())
+    for hub_id, before in given_the_default:
+        record_change(hub_id, ANSWERING_MODEL, before, INSTALLATION_DEFAULT, by, at.isoformat())
     return await _provider_entry(session, model_giver, name)
 
 
@@ -317,10 +333,11 @@ async def switch_provider_on(
     model_giver: ModelGiver = Depends(get_model_giver),
     now: Callable[[], datetime] = Depends(get_now),
 ) -> ProviderPublic:
-    """Switch a provider on again: hub administrators may choose its models again. No hub changes."""
+    """Switch a provider on again: hub administrators may choose its models again. No hub changes; the work waiting
+    in the hubs indexed by it is due at once."""
     provider = _provider(model_giver, name)
     by, at = current_user.email, now()  # read before the commit
-    await switch_on(session, provider)
+    await switch_on(session, model_giver, provider, at)
     await session.commit()
     logger.warning("Provider %r switched on by %r at %s", name, by, at.isoformat())
     return await _provider_entry(session, model_giver, name)

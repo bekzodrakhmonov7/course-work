@@ -1,4 +1,4 @@
-"""The answering model runs at temperature 0 whatever its provider, as the content scan's model does, so the same question
+"""The answering model runs at temperature 0 whatever its provider, the content scan's too, so the same question
 over the same sources is answered the same way. A model registered in providers.toml with `takes_no_temperature =
 true` refuses a request that names one; then it is given none, answering or scanning. The wiki does not guess it from
 the model's name."""
@@ -57,16 +57,14 @@ def test_the_answering_model_runs_at_temperature_0_whatever_its_provider(registe
 # sent); Gemini takes one, so no installation registers a Gemini model as refusing it. Test it here if the library ever
 # allows None.
 @pytest.mark.parametrize("kind", ["openai", "anthropic", "ollama"])
-def test_a_model_registered_as_taking_no_temperature_is_given_none_answering_or_scanning(registered, kind):
+def test_a_model_registered_as_taking_no_temperature_is_given_none(registered, kind):
     provider = registered(kind, takes_no_temperature="true")
 
     assert build_client(provider, "o3-mini", Use.answering).temperature is None
-    assert build_client(provider, "o3-mini", Use.scan).temperature is None
 
 
 @pytest.mark.parametrize("flag", [None, "false"])
-def test_a_model_not_registered_as_taking_no_temperature_is_given_0_answering_and_scanning(registered, flag):
+def test_a_model_not_registered_as_taking_no_temperature_is_given_0(registered, flag):
     provider = registered("openai", takes_no_temperature=flag)
 
     assert build_client(provider, "o3-mini", Use.answering).temperature == 0
-    assert build_client(provider, "o3-mini", Use.scan).temperature == 0

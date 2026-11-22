@@ -4,7 +4,7 @@ export { WikiSkeleton } from "./skeleton";
 export { WikiProviders } from "./wiki-providers";
 export {
   HubProvider,
-  MAINTENANCE_CHECK_MS,
+  HUB_CHECK_MS,
   useHub,
   useActiveHub,
   type HubState,

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, within } from "@testing-library/react";
-import { fakeHub, fakeUser } from "@/lib/api/fake";
+import { fakeHub, fakeHubModels, fakeUser } from "@/lib/api/fake";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
 import IndexingPage from "./page";
 
@@ -34,7 +34,6 @@ function wikiWithDelays() {
         delay_reasons: [{ reason: MODEL_DOWN, versions: 2 }],
         oldest_delayed_saved_at: minutesAgo(20),
         rebuild: { done: 1, left: 2 },
-        maintenance: null,
       },
     },
   });
@@ -60,13 +59,23 @@ describe("IndexingPage", () => {
     expect(coffee.queryByText(/versions done/)).toBeNull();
   });
 
-  it("marks a hub under maintenance with how far its rebuild has come, and no other hub", async () => {
+  it("marks a hub without its embedding model, whose passages wait for it, and no other hub", async () => {
     const { api, tea } = wikiWithDelays();
-    api.state.indexing[tea.id].maintenance = { rebuilt: 2, left: 3 };
+    api.state.hubModels[tea.id] = fakeHubModels({ embedding_model: { provider: "local", name: "no-longer-registered" } });
     renderWithApi(<IndexingPage />, api);
 
-    expect(within(await rowOf("Tea")).getByText("Under maintenance: 2 of 5 versions rebuilt")).toBeTruthy();
-    expect(within(await rowOf("Coffee")).queryByText(/Under maintenance/)).toBeNull();
+    expect(within(await rowOf("Tea")).getByText("Unavailable: passages wait for its embedding model")).toBeTruthy();
+    expect(within(await rowOf("Coffee")).queryByText(/Unavailable/)).toBeNull();
+  });
+
+  it("counts the versions whose passages wait for the hub's embedding model, apart from the rebuild", async () => {
+    const { api, tea } = wikiWithDelays();
+    api.state.indexing[tea.id] = { ...api.state.indexing[tea.id], waiting_for_embedding_model: 2 };
+    renderWithApi(<IndexingPage />, api);
+
+    expect(within(await rowOf("Tea")).getByText("2 versions")).toBeTruthy();
+    expect(within(await rowOf("Tea")).getByText("1 of 3 versions done")).toBeTruthy();
+    expect(within(await rowOf("Coffee")).queryByText(/^\d+ versions?$/)).toBeNull();
   });
 
   it("tries the delayed work now and says how much", async () => {

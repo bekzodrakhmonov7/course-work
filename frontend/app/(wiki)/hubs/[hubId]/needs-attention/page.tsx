@@ -175,6 +175,7 @@ const heldStatus = (entry: NeedsAttentionEntry): IndexStatusPublic => ({
   next_attempt_at: null,
   fragments: [],
   note: null,
+  waiting_for_embedding_model: false,
 });
 
 /** Rejects a held version as a whole, with a short note to its editor if the hub administrator wishes. */

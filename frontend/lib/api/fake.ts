@@ -34,7 +34,6 @@ import type {
   MyHubRole,
   NeedsAttentionEntry,
   RegisteredModel,
-  ReplacedModel,
   UserBrief,
   PagePublic,
   PageVersionPublic,
@@ -152,9 +151,10 @@ export interface FakeApiState {
   aiNoticeNotAcknowledgedBy: string[];
   /**
    * What the indexing overview says of each hub, by the hub's id; a hub not named here has nothing waiting. Seed it:
-   * the fake keeps no indexing work. The notice is due once an `oldest_delayed_saved_at` is over 15 minutes ago.
+   * the fake keeps no indexing work; what an entry leaves out is nothing. The notice is due once an
+   * `oldest_delayed_saved_at` is over 15 minutes ago.
    */
-  indexing: Record<string, Omit<IndexingOverviewHub, "id" | "name">>;
+  indexing: Record<string, Partial<Omit<IndexingOverviewHub, "id" | "name" | "without_embedding_model">>>;
   /** How many times delayed work was hurried. */
   hurried: number;
   /** The gap report of each hub, by the hub's id, already grouped and ordered as the server serves it. Seed it: the fake keeps no question records. */
@@ -176,8 +176,12 @@ export interface FakeApiState {
   hubModels: Record<string, FakeHubModels>;
 }
 
-/** A hub's model settings as the fake keeps them: what a hub administrator reads, but the models it may choose. */
-export type FakeHubModels = Omit<HubModels, "models">;
+/** A hub's model settings as the fake keeps them: what a hub administrator reads, but the models it may choose and the
+ * default's name, its answering model being "installation_default" while it follows the default, as the server keeps
+ * it. */
+export type FakeHubModels = Omit<HubModels, "models" | "answering_model" | "default_answering_model"> & {
+  answering_model: ModelChoice | "installation_default";
+};
 
 export interface FakeApi extends ApiClient {
   state: FakeApiState;
@@ -185,8 +189,7 @@ export interface FakeApi extends ApiClient {
    * The worker's step: the newest version of every page and of every attachment becomes current, unless its indexing
    * failed or the content scan holds it. A version saved before it on the same page or attachment and not current yet
    * is skipped: it never becomes current. A version waits until then with the index status "queued"; a test makes one
-   * fail, or be held with the fragments the scan matched, by setting its status. It also completes every rebuild: no
-   * hub is under maintenance after it.
+   * fail, or be held with the fragments the scan matched, by setting its status.
    */
   makeCurrent: () => void;
 }
@@ -195,14 +198,16 @@ export interface FakeApi extends ApiClient {
 export const attachmentBytesKey = (attachmentId: string, versionNumber: number) => `${attachmentId}/${versionNumber}`;
 
 const now = () => new Date().toISOString();
+/** The server's refusal of a question, and the note an answer stops with, in a hub without its embedding model. */
+export const HUB_WITHOUT_EMBEDDING_MODEL = "The hub's search is unavailable: a system administrator can restore it";
 /** The indexing overview's entry of a hub with nothing waiting. */
-const NOTHING_WAITING: Omit<IndexingOverviewHub, "id" | "name"> = {
+const NOTHING_WAITING: Omit<IndexingOverviewHub, "id" | "name" | "without_embedding_model"> = {
   waiting: 0,
   delayed: 0,
   delay_reasons: [],
   oldest_delayed_saved_at: null,
   rebuild: null,
-  maintenance: null,
+  waiting_for_embedding_model: 0,
 };
 /** After how many minutes of a delay system administrators see the notice: the installation's default. */
 const DELAY_NOTICE_MINUTES = 15;
@@ -216,6 +221,7 @@ const indexStatus = (state: IndexStatus, of: { version_id: string; saved_at: str
   next_attempt_at: null,
   fragments: [],
   note: null,
+  waiting_for_embedding_model: false,
 });
 /** What a viewer is served of a page, an attachment or a version: no index status. */
 function withoutIndexStatus<T extends { index_status?: IndexStatusPublic | null }>(served: T): T {
@@ -392,11 +398,8 @@ export const FAKE_REGISTERED_MODELS: RegisteredModel[] = [
 export function fakeHubModels(overrides: Partial<FakeHubModels> = {}): FakeHubModels {
   return {
     policy: "local_only",
-    answering_model: { provider: "local", name: "local-answering" },
+    answering_model: "installation_default",
     embedding_model: { provider: "local", name: "bge-m3" },
-    scan_model: null,
-    maintenance: null,
-    replaced_models: [],
     ...overrides,
   };
 }
@@ -511,14 +514,27 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
   const isArchived = (hubId: string): boolean => state.hubs.some((h) => h.id === hubId && h.archived_at !== null);
   /** The hub's model settings. */
   const modelsOf = (hubId: string): FakeHubModels => (state.hubModels[hubId] ??= fakeHubModels());
-  const isUnderMaintenance = (hubId: string): boolean => modelsOf(hubId).maintenance !== null;
+  /** Whether the hub is without its embedding model, as the server derives it: the model is no longer registered,
+   * or its provider is switched off. */
+  const isWithoutEmbeddingModel = (hubId: string): boolean => {
+    const { provider, name } = modelsOf(hubId).embedding_model;
+    return (
+      !state.registeredModels.some((m) => m.provider === provider && m.name === name && m.purpose === "embedding") ||
+      state.providers.some((p) => p.name === provider && !p.switched_on)
+    );
+  };
   /**
-   * Refuse a new chat session or a question in an archived hub or a hub under maintenance, as the server does:
+   * Refuse a new chat session or a question in an archived hub or a hub without its embedding model, as the server
+   * does:
    * membership first, so someone outside the hub is answered as in any hub (`notAMember`), then the archive.
    * shortcut: in a hub that takes questions the fake still takes a question from anyone signed in.
    */
   const requireTakesQuestions = (hubId: string, notAMember: ApiError): void => {
-    const refusal = isArchived(hubId) ? "Hub is archived" : isUnderMaintenance(hubId) ? "Hub is under maintenance" : null;
+    const refusal = isArchived(hubId)
+      ? "Hub is archived"
+      : isWithoutEmbeddingModel(hubId)
+        ? HUB_WITHOUT_EMBEDDING_MODEL
+        : null;
     if (!refusal) return;
     const user = requireUser();
     if (!state.members.some((m) => m.hub_id === hubId && m.user_id === user.id)) throw notAMember;
@@ -819,6 +835,8 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
       has_active_hub_administrator: hasActiveHubAdministrator(h.id),
       archived_at: h.archived_at,
       archived_by_name: archivedBy ? displayName(archivedBy) : null,
+      policy: modelsOf(h.id).policy,
+      embedding_model: { ...modelsOf(h.id).embedding_model },
     };
   };
   /** The user about to be named hub administrator: known and not deactivated. */
@@ -1078,18 +1096,18 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     const { provider, name } = state.registeredModels.find((m) => m.purpose === purpose && m.location === "on_premises")!;
     return { provider, name };
   };
-  const isOnPremises = (choice: ModelChoice, purpose: RegisteredModel["purpose"]): boolean =>
-    registered(choice, purpose)?.location === "on_premises";
-  /** The maintenance a new embedding model begins: every current version of the hub is rebuilt, and a hub with none
-   * is not under maintenance. */
-  const rebuildOf = (hubId: string): HubModels["maintenance"] => {
-    const left = state.pages.filter((p) => p.hub_id === hubId && !isDeleted(p)).length;
-    return left ? { rebuilt: 0, left } : null;
-  };
+  /** The answering model the hub's settings name: the installation's default while it follows the default. */
+  const answeringOf = (models: FakeHubModels): ModelChoice =>
+    models.answering_model === "installation_default" ? defaultOf("answering") : models.answering_model;
   /** The hub's model settings as its hub administrators read them. */
   const hubModelsOf = (hubId: string): HubModels => ({
     ...structuredClone(modelsOf(hubId)),
-    models: state.registeredModels.filter((m) => isPermitted(modelsOf(hubId).policy, m)),
+    answering_model: {
+      ...answeringOf(modelsOf(hubId)),
+      installation_default: modelsOf(hubId).answering_model === "installation_default",
+    },
+    default_answering_model: defaultOf("answering"),
+    models: state.registeredModels.filter((m) => m.purpose === "answering" && isPermitted(modelsOf(hubId).policy, m)),
   });
 
   let browsersRemembered = 0;
@@ -1131,7 +1149,6 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         if (onPage && !onPage.attachments.some((a) => a.id === attachment.id)) onPage.attachments.push(attachment);
         for (const entry of onPage?.attachments.filter((a) => a.id === attachment.id) ?? []) Object.assign(entry, current);
       }
-      for (const models of Object.values(state.hubModels)) models.maintenance = null;
     },
     auth: {
       signIn: async ({ email, password, code, remember_browser, remembered_browser_token }) => {
@@ -1296,13 +1313,17 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         return state.hubs.filter((h) => state.members.some((m) => m.hub_id === h.id && m.user_id === user.id));
       },
       get: async (hubId): Promise<HubRead> => (
-        requireUser(), { ...hub(hubId), under_maintenance: isUnderMaintenance(hubId) }
+        requireUser(), { ...hub(hubId), without_embedding_model: isWithoutEmbeddingModel(hubId) }
       ),
       create: async (payload) => {
         requireSystemAdministrator();
         const named = userToNameHubAdministrator(payload.hub_administrator_id);
+        // Set once, as the server does: nothing changes them afterwards.
+        const policy = payload.policy ?? "local_only";
+        const embedding = permittedChoice(policy, payload.embedding_model ?? defaultOf("embedding"), "embedding");
         const created = fakeHub({ name: payload.name, description: payload.description ?? null });
         state.hubs.push(created);
+        state.hubModels[created.id] = fakeHubModels({ policy, embedding_model: embedding });
         // The named user is the hub's only member; the creator is one only by naming themselves.
         setHubRole(created.id, named.id, "admin");
         return created;
@@ -1324,25 +1345,14 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
       changeModels: async (hubId, change) => {
         requireHubAdministrator(hubId);
         if (isArchived(hubId)) throw new ApiError("Hub is read-only", 403);
-        const was = modelsOf(hubId);
-        // Worked on a copy: a refusal changes nothing, as the server rolls the request back.
-        const next: FakeHubModels = { ...structuredClone(was), replaced_models: [] };
-        if (change.policy) {
-          next.policy = change.policy;
-          if (change.policy === "local_only") {
-            if (!isOnPremises(next.answering_model, "answering")) next.answering_model = defaultOf("answering");
-            if (!isOnPremises(next.embedding_model, "embedding")) next.embedding_model = defaultOf("embedding");
-            if (next.scan_model && !isOnPremises(next.scan_model, "answering")) next.scan_model = defaultOf("answering");
-          }
+        // The policy and the embedding model are set when the hub is created: the server's schema refuses them.
+        if (Object.keys(change).some((key) => key !== "answering_model")) {
+          throw new ApiError("Only the answering model is changed", 422);
         }
-        if (change.answering_model) next.answering_model = permittedChoice(next.policy, change.answering_model, "answering");
-        if (change.embedding_model) next.embedding_model = permittedChoice(next.policy, change.embedding_model, "embedding");
-        if (change.scan_model !== undefined) {
-          next.scan_model = change.scan_model && permittedChoice(next.policy, change.scan_model, "answering");
-        }
-        const { provider, name } = was.embedding_model;
-        if (next.embedding_model.provider !== provider || next.embedding_model.name !== name) {
-          next.maintenance = rebuildOf(hubId);
+        const next: FakeHubModels = structuredClone(modelsOf(hubId));
+        if (change.answering_model === "installation_default") next.answering_model = "installation_default";
+        else if (change.answering_model) {
+          next.answering_model = permittedChoice(next.policy, change.answering_model, "answering");
         }
         state.hubModels[hubId] = next;
         return hubModelsOf(hubId);
@@ -1724,7 +1734,9 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         const hubs = inDirectoryOrder().map((h) => ({
           id: h.id,
           name: h.name,
-          ...(state.indexing[h.id] ?? NOTHING_WAITING),
+          ...NOTHING_WAITING,
+          ...state.indexing[h.id],
+          without_embedding_model: isWithoutEmbeddingModel(h.id),
         }));
         const delayedFor = (savedAt: string | null) => (savedAt ? Date.now() - Date.parse(savedAt) : 0);
         return {
@@ -1736,7 +1748,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
       hurry: async () => {
         requireSystemAdministrator();
         state.hurried += 1;
-        return { hurried: Object.values(state.indexing).reduce((sum, h) => sum + h.delayed, 0) };
+        return { hurried: Object.values(state.indexing).reduce((sum, h) => sum + (h.delayed ?? 0), 0) };
       },
     },
     providers: {
@@ -1748,31 +1760,15 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         if (provider.location !== "cloud") {
           throw new ApiError("An on-premises provider cannot be switched off", 400);
         }
-        // Its hubs get the installation's defaults, which are on-premises.
+        // Its answering hubs get the installation's default answering model, which is on-premises; the hubs it indexes
+        // keep their embedding model and are without it while it is off, as on the server.
         const defaults = state.providers.find((p) => p.location === "on_premises");
-        if (defaults) {
-          defaults.hubs.answering += provider.hubs.answering;
-          defaults.hubs.scan += provider.hubs.scan;
-          defaults.hubs.embedding += provider.hubs.embedding;
-        }
+        if (defaults) defaults.hubs.answering += provider.hubs.answering;
         provider.switched_on = false;
-        provider.hubs = { answering: 0, scan: 0, embedding: 0 };
-        // Each hub that used it gets the installation's default there and remembers what was replaced, a hub it
-        // indexed going under maintenance, as the server does.
-        for (const [hubId, models] of Object.entries(state.hubModels)) {
-          const replaced: ReplacedModel[] = [];
-          for (const [use, key, purpose] of [
-            ["answering", "answering_model", "answering"],
-            ["scan", "scan_model", "answering"],
-            ["embedding", "embedding_model", "embedding"],
-          ] as const) {
-            const model = models[key];
-            if (model?.provider !== name) continue;
-            replaced.push({ use, ...model });
-            models[key] = defaultOf(purpose);
-            if (use === "embedding") models.maintenance = rebuildOf(hubId);
-          }
-          models.replaced_models.push(...replaced);
+        provider.hubs = { ...provider.hubs, answering: 0 };
+        for (const models of Object.values(state.hubModels)) {
+          // A replaced answering model follows the default, as the server keeps it.
+          if (answeringOf(models).provider === name) models.answering_model = "installation_default";
         }
         return structuredClone(provider);
       },
@@ -1947,14 +1943,14 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
             updated_at: now(),
           });
           for (const event of state.chatReplies) {
-            // Asked before each further part, as the server asks: an answer ends when its hub is archived, or goes
-            // under maintenance with that note.
+            // Asked before each further part, as the server asks: an answer ends when its hub is archived, or loses
+            // its embedding model with that sentence.
             if (isArchived(session.hub_id)) {
               yield { type: "error", content: "You no longer have access to this hub" };
               return;
             }
-            if (isUnderMaintenance(session.hub_id)) {
-              yield { type: "error", content: "Hub is under maintenance" };
+            if (isWithoutEmbeddingModel(session.hub_id)) {
+              yield { type: "error", content: HUB_WITHOUT_EMBEDDING_MODEL };
               return;
             }
             yield event;

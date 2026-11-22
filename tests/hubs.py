@@ -48,10 +48,12 @@ async def create_hub(
     *,
     hub_administrator_id: str | None = None,
     description: str | None = None,
+    **models,
 ) -> dict:
     """`token`'s user, a system administrator, creates a hub; returns the hub.
 
-    The hub administrator is the user named by `hub_administrator_id`, or the creator when none is named.
+    The hub administrator is the user named by `hub_administrator_id`, or the creator when none is named. `models`
+    are the hub's model policy and embedding model (`policy`, `embedding_model`), which only the creation sets.
     """
     headers = {"Authorization": f"Bearer {token}"}
     if hub_administrator_id is None:
@@ -61,7 +63,7 @@ async def create_hub(
     response = await client.post(
         "/hubs",
         headers=headers,
-        json={"name": name, "description": description, "hub_administrator_id": hub_administrator_id},
+        json={"name": name, "description": description, "hub_administrator_id": hub_administrator_id, **models},
     )
     assert response.status_code == 201, response.text
     return response.json()

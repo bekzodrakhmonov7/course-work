@@ -24,11 +24,9 @@ afterEach(() => {
 });
 
 const CLOUD_ANSWERING = { provider: "cloud", name: "cloud-answering" };
+const LOCAL_ANSWERING = { provider: "local", name: "local-answering" };
+const DEFAULT_ENTRY = "The installation's default (now local-answering)";
 const CLOUD_EMBEDDING = { provider: "cloud", name: "cloud-embedding" };
-const ANY_PROVIDER_WARNING =
-  "The hub's passages, its questions and the earlier exchanges of its chat sessions may then be sent to the provider of each model you choose.";
-const EMBEDDING_WARNING =
-  "The hub takes no question until its passages are rebuilt by cloud-embedding. Until then you may choose another embedding model, which starts the rebuild again.";
 
 /**
  * The settings of the hub "Docs", which holds two pages, as a member with `role` sees them, the hub's model settings
@@ -63,24 +61,39 @@ const offered = (label: string, within_: ReturnType<typeof within>) =>
   (within(within_.getByLabelText(label)).getAllByRole("option") as HTMLOptionElement[]).map((o) => o.textContent);
 const chosen = (label: string, within_: ReturnType<typeof within>) =>
   (within_.getByLabelText(label) as HTMLSelectElement).selectedOptions[0].textContent;
+/** What a read-only field shows, and that it cannot be changed. */
+const shown = (label: string, within_: ReturnType<typeof within>) => {
+  const field = within_.getByLabelText(label) as HTMLInputElement;
+  expect(field.readOnly).toBe(true);
+  return field.value;
+};
 const choose = (label: string, text: string, within_: ReturnType<typeof within>) => {
   const select = within_.getByLabelText(label) as HTMLSelectElement;
   const option = [...select.options].find((o) => o.textContent === text)!;
   fireEvent.change(select, { target: { value: option.value } });
 };
-const dialog = () => within(screen.getByRole("dialog"));
 
 describe("the Models section of the hub's settings", () => {
-  it("shows a new hub local only with the on-premises defaults, offering only on-premises models", async () => {
+  it("shows a new hub local only with the on-premises defaults, offering only on-premises answering models", async () => {
     renderSettings();
     const models = await section();
 
-    expect(chosen("Model policy", models)).toBe("Local only");
-    expect(chosen("Answering model", models)).toBe("local-answering (local, on-premises)");
-    expect(chosen("Embedding model", models)).toBe("bge-m3 (local, on-premises)");
-    expect(chosen("Scan's model", models)).toBe("Same as the answering model");
-    expect(offered("Answering model", models)).toEqual(["local-answering (local, on-premises)"]);
-    expect(offered("Embedding model", models)).toEqual(["bge-m3 (local, on-premises)"]);
+    expect(shown("Model policy", models)).toBe("Local only");
+    expect(chosen("Answering model", models)).toBe(DEFAULT_ENTRY);
+    expect(shown("Embedding model", models)).toBe("bge-m3 (local)");
+    expect(offered("Answering model", models)).toEqual([DEFAULT_ENTRY, "local-answering (local, on-premises)"]);
+  });
+
+  it("shows the policy and the embedding model the hub was created with read only, and offers no change of either", async () => {
+    renderSettings({
+      models: fakeHubModels({ policy: "any_configured_provider", embedding_model: CLOUD_EMBEDDING }),
+    });
+    const models = await section();
+
+    expect(shown("Model policy", models)).toBe("Any configured provider");
+    expect(shown("Embedding model", models)).toBe("cloud-embedding (cloud)");
+    expect(models.getByText(/set when the hub was created, and nobody changes them/)).toBeTruthy();
+    expect(models.getAllByRole("combobox")).toHaveLength(1);
   });
 
   it.each<HubRole>(["editor", "viewer"])("is not shown to a member with hub role %s", async (role) => {
@@ -90,114 +103,54 @@ describe("the Models section of the hub's settings", () => {
     expect(screen.queryByRole("heading", { name: "Models" })).toBeNull();
   });
 
-  it("warns before any configured provider and sends nothing until it is confirmed", async () => {
+  it("keeps the default chosen by name by name, and returns to following the default on its entry", async () => {
     const { api, hub, changeModels } = renderSettings();
     const models = await section();
 
-    choose("Model policy", "Any configured provider", models);
-    expect(dialog().getByText(ANY_PROVIDER_WARNING)).toBeTruthy();
-    fireEvent.click(dialog().getByRole("button", { name: "Cancel" }));
-    expect(changeModels).not.toHaveBeenCalled();
-    expect(chosen("Model policy", models)).toBe("Local only");
+    choose("Answering model", "local-answering (local, on-premises)", models);
+    await waitFor(() => expect(chosen("Answering model", models)).toBe("local-answering (local, on-premises)"));
+    expect(api.state.hubModels[hub.id].answering_model).toEqual(LOCAL_ANSWERING);
 
-    choose("Model policy", "Any configured provider", models);
-    fireEvent.click(dialog().getByRole("button", { name: "Change" }));
-
-    await waitFor(() => expect(chosen("Model policy", models)).toBe("Any configured provider"));
-    expect(api.state.hubModels[hub.id].policy).toBe("any_configured_provider");
-    expect(offered("Answering model", models)).toEqual([
-      "local-answering (local, on-premises)",
-      "cloud-answering (cloud, cloud)",
-    ]);
+    choose("Answering model", DEFAULT_ENTRY, models);
+    await waitFor(() => expect(chosen("Answering model", models)).toBe(DEFAULT_ENTRY));
+    expect(changeModels).toHaveBeenLastCalledWith(hub.id, { answering_model: "installation_default" });
+    expect(api.state.hubModels[hub.id].answering_model).toBe("installation_default");
   });
 
-  it("changes the answering model and the scan's model at once, without a warning", async () => {
+  it("names the installation's default in its entry while the hub answers by a model chosen by name", async () => {
+    renderSettings({ models: fakeHubModels({ policy: "any_configured_provider", answering_model: CLOUD_ANSWERING }) });
+    const models = await section();
+
+    expect(chosen("Answering model", models)).toBe("cloud-answering (cloud, cloud)");
+    expect(offered("Answering model", models)[0]).toBe(DEFAULT_ENTRY);
+  });
+
+  it("changes the answering model at once, without a warning, and offers no scan's model", async () => {
     const { api, hub } = renderSettings({ models: fakeHubModels({ policy: "any_configured_provider" }) });
     const models = await section();
 
     choose("Answering model", "cloud-answering (cloud, cloud)", models);
     await waitFor(() => expect(api.state.hubModels[hub.id].answering_model).toEqual(CLOUD_ANSWERING));
-    choose("Scan's model", "local-answering (local, on-premises)", models);
-    await waitFor(() => expect(chosen("Scan's model", models)).toBe("local-answering (local, on-premises)"));
 
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(api.state.hubModels[hub.id].scan_model).toEqual({ provider: "local", name: "local-answering" });
+    expect(models.queryByLabelText("Scan's model")).toBeNull();
   });
 
-  it("warns before another embedding model, then shows the maintenance with its progress and still lets it be changed", async () => {
-    const { api, hub, changeModels } = renderSettings({ models: fakeHubModels({ policy: "any_configured_provider" }) });
-    const models = await section();
-
-    choose("Embedding model", "cloud-embedding (cloud, cloud)", models);
-    expect(dialog().getByText(EMBEDDING_WARNING)).toBeTruthy();
-    expect(changeModels).not.toHaveBeenCalled();
-    fireEvent.click(dialog().getByRole("button", { name: "Change" }));
-
-    expect(await models.findByText(/The hub is under maintenance: 0 of 2 current versions rebuilt so far/)).toBeTruthy();
-    expect(api.state.hubModels[hub.id].embedding_model).toEqual(CLOUD_EMBEDDING);
-    expect((models.getByLabelText("Embedding model") as HTMLSelectElement).disabled).toBe(false);
-  });
-
-  it("warns before local only that every model not on-premises is replaced and the hub rebuilt, and shows the defaults afterwards", async () => {
-    const { changeModels } = renderSettings({
-      models: fakeHubModels({
-        policy: "any_configured_provider",
-        answering_model: CLOUD_ANSWERING,
-        embedding_model: CLOUD_EMBEDDING,
-        scan_model: CLOUD_ANSWERING,
-      }),
-    });
-    const models = await section();
-
-    choose("Model policy", "Local only", models);
-    expect(
-      dialog().getByText(/Every model of the hub whose provider is not on-premises becomes the installation's default/)
-    ).toBeTruthy();
-    expect(dialog().getByText(/takes no question until its passages are rebuilt by the default embedding model/)).toBeTruthy();
-    expect(changeModels).not.toHaveBeenCalled();
-    fireEvent.click(dialog().getByRole("button", { name: "Change" }));
-
-    await waitFor(() => expect(chosen("Model policy", models)).toBe("Local only"));
-    expect(chosen("Answering model", models)).toBe("local-answering (local, on-premises)");
-    expect(chosen("Embedding model", models)).toBe("bge-m3 (local, on-premises)");
-    expect(chosen("Scan's model", models)).toBe("local-answering (local, on-premises)");
-    expect(models.getByText(/The hub is under maintenance/)).toBeTruthy();
-  });
-
-  it("does not speak of a rebuild before local only when an on-premises model indexes the hub", async () => {
-    renderSettings({ models: fakeHubModels({ policy: "any_configured_provider", answering_model: CLOUD_ANSWERING }) });
-    const models = await section();
-
-    choose("Model policy", "Local only", models);
-
-    expect(dialog().queryByText(/rebuilt/)).toBeNull();
-  });
-
-  it("never offers a switched-off provider's models, and marks a replaced model until the settings are changed", async () => {
-    const replaced = { use: "answering" as const, ...CLOUD_ANSWERING };
-    const { api } = renderSettings({
-      models: fakeHubModels({ policy: "any_configured_provider", replaced_models: [replaced] }),
-    });
+  it("never offers a switched-off provider's models, and marks no model as replaced", async () => {
+    const { api } = renderSettings({ models: fakeHubModels({ policy: "any_configured_provider" }) });
     api.state.providers = [
-      { name: "cloud", location: "cloud", models: [], switched_on: false, hubs: { answering: 0, scan: 0, embedding: 0 } },
+      { name: "cloud", location: "cloud", models: [], switched_on: false, hubs: { answering: 0, embedding: 0 } },
     ];
     const models = await section();
 
-    const mark = 'Replaced: "cloud-answering" of provider "cloud", whose provider was switched off.';
-    expect(models.getByText(mark)).toBeTruthy();
-    expect(offered("Answering model", models)).toEqual(["local-answering (local, on-premises)"]);
-    expect(offered("Embedding model", models)).toEqual(["bge-m3 (local, on-premises)"]);
-
-    choose("Scan's model", "local-answering (local, on-premises)", models);
-    await waitFor(() => expect(models.queryByText(mark)).toBeNull());
+    expect(offered("Answering model", models)).toEqual([DEFAULT_ENTRY, "local-answering (local, on-premises)"]);
+    expect(models.queryByText(/Replaced/)).toBeNull();
   });
 
   it("is read-only in an archived hub", async () => {
     renderSettings({ archived: true });
     const models = await section();
 
-    for (const label of ["Model policy", "Answering model", "Embedding model", "Scan's model"]) {
-      expect((models.getByLabelText(label) as HTMLSelectElement).disabled).toBe(true);
-    }
+    expect((models.getByLabelText("Answering model") as HTMLSelectElement).disabled).toBe(true);
   });
 });

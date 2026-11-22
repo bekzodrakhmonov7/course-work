@@ -15,7 +15,7 @@ import { canSeeAdminArea } from "@/lib/permissions";
 
 /**
  * The providers registered in the installation's configuration, for system administrators: each with its location,
- * its models and whether it is switched on, and how many hubs answer by it, scan by it and are indexed by it.
+ * its models and whether it is switched on, and how many hubs answer by it and how many are indexed by it.
  * Counts only, nothing of a hub (ADR-0008); no key and no path. A cloud provider is switched off, after its counts
  * are shown and confirmed, and on again; the on-premises provider stays on.
  */
@@ -66,7 +66,6 @@ export default function ProvidersPage() {
                   <Th>Location</Th>
                   <Th>Models</Th>
                   <Th>Hubs answering by it</Th>
-                  <Th>Hubs scanning by it</Th>
                   <Th>Hubs indexed by it</Th>
                   <Th>Switched on</Th>
                 </Tr>
@@ -87,9 +86,6 @@ export default function ProvidersPage() {
                     </Td>
                     <Td aria-label="Hubs answering by it" className="text-[#434655]">
                       {provider.hubs.answering}
-                    </Td>
-                    <Td aria-label="Hubs scanning by it" className="text-[#434655]">
-                      {provider.hubs.scan}
                     </Td>
                     <Td aria-label="Hubs indexed by it" className="text-[#434655]">
                       {provider.hubs.embedding}
@@ -143,7 +139,7 @@ export default function ProvidersPage() {
   );
 }
 
-/** What switching the provider off would do, in the three counts, sent only once confirmed. */
+/** What switching the provider off would do, in the two counts, sent only once confirmed. */
 function SwitchOffModal({
   provider,
   onClose,
@@ -182,20 +178,19 @@ function SwitchOffModal({
       <ErrorBanner message={countsRes.error?.message ?? ""} />
       {counts ? (
         <div className="space-y-2 text-sm text-[#434655]">
-          <p>From the next request no hub uses {provider.name}, and hub administrators cannot choose its models.</p>
+          <p>
+            Once you confirm, nothing more is sent to {provider.name}, not even by indexing already under way, and hub
+            administrators cannot choose its models.
+          </p>
           <ul className="list-disc space-y-1 pl-5">
             <li>
               {`${howMany(counts.answering, "hub")} ${counts.answering === 1 ? "answers" : "answer"} by it`}: it gets
               the installation&apos;s default answering model.
             </li>
             <li>
-              {`${howMany(counts.scan, "hub")} ${counts.scan === 1 ? "scans" : "scan"} by it`}: its scan is made by
-              the installation&apos;s default answering model.
-            </li>
-            <li>
-              {`${howMany(counts.embedding, "hub")} ${counts.embedding === 1 ? "is" : "are"} indexed by it`}: it gets
-              the installation&apos;s default embedding model, is under maintenance and takes no question until its
-              passages are rebuilt by the default embedding model.
+              {`${howMany(counts.embedding, "hub")} ${counts.embedding === 1 ? "is" : "are"} indexed by it`}: it keeps
+              its embedding model and takes no question while the provider is off, and takes them again on its own once
+              it is switched on.
             </li>
           </ul>
         </div>
@@ -241,8 +236,8 @@ function SwitchOnModal({
       errorFallback="Failed to switch the provider on"
     >
       <p className="text-sm text-[#434655]">
-        No hub changes: hub administrators may choose its models again, and a hub uses them only once its hub
-        administrator chooses them.
+        No hub&apos;s answering model changes: hub administrators may choose its models again, and a hub answers by
+        them only once its hub administrator chooses them. Hubs indexed by it take questions again on their own.
       </p>
     </FormModal>
   );

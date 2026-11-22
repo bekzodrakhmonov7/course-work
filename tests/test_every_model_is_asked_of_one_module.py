@@ -19,6 +19,8 @@ from tests.api import WikiClient, run_the_worker
 from tests.fakes import PROVIDERS_FILE
 from tests.test_index_status import PDF, Hub, _hub
 
+CLOUD_EMBEDDING = {"provider": "cloud", "name": "cloud-embedding"}
+
 
 async def ask(client: WikiClient, hub: Hub, question: str) -> list[dict]:
     """Ask in a new chat session of the hub's viewer; the events of the answer."""
@@ -44,15 +46,13 @@ async def test_the_module_gives_each_use_the_installations_default_with_its_prov
 
     answering = await model_giver.model(hub_id, Use.answering)
     embedding = await model_giver.model(hub_id, Use.embedding)
-    scan = await model_giver.model(hub_id, Use.scan)
 
     assert (answering.provider, answering.name, answering.location) == ("local", "local-answering", "on_premises")
     assert (embedding.provider, embedding.name, embedding.location) == ("local", "fake-embedding", "on_premises")
-    assert (scan.provider, scan.name, scan.location) == ("local", "local-answering", "on_premises")
-    # Clients of the registered models at the provider's address; the answering and the scan's run at temperature 0.
+    # Clients of the registered models at the provider's address; the answering one, which also scans, at temperature 0.
     assert (answering.model.model, answering.model.base_url) == ("local-answering", "http://127.0.0.1:11434")
     assert (embedding.model.model, embedding.model.base_url) == ("fake-embedding", "http://127.0.0.1:11434")
-    assert (scan.model.model, scan.model.temperature, answering.model.temperature) == ("local-answering", 0, 0)
+    assert answering.model.temperature == 0
     # A built client is reused, for any hub.
     assert (await model_giver.model(other_hub_id, Use.answering)).model is answering.model
 
@@ -78,14 +78,17 @@ async def test_a_question_a_save_and_a_scan_in_any_hub_reach_only_the_on_premise
 
 
 async def test_a_passage_records_the_name_its_model_is_registered_under(client):
-    hub = await _hub(client)
+    hub = await _hub(client, policy="any_configured_provider", embedding_model=CLOUD_EMBEDDING)
     await hub.create("oolong")
-    client.providers.rename_default_embedding_model("bge-m3")
     await run_the_worker(client)
 
     async with client.sessions() as session:
-        made_by = set(await session.scalars(select(PageChunk.embedding_model).where(PageChunk.content == "oolong")))
-    assert made_by == {"bge-m3"}
+        made_by = set(
+            await session.execute(
+                select(PageChunk.embedding_provider, PageChunk.embedding_model).where(PageChunk.content == "oolong")
+            )
+        )
+    assert made_by == {("cloud", "cloud-embedding")}
 
 
 # ---------- a model that fails is never replaced by another provider's ----------

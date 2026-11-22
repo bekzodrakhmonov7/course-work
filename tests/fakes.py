@@ -158,15 +158,27 @@ class UnreliableEmbedding(DeterministicFakeEmbedding):
         return await super().aembed_documents(texts)
 
 
+async def _once(model: Any, hook: str) -> None:
+    """Await the coroutine function the fake `model` holds in `hook`, if any, and clear it: something that happens
+    while a request is in flight, once."""
+    if (meanwhile := getattr(model, hook)) is not None:
+        setattr(model, hook, None)
+        await meanwhile()
+
+
 class FakeEmbedding(DeterministicFakeEmbedding):
     """The fake embedding model: `received` records every text it is given, passages and questions. Set `fail` to
-    make it unavailable, as a model runtime that is down."""
+    make it unavailable, as a model runtime that is down. Set `while_embedding` to a coroutine function to await it
+    once, in the next request to embed passages, after the passages are received and before the answer: something that
+    happens while the request is in flight."""
 
     received: list[str] = Field(default_factory=list)
     fail: bool = False
+    while_embedding: Any = None
 
     async def aembed_documents(self, texts: list[str]) -> list[list[float]]:
         self.received += texts
+        await _once(self, "while_embedding")
         if self.fail:
             raise ConnectionError("the embedding model is unavailable")
         return await super().aembed_documents(texts)
@@ -181,15 +193,22 @@ class FakeEmbedding(DeterministicFakeEmbedding):
 class FakeAnsweringModel(BaseChatModel):
     """The answering model: streams the tokens of `answer`, awaiting any step of it that is not text, as something
     that happens while the answer arrives. `received` records the text of every message it is given, the system
-    message with the passages first. Set `fail` to make it unavailable."""
+    message with the passages first. Set `fail` to make it unavailable.
+
+    Asked for the content scan's verdict, in a fixed structure, it is answered by `scan`, which records the passages
+    the scan asked about."""
 
     answer: list[Any] = Field(default_factory=lambda: ["Answer"])
     received: list[str] = Field(default_factory=list)
     fail: bool = False
+    scan: Any = None
 
     @property
     def _llm_type(self) -> str:
         return "fake-answering-model"
+
+    def bind_tools(self, tools, **kwargs):
+        return self.scan.bind_tools(tools, **kwargs)
 
     def _generate(self, messages, stop=None, run_manager=None, **kwargs) -> ChatResult:
         raise NotImplementedError("the answer is streamed")
@@ -211,13 +230,15 @@ class FakeScanModel(BaseChatModel):
     It answers as a model answers in a fixed structure, with a call of the tool the structure is bound as, and LangChain
     reads the structure out of it. It flags each passage in `flags`, quoting the fragment given there, and passes every
     other. `asked` lists every passage it was asked about. Set `fail` to make it unreachable, or `answer` to what it
-    answers in place of its verdict: a text, or the arguments of its tool call.
+    answers in place of its verdict: a text, or the arguments of its tool call. Set `while_asked` to a coroutine
+    function to await it once, in the next request, after the passage is received and before the answer.
     """
 
     flags: dict[str, str] = Field(default_factory=dict)
     fail: bool = False
     answer: str | dict | None = None
     asked: list[str] = Field(default_factory=list)
+    while_asked: Any = None
     model_name: str = "fake-scan-model"
     _tool: str = "?"
 
@@ -236,6 +257,7 @@ class FakeScanModel(BaseChatModel):
     async def _agenerate(self, messages, stop=None, run_manager=None, **kwargs) -> ChatResult:
         passage = messages[-1].content
         self.asked.append(passage)
+        await _once(self, "while_asked")
         if self.fail:
             raise ConnectionError("the scan's model is unavailable")
         if isinstance(self.answer, str):
@@ -256,15 +278,16 @@ PROVIDERS_FILE = Path(__file__).parent / "providers.toml"
 
 
 class FakeProvider:
-    """A registered provider's models as fakes: `answering`, `embedding` and `scan`."""
+    """A registered provider's models as fakes: `answering` and `embedding`, and `scan`, what its answering model
+    answers the content scan with."""
 
-    def __init__(self, embedding=None, scan_model=None):
-        self.answering = FakeAnsweringModel()
+    def __init__(self, embedding=None, scan_verdicts=None):
+        self.scan = scan_verdicts or FakeScanModel()
+        self.answering = FakeAnsweringModel(scan=self.scan)
         self.embedding = embedding or fake_embedding()
-        self.scan = scan_model or FakeScanModel()
 
     def model(self, use: Use):
-        return {Use.answering: self.answering, Use.embedding: self.embedding, Use.scan: self.scan}[use]
+        return {Use.answering: self.answering, Use.embedding: self.embedding}[use]
 
     @property
     def received(self) -> list[str]:
@@ -275,10 +298,11 @@ class FakeProvider:
 class FakeProviders:
     """The fake registry: the providers of tests/providers.toml, "local" on-premises and "cloud", with fakes for their
     models (`local`, `cloud`), and the module that gives a model over them and the hubs of `sessions` (`model_giver`). A
-    test may hand in the on-premises provider's embedding model and scan's model."""
+    test may hand in the on-premises provider's embedding model and what its answering model answers the content scan
+    with (`scan_verdicts`, a `FakeScanModel`)."""
 
-    def __init__(self, sessions, *, embedding=None, scan_model=None):
-        self.local = FakeProvider(embedding, scan_model)
+    def __init__(self, sessions, *, embedding=None, scan_verdicts=None):
+        self.local = FakeProvider(embedding, scan_verdicts)
         self.cloud = FakeProvider()
         fakes = {"local": self.local, "cloud": self.cloud}
         self.model_giver = ModelGiver(
@@ -287,29 +311,54 @@ class FakeProviders:
 
     def set_closeness_limit(self, limit: float | None) -> None:
         """As an installation restarted with `limit` as the closeness limit of its default embedding model."""
-        self._replace_default_embedding_model(closeness_limit=limit)
+        self._replace_default_model("embedding", closeness_limit=limit)
 
-    def _replace_default_embedding_model(self, **changes) -> None:
+    def _replace_default_model(self, purpose: str, **changes) -> None:
         def replaced(model):
-            return replace(model, **changes) if model.default and model.purpose == "embedding" else model
+            return replace(model, **changes) if model.default and model.purpose == purpose else model
 
         self.model_giver.providers = tuple(
             replace(provider, models=tuple(map(replaced, provider.models))) for provider in self.model_giver.providers
         )
 
-    def rename_default_embedding_model(self, name: str) -> None:
-        """As an installation restarted with another default embedding model: the name passages record changes, the
-        fake that embeds them does not."""
-        self._replace_default_embedding_model(name=name)
+    def make_default_answering_model(self, provider: str, name: str) -> None:
+        """As an installation restarted with the answering model `name` of `provider` as its default answering model."""
+
+        def defaulted(provider_name, model):
+            if model.purpose != "answering":
+                return model
+            return replace(model, default=(provider_name, model.name) == (provider, name))
+
+        self.model_giver.providers = tuple(
+            replace(p, models=tuple(defaulted(p.name, m) for m in p.models)) for p in self.model_giver.providers
+        )
+
+    def unregister(self, provider: str, name: str) -> None:
+        """As an installation restarted with the model `name` of `provider` no longer in its configuration; `restore`
+        brings it back."""
+        self._registered = getattr(self, "_registered", self.model_giver.providers)
+        self.model_giver.providers = tuple(
+            replace(p, models=tuple(m for m in p.models if (p.name, m.name) != (provider, name)))
+            for p in self.model_giver.providers
+        )
+
+    def restore(self) -> None:
+        """As an installation restarted with the configuration it had before `unregister`."""
+        self.model_giver.providers = self._registered
+
+    def rename_default_answering_model(self, name: str) -> None:
+        """As an installation restarted with another default answering model in place of the old one, which is no
+        longer registered; the fake that answers and scans does not change."""
+        self._replace_default_model("answering", name=name)
 
 
 def make_search_index(
-    session_factory, *, extractor=None, embedding=None, storage=None, scan_model=None, providers=None
+    session_factory, *, extractor=None, embedding=None, storage=None, scan_verdicts=None, providers=None
 ) -> SearchIndex:
     """A real SearchIndex over the test database with fakes at its seams: the extractor, storage, and the fake
-    registry `providers`, made with `embedding` and `scan_model` as the on-premises provider's unless given. The scan's
-    model flags nothing unless `scan_model` is one the test holds."""
-    providers = providers or FakeProviders(session_factory, embedding=embedding, scan_model=scan_model)
+    registry `providers`, made with `embedding` and `scan_verdicts` as the on-premises provider's unless given. The
+    scan flags nothing unless `scan_verdicts` is one the test holds."""
+    providers = providers or FakeProviders(session_factory, embedding=embedding, scan_verdicts=scan_verdicts)
     return SearchIndex(
         session_factory=session_factory,
         extractor=extractor or FakeExtractor(),

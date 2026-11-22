@@ -74,13 +74,13 @@ async def wiki_client(
     storage: FakeStorageService | None = None,
     extractor=None,
     embedding=None,
-    scan_model=None,
+    scan_verdicts=None,
 ) -> AsyncIterator[WikiClient]:
     """The application over the test database, with no users yet.
 
     The search index is a real one with fakes for Docling and storage, and every model comes from the fake registry
-    `client.providers`: the on-premises provider's embedding model and scan's model are `embedding` and `scan_model`
-    when given, as `make_search_index` takes them. A saved page is searchable once the worker has run:
+    `client.providers`: the on-premises provider's embedding model and what its answering model answers the content scan
+    with are `embedding` and `scan_verdicts` when given, as `make_search_index` takes them. A saved page is searchable once the worker has run:
     `run_the_worker`.
     """
 
@@ -89,7 +89,7 @@ async def wiki_client(
             yield session
 
     storage = storage or FakeStorageService()
-    providers = FakeProviders(sessions, embedding=embedding, scan_model=scan_model)
+    providers = FakeProviders(sessions, embedding=embedding, scan_verdicts=scan_verdicts)
     search_index = make_search_index(sessions, storage=storage, extractor=extractor, providers=providers)
     app = create_app()
     app.dependency_overrides[get_db] = override_get_db

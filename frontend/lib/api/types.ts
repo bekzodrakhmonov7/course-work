@@ -141,6 +141,11 @@ export interface HubCreatePayload {
   description?: string | null;
   /** The user who becomes the hub's first hub administrator; may be the creator. */
   hub_administrator_id: string;
+  /** The hub's model policy, which nobody changes afterwards; left out, "local only". */
+  policy?: ModelPolicy;
+  /** A registered embedding model the policy permits, which nobody changes afterwards; left out, the installation's
+   * default. */
+  embedding_model?: ModelChoice;
 }
 
 /** A hub as the hub directory shows it to system administrators: no content, no members. */
@@ -154,6 +159,9 @@ export interface HubDirectoryEntry {
   archived_at: string | null;
   /** The name of the system administrator who archived it; null when the hub is not archived or that user is gone. */
   archived_by_name: string | null;
+  /** Its model policy and embedding model, set when it was created. */
+  policy: ModelPolicy;
+  embedding_model: ModelChoice;
 }
 
 /** The caller's hub role in a hub they are a member of; a non-member is refused instead. */
@@ -163,9 +171,9 @@ export interface MyHubRole {
 
 // ---- The hub's model policy and models (FR-18) ----
 
-/** A hub as a member reads it: with whether it is under maintenance, which every member is shown. */
+/** A hub as a member reads it: with whether it is without its embedding model, which every member is shown. */
 export interface HubRead extends HubPublic {
-  under_maintenance: boolean;
+  without_embedding_model: boolean;
 }
 
 export type ModelPolicy = "local_only" | "any_configured_provider";
@@ -185,40 +193,28 @@ export interface RegisteredModel extends ModelChoice {
   location: ProviderLocation;
 }
 
-/** A hub's model replaced by the installation's default because its provider was switched off, as it was named. */
-export interface ReplacedModel extends ModelChoice {
-  use: "answering" | "embedding" | "scan";
-}
-
-/** How far the rebuild of a hub under maintenance has come, in current versions that have passages. */
-export interface MaintenanceProgress {
-  rebuilt: number;
-  left: number;
+/** A hub's answering model, named as the model in use: whether the hub follows the installation's default, which a
+ * change of the configuration's default then changes, or chose it by name, which stays. */
+export interface AnsweringModel extends ModelChoice {
+  installation_default: boolean;
 }
 
 /** A hub's model policy and models, as its hub administrators read them. */
 export interface HubModels {
   policy: ModelPolicy;
-  answering_model: ModelChoice;
+  answering_model: AnsweringModel;
+  /** The installation's default answering model now, which a hub following the default answers by. */
+  default_answering_model: ModelChoice;
   embedding_model: ModelChoice;
-  /** Null: the scan is made by the answering model. */
-  scan_model: ModelChoice | null;
-  /** The models the hub may choose among under its policy, switched-off providers' left out. */
+  /** The answering models the hub may choose among under its policy, switched-off providers' left out. */
   models: RegisteredModel[];
-  /** Null while the hub is not under maintenance. */
-  maintenance: MaintenanceProgress | null;
-  /** Emptied by the hub administrator's next change. */
-  replaced_models: ReplacedModel[];
 }
 
-/** What a hub administrator changes; what is left out stays. The policy is applied first. */
+/** What a hub administrator changes: the answering model only, left out it stays. The policy and the embedding model
+ * are set when the hub is created, and the server refuses either here. */
 export interface HubModelsChange {
-  policy?: ModelPolicy;
-  answering_model?: ModelChoice;
-  /** Another one puts the hub under maintenance. */
-  embedding_model?: ModelChoice;
-  /** Null: the scan is made by the answering model. */
-  scan_model?: ModelChoice | null;
+  /** "installation_default" follows the installation's default; a model by name stays, the default's too. */
+  answering_model?: ModelChoice | "installation_default";
 }
 
 export interface HubMembershipPublic {
@@ -275,6 +271,8 @@ export interface IndexStatusPublic {
   fragments: ScanFragment[];
   /** The note of the hub administrator who rejected it; null unless rejected. */
   note: string | null;
+  /** Current with no passages, which wait for the hub's embedding model; it is then queued or indexing, and delayed. */
+  waiting_for_embedding_model: boolean;
 }
 
 /** A hub as the indexing overview shows it: numbers and causes, nothing of its content (ADR-0008). */
@@ -292,11 +290,13 @@ export interface IndexingOverviewHub {
   oldest_delayed_saved_at: string | null;
   /** How far a rebuild of the hub's current versions has come; null while none is in progress. */
   rebuild: { done: number; left: number } | null;
+  /** Whether the hub is without its embedding model: its new passages wait for it. */
+  without_embedding_model: boolean;
   /**
-   * How far the rebuild of a hub under maintenance has come, in current versions with passages; null while the hub
-   * is not under maintenance.
+   * Current versions with no passages, which wait for the hub's embedding model; counted until they are indexed, the
+   * model back or not, and never towards a rebuild.
    */
-  maintenance: MaintenanceProgress | null;
+  waiting_for_embedding_model: number;
 }
 
 /** What system administrators see of indexing across the wiki (GLOSSARY "Indexing overview"). */
@@ -308,11 +308,9 @@ export interface IndexingOverview {
   delay_notice_minutes: number;
 }
 
-/** How many hubs answer by a provider, scan by it and are indexed by it: counts only, no hub (ADR-0008). */
+/** How many hubs answer by a provider and how many are indexed by it: counts only, no hub (ADR-0008). */
 export interface HubsByUse {
   answering: number;
-  /** A scan that follows the answering model counts for the answering model's provider. */
-  scan: number;
   embedding: number;
 }
 

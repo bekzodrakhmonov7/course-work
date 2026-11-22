@@ -30,7 +30,7 @@ function wikiWithProviders() {
       { name: "bge-m3", purpose: "embedding" },
     ],
     switched_on: true,
-    hubs: { answering: 1, scan: 0, embedding: 2 },
+    hubs: { answering: 1, embedding: 2 },
   };
   const acme: ProviderPublic = {
     name: "acme",
@@ -40,7 +40,7 @@ function wikiWithProviders() {
       { name: "acme-embed", purpose: "embedding" },
     ],
     switched_on: true,
-    hubs: { answering: 3, scan: 2, embedding: 1 },
+    hubs: { answering: 3, embedding: 1 },
   };
   return signedInFakeApi({
     currentUser: systemAdministrator(),
@@ -50,9 +50,9 @@ function wikiWithProviders() {
 }
 
 const rowOf = async (name: string) => (await screen.findByText(name)).closest("tr") as HTMLElement;
-/** The counts in a provider's row: answering, scan, indexed, in this order. */
+/** The counts in a provider's row: answering, indexed, in this order. */
 const countsIn = (row: HTMLElement) =>
-  ["Hubs answering by it", "Hubs scanning by it", "Hubs indexed by it"].map(
+  ["Hubs answering by it", "Hubs indexed by it"].map(
     (label) => within(row).getByLabelText(label).textContent
   );
 
@@ -65,11 +65,12 @@ describe("ProvidersPage", () => {
     expect(within(acme).getByText("acme-large (answering)")).toBeTruthy();
     expect(within(acme).getByText("acme-embed (embedding)")).toBeTruthy();
     expect(within(acme).getByText("Switched on")).toBeTruthy();
-    expect(countsIn(acme)).toEqual(["3", "2", "1"]);
+    expect(countsIn(acme)).toEqual(["3", "1"]);
 
     const local = await rowOf("local");
     expect(within(local).getByText("On-premises")).toBeTruthy();
-    expect(countsIn(local)).toEqual(["1", "0", "2"]);
+    expect(countsIn(local)).toEqual(["1", "2"]);
+    expect(screen.queryByText(/scanning/)).toBeNull();
 
     expect(screen.getByText(/registered in the installation's configuration/)).toBeTruthy();
     expect(screen.queryByText(/Tea|Secret recipes/)).toBeNull();
@@ -90,15 +91,18 @@ describe("ProvidersPage", () => {
     fireEvent.click(within(await rowOf("acme")).getByRole("button", { name: "Switch off" }));
     const dialog = within(await screen.findByRole("dialog"));
     expect(await dialog.findByText(/3 hubs answer by it/)).toBeTruthy();
-    expect(dialog.getByText(/2 hubs scan by it/)).toBeTruthy();
+    expect(dialog.queryByText(/scan/)).toBeNull();
     expect(dialog.getByText(/1 hub is indexed by it/)).toBeTruthy();
-    expect(dialog.getByText(/takes no question until its passages are rebuilt by the default embedding model/)).toBeTruthy();
+    expect(dialog.getByText(/takes no question while the provider is off/)).toBeTruthy();
+    expect(dialog.getByText(/nothing more is sent to acme, not even by indexing already under way/)).toBeTruthy();
+    expect(dialog.queryByText(/Tea|Secret recipes/)).toBeNull();
     expect(switchOff).not.toHaveBeenCalled();
 
     fireEvent.click(dialog.getByRole("button", { name: "Switch off" }));
 
     await vi.waitFor(() => expect(within(screen.getByText("acme").closest("tr")!).getByText("Switched off")).toBeTruthy());
-    expect(countsIn(await rowOf("acme"))).toEqual(["0", "0", "0"]);
+    // The hub indexed by it keeps its embedding model.
+    expect(countsIn(await rowOf("acme"))).toEqual(["0", "1"]);
     expect(switchOff).toHaveBeenCalledWith("acme");
   });
 
@@ -116,18 +120,20 @@ describe("ProvidersPage", () => {
     expect(within(await rowOf("acme")).getByText("Switched on")).toBeTruthy();
   });
 
-  it("switches a provider on again, saying that no hub changes, and leaves the counts at zero", async () => {
+  it("switches a provider on again, saying that no hub changes, and leaves the counts as they were", async () => {
     const api = wikiWithProviders();
     await api.providers.switchOff("acme");
     renderWithApi(<ProvidersPage />, api);
 
     fireEvent.click(within(await rowOf("acme")).getByRole("button", { name: "Switch on" }));
     const dialog = within(await screen.findByRole("dialog"));
-    expect(dialog.getByText(/No hub changes/)).toBeTruthy();
+    expect(dialog.getByText(/No hub's answering model changes/)).toBeTruthy();
+    expect(dialog.getByText(/take questions again on their own/)).toBeTruthy();
     fireEvent.click(dialog.getByRole("button", { name: "Switch on" }));
 
     await vi.waitFor(() => expect(within(screen.getByText("acme").closest("tr")!).getByText("Switched on")).toBeTruthy());
-    expect(countsIn(await rowOf("acme"))).toEqual(["0", "0", "0"]);
+    // The hub indexed by it keeps its embedding model.
+    expect(countsIn(await rowOf("acme"))).toEqual(["0", "1"]);
   });
 
   it("sends anyone but a system administrator away and loads nothing", async () => {

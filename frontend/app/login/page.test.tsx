@@ -120,6 +120,8 @@ describe("LoginPage", () => {
         // The lockout message stays where it was.
         expect(screen.getByText(LOCKED_OUT)).toBeTruthy();
 
+        // The minute starts in an effect; under load it may not have run yet, so let it before the clock moves.
+        await act(async () => {});
         act(() => {
           vi.advanceTimersByTime(59_000);
         });
