@@ -33,7 +33,8 @@ logger = logging.getLogger(__name__)
 DETAILS: dict[EventType, dict[str, type]] = {
     EventType.provider_switched_off: {"hubs_given_the_default": int},
     EventType.provider_switched_on: {},
-    EventType.limit_refused: {"limit": Limit},
+    # A question too long also gives its length, never its text.
+    EventType.limit_refused: {"limit": Limit, "length": int},
 }
 
 # The line each type writes to the application log.
@@ -45,7 +46,7 @@ LINES: dict[EventType, Callable[[SecurityEvent, str | None], str]] = {
         f"Provider {event.object_id!r} switched on by {by!r} at {event.occurred_at.isoformat()}"
     ),
     EventType.limit_refused: lambda event, by: (
-        f"Limit {event.details['limit']!r} refused a request from {event.source_address!r}"
+        f"Limit {event.details['limit']!r} refused a request{f' by {by!r}' if by else ''} from {event.source_address!r}"
         f" at {event.occurred_at.isoformat()}"
     ),
 }

@@ -54,6 +54,10 @@ class Settings(BaseSettings):
 
     # How many of the chat session's last exchanges the answering model receives with the question asked now.
     chat_exchanges_sent: int = Field(default=3, ge=0)
+    # The longest question, in characters; a longer one is refused before anything is searched (SR-12).
+    question_max_chars: int = Field(default=2000, gt=0)
+    # How many questions one person may post in 60 seconds, across hubs (SR-12).
+    questions_per_minute: int = Field(default=20, gt=0)
 
     # The configuration file that registers the providers and their models (see providers.example.toml). A
     # relative path is taken from the project root.

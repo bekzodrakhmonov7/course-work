@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createApiClient, parseSseLine } from "./client";
-import { ADDRESS_RATE, AI_NOTICE_CHANGED, AI_NOTICE_NOT_ACKNOWLEDGED, ApiError, deactivatedUserIn, describeError, isApiError } from "./errors";
+import { ADDRESS_RATE, AI_NOTICE_CHANGED, AI_NOTICE_NOT_ACKNOWLEDGED, ApiError, deactivatedUserIn, describeError, isApiError, QUESTION_LENGTH, QUESTION_RATE } from "./errors";
 
 type FetchMock = ReturnType<typeof vi.fn<typeof fetch>>;
 
@@ -303,6 +303,38 @@ describe("createApiClient: errors", () => {
         code: ADDRESS_RATE,
         retryAt: "2026-11-22T12:05:00Z",
       });
+    });
+
+    it("by questions per minute keeps how many were asked and puts in the time in the person's own time zone", async () => {
+      const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
+        jsonResponse(
+          {
+            detail: "You have asked 20 questions in the last minute. You can ask again at 12:05 UTC.",
+            code: "question_rate",
+            retry_at: "2026-11-22T12:05:00Z",
+          },
+          { status: 429, headers: { "Content-Type": "application/json", "Retry-After": "42" } }
+        )
+      );
+      const { client } = makeClient(fetchMock);
+
+      const err = await client.hubs.get("h1").catch((e) => e);
+      expect(err).toMatchObject({
+        status: 429,
+        message: "You have asked 20 questions in the last minute. You can ask again at 14:05.",
+        code: QUESTION_RATE,
+      });
+    });
+
+    it("of a question too long keeps the server's sentence, with no time to try again", async () => {
+      const detail = "A question can be at most 2,000 characters long. This one is 2,001.";
+      const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
+        jsonResponse({ detail, code: "question_length", retry_at: null }, { status: 422 })
+      );
+      const { client } = makeClient(fetchMock);
+
+      const err = await client.hubs.get("h1").catch((e) => e);
+      expect(err).toMatchObject({ status: 422, message: detail, code: QUESTION_LENGTH, retryAt: null });
     });
 
     it("of a code the client does not know keeps the server's sentence", async () => {
