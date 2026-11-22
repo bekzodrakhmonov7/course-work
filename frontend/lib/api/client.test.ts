@@ -175,6 +175,27 @@ describe("createApiClient: requests", () => {
     expect(lastRequest(fetchMock).url).toBe("/api/hubs/h1/question-records?end=not_found&from=2026-11-01&page=2");
   });
 
+  it("exports the hub's question records with the session, as a file named by the server", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(
+      async () =>
+        new Response("﻿id,asked_on\n", {
+          headers: {
+            "Content-Type": "text/csv; charset=utf-8",
+            "Content-Disposition": 'attachment; filename="question-records-h1.csv"',
+          },
+        })
+    );
+    const { client } = makeClient(fetchMock);
+
+    const { blob, filename } = await client.questionRecords.export("h1", "csv");
+
+    expect(filename).toBe("question-records-h1.csv");
+    expect(blob.type).toMatch(/^text\/csv/);
+    const { url, init } = lastRequest(fetchMock);
+    expect(url).toBe("/api/hubs/h1/question-records/export?format=csv");
+    expect(init.headers).toMatchObject({ Authorization: "Bearer tok-1" });
+  });
+
   it("approves a held version and rejects one with a note, with the session", async () => {
     const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => new Response(null, { status: 204 }));
     const { client } = makeClient(fetchMock);

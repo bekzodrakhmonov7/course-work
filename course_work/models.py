@@ -798,6 +798,8 @@ class SecurityEventType(str, enum.Enum):
     question_records_period_set = "question_records_period_set"
     # A hub administrator reading the hub's question records.
     question_records_viewed = "question_records_viewed"
+    # A hub administrator downloading the hub's question records.
+    question_records_exported = "question_records_exported"
     limit_refused = "limit_refused"
 
 
