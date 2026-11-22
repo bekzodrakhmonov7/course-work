@@ -791,6 +791,8 @@ class SecurityEventType(str, enum.Enum):
     # The periods; the period of question records is the AI notice's too.
     restoring_period_set = "restoring_period_set"
     question_records_period_set = "question_records_period_set"
+    # A hub administrator reading the hub's question records.
+    question_records_viewed = "question_records_viewed"
     limit_refused = "limit_refused"
 
 

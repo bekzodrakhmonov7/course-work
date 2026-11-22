@@ -12,6 +12,7 @@ from course_work.models import (
     InvitationStatus,
     ModelPolicy,
     NotFoundReason,
+    QuestionEnd,
     SecurityEventObject,
     SecurityEventOutcome,
     SecurityEventType,
@@ -617,6 +618,58 @@ class GapPublic(BaseModel):
     times_asked: int
     last_asked_on: date
     reason: NotFoundReason
+
+
+class FoundPassagePublic(BaseModel):
+    """A passage a question record found: its page or attachment, its title now, its version and its scores."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    page_id: UUID | None
+    attachment_id: UUID | None
+    title: str | None
+    version_id: UUID
+    version_number: int | None
+    distance: float | None
+    meaning_place: int | None
+    word_place: int | None
+
+
+class QuestionRecordPublic(BaseModel):
+    """A question record as a hub administrator is served it: the day it was asked, never the time of day, who asked
+    nor the chat session."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    asked_on: date
+    question: str
+    answer: str
+    end: QuestionEnd
+    reason: NotFoundReason | None
+    prompt_version: int | None
+    provider: str | None
+    location: str | None
+    model: str | None
+    search_ms: int | None
+    first_words_ms: int | None
+    total_ms: int
+    tokens_in: int | None
+    tokens_out: int | None
+    found: list[FoundPassagePublic]
+    named: list[int]
+    invented: list[int]
+
+
+class QuestionRecordsPage(BaseModel):
+    """A page of a hub's question records, newest first; `pages` is 0 when there are none."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    records: list[QuestionRecordPublic]
+    page: int
+    pages: int
+    total: int
 
 
 class DeletedPageInTree(BaseModel):

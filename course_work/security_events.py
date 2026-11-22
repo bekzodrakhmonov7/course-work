@@ -11,6 +11,7 @@ An event's network address is the request's, as the app sees it, unless the call
 
 import enum
 import logging
+from datetime import date
 from collections.abc import Callable
 from contextvars import ContextVar
 from typing import Any
@@ -23,7 +24,7 @@ from sqlalchemy.orm import Session
 
 from course_work.limits import Limit
 from course_work.models import SECURITY_EVENTS_APPEND_ONLY as APPEND_ONLY
-from course_work.models import Hub, SecurityEvent, User
+from course_work.models import Hub, QuestionEnd, SecurityEvent, User
 from course_work.models import SecurityEventObject as ObjectType
 from course_work.models import SecurityEventOutcome as Outcome
 from course_work.models import SecurityEventType as EventType
@@ -96,6 +97,8 @@ DETAILS: dict[EventType, dict[str, type]] = {
     EventType.held_version_rejected: _VERSION,
     EventType.restoring_period_set: {"days": int},
     EventType.question_records_period_set: {"days": int},
+    # The filters of the page read, never more.
+    EventType.question_records_viewed: {"end": QuestionEnd, "from": date, "to": date, "page": int},
     # A question too long also gives its length, never its text.
     EventType.limit_refused: {"limit": Limit, "length": int},
 }
@@ -210,7 +213,13 @@ def _details(event_type: EventType, details: dict[str, Any]) -> dict[str, Any]:
         expected = allowed[name]
         if not isinstance(value, expected) or (expected is int and isinstance(value, bool)):
             raise TypeError(f"the detail {name!r} of {event_type.value} is a {expected.__name__}")
-        kept[name] = value.value if isinstance(value, enum.Enum) else str(value) if isinstance(value, UUID) else value
+        if isinstance(value, enum.Enum):
+            value = value.value
+        elif isinstance(value, UUID):
+            value = str(value)
+        elif isinstance(value, date):
+            value = value.isoformat()
+        kept[name] = value
     return kept
 
 

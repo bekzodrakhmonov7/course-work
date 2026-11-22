@@ -100,6 +100,11 @@ export function canSeeGapReport(myRole: MyHubRole): boolean {
   return myRole.role === "admin" || myRole.role === "editor";
 }
 
+/** Hub administrators read the hub's question records, archived hub or not; editors and viewers do not. */
+export function canSeeQuestionRecords(myRole: MyHubRole): boolean {
+  return myRole.role === "admin";
+}
+
 /** Hub administrators have the hub's "needs attention" list, archived hub or not. */
 export function canSeeNeedsAttention(myRole: MyHubRole): boolean {
   return myRole.role === "admin";

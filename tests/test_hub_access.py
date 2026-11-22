@@ -57,6 +57,10 @@ TABLE = [
     ("administer", EDITOR, ANY, ANY, ANY, ANY, InsufficientHubRole, None),
     ("administer", VIEWER, ANY, ANY, ANY, ANY, InsufficientHubRole, None),
     ("administer", NONE, ANY, ANY, ANY, ANY, NotAMember, None),
+    ("read question records", ADMIN, ANY, ANY, ANY, ANY, OK, "no archive nor embedding model on reading records"),
+    ("read question records", EDITOR, ANY, ANY, ANY, ANY, InsufficientHubRole, None),
+    ("read question records", VIEWER, ANY, ANY, ANY, ANY, InsufficientHubRole, None),
+    ("read question records", NONE, ANY, ANY, ANY, ANY, NotAMember, None),
     ("attend to", ADMIN, False, ANY, ANY, ANY, OK, None),
     ("attend to", ADMIN, True, ANY, ANY, ANY, HubReadOnly, None),
     ("attend to", EDITOR, ANY, ANY, ANY, ANY, InsufficientHubRole, "hub role before the archive"),
@@ -90,7 +94,18 @@ TABLE = [
 ]
 
 ROLES = [ADMIN, EDITOR, VIEWER, NONE]
-ACTS = ["read", "change", "ask", "administer", "attend to", "list deleted", "dispose of", "read deleted", "restore deleted"]
+ACTS = [
+    "read",
+    "change",
+    "ask",
+    "administer",
+    "read question records",
+    "attend to",
+    "list deleted",
+    "dispose of",
+    "read deleted",
+    "restore deleted",
+]
 
 
 def _expected(act, role, archived, without, creator, by_hub_administrator):
@@ -148,6 +163,8 @@ async def _ask(wiki: Wiki, hub: _Hub, act: str, creator: bool, by_hub_administra
             return await access.ask(hub_id)
         case "administer":
             return await access.administer(hub_id)
+        case "read question records":
+            return await access.read_question_records(hub_id)
         case "attend to":
             return await access.attend_to(hub_id)
         case "list deleted":

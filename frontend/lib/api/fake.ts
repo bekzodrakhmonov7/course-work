@@ -31,6 +31,7 @@ import type {
   DeletedPagePublic,
   DeletedPageRead,
   Gap,
+  QuestionRecordPublic,
   HubDirectoryEntry,
   HubMemberPublic,
   HubMembershipPublic,
@@ -180,6 +181,11 @@ export interface FakeApiState {
   /** The gap report of each hub, by the hub's id, already grouped and ordered as the server serves it. Seed it: the fake keeps no question records. */
   gapReports: Record<string, Gap[]>;
   /**
+   * The question records of each hub, by the hub's id, newest first as the server serves them. Seed it: asking in the
+   * fake makes no record. Reading a page of them records its `question_records_viewed` event, as the server does.
+   */
+  questionRecords: Record<string, QuestionRecordPublic[]>;
+  /**
    * The registered providers, in the configuration's order, with the hubs using each. Seed it: the fake keeps no
    * hub's models. Switching a cloud provider off moves its counts to the first on-premises provider, the defaults'.
    */
@@ -316,6 +322,31 @@ export function fakeHub(overrides: Partial<HubPublic> = {}): HubPublic {
   };
 }
 
+/** A question record as the server serves it to a hub administrator: an answered question, unless overridden. */
+export function fakeQuestionRecord(overrides: Partial<QuestionRecordPublic> = {}): QuestionRecordPublic {
+  return {
+    id: nextId("record"),
+    asked_on: "2026-11-17",
+    question: "What is the handbook?",
+    answer: "The handbook [1].",
+    end: "answered",
+    reason: null,
+    prompt_version: 1,
+    provider: "local",
+    location: "on_premises",
+    model: "local-answering",
+    search_ms: 12,
+    first_words_ms: 340,
+    total_ms: 1200,
+    tokens_in: null,
+    tokens_out: null,
+    found: [],
+    named: [],
+    invented: [],
+    ...overrides,
+  };
+}
+
 /** The answer to a question that ends "not found", as the server streams it: the sentence alone, with no sources. */
 export function notFoundAnswer(hubName: string): ChatStreamEvent[] {
   return [{ type: "token", content: `I couldn't find an answer to this in the "${hubName}" hub.` }, { type: "done" }];
@@ -359,7 +390,7 @@ export function answerNamingNoPassage(text: string): ChatStreamEvent[] {
 }
 
 /** The version of the AI notice, as the server has it now. */
-const AI_NOTICE_VERSION = 1;
+const AI_NOTICE_VERSION = 2;
 
 /** The AI notice as the server words it, with the period `keptDays`. */
 export function fakeAiNotice(keptDays: number, acknowledged: boolean): AiNotice {
@@ -371,8 +402,9 @@ export function fakeAiNotice(keptDays: number, acknowledged: boolean): AiNotice 
       "Answers are written by an AI from this hub's pages. They can be wrong or miss something. Before you act on " +
         "anything important, open the source under the answer or ask a person.",
       `Every question and its answer are kept as a record for ${keptDays} days, even if you delete the chat.`,
-      "The hub's editors and hub administrators may read questions to improve the documentation; your name is never " +
-        "shown beside a question. System administrators see only how many questions you asked.",
+      "The hub's administrators may read questions and answers to improve the documentation, and its editors the " +
+        "questions that went unanswered; your name is never shown beside a question. System administrators see only " +
+        "how many questions you asked.",
       "Records are used to improve the documentation and the assistant, never to judge you.",
       "Do not put anything personal in a question.",
     ],
@@ -483,6 +515,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     indexing: {},
     hurried: 0,
     gapReports: {},
+    questionRecords: {},
     providers: [],
     securityEvents: [],
     setUpSession: false,
@@ -1571,6 +1604,40 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
       read: async (hubId) => {
         if (requireMember(hubId).role === "viewer") throw new ApiError("Insufficient hub role", 403);
         return [...(state.gapReports[hubId] ?? [])];
+      },
+    },
+    questionRecords: {
+      list: async (hubId, filters = {}) => {
+        const member = requireMember(hubId);
+        if (member.role !== "admin") throw new ApiError("Insufficient hub role", 403);
+        const page = filters.page ?? 1;
+        const matching = (state.questionRecords[hubId] ?? []).filter(
+          (r) =>
+            (!filters.end || r.end === filters.end) &&
+            (!filters.from || r.asked_on >= filters.from) &&
+            (!filters.to || r.asked_on <= filters.to)
+        );
+        const by = requireUser();
+        const details: Record<string, string | number> = { page };
+        for (const name of ["end", "from", "to"] as const) if (filters[name]) details[name] = filters[name];
+        state.securityEvents.push({
+          occurred_at: new Date().toISOString(),
+          type: "question_records_viewed",
+          actor: { id: by.id, name: by.full_name || by.email, email: by.email },
+          actor_email: null,
+          object_type: null,
+          object_id: null,
+          hub: { id: hubId, name: hub(hubId).name },
+          outcome: "success",
+          source_address: "127.0.0.1",
+          details,
+        });
+        return {
+          records: structuredClone(matching.slice((page - 1) * 50, page * 50)),
+          page,
+          pages: Math.ceil(matching.length / 50),
+          total: matching.length,
+        };
       },
     },
     needsAttention: {
