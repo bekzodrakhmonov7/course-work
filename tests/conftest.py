@@ -29,7 +29,7 @@ from sqlalchemy import text
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from course_work.database import Base
+from course_work.database import ENGINE_OPTIONS, Base
 from course_work.deps import attachment_limits
 from course_work.models import Hub, User
 from course_work.services.attachments import Attachments
@@ -86,7 +86,7 @@ async def empty_schema():
         await connection.execute(text(f'CREATE SCHEMA "{schema}"'))
     # `public` stays on the path: the vector type lives there.
     engine = create_async_engine(
-        TEST_DATABASE_URL, connect_args={"server_settings": {"search_path": f"{schema},public"}}
+        TEST_DATABASE_URL, connect_args={"server_settings": {"search_path": f"{schema},public"}}, **ENGINE_OPTIONS
     )
     try:
         yield engine

@@ -206,8 +206,9 @@ async def stream_chat_response(
         event = ChatStreamEvent(type="done", message_id=assistant_msg.id, grounded=grounded, model=label)
         yield f"data: {event.model_dump_json()}\n\n"
 
-    except Exception:
-        logger.exception("Chat streaming error")
+    except Exception as exc:
+        # The type only, as for the answering model: a message or traceback may quote the question or the answer.
+        logger.error("Chat streaming error: %s", type(exc).__name__)
         record.end = QuestionEnd.failed
         yield f"data: {json.dumps({'type': 'error', 'content': 'An internal error occurred. Please try again.'})}\n\n"
     finally:
@@ -217,10 +218,13 @@ async def stream_chat_response(
             # A stopped or failed answer, whose numbers were not read yet, is read as far as it arrived.
             if record.named is None and record.end != QuestionEnd.not_found:
                 record.named, record.invented = passage_numbers(record.answer, len(record.found))
-            await session.rollback()  # a failure may have left the transaction unusable
-            record.kept_until = asked_at + timedelta(days=await kept_days(session))
-            session.add(record)
-            await session.commit()
+            try:
+                await session.rollback()  # a failure may have left the transaction unusable
+                record.kept_until = asked_at + timedelta(days=await kept_days(session))
+                session.add(record)
+                await session.commit()
+            except Exception as exc:
+                logger.error("The question record could not be kept: %s", type(exc).__name__)
 
 
 @router.get("/sessions", response_model=list[ChatSessionPublic])
