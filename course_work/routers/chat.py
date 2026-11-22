@@ -200,7 +200,7 @@ async def stream_chat_response(
             named = [sources[n - 1].model_copy(update={"number": n}) for n in record.named]
             sent_sources = [source.model_dump(mode="json") for source in named]
             grounded = bool(record.named)
-            record.end = QuestionEnd.answered
+            record.end = QuestionEnd.unsupported if record.invented else QuestionEnd.answered
         assistant_msg = ChatMessage(
             session_id=chat_session.id,
             role=ChatMessageRole.assistant,
