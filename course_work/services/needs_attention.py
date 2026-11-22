@@ -24,7 +24,7 @@ from course_work.models import (
     WorkState,
     newest_version_number,
 )
-from course_work.services.content_scan import Fragment, described, record_decision
+from course_work.services.content_scan import Fragment, ScannedVersion, record_decision
 from course_work.services.indexing import (
     IndexStatus,
     index_statuses_of_attachments,
@@ -152,8 +152,8 @@ async def approve(session: AsyncSession, hub_id: UUID, version_id: UUID, *, by: 
     await session.execute(
         _held_work_of(version_id).values(state=WorkState.queued, approved=True, attempts=0, due_at=now)
     )
+    await record_decision(session, _scanned(entry, hub_id), approved=True, by=by)
     await session.commit()
-    record_decision(_described(entry), hub_id, "approved", by.email, now)
 
 
 async def reject(
@@ -184,8 +184,8 @@ async def reject(
             .where(Page.id == entry.page_id)
             .values(content=newest.content if newest is not None else "", updated_at=Page.updated_at)
         )
+    await record_decision(session, _scanned(entry, hub_id), approved=False, by=by)
     await session.commit()
-    record_decision(_described(entry), hub_id, "rejected", by.email, now)
 
 
 async def _on_the_list(session: AsyncSession, hub_id: UUID, version_id: UUID, state: IndexStatus) -> Entry:
@@ -224,5 +224,5 @@ def _held_work_of(version_id: UUID) -> Update:
     )
 
 
-def _described(entry: Entry) -> str:
-    return described(entry.version_number, entry.page_id, entry.attachment_id)
+def _scanned(entry: Entry, hub_id: UUID) -> ScannedVersion:
+    return ScannedVersion(entry.version_id, entry.version_number, entry.page_id, entry.attachment_id, hub_id)

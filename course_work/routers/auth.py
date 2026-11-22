@@ -36,6 +36,8 @@ from course_work.schemas import (
     UserPublic,
 )
 from course_work.security import create_access_token, hash_password, verify_password
+from course_work import security_events
+from course_work.security_events import EventType, ObjectType, SignInFailure
 from course_work.services.lockouts import LockedOut, Lockouts
 from course_work.services.pages import restorable_days
 from course_work.services.password_resets import PasswordResets
@@ -95,6 +97,7 @@ async def login(
         # Refused before the user or the password is looked at; a check still
         # runs, so the answer takes about as long as any other.
         verify_password(form_data.password, _NOBODYS_PASSWORD_HASH)
+        await lockouts.record_refused_sign_in(email=email)
         raise LockedOut()
 
     user = await session.scalar(select(User).where(User.email == email.lower()))
@@ -104,7 +107,8 @@ async def login(
         form_data.password, user.password_hash if user else _NOBODYS_PASSWORD_HASH
     )
     if user is None or not password_is_right:
-        await lockouts.record_failed_sign_in(email=email)
+        reason = SignInFailure.no_account if user is None else SignInFailure.wrong_password
+        await lockouts.record_failed_sign_in(email=email, user=user, reason=reason)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect email or password",
@@ -112,23 +116,26 @@ async def login(
         )
     if not user.is_active:
         # Counted, so that a deactivated user's address locks out like any other.
-        await lockouts.record_failed_sign_in(email=email)
+        await lockouts.record_failed_sign_in(email=email, user=user, reason=SignInFailure.deactivated)
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="User is disabled")
     recovery_codes_left = new_browser_token = None
-    if not (
+    remembered = bool(
         remembered_browser_token
         and await two_step_sign_in.is_remembered_browser(user, token=remembered_browser_token)
-    ):
+    )
+    if not remembered:
         try:
             recovery_codes_left = await two_step_sign_in.check_at_sign_in(user, code=code)
         except WrongCode:
-            await lockouts.record_failed_sign_in(email=email)
+            await lockouts.record_failed_sign_in(email=email, user=user, reason=SignInFailure.wrong_code)
             raise WrongCodeAtSignIn() from None
         # Only after a code from the authenticator: a recovery code remembers nothing.
         if remember_browser and user.has_authenticator and recovery_codes_left is None:
             new_browser_token = await two_step_sign_in.remember_browser(user)
     for_set_up_only = await two_step_sign_in.set_up_is_due(user)
-    await lockouts.record_successful_sign_in(email=email)
+    await lockouts.record_successful_sign_in(
+        user=user, recovery_code=recovery_codes_left is not None, remembered_browser=remembered
+    )
     return SignInToken(
         access_token=create_access_token(user.id, for_set_up_only=for_set_up_only),
         recovery_codes_left=recovery_codes_left,
@@ -207,6 +214,9 @@ async def change_own_password(
     await forget_remembered_browsers(session, current_user)
     # The count of failed sign-ins goes with it, as on a successful sign-in.
     await lockouts.end_lockout_of(current_user)
+    await security_events.record(
+        session, EventType.password_changed, actor=current_user, object=(ObjectType.user, current_user.id)
+    )
     await session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
@@ -321,6 +331,9 @@ async def forget_all_browsers(
 ) -> Response:
     """Forgets all remembered browsers of the signed-in user: each is asked for a code at its next sign-in."""
     await forget_remembered_browsers(session, current_user)
+    await security_events.record(
+        session, EventType.remembered_browsers_forgotten, actor=current_user, object=(ObjectType.user, current_user.id)
+    )
     await session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
@@ -334,11 +347,13 @@ async def _proving(user: User, lockouts: Lockouts) -> AsyncIterator[None]:
     """
     email = user.email
     if await lockouts.is_locked_out(email=email):
+        await lockouts.record_refused_sign_in(email=email, user=user, in_session=True)
         raise LockedOut()
     try:
         yield
-    except (WrongCurrentPassword, WrongCode):
-        await lockouts.record_failed_sign_in(email=email)
+    except (WrongCurrentPassword, WrongCode) as wrong:
+        reason = SignInFailure.wrong_password if isinstance(wrong, WrongCurrentPassword) else SignInFailure.wrong_code
+        await lockouts.record_failed_sign_in(email=email, user=user, reason=reason, in_session=True)
         raise
 
 

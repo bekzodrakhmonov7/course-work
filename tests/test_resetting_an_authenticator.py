@@ -5,7 +5,7 @@ Over the HTTP API, as tests/test_two_step_sign_in.py, whose helpers these tests 
 
 from uuid import uuid4
 
-from tests.api import WikiClient, add_system_administrator, add_user, auth_header, signed_in
+from tests.api import WikiClient, add_system_administrator, add_user, auth_header, security_events, signed_in
 from tests.test_recovery_codes import add_user_with_recovery_codes
 from tests.test_remembered_browsers import sign_in as sign_in_from_browser
 from tests.test_two_step_sign_in import CODE_NEEDED, WRONG_CODE, begin_set_up, code_of, complete_set_up, sign_in
@@ -15,7 +15,6 @@ from tests.test_two_step_sign_in_requirement import (
     me,
     require_of_everyone,
 )
-from tests.wiki import warnings_naming
 
 
 async def reset(client: WikiClient, header: dict, user_id: str):
@@ -91,7 +90,7 @@ async def test_only_a_system_administrator_resets_and_not_their_own(client):
     assert (await sign_in(client, "root@example.com", code=code_of(client, root_secret))).status_code == 200
 
 
-async def test_resetting_a_user_without_an_authenticator_changes_nothing_and_says_so(client, mailer, caplog):
+async def test_resetting_a_user_without_an_authenticator_changes_nothing_and_says_so(client, mailer):
     root = signed_in(await add_system_administrator(client, "root@example.com"))
     omar = signed_in(await add_user(client, "omar@example.com"))
     # A set-up that is pending is not an authenticator, and a reset leaves it pending.
@@ -102,17 +101,16 @@ async def test_resetting_a_user_without_an_authenticator_changes_nothing_and_say
     assert response.status_code == 409, response.text
     assert response.json() == {"detail": "This user has no authenticator set up.", "code": "no_authenticator"}
     assert mailer.sent == []
-    assert warnings_naming(caplog, "reset") == []
+    assert await security_events(client, type="authenticator_reset") == []
     assert (await complete_set_up(client, omar, code_of(client, secret))).status_code == 200
 
 
-async def test_the_user_is_emailed_that_a_system_administrator_reset_their_authenticator_and_it_is_logged(
-    client, mailer, caplog
+async def test_the_user_is_emailed_that_a_system_administrator_reset_their_authenticator_and_it_is_recorded(
+    client, mailer
 ):
     root = signed_in(await add_system_administrator(client, "root@example.com"))
     nina, secret, _ = await add_user_with_recovery_codes(client, "nina@example.com")
     mailer.sent.clear()
-    caplog.clear()
 
     await reset(client, root, await id_of(client, nina))
 
@@ -123,7 +121,12 @@ async def test_the_user_is_emailed_that_a_system_administrator_reset_their_authe
     assert "If this was not you, tell a system administrator." in email.text
     assert "If this was not you, tell a system administrator." in email.html
     assert secret not in email.text + email.html
-    assert warnings_naming(caplog, "reset") == ["Authenticator of 'nina@example.com' reset by 'root@example.com'"]
+    [reset_event] = await security_events(client, type="authenticator_reset")
+    assert (reset_event["actor"]["email"], reset_event["object_id"], reset_event["details"]) == (
+        "root@example.com",
+        await id_of(client, nina),
+        {},
+    )
 
 
 async def test_the_list_of_users_says_who_has_an_authenticator_and_a_pending_set_up_does_not_count(client):

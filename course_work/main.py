@@ -9,6 +9,7 @@ from fastapi.responses import JSONResponse
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
 
+from course_work import security_events as security_event_records
 from course_work.config import get_settings
 from course_work.database import AsyncSessionLocal
 from course_work.hub_access import HubAccessRefused, HubNotFound
@@ -94,6 +95,7 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
     app.add_middleware(SlowAPIMiddleware)
+    app.middleware("http")(security_event_records.remember_source_address)
 
     @app.middleware("http")
     async def add_security_headers(request: Request, call_next):
@@ -125,7 +127,18 @@ def create_app() -> FastAPI:
 
     @app.exception_handler(HubAccessRefused)
     async def hub_access_refused_handler(request: Request, exc: HubAccessRefused):
-        # An act refused in a hub: 404 for a hub that does not exist, 403 for every other refusal.
+        # An act refused in a hub: 404 for a hub that does not exist, 403 for every other refusal, which is a security
+        # event kept although the request's transaction rolls back.
+        if not isinstance(exc, HubNotFound) and exc.act is not None:
+            await security_event_records.record_alone(
+                request.app.state.sessions,
+                security_event_records.EventType.hub_access_refused,
+                actor_id=exc.user_id,
+                object=(security_event_records.ObjectType.hub, exc.hub_id),
+                hub=exc.hub_id,
+                outcome=security_event_records.Outcome.refused,
+                details={"act": exc.act, "refusal": type(exc).__name__},
+            )
         return JSONResponse(status_code=404 if isinstance(exc, HubNotFound) else 403, content={"detail": str(exc)})
 
     @app.exception_handler(attachment_rules.AttachmentError)

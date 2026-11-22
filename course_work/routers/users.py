@@ -4,9 +4,11 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from course_work import security_events
 from course_work.deps import get_db, get_two_step_sign_in, require_admin
 from course_work.models import User
 from course_work.schemas import UserAdminUpdate, UserPublic
+from course_work.security_events import EventType, ObjectType
 from course_work.services.two_step_sign_in import TwoStepSignIn, forget_remembered_browsers
 
 router = APIRouter(prefix="/users", tags=["users"])
@@ -43,18 +45,31 @@ async def update_user(
                 detail="System administrators cannot change their own global role",
             )
 
-    changed_fields: list[str] = []
+    name_changed = payload.full_name is not None and payload.full_name != user.full_name
+    activity_changed = payload.is_active is not None and payload.is_active != user.is_active
     if payload.full_name is not None:
         user.full_name = payload.full_name
-        changed_fields.append("full_name")
     if payload.is_active is not None:
         user.is_active = payload.is_active
         if not user.is_active:
             await forget_remembered_browsers(session, user)
-        changed_fields.append("is_active")
     if payload.role is not None and payload.role != user.role:
+        await security_events.record(
+            session,
+            EventType.global_role_changed,
+            actor=current_user,
+            object=(ObjectType.user, user.id),
+            details={"before": user.role, "after": payload.role},
+        )
         user.role = payload.role
-        changed_fields.append("role")
+    if name_changed or activity_changed:
+        await security_events.record(
+            session,
+            EventType.account_changed,
+            actor=current_user,
+            object=(ObjectType.user, user.id),
+            details={"name_changed": name_changed or None, "active": user.is_active if activity_changed else None},
+        )
 
     await session.commit()
     await session.refresh(user)
@@ -80,4 +95,4 @@ async def reset_authenticator(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="System administrators cannot reset their own authenticator",
         )
-    await two_step_sign_in.reset(user, by=current_user.email)
+    await two_step_sign_in.reset(user, by=current_user)

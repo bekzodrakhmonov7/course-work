@@ -10,7 +10,13 @@ import { Select } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import { Table, Tbody, Td, Th, Thead, Tr } from "@/components/ui/table";
 import { useResource } from "@/components/ui/use-resource";
-import type { SecurityEventFilters, SecurityEventOutcome, SecurityEventPublic, SecurityEventType } from "@/lib/api";
+import type {
+  SecurityEventFilters,
+  SecurityEventObject,
+  SecurityEventOutcome,
+  SecurityEventPublic,
+  SecurityEventType,
+} from "@/lib/api";
 import { howMany } from "@/lib/deleted-pages";
 import { canSeeAdminArea } from "@/lib/permissions";
 import { displayName, parseApiDate } from "@/lib/utils";
@@ -18,13 +24,48 @@ import { displayName, parseApiDate } from "@/lib/utils";
 const TYPES: Record<SecurityEventType, string> = {
   provider_switched_off: "Provider switched off",
   provider_switched_on: "Provider switched on",
+  sign_in_succeeded: "Signed in",
+  sign_in_failed: "Sign-in failed",
+  lockout_started: "Lockout started",
+  unlock_link_sent: "Unlock link sent",
+  unlock_link_used: "Unlock link used",
+  authenticator_set_up: "Authenticator set up",
+  authenticator_moved: "Authenticator moved",
+  authenticator_turned_off: "Authenticator turned off",
+  authenticator_reset: "Authenticator reset",
+  recovery_code_used: "Recovery code used",
+  recovery_codes_renewed: "New recovery codes",
+  remembered_browsers_forgotten: "Remembered browsers forgotten",
+  two_step_sign_in_requirement_set: "Two-step sign-in requirement set",
+  remembered_browsers_period_set: "Period of remembered browsers set",
+  invitation_sent: "Invitation sent",
+  invitation_resent: "Invitation sent again",
+  invitation_revoked: "Invitation revoked",
+  invitation_accepted: "Invitation accepted",
+  password_reset_link_sent: "Reset link sent",
+  password_reset: "Password reset",
+  password_changed: "Password changed",
+  account_changed: "Account changed",
+  global_role_changed: "Global role changed",
+  hub_created: "Hub created",
+  hub_archived: "Hub archived",
+  hub_brought_back: "Hub brought back",
+  hub_role_given: "Hub role given",
+  member_removed: "Member removed",
+  hub_model_changed: "Hub model changed",
+  hub_access_refused: "Access refused in a hub",
+  content_flagged: "Content flagged",
+  held_version_approved: "Held version approved",
+  held_version_rejected: "Held version rejected",
+  restoring_period_set: "Period of restoring set",
+  question_records_period_set: "Period of question records set",
 };
 const OUTCOMES: Record<SecurityEventOutcome, string> = {
   success: "Success",
   failure: "Failure",
   refused: "Refused",
 };
-const OBJECTS = { provider: "Provider", hub: "Hub", user: "User" } as const;
+const OBJECTS: Record<SecurityEventObject, string> = { provider: "Provider", hub: "Hub", user: "User", invitation: "Invitation", page_version: "Page version", attachment_version: "Attachment version" };
 
 /** The start of a local day, as the server reads a moment; the day after it for the end of a period. */
 const startOf = (day: string, daysLater = 0) => {

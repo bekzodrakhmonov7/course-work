@@ -8,7 +8,7 @@ import re
 
 from sqlalchemy import text
 
-from tests.api import LOCKED_OUT, PASSWORD, WRONG_PASSWORD, WikiClient, add_user, auth_header, from_elsewhere, signed_in
+from tests.api import LOCKED_OUT, PASSWORD, WRONG_PASSWORD, WikiClient, add_user, auth_header, from_elsewhere, security_events, signed_in
 from tests.test_two_step_sign_in import (
     CODE_NEEDED,
     WRONG_CODE,
@@ -18,7 +18,6 @@ from tests.test_two_step_sign_in import (
     complete_set_up,
     sign_in,
 )
-from tests.wiki import warnings_naming
 
 # Well-formed, and nobody's.
 NOT_A_RECOVERY_CODE = "AAAA-AAAA-AAAA-AAAA"
@@ -94,12 +93,11 @@ async def test_after_a_recovery_code_the_authenticator_and_the_other_nine_codes_
     assert left == [8, 7, 6, 5, 4, 3, 2, 1, 0]
 
 
-async def test_the_user_is_emailed_that_a_recovery_code_was_used_and_how_many_are_left_and_it_is_logged(
-    client, mailer, caplog
+async def test_the_user_is_emailed_that_a_recovery_code_was_used_and_how_many_are_left_and_it_is_recorded(
+    client, mailer
 ):
     _, _, codes = await add_user_with_recovery_codes(client, "nina@example.com")
     mailer.sent.clear()
-    caplog.clear()
 
     await sign_in(client, "nina@example.com", code=codes[0])
 
@@ -109,7 +107,9 @@ async def test_the_user_is_emailed_that_a_recovery_code_was_used_and_how_many_ar
     assert "9 recovery codes are left." in email.text and "9 recovery codes are left." in email.html
     assert "If this was not you, tell a system administrator." in email.text
     assert all(code not in email.text + email.html for code in codes)
-    assert warnings_naming(caplog, "nina@example.com") == ["Recovery code used to sign in as 'nina@example.com', 9 left"]
+    signed_in_with, used = (await security_events(client))[:2]
+    assert (used["type"], used["actor"]["email"], used["details"]) == ("recovery_code_used", "nina@example.com", {"left": 9})
+    assert (signed_in_with["type"], signed_in_with["details"]) == ("sign_in_succeeded", {"recovery_code": True})
 
     for code in codes[1:9]:
         await sign_in(client, "nina@example.com", code=code)

@@ -1,10 +1,12 @@
 """The command on the server that resets a user's authenticator, run against the wiki the HTTP tests use."""
 
 import pytest
+from sqlalchemy import select
 
 from course_work import reset_authenticator as command
+from course_work.models import User
 from course_work.reset_authenticator import Refused, reset_authenticator
-from tests.api import WikiClient, add_user, auth_header, signed_in
+from tests.api import WikiClient, add_user, auth_header, security_events, signed_in
 from tests.test_recovery_codes import add_user_with_recovery_codes
 from tests.test_remembered_browsers import sign_in as sign_in_from_browser
 from tests.test_two_step_sign_in import CODE_NEEDED, WRONG_CODE, begin_set_up, code_of, complete_set_up, sign_in
@@ -13,7 +15,11 @@ from tests.test_two_step_sign_in_requirement import (
     me,
     require_of_everyone,
 )
-from tests.wiki import warnings_naming
+
+
+async def id_of(client: WikiClient, email: str) -> str:
+    async with client.sessions() as session:
+        return str(await session.scalar(select(User.id).where(User.email == email)))
 
 
 async def run_command(client: WikiClient, email: str) -> str:
@@ -66,10 +72,9 @@ async def test_the_address_is_matched_without_regard_to_letter_case(client):
     assert (await sign_in(client, "nina@example.com")).status_code == 200
 
 
-async def test_the_user_is_emailed_as_after_a_system_administrators_reset_and_it_is_logged(client, mailer, caplog):
+async def test_the_user_is_emailed_as_after_a_system_administrators_reset_and_it_is_recorded(client, mailer):
     await add_user_with_recovery_codes(client, "nina@example.com")
     mailer.sent.clear()
-    caplog.clear()
 
     await run_command(client, "nina@example.com")
 
@@ -77,12 +82,16 @@ async def test_the_user_is_emailed_as_after_a_system_administrators_reset_and_it
     assert email.to == "nina@example.com"
     assert email.subject == "A system administrator reset the authenticator of your account at Course Work Wiki"
     assert "The authenticator and the recovery codes you had no longer work." in email.text
-    assert warnings_naming(caplog, "reset") == [
-        "Authenticator of 'nina@example.com' reset by 'the command on the server'"
-    ]
+    [reset] = await security_events(client, type="authenticator_reset")
+    assert (reset["actor"], reset["object_id"], reset["details"], reset["source_address"]) == (
+        None,
+        await id_of(client, "nina@example.com"),
+        {"by_command": True},
+        None,
+    )
 
 
-async def test_an_unknown_address_is_refused_and_nothing_changes(client, mailer, caplog):
+async def test_an_unknown_address_is_refused_and_nothing_changes(client, mailer):
     _, secret, _ = await add_user_with_recovery_codes(client, "nina@example.com")
     mailer.sent.clear()
 
@@ -90,12 +99,12 @@ async def test_an_unknown_address_is_refused_and_nothing_changes(client, mailer,
         await run_command(client, "nobody@example.com")
 
     assert mailer.sent == []
-    assert warnings_naming(caplog, "reset") == []
+    assert await security_events(client, type="authenticator_reset") == []
     assert (await sign_in(client, "nina@example.com")).json() == CODE_NEEDED
     assert (await sign_in(client, "nina@example.com", code=code_of(client, secret))).status_code == 200
 
 
-async def test_a_user_without_an_authenticator_is_refused_and_a_pending_set_up_stays_pending(client, mailer, caplog):
+async def test_a_user_without_an_authenticator_is_refused_and_a_pending_set_up_stays_pending(client, mailer):
     omar = signed_in(await add_user(client, "omar@example.com"))
     secret = (await begin_set_up(client, omar)).json()["secret"]
 
@@ -103,7 +112,7 @@ async def test_a_user_without_an_authenticator_is_refused_and_a_pending_set_up_s
         await run_command(client, "omar@example.com")
 
     assert mailer.sent == []
-    assert warnings_naming(caplog, "reset") == []
+    assert await security_events(client, type="authenticator_reset") == []
     assert (await complete_set_up(client, omar, code_of(client, secret))).status_code == 200
 
 

@@ -13,7 +13,9 @@ from sqlalchemy import case, delete, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from course_work import security_events
 from course_work.models import FailedSignIns, UnlockLink, User
+from course_work.security_events import EventType, ObjectType, Outcome, SignInFailure
 from course_work.security import hash_link_token, new_link_token
 from course_work.services.mail import Mailer, MailError, link_email
 
@@ -94,15 +96,21 @@ class Lockouts:
         )
         return locked_until is not None and locked_until > self._now()
 
-    async def record_failed_sign_in(self, *, email: str) -> None:
+    async def record_failed_sign_in(
+        self, *, email: str, user: User | None, reason: SignInFailure, in_session: bool = False
+    ) -> None:
         """Count a failed sign-in for the address; the fifth in a row inside the window starts a lockout.
 
         During a lockout nothing changes: attempts do not extend it. Records
-        that no longer matter, of any address, are removed on the way. Commits.
+        that no longer matter, of any address, are removed on the way. The
+        failure is a security event of `user`, or of the address as typed when
+        it is nobody's, and so is the start of a lockout. Commits.
         """
-        email, now = email.lower(), self._now()
+        await self._record_failure(email, user, reason, in_session)
+        given, email, now = email, email.lower(), self._now()
         if len(email) > _LONGEST_ADDRESS:
             # It is nobody's address, and there is nowhere to keep it.
+            await self._session.commit()
             return
         await self._session.execute(
             delete(FailedSignIns).where(
@@ -126,19 +134,46 @@ class Lockouts:
             )
             .returning(FailedSignIns.locked_until)
         )
-        await self._session.commit()
         if started_lockout_until is not None:
-            # %r: the address is whatever was typed, line breaks included.
-            logger.warning(
-                "Lockout: sign-in is closed for %r until %s after %d failed sign-ins in a row",
-                email,
-                started_lockout_until.isoformat(),
-                FAILED_SIGN_INS_FOR_A_LOCKOUT,
+            await security_events.record(
+                self._session,
+                EventType.lockout_started,
+                actor_email=given,
+                outcome=Outcome.refused,
+                details={"failed_sign_ins": FAILED_SIGN_INS_FOR_A_LOCKOUT},
             )
+        await self._session.commit()
 
-    async def record_successful_sign_in(self, *, email: str) -> None:
-        """Forget the failed sign-ins of the address: the next failure is the first again. Commits."""
-        await self._forget_failed_sign_ins(email)
+    async def record_refused_sign_in(self, *, email: str, user: User | None = None, in_session: bool = False) -> None:
+        """Record, as a security event, that sign-in, or proving who one is inside a session, was refused because the
+        address is locked out. It is not counted. Commits."""
+        await self._record_failure(email, user, SignInFailure.locked_out, in_session)
+        await self._session.commit()
+
+    async def _record_failure(self, email: str, user: User | None, reason: SignInFailure, in_session: bool) -> None:
+        await security_events.record(
+            self._session,
+            EventType.sign_in_failed,
+            actor=user,
+            actor_email=email[:_LONGEST_ADDRESS],
+            object=user and (ObjectType.user, user.id),
+            outcome=Outcome.refused if reason is SignInFailure.locked_out else Outcome.failure,
+            details={"reason": reason, "in_session": in_session or None},
+        )
+
+    async def record_successful_sign_in(
+        self, *, user: User, recovery_code: bool = False, remembered_browser: bool = False
+    ) -> None:
+        """Forget the failed sign-ins of the user's address: the next failure is the first again. The sign-in is a
+        security event, saying whether a recovery code or a remembered browser stood in for a code. Commits."""
+        await security_events.record(
+            self._session,
+            EventType.sign_in_succeeded,
+            actor=user,
+            object=(ObjectType.user, user.id),
+            details={"recovery_code": recovery_code or None, "remembered_browser": remembered_browser or None},
+        )
+        await self._forget_failed_sign_ins(user.email)
         await self._session.commit()
 
     async def _forget_failed_sign_ins(self, email: str) -> None:
@@ -170,10 +205,8 @@ class Lockouts:
         if user is None or not user.is_active:
             raise UnlockLinkNotValid()
         await self.end_lockout_of(user)
-        email = user.email
+        await security_events.record(self._session, EventType.unlock_link_used, actor=user, object=(ObjectType.user, user.id))
         await self._session.commit()
-        # A warning, as the start of a lockout is: the application sets up no logging, so INFO is never written.
-        logger.warning("Unlock link used: sign-in is open again for %r", email)
 
     async def request_unlock_link(self, *, email: str) -> None:
         """Email the active user with this address an unlock link, if the address is locked out now.
@@ -223,6 +256,9 @@ class Lockouts:
                 insert(UnlockLink)
                 .values(user_id=user.id, **current_link)
                 .on_conflict_do_update(index_elements=[UnlockLink.user_id], set_=current_link)
+            )
+            await security_events.record(
+                self._session, EventType.unlock_link_sent, actor=user, object=(ObjectType.user, user.id)
             )
             to = user.email
             await self._session.commit()

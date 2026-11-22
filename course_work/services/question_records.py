@@ -11,7 +11,9 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import aliased
 
+from course_work import security_events
 from course_work.models import AiNoticeAcknowledgment, QuestionRecord, QuestionRecordsPeriod, User
+from course_work.security_events import EventType
 
 logger = logging.getLogger(__name__)
 
@@ -38,14 +40,14 @@ async def set_kept_days(session: AsyncSession, days: int, *, by: User) -> None:
     A record already made keeps the time it was given. The caller has checked
     that `by` is a system administrator and that `days` is within its bounds.
     """
-    email = by.email
     await session.execute(
         insert(QuestionRecordsPeriod)
         .values(id=_ID, days=days)
         .on_conflict_do_update(index_elements=[QuestionRecordsPeriod.id], set_={"days": days})
     )
+    # The AI notice's period too, which everyone acknowledges again.
+    await security_events.record(session, EventType.question_records_period_set, actor=by, details={"days": days})
     await session.commit()
-    logger.warning("Period of keeping question records set to %d days by %r", days, email)
 
 
 async def remove_past_their_time(session: AsyncSession, now: datetime) -> None:

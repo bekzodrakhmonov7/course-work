@@ -7,7 +7,6 @@ its embedding model and is without it while the provider is off. Switching it on
 provider "local" and a cloud provider "cloud", whose fakes record every text they are given.
 """
 
-import logging
 
 import pytest
 from sqlalchemy import delete
@@ -235,6 +234,7 @@ async def test_each_switch_is_recorded_as_a_security_event_with_who_and_when(cli
     events = [
         {key: event[key] for key in ("type", "object_id", "outcome", "details")} | {"by": event["actor"]["email"]}
         for event in read.json()["events"]
+        if event["type"].startswith("provider_")
     ]
     assert events == [
         {"type": "provider_switched_on", "object_id": "cloud", "outcome": "success", "details": {}, "by": "admin@example.com"},
@@ -246,21 +246,18 @@ async def test_each_switch_is_recorded_as_a_security_event_with_who_and_when(cli
             "by": "admin@example.com",
         },
     ]
-    on, off = (event["occurred_at"] for event in read.json()["events"])
+    on, off = (event["occurred_at"] for event in read.json()["events"] if event["type"].startswith("provider_"))
     assert off < on
 
 
 async def test_switching_off_gives_each_hub_that_answered_by_it_the_default_with_a_record_and_switching_on_none(
-    client, caplog
+    client,
 ):
     tea, coffee = await _hubs_of_the_cloud(client)
-    caplog.set_level(logging.WARNING)
-    caplog.clear()
+    before = len(await _records(client))
 
     await client.post("/admin/providers/cloud/switch-off", headers=tea.admin)
-    at = client.clock.now.isoformat()
-    switched_off = _records(caplog)
-    caplog.clear()
+    switched_off = (await _records(client))[before:]
     await client.post("/admin/providers/cloud/switch-off", headers=tea.admin)
     await client.post("/admin/providers/cloud/switch-on", headers=tea.admin)
 
@@ -272,13 +269,12 @@ async def test_switching_off_gives_each_hub_that_answered_by_it_the_default_with
                 "before": "cloud/cloud-answering",
                 "after": "installation_default",
                 "by": "admin@example.com",
-                "at": at,
             }
             for hub in (tea, coffee)
         ),
         key=lambda record: record["hub_id"],
     )
-    assert _records(caplog) == []
+    assert len(await _records(client)) == before + 2
     for hub in (tea, coffee):
         assert _in_use((await _models(hub)).json())["answering"] == LOCAL_ANSWERING
 

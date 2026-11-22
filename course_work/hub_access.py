@@ -6,7 +6,9 @@ raises the first refusal its act meets. Nothing is written, flushed or committed
 nothing is remembered between calls.
 """
 
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from functools import wraps
 from uuid import UUID
 
 from sqlalchemy import exists, select
@@ -19,7 +21,27 @@ from course_work.services.pages import DeletedPage, PageNotFound, Pages
 
 
 class HubAccessRefused(Exception):
-    """The act is refused. `str()` of it is the sentence shown to the user."""
+    """The act is refused. `str()` of it is the sentence shown to the user.
+
+    Raised by an act of `HubAccess`, it names the act, the hub and the user asked for, for its security event."""
+
+    act: str | None = None
+    hub_id: UUID | None = None
+    user_id: UUID | None = None
+
+
+def _act[Act: Callable[..., Awaitable]](method: Act) -> Act:
+    """An act of `HubAccess`: a refusal it raises names it, the hub and the user, the outermost act called."""
+
+    @wraps(method)
+    async def asking(self: "HubAccess", hub_id: UUID, *args, **kwargs):
+        try:
+            return await method(self, hub_id, *args, **kwargs)
+        except HubAccessRefused as refused:
+            refused.act, refused.hub_id, refused.user_id = method.__name__, hub_id, self._user_id
+            raise
+
+    return asking
 
 
 class HubNotFound(HubAccessRefused):
@@ -128,10 +150,12 @@ class HubAccess:
         # Whether a hub's embedding model is available.
         self._model_giver = model_giver
 
+    @_act
     async def read(self, hub_id: UUID) -> Access:
         """Read the hub, its pages, their versions and its attachments: any member."""
         return await self._member(hub_id)
 
+    @_act
     async def change(self, hub_id: UUID) -> Access:
         """Change pages and attachments: an editor or hub administrator, in a hub that is not archived.
 
@@ -141,6 +165,7 @@ class HubAccess:
         _require_not_archived(access.hub)
         return access
 
+    @_act
     async def dispose_of(self, hub_id: UUID, page_id: UUID) -> DisposingAccess:
         """Move or delete the page: as `change`, then the page in view in the hub (`PageNotFound`),
         then its creator or a hub administrator (ADR 0012). The archive is checked before the page.
@@ -154,11 +179,13 @@ class HubAccess:
             raise NotCreatorOrHubAdministrator()
         return DisposingAccess(**vars(access), page=page)
 
+    @_act
     async def list_deleted(self, hub_id: UUID) -> DeletedPagesAccess:
         """List the deleted pages: an editor or hub administrator, archived hub or not."""
         access = await self._changer(hub_id)
         return DeletedPagesAccess(**vars(access))
 
+    @_act
     async def read_deleted(self, hub_id: UUID, page_id: UUID) -> DeletedPageAccess:
         """Read a deleted page: a member who may restore it, archived hub or not.
 
@@ -172,12 +199,14 @@ class HubAccess:
             raise PageNotFound()
         return deleted_access
 
+    @_act
     async def restore_deleted(self, hub_id: UUID, page_id: UUID) -> DeletedPageAccess:
         """Restore a deleted page: as `read_deleted`, then a hub that is not archived."""
         access = await self.read_deleted(hub_id, page_id)
         _require_not_archived(access.hub)
         return access
 
+    @_act
     async def ask(self, hub_id: UUID) -> Access:
         """Start a chat session or ask a question: any member, in a hub that is not archived, then not without its
         embedding model."""
@@ -188,6 +217,7 @@ class HubAccess:
             raise HubWithoutEmbeddingModel()
         return access
 
+    @_act
     async def administer(self, hub_id: UUID) -> Access:
         """Manage the members and settings of the hub: a hub administrator."""
         access = await self._member(hub_id)
@@ -195,10 +225,12 @@ class HubAccess:
             raise InsufficientHubRole()
         return access
 
+    @_act
     async def read_gap_report(self, hub_id: UUID) -> Access:
         """Read the hub's gap report: an editor or hub administrator, archived hub or not, with its embedding model or not."""
         return await self._changer(hub_id)
 
+    @_act
     async def attend_to(self, hub_id: UUID) -> Access:
         """Take a version off the "needs attention" list, approve or reject a held one, or change the hub's model
         policy and models: a hub administrator, in a hub that is not archived.
