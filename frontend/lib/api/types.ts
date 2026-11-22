@@ -230,6 +230,8 @@ export interface HubMembershipPublic {
   hub_id: string;
   user_id: string;
   role: HubRole;
+  /** Who gave the present hub role, at `updated_at`; null when not known. */
+  granted_by: string | null;
   created_at: string;
   updated_at: string;
 }

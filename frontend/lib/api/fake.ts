@@ -436,7 +436,7 @@ export function fakeAiNotice(keptDays: number, acknowledged: boolean): AiNotice 
 
 /** A membership to seed `state.members` with: the user has this hub role in the hub. */
 export function fakeMembership(hubId: string, userId: string, role: HubRole = "viewer"): HubMembershipPublic {
-  return { hub_id: hubId, user_id: userId, role, created_at: now(), updated_at: now() };
+  return { hub_id: hubId, user_id: userId, role, granted_by: null, created_at: now(), updated_at: now() };
 }
 
 export function fakePage(overrides: Partial<PagePublic> = {}): PagePublic {
@@ -991,8 +991,14 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     const found =
       state.users.find((u) => u.email === email.toLowerCase()) ??
       raise(new ApiError("No user has this email address.", 404));
-    if (!found.is_active) throw new ApiError("A deactivated user cannot be added to a hub.", 400);
-    return found;
+    return notDeactivated(found);
+  };
+  /** The user a hub administrator gives a hub role by user id. */
+  const userToAdd = (userId: string): UserPublic =>
+    notDeactivated(state.users.find((u) => u.id === userId) ?? raise(notFound("User")));
+  const notDeactivated = (user: UserPublic): UserPublic => {
+    if (!user.is_active) throw new ApiError("A deactivated user cannot be added to a hub.", 400);
+    return user;
   };
   /** A membership as the list of members carries it: with the member's name and email address. */
   const member = (membership: HubMembershipPublic): HubMemberPublic => {
@@ -1010,10 +1016,14 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         throw new ApiError(LAST_ACTIVE_HUB_ADMINISTRATOR, 400);
       }
       existing.role = role;
+      existing.granted_by = requireSignedIn().id;
       existing.updated_at = now();
       return existing;
     }
-    const created: HubMembershipPublic = { hub_id: hubId, user_id: userId, role, created_at: now(), updated_at: now() };
+    const created: HubMembershipPublic = {
+      ...fakeMembership(hubId, userId, role),
+      granted_by: requireSignedIn().id,
+    };
     state.members.push(created);
     return created;
   };
@@ -1478,7 +1488,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         const user =
           payload.email !== undefined
             ? userToAddByEmail(payload.email)
-            : state.users.find((u) => u.id === payload.user_id) ?? raise(notFound("User"));
+            : userToAdd(payload.user_id);
         return member(setHubRole(hubId, user.id, payload.role));
       },
       removeMember: async (hubId, userId) => (requireHubAdministrator(hubId), removeMember(hubId, userId)),

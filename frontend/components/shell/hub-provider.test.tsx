@@ -51,7 +51,7 @@ describe("HubProvider", () => {
       hubs: [hub],
       pages: [fakePage({ hub_id: hub.id, title: "Intro" })],
     });
-    api.state.members.push({ hub_id: hub.id, user_id: user.id, role: "editor", created_at: "", updated_at: "" });
+    api.state.members.push(fakeMembership(hub.id, user.id, "editor"));
 
     renderWithApi(
       <HubProvider hubId={hub.id}>

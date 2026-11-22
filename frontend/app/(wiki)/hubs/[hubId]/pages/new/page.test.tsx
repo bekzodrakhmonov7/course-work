@@ -3,7 +3,7 @@ import "@/test/tiptap-polyfills";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import type { HubRole } from "@/lib/api";
-import { fakeHub, fakePage, fakeUser } from "@/lib/api/fake";
+import { fakeHub, fakeMembership, fakePage, fakeUser } from "@/lib/api/fake";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
 import { WikiProviders, WikiSidebar } from "@/components/shell";
 import HubLayout from "../../layout";
@@ -45,8 +45,8 @@ function renderAsMember(role: HubRole, search = "") {
   params.hubId = hub.id;
   query = new URLSearchParams(search);
   const { api, user } = signedInFakeApi({ hubs: [hub], pages, users: [author] });
-  api.state.members.push({ hub_id: hub.id, user_id: user.id, role, created_at: "", updated_at: "" });
-  api.state.members.push({ hub_id: hub.id, user_id: author.id, role: "editor", created_at: "", updated_at: "" });
+  api.state.members.push(fakeMembership(hub.id, user.id, role));
+  api.state.members.push(fakeMembership(hub.id, author.id, "editor"));
   // The sidebar stands beside the route; once a page is open, the route is that page's, drawn as nothing here.
   const route = () => (
     <WikiProviders>

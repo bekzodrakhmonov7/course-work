@@ -2,7 +2,7 @@
 
 from httpx import AsyncClient
 
-from tests.hubs import assign_member_by_email, create_hub, hub_roles
+from tests.hubs import assign_member, assign_member_by_email, create_hub, hub_roles
 from tests.api import add_first_system_administrator, add_user
 from tests.test_auth_hubs_pages import (  # noqa: F401  (client and fake_storage are fixtures)
     auth_header,
@@ -18,7 +18,7 @@ async def _hub_led_by_a_user(client: AsyncClient) -> dict:
     The first registrant, a system administrator, created the hub and is not a member of it.
     "newcomer" is a user who is not a member either.
     """
-    await add_first_system_administrator(client, "root@example.com")
+    root = await add_first_system_administrator(client, "root@example.com")
     root_token = await login(client, "root@example.com")
     lead = await add_user(client, "lead@example.com")
     newcomer = await add_user(client, "newcomer@example.com")
@@ -26,6 +26,7 @@ async def _hub_led_by_a_user(client: AsyncClient) -> dict:
     lead_token = await login(client, "lead@example.com")
     return {
         "hub_id": hub["id"],
+        "root": root,
         "root_token": root_token,
         "lead": lead,
         "lead_token": lead_token,
@@ -121,6 +122,21 @@ async def test_a_deactivated_user_is_not_added_by_email_address(client: AsyncCli
     assert await hub_roles(client, lead_token, hub_id) == {ctx["lead"]["id"]: "admin"}
 
 
+async def test_a_deactivated_user_is_not_added_by_user_id_either(client: AsyncClient):
+    ctx = await _hub_led_by_a_user(client)
+    hub_id, lead_token = ctx["hub_id"], ctx["lead_token"]
+    deactivated = await client.patch(
+        f"/users/{ctx['newcomer']['id']}", headers=auth_header(ctx["root_token"]), json={"is_active": False}
+    )
+    assert deactivated.status_code == 200, deactivated.text
+
+    refused = await assign_member(client, lead_token, hub_id, ctx["newcomer"]["id"], "viewer")
+
+    assert refused.status_code == 400, refused.text
+    assert refused.json()["detail"] == "A deactivated user cannot be added to a hub."
+    assert await hub_roles(client, lead_token, hub_id) == {ctx["lead"]["id"]: "admin"}
+
+
 async def test_the_list_of_members_carries_each_members_name_and_email_address(client: AsyncClient):
     ctx = await _hub_led_by_a_user(client)
     hub_id, lead_token = ctx["hub_id"], ctx["lead_token"]
@@ -140,6 +156,21 @@ async def test_the_list_of_members_carries_each_members_name_and_email_address(c
     newcomer_token = await login(client, "newcomer@example.com")
     for token in (newcomer_token, ctx["root_token"]):
         assert (await client.get(members_url, headers=auth_header(token))).status_code == 403
+
+
+async def test_each_membership_says_who_gave_its_hub_role(client: AsyncClient):
+    ctx = await _hub_led_by_a_user(client)
+    hub_id, lead_token = ctx["hub_id"], ctx["lead_token"]
+
+    added = await assign_member_by_email(client, lead_token, hub_id, "newcomer@example.com", "viewer")
+    assert added.json()["granted_by"] == ctx["lead"]["id"]
+    listed = await client.get(f"/hubs/{hub_id}/members", headers=auth_header(lead_token))
+
+    # The system administrator gave the first hub administrator theirs, creating the hub.
+    assert {m["user_id"]: m["granted_by"] for m in listed.json()} == {
+        ctx["lead"]["id"]: ctx["root"]["id"],
+        ctx["newcomer"]["id"]: ctx["lead"]["id"],
+    }
 
 
 async def test_a_request_names_the_user_by_id_or_by_email_address_not_both_and_not_neither(client: AsyncClient):

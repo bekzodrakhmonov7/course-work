@@ -26,7 +26,7 @@ function renderAsMember(role: HubRole) {
   const hub = fakeHub({ name: "Docs" });
   params.hubId = hub.id;
   const { api, user } = signedInFakeApi({ hubs: [hub] });
-  api.state.members.push({ hub_id: hub.id, user_id: user.id, role, created_at: "", updated_at: "" });
+  api.state.members.push(fakeMembership(hub.id, user.id, role));
   renderWithApi(
     <WikiProviders>
       <HubLayout>

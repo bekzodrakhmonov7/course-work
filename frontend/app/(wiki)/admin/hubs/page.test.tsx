@@ -2,7 +2,7 @@ import "@/test/dialog-polyfills";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { ApiError, type HubRole, type UserPublic } from "@/lib/api";
-import { fakeHub, fakeHubModels, fakeUser, type FakeApi } from "@/lib/api/fake";
+import { fakeHub, fakeHubModels, fakeMembership, fakeUser, type FakeApi } from "@/lib/api/fake";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
 import { HubListProvider } from "@/components/shell/hub-list-provider";
 import HubDirectoryPage from "./page";
@@ -24,7 +24,7 @@ const systemAdministrator = () => fakeUser({ email: "root@example.com", full_nam
 const NO_ADMINISTRATOR = "No active hub administrator";
 
 function addMember(api: FakeApi, hubId: string, user: UserPublic, role: HubRole) {
-  api.state.members.push({ hub_id: hubId, user_id: user.id, role, created_at: "", updated_at: "" });
+  api.state.members.push(fakeMembership(hubId, user.id, role));
 }
 
 /** The page inside the list of the signed-in user's hubs, which the sidebar and the dashboard read. */

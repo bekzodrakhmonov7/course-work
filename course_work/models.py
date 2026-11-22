@@ -270,6 +270,9 @@ class HubMembership(TimestampMixin, Base):
     role: Mapped[HubRole] = mapped_column(
         Enum(HubRole, name="hub_role"), default=HubRole.viewer, server_default=HubRole.viewer.value
     )
+    # Who gave the member their present hub role: a hub administrator, or a system administrator naming one. None for a
+    # role given before this was kept, or by a user since erased.
+    granted_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
 
 
 class PeriodOfRestoring(Base):

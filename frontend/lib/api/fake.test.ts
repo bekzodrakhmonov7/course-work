@@ -142,7 +142,7 @@ describe("createFakeApi: who may do what, as the server decides it", () => {
     const outsider = fakeUser({ email: "out@example.com" });
     const hub = fakeHub({ name: "Docs" });
     const api = createFakeApi({ users: [hubAdministrator, systemAdministrator, outsider], hubs: [hub] });
-    api.state.members.push({ hub_id: hub.id, user_id: hubAdministrator.id, role: "admin", created_at: "", updated_at: "" });
+    api.state.members.push(fakeMembership(hub.id, hubAdministrator.id, "admin"));
     const as = (user: typeof outsider) => {
       api.state.currentUser = user;
       return api;
@@ -279,6 +279,10 @@ describe("createFakeApi: who may do what, as the server decides it", () => {
     }
     outsider.is_active = false;
     await expect(api.hubs.assignMember(hub.id, { email: "out@example.com", role: "viewer" })).rejects.toMatchObject({
+      status: 400,
+      message: "A deactivated user cannot be added to a hub.",
+    });
+    await expect(api.hubs.assignMember(hub.id, { user_id: outsider.id, role: "viewer" })).rejects.toMatchObject({
       status: 400,
       message: "A deactivated user cannot be added to a hub.",
     });

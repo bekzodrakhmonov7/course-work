@@ -7,12 +7,22 @@ from sqlalchemy import ColumnElement, SQLColumnExpression, exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from course_work import security_events
-from course_work.models import HubMembership, HubRole, User
+from course_work.models import Hub, HubMembership, HubRole, User
 from course_work.security_events import EventType, ObjectType
 
 LAST_ACTIVE_HUB_ADMINISTRATOR = (
     "This is the hub's last active hub administrator. Name another hub administrator first."
 )
+
+
+async def lock_hub(session: AsyncSession, hub_id: UUID) -> None:
+    """Hold the hub's row until the session's transaction ends, so that changes of its hub administrators happen one
+    after another: one that would leave the hub without an active one sees any other committed first.
+
+    The lock leaves the hub's key alone, so rows that point at the hub, its pages and its events, are written meanwhile.
+    """
+    await session.execute(select(Hub.id).where(Hub.id == hub_id).with_for_update(key_share=True))
+
 
 def active_hub_administrator_exists(
     hub_id: UUID | SQLColumnExpression[UUID], *, other_than: UUID | None = None
@@ -61,6 +71,18 @@ async def get_user_to_add_by_email(session: AsyncSession, email: str) -> User:
     user = await session.scalar(select(User).where(User.email == email.lower()))
     if user is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No user has this email address.")
+    return _not_deactivated(user)
+
+
+async def get_user_to_add(session: AsyncSession, user_id: UUID) -> User:
+    """The user a hub administrator gives a hub role by user id: 404 for an unknown user, 400 for a deactivated one."""
+    user = await session.get(User, user_id)
+    if user is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    return _not_deactivated(user)
+
+
+def _not_deactivated(user: User) -> User:
     if not user.is_active:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="A deactivated user cannot be added to a hub."
@@ -87,7 +109,8 @@ async def make_hub_administrator(session: AsyncSession, hub_id: UUID, user_id: U
 async def _give_hub_role(
     session: AsyncSession, hub_id: UUID, user_id: UUID, role: HubRole, *, by: User, by_system_administrator: bool
 ) -> HubMembership:
-    membership = await session.get(HubMembership, {"hub_id": hub_id, "user_id": user_id})
+    await lock_hub(session, hub_id)
+    membership = await session.get(HubMembership, {"hub_id": hub_id, "user_id": user_id}, populate_existing=True)
     before = membership and membership.role
     if membership is None:
         membership = HubMembership(hub_id=hub_id, user_id=user_id)
@@ -99,6 +122,7 @@ async def _give_hub_role(
     ):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=LAST_ACTIVE_HUB_ADMINISTRATOR)
     membership.role = role
+    membership.granted_by = by.id
     await security_events.record(
         session,
         EventType.hub_role_given,
@@ -119,7 +143,8 @@ async def remove_member(session: AsyncSession, hub_id: UUID, user_id: UUID, *, b
     A deactivated hub administrator is not an active one, so they can always be removed.
     The caller has checked that the hub exists and that the request is allowed.
     """
-    membership = await session.get(HubMembership, {"hub_id": hub_id, "user_id": user_id})
+    await lock_hub(session, hub_id)
+    membership = await session.get(HubMembership, {"hub_id": hub_id, "user_id": user_id}, populate_existing=True)
     if membership is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Member not found")
     if membership.role == HubRole.admin and not await has_active_hub_administrator(

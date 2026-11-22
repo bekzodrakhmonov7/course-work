@@ -16,6 +16,7 @@ from course_work.hub_administrators import (
     active_hub_administrator_exists,
     get_user_to_name_hub_administrator,
     has_active_hub_administrator,
+    lock_hub,
     make_hub_administrator,
 )
 from course_work.models import Hub, HubMembership, HubRole, User
@@ -225,6 +226,7 @@ async def name_hub_administrator(
     The only way the global role reaches into a hub (ADR 0008).
     """
     await get_hub_or_404(session, hub_id)
+    await lock_hub(session, hub_id)
     if await has_active_hub_administrator(session, hub_id):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,

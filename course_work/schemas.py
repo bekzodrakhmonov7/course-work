@@ -384,6 +384,8 @@ class HubMembershipPublic(BaseModel):
     hub_id: UUID
     user_id: UUID
     role: HubRole
+    # Who gave the present hub role, which they gave at `updated_at`; None when not known.
+    granted_by: UUID | None
     created_at: datetime
     updated_at: datetime
 

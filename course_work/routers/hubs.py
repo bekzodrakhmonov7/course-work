@@ -21,6 +21,7 @@ from course_work.services.ai.model_giver import (
     switched_off,
 )
 from course_work.hub_administrators import (
+    get_user_to_add,
     get_user_to_add_by_email,
     get_user_to_name_hub_administrator,
     give_hub_role,
@@ -69,7 +70,9 @@ async def create_hub(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(refused)) from refused
     session.add(hub)
     await session.flush()
-    session.add(HubMembership(hub_id=hub.id, user_id=hub_administrator.id, role=HubRole.admin))
+    session.add(
+        HubMembership(hub_id=hub.id, user_id=hub_administrator.id, role=HubRole.admin, granted_by=current_user.id)
+    )
     # Security events, kept with the creation (SR-14).
     await security_events.record(
         session,
@@ -207,7 +210,7 @@ async def assign_hub_member(
     hub_access: HubAccess = Depends(get_hub_access),
     current_user: User = Depends(get_current_user),
 ) -> HubMemberPublic:
-    """Give a hub role to a user: a new member by exact email address, or anyone by user id.
+    """Give a hub role to a user who is not deactivated: a new member by exact email address, or anyone by user id.
 
     A hub administrator needs no list of users to add a member (ADR 0008).
     """
@@ -215,9 +218,7 @@ async def assign_hub_member(
     if payload.email is not None:
         user = await get_user_to_add_by_email(session, payload.email)
     else:
-        user = await session.get(User, payload.user_id)
-        if user is None:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+        user = await get_user_to_add(session, payload.user_id)
     return HubMemberPublic.of(await give_hub_role(session, hub_id, user.id, payload.role, by=current_user), user)
 
 
