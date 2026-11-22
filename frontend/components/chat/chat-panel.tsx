@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { ChatMessagePublic } from "@/lib/api";
 import { useAuth } from "@/components/auth-provider";
+import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { Spinner } from "@/components/ui/spinner";
 import { ErrorBanner } from "@/components/ui/error-banner";
@@ -225,6 +226,18 @@ export function ChatPanel({
           </p>
         ) : (
           <form onSubmit={handleSubmit} className="max-w-3xl mx-auto">
+            {aiNotice?.readFailed && (
+              <div role="alert" className="mb-3">
+                <ErrorBanner
+                  message="Could not load the AI notice, so no question can be asked yet."
+                  action={
+                    <Button size="sm" variant="secondary" type="button" onClick={aiNotice.reread}>
+                      Try again
+                    </Button>
+                  }
+                />
+              </div>
+            )}
             {aiNotice?.due && (
               <AiNoticePanel
                 notice={aiNotice.due}

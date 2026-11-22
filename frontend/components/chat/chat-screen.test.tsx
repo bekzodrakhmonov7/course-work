@@ -54,6 +54,7 @@ function renderChat({
   acknowledged = true,
   keptDays = 365,
   noticeReadAfter,
+  noticeReadFailsOnce = false,
   questionMaxChars,
 }: {
   archived: boolean;
@@ -69,6 +70,8 @@ function renderChat({
   keptDays?: number;
   /** Holds the reading of the AI notice until it settles. */
   noticeReadAfter?: Promise<void>;
+  /** Whether the first reading of the AI notice fails, as when the network is down. */
+  noticeReadFailsOnce?: boolean;
   /** The longest question the installation sets. */
   questionMaxChars?: number;
 }) {
@@ -81,6 +84,13 @@ function renderChat({
     api.aiNotice.read = async () => {
       await noticeReadAfter;
       return read();
+    };
+  }
+  if (noticeReadFailsOnce) {
+    const read = api.aiNotice.read;
+    api.aiNotice.read = async () => {
+      api.aiNotice.read = read;
+      throw new Error("network down");
     };
   }
   api.state.providers = [
@@ -820,6 +830,47 @@ describe("ChatScreen", () => {
       expect(box.disabled).toBe(false);
       expect(box.value).toBe("What is a team?");
       expect(screen.getByText(isShortLine)).toBeTruthy();
+    });
+
+    it('says the notice could not be read over a disabled question box, and "Try again" shows it', async () => {
+      renderChat({ archived: false, open: true, acknowledged: false, noticeReadFailsOnce: true });
+
+      const alert = await screen.findByText("Could not load the AI notice, so no question can be asked yet.");
+      expect(alert.closest("[role=alert]")).toBeTruthy();
+      expect((screen.getByPlaceholderText("Ask anything...") as HTMLTextAreaElement).disabled).toBe(true);
+      expect(screen.queryByText(/AI answers may be wrong/)).toBeNull();
+
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+
+      expect(await screen.findByRole("region", { name: "Before you ask" })).toBeTruthy();
+      expect(screen.queryByText(/Could not load the AI notice/)).toBeNull();
+      expect((screen.getByPlaceholderText("Ask anything...") as HTMLTextAreaElement).disabled).toBe(true);
+    });
+
+    it("says the notice could not be read again after a question refused for want of an acknowledgment, the box disabled and no short line", async () => {
+      const { api, user } = renderChat({ archived: false, open: true });
+      await questionBox();
+      api.state.aiNoticeNotAcknowledgedBy.push(user.id);
+      const read = api.aiNotice.read;
+      let finishReading!: () => void;
+      const held = new Promise<void>((resolve) => (finishReading = resolve));
+      api.aiNotice.read = async () => {
+        api.aiNotice.read = read;
+        await held;
+        throw new Error("network down");
+      };
+
+      await ask("What is a team?");
+
+      // While it is read again, the acknowledgment made before no longer lets a question be asked.
+      await waitFor(() =>
+        expect((screen.getByPlaceholderText("Ask anything...") as HTMLTextAreaElement).disabled).toBe(true)
+      );
+      expect(screen.queryByText(isShortLine)).toBeNull();
+      finishReading();
+      expect(await screen.findByText("Could not load the AI notice, so no question can be asked yet.")).toBeTruthy();
+      expect((screen.getByPlaceholderText("Ask anything...") as HTMLTextAreaElement).disabled).toBe(true);
+      expect(screen.queryByText(isShortLine)).toBeNull();
     });
 
     it("shows a user who acknowledged it no notice", async () => {

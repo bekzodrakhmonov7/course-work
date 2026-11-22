@@ -12,6 +12,8 @@ export interface AiNoticeHandle {
   due: AiNotice | null;
   /** Whether the user may type a question: the notice is read and acknowledged. */
   mayAsk: boolean;
+  /** Whether the notice could not be read: no question can be asked until `reread` reads it. */
+  readFailed: boolean;
   /** "I understand". */
   acknowledge: () => Promise<boolean>;
   acknowledging: boolean;
@@ -23,27 +25,34 @@ export interface AiNoticeHandle {
 
 /**
  * The AI notice of the signed-in user: read once the chat opens, and acknowledged by them. A notice that cannot be
- * read leaves the question box enabled: the server refuses the question anyway, and says why.
+ * read keeps the question box disabled until `reread` reads it.
  */
 export function useAiNotice(): AiNoticeHandle {
   const api = useApi();
-  const [notice, setNotice] = useState<AiNotice | null>(null);
-  const [read, setRead] = useState(false);
+  const [lastRead, setLastRead] = useState<AiNotice | null>(null);
+  const [status, setStatus] = useState<"reading" | "read" | "failed">("reading");
   const [reading, setReading] = useState(0);
   const reread = useCallback(() => setReading((n) => n + 1), []);
 
   useEffect(() => {
     if (!api) return;
     let current = true;
+    setStatus("reading");
     api.aiNotice
       .read()
-      .then((n) => current && setNotice(n))
-      .catch(() => undefined)
-      .finally(() => current && setRead(true));
+      .then((n) => {
+        if (!current) return;
+        setLastRead(n);
+        setStatus("read");
+      })
+      .catch(() => current && setStatus("failed"));
     return () => {
       current = false;
     };
   }, [api, reading]);
+
+  // Only the notice as last read: while it is read again, or when that failed, the one before covers no question.
+  const notice = status === "read" ? lastRead : null;
 
   const action = useAsyncAction(
     useCallback(async () => {
@@ -55,7 +64,7 @@ export function useAiNotice(): AiNoticeHandle {
         if (isApiError(err) && err.code === AI_NOTICE_CHANGED) reread();
         throw err;
       }
-      setNotice((n) => n && { ...n, acknowledged: true });
+      setLastRead((n) => n && { ...n, acknowledged: true });
     }, [api, notice, reread]),
     { fallback: "Could not record that you read the notice." }
   );
@@ -64,7 +73,8 @@ export function useAiNotice(): AiNoticeHandle {
   return {
     notice,
     due,
-    mayAsk: read && !due,
+    mayAsk: notice !== null && !due,
+    readFailed: status === "failed",
     acknowledge: action.run,
     acknowledging: action.pending,
     error: action.error,
