@@ -157,10 +157,24 @@ async def test_the_start_of_a_lockout_is_a_security_event_with_the_address_as_ty
     assert (started["actor"], started["actor_email"], started["details"]) == (
         None,
         "Nobody@example.com",
-        {"failed_sign_ins": 5},
+        {"failed_sign_ins": 5, "locked_until": "2026-11-17T09:45:00+00:00"},
     )
     refused = await security_events(client, type="sign_in_failed", outcome="refused")
     assert [event["details"]["reason"] for event in refused] == ["locked_out", "locked_out"]
+
+
+async def test_the_lockout_of_a_users_address_names_the_user_and_when_it_ends(client, clock):
+    await add_user(client, "nina@example.com")
+    clock.pass_(minutes=5)
+
+    await fail(client, "Nina@example.com", 5)
+
+    [started] = await security_events(client, type="lockout_started")
+    assert (started["actor"]["email"], started["object_type"], started["details"]) == (
+        "nina@example.com",
+        "user",
+        {"failed_sign_ins": 5, "locked_until": "2026-11-17T09:50:00+00:00"},
+    )
 
 
 async def test_recording_a_failed_sign_in_removes_the_records_that_no_longer_matter(client, sessions, clock):

@@ -6,14 +6,14 @@ their page or attachment as it is now.
 """
 
 import csv
+import enum
 import io
 import json
 from dataclasses import dataclass, fields
 from datetime import UTC, date, datetime, time, timedelta
-from math import ceil
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import Select, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from course_work.models import (
@@ -25,8 +25,11 @@ from course_work.models import (
     QuestionEnd,
     QuestionRecord,
 )
+from course_work.paging import PER_PAGE, in_period, page_of
 
-PER_PAGE = 50
+class ExportFormat(str, enum.Enum):
+    csv = "csv"
+    json = "json"
 
 
 @dataclass(frozen=True)
@@ -77,45 +80,44 @@ class RecordsPage:
     total: int
 
 
+def _kept(hub_id: UUID, now: datetime) -> Select:
+    """The hub's records still kept at `now`, newest first: one whose period has passed is no longer served, though
+    the worker may not have removed it yet."""
+    return (
+        select(QuestionRecord)
+        .where(QuestionRecord.hub_id == hub_id, QuestionRecord.kept_until > now)
+        .order_by(QuestionRecord.asked_at.desc(), QuestionRecord.id.desc())
+    )
+
+
 async def records_page(
     session: AsyncSession,
     hub_id: UUID,
     *,
+    now: datetime,
     end: QuestionEnd | None = None,
     from_: date | None = None,
     to: date | None = None,
     page: int = 1,
 ) -> RecordsPage:
-    """The hub's records, newest first, `PER_PAGE` a page: those that ended `end`, asked from the UTC day `from_` to
-    the UTC day `to`, both included."""
-    conditions = [QuestionRecord.hub_id == hub_id]
-    if end is not None:
-        conditions.append(QuestionRecord.end == end)
-    if from_ is not None:
-        conditions.append(QuestionRecord.asked_at >= _start_of(from_))
-    if to is not None:
-        conditions.append(QuestionRecord.asked_at < _start_of(to + timedelta(days=1)))
-    total = await session.scalar(select(func.count()).select_from(QuestionRecord).where(*conditions))
-    records = list(
-        await session.scalars(
-            select(QuestionRecord)
-            .where(*conditions)
-            .order_by(QuestionRecord.asked_at.desc(), QuestionRecord.id.desc())
-            .offset((page - 1) * PER_PAGE)
-            .limit(PER_PAGE)
+    """The hub's records still kept, newest first, `PER_PAGE` a page: those that ended `end`, asked from the UTC day
+    `from_` to the UTC day `to`, both included."""
+    statement = _kept(hub_id, now).where(
+        *in_period(
+            QuestionRecord.asked_at,
+            from_ and _start_of(from_),
+            to and _start_of(to + timedelta(days=1)),
         )
     )
-    return RecordsPage(records=await served(session, records), page=page, pages=ceil(total / PER_PAGE), total=total)
+    if end is not None:
+        statement = statement.where(QuestionRecord.end == end)
+    rows, pages, total = await page_of(session, statement, page)
+    return RecordsPage(records=await served(session, [record for record, in rows]), page=page, pages=pages, total=total)
 
 
-async def every_record(session: AsyncSession, hub_id: UUID) -> list[ServedRecord]:
+async def every_record(session: AsyncSession, hub_id: UUID, *, now: datetime) -> list[ServedRecord]:
     """Every record of the hub still kept, newest first, as an export holds them."""
-    records = await session.scalars(
-        select(QuestionRecord)
-        .where(QuestionRecord.hub_id == hub_id)
-        .order_by(QuestionRecord.asked_at.desc(), QuestionRecord.id.desc())
-    )
-    return await served(session, list(records))
+    return await served(session, list(await session.scalars(_kept(hub_id, now))))
 
 
 def as_csv(rows: list[dict]) -> bytes:

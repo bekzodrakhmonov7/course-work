@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { QUESTION_MAX_CHARS, type ChatMessagePublic } from "@/lib/api";
+import type { ChatMessagePublic } from "@/lib/api";
 import { useAuth } from "@/components/auth-provider";
 import { Icon } from "@/components/ui/icon";
 import { Spinner } from "@/components/ui/spinner";
@@ -14,8 +14,8 @@ import { SourceLinks, sourceNumberLinks } from "./source-links";
 import { AiNoticePanel } from "./ai-notice";
 import type { AiNoticeHandle } from "./use-ai-notice";
 
-/** From how many characters the question box counts them. */
-const COUNTED_FROM = 1800;
+/** From what tenths of the longest question the question box counts its characters: 1,800 of 2,000. */
+const COUNTED_FROM_TENTHS = 9;
 
 /** The characters of a question as the server counts them: code points, not UTF-16 units. */
 const charactersOf = (text: string) => [...text].length;
@@ -38,6 +38,9 @@ export interface ChatPanelProps {
    * acknowledged. Without it the box takes questions.
    */
   aiNotice?: AiNoticeHandle;
+  /** The longest question, in characters, as the installation sets it; null while it is not known, and then the box
+   * blocks nothing. */
+  questionMaxChars?: number | null;
 }
 
 /** Under an answer that names no passage, which has no sources. */
@@ -124,6 +127,7 @@ export function ChatPanel({
   archived = false,
   withoutEmbeddingModel = false,
   aiNotice,
+  questionMaxChars = null,
 }: ChatPanelProps) {
   // The archive is said first, as the server refuses for it first.
   const closedNote = archived
@@ -138,7 +142,7 @@ export function ChatPanel({
   const busy = isBusy(status);
   const mayAsk = aiNotice?.mayAsk ?? true;
   const length = charactersOf(input.trim());
-  const tooLong = length > QUESTION_MAX_CHARS;
+  const tooLong = questionMaxChars !== null && length > questionMaxChars;
   const initial = user?.full_name?.[0]?.toUpperCase() || user?.email?.[0]?.toUpperCase() || "U";
 
   useEffect(() => {
@@ -252,10 +256,10 @@ export function ChatPanel({
                 <Icon name="arrow_upward" className="text-[16px]" />
               </button>
             </div>
-            {length >= COUNTED_FROM && (
+            {questionMaxChars !== null && length * 10 >= questionMaxChars * COUNTED_FROM_TENTHS && (
               <p className={`text-xs mt-1 text-right ${tooLong ? "text-[#DC2626]" : "text-[#475569]"}`}>
-                {tooLong && `A question can be at most ${QUESTION_MAX_CHARS.toLocaleString("en-US")} characters long. `}
-                <span>{`${length.toLocaleString("en-US")} / ${QUESTION_MAX_CHARS.toLocaleString("en-US")}`}</span>
+                {tooLong && `A question can be at most ${questionMaxChars.toLocaleString("en-US")} characters long. `}
+                <span>{`${length.toLocaleString("en-US")} / ${questionMaxChars.toLocaleString("en-US")}`}</span>
               </p>
             )}
             {/* Only once the notice is known to be acknowledged: not while it is read, nor in place of it. */}

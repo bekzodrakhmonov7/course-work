@@ -32,7 +32,7 @@ async def archive_hub(session: AsyncSession, hub: Hub, *, by: User, at: datetime
     hub.archived_at = at
     hub.archived_by_id = by.id
     await cancel_waiting_work(session, Page.hub_id == hub.id)
-    await security_events.record(session, EventType.hub_archived, actor=by, object=(ObjectType.hub, hub.id), hub=hub)
+    await security_events.record(session, EventType.hub_archived, actor=by, target=(ObjectType.hub, hub.id), hub=hub)
     await session.commit()
 
 
@@ -48,5 +48,5 @@ async def bring_hub_back(session: AsyncSession, hub: Hub, *, by: User, now: Call
     hub.archived_by_id = None
     in_view = and_(Page.hub_id == hub.id, Page.deletion_id.is_(None))
     await queue_the_newest(session, pages=in_view, attachments=in_view, at=now())
-    await security_events.record(session, EventType.hub_brought_back, actor=by, object=(ObjectType.hub, hub.id), hub=hub)
+    await security_events.record(session, EventType.hub_brought_back, actor=by, target=(ObjectType.hub, hub.id), hub=hub)
     await session.commit()

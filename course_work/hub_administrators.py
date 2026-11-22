@@ -68,21 +68,25 @@ async def get_user_to_add_by_email(session: AsyncSession, email: str) -> User:
     return user
 
 
-async def give_hub_role(
-    session: AsyncSession,
-    hub_id: UUID,
-    user_id: UUID,
-    role: HubRole,
-    *,
-    by: User,
-    as_system_administrator: bool = False,
-) -> HubMembership:
+async def give_hub_role(session: AsyncSession, hub_id: UUID, user_id: UUID, role: HubRole, *, by: User) -> HubMembership:
     """Make the user a member of the hub with this hub role, or change the hub role they have: a security event of
-    `by`, a hub administrator of the hub or, naming a hub administrator, a system administrator.
+    `by`, a hub administrator of the hub.
 
     Refused with 400 when it would take the role from the hub's last active hub administrator.
     The caller has checked that the hub and the user exist and that the request is allowed.
     """
+    return await _give_hub_role(session, hub_id, user_id, role, by=by, by_system_administrator=False)
+
+
+async def make_hub_administrator(session: AsyncSession, hub_id: UUID, user_id: UUID, *, by: User) -> HubMembership:
+    """Make the user a hub administrator of the hub: a security event of `by`, a system administrator, who need not
+    be a member. The caller has checked that the hub and the user exist and that the request is allowed."""
+    return await _give_hub_role(session, hub_id, user_id, HubRole.admin, by=by, by_system_administrator=True)
+
+
+async def _give_hub_role(
+    session: AsyncSession, hub_id: UUID, user_id: UUID, role: HubRole, *, by: User, by_system_administrator: bool
+) -> HubMembership:
     membership = await session.get(HubMembership, {"hub_id": hub_id, "user_id": user_id})
     before = membership and membership.role
     if membership is None:
@@ -99,9 +103,9 @@ async def give_hub_role(
         session,
         EventType.hub_role_given,
         actor=by,
-        object=(ObjectType.user, user_id),
+        target=(ObjectType.user, user_id),
         hub=hub_id,
-        details={"role": role, "before": before, "by_system_administrator": as_system_administrator or None},
+        details={"role": role, "before": before, "by_system_administrator": by_system_administrator},
     )
     await session.commit()
     await session.refresh(membership)
@@ -129,7 +133,7 @@ async def remove_member(session: AsyncSession, hub_id: UUID, user_id: UUID, *, b
         session,
         EventType.member_removed,
         actor=by,
-        object=(ObjectType.user, user_id),
+        target=(ObjectType.user, user_id),
         hub=hub_id,
         details={"role": membership.role},
     )

@@ -12,7 +12,6 @@ export {
   kindForStatus,
   LOCKOUT,
   QUESTION_LENGTH,
-  QUESTION_MAX_CHARS,
   QUESTION_RATE,
   SET_UP_DUE,
   toApiError,

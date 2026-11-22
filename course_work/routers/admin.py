@@ -9,19 +9,17 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from course_work import archived_hubs
+from course_work import archived_hubs, security_events
 from course_work.config import get_settings
 from course_work.deps import get_db, get_hub_or_404, get_model_giver, get_now, get_two_step_sign_in, require_admin
 from course_work.hub_administrators import (
     active_hub_administrator_exists,
     get_user_to_name_hub_administrator,
-    give_hub_role,
     has_active_hub_administrator,
+    make_hub_administrator,
 )
 from course_work.models import Hub, HubMembership, HubRole, User
 from course_work.rate_limit import limiter
-from course_work import security_events
-from course_work.security_events import EventType
 from course_work.schemas import (
     HubAdministratorNomination,
     HubDirectoryEntry,
@@ -41,13 +39,6 @@ from course_work.schemas import (
     TwoStepSignInSettingsChange,
     TwoStepSignInSettingsPublic,
 )
-from course_work.services.indexing import (
-    HubIndexing,
-    delayed_too_long,
-    hurry_delayed_work,
-    indexing_by_hub,
-    write_rebuild_work,
-)
 from course_work.services.ai.factory import Use
 from course_work.services.ai.model_giver import (
     ANSWERING_MODEL,
@@ -57,9 +48,16 @@ from course_work.services.ai.model_giver import (
     switched_off,
 )
 from course_work.services.ai.providers import Provider
-from course_work.services.switching_providers import hubs_by_provider, switch_off, switch_on
+from course_work.services.indexing import (
+    HubIndexing,
+    delayed_too_long,
+    hurry_delayed_work,
+    indexing_by_hub,
+    write_rebuild_work,
+)
 from course_work.services.pages import restorable_days, set_restorable_days
 from course_work.services.question_records import kept_days, set_kept_days
+from course_work.services.switching_providers import hubs_by_provider, switch_off, switch_on
 from course_work.services.two_step_sign_in import TwoStepSignIn
 
 router = APIRouter(tags=["admin"])
@@ -231,7 +229,7 @@ async def name_hub_administrator(
             detail="This hub already has an active hub administrator. Hub roles in it are given by its hub administrators.",
         )
     user = await get_user_to_name_hub_administrator(session, payload.user_id)
-    return await give_hub_role(session, hub_id, user.id, HubRole.admin, by=current_user, as_system_administrator=True)
+    return await make_hub_administrator(session, hub_id, user.id, by=current_user)
 
 
 @router.get("/admin/two-step-sign-in", response_model=TwoStepSignInSettingsPublic)
@@ -322,9 +320,9 @@ async def switch_provider_off(
         await record_change(session, hub_id, ANSWERING_MODEL, before, INSTALLATION_DEFAULT, by=current_user)
     await security_events.record(
         session,
-        EventType.provider_switched_off,
+        security_events.EventType.provider_switched_off,
         actor=current_user,
-        object=provider,
+        target=provider,
         source_address=security_events.source_address(request),
         details={"hubs_given_the_default": len(given_the_default)},
     )
@@ -347,9 +345,9 @@ async def switch_provider_on(
     await switch_on(session, model_giver, provider, now())
     await security_events.record(
         session,
-        EventType.provider_switched_on,
+        security_events.EventType.provider_switched_on,
         actor=current_user,
-        object=provider,
+        target=provider,
         source_address=security_events.source_address(request),
     )
     await session.commit()

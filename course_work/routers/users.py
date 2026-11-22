@@ -58,7 +58,7 @@ async def update_user(
             session,
             EventType.global_role_changed,
             actor=current_user,
-            object=(ObjectType.user, user.id),
+            target=(ObjectType.user, user.id),
             details={"before": user.role, "after": payload.role},
         )
         user.role = payload.role
@@ -67,8 +67,8 @@ async def update_user(
             session,
             EventType.account_changed,
             actor=current_user,
-            object=(ObjectType.user, user.id),
-            details={"name_changed": name_changed or None, "active": user.is_active if activity_changed else None},
+            target=(ObjectType.user, user.id),
+            details={"name_changed": name_changed, "active": user.is_active if activity_changed else None},
         )
 
     await session.commit()

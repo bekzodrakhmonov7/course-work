@@ -6,6 +6,7 @@ from typing import Any
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import DDL, JSON, BigInteger, Boolean, CheckConstraint, DateTime, Enum, ForeignKey, Index, Integer, ScalarSelect, String, Text, UniqueConstraint, Uuid, event, func, select, text
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
+from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import Mapped, column_property, mapped_column, query_expression, relationship
 
 from course_work.config import get_settings
@@ -66,6 +67,16 @@ class User(TimestampMixin, Base):
     role: Mapped[GlobalRole] = mapped_column(
         Enum(GlobalRole, name="global_role"), default=GlobalRole.user, server_default=GlobalRole.user.value
     )
+
+    @hybrid_property
+    def display_name(self) -> str:
+        """The name a list shows them by: their full name, or their email while they have none."""
+        return self.full_name or self.email
+
+    @display_name.inplace.expression
+    @classmethod
+    def _display_name(cls):
+        return func.coalesce(func.nullif(cls.full_name, ""), cls.email)
 
 
 class Invitation(TimestampMixin, Base):
@@ -755,6 +766,8 @@ class SecurityEventType(str, enum.Enum):
 
     provider_switched_off = "provider_switched_off"
     provider_switched_on = "provider_switched_on"
+    # The answering model failed or did not answer in time.
+    provider_error = "provider_error"
     # Signing in, lockouts and unlock links.
     sign_in_succeeded = "sign_in_succeeded"
     sign_in_failed = "sign_in_failed"

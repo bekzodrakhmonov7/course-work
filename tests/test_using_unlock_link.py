@@ -175,11 +175,12 @@ async def test_sending_and_using_an_unlock_link_are_security_events_of_its_user(
     token = await locked_out_with_a_link(client)
 
     await use(client, token)
-    # A refused link unlocks nothing and records nothing.
+    # A refused link unlocks nothing; it is a failure of nobody, the link being gone.
     await use(client, token)
 
     events = [event for event in await security_events(client) if event["type"].startswith("unlock_link")]
-    assert [(event["type"], event["actor"]["email"], event["object_id"]) for event in events] == [
-        ("unlock_link_used", "nina@example.com", nina["id"]),
-        ("unlock_link_sent", "nina@example.com", nina["id"]),
+    assert [(event["type"], event["actor"] and event["actor"]["email"], event["object_id"], event["outcome"]) for event in events] == [
+        ("unlock_link_used", None, None, "failure"),
+        ("unlock_link_used", "nina@example.com", nina["id"], "success"),
+        ("unlock_link_sent", "nina@example.com", nina["id"], "success"),
     ]

@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import type { ChatMessagePublic, ChatSessionPublic } from "@/lib/api";
 import {
@@ -54,6 +54,7 @@ function renderChat({
   acknowledged = true,
   keptDays = 365,
   noticeReadAfter,
+  questionMaxChars,
 }: {
   archived: boolean;
   open: boolean;
@@ -68,10 +69,13 @@ function renderChat({
   keptDays?: number;
   /** Holds the reading of the AI notice until it settles. */
   noticeReadAfter?: Promise<void>;
+  /** The longest question the installation sets. */
+  questionMaxChars?: number;
 }) {
   const hub = fakeHub({ name: "Docs", archived_at: archived ? ARCHIVED_AT : null });
   const { api, user } = signedInFakeApi({ hubs: [hub], questionRecordsKeptDays: keptDays });
   if (!acknowledged) api.state.aiNoticeNotAcknowledgedBy.push(user.id);
+  if (questionMaxChars !== undefined) api.state.questionMaxChars = questionMaxChars;
   if (noticeReadAfter) {
     const read = api.aiNotice.read;
     api.aiNotice.read = async () => {
@@ -592,6 +596,14 @@ describe("ChatScreen", () => {
     afterAll(() => {
       process.env.TZ = zone;
     });
+    // Midday of 22 November in Vilnius: 02:00 there on the 23rd is tomorrow.
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2026-11-22T10:00:00Z"));
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
 
     it("says in the error banner why and until when, in the person's own time, and leaves the question in the box", async () => {
       const { api } = renderChat({ archived: false, open: true });
@@ -616,9 +628,9 @@ describe("ChatScreen", () => {
     });
 
     it.each([
-      ["user_daily_tokens", "You have used today's allowance of the assistant. You can ask again at 02:00."],
-      ["hub_daily_tokens", "This hub has used today's allowance of the assistant. You can ask again at 02:00."],
-    ] as const)("by %s says the allowance is used and when to ask again, in the person's own time", async (code, sentence) => {
+      ["user_daily_tokens", "You have used today's allowance of the assistant. You can ask again at 02:00 tomorrow."],
+      ["hub_daily_tokens", "This hub has used today's allowance of the assistant. You can ask again at 02:00 tomorrow."],
+    ] as const)("by %s says the allowance is used and that one may ask again tomorrow, in the person's own time", async (code, sentence) => {
       const { api } = renderChat({ archived: false, open: true });
       api.state.refusedByDailyTokens = { code, until: "2026-11-23T00:00:00Z" };
 
@@ -665,6 +677,17 @@ describe("ChatScreen", () => {
 
       expect(api.state.messages.length).toBe(before);
       expect(box.value).toBe("x".repeat(2001));
+    });
+
+    it("keeps to the longest question the installation sets", async () => {
+      renderChat({ archived: false, open: true, questionMaxChars: 100 });
+      const box = await questionBox();
+
+      fireEvent.change(box, { target: { value: "x".repeat(101) } });
+
+      expect(await screen.findByText("101 / 100")).toBeTruthy();
+      expect(screen.getByText(/A question can be at most 100 characters long/)).toBeTruthy();
+      expect(send().disabled).toBe(true);
     });
   });
 

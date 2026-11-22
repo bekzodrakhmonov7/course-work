@@ -126,7 +126,7 @@ class Invitations:
             self._session,
             EventType.invitation_sent,
             actor=sender,
-            object=(ObjectType.invitation, invitation.id),
+            target=(ObjectType.invitation, invitation.id),
             details={"role": role},
         )
         await self._session.commit()
@@ -170,7 +170,7 @@ class Invitations:
             invitation, token, sender_name=sender_name, or_else="the invitation is as it was before"
         )
         await security_events.record(
-            self._session, EventType.invitation_resent, actor=sender, object=(ObjectType.invitation, invitation.id)
+            self._session, EventType.invitation_resent, actor=sender, target=(ObjectType.invitation, invitation.id)
         )
         await self._session.commit()
         await self._session.refresh(invitation)
@@ -181,7 +181,7 @@ class Invitations:
         invitation = await self._pending(invitation_id)
         invitation.status = InvitationStatus.revoked
         await security_events.record(
-            self._session, EventType.invitation_revoked, actor=by, object=(ObjectType.invitation, invitation.id)
+            self._session, EventType.invitation_revoked, actor=by, target=(ObjectType.invitation, invitation.id)
         )
         await self._session.commit()
 
@@ -254,7 +254,7 @@ class Invitations:
                 self._session,
                 EventType.invitation_accepted,
                 actor=user,
-                object=(ObjectType.invitation, invitation.id),
+                target=(ObjectType.invitation, invitation.id),
                 details={"role": invitation.role},
             )
             await self._session.commit()

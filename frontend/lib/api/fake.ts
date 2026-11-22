@@ -12,7 +12,6 @@ import {
   limitRefusal,
   LOCKOUT,
   QUESTION_LENGTH,
-  QUESTION_MAX_CHARS,
   QUESTION_RATE,
   SET_UP_DUE,
   USER_DAILY_TOKENS,
@@ -138,6 +137,8 @@ export interface FakeApiState {
   refusedByAddressRateUntil: string | null;
   /** While set, a question is refused by the questions per minute, 20 asked, until this time (ISO-8601, UTC). */
   refusedByQuestionRateUntil: string | null;
+  /** The longest question, in characters, as the installation sets it. */
+  questionMaxChars: number;
   /** While set, a question is refused by the person's or the hub's tokens of the day until this time (ISO-8601, UTC). */
   refusedByDailyTokens: { code: typeof USER_DAILY_TOKENS | typeof HUB_DAILY_TOKENS; until: string } | null;
   /** The one password every user signs in with; a change of password replaces it. */
@@ -518,6 +519,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     chatReplies: answerNamingNoPassage("Hello"),
     refusedByAddressRateUntil: null,
     refusedByQuestionRateUntil: null,
+    questionMaxChars: 2000,
     refusedByDailyTokens: null,
     signInPassword: "password",
     unsafePasswords: [],
@@ -2081,6 +2083,10 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
       },
     },
     chat: {
+      limits: async () => {
+        requireUser();
+        return { question_max_chars: state.questionMaxChars };
+      },
       listSessions: async (hubId) => {
         requireUser();
         return state.sessions.filter((s) => s.hub_id === hubId);
@@ -2132,8 +2138,8 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
           }
           // Past the notice, before the question is kept: as on the server, length and then questions per minute.
           const length = [...payload.content].length;
-          if (length > QUESTION_MAX_CHARS) {
-            const longest = QUESTION_MAX_CHARS.toLocaleString("en-US");
+          if (length > state.questionMaxChars) {
+            const longest = state.questionMaxChars.toLocaleString("en-US");
             const sentence = `A question can be at most ${longest} characters long. This one is ${length.toLocaleString("en-US")}.`;
             throw new ApiError(sentence, 422, undefined, { code: QUESTION_LENGTH, retryAt: null });
           }
@@ -2141,7 +2147,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
             const until = state.refusedByQuestionRateUntil;
             const utc = `${until.slice(11, 16)} UTC`;
             const sentence = `You have asked 20 questions in the last minute. You can ask again at ${utc}.`;
-            throw limitRefusal(QUESTION_RATE, until, sentence);
+            throw limitRefusal(QUESTION_RATE, until, sentence, { questions: 20 });
           }
           if (state.refusedByDailyTokens) {
             const { code, until } = state.refusedByDailyTokens;

@@ -8,11 +8,14 @@ from fastapi import BackgroundTasks, Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from course_work import security_events
 from course_work.config import get_settings
 from course_work.database import get_session
-from course_work.hub_access import HubAccess
+from course_work.hub_access import HubAccess, HubAccessRefused
+from course_work.hub_acts import HubAct
 from course_work.models import GlobalRole, Hub, User
 from course_work.security import authenticator_secret_key, decode_access_token
+from course_work.security_events import EventType, ObjectType, Outcome
 from course_work.services.ai.model_giver import ModelGiver
 from course_work.services.attachments import AttachmentLimits, Attachments, Storage
 from course_work.services.invitations import Invitations
@@ -192,13 +195,27 @@ async def get_current_user(signed_in: SignedIn = Depends(get_signed_in)) -> User
 
 
 def get_hub_access(
+    request: Request,
     session: AsyncSession = Depends(get_db),
     pages: Pages = Depends(get_pages),
     current_user: User = Depends(get_current_user),
     model_giver: ModelGiver = Depends(get_model_giver),
 ) -> HubAccess:
-    """Who may do what in a hub, for the signed-in user of this request (docs/adr/0015)."""
-    return HubAccess(session, pages, current_user, model_giver)
+    """Who may do what in a hub, for the signed-in user of this request (docs/adr/0015). Each refusal is a security
+    event, kept in a session of its own although the request's transaction rolls back."""
+
+    async def record_refusal(act: HubAct, hub_id: UUID, refused: HubAccessRefused) -> None:
+        await security_events.record_alone(
+            request.app.state.sessions,
+            EventType.hub_access_refused,
+            actor_id=current_user.id,
+            target=(ObjectType.hub, hub_id),
+            hub=hub_id,
+            outcome=Outcome.refused,
+            details={"act": act, "refusal": type(refused).__name__},
+        )
+
+    return HubAccess(session, pages, current_user, model_giver, on_refused=record_refusal)
 
 
 async def require_admin(current_user: User = Depends(get_current_user)) -> User:

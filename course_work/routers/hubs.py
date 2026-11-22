@@ -75,7 +75,7 @@ async def create_hub(
         session,
         EventType.hub_created,
         actor=current_user,
-        object=(ObjectType.hub, hub.id),
+        target=(ObjectType.hub, hub.id),
         hub=hub,
         details={"policy": hub.model_policy, "embedding_model": stored_name(hub, Use.embedding)},
     )
@@ -83,7 +83,7 @@ async def create_hub(
         session,
         EventType.hub_role_given,
         actor=current_user,
-        object=(ObjectType.user, hub_administrator.id),
+        target=(ObjectType.user, hub_administrator.id),
         hub=hub,
         details={"role": HubRole.admin, "by_system_administrator": True},
     )

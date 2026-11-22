@@ -50,6 +50,8 @@ async def test_a_question_of_2001_characters_is_refused_with_its_length_and_one_
         "detail": "A question can be at most 2,000 characters long. This one is 2,001.",
         "code": "question_length",
         "retry_at": None,
+        "longest": 2000,
+        "length": 2001,
     }
     assert answered.status_code == 200
     assert [e["type"] for e in sse_events(answered.text)][-1] == "done"
@@ -80,6 +82,17 @@ async def test_the_longest_question_is_read_from_the_installation_settings(clien
     assert (await ask(client, token, session_id, "x" * 10)).status_code == 200
 
 
+async def test_the_question_box_reads_the_longest_question_from_the_installation_settings(client, monkeypatch):
+    monkeypatch.setattr(get_settings(), "question_max_chars", 10)
+    token, _ = await _asker(client)
+
+    limits_read = await client.get("/chat/limits", headers=auth_header(token))
+
+    assert limits_read.status_code == 200
+    assert limits_read.json() == {"question_max_chars": 10}
+    assert (await client.get("/chat/limits")).status_code == 401
+
+
 def _a_minute_passes(monkeypatch) -> None:
     """Move the limiter's clock, the real one it keeps its windows by, a minute and a second on."""
     real = limits.storage.memory.time.time
@@ -107,6 +120,32 @@ async def test_the_21st_question_within_a_minute_is_refused_until_when_and_after
 
     _a_minute_passes(monkeypatch)
     assert (await ask(client, token, session_id, "And now?")).status_code == 200
+
+
+async def test_the_rate_counts_the_questions_of_the_last_60_seconds_and_retry_at_is_a_minute_after_the_oldest(
+    client, monkeypatch
+):
+    """Not a window fixed at the first question: half the questions a minute ago and half 30 s later leave only the
+    first half's room free a minute after the first."""
+    start = datetime.now(UTC).timestamp()
+    limiter_now = [start]
+    monkeypatch.setattr(limits.storage.memory, "time", SimpleNamespace(time=lambda: limiter_now[0]))
+    token, session_id = await _asker(client)
+    for _ in range(10):
+        assert (await ask(client, token, session_id, "Q?")).status_code == 200
+    limiter_now[0] = start + 30
+    for _ in range(10):
+        assert (await ask(client, token, session_id, "Q?")).status_code == 200
+
+    limiter_now[0] = start + 61
+    statuses = [(await ask(client, token, session_id, "Q?")).status_code for _ in range(11)]
+
+    assert statuses == [200] * 10 + [429]
+    refused = await ask(client, token, session_id, "Q?")
+    # A minute after the oldest question still counted, the first of those asked 30 s in.
+    retry_at = datetime.fromisoformat(refused.json()["retry_at"])
+    assert abs(retry_at - datetime.fromtimestamp(start + 90, UTC)) < timedelta(seconds=1)
+    assert refused.json()["questions"] == 20
 
 
 async def test_a_question_past_the_rate_makes_no_record_asks_no_model_and_is_one_event(client):

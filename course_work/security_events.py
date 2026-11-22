@@ -3,17 +3,18 @@
 `record` adds the event to the caller's session, so it commits with the act it records and goes with it when the act
 rolls back, and writes the event's line to the application log once it is committed. A refused or failed act whose
 transaction rolls back keeps its event by `record_alone`, which commits it in a session of its own. An event's details
-are a closed set of short values per type, checked here: a count, a flag, an id or a value of an enumeration or of the
-configuration, never text a user wrote. Nothing removes an event; the database refuses to change one (`APPEND_ONLY`).
+are a closed set of short values per type, checked here: a count, a flag, a moment, an id or a value of an enumeration
+of the code, or a name from the configuration, never text a user wrote. Nothing removes an event; the database refuses
+to change one (`APPEND_ONLY`).
 
 An event's network address is the request's, as the app sees it, unless the caller names one.
 """
 
 import enum
 import logging
-from datetime import date
 from collections.abc import Callable
 from contextvars import ContextVar
+from datetime import date, datetime
 from typing import Any
 from uuid import UUID
 
@@ -22,13 +23,24 @@ from sqlalchemy import event as orm_event
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import Session
 
+from course_work.hub_acts import HubAct
 from course_work.limits import Limit
 from course_work.models import SECURITY_EVENTS_APPEND_ONLY as APPEND_ONLY
-from course_work.models import Hub, QuestionEnd, SecurityEvent, User
+from course_work.models import (
+    GlobalRole,
+    Hub,
+    HubRole,
+    ModelPolicy,
+    QuestionEnd,
+    SecurityEvent,
+    TwoStepSignInRequirement,
+    User,
+)
 from course_work.models import SecurityEventObject as ObjectType
 from course_work.models import SecurityEventOutcome as Outcome
 from course_work.models import SecurityEventType as EventType
 from course_work.services.ai.providers import Provider
+from course_work.services.hub_question_records import ExportFormat
 
 __all__ = [
     "APPEND_ONLY",
@@ -55,43 +67,52 @@ class SignInFailure(str, enum.Enum):
     locked_out = "locked_out"
 
 
+class Flag:
+    """The type of a detail that is a flag: given as a bool, kept only when true."""
+
+
+class Name:
+    """The type of a detail that is a name from the configuration or the code: a provider's model, a setting, the
+    class of a refusal. Given as a str."""
+
+
 _VERSION = {"version_number": int, "page_id": UUID, "attachment_id": UUID}
 
-# The details each type may hold, each with the type its value must be of. `str` stands for a value of an
-# enumeration of the code or a name from the configuration, never text a user wrote.
+# The details each type may hold, each with the type its value must be of.
 DETAILS: dict[EventType, dict[str, type]] = {
     EventType.provider_switched_off: {"hubs_given_the_default": int},
     EventType.provider_switched_on: {},
-    EventType.sign_in_succeeded: {"recovery_code": bool, "remembered_browser": bool},
-    EventType.sign_in_failed: {"reason": SignInFailure, "in_session": bool},
-    EventType.lockout_started: {"failed_sign_ins": int},
+    EventType.provider_error: {"model": Name, "timed_out": Flag},
+    EventType.sign_in_succeeded: {"recovery_code": Flag, "remembered_browser": Flag},
+    EventType.sign_in_failed: {"reason": SignInFailure, "in_session": Flag},
+    EventType.lockout_started: {"failed_sign_ins": int, "locked_until": datetime},
     EventType.unlock_link_sent: {},
     EventType.unlock_link_used: {},
     EventType.authenticator_set_up: {},
     EventType.authenticator_moved: {},
     EventType.authenticator_turned_off: {},
-    EventType.authenticator_reset: {"by_command": bool},
+    EventType.authenticator_reset: {"by_command": Flag},
     EventType.recovery_code_used: {"left": int},
     EventType.recovery_codes_renewed: {},
     EventType.remembered_browsers_forgotten: {},
-    EventType.two_step_sign_in_requirement_set: {"requirement": str},
-    EventType.remembered_browsers_period_set: {"days": int, "switched_off": bool},
-    EventType.invitation_sent: {"role": str},
+    EventType.two_step_sign_in_requirement_set: {"requirement": TwoStepSignInRequirement},
+    EventType.remembered_browsers_period_set: {"days": int, "switched_off": Flag},
+    EventType.invitation_sent: {"role": GlobalRole},
     EventType.invitation_resent: {},
     EventType.invitation_revoked: {},
-    EventType.invitation_accepted: {"role": str},
+    EventType.invitation_accepted: {"role": GlobalRole},
     EventType.password_reset_link_sent: {},
     EventType.password_reset: {},
     EventType.password_changed: {},
-    EventType.account_changed: {"name_changed": bool, "active": bool},
-    EventType.global_role_changed: {"before": str, "after": str},
-    EventType.hub_created: {"policy": str, "embedding_model": str},
+    EventType.account_changed: {"name_changed": Flag, "active": bool},
+    EventType.global_role_changed: {"before": GlobalRole, "after": GlobalRole},
+    EventType.hub_created: {"policy": ModelPolicy, "embedding_model": Name},
     EventType.hub_archived: {},
     EventType.hub_brought_back: {},
-    EventType.hub_role_given: {"role": str, "before": str, "by_system_administrator": bool},
-    EventType.member_removed: {"role": str},
-    EventType.hub_model_changed: {"setting": str, "before": str, "after": str, "by_system": bool},
-    EventType.hub_access_refused: {"act": str, "refusal": str},
+    EventType.hub_role_given: {"role": HubRole, "before": HubRole, "by_system_administrator": Flag},
+    EventType.member_removed: {"role": HubRole},
+    EventType.hub_model_changed: {"setting": Name, "before": Name, "after": Name, "by_system": Flag},
+    EventType.hub_access_refused: {"act": HubAct, "refusal": Name},
     EventType.content_flagged: {**_VERSION, "saved_by": UUID},
     EventType.held_version_approved: _VERSION,
     EventType.held_version_rejected: _VERSION,
@@ -99,7 +120,7 @@ DETAILS: dict[EventType, dict[str, type]] = {
     EventType.question_records_period_set: {"days": int},
     # The filters of the page read, never more.
     EventType.question_records_viewed: {"end": QuestionEnd, "from": date, "to": date, "page": int},
-    EventType.question_records_exported: {"format": str},
+    EventType.question_records_exported: {"format": ExportFormat},
     # A question too long also gives its length, never its text.
     EventType.limit_refused: {"limit": Limit, "length": int},
 }
@@ -155,7 +176,7 @@ async def record(
     *,
     actor: User | None = None,
     actor_email: str | None = None,
-    object: Provider | tuple[ObjectType, UUID] | None = None,
+    target: Provider | tuple[ObjectType, UUID | str] | None = None,
     hub: Hub | UUID | None = None,
     outcome: Outcome = Outcome.success,
     source_address: str | None = None,
@@ -163,11 +184,12 @@ async def record(
 ) -> None:
     """Add a security event to `session`; it is kept when the caller commits, and its log line written then.
 
+    `target` is what the event is about: a provider, or a kind of object and its id (a provider's name for a provider).
     `actor_email` is the email address given by someone without an account; with `actor`, it is not kept. A detail
-    given as None is left out. Raises TypeError or ValueError for details outside the type's closed set, or an object
+    given as None is left out. Raises TypeError or ValueError for details outside the type's closed set, or a target
     that is not a provider or an id.
     """
-    object_type, object_id = _object(object)
+    object_type, object_id = _target(target)
     event = SecurityEvent(
         event_type=EventType(event_type),
         actor_id=actor.id if actor else None,
@@ -192,15 +214,16 @@ async def record_alone(sessions: async_sessionmaker, event_type: EventType, *, a
         await session.commit()
 
 
-def _object(given) -> tuple[ObjectType | None, str | None]:
+def _target(given) -> tuple[ObjectType | None, str | None]:
     if given is None:
         return None, None
     if isinstance(given, Provider):
         return ObjectType.provider, given.name
     kind, object_id = given
-    if not isinstance(object_id, UUID):
-        raise TypeError("an event's object is a provider or an id")
-    return ObjectType(kind), str(object_id)
+    kind = ObjectType(kind)
+    if not (isinstance(object_id, UUID) or (kind is ObjectType.provider and isinstance(object_id, str))):
+        raise TypeError("an event's target is a provider or an id")
+    return kind, str(object_id)
 
 
 def _details(event_type: EventType, details: dict[str, Any]) -> dict[str, Any]:
@@ -212,10 +235,18 @@ def _details(event_type: EventType, details: dict[str, Any]) -> dict[str, Any]:
         if value is None:
             continue
         expected = allowed[name]
+        if expected is Flag:
+            if not isinstance(value, bool):
+                raise TypeError(f"the detail {name!r} of {event_type.value} is a flag")
+            if value:
+                kept[name] = True
+            continue
+        if expected is Name:
+            expected = str
         if not isinstance(value, expected) or (expected is int and isinstance(value, bool)):
             raise TypeError(f"the detail {name!r} of {event_type.value} is a {expected.__name__}")
-        if isinstance(value, enum.Enum):
-            value = value.value
+        if issubclass(expected, enum.Enum):
+            value = expected(value).value
         elif isinstance(value, UUID):
             value = str(value)
         elif isinstance(value, date):
