@@ -31,6 +31,7 @@ import type {
   InvitationPublic,
   Me,
   ModelChoice,
+  ModelLabel,
   MyHubRole,
   NeedsAttentionEntry,
   RegisteredModel,
@@ -312,14 +313,25 @@ export function fakeChatSource(overrides: Partial<ChatSource> = {}): ChatSource 
   };
 }
 
+/** The model label of the answers the fake streams: the installation's default answering model, on-premises. */
+const ANSWERED_BY: ModelLabel = { provider: "local", name: "local-answering", location: "on_premises" };
+
 /** An answer naming the passages `sources`, as the server streams it: the text, then the sources it named. */
 export function groundedAnswer(text: string, sources: ChatSource[]): ChatStreamEvent[] {
-  return [{ type: "token", content: text }, { type: "sources", sources }, { type: "done", grounded: true }];
+  return [
+    { type: "token", content: text },
+    { type: "sources", sources },
+    { type: "done", grounded: true, model: ANSWERED_BY },
+  ];
 }
 
 /** An answer naming no passage, as the server streams it: the text, no sources, and not grounded. */
 export function answerNamingNoPassage(text: string): ChatStreamEvent[] {
-  return [{ type: "token", content: text }, { type: "sources", sources: [] }, { type: "done", grounded: false }];
+  return [
+    { type: "token", content: text },
+    { type: "sources", sources: [] },
+    { type: "done", grounded: false, model: ANSWERED_BY },
+  ];
 }
 
 /** The version of the AI notice, as the server has it now. */

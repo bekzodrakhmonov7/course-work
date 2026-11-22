@@ -36,6 +36,7 @@ from course_work.schemas import (
     ChatSessionPublic,
     ChatSessionRename,
     ChatStreamEvent,
+    ModelLabel,
 )
 from course_work.services.ai.factory import Use
 from course_work.services.ai.model_giver import ModelGiver
@@ -137,6 +138,7 @@ async def stream_chat_response(
         full_response = ""
         sent_sources = []  # the passages the answer named, kept without their state; none if no answer came
         grounded = None
+        label = None  # the model that wrote the answer, once one is asked; none for a "not found" no model was asked for
         # The closeness limit is the first question's only: the history holds just the question asked now. A later
         # one is searched without the earlier exchanges and would lie far from every passage for that alone. It is the
         # limit of the embedding model that searched, the hub's.
@@ -148,6 +150,8 @@ async def stream_chat_response(
                 # Asked immediately before the request; a model that is not given or fails is never replaced by another.
                 answering = await model_giver.model(hub_id, Use.answering)
                 record.model = answering.name
+                # Kept with the answer as it is now: a later change of the hub's model or of the providers leaves it.
+                label = ModelLabel(provider=answering.provider, name=answering.name, location=answering.location)
                 async for token in stream_answer(
                     answering.model, passages, history, get_settings().chat_exchanges_sent
                 ):
@@ -190,13 +194,16 @@ async def stream_chat_response(
             content=full_response,
             sources=sent_sources,
             grounded=grounded,
+            model_provider=label and label.provider,
+            model_name=label and label.name,
+            model_location=label and label.location,
         )
         session.add(assistant_msg)
         await session.commit()
         await session.refresh(assistant_msg)
 
         record.end, record.reason = (QuestionEnd.not_found, reason) if reason else (QuestionEnd.answered, None)
-        event = ChatStreamEvent(type="done", message_id=assistant_msg.id, grounded=grounded)
+        event = ChatStreamEvent(type="done", message_id=assistant_msg.id, grounded=grounded, model=label)
         yield f"data: {event.model_dump_json()}\n\n"
 
     except Exception:

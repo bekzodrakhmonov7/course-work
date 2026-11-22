@@ -92,6 +92,8 @@ async def test_a_mark_naming_unanswered_or_malformed_ends_not_found_unanswered_a
     events, _ = await ask(client, token, session_id, "What about holidays?", chunks)
 
     assert [(e["type"], e["content"]) for e in events] == [("token", SENTENCE), ("done", None)]
+    # The question reached the model that decided it, so the sentence carries that model's label (FR-19).
+    assert events[-1]["model"] == {"provider": "local", "name": "local-answering", "location": "on_premises"}
     [record] = await records(client)
     assert (record.end, record.reason, record.model) == ("not_found", "unanswered", "local-answering")
 

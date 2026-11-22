@@ -599,8 +599,21 @@ class ChatMessage(TimestampMixin, Base):
     # Whether an answer names a passage of the hub; None for the sentence of "not found", for a question, and for
     # every answer stored before answers named their passages.
     grounded: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    # The model label of an answer (FR-19): the answering model that wrote it, by its provider's name and its own, and
+    # where that provider ran, "on_premises" or "cloud", as they were when it was written; never changed. None for a
+    # question, for the sentence of "not found" no model was asked for, and for every answer stored before.
+    model_provider: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    model_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    model_location: Mapped[str | None] = mapped_column(String(16), nullable=True)
 
     session: Mapped["ChatSession"] = relationship("ChatSession", back_populates="messages")
+
+    @property
+    def model(self) -> dict | None:
+        """The model label as one, or None where there is none."""
+        if self.model_name is None:
+            return None
+        return {"provider": self.model_provider, "name": self.model_name, "location": self.model_location}
 
 
 class QuestionEnd(str, enum.Enum):

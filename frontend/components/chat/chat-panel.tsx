@@ -7,6 +7,7 @@ import { Icon } from "@/components/ui/icon";
 import { Spinner } from "@/components/ui/spinner";
 import { ErrorBanner } from "@/components/ui/error-banner";
 import { MarkdownRenderer } from "@/components/markdown-renderer";
+import { modelLabel } from "@/lib/models";
 import { isBusy, type ChatStatus } from "./chat-session";
 import { isAnswer, isUserMessage } from "./chat-messages";
 import { SourceLinks, sourceNumberLinks } from "./source-links";
@@ -180,6 +181,7 @@ export function ChatPanel({
                 {isAnswer(msg) && msg.grounded === false && (
                   <p className="text-xs text-[#64748B] mt-2">{NAMES_NO_PASSAGE}</p>
                 )}
+                {isAnswer(msg) && msg.model && <p className="text-xs text-[#64748B] mt-2">{modelLabel(msg.model)}</p>}
               </div>
               {isUserMessage(msg) && (
                 <div className="w-8 h-8 bg-[#F1F4FF] rounded-lg flex items-center justify-center shrink-0">

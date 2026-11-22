@@ -50,6 +50,7 @@ function renderChat({
   open,
   withoutEmbeddingModel = false,
   storedSources = null,
+  storedModel = null,
   acknowledged = true,
   keptDays = 180,
   noticeReadAfter,
@@ -59,6 +60,8 @@ function renderChat({
   /** Whether the hub is without its embedding model: the cloud provider that indexes it is switched off. */
   withoutEmbeddingModel?: boolean;
   storedSources?: ChatMessagePublic["sources"];
+  /** The model label stored with the answer. */
+  storedModel?: ChatMessagePublic["model"];
   /** Whether the viewer has acknowledged the AI notice. */
   acknowledged?: boolean;
   /** The period of question records in force. */
@@ -105,6 +108,7 @@ function renderChat({
   api.state.messages.push(message("m1", "user", "What is a hub?"), {
     ...message("m2", "assistant", "A hub is a space."),
     sources: storedSources,
+    model: storedModel,
   });
   route.hubId = hub.id;
   if (open) route.session = session.id;
@@ -478,6 +482,40 @@ describe("ChatScreen", () => {
     await screen.findByText('I couldn\'t find an answer to this in the "Docs" hub.');
     expect(screen.getByText("A hub is a space.")).toBeTruthy();
     expect(screen.queryByText(NAMES_NO_PASSAGE)).toBeNull();
+  });
+
+  describe("the model label", () => {
+    const CLOUD_LABEL = "Written by cloud-answering (cloud) · Your question was sent to a cloud provider outside the organisation";
+    const LOCAL_LABEL = "Written by local-answering (local) · Your question stayed on the organisation's own servers";
+
+    it("shows under an answer stored with its label that label, and under a new one the label its done event gives", async () => {
+      const { api } = renderChat({
+        archived: false,
+        open: true,
+        storedModel: { provider: "cloud", name: "cloud-answering", location: "cloud" },
+      });
+      api.state.chatReplies = [
+        { type: "token", content: "Hubs hold pages." },
+        { type: "sources", sources: [] },
+        { type: "done", grounded: false, model: { provider: "local", name: "local-answering", location: "on_premises" } },
+      ];
+
+      expect(await screen.findByText(CLOUD_LABEL)).toBeTruthy();
+      await ask("What does a hub hold?");
+
+      expect(await screen.findByText(LOCAL_LABEL)).toBeTruthy();
+      expect(screen.getByText(CLOUD_LABEL)).toBeTruthy();
+    });
+
+    it("shows no label under an answer stored without one, nor under a not found sentence no model was asked for", async () => {
+      const { api } = renderChat({ archived: false, open: true });
+      api.state.chatReplies = notFoundAnswer("Docs");
+
+      await ask("Who are you?");
+
+      await screen.findByText('I couldn\'t find an answer to this in the "Docs" hub.');
+      expect(screen.queryByText(/Written by/)).toBeNull();
+    });
   });
 
   it("shows the chat sessions and messages of an archived hub and says it is archived in place of the question box", async () => {

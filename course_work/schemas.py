@@ -716,6 +716,14 @@ class ServedSource(ChatSource):
     gone: Literal["page", "attachment"] | None = None
 
 
+class ModelLabel(BaseModel):
+    """The model that wrote an answer and where its provider ran, as when it was written (FR-19)."""
+
+    provider: str
+    name: str
+    location: Location
+
+
 class ChatMessagePublic(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -725,6 +733,8 @@ class ChatMessagePublic(BaseModel):
     content: str
     sources: list[ServedSource] | None = None
     grounded: bool | None = None
+    # None for a question, a "not found" sentence no model was asked for, and an answer stored before labels.
+    model: ModelLabel | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -739,6 +749,8 @@ class ChatStreamEvent(BaseModel):
     message_id: UUID | None = None
     sources: list[ChatSource] | None = None
     grounded: bool | None = None
+    # The `done` event's: the answer's model label, None where it has none.
+    model: ModelLabel | None = None
 
 
 class ReindexResponse(BaseModel):

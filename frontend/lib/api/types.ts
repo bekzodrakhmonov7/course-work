@@ -565,8 +565,20 @@ export interface ChatMessagePublic {
    * question, or an answer stored before answers named passages.
    */
   grounded?: boolean | null;
+  /**
+   * The model label: the model that wrote the answer and where its provider ran, as when it was written. Null (or
+   * absent) for a question, a "not found" sentence no model was asked for, and an answer stored before labels.
+   */
+  model?: ModelLabel | null;
   created_at: string;
   updated_at: string;
+}
+
+/** The model that wrote an answer, by its provider's name and its own, and where that provider ran. */
+export interface ModelLabel {
+  provider: string;
+  name: string;
+  location: ProviderLocation;
 }
 
 export interface ChatSessionDetailPublic extends ChatSessionPublic {
@@ -589,5 +601,5 @@ export interface ChatMessageCreatePayload {
 export type ChatStreamEvent =
   | { type: "sources"; sources?: ChatSource[] | null }
   | { type: "token"; content?: string | null }
-  | { type: "done"; message_id?: string | null; grounded?: boolean | null }
+  | { type: "done"; message_id?: string | null; grounded?: boolean | null; model?: ModelLabel | null }
   | { type: "error"; content?: string | null };

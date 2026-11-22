@@ -65,6 +65,7 @@ export function applyChatEvent(state: ChatSessionState, event: ChatEvent): ChatS
         ...answer,
         id: event.message_id ?? answer.id,
         grounded: event.grounded ?? null,
+        model: event.model ?? null,
       }));
       return { ...named, streamingId: null, status: "idle" };
     }
