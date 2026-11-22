@@ -686,11 +686,12 @@ async function errorFromResponse(res: Response): Promise<ApiError> {
       typeof body.remembered_browser_days === "number" || body.remembered_browser_days === null
         ? body.remembered_browser_days
         : undefined,
-    retryAt: typeof body.retry_at === "string" ? body.retry_at : undefined,
+    retryAt: typeof body.retry_at === "string" || body.retry_at === null ? body.retry_at : undefined,
   };
   // A refusal by a limit the client knows says its time in the person's own time zone.
+  const detail = detailMessage(body.detail);
   const message =
-    limitSentence(refusal.code, refusal.retryAt) ?? detailMessage(body.detail) ?? defaultMessageForStatus(res.status);
+    limitSentence(refusal.code, refusal.retryAt, detail ?? "") ?? detail ?? defaultMessageForStatus(res.status);
   return new ApiError(message, res.status, undefined, refusal);
 }
 
