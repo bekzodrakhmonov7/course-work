@@ -5,11 +5,14 @@ message persistence.
 """
 
 import re
+from dataclasses import dataclass
 from typing import AsyncGenerator, NamedTuple
 from uuid import UUID
 
+import anyio
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+from langchain_core.messages.ai import add_usage
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -24,6 +27,10 @@ from course_work.models import (
 )
 from course_work.schemas import ChatSource, attachment_of
 from course_work.services.search_index import Found, Passage, SearchIndex
+
+# The version of the wording of `SYSTEM_PROMPT_TEMPLATE`, kept in each question record a model answered: raised by hand
+# whenever the wording changes (tests/test_prompt_version.py pins the wording to it).
+PROMPT_VERSION = 1
 
 SYSTEM_PROMPT_TEMPLATE = """You are the assistant of a knowledge management system. You answer questions about the content of one hub of it, which is given to you as the passages in the context below.
 
@@ -101,6 +108,10 @@ class NotFound(Exception):
     def __init__(self, reason: NotFoundReason):
         super().__init__(reason.value)
         self.reason = reason
+
+
+class ModelTimedOut(Exception):
+    """The answering model sent no token within the wait for its first, or none within the wait after the last."""
 
 
 def _reason_of(written: str) -> NotFoundReason:
@@ -234,11 +245,24 @@ async def retrieve_context(
     return passages, sources
 
 
+@dataclass
+class Usage:
+    """The tokens in and out of one request to the answering model, as its provider reported them: never estimated,
+    and None when it reported none or the answer was cut short before the model finished."""
+
+    tokens_in: int | None = None
+    tokens_out: int | None = None
+
+
 async def stream_answer(
     answering_model: BaseChatModel,
     passages: list[Passage],
     history: list[ChatMessage],
     exchanges: int,
+    usage: Usage | None = None,
+    *,
+    first_token_wait: float,
+    between_tokens_wait: float,
 ) -> AsyncGenerator[str, None]:
     """AI Retrieval Logic: send prompt+context to the answering model `answering_model`, yield the answer as it arrives.
 
@@ -246,7 +270,9 @@ async def stream_answer(
     nothing is yielded and NotFound is raised, once the model has finished. A
     mark later in the answer is cut out of it, to the end if it is never closed.
     `history` is every message of the chat session, the question asked now last; the model receives its last
-    `exchanges` exchanges and that question.
+    `exchanges` exchanges and that question. Once the model has finished, `usage` gets the tokens it reported.
+    ModelTimedOut is raised when the model sends no text for `first_token_wait` seconds at first, or nothing for
+    `between_tokens_wait` seconds after its first text; the whole answer has no cap.
     Raises whatever reaching the model raises.
     """
     context = _format_passages(passages)
@@ -254,7 +280,23 @@ async def stream_answer(
     messages = [system_msg] + _sent_to_the_model(history, exchanges)
 
     async def written():
-        async for chunk in answering_model.astream(messages):
+        reported = None
+        stream = aiter(answering_model.astream(messages))
+        # Chunks without text, such as the one naming only the role that OpenAI sends first, leave the first wait running.
+        first_text_by = anyio.current_time() + first_token_wait
+        texted = False
+        while True:
+            wait = between_tokens_wait if texted else first_text_by - anyio.current_time()
+            try:
+                with anyio.fail_after(wait):
+                    chunk = await anext(stream)
+            except StopAsyncIteration:
+                break
+            except TimeoutError:
+                await stream.aclose()  # the request to the model is given up
+                raise ModelTimedOut() from None
+            if getattr(chunk, "usage_metadata", None):
+                reported = add_usage(reported, chunk.usage_metadata)
             content = chunk.content if hasattr(chunk, "content") else str(chunk)
             # Some providers (e.g. Google Gemini) return content as a list of
             # content blocks: [{"type": "text", "text": "...", ...}]. Extract text.
@@ -264,7 +306,10 @@ async def stream_answer(
                     for block in content
                 )
             if content:
+                texted = True
                 yield content
+        if reported and usage is not None:
+            usage.tokens_in, usage.tokens_out = reported["input_tokens"], reported["output_tokens"]
 
     tokens = written()
     pending = ""

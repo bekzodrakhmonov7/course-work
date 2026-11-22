@@ -761,3 +761,102 @@ async def test_passages_that_record_no_model_get_the_default_embedding_model_wai
     index = make_search_index(sessions, providers=providers)
     assert [p.text for p in await index.search("plans text", [hub_id])] == ["plans text"]
     assert providers.local.embedding.received == ["plans text"]
+
+
+async def test_a_record_made_while_the_period_not_set_was_180_days_keeps_its_time_and_a_set_period_stays(empty_schema):
+    def migrate(connection):
+        config = _alembic(connection)
+        command.upgrade(config, "0039")
+        run = connection.execute
+        run(text("INSERT INTO users (id, email, password_hash) VALUES (gen_random_uuid(), 'ed@example.com', 'x')"))
+        run(text("INSERT INTO hubs (id, name) VALUES (gen_random_uuid(), 'Research')"))
+        run(
+            text(
+                "INSERT INTO question_records (id, asker_id, hub_id, question, found, answer, named, invented, model, "
+                "asked_at, took_ms, \"end\", reason, kept_until) SELECT gen_random_uuid(), users.id, hubs.id, 'q', "
+                "'[]', 'a', '[]', '[]', NULL, '2026-11-01T09:00:00Z', 10, 'answered', NULL, "
+                "'2026-11-01T09:00:00Z'::timestamptz + interval '180 days' FROM users, hubs"
+            )
+        )
+        run(text("INSERT INTO question_records_period (id, days) VALUES (1, 30)"))
+        command.upgrade(config, "head")
+        return (
+            run(text("SELECT kept_until FROM question_records")).scalars().all(),
+            run(text("SELECT days FROM question_records_period")).scalars().all(),
+        )
+
+    async with empty_schema.begin() as connection:
+        kept_until, period = await connection.run_sync(migrate)
+
+    assert kept_until == [datetime(2027, 4, 30, 9, tzinfo=UTC)]
+    assert period == [30]
+
+
+async def test_a_record_made_before_every_field_of_fr_20_was_kept_keeps_its_time_as_the_total_and_has_none_of_the_rest(
+    empty_schema,
+):
+    def migrate(connection):
+        config = _alembic(connection)
+        command.upgrade(config, "0041")
+        run = connection.execute
+        run(text("INSERT INTO users (id, email, password_hash) VALUES (gen_random_uuid(), 'ed@example.com', 'x')"))
+        run(text("INSERT INTO hubs (id, name) VALUES (gen_random_uuid(), 'Research')"))
+        run(
+            text(
+                "INSERT INTO question_records (id, asker_id, hub_id, question, found, answer, named, invented, model, "
+                "asked_at, took_ms, \"end\", reason, kept_until) SELECT gen_random_uuid(), users.id, hubs.id, 'q', "
+                "'[]', 'a', '[]', '[]', 'local-answering', '2026-11-01T09:00:00Z', 1234, 'answered', NULL, "
+                "'2027-11-01T09:00:00Z' FROM users, hubs"
+            )
+        )
+        command.upgrade(config, "head")
+        return run(
+            text(
+                "SELECT total_ms, session_id, prompt_version, provider, location, search_ms, first_words_ms, "
+                "tokens_in, tokens_out, model FROM question_records"
+            )
+        ).all()
+
+    async with empty_schema.begin() as connection:
+        rows = await connection.run_sync(migrate)
+
+    assert [tuple(row) for row in rows] == [(1234, None, None, None, None, None, None, None, None, "local-answering")]
+
+
+def _question_records_triggers(connection) -> list:
+    """How the database refuses to change a question record: each trigger on the table as the database states it, and
+    the body of the function it runs."""
+    return connection.execute(
+        text(
+            "SELECT pg_get_triggerdef(pg_trigger.oid), pg_proc.prosrc FROM pg_trigger "
+            "JOIN pg_proc ON pg_proc.oid = tgfoid "
+            "WHERE tgrelid = 'question_records'::regclass AND NOT tgisinternal ORDER BY tgname"
+        )
+    ).all()
+
+
+async def test_the_migrations_and_the_models_refuse_to_change_a_question_record_by_the_same_triggers(empty_schema):
+    def migrated_then_created(connection):
+        config = _alembic(connection)
+        command.upgrade(config, "head")
+        migrated = _question_records_triggers(connection)
+        command.downgrade(config, "base")
+        Base.metadata.create_all(connection)
+        return migrated, _question_records_triggers(connection)
+
+    async with empty_schema.begin() as connection:
+        migrated, created = await connection.run_sync(migrated_then_created)
+
+    assert len(migrated) == 2
+    assert migrated == created
+
+
+async def test_undone_the_question_records_can_be_changed_again(empty_schema):
+    def migrate(connection):
+        config = _alembic(connection)
+        command.upgrade(config, "head")
+        command.downgrade(config, "0040")
+        return _question_records_triggers(connection)
+
+    async with empty_schema.begin() as connection:
+        assert await connection.run_sync(migrate) == []

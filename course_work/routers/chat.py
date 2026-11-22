@@ -44,7 +44,10 @@ from course_work.services.ai_notice import ensure_acknowledged
 from course_work.services.question_records import kept_days
 from course_work.services.rag.ai_retrieval import (
     NOT_FOUND_SENTENCE,
+    PROMPT_VERSION,
+    ModelTimedOut,
     NotFound,
+    Usage,
     passage_numbers,
     retrieve_context,
     stream_answer,
@@ -61,7 +64,12 @@ def _stopped(refusal: HubAccessRefused) -> str:
     """The note that ends an answer stopped while it was arriving: its asker was removed from the hub or the hub
     archived, or the hub lost its embedding model."""
     note = str(refusal) if isinstance(refusal, HubWithoutEmbeddingModel) else "You no longer have access to this hub"
-    return f"data: {json.dumps({'type': 'error', 'content': note})}\n\n"
+    return _error(note)
+
+
+def _error(content: str) -> str:
+    """The event that ends an answer the asker gets no more of, telling them why."""
+    return f"data: {json.dumps({'type': 'error', 'content': content})}\n\n"
 
 
 def _chat_sessions_of(user: User):
@@ -105,12 +113,16 @@ async def stream_chat_response(
     record = QuestionRecord(
         asker_id=chat_session.user_id,
         hub_id=hub_id,
+        session_id=chat_session.id,
         question=user_message.content,
         found=[],
         answer="",
         asked_at=asked_at,
         end=QuestionEnd.stopped,
     )
+
+    answer = None  # the asker's copy of the answer once it is whole, kept with the record even if the asker then leaves
+    record_committed = False
 
     try:
         result = await session.scalars(
@@ -122,12 +134,14 @@ async def stream_chat_response(
         # The sentence of "not found" names the hub as it is when the question is asked.
         hub_name = await session.scalar(select(Hub.name).where(Hub.id == hub_id))
 
+        searching = time.monotonic()
         passages, sources = await retrieve_context(
             search_index=search_index,
             session=session,
             query=user_message.content,
             hub_id=chat_session.hub_id,
         )
+        record.search_ms = _ms_since(searching)
         record.found = [passage.recorded() for passage in passages]
 
         if stopped := await hub_access.answer_stopped_by(hub_id):
@@ -139,6 +153,7 @@ async def stream_chat_response(
         sent_sources = []  # the passages the answer named, kept without their state; none if no answer came
         grounded = None
         label = None  # the model that wrote the answer, once one is asked; none for a "not found" no model was asked for
+        usage = Usage()
         # The closeness limit is the first question's only: the history holds just the question asked now. A later
         # one is searched without the earlier exchanges and would lie far from every passage for that alone. It is the
         # limit of the embedding model that searched, the hub's.
@@ -149,27 +164,45 @@ async def stream_chat_response(
             try:
                 # Asked immediately before the request; a model that is not given or fails is never replaced by another.
                 answering = await model_giver.model(hub_id, Use.answering)
-                record.model = answering.name
                 # Kept with the answer as it is now: a later change of the hub's model or of the providers leaves it.
                 label = ModelLabel(provider=answering.provider, name=answering.name, location=answering.location)
+                record.provider, record.model, record.location = label.provider, label.name, label.location
+                record.prompt_version = PROMPT_VERSION
+                settings = get_settings()
                 async for token in stream_answer(
-                    answering.model, passages, history, get_settings().chat_exchanges_sent
+                    answering.model,
+                    passages,
+                    history,
+                    settings.chat_exchanges_sent,
+                    usage,
+                    first_token_wait=settings.answer_first_token_wait_seconds,
+                    between_tokens_wait=settings.answer_between_tokens_wait_seconds,
                 ):
                     if stopped := await hub_access.answer_stopped_by(hub_id):
                         yield _stopped(stopped)
                         return
                     full_response += token
                     record.answer = full_response
+                    if record.first_words_ms is None:
+                        record.first_words_ms = _ms_since(started)
                     event = ChatStreamEvent(type="token", content=token)
                     yield f"data: {event.model_dump_json()}\n\n"
             except NotFound as not_found:
                 reason = not_found.reason
+            except ModelTimedOut:
+                logger.warning("The answering model did not respond in time")
+                record.end = QuestionEnd.failed
+                yield _error("The AI model did not respond in time. Please try again.")
+                return
             except Exception as exc:
                 # The type only: a provider's message may quote what it was sent.
                 logger.warning("The answering model failed: %s", type(exc).__name__)
                 record.end = QuestionEnd.failed
-                yield f"data: {json.dumps({'type': 'error', 'content': 'The AI provider returned an error. Please try again.'})}\n\n"
+                yield _error("The AI provider returned an error. Please try again.")
                 return
+            finally:
+                # As the provider reported them once the model finished; none when it was cut short.
+                record.tokens_in, record.tokens_out = usage.tokens_in, usage.tokens_out
 
         # The unfinished answer of someone removed meanwhile, or of a hub archived or without its embedding model
         # meanwhile, is not kept.
@@ -178,17 +211,15 @@ async def stream_chat_response(
             return
         if reason is not None:
             full_response = record.answer = NOT_FOUND_SENTENCE.format(hub=hub_name)
-            event = ChatStreamEvent(type="token", content=full_response)
-            yield f"data: {event.model_dump_json()}\n\n"
+            record.end, record.reason = QuestionEnd.not_found, reason
         else:
             # The numbers are read once the answer is whole: one may arrive split across tokens.
             record.named, record.invented = passage_numbers(full_response, len(sources))
             named = [sources[n - 1].model_copy(update={"number": n}) for n in record.named]
             sent_sources = [source.model_dump(mode="json") for source in named]
             grounded = bool(record.named)
-            marked = [s.model_dump(mode="json") for s in await mark_outdated_and_gone(session, hub_id, named)]
-            yield f"data: {json.dumps({'type': 'sources', 'sources': marked})}\n\n"
-        assistant_msg = ChatMessage(
+            record.end = QuestionEnd.unsupported if record.invented else QuestionEnd.answered
+        answer = ChatMessage(
             session_id=chat_session.id,
             role=ChatMessageRole.assistant,
             content=full_response,
@@ -198,29 +229,61 @@ async def stream_chat_response(
             model_name=label and label.name,
             model_location=label and label.location,
         )
-        session.add(assistant_msg)
-        await session.commit()
-        await session.refresh(assistant_msg)
+        if reason is not None:
+            # Sent before it is kept, as an answer's tokens are; it is whole, so the asker leaving now still keeps it.
+            record.first_words_ms = _ms_since(started)
+            event = ChatStreamEvent(type="token", content=full_response)
+            yield f"data: {event.model_dump_json()}\n\n"
+        # The answer is whole: it and its record are kept together, before anything more is sent, and the asker
+        # leaving now cuts neither short. A failed commit keeps neither; the record is then written failed.
+        with anyio.CancelScope(shield=True):
+            await _keep(session, record, started, asked_at, answer)
+            record_committed = True
+            await session.refresh(answer)
 
-        record.end, record.reason = (QuestionEnd.not_found, reason) if reason else (QuestionEnd.answered, None)
-        event = ChatStreamEvent(type="done", message_id=assistant_msg.id, grounded=grounded, model=label)
+        if reason is None:
+            marked = [s.model_dump(mode="json") for s in await mark_outdated_and_gone(session, hub_id, named)]
+            yield f"data: {json.dumps({'type': 'sources', 'sources': marked})}\n\n"
+        event = ChatStreamEvent(type="done", message_id=answer.id, grounded=grounded, model=label)
         yield f"data: {event.model_dump_json()}\n\n"
 
     except Exception:
         logger.exception("Chat streaming error")
-        record.end = QuestionEnd.failed
-        yield f"data: {json.dumps({'type': 'error', 'content': 'An internal error occurred. Please try again.'})}\n\n"
+        if not record_committed:
+            record.end, answer = QuestionEnd.failed, None
+        yield _error("An internal error occurred. Please try again.")
     finally:
-        # Also when the asker leaves: the stream is then cancelled, or closed where it stood.
-        with anyio.CancelScope(shield=True):
-            record.took_ms = round((time.monotonic() - started) * 1000)
-            # A stopped or failed answer, whose numbers were not read yet, is read as far as it arrived.
-            if record.named is None and record.end != QuestionEnd.not_found:
-                record.named, record.invented = passage_numbers(record.answer, len(record.found))
-            await session.rollback()  # a failure may have left the transaction unusable
-            record.kept_until = asked_at + timedelta(days=await kept_days(session))
-            session.add(record)
-            await session.commit()
+        # Also when the asker leaves: the stream is then cancelled, or closed where it stood. A record not committed
+        # yet is written here, with the answer if that was whole.
+        if not record_committed:
+            with anyio.CancelScope(shield=True):
+                # A stopped or failed answer, whose numbers were not read yet, is read as far as it arrived.
+                if answer is None and record.named is None:
+                    record.named, record.invented = passage_numbers(record.answer, len(record.found))
+                await session.rollback()  # a failure may have left the transaction unusable
+                await _keep(session, record, started, asked_at, answer)
+
+
+def _ms_since(moment: float) -> int:
+    return round((time.monotonic() - moment) * 1000)
+
+
+async def _keep(
+    session: AsyncSession,
+    record: QuestionRecord,
+    started: float,
+    asked_at: datetime,
+    answer: ChatMessage | None = None,
+) -> None:
+    """Commit the question record, and the answer kept with it if any, in one transaction; a failure rolls back both."""
+    record.total_ms = _ms_since(started)
+    record.kept_until = asked_at + timedelta(days=await kept_days(session))
+    session.add_all([record] if answer is None else [answer, record])
+    try:
+        await session.commit()
+    except Exception:
+        await session.rollback()
+        raise
 
 
 @router.get("/sessions", response_model=list[ChatSessionPublic])

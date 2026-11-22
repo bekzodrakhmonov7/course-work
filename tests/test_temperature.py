@@ -68,3 +68,8 @@ def test_a_model_not_registered_as_taking_no_temperature_is_given_0(registered, 
     provider = registered("openai", takes_no_temperature=flag)
 
     assert build_client(provider, "o3-mini", Use.answering).temperature == 0
+
+
+def test_an_openai_compatible_answering_model_is_asked_to_report_its_tokens_as_it_streams(registered):
+    # Without it the provider reports no tokens in a streamed answer, and the question record would keep none.
+    assert build_client(registered("openai"), "o3-mini", Use.answering).stream_usage is True
