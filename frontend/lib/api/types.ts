@@ -731,6 +731,62 @@ export interface SecurityEventsPage {
   total: number;
 }
 
+/** A hub's usage over a period: its questions and the tokens in and out, a missing count as 0. */
+export interface HubUsage {
+  hub_id: string;
+  name: string;
+  questions: number;
+  tokens_in: number;
+  tokens_out: number;
+}
+
+/** A person's usage over a period, across hubs and within each hub they asked in. */
+export interface PersonUsage {
+  user_id: string;
+  name: string;
+  email: string;
+  questions: number;
+  tokens_in: number;
+  tokens_out: number;
+  per_hub: HubUsage[];
+}
+
+/**
+ * Usage for system administrators, derived from the question records: every hub by name, and each person who asked.
+ * Numbers and names only, never a question or an answer.
+ */
+export interface Usage {
+  hubs: HubUsage[];
+  people: PersonUsage[];
+  today: UsageToday;
+}
+
+/** The tokens, in and out, a hub or a person used today (UTC); a person has their email. */
+export interface TokensToday {
+  id: string;
+  name: string;
+  email?: string | null;
+  tokens: number;
+}
+
+/**
+ * Today's use (UTC) against each person's daily quota and each hub's daily budget: every hub, most used first, and
+ * every person who asked today. Both open again at `resets_at`, the next UTC midnight.
+ */
+export interface UsageToday {
+  user_daily_tokens: number;
+  hub_daily_tokens: number;
+  resets_at: string;
+  hubs: TokensToday[];
+  people: TokensToday[];
+}
+
+/** The period of the usage: from inclusive, to exclusive, as ISO date-times; every record kept without either. */
+export interface UsagePeriod {
+  from?: string;
+  to?: string;
+}
+
 /** What the security events are filtered by; a period is from inclusive, to exclusive, as ISO date-times. */
 export interface SecurityEventFilters {
   type?: SecurityEventType;

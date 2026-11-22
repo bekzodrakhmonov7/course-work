@@ -58,6 +58,10 @@ class Settings(BaseSettings):
     question_max_chars: int = Field(default=2000, gt=0)
     # How many questions one person may post in 60 seconds, across hubs (SR-12).
     questions_per_minute: int = Field(default=20, gt=0)
+    # How many tokens, in and out, one person and one hub may use a UTC day, summed from the question records
+    # (SR-12). Questions already running may pass them.
+    user_daily_tokens: int = Field(default=200_000, gt=0)
+    hub_daily_tokens: int = Field(default=2_000_000, gt=0)
     # How long the answering model is waited for, in seconds: for its first token, and between one token and the
     # next. Past either the question ends failed; the whole answer has no cap.
     answer_first_token_wait_seconds: float = Field(default=120, gt=0)

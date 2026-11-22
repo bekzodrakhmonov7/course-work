@@ -101,7 +101,7 @@ export default function QuestionRecordsPage() {
             <p className="text-[13px] text-[#737686]">No question records.</p>
           ) : (
             <>
-              <Table aria-label="Question records">
+              <Table label="Question records">
                 <Thead>
                   <Tr>
                     <Th>Day</Th>

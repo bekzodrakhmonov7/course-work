@@ -653,10 +653,15 @@ class QuestionRecord(Base):
     """
 
     __tablename__ = "question_records"
+    # Usage and the daily limits sum a person's or a hub's records over a span of time.
+    __table_args__ = (
+        Index("ix_question_records_asker_id_asked_at", "asker_id", "asked_at"),
+        Index("ix_question_records_hub_id_asked_at", "hub_id", "asked_at"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
     asker_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
-    hub_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("hubs.id"), index=True)
+    hub_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("hubs.id"))
     # The chat session it was asked in, no foreign key: kept after the session is deleted. None for a record made
     # before it was kept.
     session_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True))
