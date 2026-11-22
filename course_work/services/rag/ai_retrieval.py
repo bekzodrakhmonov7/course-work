@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from typing import AsyncGenerator, NamedTuple
 from uuid import UUID
 
+import anyio
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langchain_core.messages.ai import add_usage
@@ -107,6 +108,10 @@ class NotFound(Exception):
     def __init__(self, reason: NotFoundReason):
         super().__init__(reason.value)
         self.reason = reason
+
+
+class ModelTimedOut(Exception):
+    """The answering model sent no token within the wait for its first, or none within the wait after the last."""
 
 
 def _reason_of(written: str) -> NotFoundReason:
@@ -255,6 +260,8 @@ async def stream_answer(
     history: list[ChatMessage],
     exchanges: int,
     usage: Usage | None = None,
+    first_token_wait: float | None = None,
+    between_tokens_wait: float | None = None,
 ) -> AsyncGenerator[str, None]:
     """AI Retrieval Logic: send prompt+context to the answering model `answering_model`, yield the answer as it arrives.
 
@@ -263,6 +270,8 @@ async def stream_answer(
     mark later in the answer is cut out of it, to the end if it is never closed.
     `history` is every message of the chat session, the question asked now last; the model receives its last
     `exchanges` exchanges and that question. Once the model has finished, `usage` gets the tokens it reported.
+    ModelTimedOut is raised when the model sends nothing for `first_token_wait` seconds at first, or for
+    `between_tokens_wait` seconds after anything it sent; the whole answer has no cap.
     Raises whatever reaching the model raises.
     """
     context = _format_passages(passages)
@@ -271,7 +280,18 @@ async def stream_answer(
 
     async def written():
         reported = None
-        async for chunk in answering_model.astream(messages):
+        stream = aiter(answering_model.astream(messages))
+        wait = first_token_wait
+        while True:
+            try:
+                with anyio.fail_after(wait):
+                    chunk = await anext(stream)
+            except StopAsyncIteration:
+                break
+            except TimeoutError:
+                await stream.aclose()  # the request to the model is given up
+                raise ModelTimedOut() from None
+            wait = between_tokens_wait
             if getattr(chunk, "usage_metadata", None):
                 reported = add_usage(reported, chunk.usage_metadata)
             content = chunk.content if hasattr(chunk, "content") else str(chunk)

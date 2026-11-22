@@ -45,6 +45,7 @@ from course_work.services.question_records import kept_days
 from course_work.services.rag.ai_retrieval import (
     NOT_FOUND_SENTENCE,
     PROMPT_VERSION,
+    ModelTimedOut,
     NotFound,
     Usage,
     passage_numbers,
@@ -161,8 +162,15 @@ async def stream_chat_response(
                 # Kept with the answer as it is now: a later change of the hub's model or of the providers leaves it.
                 label = ModelLabel(provider=answering.provider, name=answering.name, location=answering.location)
                 usage = Usage()
+                settings = get_settings()
                 async for token in stream_answer(
-                    answering.model, passages, history, get_settings().chat_exchanges_sent, usage
+                    answering.model,
+                    passages,
+                    history,
+                    settings.chat_exchanges_sent,
+                    usage,
+                    first_token_wait=settings.answer_first_token_wait_seconds,
+                    between_tokens_wait=settings.answer_between_tokens_wait_seconds,
                 ):
                     if stopped := await hub_access.answer_stopped_by(hub_id):
                         yield _stopped(stopped)
@@ -177,6 +185,11 @@ async def stream_chat_response(
             except NotFound as not_found:
                 reason = not_found.reason
                 record.tokens_in, record.tokens_out = usage.tokens_in, usage.tokens_out
+            except ModelTimedOut:
+                logger.warning("The answering model did not respond in time")
+                record.end = QuestionEnd.failed
+                yield f"data: {json.dumps({'type': 'error', 'content': 'The AI model did not respond in time. Please try again.'})}\n\n"
+                return
             except Exception as exc:
                 # The type only: a provider's message may quote what it was sent.
                 logger.warning("The answering model failed: %s", type(exc).__name__)
