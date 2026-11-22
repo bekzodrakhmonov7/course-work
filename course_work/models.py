@@ -620,12 +620,20 @@ class QuestionEnd(str, enum.Enum):
     """How a question ended."""
 
     answered = "answered"
+    # Answered, the answer whole, but naming an invented passage number (GLOSSARY "Invented passage number"); the
+    # asker sees it as answered. A stopped or failed answer ends so whatever numbers it holds.
+    unsupported = "unsupported"
     # The hub's content does not answer it; the record keeps the reason.
     not_found = "not_found"
     # The search or the answering model failed.
     failed = "failed"
     # The answer was cut short before it was whole.
     stopped = "stopped"
+
+    @property
+    def answered_whole(self) -> bool:
+        """Whether the question was answered, the answer whole: "unsupported" is answered as well."""
+        return self in (QuestionEnd.answered, QuestionEnd.unsupported)
 
 
 class NotFoundReason(str, enum.Enum):
