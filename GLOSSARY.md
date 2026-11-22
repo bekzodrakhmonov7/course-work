@@ -144,6 +144,10 @@ _Avoid_: citation, footnote, reference
 An answer that names at least one passage by its passage number. An answer that names none is not grounded: it has no sources, and a note under it says that it names no passage of the hub and so may not come from the hub's documentation. An answer ending "not found", and one given before answers named their passages, is neither.
 _Avoid_: cited answer, verified answer, supported answer
 
+**Model label**:
+The line under an answer naming the answering model that wrote it, by its name and its provider's, and whether the question left the organisation: it stayed on an on-premises provider or was sent to a cloud provider. It is kept with the answer when the answer is written and never changed, so a later change of the hub's answering model, or a provider switched off, leaves the labels of earlier answers as they were. A "not found" sentence no model was asked for has none, one the answering model decided has its label, and an answer given before answers were labelled has none.
+_Avoid_: model badge, provenance, attribution
+
 **Chat Session**:
 A conversation with the assistant inside exactly one hub, visible only to the person who started it and only while they are a member of that hub. Its answers come from that hub alone. Holds an ordered list of messages and the sources each answer named. It has a title, taken from its first question until its owner renames it; renaming leaves it where it stood in the owner's list. While the hub is archived or under maintenance it takes no new question, but its owner still reads it and may rename or delete it.
 _Avoid_: thread, conversation, chat
