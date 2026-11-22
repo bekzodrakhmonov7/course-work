@@ -423,6 +423,64 @@ export interface Gap {
   reason: "unrelated" | "unanswered";
 }
 
+/** How a question ended. */
+export type QuestionEnd = "answered" | "unsupported" | "not_found" | "failed" | "stopped";
+
+/** A passage a question record found: its page or attachment, its title now, its version and its scores. */
+export interface FoundPassage {
+  page_id: string | null;
+  attachment_id: string | null;
+  /** As it is now; null, with the page or attachment and the number, once the version no longer exists. */
+  title: string | null;
+  version_id: string;
+  version_number: number | null;
+  distance: number | null;
+  meaning_place: number | null;
+  word_place: number | null;
+}
+
+/** A question record as a hub administrator is served it: the day, never the time of day, who asked nor the chat session. */
+export interface QuestionRecordPublic {
+  id: string;
+  /** The UTC day it was asked, `YYYY-MM-DD`. */
+  asked_on: string;
+  question: string;
+  /** As far as it arrived. */
+  answer: string;
+  end: QuestionEnd;
+  reason: "unrelated" | "unanswered" | null;
+  prompt_version: number | null;
+  provider: string | null;
+  location: ProviderLocation | null;
+  model: string | null;
+  search_ms: number | null;
+  first_words_ms: number | null;
+  total_ms: number;
+  tokens_in: number | null;
+  tokens_out: number | null;
+  /** Best first; a passage's number is its place here counted from 1. */
+  found: FoundPassage[];
+  /** The numbers of the passages the answer named. */
+  named: number[];
+  /** The numbers the answer named that match no passage found. */
+  invented: number[];
+}
+
+export interface QuestionRecordsPage {
+  records: QuestionRecordPublic[];
+  page: number;
+  pages: number;
+  total: number;
+}
+
+/** What a hub's records are filtered by; a period is of UTC days, `YYYY-MM-DD`, both included. */
+export interface QuestionRecordFilters {
+  end?: QuestionEnd;
+  from?: string;
+  to?: string;
+  page?: number;
+}
+
 /** A deleted page as the list of deleted pages shows it. */
 export interface DeletedPagePublic {
   id: string;
@@ -643,6 +701,7 @@ export type SecurityEventType =
   | "held_version_rejected"
   | "restoring_period_set"
   | "question_records_period_set"
+  | "question_records_viewed"
   | "limit_refused";
 export type SecurityEventObject = "provider" | "hub" | "user" | "invitation" | "page_version" | "attachment_version";
 export type SecurityEventOutcome = "success" | "failure" | "refused";

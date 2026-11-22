@@ -161,6 +161,20 @@ describe("createApiClient: requests", () => {
     expect(init.headers).toMatchObject({ Authorization: "Bearer tok-1" });
   });
 
+  it("reads the hub's question records with the session and only the filters given", async () => {
+    const page = { records: [], page: 1, pages: 0, total: 0 };
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => jsonResponse(page));
+    const { client } = makeClient(fetchMock);
+
+    expect(await client.questionRecords.list("h1")).toEqual(page);
+    const { url, init } = lastRequest(fetchMock);
+    expect(url).toBe("/api/hubs/h1/question-records");
+    expect(init.headers).toMatchObject({ Authorization: "Bearer tok-1" });
+
+    await client.questionRecords.list("h1", { end: "not_found", from: "2026-11-01", to: undefined, page: 2 });
+    expect(lastRequest(fetchMock).url).toBe("/api/hubs/h1/question-records?end=not_found&from=2026-11-01&page=2");
+  });
+
   it("approves a held version and rejects one with a note, with the session", async () => {
     const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => new Response(null, { status: 204 }));
     const { client } = makeClient(fetchMock);

@@ -2,6 +2,8 @@ import { ApiError, defaultMessageForStatus, limitSentence, type ApiRefusal, type
 import type {
   AiNotice,
   SecurityEventFilters,
+  QuestionRecordFilters,
+  QuestionRecordsPage,
   SecurityEventsPage,
   Usage,
   UsagePeriod,
@@ -204,6 +206,10 @@ export interface ApiClient {
   gapReport: {
     /** The hub's gaps, most asked first; editors and hub administrators only, archived hub or not. */
     read(hubId: string): Promise<Gap[]>;
+  };
+  questionRecords: {
+    /** The hub's question records, newest first, 50 a page, filtered; hub administrators only, archived hub or not. */
+    list(hubId: string, filters?: QuestionRecordFilters): Promise<QuestionRecordsPage>;
   };
   attachments: {
     upload(hubId: string, pageId: string, file: File): Promise<AttachmentPublic>;
@@ -544,6 +550,12 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
     gapReport: {
       read: (hubId) => request<Gap[]>(`/hubs/${hubId}/gap-report`),
     },
+    questionRecords: {
+      list: (hubId, filters = {}) => {
+        const query = queryOf(filters);
+        return request<QuestionRecordsPage>(`/hubs/${hubId}/question-records${query ? `?${query}` : ""}`);
+      },
+    },
     attachments: {
       upload: (hubId, pageId, file) => {
         const form = new FormData();
@@ -616,11 +628,7 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
     },
     securityEvents: {
       list: (filters = {}) => {
-        const query = new URLSearchParams(
-          Object.entries(filters)
-            .filter(([, value]) => value !== undefined && value !== "")
-            .map(([key, value]) => [key, String(value)])
-        ).toString();
+        const query = queryOf(filters);
         return request<SecurityEventsPage>(`/admin/security-events${query ? `?${query}` : ""}`);
       },
     },
@@ -707,6 +715,15 @@ async function errorFromResponse(res: Response): Promise<ApiError> {
   const message =
     limitSentence(refusal.code, refusal.retryAt, detail ?? "") ?? detail ?? defaultMessageForStatus(res.status);
   return new ApiError(message, res.status, undefined, refusal);
+}
+
+/** The query string of a list's filters, those not given or empty left out. */
+function queryOf(filters: object): string {
+  return new URLSearchParams(
+    Object.entries(filters)
+      .filter(([, value]) => value !== undefined && value !== "")
+      .map(([key, value]) => [key, String(value)])
+  ).toString();
 }
 
 /** The user a refusal names, when the body carries one with an id and an address. */
