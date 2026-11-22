@@ -11,14 +11,14 @@ import anyio
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import JSONResponse, StreamingResponse
 from limits import parse as parse_limit
-from sqlalchemy import select
+from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from course_work.config import get_settings
 from course_work.deps import get_current_user, get_db, get_hub_access, get_model_giver, get_now, get_search_index
 from course_work.hub_access import HubAccess, HubAccessRefused, HubWithoutEmbeddingModel
-from course_work.limits import Limit, length_refusal
+from course_work.limits import TOKENS_USED, Limit, length_refusal, utc_day
 from course_work.limits import refusal as limit_refusal
 from course_work.models import (
     ChatMessage,
@@ -374,22 +374,27 @@ async def delete_chat_session(
     return None
 
 
-async def _past_a_limit(request: Request, db: AsyncSession, user: User, question: str) -> JSONResponse | None:
-    """The refusal of `question` by the first limit it is past, length then questions per minute, recorded as a
-    `limit_refused` event; None when it is past none, and then it counts towards the person's questions per minute."""
+async def _past_a_limit(
+    request: Request, db: AsyncSession, user: User, hub_id: uuid.UUID, question: str, now: datetime
+) -> JSONResponse | None:
+    """The refusal of `question` by the first limit it is past, length, questions per minute, the person's tokens
+    today, then the hub's, recorded as a `limit_refused` event; None when it is past none, and then it counts towards
+    the person's questions per minute."""
     settings = get_settings()
+    # Held by the wiki's limiter, keyed by the person and not the address: people behind one address each get theirs.
+    # A refused question is not counted.
+    per_minute = parse_limit(f"{settings.questions_per_minute}/minute")
+    keys = (Limit.question_rate.value, str(user.id))
+    window = request.app.state.limiter.limiter
+    # The tokens of today (UTC), summed from the question records: a question still running counts once its record
+    # is written, so questions already running may pass a limit.
+    start, next_day = utc_day(now)
+    today = and_(QuestionRecord.asked_at >= start, QuestionRecord.asked_at < next_day)
     if len(question) > settings.question_max_chars:
         response = length_refusal(settings.question_max_chars, len(question))
         # Its length and never its text.
         details = {"limit": Limit.question_length, "length": len(question)}
-    else:
-        # Held by the wiki's limiter, keyed by the person and not the address: people behind one address each get
-        # theirs. A refused question is not counted.
-        per_minute = parse_limit(f"{settings.questions_per_minute}/minute")
-        keys = (Limit.question_rate.value, str(user.id))
-        window = request.app.state.limiter.limiter
-        if window.hit(per_minute, *keys):
-            return None
+    elif not window.test(per_minute, *keys):
         reset_at, _ = window.get_window_stats(per_minute, *keys)
         response = limit_refusal(
             f"You have asked {settings.questions_per_minute} questions in the last minute."
@@ -399,6 +404,29 @@ async def _past_a_limit(request: Request, db: AsyncSession, user: User, question
             now=datetime.now(UTC),
         )
         details = {"limit": Limit.question_rate}
+    elif await db.scalar(select(TOKENS_USED).where(today, QuestionRecord.asker_id == user.id)) >= (
+        settings.user_daily_tokens
+    ):
+        response = limit_refusal(
+            "You have used today's allowance of the assistant. You can ask again at {time}.",
+            Limit.user_daily_tokens,
+            next_day,
+            now=now,
+        )
+        details = {"limit": Limit.user_daily_tokens}
+    elif await db.scalar(select(TOKENS_USED).where(today, QuestionRecord.hub_id == hub_id)) >= (
+        settings.hub_daily_tokens
+    ):
+        response = limit_refusal(
+            "This hub has used today's allowance of the assistant. You can ask again at {time}.",
+            Limit.hub_daily_tokens,
+            next_day,
+            now=now,
+        )
+        details = {"limit": Limit.hub_daily_tokens}
+    else:
+        window.hit(per_minute, *keys)
+        return None
     await record_event(
         db,
         EventType.limit_refused,
@@ -430,7 +458,7 @@ async def create_chat_message(
     # Nor is a question taken from someone who was not told what the chat is: the API cannot go round the notice.
     await ensure_acknowledged(db, user.id)
     # Nor is a question past a limit searched or recorded, nor does it reach a model (SR-12).
-    refused = await _past_a_limit(request, db, user, payload.content)
+    refused = await _past_a_limit(request, db, user, chat_session.hub_id, payload.content, now())
     if refused is not None:
         return refused
 

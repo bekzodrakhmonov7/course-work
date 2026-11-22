@@ -699,6 +699,27 @@ export interface PersonUsage {
 export interface Usage {
   hubs: HubUsage[];
   people: PersonUsage[];
+  today: UsageToday;
+}
+
+/** The tokens, in and out, a hub or a person used today (UTC); a person has their email. */
+export interface TokensToday {
+  id: string;
+  name: string;
+  email?: string | null;
+  tokens: number;
+}
+
+/**
+ * Today's use (UTC) against each person's daily quota and each hub's daily budget: every hub, most used first, and
+ * every person who asked today. Both open again at `resets_at`, the next UTC midnight.
+ */
+export interface UsageToday {
+  user_daily_tokens: number;
+  hub_daily_tokens: number;
+  resets_at: string;
+  hubs: TokensToday[];
+  people: TokensToday[];
 }
 
 /** The period of the usage: from inclusive, to exclusive, as ISO date-times; every record kept without either. */

@@ -614,6 +614,19 @@ describe("ChatScreen", () => {
       ).toBeTruthy();
       expect((screen.getByPlaceholderText("Ask anything...") as HTMLTextAreaElement).value).toBe("How do I join a hub?");
     });
+
+    it.each([
+      ["user_daily_tokens", "You have used today's allowance of the assistant. You can ask again at 02:00."],
+      ["hub_daily_tokens", "This hub has used today's allowance of the assistant. You can ask again at 02:00."],
+    ] as const)("by %s says the allowance is used and when to ask again, in the person's own time", async (code, sentence) => {
+      const { api } = renderChat({ archived: false, open: true });
+      api.state.refusedByDailyTokens = { code, until: "2026-11-23T00:00:00Z" };
+
+      await ask("How do I join a hub?");
+
+      expect(await screen.findByText(sentence)).toBeTruthy();
+      expect((screen.getByPlaceholderText("Ask anything...") as HTMLTextAreaElement).value).toBe("How do I join a hub?");
+    });
   });
 
   describe("the question box's length", () => {

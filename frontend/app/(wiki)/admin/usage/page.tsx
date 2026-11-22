@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { Table, Tbody, Td, Th, Thead, Tr } from "@/components/ui/table";
 import { useResource } from "@/components/ui/use-resource";
-import type { HubUsage } from "@/lib/api";
+import type { HubUsage, UsageToday } from "@/lib/api";
 import { canSeeAdminArea } from "@/lib/permissions";
 
 /** The start of a local day, as the server reads a moment; the day after it for the end of a period. */
@@ -64,6 +64,8 @@ export default function UsagePage() {
             <ErrorBanner message={usageRes.error.message} />
           ) : (
             <div className="space-y-8">
+              <Today today={usageRes.data.today} />
+
               <section>
                 <h2 className="mb-3 text-lg font-semibold text-[#0B1C30]">Hubs</h2>
                 <Table label="Usage per hub">
@@ -148,5 +150,75 @@ function FigureCells({ figures }: { figures: Pick<HubUsage, "questions" | "token
       <Td className={NUMBER}>{figures.tokens_in.toLocaleString()}</Td>
       <Td className={NUMBER}>{figures.tokens_out.toLocaleString()}</Td>
     </>
+  );
+}
+
+/** How much of a daily limit is used, as a whole percentage. */
+const share = (tokens: number, limit: number) => `${Math.floor((tokens / limit) * 100)}%`;
+
+/**
+ * Today's use (UTC) against each hub's daily budget and each person's daily quota, so a system administrator sees who
+ * is near a limit. A question past either is refused until the limits open again at the next UTC midnight.
+ */
+function Today({ today }: { today: UsageToday }) {
+  const resets = new Date(today.resets_at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+  return (
+    <section>
+      <h2 className="text-lg font-semibold text-[#0B1C30]">Today</h2>
+      <p className="mb-3 mt-1 text-[13px] text-[#737686]">
+        Tokens in and out used today (UTC) against each hub&apos;s daily budget and each person&apos;s daily quota.
+        They open again at {resets}.
+      </p>
+      <div className="space-y-4">
+        <Table label="Today per hub">
+          <Thead>
+            <Tr>
+              <Th>Hub</Th>
+              <Th className="text-right">Tokens today</Th>
+              <Th className="text-right">Daily budget</Th>
+              <Th className="text-right">Used</Th>
+            </Tr>
+          </Thead>
+          <Tbody>
+            {today.hubs.map((hub) => (
+              <Tr key={hub.id}>
+                <Td className="text-[13px] text-[#0B1C30]">{hub.name}</Td>
+                <Td className={NUMBER}>{hub.tokens.toLocaleString()}</Td>
+                <Td className={NUMBER}>{today.hub_daily_tokens.toLocaleString()}</Td>
+                <Td className={NUMBER}>{share(hub.tokens, today.hub_daily_tokens)}</Td>
+              </Tr>
+            ))}
+          </Tbody>
+        </Table>
+        {today.people.length === 0 ? (
+          <div className="rounded-lg border border-[#C3C6D7] bg-white py-8 text-center">
+            <p className="text-sm text-[#737686]">No one asked today.</p>
+          </div>
+        ) : (
+          <Table label="Today per person">
+            <Thead>
+              <Tr>
+                <Th>Person</Th>
+                <Th>Email</Th>
+                <Th className="text-right">Tokens today</Th>
+                <Th className="text-right">Daily quota</Th>
+                <Th className="text-right">Used</Th>
+              </Tr>
+            </Thead>
+            <Tbody>
+              {today.people.map((person) => (
+                <Tr key={person.id}>
+                  <Td className="text-[13px] font-medium text-[#0B1C30]">{person.name}</Td>
+                  <Td className="text-[13px] text-[#434655]">{person.email}</Td>
+                  <Td className={NUMBER}>{person.tokens.toLocaleString()}</Td>
+                  <Td className={NUMBER}>{today.user_daily_tokens.toLocaleString()}</Td>
+                  <Td className={NUMBER}>{share(person.tokens, today.user_daily_tokens)}</Td>
+                </Tr>
+              ))}
+            </Tbody>
+          </Table>
+        )}
+      </div>
+    </section>
   );
 }

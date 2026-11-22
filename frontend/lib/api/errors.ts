@@ -40,6 +40,12 @@ export const ADDRESS_RATE = "address_rate";
 /** The code of the refusal (HTTP 429) of a question past the questions one person may post in a minute. */
 export const QUESTION_RATE = "question_rate";
 
+/** The code of the refusal (HTTP 429) of a question from a person who has used their tokens of the UTC day. */
+export const USER_DAILY_TOKENS = "user_daily_tokens";
+
+/** The code of the refusal (HTTP 429) of a question in a hub that has used its tokens of the UTC day. */
+export const HUB_DAILY_TOKENS = "hub_daily_tokens";
+
 /** The code of the refusal (HTTP 422) of a question longer than a question may be; it has no time to try again. */
 export const QUESTION_LENGTH = "question_length";
 
@@ -56,6 +62,8 @@ const LIMIT_SENTENCES: Record<string, (time: string, detail: string) => string |
     const asked = /You have asked (\d+) questions/.exec(detail)?.[1];
     return asked ? `You have asked ${asked} questions in the last minute. You can ask again at ${time}.` : null;
   },
+  [USER_DAILY_TOKENS]: (time) => `You have used today's allowance of the assistant. You can ask again at ${time}.`,
+  [HUB_DAILY_TOKENS]: (time) => `This hub has used today's allowance of the assistant. You can ask again at ${time}.`,
 };
 
 /**

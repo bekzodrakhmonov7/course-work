@@ -8,12 +8,14 @@ import {
   AI_NOTICE_NOT_ACKNOWLEDGED,
   ApiError,
   CODE_NEEDED,
+  HUB_DAILY_TOKENS,
   limitRefusal,
   LOCKOUT,
   QUESTION_LENGTH,
   QUESTION_MAX_CHARS,
   QUESTION_RATE,
   SET_UP_DUE,
+  USER_DAILY_TOKENS,
   USER_DEACTIVATED,
 } from "./errors";
 import type { ApiClient } from "./client";
@@ -135,6 +137,8 @@ export interface FakeApiState {
   refusedByAddressRateUntil: string | null;
   /** While set, a question is refused by the questions per minute, 20 asked, until this time (ISO-8601, UTC). */
   refusedByQuestionRateUntil: string | null;
+  /** While set, a question is refused by the person's or the hub's tokens of the day until this time (ISO-8601, UTC). */
+  refusedByDailyTokens: { code: typeof USER_DAILY_TOKENS | typeof HUB_DAILY_TOKENS; until: string } | null;
   /** The one password every user signs in with; a change of password replaces it. */
   signInPassword: string;
   /** Passwords refused as being on the list of unsafe passwords. */
@@ -471,6 +475,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     chatReplies: answerNamingNoPassage("Hello"),
     refusedByAddressRateUntil: null,
     refusedByQuestionRateUntil: null,
+    refusedByDailyTokens: null,
     signInPassword: "password",
     unsafePasswords: [],
     authenticatorCode: "123456",
@@ -488,7 +493,11 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     gapReports: {},
     providers: [],
     securityEvents: [],
-    usage: { hubs: [], people: [] },
+    usage: {
+      hubs: [],
+      people: [],
+      today: { user_daily_tokens: 200000, hub_daily_tokens: 2000000, resets_at: "2026-11-23T00:00:00Z", hubs: [], people: [] },
+    },
     setUpSession: false,
     registeredModels: FAKE_REGISTERED_MODELS,
     hubModels: {},
@@ -2038,6 +2047,12 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
             const utc = `${until.slice(11, 16)} UTC`;
             const sentence = `You have asked 20 questions in the last minute. You can ask again at ${utc}.`;
             throw limitRefusal(QUESTION_RATE, until, sentence);
+          }
+          if (state.refusedByDailyTokens) {
+            const { code, until } = state.refusedByDailyTokens;
+            const who = code === USER_DAILY_TOKENS ? "You have" : "This hub has";
+            const sentence = `${who} used today's allowance of the assistant. You can ask again at ${until.slice(11, 16)} UTC.`;
+            throw limitRefusal(code, until, sentence);
           }
           state.messages.push({
             id: nextId("msg"),
