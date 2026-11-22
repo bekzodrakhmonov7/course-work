@@ -60,7 +60,9 @@ def provider(limit: float | None) -> Provider:
 
 def _right(question: Question, record: QuestionRecord) -> bool:
     """Answered for a question that has an answer, "not found" for the other two kinds."""
-    return record.end == (QuestionEnd.answered if question.kind == "answered" else QuestionEnd.not_found)
+    if question.kind == "answered":
+        return record.end.answered_whole
+    return record.end == QuestionEnd.not_found
 
 
 def _by_the_limit(record: QuestionRecord) -> bool:

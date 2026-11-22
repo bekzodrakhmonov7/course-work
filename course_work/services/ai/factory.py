@@ -47,4 +47,6 @@ def build_client(provider: Provider, model: str, use: Use) -> Any:
         m.name == model and m.purpose == "answering" and m.takes_no_temperature for m in provider.models
     ):
         kwargs["temperature"] = 0
+    if use is not Use.embedding and kind.llm_asked_for_usage:
+        kwargs["stream_usage"] = True
     return _resolve_class(class_path)(**kwargs)

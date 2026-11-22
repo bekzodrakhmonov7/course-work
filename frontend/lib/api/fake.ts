@@ -478,7 +478,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     rememberedBrowserDays: 7,
     requirement: "optional",
     restorableDays: RESTORABLE_DAYS,
-    questionRecordsKeptDays: 180,
+    questionRecordsKeptDays: 365,
     aiNoticeNotAcknowledgedBy: [],
     indexing: {},
     hurried: 0,

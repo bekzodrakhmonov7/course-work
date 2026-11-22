@@ -11,13 +11,15 @@ from types import SimpleNamespace
 from uuid import UUID
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from course_work.deps import get_search_index
-from course_work.models import QuestionRecord
+from course_work.models import ChatMessage, ChatSession, QuestionRecord
+from course_work.routers import chat
+from course_work.services.rag.ai_retrieval import PROMPT_VERSION
 from tests.api import WikiClient, add_first_system_administrator, add_user, auth_header, login, run_the_worker
 from tests.fakes import make_search_index
-from tests.hubs import add_member, remove_member
+from tests.hubs import add_member, create_hub, remove_member
 from tests.test_chat import NAMING_EVERY_PASSAGE, add_indexed_page, ask, sse_events, sources_of, start_session
 
 # A file the fake extractor reads as two passages: "%PDF-1.4" and "zebra stripes".
@@ -42,7 +44,116 @@ async def test_an_answered_question_leaves_one_record_of_who_asked_where_what_an
     assert (record.asker_id, record.hub_id) == (UUID(asker["id"]), UUID(hub_id))
     assert (record.question, record.answer, record.model) == ("What does the handbook say?", "Answer", "local-answering")
     assert record.end == "answered"
-    assert record.took_ms >= 0
+    assert record.total_ms >= 0
+
+
+async def test_an_answered_question_records_its_session_prompt_version_provider_times_and_tokens(client: WikiClient):
+    await add_first_system_administrator(client, "asker@example.com")
+    token = await login(client, "asker@example.com")
+    hub_id, _ = await add_indexed_page(client, token, "Handbook", "handbook text")
+    session_id = await start_session(client, token, hub_id)
+
+    async def a_while():
+        await asyncio.sleep(0.05)
+
+    async def another_while():
+        await asyncio.sleep(0.05)
+
+    answering = client.providers.local.answering
+    answering.answer = [a_while, "Ans", another_while, "wer"]
+    answering.usage = REPORTED
+    await ask(client, token, session_id, "What does the handbook say?")
+
+    [record] = await records(client)
+    assert (record.session_id, record.prompt_version, record.provider, record.location) == (
+        UUID(session_id),
+        PROMPT_VERSION,
+        "local",
+        "on_premises",
+    )
+    assert (record.tokens_in, record.tokens_out) == (812, 37)
+    # The search comes first, the first words after a while, and the whole answer after another.
+    assert 0 <= record.search_ms < record.first_words_ms
+    assert record.first_words_ms >= 50 and record.total_ms >= record.first_words_ms + 50
+
+
+REPORTED = {"input_tokens": 812, "output_tokens": 37, "total_tokens": 849}
+
+
+async def test_not_found_by_closeness_records_no_model_and_no_tokens_and_the_sentence_as_its_first_words(
+    client: WikiClient,
+):
+    await add_first_system_administrator(client, "asker@example.com")
+    token = await login(client, "asker@example.com")
+    hub = await create_hub(client, token, "Empty")
+    client.providers.local.answering.usage = REPORTED
+
+    await ask(client, token, await start_session(client, token, hub["id"]), "Anything?")
+
+    [record] = await records(client)
+    assert (record.end, record.model, record.provider, record.location, record.prompt_version) == (
+        "not_found",
+        None,
+        None,
+        None,
+        None,
+    )
+    assert (record.tokens_in, record.tokens_out) == (None, None)
+    assert 0 <= record.search_ms <= record.first_words_ms <= record.total_ms
+
+
+async def test_not_found_by_the_models_mark_records_the_model_and_its_tokens(client: WikiClient):
+    await add_first_system_administrator(client, "asker@example.com")
+    token = await login(client, "asker@example.com")
+    hub_id, _ = await add_indexed_page(client, token, "Handbook", "handbook text")
+    answering = client.providers.local.answering
+    answering.answer, answering.usage = ["[[NOT FOUND: unanswered]]"], REPORTED
+
+    await ask(client, token, await start_session(client, token, hub_id), "handbook text")
+
+    [record] = await records(client)
+    assert (record.end, record.reason, record.model, record.provider, record.location, record.prompt_version) == (
+        "not_found",
+        "unanswered",
+        "local-answering",
+        "local",
+        "on_premises",
+        PROMPT_VERSION,
+    )
+    assert (record.tokens_in, record.tokens_out) == (812, 37)
+    assert record.first_words_ms is not None
+
+
+async def test_a_provider_that_reports_no_tokens_leaves_them_unrecorded(client: WikiClient):
+    await add_first_system_administrator(client, "asker@example.com")
+    token = await login(client, "asker@example.com")
+    hub_id, _ = await add_indexed_page(client, token, "Handbook", "handbook text")
+
+    await ask(client, token, await start_session(client, token, hub_id), "handbook text")
+
+    [record] = await records(client)
+    assert (record.end, record.provider, record.tokens_in, record.tokens_out) == ("answered", "local", None, None)
+
+
+async def test_from_a_set_of_questions_the_records_alone_give_the_answer_rate_the_not_found_rate_and_response_times(
+    client: WikiClient,
+):
+    await add_first_system_administrator(client, "asker@example.com")
+    token = await login(client, "asker@example.com")
+    hub_id, _ = await add_indexed_page(client, token, "Handbook", "handbook text")
+    answering = client.providers.local.answering
+    # Two answered, one "not found" by the model's mark, one "not found" by closeness in a hub with nothing in it.
+    for answer in (["Answer [1]"], ["Answer"], ["[[NOT FOUND: unrelated]]"]):
+        answering.answer = answer
+        await ask(client, token, await start_session(client, token, hub_id), "handbook text")
+    empty = await create_hub(client, token, "Empty")
+    await ask(client, token, await start_session(client, token, empty["id"]), "Anything?")
+
+    kept = await records(client)
+    ends = [record.end for record in kept]
+    assert (ends.count("answered") / len(kept), ends.count("not_found") / len(kept)) == (0.5, 0.5)
+    # Every one has its times, each within the whole.
+    assert all(0 <= r.search_ms <= r.first_words_ms <= r.total_ms for r in kept)
 
 
 async def test_what_was_found_is_kept_as_the_version_each_passage_came_from_with_its_distance_and_places(
@@ -143,8 +254,11 @@ async def test_a_question_whose_model_fails_ends_failed_with_what_had_arrived(cl
     )
 
 
-async def ask_and_leave(client: WikiClient, token: str, session_id: str, question: str) -> list[dict]:
-    """Ask, and leave as soon as the first part of the answer arrives, as the browser does when the asker stops it.
+async def ask_and_leave(
+    client: WikiClient, token: str, session_id: str, question: str, at: str = "token", sent: list | None = None
+) -> list[dict]:
+    """Ask, and leave as soon as an event of the type `at` arrives (by default the first part of the answer), as the
+    browser does when the asker stops it or closes the page. Each part of the body that arrives is added to `sent`.
 
     Goes to the application itself: the test client reads every answer to its end. Returns the events that came.
     """
@@ -162,7 +276,9 @@ async def ask_and_leave(client: WikiClient, token: str, session_id: str, questio
     async def send(message):
         nonlocal body
         body += message.get("body", b"")
-        if b'"token"' in body:
+        if sent is not None and message.get("body"):
+            sent.append(message["body"].decode())
+        if f'"type": "{at}"'.encode() in body or f'"type":"{at}"'.encode() in body:
             arrived.set()
 
     path = f"/chat/sessions/{session_id}/messages"
@@ -243,3 +359,105 @@ async def test_deleting_the_chat_session_leaving_the_hub_and_deactivation_leave_
 
     assert list(map(columns, await records(client))) == [before]
     assert (before["asker_id"], before["end"]) == (UUID(asker["id"]), "answered")
+    # It still names the chat session, which is gone.
+    assert before["session_id"] == UUID(session_id)
+
+
+async def stored(client: WikiClient, token: str, session_id: str) -> list[tuple[str, str]]:
+    kept = (await client.get(f"/chat/sessions/{session_id}", headers=auth_header(token))).json()["messages"]
+    return [(m["role"], m["content"]) for m in kept]
+
+
+@pytest.mark.parametrize("at", ["sources", "done"])
+async def test_an_asker_who_leaves_after_the_whole_answer_keeps_it_and_the_record_ends_answered(
+    client: WikiClient, at: str
+):
+    await add_first_system_administrator(client, "asker@example.com")
+    token = await login(client, "asker@example.com")
+    hub_id, _ = await add_indexed_page(client, token, "Handbook", "handbook text")
+    session_id = await start_session(client, token, hub_id)
+
+    events = await asyncio.wait_for(ask_and_leave(client, token, session_id, "handbook text", at=at), timeout=10)
+
+    assert at in [e["type"] for e in events]
+    [record] = await records(client)
+    assert (record.end, record.answer) == ("answered", "Answer")
+    assert await stored(client, token, session_id) == [("user", "handbook text"), ("assistant", "Answer")]
+
+
+async def test_an_asker_who_leaves_at_the_sentence_of_not_found_keeps_it_and_the_record_ends_not_found(
+    client: WikiClient,
+):
+    await add_first_system_administrator(client, "asker@example.com")
+    token = await login(client, "asker@example.com")
+    hub_id, _ = await add_indexed_page(client, token, "Handbook", "handbook text")
+    session_id = await start_session(client, token, hub_id)
+    client.providers.local.answering.answer = ["[[NOT FOUND: unrelated]]"]
+
+    events = await asyncio.wait_for(ask_and_leave(client, token, session_id, "handbook text"), timeout=10)
+
+    assert events[0]["type"] == "token"
+    [record] = await records(client)
+    assert (record.end, record.reason, record.answer) == ("not_found", "unrelated", events[0]["content"])
+    assert await stored(client, token, session_id) == [("user", "handbook text"), ("assistant", events[0]["content"])]
+
+
+async def test_the_sentence_of_not_found_reaches_the_asker_before_it_and_its_record_are_kept(
+    client: WikiClient, monkeypatch
+):
+    await add_first_system_administrator(client, "asker@example.com")
+    token = await login(client, "asker@example.com")
+    hub_id, _ = await add_indexed_page(client, token, "Handbook", "handbook text")
+    session_id = await start_session(client, token, hub_id)
+    client.providers.local.answering.answer = ["[[NOT FOUND: unrelated]]"]
+    sent = []
+    arrived_while_keeping = []
+    kept_days = chat.kept_days
+
+    async def slow_kept_days(session):
+        # Keeping waits up to a second for the sentence to reach the asker.
+        for _ in range(20):
+            if any('"type":"token"' in part for part in sent):
+                break
+            await asyncio.sleep(0.05)
+        arrived_while_keeping.append(list(sent))
+        await asyncio.sleep(0.3)
+        return await kept_days(session)
+
+    monkeypatch.setattr(chat, "kept_days", slow_kept_days)
+
+    await asyncio.wait_for(ask_and_leave(client, token, session_id, "handbook text", at="done", sent=sent), timeout=10)
+
+    [before_keeping] = arrived_while_keeping
+    assert ['"type":"token"' in part for part in before_keeping] == [True]
+    [record] = await records(client)
+    assert record.end == "not_found"
+    assert record.first_words_ms <= record.total_ms
+
+
+async def test_an_answer_that_cannot_be_stored_is_kept_nowhere_the_asker_sees_an_error_and_the_record_ends_failed(
+    client: WikiClient,
+):
+    await add_first_system_administrator(client, "asker@example.com")
+    token = await login(client, "asker@example.com")
+    hub_id, _ = await add_indexed_page(client, token, "Handbook", "handbook text")
+    session_id = await start_session(client, token, hub_id)
+
+    async def answer_as_the_session_is_deleted(messages):
+        # The chat session goes while the answer arrives: the answer has nowhere to be kept, and its commit fails.
+        async with client.sessions() as db:
+            await db.execute(delete(ChatSession).where(ChatSession.id == UUID(session_id)))
+            await db.commit()
+        yield type("Chunk", (), {"content": "Answer"})()
+
+    client.providers.local.answering = SimpleNamespace(astream=answer_as_the_session_is_deleted)
+    resp = await client.post(
+        f"/chat/sessions/{session_id}/messages", headers=auth_header(token), json={"content": "handbook text"}
+    )
+
+    assert [e["type"] for e in sse_events(resp.text)] == ["token", "error"]
+    assert sse_events(resp.text)[-1]["content"] == "An internal error occurred. Please try again."
+    [record] = await records(client)
+    assert (record.end, record.answer) == ("failed", "Answer")
+    async with client.sessions() as db:
+        assert list(await db.scalars(select(ChatMessage))) == []

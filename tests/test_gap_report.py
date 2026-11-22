@@ -13,7 +13,7 @@ from tests.api import WikiClient, add_system_administrator, add_user, auth_heade
 from tests.hubs import add_member, create_hub, remove_member
 from tests.test_archiving_hubs import archive
 from tests.test_chat import start_session
-from tests.test_keeping_question_records import run_the_removal
+from tests.test_keeping_question_records import ask_in_the_past, run_the_removal
 from tests.test_not_found import ask, handbook, records
 from tests.test_question_records import ask_and_leave
 
@@ -150,6 +150,7 @@ async def test_a_question_stays_counted_after_its_chat_session_is_deleted_and_it
 
 
 async def test_a_record_removed_at_the_end_of_its_period_no_longer_counts(client: WikiClient):
+    ask_in_the_past(client)
     token, hub_id, session_id = await handbook(client)
     await ask(client, token, session_id, "What about holidays?", UNANSWERED)
     await ask(client, token, session_id, "Where do I park?", UNRELATED)
@@ -160,7 +161,7 @@ async def test_a_record_removed_at_the_end_of_its_period_no_longer_counts(client
     await run_the_removal(client)
 
     assert await gap_report(client, hub_id, auth_header(token)) == [
-        {"question": "What about holidays?", "times_asked": 1, "last_asked_on": "2026-11-18", "reason": "unanswered"},
+        {"question": "What about holidays?", "times_asked": 1, "last_asked_on": "2023-11-19", "reason": "unanswered"},
     ]
 
 

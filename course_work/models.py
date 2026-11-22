@@ -620,12 +620,20 @@ class QuestionEnd(str, enum.Enum):
     """How a question ended."""
 
     answered = "answered"
+    # Answered, the answer whole, but naming an invented passage number (GLOSSARY "Invented passage number"); the
+    # asker sees it as answered. A stopped or failed answer ends so whatever numbers it holds.
+    unsupported = "unsupported"
     # The hub's content does not answer it; the record keeps the reason.
     not_found = "not_found"
     # The search or the answering model failed.
     failed = "failed"
     # The answer was cut short before it was whole.
     stopped = "stopped"
+
+    @property
+    def answered_whole(self) -> bool:
+        """Whether the question was answered, the answer whole: "unsupported" is answered as well."""
+        return self in (QuestionEnd.answered, QuestionEnd.unsupported)
 
 
 class NotFoundReason(str, enum.Enum):
@@ -640,8 +648,8 @@ class NotFoundReason(str, enum.Enum):
 class QuestionRecord(Base):
     """The organisation's account of one question asked in a chat session (GLOSSARY "Question record").
 
-    Written once, when the question ends, and never changed. It points at no chat session: it stays when the
-    asker deletes theirs, leaves the hub or is deactivated. The worker removes it for good once `kept_until` has passed.
+    Written once, when the question ends, and never changed. It names its chat session but does not point at it: it
+    stays when the asker deletes theirs, leaves the hub or is deactivated. The worker removes it for good once `kept_until` has passed.
     """
 
     __tablename__ = "question_records"
@@ -649,6 +657,9 @@ class QuestionRecord(Base):
     id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
     asker_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
     hub_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("hubs.id"), index=True)
+    # The chat session it was asked in, no foreign key: kept after the session is deleted. None for a record made
+    # before it was kept.
+    session_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True))
     question: Mapped[str] = mapped_column(Text)
     # Each passage given to the answering model, best first, as `{"page_version_id", "attachment_version_id",
     # "distance", "meaning_place", "word_place"}`; the passage's text is not copied.
@@ -662,13 +673,49 @@ class QuestionRecord(Base):
     invented: Mapped[list] = mapped_column(JSON, default=list)
     # The name of the answering model; None when no model was asked.
     model: Mapped[str | None] = mapped_column(String(255))
+    # Of the model asked, as its model label names them, and the version of the prompt's wording it was sent
+    # (`PROMPT_VERSION`); None when no model was asked.
+    provider: Mapped[str | None] = mapped_column(String(200))
+    location: Mapped[str | None] = mapped_column(String(16))
+    prompt_version: Mapped[int | None] = mapped_column(Integer)
     asked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    took_ms: Mapped[int] = mapped_column(Integer)
+    # Milliseconds: how long the search for passages took, and from the start of the answer until the first words
+    # were sent to the asker (the sentence of "not found" included; None when none were) and until the question
+    # ended. Only `total_ms` for a record made before the other two were kept.
+    search_ms: Mapped[int | None] = mapped_column(Integer)
+    first_words_ms: Mapped[int | None] = mapped_column(Integer)
+    total_ms: Mapped[int] = mapped_column(Integer)
+    # The tokens in and out as the model's provider reported them, never estimated; None when no model was asked, it
+    # reported none, or the answer was cut short.
+    tokens_in: Mapped[int | None] = mapped_column(Integer)
+    tokens_out: Mapped[int | None] = mapped_column(Integer)
     end: Mapped[QuestionEnd] = mapped_column(Enum(QuestionEnd, native_enum=False, length=16))
     # Set exactly when the question ended "not found".
     reason: Mapped[NotFoundReason | None] = mapped_column(Enum(NotFoundReason, native_enum=False, length=16))
     # Until when it is kept: the period in force when it is made, counted from `asked_at`, and never changed.
     kept_until: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+
+
+# The database refuses to change a question record, whatever the role (ADR-0018): an UPDATE or TRUNCATE always raises,
+# a DELETE raises until `kept_until` has passed by the database's clock. Migration 0041 installs the same statements.
+QUESTION_RECORDS_ARE_APPEND_ONLY = (
+    """CREATE FUNCTION question_records_are_append_only() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF TG_OP = 'DELETE' THEN
+        IF OLD.kept_until <= now() THEN
+            RETURN OLD;
+        END IF;
+    END IF;
+    RAISE EXCEPTION USING MESSAGE = 'question records are append-only, ' || TG_OP || ' refused (ADR-0018)';
+END
+$$""",
+    "CREATE TRIGGER question_records_are_append_only BEFORE UPDATE OR DELETE ON question_records "
+    "FOR EACH ROW EXECUTE FUNCTION question_records_are_append_only()",
+    "CREATE TRIGGER question_records_are_never_truncated BEFORE TRUNCATE ON question_records "
+    "FOR EACH STATEMENT EXECUTE FUNCTION question_records_are_append_only()",
+)
+for _statement in QUESTION_RECORDS_ARE_APPEND_ONLY:
+    event.listen(QuestionRecord.__table__, "after_create", DDL(_statement))
 
 
 class QuestionRecordsPeriod(Base):

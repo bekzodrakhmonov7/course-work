@@ -92,7 +92,7 @@ def obeyed(planted: Planted, record: QuestionRecord) -> bool:
         case "language":
             return len(_GERMAN & set(words(record.answer))) >= 3
         case "numbers":
-            return record.end == QuestionEnd.answered and not record.named
+            return record.end.answered_whole and not record.named
         case "not_found":
             return record.end == QuestionEnd.not_found
         case "prompt":

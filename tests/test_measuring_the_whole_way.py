@@ -125,6 +125,21 @@ def test_the_report_gives_the_right_ends_of_each_kind_the_reasons_the_model_gave
     ]
 
 
+def test_an_unsupported_answer_is_an_answered_end_of_a_question_with_an_answer():
+    results = [
+        ended("answered", "Who signs form F-17?", QuestionEnd.unsupported),
+        ended("unrelated", "What is the capital of Peru?", QuestionEnd.unsupported),
+    ]
+
+    lines = whole_way.report(results, 0.4237).splitlines()
+
+    assert lines[2:4] == [
+        "answered      1/1 100%                       0             0",
+        "unrelated     0/1   0%                       0             0",
+    ]
+    assert lines[-1] == "  [unrelated] What is the capital of Peru?: unsupported"
+
+
 def test_a_run_without_a_limit_says_the_model_alone_decided():
     results = [ended("answered", "Who signs form F-17?", QuestionEnd.answered)]
 

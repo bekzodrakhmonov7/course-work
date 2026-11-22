@@ -20,7 +20,7 @@ from course_work.models import Hub, User
 from course_work.security_events import EventType, ObjectType, Outcome
 from tests.api import add_first_system_administrator, add_system_administrator, add_user, signed_in
 
-MIGRATION = Path(__file__).parent.parent / "migrations" / "versions" / "0040_security_events.py"
+MIGRATION = Path(__file__).parent.parent / "migrations" / "versions" / "0043_security_events.py"
 
 
 async def _wiki(client) -> dict:
@@ -148,7 +148,7 @@ async def test_the_database_refuses_to_change_or_remove_an_event(client, stateme
 
 
 def test_the_migration_installs_the_same_trigger_sql_as_the_model():
-    spec = importlib.util.spec_from_file_location("migration_0040", MIGRATION)
+    spec = importlib.util.spec_from_file_location("migration_0043", MIGRATION)
     migration = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(migration)
 
