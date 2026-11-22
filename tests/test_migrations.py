@@ -761,3 +761,32 @@ async def test_passages_that_record_no_model_get_the_default_embedding_model_wai
     index = make_search_index(sessions, providers=providers)
     assert [p.text for p in await index.search("plans text", [hub_id])] == ["plans text"]
     assert providers.local.embedding.received == ["plans text"]
+
+
+async def test_a_record_made_while_the_period_not_set_was_180_days_keeps_its_time_and_a_set_period_stays(empty_schema):
+    def migrate(connection):
+        config = _alembic(connection)
+        command.upgrade(config, "0039")
+        run = connection.execute
+        run(text("INSERT INTO users (id, email, password_hash) VALUES (gen_random_uuid(), 'ed@example.com', 'x')"))
+        run(text("INSERT INTO hubs (id, name) VALUES (gen_random_uuid(), 'Research')"))
+        run(
+            text(
+                "INSERT INTO question_records (id, asker_id, hub_id, question, found, answer, named, invented, model, "
+                "asked_at, took_ms, \"end\", reason, kept_until) SELECT gen_random_uuid(), users.id, hubs.id, 'q', "
+                "'[]', 'a', '[]', '[]', NULL, '2026-11-01T09:00:00Z', 10, 'answered', NULL, "
+                "'2026-11-01T09:00:00Z'::timestamptz + interval '180 days' FROM users, hubs"
+            )
+        )
+        run(text("INSERT INTO question_records_period (id, days) VALUES (1, 30)"))
+        command.upgrade(config, "head")
+        return (
+            run(text("SELECT kept_until FROM question_records")).scalars().all(),
+            run(text("SELECT days FROM question_records_period")).scalars().all(),
+        )
+
+    async with empty_schema.begin() as connection:
+        kept_until, period = await connection.run_sync(migrate)
+
+    assert kept_until == [datetime(2027, 4, 30, 9, tzinfo=UTC)]
+    assert period == [30]
