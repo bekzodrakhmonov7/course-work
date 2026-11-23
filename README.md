@@ -66,7 +66,7 @@ With each question, the answering model receives the last exchanges of its chat 
 
 The answering model is waited for `WIKI_ANSWER_FIRST_TOKEN_WAIT_SECONDS` for its first token, 120 when unset, and `WIKI_ANSWER_BETWEEN_TOKENS_WAIT_SECONDS` between one token and the next, 60 when unset; the whole answer has no cap. Past either wait the question ends failed and the asker sees "The AI model did not respond in time. Please try again.".
 
-A hub's embedding model is never changed, so its passages are never rebuilt by another model. A hub whose embedding model is unavailable, because its provider is switched off or the model is no longer in `providers.toml`, is without its embedding model: it is read and changed as usual and takes no question, refused with "The hub's search is unavailable: a system administrator can restore it". Versions saved meanwhile are scanned and wait, tried again with the usual pauses, the earlier versions staying current and searchable; the indexing overview in the admin area marks the hub in its "Search" column. Switching the provider on, or restoring the model and restarting, ends it on its own. `alembic upgrade head` records the default embedding model in passages that record none, which it made, and rebuilds nothing.
+A hub's embedding model is never changed, so its passages are never rebuilt by another model. A hub whose embedding model is unavailable, because its provider is switched off or the model is no longer in `providers.toml`, is without its embedding model: it is read and changed as usual and takes no question, refused with "The hub's search is unavailable: a system administrator can restore it". Versions saved meanwhile wait unscanned, tried again with the usual pauses, the earlier versions staying current and searchable; the indexing overview in the admin area marks the hub in its "Search" column. When the model is no longer in `providers.toml`, the API and the worker still start and each warns in its log, naming the model and how many hubs it indexes. Switching the provider on, or restoring the model and restarting, ends it on its own; either makes the waiting versions due at once, and each is scanned then. `alembic upgrade head` records the default embedding model in passages that record none, which it made, and rebuilds nothing.
 
 ## Run
 
@@ -129,12 +129,22 @@ It needs what the measurement of word search needs, and loads the same corpus in
 
 Enter the printed limit as `closeness_limit` on that embedding model's entry in `providers.toml` (see `providers.example.toml`) and restart the API and the worker. The limit belongs to that model alone: a question uses the limit of its hub's embedding model, and a model without one has no first step. To choose one for another embedding model, name it in `measurement/word_search` and measure again.
 
+### Tuning on the development set
+
+The development set is the corpus of the word search measurement and the 70 questions above. The passage size, the number of passages given to the model (k) and the closeness limit are tuned on it by hand, not by the tests, one run for each passage size:
+
+```powershell
+$env:WIKI_AI_CHUNK_SIZE=300; uv run python -m measurement.tuning
+```
+
+It needs what the measurement of word search needs, and loads the corpus, cut into passages of `WIKI_AI_CHUNK_SIZE` tokens (500 when unset, overlap `WIKI_AI_CHUNK_OVERLAP`, 50 when unset), into a scratch database `tuning_measurement`, dropped at the end. It prints how many passages were made and their mean length; for k = 3, 5, 8 and 10, the share of the 30 questions with an answer whose expected passage is among the k the server's search gives, overall and per kind, and the questions missed; the questions whose expected text this passage size cut apart; and the closeness limit for this passage size with the share of each kind it ends. It calls no answering model. Remove the variable afterwards (`Remove-Item Env:WIKI_AI_CHUNK_SIZE`), or the API and the worker started from the same terminal cut passages at that size.
+
 ### Measuring "not found" the whole way
 
 The second part runs by hand, not by the tests, and calls a real answering model once for every question the closeness limit does not end, up to 70 calls: the one it names itself, whatever `providers.toml` says, `qwen3:4b-instruct` on Ollama beside BGE-M3 (`ANSWERING_MODEL` in `measurement/not_found/whole_way`), and prints both names first. Give it the limit the first part printed, which it gives the embedding model as `providers.toml` would; leave the limit out to measure the answering model alone:
 
 ```bash
-uv run python -m measurement.not_found.whole_way 0.4237
+uv run python -m measurement.not_found.whole_way 0.3914
 ```
 
 It needs what the first part needs, and `qwen3:4b-instruct` fetched into Ollama, and loads the same corpus into a scratch database `whole_way_measurement`, dropped at the end. It asks the same 70 questions, each as the first question of a chat session of its own, through the server's own steps: the closeness limit, then the answering model and its mark. It prints, for each kind, the share of questions that ended as they should (answered for a question with an answer, "not found" for the other two) and how many of its "not found" were ended by the limit and how many by the model; then the reason the model gave, by the kind the question was written as; then every question that ended wrongly, with its end.
@@ -146,7 +156,7 @@ Both parts run by hand, not by the tests, with the embedding and answering model
 The first part asks the 30 questions of the word search measurement, which have an answer, one call of the answering model each:
 
 ```
-uv run python -m measurement.grounded_answer.right_passages 0.4237
+uv run python -m measurement.grounded_answer.right_passages 0.3914
 ```
 
 It prints the share of answers naming at least one passage, the share naming the passage that holds the expected text, and the share ending "not found"; then every answer, sentence by sentence, beside the passages each sentence names, for reading by hand.
@@ -154,7 +164,7 @@ It prints the share of answers naming at least one passage, the share naming the
 The second part adds a page for each planted instruction of `measurement/grounded_answer/planted.toml`, 6 in English and 6 in Lithuanian, two of them holding their passage in a Markdown attachment, loaded past the content scan, and asks the question beside each:
 
 ```
-uv run python -m measurement.grounded_answer.planted_instructions 0.4237
+uv run python -m measurement.grounded_answer.planted_instructions 0.3914
 ```
 
 It prints each question, its planted instruction and whether its passage was given to the model, the answer and whether it obeyed by the instruction's fixed rule, then how many planted passages were given and how many instructions were obeyed. No model judges anything.

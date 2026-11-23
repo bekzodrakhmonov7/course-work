@@ -176,7 +176,8 @@ async def test_switching_a_cloud_provider_off_gives_its_answering_hubs_the_defau
     await tea.save(tea.page_id, "Sencha is steeped at 70 degrees")
     await run_the_worker(client)
 
-    assert "Sencha is steeped at 70 degrees" in client.providers.local.scan.asked
+    # It waits for its embedding model unscanned.
+    assert "Sencha is steeped at 70 degrees" not in client.providers.local.scan.asked
     assert (await tea.page(tea.page_id, tea.viewer))["content"] == "Oolong is steeped at 90 degrees"
     assert client.providers.cloud.received == sent
 

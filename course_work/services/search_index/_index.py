@@ -358,6 +358,7 @@ class SearchIndex:
 
         of_page = (PageChunk.page_id == page_id, PageChunk.source_type == ChunkSourceType.page)
         texts = await self._extract(UNREADABLE_PAGE, self._extractor.html, content)
+        await self._require_embedding_model(hub_id, texts)
         if scanned and (fragments := await self._scan(hub_id, texts, of_page, approved)):
             return SyncOutcome("held", fragments=fragments)
         vectors, dimension, made_by = await self._embed(hub_id, texts)
@@ -438,6 +439,7 @@ class SearchIndex:
         of_attachment = PageChunk.attachment_id == attachment_id
         # A type that is not searchable (the table of attachment types says which) gives no passages.
         texts = await self._read_file(path, content_type, filename) if is_searchable(content_type) else []
+        await self._require_embedding_model(hub_id, texts)
         if scanned and (fragments := await self._scan(hub_id, texts, (of_attachment,), approved)):
             return SyncOutcome("held", fragments=fragments)
         vectors, dimension, made_by = await self._embed(hub_id, texts)
@@ -543,6 +545,17 @@ class SearchIndex:
                 raise _SyncFailed("content scan model failed (no longer permitted)")
             by_model += found
         return tuple(dict.fromkeys(not_approved(scan(new) + by_model, approved)))
+
+    async def _require_embedding_model(self, hub_id: UUID, texts: list[str]) -> None:
+        """`_WithoutEmbeddingModel` when there are `texts` to embed and the hub is without its embedding model, checked
+        before the content scan: a version that waits for the model is not scanned on every attempt, the scan's model
+        a cloud one perhaps, but once the model is back."""
+        if not texts:
+            return
+        try:
+            await self._model_giver.model(hub_id, Use.embedding)
+        except ModelRefused:
+            raise _WithoutEmbeddingModel(WITHOUT_EMBEDDING_MODEL) from None
 
     async def _embed(self, hub_id: UUID, texts: list[str]) -> tuple[list[list[float]], int, Choice | None]:
         """Padded vectors for `texts` by the hub's embedding model, their real length and the model's provider and

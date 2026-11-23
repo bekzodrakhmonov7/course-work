@@ -1,9 +1,8 @@
 """A hub is without its embedding model while that model is unavailable: its provider is switched off, or the model is
-no longer in the installation's configuration (FR-17, GLOSSARY "Hub without its embedding model"). The wiki refuses to
-start with the model gone from the configuration (tests/test_at_start.py); the module that gives a model still treats it
-as unavailable, which the tests here use as a stand-in.
+no longer in the installation's configuration (FR-17, GLOSSARY "Hub without its embedding model"). The wiki starts with
+the model gone from the configuration, warning of it in the log (tests/test_at_start.py).
 
-It is read and changed as usual and takes no question; versions saved meanwhile are scanned and wait, as with any
+It is read and changed as usual and takes no question; versions saved meanwhile wait unscanned, as with any
 transient failure, the versions before them staying current with their passages (FR-08). It ends on its own when the model is available again; its passages are never
 rebuilt by another model.
 
@@ -172,7 +171,7 @@ async def test_in_an_archived_hub_without_its_embedding_model_the_refusal_is_tha
 PDF = b"%PDF-1.4\n|darjeeling"
 
 
-async def test_versions_saved_meanwhile_are_scanned_and_wait_without_failing_the_earlier_staying_current(client):
+async def test_versions_saved_meanwhile_wait_unscanned_without_failing_the_earlier_staying_current(client):
     hub = await _tea(client)
     await _switch(hub, "off")
     sent = list(client.providers.cloud.received)
@@ -191,7 +190,8 @@ async def test_versions_saved_meanwhile_are_scanned_and_wait_without_failing_the
     newest_file = (await hub.attachment_versions(hub.page_id, uploaded["id"], hub.editor))[0]["index_status"]
     for status in (newest_page, newest_file):
         assert status["delayed"] is True
-    assert "Sencha is steeped at 70 degrees" in client.providers.local.scan.asked
+    # Not scanned while they wait: the scan's model is asked once the embedding model is back.
+    assert "Sencha is steeped at 70 degrees" not in client.providers.local.scan.asked
     assert client.providers.cloud.received == sent
     # Never by another model.
     assert "Sencha is steeped at 70 degrees" not in client.providers.local.embedding.received
@@ -213,6 +213,8 @@ async def test_once_its_provider_is_switched_on_the_waiting_passages_are_indexed
     events = await ask(client, hub, "How hot is sencha steeped?")
 
     assert {"Sencha is steeped at 70 degrees", "darjeeling"} <= set(client.providers.cloud.embedding.received)
+    # Scanned once, when it could be indexed: the attempts while it waited asked no scan.
+    assert [text for text in client.providers.local.scan.asked if "Sencha" in text] == ["Sencha is steeped at 70 degrees"]
     assert [e["type"] for e in events] == ["token", "sources", "done"]
     prompt = "\n".join(client.providers.local.answering.received)
     assert "Sencha is steeped at 70 degrees" in prompt

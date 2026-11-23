@@ -15,7 +15,7 @@ A hub a system administrator has retired. Its members still read it; nobody chan
 _Avoid_: closed hub, deleted hub, inactive hub
 
 **Hub without its embedding model**:
-A hub whose embedding model is unavailable, because its cloud provider is switched off; the wiki does not start while a hub's embedding model is no longer in the installation's configuration. Its members still read and change it, but no question is taken in it and new versions wait to be indexed, the versions before them staying current and searchable; it ends on its own when the model is available again. Its passages are never rebuilt by another model.
+A hub whose embedding model is unavailable, because its cloud provider is switched off or the model is no longer in the installation's configuration; in the latter case the wiki starts and warns of it in its log. Its members still read and change it, but no question is taken in it and new versions wait to be indexed, the versions before them staying current and searchable; it ends on its own when the model is available again. Its passages are never rebuilt by another model.
 _Avoid_: hub under maintenance, locked hub, reindexing hub, paused hub
 
 **Page**:
@@ -111,7 +111,7 @@ A provider the organisation declares to run on its own infrastructure; the locat
 _Avoid_: local provider, self-hosted provider, Ollama (that is one kind of provider)
 
 **Installation's default**:
-The answering model and the embedding model of an on-premises provider that the system administrator names as the installation's defaults. A hub's answering model is either the installation's default, which the hub then follows when the default is changed, or a model its hub administrator chose by name, which stays when the default is changed, even if it is the default at the moment of choosing. The default embedding model is never changed after deployment: the wiki does not start with a configuration that changes it under the hubs it indexes.
+The answering model and the embedding model of an on-premises provider that the system administrator names as the installation's defaults. A hub's answering model is either the installation's default, which the hub then follows when the default is changed, or a model its hub administrator chose by name, which stays when the default is changed, even if it is the default at the moment of choosing. The default embedding model is never changed after deployment: a configuration that changes it under the hubs it indexes leaves them without their embedding model, which the wiki warns of in its log when it starts.
 _Avoid_: fallback model, base model, unset model, pinned model
 
 **Cloud provider**:

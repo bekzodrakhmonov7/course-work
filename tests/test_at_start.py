@@ -1,6 +1,6 @@
 """When the wiki starts, a hub's answering model that is no longer in the configuration is replaced by the
 installation's default, recorded for each hub as done by the system; a hub whose embedding model is no longer in it is
-without its embedding model and is never rebuilt (FR-17, docs/adr/0017).
+without its embedding model, the wiki starting with a warning in the log, and is never rebuilt (FR-17, docs/adr/0017).
 
 The API and the worker each start by calling `at_start`, over the same database; the replacement happens once. A
 restart with another configuration is the fake registry's (`client.providers.unregister`) followed by `at_start`.
@@ -9,17 +9,15 @@ they are given.
 """
 
 import asyncio
+import logging
 from contextlib import asynccontextmanager
 
-import pytest
-
 from course_work.main import create_app
-from course_work.services.ai.providers import ProvidersRefused
 from course_work.services.at_start import at_start
 from tests.api import run_the_worker
 from tests.fakes import FakeProviders
 from tests.hubs import create_hub
-from tests.test_a_hub_without_its_embedding_model import _tea
+from tests.test_a_hub_without_its_embedding_model import UNAVAILABLE, _refusals, _tea
 from tests.test_a_hubs_model_policy import _change, _models, _records
 from tests.test_every_model_is_asked_of_one_module import ask
 from tests.test_index_status import Hub as HubOverHttp, _hub
@@ -142,7 +140,9 @@ async def test_the_api_starts_by_replacing_the_answering_models_that_left_the_co
     assert sorted(await _by_the_system(client), key=lambda record: record["hub_id"]) == _system_records(client, (tea, coffee))
 
 
-async def test_the_wiki_refuses_to_start_while_a_hub_is_indexed_by_a_model_no_longer_in_the_configuration(client):
+async def test_the_wiki_starts_with_a_warning_while_a_hub_is_indexed_by_a_model_no_longer_in_the_configuration(
+    client, caplog
+):
     hub = await _tea(client)
     token = hub.admin["Authorization"].removeprefix("Bearer ")
     coffee = await create_hub(client, token, "Coffee", policy="any_configured_provider", embedding_model=CLOUD_EMBEDDING)
@@ -151,18 +151,38 @@ async def test_the_wiki_refuses_to_start_while_a_hub_is_indexed_by_a_model_no_lo
     assert archived.status_code == 200, archived.text
 
     client.providers.unregister("cloud", "cloud-embedding")
-    with pytest.raises(ProvidersRefused) as refused:
+    with caplog.at_level(logging.WARNING, logger="course_work.services.at_start"):
         await at_start(client.sessions, client.providers.model_giver, client.clock)
 
-    assert str(refused.value) == (
-        'The embedding model "cloud-embedding" of provider "cloud" indexes 2 hubs and is not in the configuration of '
-        "providers; a hub's passages are never rebuilt by another model, so put it back (docs/adr/0017)."
-    )
+    assert [(r.levelno, r.getMessage()) for r in caplog.records if r.name == "course_work.services.at_start"] == [
+        (
+            logging.WARNING,
+            'The embedding model "cloud-embedding" of provider "cloud" indexes 2 hubs and is not in the configuration '
+            "of providers: no question is taken in them until it is put back, their passages never rebuilt by another "
+            "model (docs/adr/0017).",
+        )
+    ]
     assert await _by_the_system(client) == []
     assert (await _models(hub)).json()["embedding_model"] == CLOUD_EMBEDDING
+    assert await _refusals(hub) == ((403, UNAVAILABLE), (403, UNAVAILABLE))
+
+    client.providers.restore()
+    await at_start(client.sessions, client.providers.model_giver, client.clock)
+    assert [e["type"] for e in await ask(client, hub, "Oolong?")] == ["token", "sources", "done"]
 
 
-async def test_the_wiki_refuses_to_start_when_the_default_embedding_model_is_changed_under_hubs_it_indexes(client):
+async def test_a_start_with_every_embedding_model_in_the_configuration_warns_of_nothing(client, caplog):
+    await _tea(client)
+
+    with caplog.at_level(logging.WARNING, logger="course_work.services.at_start"):
+        await at_start(client.sessions, client.providers.model_giver, client.clock)
+
+    assert [r for r in caplog.records if r.name == "course_work.services.at_start"] == []
+
+
+async def test_the_api_starts_with_a_warning_when_the_default_embedding_model_is_changed_under_hubs_it_indexes(
+    client, caplog
+):
     hub = await _hub(client)
     app = create_app()
     app.state.sessions = client.sessions
@@ -170,11 +190,39 @@ async def test_the_wiki_refuses_to_start_when_the_default_embedding_model_is_cha
     app.state.now = client.clock
 
     client.providers.rename_default_embedding_model("other-embedding")
-    # The hubs it indexes: the fixture's and "Tea".
-    with pytest.raises(ProvidersRefused, match='"fake-embedding" of provider "local" indexes 2 hubs and'):
+    with caplog.at_level(logging.WARNING, logger="course_work.services.at_start"):
         async with app.router.lifespan_context(app):
             pass
 
+    # The hubs it indexes: the fixture's and "Tea".
+    assert any(
+        '"fake-embedding" of provider "local" indexes 2 hubs and' in r.getMessage()
+        for r in caplog.records
+        if r.name == "course_work.services.at_start" and r.levelno == logging.WARNING
+    )
+    assert (await _models(hub)).json()["embedding_model"]["name"] == "fake-embedding"
+    read = await client.get(f"/hubs/{hub.id}", headers=hub.viewer)
+    assert read.json()["without_embedding_model"] is True
+
     client.providers.restore()
     await at_start(client.sessions, client.providers.model_giver, client.clock)
-    assert (await _models(hub)).json()["embedding_model"]["name"] == "fake-embedding"
+    read = await client.get(f"/hubs/{hub.id}", headers=hub.viewer)
+    assert read.json()["without_embedding_model"] is False
+
+
+async def test_a_version_that_waited_for_its_embedding_model_is_indexed_at_once_after_a_restart_with_it_back(client):
+    hub = await _tea(client)
+    client.providers.unregister("cloud", "cloud-embedding")
+    await at_start(client.sessions, client.providers.model_giver, client.clock)
+    await hub.save(hub.page_id, "Sencha is steeped at 70 degrees")
+    # Tried again and again: the pause has grown to an hour.
+    for _ in range(10):
+        await run_the_worker(client)
+        client.clock.pass_(minutes=1)
+    assert await hub.states(hub.page_id, hub.editor) == [(2, "queued"), (1, "done")]
+
+    client.providers.restore()
+    await at_start(client.sessions, client.providers.model_giver, client.clock)
+    await run_the_worker(client)
+
+    assert await hub.states(hub.page_id, hub.editor) == [(2, "done"), (1, "done")]
