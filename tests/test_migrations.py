@@ -9,6 +9,7 @@ import importlib.util
 from datetime import UTC, datetime
 from pathlib import Path
 
+import pytest
 from alembic import command
 from alembic.autogenerate import compare_metadata
 from alembic.config import Config
@@ -18,11 +19,15 @@ from sqlalchemy import inspect, select, text
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from course_work.database import Base
-from course_work.models import MAX_EMBEDDING_DIM, VERSIONS_ARE_NEVER_CHANGED, PageChunk
+from course_work.models import VERSIONS_ARE_NEVER_CHANGED, PageChunk
 from course_work.services.indexing import IndexingWorker
-from course_work.services.search_index._vectors import pad_vector
 from tests.fakes import FakeProviders, FakeStorageService, fake_embedding, make_search_index
 from tests.test_search_index import add_hub, add_page, index_page
+
+
+def _stored_before_0048(vector: list[float]) -> str:
+    """A vector as page_chunks stored it before migration 0048: padded with zeros to 4096."""
+    return Vector._to_db(vector + [0.0] * (4096 - len(vector)), 4096)
 
 
 MIGRATION_0047 = Path(__file__).parent.parent / "migrations" / "versions" / "0047_versions_are_never_changed.py"
@@ -259,7 +264,7 @@ async def test_every_page_version_that_existed_before_indexing_work_has_its_work
 
 
 async def test_after_the_current_version_came_every_page_answers_from_its_newest_version_as_before(empty_schema):
-    vector = Vector._to_db(pad_vector(await fake_embedding().aembed_query("plans text")), MAX_EMBEDDING_DIM)
+    vector = _stored_before_0048(await fake_embedding().aembed_query("plans text"))
 
     def migrate(connection):
         config = _alembic(connection)
@@ -306,7 +311,7 @@ async def test_after_the_current_version_came_every_page_answers_from_its_newest
 
 
 async def test_after_the_current_attachment_version_came_every_attachment_answers_from_its_newest_version(empty_schema):
-    vector = Vector._to_db(pad_vector(await fake_embedding().aembed_query("report text")), MAX_EMBEDDING_DIM)
+    vector = _stored_before_0048(await fake_embedding().aembed_query("report text"))
 
     def migrate(connection):
         config = _alembic(connection)
@@ -369,7 +374,7 @@ async def test_after_the_migration_rebuild_work_waits_for_every_current_version_
     empty_schema,
 ):
     vectors = {
-        words: Vector._to_db(pad_vector(await fake_embedding().aembed_query(words)), MAX_EMBEDDING_DIM)
+        words: _stored_before_0048(await fake_embedding().aembed_query(words))
         for words in ("# Plans\n\nplans text", "report text")
     }
 
@@ -430,6 +435,8 @@ async def test_after_the_migration_rebuild_work_waits_for_every_current_version_
             "LEFT JOIN attachment_versions av ON av.id = w.attachment_version_id "
             "WHERE w.rebuild ORDER BY 1"
         ).all()
+        # The rebuild below writes vectors as today's code does, 1024 wide (0048).
+        run("ALTER TABLE page_chunks ALTER COLUMN embedding TYPE vector(1024) USING subvector(embedding, 1, 1024)")
         return waiting, run("SELECT id FROM hubs").scalar()
 
     async with empty_schema.begin() as connection:
@@ -463,8 +470,8 @@ OLD_PASSAGES = ["Invoice INV-2024/07 is paid", "Įmonė pateikia ataskaitą", "�
 
 
 def _passages_written_before_word_search(connection) -> None:
-    """Upgrades to 0017, before passages had words, and writes OLD_PASSAGES there, each with a vector, on one page of
-    hub 'Old' whose one version holds them."""
+    """Upgrades to 0017, before passages had words, and writes OLD_PASSAGES there, each with a vector of 1024
+    dimensions padded to the 4096 stored then, on one page of hub 'Old' whose one version holds them."""
     command.upgrade(_alembic(connection), "0017")
     run = lambda sql, **values: connection.execute(text(sql), values)  # noqa: E731
     run("INSERT INTO hubs (id, name) VALUES (gen_random_uuid(), 'Old')")
@@ -478,7 +485,7 @@ def _passages_written_before_word_search(connection) -> None:
         run(
             "INSERT INTO page_chunks (id, page_id, hub_id, chunk_index, content, source_type, embedding, dimension) "
             "SELECT gen_random_uuid(), id, hub_id, :position, :content, 'page', "
-            "array_fill(CAST(:value AS real), ARRAY[4096])::vector, 4096 FROM pages",
+            "(array_fill(CAST(:value AS real), ARRAY[1024]) || array_fill(0::real, ARRAY[3072]))::vector, 1024 FROM pages",
             position=position, content=content, value=position + 0.5,
         )
 
@@ -498,7 +505,7 @@ async def test_upgraded_a_passage_written_before_word_search_is_found_by_its_wor
         old_hub = await connection.run_sync(migrate)
 
     sessions = async_sessionmaker(empty_schema, expire_on_commit=False)
-    index = make_search_index(sessions, embedding=fake_embedding(size=4096))  # the model of OLD_PASSAGES
+    index = make_search_index(sessions, embedding=fake_embedding(size=1024))  # the model of OLD_PASSAGES
     for question, found in [
         ("inv 2024", ["Invoice INV-2024/07 is paid"]),
         ("IMONE", ["Įmonė pateikia ataskaitą"]),
@@ -690,7 +697,7 @@ async def test_passages_that_record_no_model_get_the_default_embedding_model_wai
 ):
     """The installation's default embedding model is the one tests/providers.toml registers: "fake-embedding" of
     "local"."""
-    vector = Vector._to_db(pad_vector(await fake_embedding().aembed_query("plans text")), MAX_EMBEDDING_DIM)
+    vector = _stored_before_0048(await fake_embedding().aembed_query("plans text"))
 
     def passages(connection) -> list[tuple]:
         return [
@@ -915,3 +922,45 @@ async def test_undone_versions_can_be_changed_again(empty_schema):
 
     async with empty_schema.begin() as connection:
         assert await connection.run_sync(migrate) == ([], 0)
+
+
+def _a_passage_of(connection, dimension: int) -> None:
+    """Upgrades to 0047 and writes one passage whose vector holds `dimension` numbers 1, 2, 3, ... padded to 4096."""
+    command.upgrade(_alembic(connection), "0047")
+    run = lambda sql, **values: connection.execute(text(sql), values)  # noqa: E731
+    run("INSERT INTO hubs (id, name) VALUES (gen_random_uuid(), 'Old')")
+    run("INSERT INTO pages (id, hub_id, title) SELECT gen_random_uuid(), id, 'Old page' FROM hubs")
+    run(
+        "INSERT INTO page_chunks (id, page_id, hub_id, chunk_index, content, source_type, words, embedding, dimension) "
+        "SELECT gen_random_uuid(), id, hub_id, 0, 'old text', 'page', '{}', "
+        "(ARRAY(SELECT generate_series(1, :dimension)::real) || array_fill(0::real, ARRAY[4096 - :dimension]))::vector, "
+        ":dimension FROM pages",
+        dimension=dimension,
+    )
+
+
+async def test_a_passage_keeps_its_1024_numbers_and_gets_its_padding_back_when_undone(empty_schema):
+    def migrate(connection):
+        _a_passage_of(connection, 1024)
+        before = connection.execute(text("SELECT embedding::text FROM page_chunks")).scalar()
+        config = _alembic(connection)
+        command.upgrade(config, "head")
+        upgraded = connection.execute(text("SELECT embedding::real[] FROM page_chunks")).scalar()
+        command.downgrade(config, "0047")
+        return before, upgraded, connection.execute(text("SELECT embedding::text FROM page_chunks")).scalar()
+
+    async with empty_schema.begin() as connection:
+        before, upgraded, undone = await connection.run_sync(migrate)
+
+    assert upgraded == [float(n) for n in range(1, 1025)]
+    assert undone == before
+
+
+async def test_the_migration_refuses_while_a_passage_has_more_than_1024_dimensions(empty_schema):
+    def migrate(connection):
+        _a_passage_of(connection, 1536)
+        command.upgrade(_alembic(connection), "head")
+
+    async with empty_schema.begin() as connection:
+        with pytest.raises(RuntimeError, match="1 passages have vectors of more than 1024 dimensions"):
+            await connection.run_sync(migrate)

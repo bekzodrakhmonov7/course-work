@@ -94,8 +94,8 @@ def test_the_wiki_starts_with_the_example_configuration(configured):
             "No on-premises default answering model",
         ),
         (
-            LOCAL.replace("dimensions = 1024", "dimensions = 4097"),
-            'Provider "local": its embedding model "bge-m3" has 4097 dimensions, more than the 4096 the search index '
+            LOCAL.replace("dimensions = 1024", "dimensions = 1025"),
+            'Provider "local": its embedding model "bge-m3" has 1025 dimensions, more than the 1024 the search index '
             "stores",
         ),
         (

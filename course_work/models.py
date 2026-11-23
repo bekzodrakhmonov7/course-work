@@ -12,7 +12,7 @@ from sqlalchemy.orm import Mapped, column_property, mapped_column, query_express
 from course_work.config import get_settings
 from course_work.database import Base
 
-MAX_EMBEDDING_DIM = 4096
+MAX_EMBEDDING_DIM = 1024
 
 
 class HubRole(str, enum.Enum):
