@@ -18,13 +18,16 @@ You need Docker, [uv](https://docs.astral.sh/uv/) and Node.js.
 
 2. Create `.env` from `.env.example` and set `WIKI_JWT_SECRET_KEY` to a long random value. It has no default, and the backend does not start without it. Create `providers.toml` from `providers.example.toml`: see [Models](#models).
 
-3. Install the dependencies and create the tables:
+3. Install the dependencies, make the database accounts and create the tables:
 
    ```bash
    uv sync
+   uv run python -m course_work.database_accounts
    uv run alembic upgrade head
    npm install --prefix frontend
    ```
+
+   The wiki connects as accounts bound by row-level security, never as the superuser: `wiki_api` for the API, `wiki_worker` for the worker, `wiki_expirer` for removing expired question records. `wiki_owner` owns the tables and is used by the migrations and the commands. `database_accounts` makes them as the superuser of `WIKI_SUPERUSER_DATABASE_URL` and hands the database, existing tables included, to `wiki_owner`. Run it again after changing a password in a URL. The API and the worker refuse to start as a superuser or as the owner. See docs/adr/0021.
 
 4. Fetch the tokenizer that cuts text into passages and the document converter's layout and table models (about 500 MB):
 
@@ -93,7 +96,7 @@ The second command is the indexing worker, the backend's second process. Saving 
 
 A backup is a database dump plus that directory.
 
-If port 5432 is taken, set `WIKI_POSTGRES_PORT` for Compose and put the same port in `WIKI_DATABASE_URL`. Use `127.0.0.1` rather than `localhost` in that URL: the port is published on IPv4 only, and on Windows each new connection to `localhost` first spends two seconds trying IPv6.
+If port 5432 is taken, set `WIKI_POSTGRES_PORT` for Compose and put the same port in `WIKI_DATABASE_URL` and the other `WIKI_*_DATABASE_URL`. Use `127.0.0.1` rather than `localhost` in that URL: the port is published on IPv4 only, and on Windows each new connection to `localhost` first spends two seconds trying IPv6.
 
 ## Tests
 
@@ -115,7 +118,7 @@ How often the right passage reaches the assistant, with and without word search,
 uv run python -m measurement.word_search
 ```
 
-It needs the Compose database and the embedding model it names itself, whatever `providers.toml` says: BGE-M3 on Ollama at `http://127.0.0.1:11434` (`EMBEDDING_MODEL` and `PROVIDER` in `measurement/word_search`), and prints that name first. The numbers recorded earlier were measured with a cloud embedding model, so those with BGE-M3 are new. It loads the invented documents of `measurement/word_search/corpus` into a scratch database `word_search_measurement`, made on the Postgres of `WIKI_DATABASE_URL` and dropped at the end, and asks the questions of `measurement/word_search/questions.toml` in three variants: meaning only with 5 passages, meaning only with 8, both searches joined with 8. It prints the share of questions whose expected passage was returned, overall and per kind of question, and the questions each variant missed. The working database is not touched.
+It needs the Compose database and the embedding model it names itself, whatever `providers.toml` says: BGE-M3 on Ollama at `http://127.0.0.1:11434` (`EMBEDDING_MODEL` and `PROVIDER` in `measurement/word_search`), and prints that name first. The numbers recorded earlier were measured with a cloud embedding model, so those with BGE-M3 are new. It loads the invented documents of `measurement/word_search/corpus` into a scratch database `word_search_measurement`, made as the superuser of `WIKI_SUPERUSER_DATABASE_URL` and dropped at the end, and asks the questions of `measurement/word_search/questions.toml` in three variants: meaning only with 5 passages, meaning only with 8, both searches joined with 8. It prints the share of questions whose expected passage was returned, overall and per kind of question, and the questions each variant missed. The working database is not touched.
 
 ### Choosing the closeness limit
 

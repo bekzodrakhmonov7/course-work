@@ -12,6 +12,7 @@ from sqlalchemy import delete, func, select, true, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload, with_expression
 
+from course_work.database import upkeep
 from course_work.models import VERSIONS_BEEN_CURRENT, Attachment, Deletion, IndexingWork, Page, PageVersion, User
 from course_work.services.attachments import Attachments
 from course_work.services.indexing import cancel_waiting_work, queue_the_newest
@@ -494,18 +495,20 @@ class Pages:
         Storage failing does not undo or fail anything: bytes that could not be erased
         are logged and stay behind in storage, where nothing refers to them.
         """
-        past_their_time = select(Deletion.id).where(Deletion.restorable_until <= self._now())
-        erased = list(await self._session.scalars(select(Page.id).where(Page.deletion_id.in_(past_their_time))))
-        if erased:
-            await self._session.execute(
-                update(Page)
-                .where(Page.parent_id.in_(erased), Page.id.not_in(erased))
-                .values(parent_id=None, updated_at=Page.updated_at)
-            )
-        erased_bytes = await self._attachments.bytes_under(erased)
-        await self._session.execute(delete(Page).where(Page.id.in_(erased)))
-        await self._session.execute(delete(Deletion).where(Deletion.id.in_(past_their_time)))
-        await self._session.commit()
+        # Every hub's, whoever asks: as upkeep (course_work.database).
+        async with upkeep(self._session):
+            past_their_time = select(Deletion.id).where(Deletion.restorable_until <= self._now())
+            erased = list(await self._session.scalars(select(Page.id).where(Page.deletion_id.in_(past_their_time))))
+            if erased:
+                await self._session.execute(
+                    update(Page)
+                    .where(Page.parent_id.in_(erased), Page.id.not_in(erased))
+                    .values(parent_id=None, updated_at=Page.updated_at)
+                )
+            erased_bytes = await self._attachments.bytes_under(erased)
+            await self._session.execute(delete(Page).where(Page.id.in_(erased)))
+            await self._session.execute(delete(Deletion).where(Deletion.id.in_(past_their_time)))
+            await self._session.commit()
 
         self._attachments.erase_later(erased_bytes)
 

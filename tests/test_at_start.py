@@ -14,6 +14,7 @@ from contextlib import asynccontextmanager
 
 from course_work.main import create_app
 from course_work.services.at_start import at_start
+from tests.accounts import sessions_as
 from tests.api import run_the_worker, token_of
 from tests.fakes import FakeProviders
 from tests.hubs import create_hub
@@ -67,7 +68,7 @@ async def test_a_hub_whose_answering_model_left_the_configuration_answers_by_the
     tea, coffee = await _hubs_answering_by_the_cloud(client)
 
     client.providers.unregister("cloud", "cloud-answering")
-    await at_start(client.sessions, client.providers.model_giver, client.clock)
+    await at_start(sessions_as(client.sessions, "api"), client.providers.model_giver, client.clock)
 
     assert sorted(await _by_the_system(client), key=lambda record: record["hub_id"]) == _system_records(client, (tea, coffee))
     for hub in (tea, coffee):
@@ -86,7 +87,7 @@ async def test_a_hub_whose_answering_model_left_the_configuration_answers_by_the
 async def test_a_start_with_every_answering_model_in_the_configuration_changes_and_records_nothing(client):
     tea, coffee = await _hubs_answering_by_the_cloud(client)
 
-    await at_start(client.sessions, client.providers.model_giver, client.clock)
+    await at_start(sessions_as(client.sessions, "api"), client.providers.model_giver, client.clock)
 
     assert await _by_the_system(client) == []
     for hub in (tea, coffee):
@@ -117,11 +118,11 @@ async def test_the_api_and_the_worker_starting_together_replace_each_hubs_answer
 
     api_starting = asyncio.create_task(at_start(held_before_its_commit, api.model_giver, client.clock))
     await committing.wait()
-    worker_starting = asyncio.create_task(at_start(client.sessions, worker.model_giver, client.clock))
+    worker_starting = asyncio.create_task(at_start(sessions_as(client.sessions, "worker"), worker.model_giver, client.clock))
     await asyncio.sleep(0.5)
     release.set()
     await asyncio.gather(api_starting, worker_starting)
-    await at_start(client.sessions, api.model_giver, client.clock)
+    await at_start(sessions_as(client.sessions, "api"), api.model_giver, client.clock)
 
     assert sorted(await _by_the_system(client), key=lambda record: record["hub_id"]) == _system_records(client, (tea, coffee))
 
@@ -130,7 +131,7 @@ async def test_the_api_starts_by_replacing_the_answering_models_that_left_the_co
     tea, coffee = await _hubs_answering_by_the_cloud(client)
     client.providers.unregister("cloud", "cloud-answering")
     app = create_app()
-    app.state.sessions = client.sessions
+    app.state.sessions = sessions_as(client.sessions, "api")
     app.state.model_giver = client.providers.model_giver
     app.state.now = client.clock
 
@@ -152,7 +153,7 @@ async def test_the_wiki_starts_with_a_warning_while_a_hub_is_indexed_by_a_model_
 
     client.providers.unregister("cloud", "cloud-embedding")
     with caplog.at_level(logging.WARNING, logger="course_work.services.at_start"):
-        await at_start(client.sessions, client.providers.model_giver, client.clock)
+        await at_start(sessions_as(client.sessions, "api"), client.providers.model_giver, client.clock)
 
     assert [(r.levelno, r.getMessage()) for r in caplog.records if r.name == "course_work.services.at_start"] == [
         (
@@ -167,7 +168,7 @@ async def test_the_wiki_starts_with_a_warning_while_a_hub_is_indexed_by_a_model_
     assert await _refusals(hub) == ((403, UNAVAILABLE), (403, UNAVAILABLE))
 
     client.providers.restore()
-    await at_start(client.sessions, client.providers.model_giver, client.clock)
+    await at_start(sessions_as(client.sessions, "api"), client.providers.model_giver, client.clock)
     assert [e["type"] for e in await ask(client, hub, "Oolong?")] == ["token", "sources", "done"]
 
 
@@ -175,7 +176,7 @@ async def test_a_start_with_every_embedding_model_in_the_configuration_warns_of_
     await _tea(client)
 
     with caplog.at_level(logging.WARNING, logger="course_work.services.at_start"):
-        await at_start(client.sessions, client.providers.model_giver, client.clock)
+        await at_start(sessions_as(client.sessions, "api"), client.providers.model_giver, client.clock)
 
     assert [r for r in caplog.records if r.name == "course_work.services.at_start"] == []
 
@@ -185,7 +186,7 @@ async def test_the_api_starts_with_a_warning_when_the_default_embedding_model_is
 ):
     hub = await _hub(client)
     app = create_app()
-    app.state.sessions = client.sessions
+    app.state.sessions = sessions_as(client.sessions, "api")
     app.state.model_giver = client.providers.model_giver
     app.state.now = client.clock
 
@@ -205,7 +206,7 @@ async def test_the_api_starts_with_a_warning_when_the_default_embedding_model_is
     assert read.json()["without_embedding_model"] is True
 
     client.providers.restore()
-    await at_start(client.sessions, client.providers.model_giver, client.clock)
+    await at_start(sessions_as(client.sessions, "api"), client.providers.model_giver, client.clock)
     read = await client.get(f"/hubs/{hub.id}", headers=hub.viewer)
     assert read.json()["without_embedding_model"] is False
 
@@ -213,7 +214,7 @@ async def test_the_api_starts_with_a_warning_when_the_default_embedding_model_is
 async def test_a_version_that_waited_for_its_embedding_model_is_indexed_at_once_after_a_restart_with_it_back(client):
     hub = await _tea(client)
     client.providers.unregister("cloud", "cloud-embedding")
-    await at_start(client.sessions, client.providers.model_giver, client.clock)
+    await at_start(sessions_as(client.sessions, "api"), client.providers.model_giver, client.clock)
     await hub.save(hub.page_id, "Sencha is steeped at 70 degrees")
     # Tried again and again: the pause has grown to an hour.
     for _ in range(10):
@@ -222,7 +223,7 @@ async def test_a_version_that_waited_for_its_embedding_model_is_indexed_at_once_
     assert await hub.states(hub.page_id, hub.editor) == [(2, "queued"), (1, "done")]
 
     client.providers.restore()
-    await at_start(client.sessions, client.providers.model_giver, client.clock)
+    await at_start(sessions_as(client.sessions, "api"), client.providers.model_giver, client.clock)
     await run_the_worker(client)
 
     assert await hub.states(hub.page_id, hub.editor) == [(2, "done"), (1, "done")]

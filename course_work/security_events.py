@@ -19,7 +19,7 @@ from typing import Any
 from uuid import UUID
 
 from fastapi import Request
-from sqlalchemy import event as orm_event
+from sqlalchemy import event as orm_event, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import Session
 
@@ -153,6 +153,7 @@ LINES: dict[EventType, Callable[[SecurityEvent, str | None], str]] = {
 }
 
 _PENDING = "security_events_pending"
+_NUMBER_AND_TIME = text("SELECT nextval(pg_get_serial_sequence('security_events', 'id')), now()")
 # The address of the request being answered, set by `remember_source_address`.
 _SOURCE_ADDRESS: ContextVar[str | None] = ContextVar("security_event_source_address", default=None)
 
@@ -191,7 +192,12 @@ async def record(
     that is not a provider or an id.
     """
     object_type, object_id = _target(target)
+    # Its number and the database's clock are asked first, not read back from the insert: an INSERT ... RETURNING
+    # would need the right to read every event, which only a system administrator's account has (docs/adr/0021).
+    number, occurred_at = (await session.execute(_NUMBER_AND_TIME)).one()
     event = SecurityEvent(
+        id=number,
+        occurred_at=occurred_at,
         event_type=EventType(event_type),
         actor_id=actor.id if actor else None,
         actor_email=None if actor else actor_email,

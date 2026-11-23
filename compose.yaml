@@ -4,9 +4,11 @@
 #
 #   docker compose up -d --wait
 #
-# The credentials match the default WIKI_DATABASE_URL, so the backend and the
-# tests reach it with no configuration. The port is published on localhost
-# only; set WIKI_POSTGRES_PORT (and WIKI_DATABASE_URL to match) if 5432 is taken.
+# The superuser's credentials match the default WIKI_SUPERUSER_DATABASE_URL, so the
+# tests reach it with no configuration; the wiki's own accounts are made on it by
+# `uv run python -m course_work.database_accounts` (docs/adr/0021). The port is
+# published on localhost only; set WIKI_POSTGRES_PORT (and the WIKI_*DATABASE_URL
+# to match) if 5432 is taken.
 services:
   postgres:
     image: pgvector/pgvector:0.8.7-pg18

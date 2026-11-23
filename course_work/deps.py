@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from course_work import security_events
 from course_work.config import get_settings
-from course_work.database import get_session
+from course_work.database import act_for, get_session
 from course_work.hub_access import HubAccess, HubAccessRefused
 from course_work.hub_acts import HubAct
 from course_work.models import GlobalRole, Hub, User
@@ -186,10 +186,16 @@ async def get_signed_in(
     return SignedIn(user=user, for_set_up_only=signed_in.for_set_up_only)
 
 
-async def get_current_user(signed_in: SignedIn = Depends(get_signed_in)) -> User:
-    """The signed-in user. A set-up session is refused: it opens nothing until an authenticator is set up."""
+async def get_current_user(
+    signed_in: SignedIn = Depends(get_signed_in), session: AsyncSession = Depends(get_db)
+) -> User:
+    """The signed-in user. A set-up session is refused: it opens nothing until an authenticator is set up.
+
+    From here on the request's database session acts for the user: the database's rules open the hubs they are a
+    member of, and nothing else (SR-04, `course_work.database.act_for`)."""
     if signed_in.for_set_up_only:
         raise SetUpDue()
+    await act_for(session, signed_in.user.id)
     return signed_in.user
 
 

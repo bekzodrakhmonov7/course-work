@@ -13,7 +13,7 @@ from starlette.background import BackgroundTask
 
 from course_work.config import get_settings, origin_of
 from course_work.deps import get_now
-from course_work.database import AsyncSessionLocal
+from course_work.database import AsyncSessionLocal, refuse_an_unbound_account
 from course_work.hub_access import HubAccessRefused, HubNotFound
 from course_work.limits import Limit, refusal
 from course_work.password_rule import PasswordRefused
@@ -98,6 +98,7 @@ def create_app() -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         # Read from the state when the API starts: tests put their own database and fakes there.
+        await refuse_an_unbound_account(app.state.sessions)
         await at_start(app.state.sessions, app.state.model_giver, app.state.now)
         yield
 

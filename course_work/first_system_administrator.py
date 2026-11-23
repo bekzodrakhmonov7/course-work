@@ -26,6 +26,7 @@ from email_validator import EmailNotValidError, validate_email
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from course_work.database import act_for
 from course_work.bootstrap import bootstrap_starter_hub
 from course_work.config import get_settings
 from course_work.deps import get_now
@@ -93,6 +94,8 @@ async def create_first_system_administrator(
         )
         session.add(user)
         await session.flush()
+        # The starter hub is the new system administrator's own act, as if they had made it in the wiki (SR-04).
+        await act_for(session, user.id)
         attachments = Attachments(
             session,
             storage=storage,

@@ -1,15 +1,19 @@
 """Fixtures shared by the backend tests.
 
-Every test that touches the database runs on Postgres with pgvector: by
-default the one `docker compose up -d --wait` starts, in a database of its own
-(`course_work_test`, created on first use) so the development data is never
-touched. Each test works in a throwaway schema. Set WIKI_TEST_DATABASE_URL to
-use another Postgres.
+Every test that touches the database runs on Postgres with pgvector: by default the one `docker compose up -d --wait`
+starts. Set WIKI_TEST_DATABASE_URL (a superuser's) to use another Postgres; the development data is never touched.
+
+The wiki's database accounts (docs/adr/0021) are made on the cluster once, as `course_work.database_accounts` makes
+them. Once per run the migrations build a template database as the owner, rules and grants included; each test gets a
+copy of it (`sessions`), dropped afterwards, and the wiki under test connects to it under the accounts it really uses
+(tests/accounts.py). The tests of the migrations themselves work in throwaway schemas of `course_work_test`
+(`empty_schema`).
 
 Settings are fixed here rather than read from the developer's `.env`:
 environment variables win over the file.
 """
 
+import asyncio
 import os
 import uuid
 
@@ -17,54 +21,131 @@ TEST_DATABASE_URL = os.environ.get(
     "WIKI_TEST_DATABASE_URL", "postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/course_work_test"
 ).replace("postgresql://", "postgresql+asyncpg://", 1)
 
-os.environ["WIKI_DATABASE_URL"] = TEST_DATABASE_URL
+from sqlalchemy.engine import make_url  # noqa: E402
+
+from tests.accounts import url_as  # noqa: E402
+
+for _variable, _account in (
+    ("WIKI_DATABASE_URL", "api"),
+    ("WIKI_WORKER_DATABASE_URL", "worker"),
+    ("WIKI_EXPIRER_DATABASE_URL", "expirer"),
+    ("WIKI_OWNER_DATABASE_URL", "owner"),
+):
+    os.environ[_variable] = url_as(TEST_DATABASE_URL, _account).render_as_string(hide_password=False)
+os.environ["WIKI_SUPERUSER_DATABASE_URL"] = TEST_DATABASE_URL
 os.environ["WIKI_JWT_SECRET_KEY"] = "a" * 64
 os.environ["WIKI_PUBLIC_URL"] = "https://wiki.example.test"
 # One on-premises and one cloud provider; the tests put fakes in place of their models (`tests.fakes.FakeProviders`).
 os.environ["WIKI_PROVIDERS_FILE"] = os.path.join(os.path.dirname(__file__), "providers.toml")
 
-import asyncpg
-import pytest
-from sqlalchemy import text
-from sqlalchemy.engine import make_url
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+import asyncpg  # noqa: E402
+import pytest  # noqa: E402
+from alembic import command  # noqa: E402
+from alembic.config import Config  # noqa: E402
+from sqlalchemy import text  # noqa: E402
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine  # noqa: E402
 
-from course_work.database import ENGINE_OPTIONS, Base
-from course_work.deps import attachment_limits
-from course_work.models import Hub, User
-from course_work.services.attachments import Attachments
-from course_work.services.indexing import IndexingWorker
-from course_work.services.pages import Pages
-from tests.api import wiki_client
-from tests.fakes import Clock, Deferred, FakeProviders, FakeStorageService, make_search_index
-from tests.wiki import Wiki
+from course_work.database import ENGINE_OPTIONS  # noqa: E402
+from course_work.database_accounts import create_accounts, hand_over  # noqa: E402
+from course_work.deps import attachment_limits  # noqa: E402
+from course_work.models import Hub, User  # noqa: E402
+from course_work.services.attachments import Attachments  # noqa: E402
+from course_work.services.indexing import IndexingWorker  # noqa: E402
+from course_work.services.pages import Pages  # noqa: E402
+from tests.accounts import PASSWORDS, engines_of  # noqa: E402
+from tests.api import wiki_client  # noqa: E402
+from tests.fakes import Clock, Deferred, FakeProviders, FakeStorageService, make_search_index  # noqa: E402
+from tests.wiki import Wiki  # noqa: E402
 
 # Every test fails when it opens a connection other than to the database and the local addresses.
 pytest_plugins = ["pytester", "tests.connection_guard"]
 
+# The template of this run, dropped when the run ends (`pytest_sessionfinish`); the process id keeps two runs at once
+# on one cluster apart.
+TEMPLATE = f"course_work_test_template_{os.getpid()}"
+
 _test_database_ready = False
 
 
+def _server() -> dict:
+    url = make_url(TEST_DATABASE_URL)
+    return dict(host=url.host, port=url.port, user=url.username, password=url.password)
+
+
+async def _build_template() -> None:
+    """The template every test's database is copied from: the accounts' database as the migrations leave it."""
+    connection = await asyncpg.connect(**_server(), database="postgres")
+    try:
+        await connection.execute(f'DROP DATABASE IF EXISTS "{TEMPLATE}" WITH (FORCE)')
+        await connection.execute(f'CREATE DATABASE "{TEMPLATE}" OWNER wiki_owner')
+    finally:
+        await connection.close()
+    connection = await asyncpg.connect(**_server(), database=TEMPLATE)
+    try:
+        await hand_over(connection)
+    finally:
+        await connection.close()
+
+    owner = create_async_engine(url_as(make_url(TEST_DATABASE_URL).set(database=TEMPLATE), "owner"))
+    try:
+        async with owner.begin() as connection:
+
+            def migrate(sync_connection) -> None:
+                config = Config("alembic.ini")
+                config.attributes["connection"] = sync_connection
+                command.upgrade(config, "head")
+
+            await connection.run_sync(migrate)
+    finally:
+        await owner.dispose()
+
+
+async def _accounts_sign_in() -> bool:
+    """Whether every account signs in with the tests' password and the API may become `wiki_upkeep`."""
+    for role, password in PASSWORDS.items():
+        try:
+            connection = await asyncpg.connect(**{**_server(), "user": role, "password": password}, database="postgres")
+        except (OSError, asyncpg.PostgresError):
+            return False
+        try:
+            if role == "wiki_api" and not await connection.fetchval("SELECT pg_has_role('wiki_upkeep', 'SET')"):
+                return False
+        except asyncpg.PostgresError:
+            return False
+        finally:
+            await connection.close()
+    return True
+
+
 async def _ensure_test_database() -> None:
-    """Create the test database and its pgvector extension once per run; fail if Postgres is not there."""
+    """Make the accounts, `course_work_test` with pgvector and this run's template once; fail if Postgres is not
+    there."""
     global _test_database_ready
     if _test_database_ready:
         return
     url = make_url(TEST_DATABASE_URL)
-    server = dict(host=url.host, port=url.port, user=url.username, password=url.password)
     failure = None
     try:
-        connection = await asyncpg.connect(**server, database="postgres")
+        connection = await asyncpg.connect(**_server(), database="postgres")
         try:
+            # Roles belong to the whole cluster: made, or their passwords set, only when an account cannot sign in
+            # with the tests' password, and one run at a time.
+            if not await _accounts_sign_in():
+                await connection.execute("SELECT pg_advisory_lock(210051)")
+                try:
+                    await create_accounts(connection, PASSWORDS)
+                finally:
+                    await connection.execute("SELECT pg_advisory_unlock(210051)")
             if not await connection.fetchval("SELECT 1 FROM pg_database WHERE datname = $1", url.database):
                 await connection.execute(f'CREATE DATABASE "{url.database}"')
         finally:
             await connection.close()
-        connection = await asyncpg.connect(**server, database=url.database)
+        connection = await asyncpg.connect(**_server(), database=url.database)
         try:
             await connection.execute("CREATE EXTENSION IF NOT EXISTS vector")
         finally:
             await connection.close()
+        await _build_template()
     except (OSError, asyncpg.PostgresError) as error:
         failure = f"{type(error).__name__}: {error}"
     if failure:
@@ -76,9 +157,24 @@ async def _ensure_test_database() -> None:
     _test_database_ready = True
 
 
+def pytest_sessionfinish(session, exitstatus) -> None:
+    if not _test_database_ready:
+        return
+
+    async def drop() -> None:
+        connection = await asyncpg.connect(**_server(), database="postgres")
+        try:
+            await connection.execute(f'DROP DATABASE IF EXISTS "{TEMPLATE}" WITH (FORCE)')
+        finally:
+            await connection.close()
+
+    asyncio.run(drop())
+
+
 @pytest.fixture
 async def empty_schema():
-    """An engine working in a schema of its own, with nothing in it; the schema is dropped after the test."""
+    """An engine working in a schema of its own of `course_work_test`, as the superuser, with nothing in it; the
+    schema is dropped after the test."""
     await _ensure_test_database()
     schema = f"wiki_test_{uuid.uuid4().hex[:12]}"
     admin = create_async_engine(TEST_DATABASE_URL)
@@ -98,11 +194,30 @@ async def empty_schema():
 
 
 @pytest.fixture
-async def sessions(empty_schema):
-    """A session factory over the wiki's tables, empty."""
-    async with empty_schema.begin() as connection:
-        await connection.run_sync(Base.metadata.create_all)
-    return async_sessionmaker(empty_schema, expire_on_commit=False)
+async def sessions():
+    """A session factory over a database of the test's own, as the migrations build it and empty, connected as its
+    owner: for arranging and inspecting. The wiki under test connects to it as its accounts (tests/accounts.py)."""
+    await _ensure_test_database()
+    database = f"wiki_test_{uuid.uuid4().hex[:12]}"
+    connection = await asyncpg.connect(**_server(), database="postgres")
+    try:
+        await connection.execute(f'CREATE DATABASE "{database}" TEMPLATE "{TEMPLATE}" OWNER wiki_owner')
+        # The rights on a database are not copied from its template; `database_accounts` revokes this one.
+        await connection.execute(f'REVOKE TEMPORARY ON DATABASE "{database}" FROM PUBLIC')
+    finally:
+        await connection.close()
+    owner = create_async_engine(url_as(make_url(TEST_DATABASE_URL).set(database=database), "owner"), **ENGINE_OPTIONS)
+    factory = async_sessionmaker(owner, expire_on_commit=False)
+    try:
+        yield factory
+    finally:
+        for engine in engines_of(factory):
+            await engine.dispose()
+        connection = await asyncpg.connect(**_server(), database="postgres")
+        try:
+            await connection.execute(f'DROP DATABASE IF EXISTS "{database}" WITH (FORCE)')
+        finally:
+            await connection.close()
 
 
 @pytest.fixture

@@ -16,6 +16,7 @@ from datetime import datetime
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
+from course_work.database import upkeep
 from course_work.models import Hub
 
 from course_work.services.ai.factory import Use
@@ -55,11 +56,14 @@ async def at_start(sessions: async_sessionmaker, model_giver: ModelGiver, now: C
                     hubs,
                     "s" if hubs > 1 else "",
                 )
-        given_the_default = await give_the_default(
-            session, lambda chosen: not model_giver.is_registered(chosen, Use.answering)
-        )
-        for hub_id, before in given_the_default:
-            await record_change(session, hub_id, ANSWERING_MODEL, before, INSTALLATION_DEFAULT, by=None)
+        # No one asks: the API does this as upkeep, the worker under its own account.
+        async with upkeep(session):
+            given_the_default = await give_the_default(
+                session, lambda chosen: not model_giver.is_registered(chosen, Use.answering)
+            )
+            for hub_id, before in given_the_default:
+                await record_change(session, hub_id, ANSWERING_MODEL, before, INSTALLATION_DEFAULT, by=None)
         await session.commit()
         # A restart may have put a missing model back: delayed work is tried again without waiting out its pause.
-        await hurry_delayed_work(session, now())
+        async with upkeep(session):
+            await hurry_delayed_work(session, now())

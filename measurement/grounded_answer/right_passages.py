@@ -58,8 +58,8 @@ class _Remembering:
         self._index = index
         self.found = []
 
-    async def search(self, query, hub_ids):
-        self.found = await self._index.search(query, hub_ids)
+    async def search(self, query, hub_ids, *, asker=None):
+        self.found = await self._index.search(query, hub_ids, asker=asker)
         return self.found
 
 

@@ -20,28 +20,34 @@ from course_work.services.question_records import keep_removing
 
 async def _run() -> None:
     # Imported here so that importing this module does not build the application's engine.
-    from course_work.database import AsyncSessionLocal, engine
+    from course_work.database import refuse_an_unbound_account, sessions_of
     from course_work.services.ai.model_giver import ModelGiver
     from course_work.services.ai.providers import installation_providers
     from course_work.services.at_start import at_start
     from course_work.services.search_index import DoclingExtractor, SearchIndex
     from course_work.services.storage import get_storage_service
 
-    model_giver = ModelGiver(installation_providers(), AsyncSessionLocal)
+    # Under the worker's database account; the removal of expired records under the expirer's (docs/adr/0021).
+    sessions, expirer_sessions = sessions_of("worker"), sessions_of("expirer")
+    model_giver = ModelGiver(installation_providers(), sessions)
     search_index = SearchIndex(
-        session_factory=AsyncSessionLocal,
+        session_factory=sessions,
         extractor=DoclingExtractor(),
         model_giver=model_giver,
         storage=get_storage_service(),
     )
     now = partial(datetime.now, UTC)
-    worker = IndexingWorker(session_factory=AsyncSessionLocal, search_index=search_index, now=now)
+    worker = IndexingWorker(session_factory=sessions, search_index=search_index, now=now)
     try:
+        for factory in (sessions, expirer_sessions):
+            await refuse_an_unbound_account(factory)
         # As the API does when it starts; whichever starts second finds nothing left to replace.
-        await at_start(AsyncSessionLocal, model_giver, now)
-        await asyncio.gather(worker.run(), keep_removing(AsyncSessionLocal, now))
+        await at_start(sessions, model_giver, now)
+        logging.getLogger(__name__).info("The worker is running: it waits for indexing work and logs only what it does.")
+        await asyncio.gather(worker.run(), keep_removing(expirer_sessions, now))
     finally:
-        await engine.dispose()
+        for factory in (sessions, expirer_sessions):
+            await factory.kw["bind"].dispose()
 
 
 def main() -> None:

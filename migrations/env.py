@@ -24,7 +24,7 @@ target_metadata = Base.metadata
 
 def run_migrations_offline() -> None:
     context.configure(
-        url=get_settings().sqlalchemy_database_url,
+        url=get_settings().url_of("owner"),
         target_metadata=target_metadata,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
@@ -43,7 +43,7 @@ def do_run_migrations(connection) -> None:
 
 async def run_migrations_online() -> None:
     configuration = config.get_section(config.config_ini_section, {})
-    configuration["sqlalchemy.url"] = get_settings().sqlalchemy_database_url
+    configuration["sqlalchemy.url"] = get_settings().url_of("owner")
     connectable = async_engine_from_config(
         configuration,
         prefix="sqlalchemy.",

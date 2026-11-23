@@ -15,6 +15,7 @@ from uuid import UUID
 from sqlalchemy import delete, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from course_work.database import upkeep
 from course_work.models import (
     Attachment,
     AttachmentVersion,
@@ -82,7 +83,11 @@ async def switch_on(session: AsyncSession, model_giver: ModelGiver, provider: Pr
     ]
     if not indexed_by_it:
         return
-    in_them = Page.hub_id.in_(indexed_by_it)
+    async with upkeep(session):
+        await _make_due(session, Page.hub_id.in_(indexed_by_it), now)
+
+
+async def _make_due(session: AsyncSession, in_them, now: datetime) -> None:
     page_versions = select(PageVersion.id).join(Page, Page.id == PageVersion.page_id).where(in_them)
     attachment_versions = (
         select(AttachmentVersion.id)

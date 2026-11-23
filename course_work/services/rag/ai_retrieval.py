@@ -16,6 +16,7 @@ from langchain_core.messages.ai import add_usage
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from course_work.database import asker_of
 from course_work.models import (
     Attachment,
     AttachmentVersion,
@@ -242,7 +243,7 @@ async def retrieve_context(
     sources), where sources are the same passages as ChatSource schemas with
     page titles and file names added.
     """
-    passages = await search_index.search(query, [hub_id])
+    passages = await search_index.search(query, [hub_id], asker=asker_of(session))
     sources = await _passages_to_sources(session, passages)
     return passages, sources
 

@@ -14,9 +14,16 @@ class Settings(BaseSettings):
     # The Postgres started by `docker compose up` (see compose.yaml). 127.0.0.1 and not
     # localhost: the port is published on IPv4 only, and on Windows every new connection
     # to "localhost" first spends two seconds trying IPv6.
-    database_url: str = Field(
-        default="postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/course_work"
-    )
+    #
+    # One database account per part of the wiki (SR-04, SR-09, docs/adr/0021), each bound by row-level security: the
+    # API's, the indexing worker's, and that of the job removing expired question records. The tables belong to the
+    # owner's, which only the migrations and the wiki's own commands use; the superuser's only creates the accounts
+    # (`python -m course_work.database_accounts`). The defaults are for development only.
+    database_url: str = "postgresql+asyncpg://wiki_api:wiki_api@127.0.0.1:5432/course_work"
+    worker_database_url: str = "postgresql+asyncpg://wiki_worker:wiki_worker@127.0.0.1:5432/course_work"
+    expirer_database_url: str = "postgresql+asyncpg://wiki_expirer:wiki_expirer@127.0.0.1:5432/course_work"
+    owner_database_url: str = "postgresql+asyncpg://wiki_owner:wiki_owner@127.0.0.1:5432/course_work"
+    superuser_database_url: str = "postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/course_work"
     # The wiki's secret: the key authenticator secrets are encrypted with is derived from it. No default — the app
     # refuses to start without a real one. (Named after the signed tokens of the prototype, which used it too.)
     jwt_secret_key: str = Field(min_length=32)
@@ -93,9 +100,11 @@ class Settings(BaseSettings):
 
     @property
     def sqlalchemy_database_url(self) -> str:
-        if self.database_url.startswith("postgresql://"):
-            return self.database_url.replace("postgresql://", "postgresql+asyncpg://", 1)
-        return self.database_url
+        return asyncpg_url(self.database_url)
+
+    def url_of(self, account: str) -> str:
+        """The asyncpg URL of one database account: "api", "worker", "expirer", "owner" or "superuser"."""
+        return asyncpg_url(self.database_url if account == "api" else getattr(self, f"{account}_database_url"))
 
     def validate_runtime_security(self) -> None:
         if len(self.jwt_secret_key) < 32:
@@ -114,6 +123,10 @@ class Settings(BaseSettings):
                 "WIKI_JWT_SECRET_KEY is set to a known weak value. "
                 "Generate a strong random secret."
             )
+
+
+def asyncpg_url(url: str) -> str:
+    return url.replace("postgresql://", "postgresql+asyncpg://", 1) if url.startswith("postgresql://") else url
 
 
 def origin_of(url: str) -> str:

@@ -47,6 +47,7 @@ from course_work.services.pages import Pages
 from course_work.services.question_records import KEPT_DAYS
 from course_work.services.search_index import SearchIndex
 from course_work.services.sessions import COOKIE_NAME, Sessions
+from tests.accounts import sessions_as
 from tests.fakes import Clock, Deferred, FakeProviders, FakeStorageService, RecordingMailer, make_search_index
 
 PASSWORD = "long-secure-password"
@@ -96,18 +97,26 @@ async def wiki_client(
     `run_the_worker`.
     """
 
+    # The API connects as its database account, the worker as its own; the test arranges and inspects as the owner,
+    # through `sessions` (tests/accounts.py).
+    api_sessions, worker_sessions = sessions_as(sessions, "api"), sessions_as(sessions, "worker")
+
     async def override_get_db():
-        async with sessions() as session:
+        async with api_sessions() as session:
             yield session
 
     storage = storage or FakeStorageService()
-    providers = FakeProviders(sessions, embedding=embedding, scan_verdicts=scan_verdicts)
+    providers = FakeProviders(api_sessions, embedding=embedding, scan_verdicts=scan_verdicts)
+    # One search index per account, over the same fakes: the API's searches, the worker's indexes, and the test's
+    # (`client.search_index`) looks as the owner, whom no rule binds.
     search_index = make_search_index(sessions, storage=storage, extractor=extractor, providers=providers)
+    api_search_index = make_search_index(api_sessions, storage=storage, extractor=extractor, providers=providers)
+    worker_search_index = make_search_index(worker_sessions, storage=storage, extractor=extractor, providers=providers)
     app = create_app()
     app.dependency_overrides[get_db] = override_get_db
     # What the app opens a session of its own from, a refused act's security event among them.
-    app.state.sessions = sessions
-    app.dependency_overrides[get_search_index] = lambda: search_index
+    app.state.sessions = api_sessions
+    app.dependency_overrides[get_search_index] = lambda: api_search_index
     app.dependency_overrides[get_model_giver] = lambda: providers.model_giver
     app.dependency_overrides[get_storage] = lambda: storage
     # Email is recorded, never sent: read it from `client.mailer.sent`.
@@ -124,7 +133,7 @@ async def wiki_client(
         client.search_index = search_index
         client.providers = providers
         # The wiki's second process, over the same database and clock; the test steps it.
-        client.worker = IndexingWorker(session_factory=sessions, search_index=search_index, now=clock)
+        client.worker = IndexingWorker(session_factory=worker_sessions, search_index=worker_search_index, now=clock)
         client.storage = storage
         client.mailer = mailer
         client.clock = clock

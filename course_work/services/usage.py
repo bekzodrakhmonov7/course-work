@@ -10,6 +10,7 @@ from uuid import UUID
 from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from course_work.database import upkeep
 from course_work.config import get_settings
 from course_work.limits import utc_day
 from course_work.models import Hub, QuestionRecord, User
@@ -32,12 +33,20 @@ async def tokens_today(session: AsyncSession, now: datetime, *, asker_id: UUID |
     """The tokens of the UTC day of `now` of the person `asker_id`, or of the hub `hub_id`. A question still running
     counts once its record is written."""
     of = QuestionRecord.asker_id == asker_id if asker_id is not None else QuestionRecord.hub_id == hub_id
-    return await session.scalar(select(TOKENS_USED).where(_today(now), of))
+    # A sum over records the asker may not read (Table 2): as upkeep (course_work.database).
+    async with upkeep(session):
+        return await session.scalar(select(TOKENS_USED).where(_today(now), of))
 
 
 async def usage(session: AsyncSession, now: datetime, from_: datetime | None, to: datetime | None) -> Usage:
     """The usage of the period, from inclusive, to exclusive; every record kept when neither is given. Every hub is
-    listed, by name, one without questions with 0; a person only once they asked, by name, each with their hubs."""
+    listed, by name, one without questions with 0; a person only once they asked, by name, each with their hubs.
+    Sums over every hub's records, for a system administrator who is a member of none: as upkeep."""
+    async with upkeep(session):
+        return await _usage(session, now, from_, to)
+
+
+async def _usage(session: AsyncSession, now: datetime, from_: datetime | None, to: datetime | None) -> Usage:
     in_the_period = in_period(QuestionRecord.asked_at, from_, to)
     hubs = await session.execute(
         select(Hub.id, Hub.name, QUESTIONS, TOKENS_IN, TOKENS_OUT)

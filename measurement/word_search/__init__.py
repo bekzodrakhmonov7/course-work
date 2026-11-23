@@ -165,7 +165,9 @@ async def indexed_corpus(
     model's, if any. Yields the search index, the module that gives the hub's models, the database's session factory,
     the hub and the corpus documents as its pages (by name).
     """
-    server = make_url(get_settings().sqlalchemy_database_url)
+    # As the superuser: it makes and drops a database of its own, built from the models, not the migrations, so no
+    # database account's rules hold in it. A measurement is not a test of the rules (tests/test_database_accounts.py).
+    server = make_url(get_settings().url_of("superuser"))
     admin = create_async_engine(server.set(database="postgres"), isolation_level="AUTOCOMMIT")
     async with admin.connect() as connection:
         # Left behind only by a run that was killed.

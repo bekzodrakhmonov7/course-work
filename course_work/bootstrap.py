@@ -43,5 +43,7 @@ async def bootstrap_starter_hub(session: AsyncSession, user: User, pages: Pages)
     session.add(hub)
     await session.flush()
     session.add(HubMembership(hub_id=hub.id, user_id=user.id, role=HubRole.admin))
+    # Before the page: the database admits a hub's pages only to its members (SR-04).
+    await session.flush()
 
     return await pages.create(hub.id, user, STARTER_PAGE_TITLE, STARTER_PAGE_CONTENT)

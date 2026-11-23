@@ -9,6 +9,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from course_work.database import upkeep
 from course_work import archived_hubs, security_events
 from course_work.config import get_settings
 from course_work.deps import get_db, get_hub_or_404, get_model_giver, get_now, get_two_step_sign_in, require_admin
@@ -80,7 +81,8 @@ async def admin_reindex(
     Answers at once: the worker does the rebuild, and each version stays current, answering from its old
     passages until its new ones replace them.
     """
-    versions = await write_rebuild_work(session, now())
+    async with upkeep(session):
+        versions = await write_rebuild_work(session, now())
     await session.commit()
     return ReindexResponse(versions=versions)
 
@@ -97,7 +99,8 @@ async def indexing_overview(
     versions wait for it.
     Numbers and causes only, nothing of a hub's content (ADR 0008); and whether a version has been delayed for longer
     than the installation's setting since its save."""
-    by_hub = await indexing_by_hub(session)
+    async with upkeep(session):
+        by_hub = await indexing_by_hub(session)
     off = await switched_off(session)
     notice_minutes = get_settings().indexing_delay_notice_minutes
     hubs = []
@@ -135,7 +138,9 @@ async def hurry_indexing(
 ) -> HurryResponse:
     """Make every delayed row of indexing work across the wiki due now, so that once the cause of the delays is
     repaired the worker tries it again without waiting out its pause."""
-    return HurryResponse(hurried=await hurry_delayed_work(session, now()))
+    async with upkeep(session):
+        hurried = await hurry_delayed_work(session, now())
+    return HurryResponse(hurried=hurried)
 
 
 @router.get("/admin/hubs", response_model=list[HubDirectoryEntry])

@@ -946,8 +946,6 @@ class SecurityEvent(Base):
     removed. Recorded only through `course_work.security_events`."""
 
     __tablename__ = "security_events"
-    # `occurred_at` comes back from the insert, for the line written to the application log.
-    __mapper_args__ = {"eager_defaults": True}
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     # The database's clock, at the start of the transaction the event commits in.
