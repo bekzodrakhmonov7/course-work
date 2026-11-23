@@ -7,6 +7,14 @@ alone):
 
     uv run python -m measurement.not_found.whole_way 0.4237
 
+For the cloud model the thesis reports beside the local one, name an Anthropic model and the file holding its key:
+
+    uv run python -m measurement.not_found.whole_way 0.4237 --anthropic claude-sonnet-5-5 --key-file secrets/anthropic.key --no-temperature
+
+Another model of the local Ollama, fetched into it first, answers with `--ollama qwen3:8b`.
+
+`--no-temperature` for a model that refuses one, as `takes_no_temperature` in providers.toml. Then the questions, with the passages found for them, go to Anthropic; the embedding model stays the local one.
+
 It calls the answering model once for every question the limit does not end.
 It loads the corpus of the word search measurement into the scratch database
 `whole_way_measurement` on the Postgres of WIKI_DATABASE_URL and asks
@@ -24,6 +32,7 @@ import asyncio
 import sys
 from dataclasses import replace
 from datetime import UTC, datetime
+from pathlib import Path
 
 from sqlalchemy import select
 
@@ -53,9 +62,26 @@ SCRATCH_DATABASE = "whole_way_measurement"
 ANSWERING_MODEL = Model("qwen3:4b-instruct", "answering", default=True)
 
 
-def provider(limit: float | None) -> Provider:
-    """The provider of both models, its embedding model given the closeness limit `limit` as providers.toml would."""
-    return replace(PROVIDER, models=(replace(EMBEDDING_MODEL, closeness_limit=limit), ANSWERING_MODEL))
+def provider(limit: float | None, answering: str = ANSWERING_MODEL.name) -> Provider:
+    """The provider of both models, its embedding model given the closeness limit `limit` as providers.toml would, its
+    answering model the one named `answering` (the measurement's own when left out)."""
+    return replace(
+        PROVIDER,
+        models=(replace(EMBEDDING_MODEL, closeness_limit=limit), replace(ANSWERING_MODEL, name=answering)),
+    )
+
+
+def cloud_provider(model: str, key_file: Path, takes_no_temperature: bool = False) -> Provider:
+    """Anthropic with the answering model `model`, its key in `key_file`: the cloud model of the comparison. A model
+    that refuses a temperature is declared so, as on its entry in providers.toml."""
+    return Provider(
+        name="anthropic",
+        kind="anthropic",
+        address=None,
+        location="cloud",
+        key_file=key_file,
+        models=(Model(model, "answering", takes_no_temperature=takes_no_temperature),),
+    )
 
 
 def _right(question: Question, record: QuestionRecord) -> bool:
@@ -133,11 +159,12 @@ async def a_member(sessions, hub: Hub) -> User:
 
 
 async def _measure(
-    model, answering, limit: float | None, questions: list[Question]
+    model, answering, limit: float | None, questions: list[Question], answering_name: str = ANSWERING_MODEL.name
 ) -> list[tuple[Question, QuestionRecord]]:
     """Ask `questions` over the corpus, each by the same member of its hub, in a scratch database dropped after, with
-    the embedding model `model` of the closeness limit `limit` and the answering model `answering`."""
-    corpus = indexed_corpus(model, SCRATCH_DATABASE, provider=provider(limit), answering=answering)
+    the embedding model `model` of the closeness limit `limit` and the answering model `answering`, registered as
+    `answering_name`."""
+    corpus = indexed_corpus(model, SCRATCH_DATABASE, provider=provider(limit, answering_name), answering=answering)
     async with corpus as (index, model_giver, sessions, hub, _):
         asker = await a_member(sessions, hub)
         return [
@@ -151,12 +178,34 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "limit", nargs="?", type=float, help="the closeness limit part one printed; without it the model alone decides"
     )
-    limit = parser.parse_args(argv).limit
+    parser.add_argument("--anthropic", metavar="MODEL", help="answer with this Anthropic model instead of the local one")
+    parser.add_argument("--key-file", type=Path, help="the file holding the Anthropic key (with --anthropic)")
+    parser.add_argument(
+        "--no-temperature", action="store_true", help="the Anthropic model refuses a temperature: send none"
+    )
+    parser.add_argument(
+        "--ollama", metavar="MODEL", help=f"answer with this model of the local Ollama instead of {ANSWERING_MODEL.name}"
+    )
+    arguments = parser.parse_args(argv)
+    if arguments.ollama and arguments.anthropic:
+        parser.error("--ollama and --anthropic exclude each other")
+    if bool(arguments.anthropic) != bool(arguments.key_file):
+        parser.error("--anthropic and --key-file go together")
+    if arguments.key_file and not arguments.key_file.is_file():
+        parser.error(f"no key file {arguments.key_file}")
+    limit = arguments.limit
     model = embedding_model()
-    print(f"Answering model: {ANSWERING_MODEL.name} of {PROVIDER.name} at {PROVIDER.address}")
-    answering = build_client(provider(limit), ANSWERING_MODEL.name, Use.answering)
+    if arguments.anthropic:
+        cloud = cloud_provider(arguments.anthropic, arguments.key_file, arguments.no_temperature)
+        print(f"Answering model: {arguments.anthropic} of {cloud.name} (cloud)")
+        answering = build_client(cloud, arguments.anthropic, Use.answering)
+        name = ANSWERING_MODEL.name
+    else:
+        name = arguments.ollama or ANSWERING_MODEL.name
+        print(f"Answering model: {name} of {PROVIDER.name} at {PROVIDER.address}")
+        answering = build_client(provider(limit, name), name, Use.answering)
     try:
-        results = asyncio.run(_measure(model, answering, limit, load_questions()))
+        results = asyncio.run(_measure(model, answering, limit, load_questions(), name))
     except Unusable as unusable:
         print(f"Nothing was measured: {unusable}.", file=sys.stderr)
         return 1

@@ -22,7 +22,7 @@
 # none is sent to it, for answering and for the scan alike. The wiki does not guess it from the model's name, nor try
 # a refused request again without one.
 #
-# An embedding model may carry its closeness limit, as in { name = "bge-m3", ..., closeness_limit = 0.4237 }: the
+# An embedding model may carry its closeness limit, as bge-m3 below does (0.3914, measured on the measurement corpus): the
 # first question of a chat session whose nearest passage by meaning lies farther than this cosine distance (above 0,
 # up to 2), and which word search finds nothing for, ends "not found" without the answering model. A question uses
 # the limit of its hub's embedding model, the one its passages are made by. It belongs to that model, since distances
@@ -42,7 +42,7 @@ address = "http://127.0.0.1:11434"
 location = "on_premises"
 models = [
     { name = "qwen3:4b-instruct", purpose = "answering", default = true },
-    { name = "bge-m3", purpose = "embedding", dimensions = 1024, default = true },
+    { name = "bge-m3", purpose = "embedding", dimensions = 1024, default = true, closeness_limit = 0.3914 },
 ]
 
 # A cloud provider beside it. No hub uses it yet: every hub uses the defaults above.

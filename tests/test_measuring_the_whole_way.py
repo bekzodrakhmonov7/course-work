@@ -153,7 +153,7 @@ def test_the_script_measures_with_the_models_it_names_and_the_limit_it_is_given(
         built.append((provider.name, name, use))
         return f"the {use.value} client"
 
-    async def measure(model, answering, limit, questions):
+    async def measure(model, answering, limit, questions, name=None):
         measured.append((answering, limit))
         raise word_search.Unusable("stopped by the test")
 
@@ -172,3 +172,72 @@ def test_the_script_measures_with_the_models_it_names_and_the_limit_it_is_given(
     # The limit is the embedding model's, as providers.toml gives it.
     embedding, answering = whole_way.provider(0.4237).models
     assert (embedding.name, embedding.closeness_limit, answering.closeness_limit) == ("bge-m3", 0.4237, None)
+
+
+def test_a_named_anthropic_model_answers_with_the_key_of_its_file(monkeypatch, capsys, tmp_path):
+    key_file = tmp_path / "anthropic.key"
+    key_file.write_text("not a real key")
+    built, measured = [], []
+
+    def build(provider, name, use):
+        built.append((provider.name, provider.kind, provider.location, provider.key_file, name, use))
+        return f"the {use.value} client"
+
+    async def measure(model, answering, limit, questions, name=None):
+        measured.append((answering, limit))
+        raise word_search.Unusable("stopped by the test")
+
+    monkeypatch.setattr(word_search, "build_client", build)
+    monkeypatch.setattr(whole_way, "build_client", build)
+    monkeypatch.setattr(whole_way, "_measure", measure)
+
+    assert whole_way.main(["0.4237", "--anthropic", "claude-sonnet-5-5", "--key-file", str(key_file)]) == 1
+
+    assert built[1] == ("anthropic", "anthropic", "cloud", key_file, "claude-sonnet-5-5", Use.answering)
+    assert capsys.readouterr().out.splitlines()[1] == "Answering model: claude-sonnet-5-5 of anthropic (cloud)"
+    assert measured == [("the answering client", 0.4237)]
+
+
+def test_an_anthropic_model_needs_its_key_file(tmp_path):
+    with pytest.raises(SystemExit):
+        whole_way.main(["--anthropic", "claude-sonnet-5-5"])
+    with pytest.raises(SystemExit):
+        whole_way.main(["--anthropic", "claude-sonnet-5-5", "--key-file", str(tmp_path / "missing.key")])
+
+
+def test_an_anthropic_model_declared_to_refuse_a_temperature_is_sent_none():
+    assert "temperature" not in whole_way.build_client.__wrapped__(
+        whole_way.cloud_provider("claude-sonnet-5-5", None, takes_no_temperature=True),
+        "claude-sonnet-5-5",
+        Use.answering,
+    ).model_dump(exclude_none=True)
+
+
+def test_a_named_ollama_model_answers_in_place_of_the_measurements_own(monkeypatch, capsys):
+    built, measured = [], []
+
+    def build(provider, name, use):
+        built.append((provider.name, name, use))
+        return f"the {use.value} client"
+
+    async def measure(model, answering, limit, questions, name=None):
+        measured.append((answering, limit, name))
+        raise word_search.Unusable("stopped by the test")
+
+    monkeypatch.setattr(word_search, "build_client", build)
+    monkeypatch.setattr(whole_way, "build_client", build)
+    monkeypatch.setattr(whole_way, "_measure", measure)
+
+    assert whole_way.main(["0.3914", "--ollama", "qwen3:8b"]) == 1
+
+    assert built[1] == ("ollama", "qwen3:8b", Use.answering)
+    assert capsys.readouterr().out.splitlines()[1] == "Answering model: qwen3:8b of ollama at http://127.0.0.1:11434"
+    assert measured == [("the answering client", 0.3914, "qwen3:8b")]
+    assert [m.name for m in whole_way.provider(0.3914, "qwen3:8b").models] == ["bge-m3", "qwen3:8b"]
+
+
+def test_ollama_and_anthropic_exclude_each_other(tmp_path):
+    key_file = tmp_path / "anthropic.key"
+    key_file.write_text("not a real key")
+    with pytest.raises(SystemExit):
+        whole_way.main(["--ollama", "qwen3:8b", "--anthropic", "claude-sonnet-5-5", "--key-file", str(key_file)])
