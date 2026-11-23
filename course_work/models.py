@@ -609,6 +609,16 @@ class ChunkSourceType(str, enum.Enum):
 
 class PageChunk(TimestampMixin, Base):
     __tablename__ = "page_chunks"
+    # Nearest passages by cosine distance without reading every vector (migration 0049). The search filters by hub,
+    # model and current version as it walks the index (services/search_index/_ranking.py, hnsw.iterative_scan).
+    __table_args__ = (
+        Index(
+            "page_chunks_embedding_hnsw",
+            "embedding",
+            postgresql_using="hnsw",
+            postgresql_ops={"embedding": "vector_cosine_ops"},
+        ),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
     page_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("pages.id", ondelete="CASCADE"), index=True)

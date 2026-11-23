@@ -1488,3 +1488,97 @@ def test_the_extractor_has_a_reading_for_every_searchable_attachment_type_and_no
                 extractor.file(b"bytes", kind.content_type, "thing")
     with pytest.raises(ExtractionError):
         extractor.file(b"<svg/>", "image/svg+xml", "thing")
+
+
+# ---------- the HNSW index ----------
+
+
+QUESTION = [1.0] + [0.0] * 15
+
+
+async def _current_passage_behind_300_old_ones(sessions) -> uuid.UUID:
+    """A hub whose page's old version holds 300 passages right by QUESTION and whose current version holds one
+    farther, "current text"; its id."""
+    from course_work.services.search_index._vectors import pad_vector
+
+    hub_id = await add_hub(sessions)
+    page_id = await add_page(sessions, hub_id, "current text")
+    async with sessions() as session:
+        current = await session.scalar(select(Page.current_version_id).where(Page.id == page_id))
+        old = PageVersion(page_id=page_id, version_number=0, title="Page", content="old text", has_been_current=True)
+        session.add(old)
+        await session.flush()
+        passage = lambda version, position, content, vector: PageChunk(  # noqa: E731
+            page_id=page_id, hub_id=hub_id, chunk_index=position, content=content, page_version_id=version,
+            embedding=pad_vector(vector), dimension=16, embedding_provider="local", embedding_model="fake-embedding",
+            words=[],
+        )
+        # Each a little apart: the index keeps equal vectors as one.
+        session.add_all(
+            passage(old.id, position, "old text", [1.0, 0.0, position / 1000] + [0.0] * 13) for position in range(300)
+        )
+        session.add(passage(current, 0, "current text", [1.0, 1.0] + [0.0] * 14))
+        await session.commit()
+    return hub_id
+
+
+async def _nearest_through_the_index(
+    session, hub_id: uuid.UUID, *, walked_on: bool = True
+) -> tuple[list[str], str, int]:
+    """The text `nearest_passages` finds nearest to QUESTION in the hub, the index forced as with many passages, the plan
+    of its first query and how many queries it ran. Unless `walked_on`, the search's iterative scan is left out."""
+    from sqlalchemy import text
+
+    from course_work.services.ai.model_giver import Choice
+    from course_work.services.search_index._ranking import nearest_passages
+    from course_work.services.search_index._vectors import pad_vector
+
+    await session.execute(text("ANALYZE page_chunks"))
+    # A table this small is cheaper to sort than to walk an index; as with many passages, the index is taken.
+    await session.execute(text("SET LOCAL enable_seqscan = off"))
+    await session.execute(text("SET LOCAL enable_sort = off"))
+    asked = []
+    execute = session.execute
+
+    async def remembering(statement, params=None, **kwargs):
+        if "<=>" in str(statement):
+            asked.append((statement, params))
+        if not walked_on and "hnsw.iterative_scan" in str(statement):
+            return None
+        return await execute(statement, params, **kwargs)
+
+    session.execute = remembering
+    found = await nearest_passages(session, [hub_id], pad_vector(QUESTION), 16, Choice("local", "fake-embedding"), 1)
+    statement, params = asked[0]
+    plan = "\n".join((await execute(text(f"EXPLAIN {statement.text}"), params)).scalars())
+    return [p.text for p in found], plan, len(asked)
+
+
+async def test_through_the_index_a_hub_finds_its_current_passage_behind_hundreds_of_nearer_ones_the_filters_drop(
+    sessions,
+):
+    """Read through the HNSW index, whose first 40 candidates are all of the old version, the current passage is
+    still found."""
+    hub_id = await _current_passage_behind_300_old_ones(sessions)
+
+    async with sessions() as session:
+        found, plan, queries = await _nearest_through_the_index(session, hub_id)
+
+    assert "page_chunks_embedding_hnsw" in plan
+    assert found == ["current text"]
+    assert queries == 1  # the index alone found it
+
+
+async def test_when_the_index_stops_short_of_the_hubs_passages_every_passage_is_read_instead(sessions):
+    """The index gives one candidate, of the old version, and stops, as it does past hnsw.max_scan_tuples on a large
+    index: the search reads every passage and finds the current one all the same."""
+    from sqlalchemy import text
+
+    hub_id = await _current_passage_behind_300_old_ones(sessions)
+
+    async with sessions() as session:
+        await session.execute(text("SET LOCAL hnsw.ef_search = 1"))
+        found, _, queries = await _nearest_through_the_index(session, hub_id, walked_on=False)
+
+    assert found == ["current text"]
+    assert queries == 2

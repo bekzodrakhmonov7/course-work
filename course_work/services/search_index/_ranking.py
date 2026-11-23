@@ -242,7 +242,10 @@ async def _rank(
     params["dim"] = dimension
     params["provider"], params["model"] = model
 
-    sql = text(f"""
+    order = "embedding <=> :query_vec"
+
+    def sql(order: str):
+        return text(f"""
         SELECT
             id,
             page_id,
@@ -265,8 +268,18 @@ async def _rank(
               page_version_id IN (SELECT current_version_id FROM pages)
               OR attachment_version_id IN (SELECT current_version_id FROM attachments)
           )
-        ORDER BY embedding <=> :query_vec
+        ORDER BY {order}
         LIMIT :limit
     """)
 
-    return list(await session.execute(sql, params))
+    # The HNSW index gives its nearest candidates first and the filters above drop the others' passages afterwards;
+    # without iterative scan it stops after hnsw.ef_search (40) candidates, and a hub whose passages are not among
+    # them would find nothing. With it, the index is walked on, in exact distance order, until `limit` passages pass
+    # the filters, or it stops short at hnsw.max_scan_tuples (20000) or its memory. For this transaction only.
+    await session.execute(text("SELECT set_config('hnsw.iterative_scan', 'strict_order', true)"))
+    rows = list(await session.execute(sql(order), params))
+    if len(rows) < limit:
+        # Stopped short, or the hubs hold fewer passages: the exact answer, by every passage that passes the
+        # filters. An order the index does not hold keeps it out.
+        rows = list(await session.execute(sql(f"({order}) + 0"), params))
+    return rows
