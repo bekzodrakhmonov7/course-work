@@ -153,7 +153,7 @@ An answer that names at least one passage by its passage number. An answer that 
 _Avoid_: cited answer, verified answer, supported answer
 
 **Model label**:
-The line under an answer naming the answering model that wrote it, by its name and its provider's, and whether the question left the organisation: it stayed on an on-premises provider or was sent to a cloud provider. It is kept with the answer when the answer is written and never changed, so a later change of the hub's answering model, or a provider switched off, leaves the labels of earlier answers as they were. A "not found" sentence no model was asked for has none, one the answering model decided has its label, and an answer given before answers were labelled has none.
+The line under an answer naming the answering model that wrote it, by its name and its provider's, and whether the question left the organisation: it stayed on an on-premises provider or was sent to a cloud provider. It is kept with the answer when the answer is written and never changed, so a later change of the hub's answering model, or a provider switched off, leaves the labels of earlier answers as they were. The question left the organisation if the hub's embedding model, which searched for it, or the answering model runs at a cloud provider. A "not found" sentence no model was asked for names no model but says where the question went, one the answering model decided has its label, and an answer given before answers were labelled has none. An answer cut short or failed has the label as far as the question went, shown but not kept, as the answer is not; an error before any word says only where the question went.
 _Avoid_: model badge, provenance, attribution
 
 **Chat Session**:

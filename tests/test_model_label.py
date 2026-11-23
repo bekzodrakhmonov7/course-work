@@ -5,6 +5,9 @@ answering model is changed or its provider switched off. The fake registry of te
 provider "local" and a cloud provider "cloud".
 """
 
+from sqlalchemy import update
+
+from course_work.models import Hub as HubRow
 from tests.api import run_the_worker
 from tests.test_a_hubs_model_policy import CLOUD_ANSWERING, CLOUD_EMBEDDING, _change
 from tests.test_chat import sse_events
@@ -74,3 +77,56 @@ async def test_a_question_searched_by_a_cloud_embedding_model_was_sent_to_the_cl
     assert done_answered["model"] == local_answering_sent_to_cloud
     assert (await _answer(hub, empty))["model"] == not_found
     assert (await _answer(hub, answered))["model"] == local_answering_sent_to_cloud
+
+
+async def _fails() -> None:
+    raise ConnectionError("the answering model went away")
+
+
+async def test_an_answer_that_fails_part_way_names_its_model_and_where_the_question_went(client):
+    hub = await _hub(client, policy="any_configured_provider", embedding_model=CLOUD_EMBEDDING)
+    await hub.create("Oolong is steeped at 90 degrees")
+    await run_the_worker(client)
+    client.providers.local.answering.answer = ["Half an", _fails]
+
+    _, error = await _ask(hub, "Oolong?")
+
+    assert (error["type"], error["model"]) == ("error", {**LOCAL_LABEL, "location": "cloud"})
+
+
+async def test_an_answering_model_that_fails_before_its_first_word_still_names_the_model_asked(client):
+    hub = await _hub(client)
+    await hub.create("Oolong is steeped at 90 degrees")
+    await run_the_worker(client)
+    client.providers.local.answering.fail = True
+
+    _, error = await _ask(hub, "Oolong?")
+
+    assert (error["type"], error["model"]) == ("error", LOCAL_LABEL)
+
+
+async def test_a_question_whose_answering_model_is_not_given_names_no_model_but_where_the_question_went(client):
+    hub = await _hub(client, policy="any_configured_provider", embedding_model=CLOUD_EMBEDDING)
+    await hub.create("Oolong is steeped at 90 degrees")
+    await run_the_worker(client)
+    # A model the hub chose and the configuration no longer registers.
+    async with client.sessions() as session:
+        await session.execute(
+            update(HubRow).where(HubRow.id == hub.id).values(answering_provider="local", answering_model="gone")
+        )
+        await session.commit()
+
+    _, error = await _ask(hub, "Oolong?")
+
+    assert (error["type"], error["model"]) == ("error", {"provider": None, "name": None, "location": "cloud"})
+
+
+async def test_a_question_a_cloud_embedding_model_failed_to_search_still_says_it_was_sent_to_the_cloud(client):
+    hub = await _hub(client, policy="any_configured_provider", embedding_model=CLOUD_EMBEDDING)
+    await hub.create("Oolong is steeped at 90 degrees")
+    await run_the_worker(client)
+    client.providers.cloud.embedding.fail = True
+
+    _, error = await _ask(hub, "Oolong?")
+
+    assert (error["type"], error["model"]) == ("error", {"provider": None, "name": None, "location": "cloud"})

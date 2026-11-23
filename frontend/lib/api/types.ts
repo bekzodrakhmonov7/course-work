@@ -688,7 +688,8 @@ export type ChatStreamEvent =
   | { type: "sources"; sources?: ChatSource[] | null }
   | { type: "token"; content?: string | null }
   | { type: "done"; message_id?: string | null; grounded?: boolean | null; model?: ModelLabel | null }
-  | { type: "error"; content?: string | null };
+  /** `model`: the label as far as the question went once it was searched (FR-19); absent before. */
+  | { type: "error"; content?: string | null; model?: ModelLabel | null };
 
 /** The kinds of security event the wiki records. */
 export type SecurityEventType =

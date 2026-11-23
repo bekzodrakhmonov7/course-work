@@ -78,6 +78,20 @@ describe("applyChatEvent", () => {
     expect(state.messages.map((m) => m.role)).toEqual(["user"]);
   });
 
+  const MODEL = { provider: "local", name: "local-answering", location: "cloud" } as const;
+
+  it("a stream error gives the partial answer the model label it carries", () => {
+    const state = run([submit, { type: "token", content: "Half an" }, { type: "error", content: "Provider failed", model: MODEL }]);
+    expect([state.messages[1].model, state.errorLocation]).toEqual([MODEL, null]);
+  });
+
+  it("a stream error before any token keeps where the question went with the error, until the next question", () => {
+    const failed = run([submit, { type: "error", content: "Provider failed", model: MODEL }]);
+    expect([failed.messages.map((m) => m.role), failed.errorLocation]).toEqual([["user"], "cloud"]);
+    const again = applyChatEvent(failed, { type: "submit", content: "Retry", id: "local-2", at: AT });
+    expect(again.errorLocation).toBeNull();
+  });
+
   it("ignores a submit while an answer is streaming", () => {
     const streaming = run([submit, { type: "token", content: "A" }]);
     const again = applyChatEvent(streaming, { type: "submit", content: "Second", id: "local-2", at: AT });
@@ -98,9 +112,9 @@ describe("applyChatEvent", () => {
   it("load empties the list while another session's messages arrive, loaded fills it", () => {
     const streaming = run([submit, { type: "token", content: "A" }]);
     const loading = applyChatEvent(streaming, { type: "load" });
-    expect(loading).toEqual({ messages: [], streamingId: null, status: "loading", error: null });
+    expect(loading).toEqual({ messages: [], streamingId: null, status: "loading", error: null, errorLocation: null });
     const loaded = applyChatEvent(loading, { type: "loaded", messages: [HISTORY] });
-    expect(loaded).toEqual({ messages: [HISTORY], streamingId: null, status: "idle", error: null });
+    expect(loaded).toEqual({ messages: [HISTORY], streamingId: null, status: "idle", error: null, errorLocation: null });
   });
 
   it("ignores a submit while loading", () => {
@@ -110,7 +124,7 @@ describe("applyChatEvent", () => {
 
   it("a failed load reports the error with an empty list", () => {
     const state = run([{ type: "load" }, { type: "failed", error: "Chat session not found" }]);
-    expect(state).toEqual({ messages: [], streamingId: null, status: "error", error: "Chat session not found" });
+    expect(state).toEqual({ messages: [], streamingId: null, status: "error", error: "Chat session not found", errorLocation: null });
   });
 
   it("reset returns to the initial state", () => {

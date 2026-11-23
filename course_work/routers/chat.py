@@ -59,7 +59,7 @@ from course_work.services.rag.ai_retrieval import (
     stream_answer,
 )
 from course_work.services.rag.served_sources import mark_outdated_and_gone
-from course_work.services.search_index import SearchIndex
+from course_work.services.search_index import QuestionNotEmbedded, SearchIndex
 from course_work.services.usage import tokens_today
 
 logger = logging.getLogger(__name__)
@@ -72,16 +72,21 @@ _ANSWERING_MODEL_UNAVAILABLE = "The hub's answering model is unavailable. Please
 _STREAM_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
 
 
-def _stopped(refusal: HubAccessRefused) -> str:
+def _stopped(refusal: HubAccessRefused, label: ModelLabel | None = None) -> str:
     """The note that ends an answer stopped while it was arriving: its asker was removed from the hub or the hub
     archived, or the hub lost its embedding model."""
     note = str(refusal) if isinstance(refusal, HubWithoutEmbeddingModel) else "You no longer have access to this hub"
-    return _error(note)
+    return _error(note, label)
 
 
-def _error(content: str) -> str:
-    """The event that ends an answer the asker gets no more of, telling them why."""
-    return f"data: {json.dumps({'type': 'error', 'content': content})}\n\n"
+def _error(content: str, label: ModelLabel | None = None) -> str:
+    """The event that ends an answer the asker gets no more of, telling them why. Once the question was searched it
+    carries the model label as far as the question went (FR-19): the answering model once asked, and whether the
+    embedding model or the answering model sent it to the cloud."""
+    event = {"type": "error", "content": content}
+    if label is not None:
+        event["model"] = label.model_dump(mode="json")
+    return f"data: {json.dumps(event)}\n\n"
 
 
 def _chat_sessions_of(user: User):
@@ -137,6 +142,8 @@ async def stream_chat_response(
     record_committed = False
     # The details of the answering model's failure, a security event kept with the record; None while it has not failed.
     provider_error = None
+    # The model label as far as the question went, sent with an error too (FR-19); None until it was searched.
+    label = None
 
     try:
         result = await session.scalars(
@@ -157,18 +164,18 @@ async def stream_chat_response(
         )
         record.search_ms = _ms_since(searching)
         record.found = [passage.recorded() for passage in passages]
+        # Where the question went, once searched: the hub's embedding model turned it into searchable form. The
+        # answering model, once asked, is added to it.
+        label = ModelLabel(location=passages.embedded_at) if passages.embedded_at else None
 
         if stopped := await hub_access.answer_stopped_by(hub_id):
-            yield _stopped(stopped)
+            yield _stopped(stopped, label)
             return
 
         reason = None
         full_response = ""
         sent_sources = []  # the passages the answer named, kept without their state; none if no answer came
         grounded = None
-        # Where the question went, once searched: the hub's embedding model turned it into searchable form. The
-        # answering model, once asked, is added to it.
-        label = ModelLabel(location=passages.embedded_at) if passages.embedded_at else None
         usage = Usage()
         # The closeness limit is the first question's only: the history holds just the question asked now. A later
         # one is searched without the earlier exchanges and would lie far from every passage for that alone. It is the
@@ -200,7 +207,7 @@ async def stream_chat_response(
                     between_tokens_wait=settings.answer_between_tokens_wait_seconds,
                 ):
                     if stopped := await hub_access.answer_stopped_by(hub_id):
-                        yield _stopped(stopped)
+                        yield _stopped(stopped, label)
                         return
                     full_response += token
                     record.answer = full_response
@@ -216,12 +223,12 @@ async def stream_chat_response(
                 # was asked.
                 logger.warning("The hub's answering model is not given: %s", refused)
                 record.end = QuestionEnd.failed
-                yield _error(_ANSWERING_MODEL_UNAVAILABLE)
+                yield _error(_ANSWERING_MODEL_UNAVAILABLE, label)
                 return
             except ModelTimedOut:
                 logger.warning("The answering model did not respond in time")
                 record.end, provider_error = QuestionEnd.failed, {"model": record.model, "timed_out": True}
-                yield _error("The AI model did not respond in time. Please try again.")
+                yield _error("The AI model did not respond in time. Please try again.", label)
                 return
             except Exception as exc:
                 # The type only: a provider's message may quote what it was sent.
@@ -229,7 +236,7 @@ async def stream_chat_response(
                 record.end = QuestionEnd.failed
                 if record.model is not None:
                     provider_error = {"model": record.model}
-                yield _error("The AI provider returned an error. Please try again.")
+                yield _error("The AI provider returned an error. Please try again.", label)
                 return
             finally:
                 # As the provider reported them once the model finished; none when it was cut short.
@@ -238,7 +245,7 @@ async def stream_chat_response(
         # The unfinished answer of someone removed meanwhile, or of a hub archived or without its embedding model
         # meanwhile, is not kept.
         if stopped := await hub_access.answer_stopped_by(hub_id):
-            yield _stopped(stopped)
+            yield _stopped(stopped, label)
             return
         if reason is not None:
             full_response = record.answer = NOT_FOUND_SENTENCE.format(hub=hub_name)
@@ -283,7 +290,9 @@ async def stream_chat_response(
         logger.error("Chat streaming error: %s", type(exc).__name__)
         if not record_committed:
             record.end, answer = QuestionEnd.failed, None
-        yield _error("An internal error occurred. Please try again.")
+        if isinstance(exc, QuestionNotEmbedded):
+            label = ModelLabel(location=exc.location)
+        yield _error("An internal error occurred. Please try again.", label)
     finally:
         # Also when the asker leaves: the stream is then cancelled, or closed where it stood. A record not committed
         # yet is written here, with the answer if that was whole.

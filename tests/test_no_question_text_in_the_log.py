@@ -47,7 +47,11 @@ async def test_when_the_answer_and_its_record_cannot_be_committed_neither_questi
     with caplog.at_level(logging.DEBUG):
         events = await send(client, token, session_id)
 
-    assert events[-1] == {"type": "error", "content": "An internal error occurred. Please try again."}
+    assert events[-1] == {
+        "type": "error",
+        "content": "An internal error occurred. Please try again.",
+        "model": {"provider": "local", "name": "local-answering", "location": "on_premises"},
+    }
     assert caplog.records  # the failures are logged, as their kind
     assert_no_text_in(caplog.text)
 

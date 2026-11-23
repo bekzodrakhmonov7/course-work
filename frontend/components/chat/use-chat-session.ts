@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
-import { describeError, type ChatMessagePublic, type ChatSessionPublic } from "@/lib/api";
+import { describeError, type ChatMessagePublic, type ChatSessionPublic, type ProviderLocation } from "@/lib/api";
 import { useApi } from "@/components/auth-provider";
 import { useChatSessions } from "@/components/shell";
 import { applyChatEvent, initialChatState, isBusy, type ChatStatus } from "./chat-session";
@@ -24,6 +24,8 @@ export interface ChatSessionHandle {
   /** Id of the answer still arriving, or null. */
   streamingId: string | null;
   error: string | null;
+  /** Where the question went, said with an error that left no partial answer to label. */
+  errorLocation: ProviderLocation | null;
   /**
    * Sends the user's message and streams the answer in. Ignored while loading or streaming. Resolves `false` when the
    * message was not sent or its sending failed, `true` otherwise.
@@ -126,5 +128,5 @@ export function useChatSession(
     [api, hubId, chatSessions]
   );
 
-  return { sessionId: activeId, messages: state.messages, status: state.status, streamingId: state.streamingId, error: state.error, send };
+  return { sessionId: activeId, messages: state.messages, status: state.status, streamingId: state.streamingId, error: state.error, errorLocation: state.errorLocation, send };
 }

@@ -45,7 +45,11 @@ async def test_a_hub_whose_answering_model_is_not_given_says_so_and_asks_no_mode
     events = await ask(client, hub, "oolong")
 
     assert events == [
-        {"type": "error", "content": "The hub's answering model is unavailable. Please tell a hub administrator."}
+        {
+            "type": "error",
+            "content": "The hub's answering model is unavailable. Please tell a hub administrator.",
+            "model": {"provider": None, "name": None, "location": "on_premises"},
+        }
     ]
     assert client.providers.local.answering.received == asked_before
     assert client.providers.cloud.received == []

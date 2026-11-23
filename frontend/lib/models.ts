@@ -34,7 +34,10 @@ export const modelNameWhere = (model: ModelChoice, location: ProviderLocation): 
 export const modelLabel = (model: ModelLabel): string =>
   model.name !== null && model.provider !== null
     ? `Written by ${modelName({ provider: model.provider, name: model.name })} · ${WHERE_THE_QUESTION_WENT[model.location]}`
-    : WHERE_THE_QUESTION_WENT[model.location];
+    : whereTheQuestionWent(model.location);
+
+/** Whether a question left the organisation, said alone: under an error that left no answer to label (FR-19). */
+export const whereTheQuestionWent = (location: ProviderLocation): string => WHERE_THE_QUESTION_WENT[location];
 
 /** Where a hub's questions may go under its model policy, as every member is told under the question box (FR-18). */
 export const WHERE_QUESTIONS_GO: Record<ModelPolicy, string> = {

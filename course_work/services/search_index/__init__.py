@@ -12,6 +12,7 @@ from ._index import (
     UNREADABLE_FILE,
     UNREADABLE_PAGE,
     WITHOUT_EMBEDDING_MODEL,
+    QuestionNotEmbedded,
     SearchIndex,
     SyncOutcome,
 )
@@ -25,6 +26,7 @@ __all__ = [
     "Found",
     "NO_TEXT_IN_FILE",
     "Passage",
+    "QuestionNotEmbedded",
     "SCAN_BATCH",
     "SearchIndex",
     "SyncOutcome",

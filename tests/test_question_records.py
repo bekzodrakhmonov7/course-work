@@ -221,7 +221,13 @@ async def test_a_question_whose_search_fails_ends_failed_and_the_asker_sees_the_
     )
     resp = await ask(client, token, session_id, "handbook text")
 
-    assert sse_events(resp.text) == [{"type": "error", "content": "An internal error occurred. Please try again."}]
+    assert sse_events(resp.text) == [
+        {
+            "type": "error",
+            "content": "An internal error occurred. Please try again.",
+            "model": {"provider": None, "name": None, "location": "on_premises"},
+        }
+    ]
     [record] = await records(client)
     assert (record.end, record.question, record.found, record.answer, record.model) == (
         "failed",

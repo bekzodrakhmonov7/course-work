@@ -13,6 +13,7 @@ import pytest
 from course_work.config import Settings, get_settings
 from tests.api import WikiClient, add_first_system_administrator, auth_header, login
 from tests.test_chat import add_indexed_page, sse_events, start_session
+from tests.test_model_label import LOCAL_LABEL
 from tests.test_question_records import records
 
 TIMED_OUT = "The AI model did not respond in time. Please try again."
@@ -53,7 +54,7 @@ async def test_a_model_silent_past_the_first_token_wait_ends_failed_and_the_aske
 
     events = await ask_a_model_that(client, silent)
 
-    assert events == [{"type": "error", "content": TIMED_OUT}]
+    assert events == [{"type": "error", "content": TIMED_OUT, "model": LOCAL_LABEL}]
     [record] = await records(client)
     assert (record.end, record.answer) == ("failed", "")
 
@@ -120,7 +121,7 @@ async def test_a_model_sending_only_chunks_without_text_past_the_first_token_wai
 
     events = await ask_a_model_that(client, empty_chunks)
 
-    assert events == [{"type": "error", "content": TIMED_OUT}]
+    assert events == [{"type": "error", "content": TIMED_OUT, "model": LOCAL_LABEL}]
     [record] = await records(client)
     assert (record.end, record.answer) == ("failed", "")
 

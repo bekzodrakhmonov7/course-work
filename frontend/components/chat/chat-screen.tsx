@@ -57,6 +57,7 @@ export function ChatScreen() {
           status={chat.status}
           streamingId={chat.streamingId}
           error={chat.error}
+          errorLocation={chat.errorLocation}
           onSend={chat.send}
           archived={isArchived(hub)}
           withoutEmbeddingModel={hub.without_embedding_model}

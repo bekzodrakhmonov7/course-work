@@ -1,14 +1,14 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import type { ChatMessagePublic, ModelPolicy } from "@/lib/api";
+import type { ChatMessagePublic, ModelPolicy, ProviderLocation } from "@/lib/api";
 import { useAuth } from "@/components/auth-provider";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { Spinner } from "@/components/ui/spinner";
 import { ErrorBanner } from "@/components/ui/error-banner";
 import { MarkdownRenderer } from "@/components/markdown-renderer";
-import { WHERE_QUESTIONS_GO, modelLabel } from "@/lib/models";
+import { WHERE_QUESTIONS_GO, modelLabel, whereTheQuestionWent } from "@/lib/models";
 import { isBusy, type ChatStatus } from "./chat-session";
 import { isAnswer, isUserMessage } from "./chat-messages";
 import { SourceLinks, sourceNumberLinks } from "./source-links";
@@ -27,6 +27,8 @@ export interface ChatPanelProps {
   /** Id of the answer still arriving, or null. */
   streamingId: string | null;
   error: string | null;
+  /** Where the question went, said under an error that left no partial answer to label. */
+  errorLocation?: ProviderLocation | null;
   /** Sends a question; when it resolves `false` the question was not sent and goes back in the box. */
   onSend: (content: string) => void | Promise<boolean>;
   /** The hub is archived: the messages are shown, and in place of the question box it says so. */
@@ -126,6 +128,7 @@ export function ChatPanel({
   status,
   streamingId,
   error,
+  errorLocation = null,
   onSend,
   archived = false,
   withoutEmbeddingModel = false,
@@ -218,6 +221,7 @@ export function ChatPanel({
         <div className="border-t border-[#E2E8F0] px-6 py-3 shrink-0">
           <div className="max-w-3xl mx-auto">
             <ErrorBanner message={error} />
+            {errorLocation && <p className="text-xs text-[#64748B] mt-2">{whereTheQuestionWent(errorLocation)}</p>}
           </div>
         </div>
       )}

@@ -105,7 +105,12 @@ class _Query(NamedTuple):
 
 class QuestionNotEmbedded(Exception):
     """The hubs' embedding model failed to turn a question into searchable form. `str()` names the type of its failure
-    only, and nothing of the provider's is chained to it: its message may quote what it was sent, its key included."""
+    only, and nothing of the provider's is chained to it: its message may quote what it was sent, its key included.
+    `location` is where the model's provider runs, where the question was sent (FR-19)."""
+
+    def __init__(self, message: str, location: Location):
+        super().__init__(message)
+        self.location = location
 
 
 class _SyncFailed(Exception):
@@ -313,7 +318,7 @@ class SearchIndex:
         try:
             raw_vector = await given[0].model.aembed_query(question)
         except Exception as exc:
-            raise QuestionNotEmbedded(f"embedding provider failed ({type(exc).__name__})") from None
+            raise QuestionNotEmbedded(f"embedding provider failed ({type(exc).__name__})", given[0].location) from None
         # Stored vectors are padded to one width and remember their real length,
         # so the query is padded the same way and matched on its real length.
         return _Query(

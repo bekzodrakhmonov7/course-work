@@ -3,7 +3,7 @@
 // both go through `applyChatEvent`, so the whole send/stream/finish path can
 // be exercised with an array of events and no React.
 
-import type { ChatMessagePublic, ChatStreamEvent } from "@/lib/api";
+import type { ChatMessagePublic, ChatStreamEvent, ModelLabel, ProviderLocation } from "@/lib/api";
 
 export type ChatStatus = "idle" | "loading" | "streaming" | "error";
 
@@ -14,6 +14,11 @@ export interface ChatSessionState {
   status: ChatStatus;
   /** Set exactly when `status` is "error". */
   error: string | null;
+  /**
+   * Where the question went, from the model label an error carried when no partial answer was left to show it under:
+   * no model wrote anything, so none is named. Null otherwise.
+   */
+  errorLocation: ProviderLocation | null;
 }
 
 export type LocalChatEvent =
@@ -33,6 +38,7 @@ export const initialChatState: ChatSessionState = {
   streamingId: null,
   status: "idle",
   error: null,
+  errorLocation: null,
 };
 
 /** Whether a send would be refused right now: a load or an answer is in progress. */
@@ -53,7 +59,7 @@ export function applyChatEvent(state: ChatSessionState, event: ChatEvent): ChatS
       const base = { session_id: "", sources: null, created_at: event.at, updated_at: event.at };
       const user: ChatMessagePublic = { ...base, id: event.id, role: "user", content };
       const answer: ChatMessagePublic = { ...base, id: answerIdFor(event.id), role: "assistant", content: "" };
-      return { messages: [...state.messages, user, answer], streamingId: answer.id, status: "streaming", error: null };
+      return { messages: [...state.messages, user, answer], streamingId: answer.id, status: "streaming", error: null, errorLocation: null };
     }
     case "token":
       return patchAnswer(state, (answer) => ({ ...answer, content: answer.content + (event.content ?? "") }));
@@ -70,7 +76,7 @@ export function applyChatEvent(state: ChatSessionState, event: ChatEvent): ChatS
       return { ...named, streamingId: null, status: "idle" };
     }
     case "error":
-      return fail(state, event.content || "An error occurred");
+      return fail(state, event.content || "An error occurred", event.model ?? null);
     case "failed":
       return fail(state, event.error);
     case "load":
@@ -84,10 +90,17 @@ export function applyChatEvent(state: ChatSessionState, event: ChatEvent): ChatS
   }
 }
 
-/** Ends streaming with an error. A partial answer stays; an answer with no tokens yet is dropped. */
-function fail(state: ChatSessionState, error: string): ChatSessionState {
-  const messages = state.messages.filter((m) => !(m.id === state.streamingId && m.content === ""));
-  return { messages, streamingId: null, status: "error", error };
+/**
+ * Ends streaming with an error. A partial answer stays, with the model label the error carried; an answer with no tokens
+ * yet is dropped, and where the question went is kept with the error.
+ */
+function fail(state: ChatSessionState, error: string, model: ModelLabel | null = null): ChatSessionState {
+  const answer = state.messages.find((m) => m.id === state.streamingId);
+  const partial = answer !== undefined && answer.content !== "";
+  const messages = state.messages
+    .filter((m) => m !== answer || partial)
+    .map((m) => (m === answer && model ? { ...m, model } : m));
+  return { messages, streamingId: null, status: "error", error, errorLocation: partial ? null : (model?.location ?? null) };
 }
 
 /** Applies `patch` to the streaming answer; a no-op when nothing is streaming. */

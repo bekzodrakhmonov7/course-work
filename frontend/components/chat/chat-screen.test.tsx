@@ -539,6 +539,31 @@ describe("ChatScreen", () => {
       expect(screen.queryByText(/Written by/)).toBeNull();
       expect(await screen.findByText("Your question was sent to a cloud provider outside the organisation")).toBeTruthy();
     });
+
+    it("shows under a partial answer that failed the label its error gives", async () => {
+      const { api } = renderChat({ archived: false, open: true });
+      api.state.chatReplies = [
+        { type: "token", content: "Hubs hold" },
+        { type: "error", content: "The AI provider returned an error. Please try again.", model: { provider: "local", name: "local-answering", location: "on_premises" } },
+      ];
+
+      await ask("What does a hub hold?");
+
+      await screen.findByText("Hubs hold");
+      expect(await screen.findByText(LOCAL_LABEL)).toBeTruthy();
+    });
+
+    it("shows under an error before any word where the question went, naming no model", async () => {
+      const { api } = renderChat({ archived: false, open: true });
+      api.state.chatReplies = [
+        { type: "error", content: "The AI model did not respond in time. Please try again.", model: { provider: "cloud", name: "cloud-answering", location: "cloud" } },
+      ];
+
+      await ask("What does a hub hold?");
+
+      expect(await screen.findByText("Your question was sent to a cloud provider outside the organisation")).toBeTruthy();
+      expect(screen.queryByText(/Written by/)).toBeNull();
+    });
   });
 
   it("shows the chat sessions and messages of an archived hub and says it is archived in place of the question box", async () => {
