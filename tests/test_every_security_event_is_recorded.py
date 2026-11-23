@@ -138,7 +138,7 @@ async def test_a_new_set_of_recovery_codes_and_forgetting_the_remembered_browser
 
 
 async def test_an_invitation_sent_again_revoked_and_accepted_is_recorded_each_time(client):
-    admin = signed_in(await _admin(client))
+    admin = await signed_in(client, await _admin(client))
 
     assert (await client.post("/invitations", json={"email": "nina@example.com"}, headers=admin)).status_code == 201
     omar = await client.post("/invitations", json={"email": "omar@example.com", "role": "admin"}, headers=admin)
@@ -175,7 +175,7 @@ async def test_a_reset_link_sent_and_used_and_a_changed_password_are_recorded(cl
         changed = await someone.post(
             "/auth/password",
             json={"current_password": NEW_PASSWORD, "new_password": PASSWORD},
-            headers=signed_in(nina),
+            headers=await signed_in(client, nina),
         )
         assert changed.status_code == 204, changed.text
 
@@ -231,7 +231,7 @@ async def test_an_unlock_link_that_cannot_be_used_is_a_failed_unlock_of_its_user
 
 
 async def test_a_change_of_an_account_and_of_a_global_role_are_recorded_and_a_save_that_changes_nothing_is_not(client):
-    admin = signed_in(await _admin(client))
+    admin = await signed_in(client, await _admin(client))
     nina = await add_user(client, "nina@example.com")
 
     for change in ({"full_name": "Nina N."}, {"role": "admin"}, {"is_active": False}, {"full_name": "Nina N."}):
@@ -250,16 +250,16 @@ async def test_a_change_of_an_account_and_of_a_global_role_are_recorded_and_a_sa
 
 async def test_creating_archiving_and_bringing_back_a_hub_and_giving_hub_roles_are_recorded(client):
     root = await _admin(client)
-    admin = signed_in(root)
+    admin = await signed_in(client, root)
     nina = await add_user(client, "nina@example.com")
     omar = await add_user(client, "omar@example.com")
 
     created = await client.post("/hubs", json={"name": "Tea", "hub_administrator_id": nina["id"]}, headers=admin)
     assert created.status_code == 201, created.text
     tea = created.json()["id"]
-    added = await client.post(f"/hubs/{tea}/members", json={"user_id": omar["id"], "role": "viewer"}, headers=signed_in(nina))
+    added = await client.post(f"/hubs/{tea}/members", json={"user_id": omar["id"], "role": "viewer"}, headers=await signed_in(client, nina))
     assert added.status_code == 200, added.text
-    assert (await client.post(f"/hubs/{tea}/members", json={"user_id": omar["id"], "role": "editor"}, headers=signed_in(nina))).status_code == 200
+    assert (await client.post(f"/hubs/{tea}/members", json={"user_id": omar["id"], "role": "editor"}, headers=await signed_in(client, nina))).status_code == 200
     assert (await client.post(f"/admin/hubs/{tea}/archive", headers=admin)).status_code == 200
     assert (await client.post(f"/admin/hubs/{tea}/bring-back", headers=admin)).status_code == 200
 
@@ -275,7 +275,7 @@ async def test_creating_archiving_and_bringing_back_a_hub_and_giving_hub_roles_a
 
 
 async def test_naming_a_hub_administrator_of_a_hub_without_one_is_recorded(client):
-    admin = signed_in(await _admin(client))
+    admin = await signed_in(client, await _admin(client))
     nina = await add_user(client, "nina@example.com")
     async with client.sessions() as session:
         tea = Hub(name="Tea")
@@ -294,7 +294,7 @@ async def test_naming_a_hub_administrator_of_a_hub_without_one_is_recorded(clien
 
 
 async def test_the_period_of_restoring_and_that_of_question_records_with_the_ai_notice_are_recorded(client):
-    admin = signed_in(await _admin(client))
+    admin = await signed_in(client, await _admin(client))
 
     assert (await client.put("/admin/period-of-restoring", json={"restorable_days": 10}, headers=admin)).status_code == 200
     assert (await client.put("/admin/question-records-period", json={"kept_days": 90}, headers=admin)).status_code == 200
@@ -315,9 +315,9 @@ async def test_a_refusal_of_the_hub_access_module_is_one_event_naming_its_act_an
     stranger = await add_user(client, "stranger@example.com")
     await _member(client, starter, viewer, HubRole.viewer)
 
-    assert (await client.get(f"/hubs/{starter}/members", headers=signed_in(viewer))).status_code == 403
-    assert (await client.get(f"/hubs/{starter}", headers=signed_in(stranger))).status_code == 403
-    assert (await client.get(f"/hubs/{starter}", headers=signed_in(viewer))).status_code == 200
+    assert (await client.get(f"/hubs/{starter}/members", headers=await signed_in(client, viewer))).status_code == 403
+    assert (await client.get(f"/hubs/{starter}", headers=await signed_in(client, stranger))).status_code == 403
+    assert (await client.get(f"/hubs/{starter}", headers=await signed_in(client, viewer))).status_code == 200
 
     hub = {"object_type": "hub", "object_id": str(starter), "hub": "Starter Hub", "outcome": "refused"}
     assert await _events(client) == [
@@ -329,14 +329,14 @@ async def test_a_refusal_of_the_hub_access_module_is_one_event_naming_its_act_an
 async def test_a_refused_act_keeps_its_event_although_its_transaction_rolls_back_and_names_the_act_asked(client):
     root = await _admin(client)
     starter = await _starter(client)
-    page = (await client.get(f"/hubs/{starter}/pages", headers=signed_in(root))).json()[0]["id"]
-    assert (await client.post(f"/admin/hubs/{starter}/archive", headers=signed_in(root))).status_code == 200
+    page = (await client.get(f"/hubs/{starter}/pages", headers=await signed_in(client, root))).json()[0]["id"]
+    assert (await client.post(f"/admin/hubs/{starter}/archive", headers=await signed_in(client, root))).status_code == 200
 
     # Deleting a page asks `dispose_of`, which asks `change`; the act named is the one asked.
-    refused = await client.delete(f"/hubs/{starter}/pages/{page}", headers=signed_in(root))
+    refused = await client.delete(f"/hubs/{starter}/pages/{page}", headers=await signed_in(client, root))
 
     assert refused.status_code == 403
-    assert (await client.get(f"/hubs/{starter}/pages/{page}", headers=signed_in(root))).status_code == 200
+    assert (await client.get(f"/hubs/{starter}/pages/{page}", headers=await signed_in(client, root))).status_code == 200
     assert (await _events(client))[0] == _event(
         "hub_access_refused",
         by="admin@example.com",
@@ -352,6 +352,6 @@ async def test_a_refused_act_keeps_its_event_although_its_transaction_rolls_back
 async def test_a_hub_that_does_not_exist_is_refused_with_no_event(client):
     root = await _admin(client)
 
-    assert (await client.get(f"/hubs/{UUID(int=1)}", headers=signed_in(root))).status_code == 404
+    assert (await client.get(f"/hubs/{UUID(int=1)}", headers=await signed_in(client, root))).status_code == 404
 
     assert await _events(client) == []

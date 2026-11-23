@@ -12,7 +12,7 @@ from sqlalchemy.exc import IntegrityError
 
 from course_work.models import GlobalRole, Hub, HubMembership, HubRole, Invitation, User
 from course_work.security import hash_password
-from tests.api import add_system_administrator, add_user, signed_in, token_in
+from tests.api import add_system_administrator, add_user, auth_header, session_token_in, signed_in, token_in
 
 # The moment every request in these tests happens at: where the shared client's clock stands.
 NOW = datetime(2026, 11, 17, 9, 30, tzinfo=UTC)
@@ -21,7 +21,7 @@ NOW = datetime(2026, 11, 17, 9, 30, tzinfo=UTC)
 @pytest.fixture
 async def root(client) -> dict[str, str]:
     """The headers of a signed-in system administrator named Root Admin."""
-    return signed_in(await add_system_administrator(client, "root@example.com", full_name="Root Admin"))
+    return await signed_in(client, await add_system_administrator(client, "root@example.com", full_name="Root Admin"))
 
 
 async def invite(client: AsyncClient, headers: dict[str, str], email: str, **extra):
@@ -94,7 +94,7 @@ async def test_a_hub_administrator_who_is_not_a_system_administrator_cannot_invi
         session.add(HubMembership(hub_id=hub.id, user_id=UUID(user["id"]), role=HubRole.admin))
         await session.commit()
 
-    response = await invite(client, signed_in(user), "new@example.com")
+    response = await invite(client, await signed_in(client, user), "new@example.com")
 
     assert response.status_code == 403
     assert mailer.sent == []
@@ -179,7 +179,7 @@ async def test_a_reactivated_user_has_the_password_global_role_and_hub_membershi
         "/auth/token", data={"username": "gone@example.com", "password": "the-password-they-had"}
     )
     assert sign_in.status_code == 200, sign_in.text
-    headers = {"Authorization": f"Bearer {sign_in.json()['access_token']}"}
+    headers = auth_header(session_token_in(sign_in))
     assert (await client.get("/auth/me", headers=headers)).json()["role"] == "admin"
     # Read from the database: a system administrator who is not a member is not shown a hub's members (ADR 0008).
     async with sessions() as session:

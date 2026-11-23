@@ -9,7 +9,7 @@ import asyncio
 from datetime import timedelta
 from types import SimpleNamespace
 
-from tests.api import WikiClient, add_system_administrator, add_user, auth_header, login, signed_in
+from tests.api import WikiClient, add_system_administrator, add_user, auth_header, login, signed_in, time_passes
 from tests.hubs import add_member, create_hub, remove_member
 from tests.test_archiving_hubs import archive
 from tests.test_chat import start_session
@@ -30,7 +30,7 @@ async def gap_report(client: WikiClient, hub_id: str, headers: dict) -> list[dic
 async def test_a_question_asked_twice_is_one_gap_counted_twice_with_the_day_it_was_last_asked(client: WikiClient):
     token, hub_id, session_id = await handbook(client)
     await ask(client, token, session_id, "What about holidays?", UNANSWERED)
-    client.clock.pass_(days=1)
+    await time_passes(client, days=1)
     await ask(client, token, session_id, "What about holidays?", UNANSWERED)
 
     assert await gap_report(client, hub_id, auth_header(token)) == [
@@ -42,7 +42,7 @@ async def test_a_gap_shows_the_utc_day_and_reason_of_its_latest_asking_and_no_ti
     token, hub_id, session_id = await handbook(client)
     await ask(client, token, session_id, "What about holidays?", UNANSWERED)
     # From 09:30 on the 17th to 23:30 on the 19th, UTC.
-    client.clock.pass_(days=2, hours=14)
+    await time_passes(client, days=2, hours=14)
     await ask(client, token, session_id, "What about holidays?", UNRELATED)
 
     assert await gap_report(client, hub_id, auth_header(token)) == [
@@ -154,10 +154,10 @@ async def test_a_record_removed_at_the_end_of_its_period_no_longer_counts(client
     token, hub_id, session_id = await handbook(client)
     await ask(client, token, session_id, "What about holidays?", UNANSWERED)
     await ask(client, token, session_id, "Where do I park?", UNRELATED)
-    client.clock.pass_(days=1)
+    await time_passes(client, days=1)
     await ask(client, token, session_id, "What about holidays?", UNANSWERED)
 
-    client.clock.now = (await records(client))[0].kept_until + timedelta(minutes=1)
+    await time_passes(client, to=(await records(client))[0].kept_until + timedelta(minutes=1))
     await run_the_removal(client)
 
     assert await gap_report(client, hub_id, auth_header(token)) == [
@@ -179,7 +179,7 @@ async def test_only_an_editor_or_hub_administrator_of_the_hub_reads_the_report(c
 
     answers = {}
     for user in (editor, viewer, stranger, system_viewer, system_outsider):
-        response = await client.get(f"/hubs/{hub_id}/gap-report", headers=signed_in(user))
+        response = await client.get(f"/hubs/{hub_id}/gap-report", headers=await signed_in(client, user))
         body = response.json()
         answers[user["email"]] = (response.status_code, len(body) if response.status_code == 200 else body["detail"])
 

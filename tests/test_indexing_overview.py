@@ -17,6 +17,7 @@ from tests.api import (
     login,
     run_the_worker,
     signed_in,
+    time_passes,
     wiki_client,
 )
 from tests.fakes import FakeExtractor, UnreliableEmbedding
@@ -37,10 +38,10 @@ STARTER_HUB = "Starter Hub"
 class Wiki:
     """The first system administrator, signed in, with hubs they create and an editor in each."""
 
-    def __init__(self, client: WikiClient, token: str, editor: dict):
+    def __init__(self, client: WikiClient, token: str, editor: dict, editor_header: dict[str, str]):
         self.client, self.token = client, token
         self.admin = auth_header(token)
-        self.editor_id, self.editor = editor["id"], signed_in(editor)
+        self.editor_id, self.editor = editor["id"], editor_header
 
     async def hub(self, name: str) -> str:
         hub_id = (await create_hub(self.client, self.token, name))["id"]
@@ -79,7 +80,8 @@ class Wiki:
 async def _wiki(client: WikiClient) -> Wiki:
     await add_first_system_administrator(client, "admin@example.com")
     token = await login(client, "admin@example.com")
-    return Wiki(client, token, await add_user(client, "editor@example.com"))
+    editor = await add_user(client, "editor@example.com")
+    return Wiki(client, token, editor, await signed_in(client, editor))
 
 
 async def test_with_the_embedding_model_failing_the_overview_counts_the_delayed_versions_of_each_hub_and_names_the_cause(
@@ -153,7 +155,7 @@ async def test_a_system_administrator_who_is_a_member_of_no_hub_is_served_the_ov
         await wiki.create(tea, "oolong")
         embedding.fail = True
         await run_the_worker(client)
-        second = signed_in(await add_system_administrator(client, "second@example.com"))
+        second = await signed_in(client, await add_system_administrator(client, "second@example.com"))
 
         hubs = await wiki.of_hubs(second)
 
@@ -174,9 +176,9 @@ async def test_everyone_but_system_administrators_is_refused_hub_administrators_
         await add_member(client, hub_administrator_token, tea, viewer["id"], "viewer")
 
         for headers, refused in (
-            (signed_in(hub_administrator), 403),
+            (await signed_in(client, hub_administrator), 403),
             (wiki.editor, 403),
-            (signed_in(viewer), 403),
+            (await signed_in(client, viewer), 403),
             ({}, 401),
         ):
             assert (await client.get("/admin/indexing", headers=headers)).status_code == refused
@@ -201,7 +203,7 @@ async def test_the_notice_is_due_once_a_delay_is_older_than_the_threshold_and_go
         # The threshold counts from the save, 15 minutes by default. The database times the save; the clock is set
         # from the time it is served.
         [version] = (await client.get(f"/hubs/{tea}/pages/{page['id']}/versions", headers=wiki.editor)).json()
-        client.clock.now = datetime.fromisoformat(version["created_at"]) + timedelta(minutes=15)
+        await time_passes(client, to=datetime.fromisoformat(version["created_at"]) + timedelta(minutes=15))
         assert not await wiki.delayed_too_long()
         client.clock.pass_(seconds=1)
         assert await wiki.delayed_too_long()
@@ -212,7 +214,7 @@ async def test_the_notice_is_due_once_a_delay_is_older_than_the_threshold_and_go
         monkeypatch.undo()
 
         embedding.fail = False
-        client.clock.pass_(hours=1)
+        await time_passes(client, hours=1)
         await run_the_worker(client)
         assert await wiki.index_state(tea, page["id"]) == ("done", False)
         assert not await wiki.delayed_too_long()
@@ -250,7 +252,7 @@ async def test_after_the_model_works_again_hurrying_makes_the_delayed_versions_c
         assert (hubs["Tea"], hubs["Coffee"]) == (NOTHING, NOTHING)
         viewer = await add_user(client, "viewer@example.com")
         await add_member(client, wiki.token, tea, viewer["id"], "viewer")
-        read = await client.get(f"/hubs/{tea}/pages/{oolong['id']}", headers=signed_in(viewer))
+        read = await client.get(f"/hubs/{tea}/pages/{oolong['id']}", headers=await signed_in(client, viewer))
         assert read.status_code == 200, read.text
 
 

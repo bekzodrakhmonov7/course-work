@@ -7,7 +7,7 @@ Over the HTTP API with a recording mailer and a clock the test moves.
 
 import pytest
 
-from tests.api import add_first_system_administrator, add_user, auth_header, login, security_events, token_in
+from tests.api import add_first_system_administrator, add_user, auth_header, login, security_events, time_passes, token_in
 from tests.test_password_reset import asked, reset
 
 LIFETIMES = "/admin/link-lifetimes"
@@ -76,7 +76,7 @@ async def test_an_invitation_sent_or_sent_again_after_a_change_expires_by_the_ne
     assert after["expires_at"].startswith("2026-11-18T09:30")
     assert "18 November 2026, 09:30 UTC" in mailer.sent[-1].text
 
-    clock.pass_(hours=1)
+    await time_passes(client, hours=1)
     resent = (await client.post(f"/invitations/{before['id']}/resend", headers=root)).json()
     assert resent["expires_at"].startswith("2026-11-18T10:30")
 

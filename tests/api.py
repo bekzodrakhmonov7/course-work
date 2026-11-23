@@ -5,16 +5,23 @@ seams. The `add_*` helpers store users directly, the way the `wiki` fixture
 does, so a test does not depend on how a person comes to have a user in the
 wiki. Every user they store has the password `PASSWORD` and signs in with `login`,
 and has acknowledged the AI notice unless told otherwise (`acknowledged=False`).
+
+A session is a cookie (docs/adr/0020). The clients here send the wiki's own
+`Origin`, as its pages do, and keep no cookies between requests: a request
+carries a session only when given one, `headers=await signed_in(client, user)`
+or `headers=auth_header(await login(client, email))`.
 """
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import datetime
 from functools import cache
 from itertools import count
 from uuid import UUID
 
 from fastapi import FastAPI
-from httpx import ASGITransport, AsyncClient
+from httpx import ASGITransport, AsyncClient, Response
+from sqlalchemy import update
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from course_work.bootstrap import bootstrap_starter_hub
@@ -28,9 +35,10 @@ from course_work.deps import (
     get_storage,
 )
 from course_work.main import create_app
-from course_work.models import AiNoticeAcknowledgment, GlobalRole, User
+from course_work.models import AiNoticeAcknowledgment, GlobalRole, SignInSession, User
 from course_work.schemas import UserPublic
-from course_work.security import create_access_token, hash_password
+from course_work.config import get_settings
+from course_work.security import hash_password
 from course_work.services import ai_notice
 from course_work.services.attachments import Attachments
 from course_work.services.indexing import IndexingWorker
@@ -38,9 +46,13 @@ from course_work.services.mail import Email
 from course_work.services.pages import Pages
 from course_work.services.question_records import KEPT_DAYS
 from course_work.services.search_index import SearchIndex
+from course_work.services.sessions import COOKIE_NAME, Sessions
 from tests.fakes import Clock, Deferred, FakeProviders, FakeStorageService, RecordingMailer, make_search_index
 
 PASSWORD = "long-secure-password"
+
+# What the wiki's own pages send as `Origin`: a request that changes data is refused without it.
+OWN_ORIGIN = {"Origin": get_settings().public_url}
 WRONG_PASSWORD = "not-the-password-at-all"
 
 # What sign-in answers while the address is locked out, whatever the password.
@@ -106,7 +118,7 @@ async def wiki_client(
     app.dependency_overrides[get_now] = lambda: clock
     # The limiter is shared by every application in the process: without this, limits accumulate across tests.
     app.state.limiter.reset()
-    async with WikiClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+    async with WikiClient(transport=ASGITransport(app=app), base_url="http://test", headers=OWN_ORIGIN) as client:
         client.app = app
         client.sessions = sessions
         client.search_index = search_index
@@ -224,14 +236,35 @@ async def security_events(client: WikiClient, **query) -> list[dict]:
     reader = getattr(client, "events_reader", None)
     if reader is None:
         reader = client.events_reader = await _add(client, "events-reader@example.com", GlobalRole.admin)
-    read = await client.get("/admin/security-events", headers=signed_in(reader), params=query)
+    read = await client.get("/admin/security-events", headers=await signed_in(client, reader), params=query)
     assert read.status_code == 200, read.text
     return read.json()["events"]
 
 
-def signed_in(user: dict) -> dict[str, str]:
-    """The header of a session of `user`, without signing in over HTTP: sign-in is limited to 5 a minute."""
-    return auth_header(create_access_token(UUID(user["id"])))
+async def signed_in(client: WikiClient, user: dict, *, for_set_up_only: bool = False) -> dict[str, str]:
+    """The header of a new session of `user`, opened now by the wiki's clock, without signing in over HTTP: sign-in
+    is limited to 5 a minute."""
+    async with client.sessions() as session:
+        stored = await session.get(User, UUID(user["id"]))
+        token = await Sessions(session, now=client.clock).start(stored, for_set_up_only=for_set_up_only)
+        await session.commit()
+    return auth_header(token)
+
+
+async def time_passes(client: WikiClient, *, to: datetime | None = None, **elapsed) -> None:
+    """Move the wiki's clock on by `elapsed`, or to `to`, everyone signed in now having signed in anew by then: each
+    session open now is as if opened at the new time, its header still carrying it.
+
+    A session ends 30 minutes after its last request and 12 hours after it was opened (docs/adr/0020). A test that is
+    not about sessions and lets more time pass between one person's requests moves the clock with this.
+    """
+    if to is None:
+        client.clock.pass_(**elapsed)
+    else:
+        client.clock.now = to
+    async with client.sessions() as session:
+        await session.execute(update(SignInSession).values(started_at=client.clock(), last_used_at=client.clock()))
+        await session.commit()
 
 
 def token_in(email: Email) -> str:
@@ -240,14 +273,36 @@ def token_in(email: Email) -> str:
 
 
 async def login(client: AsyncClient, email: str, password: str = PASSWORD) -> str:
-    """Sign in over HTTP and return the token. Sign-in is limited to 5 a minute, so to 5 a test."""
+    """Sign in over HTTP and return the session's token. Sign-in is limited to 5 a minute, so to 5 a test."""
     response = await client.post("/auth/token", data={"username": email, "password": password})
     assert response.status_code == 200, response.text
-    return response.json()["access_token"]
+    return session_token_in(response)
+
+
+def session_token_in(response: Response) -> str:
+    """The token of the session whose cookie the answer sets; fails when it sets none."""
+    token = session_cookie_in(response)
+    assert token, f"the answer sets no session cookie: {response.headers.get_list('set-cookie')}"
+    return token
+
+
+def session_cookie_in(response: Response) -> str | None:
+    """The value the answer sets the session cookie to: None when it sets none, "" when it drops it."""
+    for header in response.headers.get_list("set-cookie"):
+        name, _, rest = header.partition("=")
+        if name.strip() == COOKIE_NAME:
+            return rest.split(";", 1)[0].strip().strip('"')
+    return None
 
 
 def auth_header(token: str) -> dict[str, str]:
-    return {"Authorization": f"Bearer {token}"}
+    """The header that carries the session whose token this is, as the browser sends its cookie."""
+    return {"Cookie": f"{COOKIE_NAME}={token}"}
+
+
+def token_of(headers: dict[str, str]) -> str:
+    """The session's token in a header `auth_header` or `signed_in` made."""
+    return headers["Cookie"].removeprefix(f"{COOKIE_NAME}=")
 
 
 _client_addresses = count(1)
@@ -257,7 +312,7 @@ def from_elsewhere(client: WikiClient) -> AsyncClient:
     """A client of the same wiki at a client address nobody used before: one address may ask a route 5 times a minute."""
     high, low = divmod(next(_client_addresses), 256)
     transport = ASGITransport(app=client.app, client=(f"10.{high}.{low}.1", 50000))
-    return AsyncClient(transport=transport, base_url="http://test")
+    return AsyncClient(transport=transport, base_url="http://test", headers=OWN_ORIGIN)
 
 
 async def sign_in_from_elsewhere(client: WikiClient, email: str, password: str = WRONG_PASSWORD):

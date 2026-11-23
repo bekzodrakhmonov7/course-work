@@ -3,9 +3,9 @@
 export type GlobalRole = "user" | "admin";
 export type HubRole = "viewer" | "editor" | "admin";
 
-export interface TokenResponse {
-  access_token: string;
-  token_type: string;
+/** What sign-in answers, besides the session cookie it sets. */
+export interface SignInAnswer {
+  set_up_due: boolean;
   recovery_codes_left?: number | null;
   remembered_browser_token?: string | null;
 }
@@ -120,7 +120,6 @@ export interface PasswordAndCodePayload {
 }
 
 export interface SignInResult {
-  token: string;
   user: Me;
   /** Set when the sign-in used a recovery code: how many of the user's are left. */
   recoveryCodesLeft?: number;
@@ -131,8 +130,6 @@ export interface SignInResult {
 /** What completing set-up gives: the user's recovery codes, which no later request returns. */
 export interface AuthenticatorSetUpCompleted {
   recoveryCodes: string[];
-  /** Set for a set-up session: the token of the ordinary session that replaces it. */
-  token?: string;
 }
 
 export interface HubPublic {

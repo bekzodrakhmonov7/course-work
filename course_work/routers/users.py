@@ -9,6 +9,7 @@ from course_work.deps import get_db, get_two_step_sign_in, require_admin
 from course_work.models import User
 from course_work.schemas import UserAdminUpdate, UserPublic
 from course_work.security_events import EventType, ObjectType
+from course_work.services.sessions import end_sessions_of
 from course_work.services.two_step_sign_in import TwoStepSignIn, forget_remembered_browsers
 
 router = APIRouter(prefix="/users", tags=["users"])
@@ -53,6 +54,7 @@ async def update_user(
         user.is_active = payload.is_active
         if not user.is_active:
             await forget_remembered_browsers(session, user)
+            await end_sessions_of(session, user)
     if payload.role is not None and payload.role != user.role:
         await security_events.record(
             session,

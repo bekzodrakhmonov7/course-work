@@ -5,7 +5,7 @@ import asyncio
 import pytest
 from httpx import AsyncClient
 
-from tests.api import LOCKED_OUT, WikiClient, add_user, from_elsewhere, signed_in, token_in
+from tests.api import LOCKED_OUT, WikiClient, add_user, auth_header, from_elsewhere, session_token_in, signed_in, token_in
 from tests.api import PASSWORD as OLD_PASSWORD
 from tests.api import sign_in_from_elsewhere as sign_in_afresh
 
@@ -16,7 +16,7 @@ async def sign_in(client: AsyncClient, email: str, password: str):
 
 
 async def test_after_a_change_the_new_password_signs_in_and_the_old_one_does_not(client: AsyncClient):
-    header = signed_in(await add_user(client, "maria.petrova@example.com", full_name="Maria Petrova"))
+    header = await signed_in(client, await add_user(client, "maria.petrova@example.com", full_name="Maria Petrova"))
 
     response = await client.post(
         "/auth/password", json={"current_password": OLD_PASSWORD, "new_password": NEW_PASSWORD}, headers=header
@@ -27,20 +27,27 @@ async def test_after_a_change_the_new_password_signs_in_and_the_old_one_does_not
     assert (await sign_in(client, "maria.petrova@example.com", OLD_PASSWORD)).status_code == 401
 
 
-async def test_the_session_that_changed_the_password_keeps_working(client: AsyncClient):
-    header = signed_in(await add_user(client, "maria.petrova@example.com"))
+async def test_a_change_ends_every_session_of_the_user_and_gives_the_browser_that_changed_it_a_new_one(
+    client: AsyncClient,
+):
+    """Whoever knew the old password and signed in with it is signed out everywhere; whoever changed it stays."""
+    maria = await add_user(client, "maria.petrova@example.com")
+    header = await signed_in(client, maria)
+    elsewhere = await signed_in(client, maria)
 
-    await client.post(
+    response = await client.post(
         "/auth/password", json={"current_password": OLD_PASSWORD, "new_password": NEW_PASSWORD}, headers=header
     )
 
-    me = await client.get("/auth/me", headers=header)
+    assert response.status_code == 204, response.text
+    assert [(await client.get("/auth/me", headers=old)).status_code for old in (header, elsewhere)] == [401, 401]
+    me = await client.get("/auth/me", headers=auth_header(session_token_in(response)))
     assert me.status_code == 200
     assert me.json()["email"] == "maria.petrova@example.com"
 
 
 async def test_changing_the_password_makes_a_reset_link_emailed_before_invalid(client: AsyncClient):
-    header = signed_in(await add_user(client, "maria.petrova@example.com"))
+    header = await signed_in(client, await add_user(client, "maria.petrova@example.com"))
     asked = await client.post("/auth/password-reset", json={"email": "maria.petrova@example.com"})
     assert asked.status_code == 204, asked.text
     token = token_in(client.mailer.sent[-1])
@@ -59,7 +66,7 @@ async def test_changing_the_password_makes_a_reset_link_emailed_before_invalid(c
 
 
 async def test_a_wrong_current_password_is_refused_and_nothing_changes(client: AsyncClient):
-    header = signed_in(await add_user(client, "maria.petrova@example.com"))
+    header = await signed_in(client, await add_user(client, "maria.petrova@example.com"))
 
     response = await client.post(
         "/auth/password",
@@ -88,7 +95,7 @@ async def test_a_wrong_current_password_is_refused_and_nothing_changes(client: A
 async def test_a_new_password_that_breaks_the_password_rule_is_refused_with_the_requirement(
     client: AsyncClient, new_password, requirement, message
 ):
-    header = signed_in(await add_user(client, "maria@example.com", full_name="Maria Petrova"))
+    header = await signed_in(client, await add_user(client, "maria@example.com", full_name="Maria Petrova"))
 
     response = await client.post(
         "/auth/password", json={"current_password": OLD_PASSWORD, "new_password": new_password}, headers=header
@@ -100,7 +107,7 @@ async def test_a_new_password_that_breaks_the_password_rule_is_refused_with_the_
 
 
 async def test_a_wrong_current_password_is_reported_before_the_new_password_is_judged(client: AsyncClient):
-    header = signed_in(await add_user(client, "maria@example.com"))
+    header = await signed_in(client, await add_user(client, "maria@example.com"))
 
     response = await client.post(
         "/auth/password", json={"current_password": "not-the-current-one", "new_password": "short"}, headers=header
@@ -110,8 +117,8 @@ async def test_a_wrong_current_password_is_reported_before_the_new_password_is_j
 
 
 async def test_the_password_changed_is_always_the_signed_in_users_own(client: AsyncClient):
-    maria = signed_in(await add_user(client, "maria.petrova@example.com"))
-    signed_in(await add_user(client, "ivan@example.com"))
+    maria = await signed_in(client, await add_user(client, "maria.petrova@example.com"))
+    await signed_in(client, await add_user(client, "ivan@example.com"))
 
     # Naming someone else in the body changes nothing about whose password it is.
     response = await client.post(
@@ -155,7 +162,7 @@ async def change_password(client: WikiClient, header: dict, current_password: st
 
 
 async def test_five_wrong_current_passwords_in_a_row_close_sign_in_for_the_users_address(client: WikiClient):
-    header = signed_in(await add_user(client, "maria@example.com"))
+    header = await signed_in(client, await add_user(client, "maria@example.com"))
 
     for _ in range(5):
         # The fifth is itself answered as any wrong current password.
@@ -167,7 +174,7 @@ async def test_five_wrong_current_passwords_in_a_row_close_sign_in_for_the_users
 
 
 async def test_of_many_wrong_current_passwords_sent_at_the_same_moment_only_five_are_judged(client: WikiClient):
-    header = signed_in(await add_user(client, "maria@example.com"))
+    header = await signed_in(client, await add_user(client, "maria@example.com"))
 
     answers = await asyncio.gather(*(change_password(client, header, WRONG_PASSWORD) for _ in range(12)))
 
@@ -175,7 +182,7 @@ async def test_of_many_wrong_current_passwords_sent_at_the_same_moment_only_five
 
 
 async def test_failed_sign_ins_and_wrong_current_passwords_add_up_in_one_count(client: WikiClient):
-    header = signed_in(await add_user(client, "maria@example.com"))
+    header = await signed_in(client, await add_user(client, "maria@example.com"))
 
     assert (await sign_in_afresh(client, "maria@example.com", WRONG_PASSWORD)).status_code == 401
     assert (await change_password(client, header, WRONG_PASSWORD)).status_code == 400
@@ -199,7 +206,7 @@ async def test_failed_sign_ins_and_wrong_current_passwords_add_up_in_one_count(c
 async def test_during_a_lockout_the_change_is_refused_whatever_the_current_password_and_the_session_keeps_working(
     client: WikiClient, clock
 ):
-    header = signed_in(await add_user(client, "maria@example.com"))
+    header = await signed_in(client, await add_user(client, "maria@example.com"))
     for _ in range(5):
         await sign_in_afresh(client, "maria@example.com", WRONG_PASSWORD)
 
@@ -221,11 +228,13 @@ async def test_during_a_lockout_the_change_is_refused_whatever_the_current_passw
 
 
 async def test_a_successful_change_clears_the_count(client: WikiClient):
-    header = signed_in(await add_user(client, "maria@example.com"))
+    header = await signed_in(client, await add_user(client, "maria@example.com"))
     for _ in range(4):
         assert (await change_password(client, header, WRONG_PASSWORD)).status_code == 400
 
-    assert (await change_password(client, header, OLD_PASSWORD)).status_code == 204
+    changed = await change_password(client, header, OLD_PASSWORD)
+    assert changed.status_code == 204
+    header = auth_header(session_token_in(changed))
 
     for _ in range(4):
         assert (await change_password(client, header, WRONG_PASSWORD)).status_code == 400
@@ -233,7 +242,7 @@ async def test_a_successful_change_clears_the_count(client: WikiClient):
 
 
 async def test_a_new_password_the_rule_refuses_neither_counts_nor_clears_the_count(client: WikiClient):
-    header = signed_in(await add_user(client, "maria@example.com"))
+    header = await signed_in(client, await add_user(client, "maria@example.com"))
     for _ in range(4):
         assert (await change_password(client, header, WRONG_PASSWORD)).status_code == 400
 

@@ -13,6 +13,7 @@ from course_work.first_system_administrator import Refused, create_first_system_
 from course_work.main import create_app
 from course_work.models import Hub, User
 from course_work.services.indexing import IndexingWorker
+from tests.api import OWN_ORIGIN, auth_header, session_token_in
 from tests.fakes import FakeStorageService, make_search_index
 
 PASSWORD = "river-stone-lantern"
@@ -76,7 +77,7 @@ async def client(sessions, search_index, storage):
     app.dependency_overrides[get_search_index] = lambda: search_index
     app.dependency_overrides[get_storage] = lambda: storage
     app.state.limiter.reset()
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as test_client:
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test", headers=OWN_ORIGIN) as test_client:
         yield test_client
 
 
@@ -108,8 +109,8 @@ async def test_on_an_empty_database_the_command_creates_a_system_administrator_w
 
     response = await sign_in(client, "olga.root@example.com")
     assert response.status_code == 200, response.text
-    token = response.json()["access_token"]
-    me = (await client.get("/auth/me", headers={"Authorization": f"Bearer {token}"})).json()
+    token = session_token_in(response)
+    me = (await client.get("/auth/me", headers=auth_header(token))).json()
     assert me["email"] == "olga.root@example.com"
     assert me["full_name"] == "Olga Root"
     assert me["role"] == "admin"
@@ -119,8 +120,8 @@ async def test_on_an_empty_database_the_command_creates_a_system_administrator_w
 async def test_the_first_system_administrator_has_the_starter_hub(run_command, client: AsyncClient):
     user = await run_command(Terminal(email="olga.root@example.com"))
 
-    token = (await sign_in(client, "olga.root@example.com")).json()["access_token"]
-    headers = {"Authorization": f"Bearer {token}"}
+    token = session_token_in(await sign_in(client, "olga.root@example.com"))
+    headers = auth_header(token)
     hubs = (await client.get("/hubs", headers=headers)).json()
     assert [hub["name"] for hub in hubs] == ["Starter Hub"]
     hub_id = hubs[0]["id"]
@@ -239,8 +240,8 @@ async def test_the_email_address_is_stored_lowercased(run_command, client: Async
     user = await run_command(Terminal(email="  Olga.Root@Example.COM "))
 
     assert user.email == "olga.root@example.com"
-    token = (await sign_in(client, "olga.root@example.com")).json()["access_token"]
-    me = (await client.get("/auth/me", headers={"Authorization": f"Bearer {token}"})).json()
+    token = session_token_in(await sign_in(client, "olga.root@example.com"))
+    me = (await client.get("/auth/me", headers=auth_header(token))).json()
     assert me["email"] == "olga.root@example.com"
 
 

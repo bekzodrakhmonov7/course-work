@@ -6,7 +6,7 @@ itself. The extractor is a fake the test makes fail, and the clock is the one th
 test moves.
 """
 
-from tests.api import WikiClient, add_user, auth_header, login, run_the_worker, wiki_client
+from tests.api import WikiClient, add_user, auth_header, login, run_the_worker, time_passes, wiki_client
 from tests.fakes import FakeExtractor
 from tests.test_index_status import PDF, Hub, _archive_and_bring_back, _hub
 
@@ -159,7 +159,7 @@ async def test_a_version_taken_off_the_list_stays_failed_and_does_not_return_on_
         assert (await hub.page(page_id, hub.editor))["index_status"]["state"] == "failed"
         assert [a["index_status"]["state"] for a in await hub.attachments(page_id, hub.admin)] == ["failed"]
         # Time passes and the worker runs: nothing brings it back.
-        client.clock.pass_(hours=24)
+        await time_passes(client, hours=24)
         await run_the_worker(client)
         assert await _list(hub) == []
 

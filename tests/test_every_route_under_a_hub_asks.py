@@ -14,8 +14,7 @@ from fastapi.routing import APIRoute
 from pydantic import BaseModel
 
 from course_work.schemas import HubMembershipAssign
-from course_work.security import create_access_token
-from tests.api import add_system_administrator, add_user, signed_in
+from tests.api import add_system_administrator, add_user, signed_in, token_of
 from tests.hubs import create_hub
 
 # Bodies the plain filling below cannot make valid: a rule across fields.
@@ -70,8 +69,8 @@ def _routes_under_a_hub(app) -> list[tuple[str, APIRoute]]:
 @pytest.mark.parametrize("add_outsider", [add_user, add_system_administrator])
 async def test_every_route_under_a_hub_refuses_a_signed_in_user_who_is_not_a_member(client, add_outsider):
     system_administrator = await add_system_administrator(client, "creator@example.com")
-    hub = await create_hub(client, create_access_token(UUID(system_administrator["id"])))
-    outsider = signed_in(await add_outsider(client, "outsider@example.com"))
+    hub = await create_hub(client, token_of(await signed_in(client, system_administrator)))
+    outsider = await signed_in(client, await add_outsider(client, "outsider@example.com"))
     walked = _routes_under_a_hub(client.app)
     assert len(walked) >= 20, "the routes under a hub were not found"
 

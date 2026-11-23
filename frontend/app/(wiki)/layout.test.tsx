@@ -24,8 +24,8 @@ const BEGIN = "Set up an authenticator";
 /** The shell as Nina sees it with a set-up session: two-step sign-in is required and she has no authenticator. */
 function renderWithSetUpSession() {
   const nina = fakeUser({ email: "nina@example.com" });
-  const api = createFakeApi({ users: [nina], requirement: "required" });
-  localStorage.setItem("course_work_token", `fake-set-up-token-${nina.id}`);
+  // The browser's session cookie: a set-up session of Nina's.
+  const api = createFakeApi({ users: [nina], requirement: "required", currentUser: nina, setUpSession: true });
   renderWithApi(<WikiShellLayout>the page</WikiShellLayout>, api);
   return { api, nina };
 }
@@ -71,7 +71,8 @@ describe("the shell", () => {
     expect(await screen.findByText("the page")).toBeTruthy();
     expect(screen.queryByRole("list", { name: "Recovery codes" })).toBeNull();
     // The ordinary session replaced the set-up session.
-    expect(localStorage.getItem("course_work_token")).toBe(`fake-token-${nina.id}`);
+    expect(api.state.currentUser).toBe(nina);
+    expect(api.state.setUpSession).toBe(false);
     expect(await api.hubs.list()).toEqual([]);
   });
 
@@ -83,9 +84,10 @@ describe("the shell", () => {
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
     await screen.findByRole("list", { name: "Recovery codes" });
     expect(screen.queryByText("the page")).toBeNull();
-    expect(localStorage.getItem("course_work_token")).toBe(`fake-token-${nina.id}`);
+    expect(api.state.currentUser).toBe(nina);
+    expect(api.state.setUpSession).toBe(false);
 
-    // A reload: the page is built anew from what the browser stored.
+    // A reload: the page is built anew, with the session cookie the browser has.
     cleanup();
     renderWithApi(<WikiShellLayout>the page</WikiShellLayout>, api);
 
@@ -157,11 +159,11 @@ describe("the shell", () => {
   });
 
   it("lets a set-up session sign out", async () => {
-    renderWithSetUpSession();
+    const { api } = renderWithSetUpSession();
 
     fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
 
-    expect(localStorage.getItem("course_work_token")).toBeNull();
     await vi.waitFor(() => expect(push).toHaveBeenCalledWith("/login"));
+    expect(api.state.currentUser).toBeNull();
   });
 });

@@ -252,7 +252,7 @@ async def test_the_user_is_emailed_that_the_authenticator_was_turned_off_and_it_
 
 
 async def test_moving_and_turning_off_need_a_session_and_an_authenticator(client):
-    header = signed_in(await add_user(client, "omar@example.com"))
+    header = await signed_in(client, await add_user(client, "omar@example.com"))
     # A set-up that is pending is not an authenticator.
     await begin_set_up(client, header)
 

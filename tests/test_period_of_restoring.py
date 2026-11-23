@@ -9,7 +9,7 @@ from datetime import timedelta
 
 import pytest
 
-from tests.api import WikiClient, auth_header
+from tests.api import WikiClient, auth_header, time_passes
 from tests.hubs import add_member
 from tests.test_deleted_pages import _as_json, _create, _delete, _deleted_pages, _hub, _restore
 
@@ -63,7 +63,7 @@ async def test_after_the_period_is_shortened_a_page_deleted_before_keeps_its_dat
     await _delete(client, ann, hub_id, page)
 
     await _set_period(client, root, 1)
-    client.clock.pass_(days=29)
+    await time_passes(client, days=29)
 
     (entry,) = (await _deleted_pages(client, root, hub_id)).json()
     assert entry["restorable_until"] == _as_json(deleted_at + timedelta(days=30))
@@ -79,7 +79,7 @@ async def test_after_the_period_is_lengthened_a_page_deleted_before_is_refused_o
     await _delete(client, ann, hub_id, page)
 
     await _set_period(client, root, 365)
-    client.clock.pass_(days=30)
+    await time_passes(client, days=30)
 
     assert (await _deleted_pages(client, root, hub_id)).json() == []
     assert (await _restore(client, root, hub_id, page)).status_code == 404
@@ -99,5 +99,5 @@ async def test_a_page_deleted_after_the_change_gets_the_new_period_which_every_m
     assert (await client.get("/auth/me", headers=auth_header(ann))).json()["restorable_days"] == 7
     (entry,) = (await _deleted_pages(client, root, hub_id)).json()
     assert entry["restorable_until"] == _as_json(deleted_at + timedelta(days=7))
-    client.clock.pass_(days=7)
+    await time_passes(client, days=7)
     assert (await _restore(client, root, hub_id, page)).status_code == 404

@@ -134,7 +134,7 @@ async def test_only_a_hub_administrator_of_the_hub_exports_its_records(client: W
 
     answers = {}
     for user in (other_admin, editor, viewer, stranger, system_outsider):
-        response = await client.get(EXPORT.format(hub_id), headers=signed_in(user), params={"format": "json"})
+        response = await client.get(EXPORT.format(hub_id), headers=await signed_in(client, user), params={"format": "json"})
         answers[user["email"]] = (response.status_code, response.json()["detail"])
 
     assert answers == {

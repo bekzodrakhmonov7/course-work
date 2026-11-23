@@ -14,7 +14,7 @@ from httpx import AsyncClient, Response
 from sqlalchemy import func, select
 
 from course_work.models import Attachment, Page, PageChunk, PageVersion
-from tests.api import WikiClient, add_first_system_administrator, add_user, auth_header, login, run_the_worker
+from tests.api import WikiClient, add_first_system_administrator, add_user, auth_header, login, run_the_worker, time_passes
 from tests.hubs import add_member, create_hub
 from tests.test_chat import NAMING_EVERY_PASSAGE, ask, sse_events, start_session
 
@@ -270,7 +270,7 @@ async def test_restoring_is_refused_the_moment_the_time_has_passed_and_allowed_j
     await _delete(client, ann, hub_id, late)
     await _delete(client, ann, hub_id, in_time)
 
-    client.clock.pass_(days=30, seconds=-1)
+    await time_passes(client, days=30, seconds=-1)
     assert (await _restore(client, admin, hub_id, in_time)).status_code == 200
     client.clock.pass_(seconds=1)
 
@@ -392,7 +392,7 @@ async def test_a_deletion_whose_time_passed_while_the_hub_was_archived_cannot_be
     await _delete(client, admin, hub_id, page)
     await _archive(client, admin, hub_id)
 
-    client.clock.pass_(days=30)
+    await time_passes(client, days=30)
     await _archive(client, admin, hub_id, "bring-back")
 
     assert (await _restore(client, admin, hub_id, page)).status_code == 404
@@ -433,7 +433,7 @@ async def test_after_the_time_has_passed_the_next_deletion_in_the_wiki_erases_th
     assert all(stored.values()), stored
 
     # A deletion just before the time has passed erases nothing.
-    client.clock.pass_(days=30, seconds=-1)
+    await time_passes(client, days=30, seconds=-1)
     recent = await _create(client, ann, hub_id, "Recent")
     await _delete(client, ann, hub_id, recent)
     assert await _stored(client, [top, child]) == stored
@@ -459,7 +459,7 @@ async def test_asking_for_a_list_of_deleted_pages_erases_a_deletion_past_its_tim
     await _delete(client, admin, hub_id, page)
     await _archive(client, admin, hub_id)
     elsewhere = (await create_hub(client, admin, "Elsewhere"))["id"]
-    client.clock.pass_(days=30)
+    await time_passes(client, days=30)
 
     assert (await _deleted_pages(client, admin, elsewhere)).json() == []
 
@@ -480,7 +480,7 @@ async def test_a_page_under_an_erased_page_whose_deletion_has_time_left_survives
     period = await client.put("/admin/period-of-restoring", json={"restorable_days": 1}, headers=auth_header(admin))
     assert period.status_code == 200, period.text
     await _delete(client, ann, hub_id, parent)
-    client.clock.pass_(days=1)
+    await time_passes(client, days=1)
 
     listed = (await _deleted_pages(client, admin, hub_id)).json()
 

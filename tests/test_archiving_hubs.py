@@ -5,7 +5,7 @@ No membership of the hub is needed: archiving acts on the hub as a whole, as cre
 
 from httpx import AsyncClient, Response
 
-from tests.api import add_user
+from tests.api import add_user, time_passes
 from tests.hubs import add_member, create_hub
 from tests.test_auth_hubs_pages import (  # noqa: F401  (client and fake_storage are fixtures)
     _signed_in_first_system_administrator,
@@ -108,7 +108,7 @@ async def test_archiving_an_archived_hub_is_refused_and_who_archived_it_and_when
     ctx = await _hub_of_another_system_administrator(client)
     hub_id, first_token, owner_token = ctx["hub_id"], ctx["first_token"], ctx["owner_token"]
     assert (await archive(client, first_token, hub_id)).status_code == 200
-    client.clock.pass_(hours=1)
+    await time_passes(client, hours=1)
 
     again = await archive(client, owner_token, hub_id)
 

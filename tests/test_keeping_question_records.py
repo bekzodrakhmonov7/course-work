@@ -12,7 +12,7 @@ from uuid import UUID
 import pytest
 
 from course_work.services.question_records import remove_past_their_time
-from tests.api import WikiClient, add_first_system_administrator, add_user, auth_header, login
+from tests.api import WikiClient, add_first_system_administrator, add_user, auth_header, login, time_passes
 from tests.hubs import add_member, create_hub, remove_member
 from tests.test_ai_notice import acknowledge, acknowledgments, viewer_in_a_hub
 from tests.test_archiving_hubs import archive
@@ -66,7 +66,7 @@ async def test_a_record_is_kept_for_the_period_in_force_when_it_is_made_and_a_la
     await ask(client, root, session_id, "handbook text")
 
     await _set_period(client, root, 7)
-    client.clock.pass_(days=1)
+    await time_passes(client, days=1)
     # The new period is a new AI notice, acknowledged before the next question.
     assert (await acknowledge(client, root)).status_code == 201
     await ask(client, root, session_id, "handbook text again")
@@ -100,7 +100,7 @@ async def test_the_worker_removes_a_record_once_its_time_has_passed_and_nothing_
     token = await login(client, "asker@example.com")
     session_id = await start_session(client, token, hub_id)
     await ask(client, token, session_id, "handbook text")
-    client.clock.pass_(days=1)
+    await time_passes(client, days=1)
     await ask(client, root, await start_session(client, root, hub_id), "handbook text later")
     first_kept_until = (await records(client))[0].kept_until
 
@@ -110,11 +110,11 @@ async def test_the_worker_removes_a_record_once_its_time_has_passed_and_nothing_
     deactivated = await client.patch(f"/users/{asker['id']}", headers=auth_header(root), json={"is_active": False})
     assert deactivated.status_code == 200, deactivated.text
     assert (await archive(client, root, hub_id)).status_code == 200
-    client.clock.now = first_kept_until - timedelta(seconds=1)
+    await time_passes(client, to=first_kept_until - timedelta(seconds=1))
     await run_the_removal(client)
     assert [r.question for r in await records(client)] == ["handbook text", "handbook text later"]
 
-    client.clock.now = first_kept_until
+    await time_passes(client, to=first_kept_until)
     await run_the_removal(client)
 
     assert [r.question for r in await records(client)] == ["handbook text later"]
@@ -132,20 +132,20 @@ async def test_an_older_acknowledgment_stays_while_a_record_asked_under_it_remai
     first_acknowledged_at = client.clock()
     session_id = await start_session(client, token, hub_id)
     await ask(client, token, session_id, "handbook text")
-    client.clock.pass_(days=10)
+    await time_passes(client, days=10)
     await ask(client, token, session_id, "handbook text again")
-    client.clock.pass_(days=1)
+    await time_passes(client, days=1)
     assert (await acknowledge(client, token)).status_code == 201
     second_acknowledged_at = client.clock()
     await ask(client, token, session_id, "handbook text once more")
 
     # The first record's time passes; the second, asked under the same acknowledgment, remains.
-    client.clock.now = first_acknowledged_at + timedelta(days=365)
+    await time_passes(client, to=first_acknowledged_at + timedelta(days=365))
     await run_the_removal(client)
     assert [r.question for r in await records(client)] == ["handbook text again", "handbook text once more"]
     assert await _acknowledged_at(client, asker) == [first_acknowledged_at, second_acknowledged_at]
 
-    client.clock.now = first_acknowledged_at + timedelta(days=375)
+    await time_passes(client, to=first_acknowledged_at + timedelta(days=375))
     await run_the_removal(client)
 
     assert [r.question for r in await records(client)] == ["handbook text once more"]
@@ -181,7 +181,7 @@ async def test_a_users_latest_acknowledgment_stays_after_deactivation_with_no_re
     deactivated = await client.patch(f"/users/{asker['id']}", headers=auth_header(root), json={"is_active": False})
     assert deactivated.status_code == 200, deactivated.text
 
-    client.clock.pass_(days=400)
+    await time_passes(client, days=400)
     await run_the_removal(client)
 
     assert await records(client) == []

@@ -7,7 +7,7 @@ Questions are asked over HTTP with the fake answering model, reporting tokens as
 
 import json
 
-from tests.api import WikiClient, add_first_system_administrator, add_user, login, signed_in
+from tests.api import WikiClient, add_first_system_administrator, add_user, login, signed_in, time_passes
 from tests.hubs import add_member, create_hub, remove_member
 from tests.test_chat import add_indexed_page, ask, start_session
 
@@ -16,7 +16,7 @@ NOVEMBER_17 = {"from": "2026-11-17T00:00:00Z", "to": "2026-11-18T00:00:00Z"}
 
 
 async def usage(client: WikiClient, reader: dict, **query) -> dict:
-    response = await client.get("/admin/usage", headers=signed_in(reader), params=query)
+    response = await client.get("/admin/usage", headers=await signed_in(client, reader), params=query)
     assert response.status_code == 200, response.text
     return response.json()
 
@@ -59,7 +59,7 @@ async def test_questions_and_tokens_are_summed_per_hub_and_per_person_across_hub
     await asking(client, w["ann_token"], ann_guide, "guide one", None)
     await asking(client, w["bob_token"], bob_handbook, "handbook three", (50, 5))
     # The next day, outside the period.
-    client.clock.pass_(days=1)
+    await time_passes(client, days=1)
     await asking(client, w["bob_token"], bob_handbook, "handbook four", (1000, 1000))
 
     figures = await usage(client, w["ann"], **NOVEMBER_17)
@@ -127,7 +127,7 @@ async def test_the_questions_of_deleted_chat_sessions_and_removed_members_still_
     w = await _wiki(client)
     bob_handbook = await start_session(client, w["bob_token"], w["handbook"])
     await asking(client, w["bob_token"], bob_handbook, "handbook one", (100, 10))
-    deleted = await client.delete(f"/chat/sessions/{bob_handbook}", headers=signed_in(w["bob"]))
+    deleted = await client.delete(f"/chat/sessions/{bob_handbook}", headers=await signed_in(client, w["bob"]))
     assert deleted.status_code == 204
     assert (await remove_member(client, w["ann_token"], w["handbook"], w["bob"]["id"])).status_code == 204
 
@@ -156,7 +156,7 @@ async def test_the_usage_holds_no_question_or_answer_asked(client: WikiClient):
 async def test_only_a_system_administrator_sees_the_usage(client: WikiClient):
     w = await _wiki(client)
 
-    refused = await client.get("/admin/usage", headers=signed_in(w["bob"]))
+    refused = await client.get("/admin/usage", headers=await signed_in(client, w["bob"]))
 
     assert (refused.status_code, refused.json()["detail"]) == (403, "Administrator access required")
     assert (await client.get("/admin/usage")).status_code == 401

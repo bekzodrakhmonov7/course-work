@@ -5,7 +5,7 @@ from httpx import AsyncClient
 from sqlalchemy import select
 
 from course_work.models import Invitation, InvitationStatus, User
-from tests.api import PASSWORD, add_system_administrator, add_user, signed_in, token_in
+from tests.api import PASSWORD, add_system_administrator, add_user, auth_header, session_token_in, signed_in, token_in
 from tests.fakes import RecordingMailer
 
 # What every refused link is answered with, whatever made it unusable.
@@ -18,7 +18,7 @@ NOT_VALID = {
 @pytest.fixture
 async def root(client) -> dict[str, str]:
     """The headers of a signed-in system administrator."""
-    return signed_in(await add_system_administrator(client, "root@example.com"))
+    return await signed_in(client, await add_system_administrator(client, "root@example.com"))
 
 
 async def invited(client: AsyncClient, root: dict[str, str], mailer: RecordingMailer, email: str, **extra) -> str:
@@ -42,8 +42,8 @@ async def test_accepting_makes_an_active_user_with_the_invited_address_and_globa
     response = await accept(client, token, full_name="  Nina Novak ")
 
     assert response.status_code == 200, response.text
-    assert response.json()["token_type"] == "bearer"
-    session = {"Authorization": f"Bearer {response.json()['access_token']}"}
+    assert response.json() == {"set_up_due": False}
+    session = auth_header(session_token_in(response))
     me = (await client.get("/auth/me", headers=session)).json()
     assert (me["email"], me["full_name"], me["role"], me["is_active"]) == (
         "nina@example.com",
@@ -175,7 +175,9 @@ async def test_accepting_is_rate_limited_like_sign_in(client):
     assert answers == [410, 410, 410, 410, 410, 429]
 
 
-async def test_accepting_ignores_whoever_is_signed_in(client, root, mailer):
+async def test_accepting_in_a_browser_someone_is_signed_in_to_ends_their_session_there_and_signs_in_the_new_user(
+    client, root, mailer
+):
     token = await invited(client, root, mailer, "nina@example.com")
 
     response = await client.post(
@@ -185,5 +187,7 @@ async def test_accepting_ignores_whoever_is_signed_in(client, root, mailer):
     )
 
     assert response.status_code == 200, response.text
-    session = {"Authorization": f"Bearer {response.json()['access_token']}"}
+    session = auth_header(session_token_in(response))
     assert (await client.get("/auth/me", headers=session)).json()["email"] == "nina@example.com"
+    # Whoever was signed in here does not share the browser with the new user.
+    assert (await client.get("/auth/me", headers=root)).status_code == 401

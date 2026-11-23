@@ -16,7 +16,7 @@ import json
 import pytest
 
 from course_work.models import Hub as HubRow, ModelPolicy
-from tests.api import run_the_worker
+from tests.api import run_the_worker, time_passes
 from tests.fakes import FakeProviders
 from tests.test_every_model_is_asked_of_one_module import ask
 from tests.test_index_status import _archive_and_bring_back, _hub
@@ -181,7 +181,7 @@ async def test_versions_saved_meanwhile_wait_unscanned_without_failing_the_earli
     # Tried again and again, for days.
     for _ in range(30):
         await run_the_worker(client)
-        client.clock.pass_(hours=2)
+        await time_passes(client, hours=2)
 
     assert (await hub.page(hub.page_id, hub.viewer))["content"] == "Oolong is steeped at 90 degrees"
     assert await hub.states(hub.page_id, hub.editor) == [(2, "queued"), (1, "done")]
@@ -208,7 +208,7 @@ async def test_once_its_provider_is_switched_on_the_waiting_passages_are_indexed
     await run_the_worker(client)
 
     await _switch(hub, "on")
-    client.clock.pass_(hours=2)
+    await time_passes(client, hours=2)
     await run_the_worker(client)
     events = await ask(client, hub, "How hot is sencha steeped?")
 
@@ -229,7 +229,7 @@ async def test_once_its_model_is_back_in_the_configuration_the_waiting_passages_
     assert (await hub.page(hub.page_id, hub.viewer))["content"] == "Oolong is steeped at 90 degrees"
 
     client.providers.restore()
-    client.clock.pass_(hours=2)
+    await time_passes(client, hours=2)
     await run_the_worker(client)
 
     assert "Sencha is steeped at 70 degrees" in client.providers.cloud.embedding.received
@@ -262,7 +262,7 @@ async def test_once_its_provider_is_switched_on_the_waiting_passages_are_due_at_
     # Tried again until the pause is the longest.
     for _ in range(12):
         await run_the_worker(client)
-        client.clock.pass_(hours=1)
+        await time_passes(client, hours=1)
     await run_the_worker(client)
 
     await _switch(hub, "on")

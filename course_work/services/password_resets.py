@@ -23,6 +23,7 @@ from course_work.security_events import EventType, ObjectType
 from course_work.services.link_lifetimes import link_lifetimes
 from course_work.services.lockouts import Lockouts
 from course_work.services.mail import Mailer, MailError, link_email
+from course_work.services.sessions import end_sessions_of
 from course_work.services.two_step_sign_in import forget_remembered_browsers
 
 logger = logging.getLogger(__name__)
@@ -133,7 +134,8 @@ class PasswordResets:
         """Set the password of the user the link was sent to. The link then stops working.
 
         A lockout of the user's address ends with it: they proved the mailbox is theirs.
-        Their remembered browsers are forgotten: a reset is a sign that something leaked.
+        Their remembered browsers are forgotten and every session of theirs ends: a reset is a sign that
+        something leaked.
 
         Raises `ResetLinkNotValid` unless the token is that of the user's
         current, unexpired link and the user is active, and `PasswordRefused`
@@ -157,5 +159,6 @@ class PasswordResets:
         await self._session.delete(password_reset)
         await self._lockouts.end_lockout_of(user)
         await forget_remembered_browsers(self._session, user)
+        await end_sessions_of(self._session, user)
         await security_events.record(self._session, EventType.password_reset, actor=user, target=(ObjectType.user, user.id))
         await self._session.commit()

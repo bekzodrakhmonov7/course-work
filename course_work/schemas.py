@@ -41,13 +41,15 @@ from course_work.services.question_records import KEPT_DAYS_AT_LEAST, KEPT_DAYS_
 from course_work.services.two_step_sign_in import REMEMBERED_BROWSER_DAYS_AT_LEAST, REMEMBERED_BROWSER_DAYS_AT_MOST
 
 
-class Token(BaseModel):
-    access_token: str
-    token_type: str = "bearer"
+class SessionOpened(BaseModel):
+    """What opening a session answers with. The session itself is in a cookie scripts cannot read (docs/adr/0020)."""
+
+    # The session is a set-up session: nothing but setting up an authenticator is open to it.
+    set_up_due: bool
 
 
-class SignInToken(Token):
-    """What a sign-in answers with: the session's token, and what the second step left behind."""
+class SignInAnswer(SessionOpened):
+    """What a sign-in answers with: the kind of session it opened, and what the second step left behind."""
 
     # Set when the sign-in used a recovery code: how many of the user's are left.
     recovery_codes_left: int | None = None
@@ -91,10 +93,8 @@ class RecoveryCodes(BaseModel):
 
 
 class AuthenticatorSetUpCompleted(RecoveryCodes):
-    """What completing set-up answers with: the recovery codes and, to a set-up session, what replaces it."""
-
-    # Set when a set-up session completed set-up: the ordinary session that replaces it.
-    access_token: str | None = None
+    """What completing set-up answers with: the recovery codes. A set-up session is replaced by an ordinary one, in a
+    new cookie."""
 
 
 class PasswordAndCode(BaseModel):

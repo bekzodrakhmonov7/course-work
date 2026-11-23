@@ -11,7 +11,7 @@ from sqlalchemy import func, select
 
 from course_work.config import get_settings
 from course_work.models import QuestionRecord
-from tests.api import WikiClient, add_first_system_administrator, add_user, auth_header, from_elsewhere, login
+from tests.api import WikiClient, add_first_system_administrator, add_user, auth_header, from_elsewhere, login, time_passes
 from tests.hubs import add_member
 from tests.test_chat import add_indexed_page, ask, sse_events, start_session
 
@@ -65,7 +65,7 @@ async def test_a_person_past_200000_tokens_today_is_refused_until_the_next_utc_m
     # From 09:30 to midnight.
     assert refused.headers["Retry-After"] == str(14 * 3600 + 30 * 60)
 
-    client.clock.now = datetime(2026, 11, 18, 0, 0, tzinfo=UTC)
+    await time_passes(client, to=datetime(2026, 11, 18, 0, 0, tzinfo=UTC))
     answered = await ask(client, token, session_id, QUESTION)
     assert answered.status_code == 200
     assert [e["type"] for e in sse_events(answered.text)][-1] == "done"
@@ -138,7 +138,7 @@ async def test_the_usage_screen_shows_todays_use_against_the_quota_and_the_budge
     token, hub_id, session_id = await _asker(client)
     _reports(client, 300, 200)
     await ask(client, token, session_id, QUESTION)
-    client.clock.pass_(days=1)
+    await time_passes(client, days=1)
     _reports(client, 30, 20)
     await ask(client, token, session_id, QUESTION)
 

@@ -5,7 +5,7 @@ Over the HTTP API, as tests/test_remembered_browsers.py, whose helpers these tes
 
 import pytest
 
-from tests.api import WikiClient, add_system_administrator, add_user, security_events, signed_in
+from tests.api import WikiClient, add_system_administrator, add_user, security_events, signed_in, time_passes
 from tests.test_recovery_codes import add_user_with_recovery_codes
 from tests.test_remembered_browsers import add_user_with_remembered_browser, sign_in
 from tests.test_two_step_sign_in import code_of
@@ -22,14 +22,14 @@ async def set_period(client: WikiClient, header: dict, days):
 
 
 async def system_administrator(client: WikiClient) -> dict:
-    return signed_in(await add_system_administrator(client, "root@example.com"))
+    return await signed_in(client, await add_system_administrator(client, "root@example.com"))
 
 
 async def test_the_period_is_7_days_on_a_fresh_database_and_only_a_system_administrator_reads_and_changes_it(
     client,
 ):
     root = await system_administrator(client)
-    nina = signed_in(await add_user(client, "nina@example.com"))
+    nina = await signed_in(client, await add_user(client, "nina@example.com"))
 
     assert (await client.get(SETTINGS, headers=root)).json() == {"requirement": "optional", "remembered_browser_days": 7}
     assert (await set_period(client, nina, 3)).status_code == 403
@@ -73,9 +73,9 @@ async def test_changing_the_requirement_leaves_the_period_as_it_is_and_the_other
 async def test_with_the_period_at_1_day_a_token_two_days_old_is_refused_and_one_from_an_hour_ago_works(client):
     root = await system_administrator(client)
     _, _, old = await add_user_with_remembered_browser(client, "nina@example.com")
-    client.clock.pass_(days=2)
+    await time_passes(client, days=2)
     _, _, fresh = await add_user_with_remembered_browser(client, "omar@example.com")
-    client.clock.pass_(hours=1)
+    await time_passes(client, hours=1)
     # Under the seven days both count.
     assert (await sign_in(client, "nina@example.com", browser=old)).status_code == 200
 
@@ -88,7 +88,7 @@ async def test_with_the_period_at_1_day_a_token_two_days_old_is_refused_and_one_
 async def test_lengthening_the_period_to_30_days_makes_a_token_from_day_10_work(client):
     root = await system_administrator(client)
     _, _, token = await add_user_with_remembered_browser(client, "nina@example.com")
-    client.clock.pass_(days=10)
+    await time_passes(client, days=10)
     assert (await sign_in(client, "nina@example.com", browser=token)).json() == code_needed(7)
 
     assert (await set_period(client, root, 30)).status_code == 200
@@ -117,12 +117,12 @@ async def test_with_remembering_off_every_token_is_refused_and_a_right_code_with
 async def test_switching_remembering_on_again_does_not_bring_back_a_browser_whose_time_has_passed(client):
     root = await system_administrator(client)
     _, _, old = await add_user_with_remembered_browser(client, "nina@example.com")
-    client.clock.pass_(days=6)
+    await time_passes(client, days=6)
     _, _, fresh = await add_user_with_remembered_browser(client, "omar@example.com")
-    await set_period(client, root, None)
-    client.clock.pass_(days=2)
+    assert (await set_period(client, root, None)).status_code == 200
+    await time_passes(client, days=2)
 
-    await set_period(client, root, 7)
+    assert (await set_period(client, root, 7)).status_code == 200
 
     assert (await sign_in(client, "nina@example.com", browser=old)).json() == code_needed(7)
     assert (await sign_in(client, "omar@example.com", browser=fresh)).status_code == 200

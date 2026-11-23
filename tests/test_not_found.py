@@ -10,7 +10,7 @@ import pytest
 from sqlalchemy import select
 
 from course_work.models import QuestionRecord
-from tests.api import WikiClient, add_first_system_administrator, auth_header, login, run_the_worker
+from tests.api import WikiClient, add_first_system_administrator, auth_header, login, run_the_worker, token_of
 from tests.hubs import create_hub
 from tests.test_a_hubs_model_policy import CLOUD_EMBEDDING
 from tests.test_chat import add_indexed_page, sse_events, start_session
@@ -302,7 +302,7 @@ async def test_a_change_of_the_limit_holds_from_the_next_question_without_a_rebu
 async def test_a_question_takes_the_limit_of_the_embedding_model_its_hubs_passages_are_made_by(client: WikiClient):
     closeness_limit(client, FAR)  # the default embedding model's; the cloud one has none
     tea = await _hub(client)
-    token = tea.admin["Authorization"].removeprefix("Bearer ")
+    token = token_of(tea.admin)
     created = await create_hub(client, token, "Coffee", policy="any_configured_provider", embedding_model=CLOUD_EMBEDDING)
     coffee = Hub(client, created["id"], tea.admin, tea.admin, tea.admin)
     for hub in (tea, coffee):

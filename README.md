@@ -193,6 +193,10 @@ A user who forgot their password chooses **Forgot password?** on the sign-in pag
 
 A signed-in user changes their own password with **Change password** in the sidebar, by entering the current password and a new one. Changing it voids a reset link emailed earlier.
 
+## Sessions
+
+A session is kept by the server and carried by the browser in a cookie no script on the page can read (`HttpOnly`, `Secure`, `SameSite=Strict`). It ends after `WIKI_SESSION_IDLE_MINUTES` without a request (30 when unset), `WIKI_SESSION_LIFETIME_HOURS` after sign-in however used (12 when unset), and on **Sign out**. Changing or resetting the password, and a system administrator deactivating the user, end every session of that user in every browser; the browser that changed the password stays signed in with a new one. A request that changes data is taken only from the wiki's own pages: its `Origin` must be `WIKI_PUBLIC_URL` or one of `WIKI_CORS_ORIGINS`. The browser keeps a `Secure` cookie only over HTTPS or on `http://localhost`, so serve any other address over HTTPS. In development open the wiki at `http://localhost:3000`, not `127.0.0.1`; the chat's stream goes straight to `NEXT_PUBLIC_API_URL`, which must be on the same host as the pages (the cookie is the host's) and listed in `WIKI_CORS_ORIGINS`.
+
 Every password follows the rule described under [The first user](#the-first-user).
 
 ## Two-step sign-in

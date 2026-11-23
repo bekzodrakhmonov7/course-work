@@ -17,32 +17,47 @@ import type { AuthenticatorSetUp } from "@/lib/api";
  */
 export function AuthenticatorSetUpDue() {
   const api = useApiClient();
-  const { startSession, refreshUser, signOut } = useAuth();
+  const { refreshUser, signOut } = useAuth();
   const [setUp, setSetUp] = useState<AuthenticatorSetUp | null>(null);
-  // Set-up is done: the recovery codes to show. The ordinary session is the browser's already, so that
-  // a reload opens the wiki; this page gives way to it once the codes are saved.
+  // Set-up is done: the recovery codes to show. The server already gave the browser the cookie of the ordinary
+  // session, so that a reload opens the wiki; this page gives way to it once the codes are saved.
   const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
 
-  const begin = useAsyncAction(async () => setSetUp(await api.auth.beginAuthenticatorSetUp()), {
-    fallback: "Set-up could not begin",
-  });
+  const begin = useAsyncAction(
+    async () => setSetUp(await api.auth.beginAuthenticatorSetUp()),
+    {
+      fallback: "Set-up could not begin",
+    },
+  );
 
   return (
-    <SignedOutCard title="Set up two-step sign-in" subtitle="This wiki requires it of every user">
+    <SignedOutCard
+      title="Set up two-step sign-in"
+      subtitle="This wiki requires it of every user"
+    >
       <div className="w-full space-y-4">
         {recoveryCodes !== null ? (
           // If loading the user fails the codes stay, and "Done" tries again.
-          <RecoveryCodes codes={recoveryCodes} onSaved={() => void refreshUser().catch(() => {})} />
+          <RecoveryCodes
+            codes={recoveryCodes}
+            onSaved={() => void refreshUser().catch(() => {})}
+          />
         ) : (
           <>
             {setUp === null ? (
               <>
                 <p className="text-sm text-foreground">
-                  From now on, signing in asks for a code from an authenticator app on your own device after your
-                  password. Set one up to go on.
+                  From now on, signing in asks for a code from an authenticator
+                  app on your own device after your password. Set one up to go
+                  on.
                 </p>
                 <ErrorBanner message={begin.error} />
-                <Button type="button" className="w-full" disabled={begin.pending} onClick={() => void begin.run()}>
+                <Button
+                  type="button"
+                  className="w-full"
+                  disabled={begin.pending}
+                  onClick={() => void begin.run()}
+                >
                   Set up an authenticator
                 </Button>
               </>
@@ -50,13 +65,24 @@ export function AuthenticatorSetUpDue() {
               <FirstCode
                 setUp={setUp}
                 complete={async (code) => {
-                  const completed = await api.auth.completeAuthenticatorSetUp(code);
-                  if (completed.token) startSession(completed.token);
+                  const completed =
+                    await api.auth.completeAuthenticatorSetUp(code);
                   setRecoveryCodes(completed.recoveryCodes);
                 }}
               />
             )}
-            <Button type="button" variant="secondary" className="w-full" onClick={signOut}>
+            <Button
+              type="button"
+              variant="secondary"
+              className="w-full"
+              onClick={() =>
+                signOut().catch(() =>
+                  window.alert(
+                    "Could not sign out. Check the connection and try again.",
+                  ),
+                )
+              }
+            >
               Sign out
             </Button>
           </>

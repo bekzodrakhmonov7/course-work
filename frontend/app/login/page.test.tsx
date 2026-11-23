@@ -311,7 +311,7 @@ describe("LoginPage", () => {
 
       function SignOut() {
         const { signOut } = useAuth();
-        return <button onClick={signOut}>Sign out</button>;
+        return <button onClick={() => void signOut()}>Sign out</button>;
       }
 
       it("is unticked on the code step, and hidden for a recovery code", async () => {
@@ -400,7 +400,7 @@ describe("LoginPage", () => {
         expect(sent.mock.calls.at(-1)?.[0]).toMatchObject({ remember_browser: true, remembered_browser_token: undefined });
 
         fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
-        expect(localStorage.getItem("course_work_token")).toBeNull();
+        await waitFor(() => expect(api.state.currentUser).toBeNull());
         expect(localStorage.getItem(KEY)).toBe(token);
 
         // The address typed in another letter case is the same address.

@@ -3,9 +3,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from uuid import UUID
 
-import jwt
 from fastapi import BackgroundTasks, Depends, HTTPException, Request, status
-from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from course_work import security_events
@@ -14,7 +12,7 @@ from course_work.database import get_session
 from course_work.hub_access import HubAccess, HubAccessRefused
 from course_work.hub_acts import HubAct
 from course_work.models import GlobalRole, Hub, User
-from course_work.security import authenticator_secret_key, decode_access_token
+from course_work.security import authenticator_secret_key
 from course_work.security_events import EventType, ObjectType, Outcome
 from course_work.services.ai.model_giver import ModelGiver
 from course_work.services.attachments import AttachmentLimits, Attachments, Storage
@@ -24,11 +22,9 @@ from course_work.services.mail import Mailer, SmtpMailer
 from course_work.services.pages import Pages
 from course_work.services.password_resets import PasswordResets
 from course_work.services.search_index import SearchIndex
+from course_work.services.sessions import COOKIE_NAME, Sessions
 from course_work.services.storage import get_storage_service
 from course_work.services.two_step_sign_in import SetUpDue, TwoStepSignIn
-
-oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/token")
-
 
 async def get_db() -> AsyncIterator[AsyncSession]:
     async for session in get_session():
@@ -157,6 +153,13 @@ def get_pages(
     return Pages(session, attachments=attachments, now=now)
 
 
+def get_sessions(
+    session: AsyncSession = Depends(get_db), now: Callable[[], datetime] = Depends(get_now)
+) -> Sessions:
+    """The sessions, for this request: its database session and the clock they expire by."""
+    return Sessions(session, now=now)
+
+
 @dataclass(frozen=True)
 class SignedIn:
     """Whose session the request carries, and whether it is a set-up session."""
@@ -165,26 +168,22 @@ class SignedIn:
     for_set_up_only: bool
 
 
-async def get_signed_in(token: str = Depends(oauth2_scheme), session: AsyncSession = Depends(get_db)) -> SignedIn:
-    """The session of the request, a set-up session included. Only setting up an authenticator and "who am I" take one."""
-    credentials_error = HTTPException(
-        status_code=status.HTTP_401_UNAUTHORIZED,
-        detail="Could not validate credentials",
-        headers={"WWW-Authenticate": "Bearer"},
-    )
-    try:
-        payload = decode_access_token(token)
-        user_id = UUID(payload["sub"])
-    except (jwt.InvalidTokenError, KeyError, ValueError):
-        raise credentials_error from None
+async def get_signed_in(
+    request: Request, session: AsyncSession = Depends(get_db), sessions: Sessions = Depends(get_sessions)
+) -> SignedIn:
+    """The session the request's cookie carries, a set-up session included; using it keeps it from going idle.
 
-    user = await session.get(User, user_id)
-    if user is None:
-        raise credentials_error
-
-    if not user.is_active:
-        raise credentials_error
-    return SignedIn(user=user, for_set_up_only=payload.get("set_up") is True)
+    Only setting up an authenticator, "who am I" and signing out take a set-up session.
+    """
+    not_signed_in = HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Could not validate credentials")
+    token = request.cookies.get(COOKIE_NAME)
+    signed_in = await sessions.resume(token) if token else None
+    if signed_in is None:
+        raise not_signed_in
+    user = await session.get(User, signed_in.user_id)
+    if user is None or not user.is_active:
+        raise not_signed_in
+    return SignedIn(user=user, for_set_up_only=signed_in.for_set_up_only)
 
 
 async def get_current_user(signed_in: SignedIn = Depends(get_signed_in)) -> User:

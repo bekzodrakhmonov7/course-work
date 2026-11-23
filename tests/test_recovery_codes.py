@@ -8,7 +8,7 @@ import re
 
 from sqlalchemy import text
 
-from tests.api import LOCKED_OUT, PASSWORD, WRONG_PASSWORD, WikiClient, add_user, auth_header, from_elsewhere, security_events, signed_in
+from tests.api import LOCKED_OUT, PASSWORD, WRONG_PASSWORD, WikiClient, add_user, auth_header, from_elsewhere, security_events, session_token_in, signed_in
 from tests.test_two_step_sign_in import (
     CODE_NEEDED,
     WRONG_CODE,
@@ -28,7 +28,7 @@ async def add_user_with_recovery_codes(client: WikiClient, email: str) -> tuple[
 
     The clock then moves one step on, past the code set-up spent.
     """
-    header = signed_in(await add_user(client, email))
+    header = await signed_in(client, await add_user(client, email))
     secret = (await begin_set_up(client, header)).json()["secret"]
     completed = await complete_set_up(client, header, code_of(client, secret))
     assert completed.status_code == 200, completed.text
@@ -70,7 +70,7 @@ async def test_a_recovery_code_with_the_right_password_signs_in_once_and_says_ho
 
     assert response.status_code == 200, response.text
     assert response.json()["recovery_codes_left"] == 9
-    me = await client.get("/auth/me", headers=auth_header(response.json()["access_token"]))
+    me = await client.get("/auth/me", headers=auth_header(session_token_in(response)))
     assert me.json()["email"] == "nina@example.com"
 
     again = await sign_in(client, "nina@example.com", code=codes[0])
@@ -231,7 +231,7 @@ async def test_a_new_set_needs_a_session_and_an_authenticator(client):
     without_a_session = await client.post("/auth/authenticator/recovery-codes", json={"password": PASSWORD, "code": "1"})
     assert without_a_session.status_code == 401
 
-    header = signed_in(await add_user(client, "omar@example.com"))
+    header = await signed_in(client, await add_user(client, "omar@example.com"))
     without_an_authenticator = await new_recovery_codes(client, header, "123456")
     assert without_an_authenticator.status_code == 409, without_an_authenticator.text
     assert without_an_authenticator.json() == {"detail": "No authenticator is set up.", "code": "no_authenticator"}

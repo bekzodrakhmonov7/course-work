@@ -76,7 +76,9 @@ describe("AcceptInvitationPage", () => {
     await waitFor(() => expect(navigation.replace).toHaveBeenCalledWith("/dashboard"));
     const nina = api.state.users.find((u) => u.email === "nina@example.com")!;
     expect(nina).toMatchObject({ full_name: "Nina Novak", role: "admin", is_active: true });
-    expect(localStorage.getItem("course_work_token")).toBe(`fake-token-${nina.id}`);
+    // The browser's session is Nina's, an ordinary one.
+    expect(api.state.currentUser).toBe(nina);
+    expect(api.state.setUpSession).toBe(false);
     expect(api.state.invitations[0].status).toBe("accepted");
   });
 
@@ -90,7 +92,7 @@ describe("AcceptInvitationPage", () => {
 
     await waitFor(() => expect(navigation.replace).toHaveBeenCalledWith("/dashboard"));
     const nina = api.state.users.find((u) => u.email === "nina@example.com")!;
-    expect(localStorage.getItem("course_work_token")).toBe(`fake-set-up-token-${nina.id}`);
+    expect(api.state.currentUser).toBe(nina);
     expect(api.state.setUpSession).toBe(true);
   });
 
@@ -183,7 +185,7 @@ describe("AcceptInvitationPage", () => {
 
     await waitFor(() => expect(navigation.replace).toHaveBeenCalledWith("/dashboard"));
     const nina = api.state.users.find((u) => u.email === "nina@example.com")!;
-    expect(localStorage.getItem("course_work_token")).toBe(`fake-token-${nina.id}`);
+    // The session of the other user was replaced by Nina's.
     expect(api.state.currentUser).toBe(nina);
   });
 });

@@ -158,7 +158,7 @@ async def test_using_a_link_is_rate_limited_like_sign_in(client):
 
 async def test_the_link_works_with_someone_signed_in_and_that_session_still_answers(client):
     await add_user(client, "nina@example.com")
-    someone_else = signed_in(await add_user(client, "omar@example.com"))
+    someone_else = await signed_in(client, await add_user(client, "omar@example.com"))
     token = await locked_out_with_a_link(client)
 
     response = await use(client, token, headers=someone_else)

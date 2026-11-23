@@ -5,7 +5,7 @@ Pages and files are saved, deleted, restored and their hub archived over HTTP; t
 which the test steps itself. That a version is not scanned again shows as no new flag among the security events.
 """
 
-from tests.api import run_the_worker, wiki_client
+from tests.api import run_the_worker, time_passes, wiki_client
 from tests.test_content_scan import (
     IN_ENGLISH,
     _a_page_with_a_held_second_version,
@@ -54,7 +54,7 @@ async def test_a_held_version_leaves_the_list_with_its_deleted_page_and_is_back_
 
         listed = {(entry["version_id"], entry["state"]): entry["fragments"] for entry in await _list(hub)}
         assert listed == {(held["id"], "held"): FRAGMENTS, (held_upload, "held"): FRAGMENTS}
-        client.clock.pass_(days=1)
+        await time_passes(client, days=1)
         await run_the_worker(client)
         assert await hub.states(page_id, hub.editor) == [(2, "held"), (1, "done")]
         assert await hub.attachment_states(page_id, report["id"], hub.editor) == [(1, "held")]
@@ -182,5 +182,5 @@ async def test_a_held_version_counts_as_neither_waiting_nor_delayed_also_after_r
         assert await in_the_overview() == {"waiting": 0, "delayed": 0}
         await _archive_and_bring_back(hub)
         assert await in_the_overview() == {"waiting": 0, "delayed": 0}
-        client.clock.pass_(days=30)
+        await time_passes(client, days=30)
         assert await in_the_overview() == {"waiting": 0, "delayed": 0}

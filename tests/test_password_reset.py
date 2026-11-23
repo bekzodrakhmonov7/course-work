@@ -10,7 +10,7 @@ from sqlalchemy import select
 
 from course_work.models import PasswordReset, User
 from tests.api import PASSWORD as OLD_PASSWORD
-from tests.api import add_user, sign_in_from_elsewhere, token_in
+from tests.api import add_user, auth_header, session_token_in, sign_in_from_elsewhere, token_in
 from tests.api import fail_to_sign_in as fail
 from course_work.services.lockouts import Lockouts
 from course_work.services.password_resets import PasswordResets
@@ -128,14 +128,16 @@ async def test_using_the_link_sets_the_new_password_and_gives_no_session(client,
     assert (await sign_in(client, "nina@example.com", OLD_PASSWORD)).status_code == 401
 
 
-async def test_a_session_opened_before_the_reset_keeps_working(client, sessions, mailer):
+async def test_every_session_opened_before_the_reset_ends_and_the_new_password_opens_a_new_one(client, sessions, mailer):
+    """A reset is a sign that something leaked: whoever signed in with the old password is signed out everywhere."""
     await add_user(client, "nina@example.com")
-    opened = await sign_in(client, "nina@example.com", OLD_PASSWORD)
-    session = {"Authorization": f"Bearer {opened.json()['access_token']}"}
+    opened = [auth_header(session_token_in(await sign_in(client, "nina@example.com", OLD_PASSWORD))) for _ in range(2)]
 
     assert (await reset(client, await asked(client, mailer, "nina@example.com"))).status_code == 204
 
-    assert (await client.get("/auth/me", headers=session)).json()["email"] == "nina@example.com"
+    assert [(await client.get("/auth/me", headers=session)).status_code for session in opened] == [401, 401]
+    again = auth_header(session_token_in(await sign_in(client, "nina@example.com", NEW_PASSWORD)))
+    assert (await client.get("/auth/me", headers=again)).json()["email"] == "nina@example.com"
 
 
 async def test_a_link_works_once(client, sessions, mailer):

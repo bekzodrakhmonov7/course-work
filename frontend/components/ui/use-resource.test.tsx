@@ -207,7 +207,7 @@ describe("useResource", () => {
       return "ok";
     };
 
-    // No token in storage: AuthProvider never produces a client.
+    // No session: who-am-I answers 401, and AuthProvider never produces a client.
     const anonymous = createFakeApi();
     const first = renderHook(() => useResource(load, [], { fallback: "Failed" }), { wrapper: withApi(anonymous) });
     await flush();
@@ -215,7 +215,7 @@ describe("useResource", () => {
     expect(calls).toBe(0);
     first.unmount();
 
-    // A stored token: the client appears after AuthProvider restores the session.
+    // A session: the client appears once AuthProvider has learnt whose it is.
     const { api } = signedInFakeApi();
     const second = renderHook(() => useResource(load, [], { fallback: "Failed" }), { wrapper: withApi(api) });
     expect(second.result.current.status).toBe("loading");

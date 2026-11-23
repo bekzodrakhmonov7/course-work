@@ -13,7 +13,7 @@ from sqlalchemy import select
 
 from course_work.models import AiNoticeAcknowledgment
 from course_work.services import ai_notice
-from tests.api import WikiClient, add_first_system_administrator, add_user, auth_header, login, run_the_worker
+from tests.api import WikiClient, add_first_system_administrator, add_user, auth_header, login, run_the_worker, time_passes
 from tests.hubs import add_member
 from tests.test_chat import add_indexed_page, ask, sse_events, start_session
 from tests.test_question_records import records
@@ -152,7 +152,7 @@ async def test_an_acknowledgment_is_never_changed_once_written(client: WikiClien
     written = (first.id, first.acknowledged_at, first.version, first.kept_days)
 
     # Asking, a new period, acknowledging again, deleting the chat session and being deactivated leave it as it was.
-    client.clock.pass_(days=1)
+    await time_passes(client, days=1)
     session_id = await start_session(client, token, hub_id)
     await ask(client, token, session_id, "handbook text")
     await client.put(PERIOD, json={"kept_days": 30}, headers=auth_header(root))
@@ -281,7 +281,7 @@ async def test_saving_a_page_or_adding_an_attachment_asks_nobody_again(client: W
     hub_id, root, _, token = await viewer_in_a_hub(client, acknowledged=False)
     assert (await acknowledge(client, token)).status_code == 201
     page_id = (await client.get(f"/hubs/{hub_id}/pages", headers=auth_header(root))).json()[0]["id"]
-    client.clock.pass_(days=1)
+    await time_passes(client, days=1)
 
     saved = await client.patch(
         f"/hubs/{hub_id}/pages/{page_id}", headers=auth_header(root), json={"content": "handbook text, revised"}

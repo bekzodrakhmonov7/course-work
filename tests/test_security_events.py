@@ -60,7 +60,7 @@ async def _events(client, headers, **query) -> dict:
 
 async def test_switching_a_provider_off_and_on_each_appears_with_who_what_how_where_and_when(client):
     wiki = await _wiki(client)
-    admin = signed_in(wiki["admin"])
+    admin = await signed_in(client, wiki["admin"])
 
     assert (await client.post("/admin/providers/cloud/switch-off", headers=admin)).status_code == 200
     assert (await client.post("/admin/providers/cloud/switch-on", headers=admin)).status_code == 200
@@ -103,9 +103,9 @@ async def test_an_event_still_writes_its_line_to_the_application_log_once_commit
     wiki = await _wiki(client)
     caplog.set_level(logging.WARNING)
 
-    await client.post("/admin/providers/cloud/switch-off", headers=signed_in(wiki["admin"]))
+    await client.post("/admin/providers/cloud/switch-off", headers=await signed_in(client, wiki["admin"]))
 
-    (event,) = (await _events(client, signed_in(wiki["admin"])))["events"]
+    (event,) = (await _events(client, await signed_in(client, wiki["admin"])))["events"]
     assert [r.getMessage() for r in caplog.records if r.getMessage().startswith("Provider")] == [
         f"Provider 'cloud' switched off by 'admin@example.com' at {datetime.fromisoformat(event['occurred_at']).isoformat()}"
     ]
@@ -120,7 +120,7 @@ async def test_an_event_of_an_act_that_rolls_back_is_neither_kept_nor_logged(cli
         await security_events.record(session, EventType.provider_switched_on, actor=user, target=_cloud(client))
         await session.rollback()
 
-    assert (await _events(client, signed_in(wiki["admin"])))["events"] == []
+    assert (await _events(client, await signed_in(client, wiki["admin"])))["events"] == []
     assert not [r for r in caplog.records if r.getMessage().startswith("Provider")]
 
 
@@ -137,14 +137,14 @@ async def test_an_event_of_an_act_that_rolls_back_is_neither_kept_nor_logged(cli
 )
 async def test_the_database_refuses_to_change_or_remove_an_event(client, statement):
     wiki = await _wiki(client)
-    await client.post("/admin/providers/cloud/switch-off", headers=signed_in(wiki["admin"]))
+    await client.post("/admin/providers/cloud/switch-off", headers=await signed_in(client, wiki["admin"]))
 
     # The connection is the superuser's, who owns the table: triggers hold for every role.
     async with client.sessions() as session:
         with pytest.raises(DBAPIError, match="append-only"):
             await session.execute(text(statement))
 
-    assert (await _events(client, signed_in(wiki["admin"])))["total"] == 1
+    assert (await _events(client, await signed_in(client, wiki["admin"])))["total"] == 1
 
 
 def test_the_migration_installs_the_same_trigger_sql_as_the_model():
@@ -171,7 +171,7 @@ async def test_an_event_refuses_details_outside_its_types_closed_set(client, det
     with pytest.raises((TypeError, ValueError)):
         await _record(client, EventType.provider_switched_off, actor=wiki["admin"]["id"], target=_cloud(client), details=details)
 
-    assert (await _events(client, signed_in(wiki["admin"])))["events"] == []
+    assert (await _events(client, await signed_in(client, wiki["admin"])))["events"] == []
 
 
 async def test_a_detail_that_is_a_value_of_an_enumeration_refuses_free_text(client):
@@ -199,7 +199,7 @@ async def test_an_event_refuses_an_object_given_as_free_text(client):
 
 async def test_the_events_are_filtered_by_type_hub_person_outcome_and_period_newest_first(client):
     wiki = await _wiki(client)
-    admin = signed_in(wiki["admin"])
+    admin = await signed_in(client, wiki["admin"])
     await _record(client, EventType.provider_switched_off, actor=wiki["admin"]["id"], target=_cloud(client))
     await _record(
         client,
@@ -256,7 +256,7 @@ async def test_the_events_are_filtered_by_type_hub_person_outcome_and_period_new
 
 async def test_the_events_come_50_a_page(client):
     wiki = await _wiki(client)
-    admin = signed_in(wiki["admin"])
+    admin = await signed_in(client, wiki["admin"])
     async with client.sessions() as session:
         user = await session.get(User, UUID(wiki["admin"]["id"]))
         for _ in range(51):
@@ -277,7 +277,7 @@ async def test_the_events_come_50_a_page(client):
 async def test_only_a_system_administrator_reads_the_events(client):
     wiki = await _wiki(client)
 
-    refused = await client.get("/admin/security-events", headers=signed_in(wiki["user"]))
+    refused = await client.get("/admin/security-events", headers=await signed_in(client, wiki["user"]))
     anonymous = await client.get("/admin/security-events")
 
     assert (refused.status_code, refused.json()["detail"]) == (403, "Administrator access required")

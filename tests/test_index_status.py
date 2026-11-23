@@ -16,6 +16,7 @@ from tests.api import (
     auth_header,
     login,
     run_the_worker,
+    time_passes,
     wiki_client,
 )
 from tests.fakes import FakeExtractor, UnreliableEmbedding
@@ -234,7 +235,7 @@ async def test_while_the_embedding_model_fails_a_version_reads_queued_or_indexin
                 version["created_at"], attempt.next_attempt_at
             )
             assert (await hub.page(page_id, hub.editor))["index_status"] == status
-            client.clock.now = attempt.next_attempt_at
+            await time_passes(client, to=attempt.next_attempt_at)
 
         # A worker takes it and stops in the middle of it: indexing, still delayed.
         await _stop_a_worker_while_it_indexes(client, embedding)
@@ -465,7 +466,7 @@ async def test_a_restored_page_reads_the_status_of_the_work_restoring_wrote_not_
         # Delayed long enough that the cancelled work is due after the work restoring writes.
         unreliable.fail = True
         for _ in range(5):
-            client.clock.now = (await client.worker.step()).next_attempt_at
+            await time_passes(client, to=(await client.worker.step()).next_attempt_at)
         assert (await client.worker.step()).next_attempt_at > client.clock.now + timedelta(minutes=30)
         deleted = await client.delete(f"/hubs/{hub.id}/pages/{page_id}", headers=hub.editor)
         assert deleted.status_code == 204, deleted.text
@@ -549,13 +550,13 @@ async def test_a_current_version_under_rebuild_reads_done_never_delayed_and_cann
         unreliable.fail = True
         assert "queued" in await _attempts(client)
         await read_done()
-        client.clock.pass_(hours=1)
+        await time_passes(client, hours=1)
         await _stop_a_worker_while_it_indexes(client, embedding)
         await read_done()
 
         # The text cannot be read: the rebuild fails, the version stays done and is not tried again.
         unreliable.fail, extractor.fail = False, True
-        client.clock.pass_(hours=1)
+        await time_passes(client, hours=1)
         assert "failed" in await _attempts(client)
         await read_done()
         refused = await client.post(url, headers=hub.editor)

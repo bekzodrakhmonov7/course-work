@@ -192,6 +192,23 @@ class RecoveryCode(Base):
     used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class SignInSession(Base):
+    """A session: a browser signed in as a user (docs/adr/0020). Only the hash of the token its cookie carries is
+    here. It ends when its row goes: on sign-out, on a change or reset of the password, on deactivation, or once found
+    expired."""
+
+    __tablename__ = "sign_in_sessions"
+
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    # A set-up session: good for setting up an authenticator only.
+    for_set_up_only: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    # When it was opened; it lasts no longer than the session lifetime from here, however used.
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # When a request last carried it; unused for the idle timeout from here, it has ended.
+    last_used_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
 class RememberedBrowser(Base):
     """A browser the user is not asked for a code in, for a time. Only the hash of the token the browser keeps is here."""
 

@@ -15,6 +15,7 @@ from tests.api import (
     add_user,
     auth_header,
     from_elsewhere,
+    session_token_in,
     signed_in,
     token_in,
 )
@@ -82,7 +83,7 @@ async def test_the_token_with_the_right_password_signs_in_without_a_code(client)
     response = await sign_in(client, "nina@example.com", browser=token)
 
     assert response.status_code == 200, response.text
-    me = await client.get("/auth/me", headers=auth_header(response.json()["access_token"]))
+    me = await client.get("/auth/me", headers=auth_header(session_token_in(response)))
     assert me.json()["email"] == "nina@example.com"
     # Signing in remembers nothing anew: the token the browser has is the one that counts.
     assert response.json()["remembered_browser_token"] is None
@@ -191,7 +192,7 @@ async def turn_the_authenticator_off(client: WikiClient, header: dict, secret: s
 
 
 async def deactivate_and_activate_again(client: WikiClient, header: dict, secret: str, user: dict) -> None:
-    administrator = signed_in(await add_system_administrator(client, "ada@example.com"))
+    administrator = await signed_in(client, await add_system_administrator(client, "ada@example.com"))
     for is_active in (False, True):
         response = await client.patch(f"/users/{user['id']}", json={"is_active": is_active}, headers=administrator)
         assert response.status_code == 200, response.text

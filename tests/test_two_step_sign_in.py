@@ -13,7 +13,7 @@ import pyotp
 from cryptography.fernet import Fernet
 from sqlalchemy import text
 
-from tests.api import LOCKED_OUT, PASSWORD, WRONG_PASSWORD, WikiClient, add_user, auth_header, from_elsewhere, security_events, signed_in
+from tests.api import LOCKED_OUT, PASSWORD, WRONG_PASSWORD, WikiClient, add_user, auth_header, from_elsewhere, security_events, session_cookie_in, session_token_in, signed_in
 
 CODE_NEEDED = {"detail": "Enter the code from your authenticator.", "code": "code_needed", "remembered_browser_days": 7}
 WRONG_CODE = {"detail": "That code is not correct.", "code": "wrong_code"}
@@ -50,7 +50,7 @@ async def complete_set_up(client: WikiClient, header: dict, code: str):
 
 async def add_user_with_authenticator(client: WikiClient, email: str) -> str:
     """Store a user and set up their authenticator over HTTP; its secret. The clock then moves one step on."""
-    header = signed_in(await add_user(client, email))
+    header = await signed_in(client, await add_user(client, email))
     secret = (await begin_set_up(client, header)).json()["secret"]
     assert (await complete_set_up(client, header, code_of(client, secret))).status_code == 200
     # The first code is spent; the next step has a fresh one.
@@ -62,7 +62,7 @@ async def add_user_with_authenticator(client: WikiClient, email: str) -> str:
 
 
 async def test_beginning_set_up_answers_with_the_secret_and_an_address_naming_the_wiki_and_the_user(client):
-    header = signed_in(await add_user(client, "nina@example.com"))
+    header = await signed_in(client, await add_user(client, "nina@example.com"))
 
     response = await begin_set_up(client, header)
 
@@ -77,7 +77,7 @@ async def test_beginning_set_up_answers_with_the_secret_and_an_address_naming_th
 
 
 async def test_beginning_set_up_needs_the_right_password_and_a_wrong_one_counts_as_a_failed_sign_in(client):
-    header = signed_in(await add_user(client, "nina@example.com"))
+    header = await signed_in(client, await add_user(client, "nina@example.com"))
 
     for _ in range(5):
         refused = await begin_set_up(client, header, WRONG_PASSWORD)
@@ -97,7 +97,7 @@ async def test_set_up_needs_a_session(client):
 
 
 async def test_before_a_first_code_is_entered_sign_in_is_still_the_password_alone(client):
-    header = signed_in(await add_user(client, "nina@example.com"))
+    header = await signed_in(client, await add_user(client, "nina@example.com"))
     assert (await begin_set_up(client, header)).status_code == 200
 
     response = await sign_in(client, "nina@example.com")
@@ -107,7 +107,7 @@ async def test_before_a_first_code_is_entered_sign_in_is_still_the_password_alon
 
 
 async def test_a_wrong_first_code_confirms_nothing_and_a_right_one_does(client, mailer):
-    header = signed_in(await add_user(client, "nina@example.com"))
+    header = await signed_in(client, await add_user(client, "nina@example.com"))
     secret = (await begin_set_up(client, header)).json()["secret"]
 
     refused = await complete_set_up(client, header, a_wrong_code(client, secret))
@@ -129,7 +129,7 @@ async def test_a_wrong_first_code_confirms_nothing_and_a_right_one_does(client, 
 
 
 async def test_the_user_is_emailed_that_an_authenticator_was_set_up_and_it_is_recorded(client, mailer):
-    header = signed_in(await add_user(client, "nina@example.com"))
+    header = await signed_in(client, await add_user(client, "nina@example.com"))
     secret = (await begin_set_up(client, header)).json()["secret"]
 
     await complete_set_up(client, header, code_of(client, secret))
@@ -148,7 +148,7 @@ async def test_the_user_is_emailed_that_an_authenticator_was_set_up_and_it_is_re
 
 
 async def test_beginning_again_replaces_the_pending_set_up(client):
-    header = signed_in(await add_user(client, "nina@example.com"))
+    header = await signed_in(client, await add_user(client, "nina@example.com"))
     first = (await begin_set_up(client, header)).json()["secret"]
     second = (await begin_set_up(client, header)).json()["secret"]
     assert first != second
@@ -158,7 +158,7 @@ async def test_beginning_again_replaces_the_pending_set_up(client):
 
 
 async def test_a_code_cannot_be_confirmed_before_set_up_began_nor_set_up_begun_over_an_authenticator(client):
-    header = signed_in(await add_user(client, "nina@example.com"))
+    header = await signed_in(client, await add_user(client, "nina@example.com"))
 
     not_begun = await complete_set_up(client, header, "123456")
 
@@ -215,7 +215,7 @@ async def test_with_an_authenticator_the_password_alone_gives_no_session_and_lea
 
     assert response.status_code == 401
     assert response.json() == CODE_NEEDED
-    assert "access_token" not in response.json()
+    assert session_cookie_in(response) is None
     # Neither cleared: the next failed sign-in is the fifth.
     assert (await sign_in(client, "nina@example.com", WRONG_PASSWORD)).status_code == 401
     assert (await sign_in(client, "nina@example.com")).json() == LOCKED_OUT
@@ -238,7 +238,7 @@ async def test_the_right_password_with_the_right_code_gives_a_session_and_clears
     response = await sign_in(client, "nina@example.com", code=code_of(client, secret))
 
     assert response.status_code == 200, response.text
-    me = await client.get("/auth/me", headers=auth_header(response.json()["access_token"]))
+    me = await client.get("/auth/me", headers=auth_header(session_token_in(response)))
     assert me.json()["email"] == "nina@example.com"
     # Cleared: four more wrong codes leave the address open.
     for _ in range(4):
@@ -294,7 +294,7 @@ async def test_a_code_sent_twice_at_the_same_moment_signs_in_once(client):
 
 
 async def test_the_first_code_of_set_up_does_not_sign_in_afterwards(client):
-    header = signed_in(await add_user(client, "nina@example.com"))
+    header = await signed_in(client, await add_user(client, "nina@example.com"))
     secret = (await begin_set_up(client, header)).json()["secret"]
     code = code_of(client, secret)
     await complete_set_up(client, header, code)

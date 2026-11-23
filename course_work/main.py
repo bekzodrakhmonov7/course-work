@@ -11,12 +11,13 @@ from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
 from starlette.background import BackgroundTask
 
-from course_work.config import get_settings
+from course_work.config import get_settings, origin_of
+from course_work.deps import get_now
 from course_work.database import AsyncSessionLocal
 from course_work.hub_access import HubAccessRefused, HubNotFound
 from course_work.limits import Limit, refusal
 from course_work.password_rule import PasswordRefused
-from course_work.rate_limit import limiter, signed_in_user_id
+from course_work.rate_limit import limiter
 from course_work.routers import admin, ai_notice, attachments, auth, chat, deleted_pages, gap_report, invitations, needs_attention, pages, hubs, question_records, security_events, usage, users
 from course_work.schemas import UserBrief
 from course_work.security_events import EventType, ObjectType, Outcome, record_alone, remember_source_address, source_address
@@ -30,6 +31,7 @@ from course_work.services.lockouts import LockedOut, UnlockLinkNotValid
 from course_work.services.pages import NotFound, PageError
 from course_work.services.password_resets import ResetLinkNotValid
 from course_work.services.search_index import DoclingExtractor, SearchIndex
+from course_work.services.sessions import COOKIE_NAME, user_id_of
 from course_work.services.storage import get_storage_service
 from course_work.services.two_step_sign_in import (
     AuthenticatorUnreadable,
@@ -57,6 +59,35 @@ _INVITATION_REFUSALS = (
     (invitation_rules.EmailNotSent, 502, None),
     (invitation_rules.UserDeactivated, 409, "user_deactivated"),
 )
+
+
+# The methods of a request that changes data.
+_CHANGING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+
+
+def _from_own_pages(request: Request, own_origins: frozenset[str]) -> bool:
+    """Whether the request was sent by a page of the wiki itself: its `Origin`, or its `Referer` when a browser sent no
+    `Origin`, is one of the wiki's own. A request that names neither is not taken."""
+    origin = request.headers.get("origin")
+    if origin is None:
+        referer = request.headers.get("referer")
+        if not referer:
+            return False
+        origin = origin_of(referer)
+    return origin_of(origin) in own_origins
+
+
+async def _record_limit_refused(sessions, session_token: str | None, now: datetime, address: str | None) -> None:
+    """The event of a request refused by the limit per client address, kept in a session of its own; its actor is whose
+    session the request carried, if any."""
+    await record_alone(
+        sessions,
+        EventType.limit_refused,
+        actor_id=await user_id_of(sessions, session_token, now),
+        outcome=Outcome.refused,
+        source_address=address,
+        details={"limit": Limit.address_rate},
+    )
 
 
 def create_app() -> FastAPI:
@@ -100,6 +131,19 @@ def create_app() -> FastAPI:
     app.add_middleware(SlowAPIMiddleware)
     app.middleware("http")(remember_source_address)
 
+    own_origins = settings.own_origins
+
+    @app.middleware("http")
+    async def only_from_own_pages(request: Request, call_next):
+        # A request that changes data is taken only from the wiki's own pages: with the session in a cookie, a page of
+        # another site could otherwise make the browser send one on the user's behalf.
+        if request.method in _CHANGING_METHODS and not _from_own_pages(request, own_origins):
+            return JSONResponse(
+                status_code=403,
+                content={"detail": "Requests that change data are taken only from the wiki's own pages", "code": "foreign_origin"},
+            )
+        return await call_next(request)
+
     @app.middleware("http")
     async def add_security_headers(request: Request, call_next):
         response = await call_next(request)
@@ -123,13 +167,12 @@ def create_app() -> FastAPI:
         reset_at, _ = request.app.state.limiter.limiter.get_window_stats(limit, *keys)
         response = refusal(Limit.address_rate, retry_at=datetime.fromtimestamp(reset_at, UTC), now=datetime.now(UTC))
         response.background = BackgroundTask(
-            record_alone,
+            _record_limit_refused,
             request.app.state.sessions,
-            EventType.limit_refused,
-            actor_id=signed_in_user_id(request),
-            outcome=Outcome.refused,
-            source_address=source_address(request),
-            details={"limit": Limit.address_rate},
+            request.cookies.get(COOKIE_NAME),
+            # The clock sessions expire by: the request's own, as its dependency gives it.
+            request.app.dependency_overrides.get(get_now, get_now)()(),
+            source_address(request),
         )
         return response
 

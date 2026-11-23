@@ -1,7 +1,12 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { useParams, usePathname, useRouter, useSearchParams } from "next/navigation";
+import {
+  useParams,
+  usePathname,
+  useRouter,
+  useSearchParams,
+} from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
 import { useAuth } from "@/components/auth-provider";
@@ -11,7 +16,15 @@ import { Spinner } from "@/components/ui/spinner";
 import { ArchivedBadge } from "@/components/ui/archived-badge";
 import { Icon } from "@/components/ui/icon";
 import { cn } from "@/lib/utils";
-import { canEditPages, canSeeAdminArea, canSeeDeletedPages, canSeeGapReport, canSeeNeedsAttention, canSeeQuestionRecords, isArchived } from "@/lib/permissions";
+import {
+  canEditPages,
+  canSeeAdminArea,
+  canSeeDeletedPages,
+  canSeeGapReport,
+  canSeeNeedsAttention,
+  canSeeQuestionRecords,
+  isArchived,
+} from "@/lib/permissions";
 import { pagePath, pageTree } from "@/lib/page-tree";
 import { PageTree, useOpenBranches } from "@/components/page-tree";
 import { useHubs } from "./hub-list-provider";
@@ -42,17 +55,32 @@ export function WikiSidebar() {
   // Above the hub gate, so the state is checked here instead of through useHubPermissions().
   const showNewPage = hubReady && canEditPages(activeHub.myRole, activeHub.hub);
   const showDeletedPages = hubReady && canSeeDeletedPages(activeHub.myRole);
-  const onDeletedPages = hubId ? pathname?.startsWith(`/hubs/${hubId}/deleted-pages`) : false;
+  const onDeletedPages = hubId
+    ? pathname?.startsWith(`/hubs/${hubId}/deleted-pages`)
+    : false;
   const showNeedsAttention = hubReady && canSeeNeedsAttention(activeHub.myRole);
-  const onNeedsAttention = hubId ? pathname?.startsWith(`/hubs/${hubId}/needs-attention`) : false;
+  const onNeedsAttention = hubId
+    ? pathname?.startsWith(`/hubs/${hubId}/needs-attention`)
+    : false;
   const needsAttention = useNeedsAttention();
   const showGapReport = hubReady && canSeeGapReport(activeHub.myRole);
-  const onGapReport = hubId ? pathname?.startsWith(`/hubs/${hubId}/gap-report`) : false;
-  const showQuestionRecords = hubReady && canSeeQuestionRecords(activeHub.myRole);
-  const onQuestionRecords = hubId ? pathname?.startsWith(`/hubs/${hubId}/question-records`) : false;
-  const { sessions: chatSessions, remove: removeChatSession, rename: renameChatSession } = useChatSessions();
+  const onGapReport = hubId
+    ? pathname?.startsWith(`/hubs/${hubId}/gap-report`)
+    : false;
+  const showQuestionRecords =
+    hubReady && canSeeQuestionRecords(activeHub.myRole);
+  const onQuestionRecords = hubId
+    ? pathname?.startsWith(`/hubs/${hubId}/question-records`)
+    : false;
+  const {
+    sessions: chatSessions,
+    remove: removeChatSession,
+    rename: renameChatSession,
+  } = useChatSessions();
   // The chat session whose title is being typed anew in its row, if any.
-  const [renamingSessionId, setRenamingSessionId] = useState<string | null>(null);
+  const [renamingSessionId, setRenamingSessionId] = useState<string | null>(
+    null,
+  );
   const loading = hubsStatus === "loading" && hubs.length === 0;
   // Hubs start expanded; this holds the ones the user folded.
   const [collapsedHubs, setCollapsedHubs] = useState<Set<string>>(new Set());
@@ -85,13 +113,21 @@ export function WikiSidebar() {
 
   // Whenever the page changes, the path to it opens. Keyed by the ids on the path, so loading the
   // hub's pages again leaves alone a branch of the path the person has closed since.
-  const pathKey = pages && currentPageId ? pagePath(pages, currentPageId).map((p) => p.id).join("/") : "";
+  const pathKey =
+    pages && currentPageId
+      ? pagePath(pages, currentPageId)
+          .map((p) => p.id)
+          .join("/")
+      : "";
   const openBranches = branches.open;
   useEffect(() => {
     if (pathKey) openBranches(pathKey.split("/"));
   }, [currentPageId, pathKey, openBranches]);
 
-  async function handleDeleteChatSession(sessionId: string, e: React.MouseEvent) {
+  async function handleDeleteChatSession(
+    sessionId: string,
+    e: React.MouseEvent,
+  ) {
     e.preventDefault();
     e.stopPropagation();
     try {
@@ -111,7 +147,11 @@ export function WikiSidebar() {
   }
 
   /** An empty title, or the one the session already has, changes nothing. */
-  async function handleRenameChatSession(sessionId: string, currentTitle: string | null, typed: string) {
+  async function handleRenameChatSession(
+    sessionId: string,
+    currentTitle: string | null,
+    typed: string,
+  ) {
     setRenamingSessionId(null);
     const title = typed.trim();
     if (!title || title === currentTitle) return;
@@ -126,18 +166,38 @@ export function WikiSidebar() {
     <aside
       className={cn(
         "flex h-dvh flex-col border-r border-[#C3C6D7] bg-[#F2F3FF] overflow-y-auto transition-all duration-200",
-        collapsed ? "w-14" : "w-[220px]"
+        collapsed ? "w-14" : "w-[220px]",
       )}
     >
       <div className={cn("p-4", collapsed && "px-2 py-3")}>
         {/* Logo + collapse toggle */}
-        <div className={cn("flex items-center mb-5", collapsed ? "justify-center" : "justify-between")}>
+        <div
+          className={cn(
+            "flex items-center mb-5",
+            collapsed ? "justify-center" : "justify-between",
+          )}
+        >
           <Link href="/dashboard" className={cn(collapsed && "hidden")}>
-            <Image src="/logo.svg" alt="Course Work" width={40} height={40} className="object-contain" />
+            <Image
+              src="/logo.svg"
+              alt="Course Work"
+              width={40}
+              height={40}
+              className="object-contain"
+            />
           </Link>
           {collapsed && (
-            <Link href="/dashboard" className="flex items-center justify-center">
-              <Image src="/logo.svg" alt="Course Work" width={24} height={24} className="object-contain" />
+            <Link
+              href="/dashboard"
+              className="flex items-center justify-center"
+            >
+              <Image
+                src="/logo.svg"
+                alt="Course Work"
+                width={24}
+                height={24}
+                className="object-contain"
+              />
             </Link>
           )}
           {!collapsed && (
@@ -153,8 +213,12 @@ export function WikiSidebar() {
 
         {!collapsed && (
           <>
-            <h1 className="text-base font-bold text-[#0B1C30] mb-1">Wiki Directory</h1>
-            <p className="text-[13px] text-[#737686] mb-4">Academic Workspace</p>
+            <h1 className="text-base font-bold text-[#0B1C30] mb-1">
+              Wiki Directory
+            </h1>
+            <p className="text-[13px] text-[#737686] mb-4">
+              Academic Workspace
+            </p>
           </>
         )}
 
@@ -165,7 +229,7 @@ export function WikiSidebar() {
             title="New Page"
             className={cn(
               "w-full mb-5 bg-[#2563EB] text-white py-1.5 rounded-lg text-[13px] font-semibold flex items-center hover:opacity-90 transition-all",
-              collapsed ? "justify-center px-2" : "justify-center gap-2 px-3"
+              collapsed ? "justify-center px-2" : "justify-center gap-2 px-3",
             )}
           >
             <Icon name="add" className="text-sm" />
@@ -180,11 +244,13 @@ export function WikiSidebar() {
             title="Home"
             className={cn(
               "flex items-center gap-3 text-[#737686] hover:bg-[#EAEDFF] transition-all px-3 py-1.5 rounded-lg",
-              collapsed && "justify-center px-2"
+              collapsed && "justify-center px-2",
             )}
           >
             <Icon name="home" className="text-[18px]" />
-            {!collapsed && <span className="text-[13px] font-medium">Home</span>}
+            {!collapsed && (
+              <span className="text-[13px] font-medium">Home</span>
+            )}
           </Link>
 
           {/* Chat: the active hub's, so only inside a hub */}
@@ -195,11 +261,15 @@ export function WikiSidebar() {
               className={cn(
                 "flex items-center gap-3 transition-all px-3 py-1.5 rounded-lg",
                 collapsed ? "justify-center px-2" : "",
-                onChat ? "text-[#2563EB] font-medium bg-[#EAEDFF]" : "text-[#737686] hover:bg-[#EAEDFF]"
+                onChat
+                  ? "text-[#2563EB] font-medium bg-[#EAEDFF]"
+                  : "text-[#737686] hover:bg-[#EAEDFF]",
               )}
             >
               <Icon name="chat" className="text-[18px]" />
-              {!collapsed && <span className="text-[13px] font-medium">Chat</span>}
+              {!collapsed && (
+                <span className="text-[13px] font-medium">Chat</span>
+              )}
             </Link>
           )}
 
@@ -213,7 +283,13 @@ export function WikiSidebar() {
                       <ChatSessionTitleForm
                         key={session.id}
                         title={session.title ?? ""}
-                        onSubmit={(typed) => void handleRenameChatSession(session.id, session.title, typed)}
+                        onSubmit={(typed) =>
+                          void handleRenameChatSession(
+                            session.id,
+                            session.title,
+                            typed,
+                          )
+                        }
                         onCancel={() => setRenamingSessionId(null)}
                       />
                     );
@@ -226,7 +302,7 @@ export function WikiSidebar() {
                         "group flex items-center justify-between px-3 py-1 text-[13px] transition-all",
                         activeSessionId === session.id
                           ? "text-[#2563EB] font-bold border-l-4 border-[#2563EB] bg-[#2563EB]/10"
-                          : "text-[#737686] hover:bg-[#EAEDFF]"
+                          : "text-[#737686] hover:bg-[#EAEDFF]",
                       )}
                     >
                       <span className="truncate flex-1">
@@ -238,7 +314,10 @@ export function WikiSidebar() {
                         aria-label={`Rename chat: ${session.title || "New chat"}`}
                         className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 p-0.5 hover:bg-[#E2E8F0] rounded transition-opacity shrink-0"
                       >
-                        <Icon name="edit" className="text-[14px] text-[#94A3B8]" />
+                        <Icon
+                          name="edit"
+                          className="text-[14px] text-[#94A3B8]"
+                        />
                       </button>
                       <button
                         onClick={(e) => handleDeleteChatSession(session.id, e)}
@@ -246,15 +325,16 @@ export function WikiSidebar() {
                         aria-label={`Delete chat: ${session.title || "New chat"}`}
                         className="opacity-0 group-hover:opacity-100 p-0.5 hover:bg-[#E2E8F0] rounded transition-opacity shrink-0"
                       >
-                        <Icon name="delete" className="text-[14px] text-[#94A3B8]" />
+                        <Icon
+                          name="delete"
+                          className="text-[14px] text-[#94A3B8]"
+                        />
                       </button>
                     </Link>
                   );
                 })
               ) : (
-                <p className="px-3 py-1 text-xs text-[#737686]">
-                  No chats yet
-                </p>
+                <p className="px-3 py-1 text-xs text-[#737686]">No chats yet</p>
               )}
             </div>
           )}
@@ -267,11 +347,15 @@ export function WikiSidebar() {
               className={cn(
                 "flex items-center gap-3 transition-all px-3 py-1.5 rounded-lg",
                 collapsed ? "justify-center px-2" : "",
-                onDeletedPages ? "text-[#2563EB] font-medium bg-[#EAEDFF]" : "text-[#737686] hover:bg-[#EAEDFF]"
+                onDeletedPages
+                  ? "text-[#2563EB] font-medium bg-[#EAEDFF]"
+                  : "text-[#737686] hover:bg-[#EAEDFF]",
               )}
             >
               <Icon name="restore_from_trash" className="text-[18px]" />
-              {!collapsed && <span className="text-[13px] font-medium">Deleted pages</span>}
+              {!collapsed && (
+                <span className="text-[13px] font-medium">Deleted pages</span>
+              )}
             </Link>
           )}
 
@@ -283,11 +367,15 @@ export function WikiSidebar() {
               className={cn(
                 "flex items-center gap-3 transition-all px-3 py-1.5 rounded-lg",
                 collapsed ? "justify-center px-2" : "",
-                onNeedsAttention ? "text-[#2563EB] font-medium bg-[#EAEDFF]" : "text-[#737686] hover:bg-[#EAEDFF]"
+                onNeedsAttention
+                  ? "text-[#2563EB] font-medium bg-[#EAEDFF]"
+                  : "text-[#737686] hover:bg-[#EAEDFF]",
               )}
             >
               <Icon name="report" className="text-[18px]" />
-              {!collapsed && <span className="text-[13px] font-medium">Needs attention</span>}
+              {!collapsed && (
+                <span className="text-[13px] font-medium">Needs attention</span>
+              )}
               {!collapsed && needsAttention.status === "ready" && (
                 <span className="ml-auto rounded-full bg-[#3E3FCC] px-2 py-0.5 text-[12px] font-semibold text-white">
                   {needsAttention.data.length}
@@ -304,11 +392,15 @@ export function WikiSidebar() {
               className={cn(
                 "flex items-center gap-3 transition-all px-3 py-1.5 rounded-lg",
                 collapsed ? "justify-center px-2" : "",
-                onGapReport ? "text-[#2563EB] font-medium bg-[#EAEDFF]" : "text-[#737686] hover:bg-[#EAEDFF]"
+                onGapReport
+                  ? "text-[#2563EB] font-medium bg-[#EAEDFF]"
+                  : "text-[#737686] hover:bg-[#EAEDFF]",
               )}
             >
               <Icon name="help" className="text-[18px]" />
-              {!collapsed && <span className="text-[13px] font-medium">Gap report</span>}
+              {!collapsed && (
+                <span className="text-[13px] font-medium">Gap report</span>
+              )}
             </Link>
           )}
 
@@ -320,11 +412,17 @@ export function WikiSidebar() {
               className={cn(
                 "flex items-center gap-3 transition-all px-3 py-1.5 rounded-lg",
                 collapsed ? "justify-center px-2" : "",
-                onQuestionRecords ? "text-[#2563EB] font-medium bg-[#EAEDFF]" : "text-[#737686] hover:bg-[#EAEDFF]"
+                onQuestionRecords
+                  ? "text-[#2563EB] font-medium bg-[#EAEDFF]"
+                  : "text-[#737686] hover:bg-[#EAEDFF]",
               )}
             >
               <Icon name="forum" className="text-[18px]" />
-              {!collapsed && <span className="text-[13px] font-medium">Question records</span>}
+              {!collapsed && (
+                <span className="text-[13px] font-medium">
+                  Question records
+                </span>
+              )}
             </Link>
           )}
 
@@ -346,30 +444,53 @@ export function WikiSidebar() {
                   const isActive = hub.id === hubId;
                   return (
                     <div key={hub.id}>
-                      <div className={cn("flex items-center", collapsed && "justify-center")}>
+                      <div
+                        className={cn(
+                          "flex items-center",
+                          collapsed && "justify-center",
+                        )}
+                      >
                         {!collapsed && (
                           <button
                             onClick={() => toggleHub(hub.id)}
                             className="p-0.5 text-[#737686] hover:bg-[#EAEDFF] rounded transition-colors shrink-0"
                           >
-                            <Icon name={isExpanded ? "expand_more" : "chevron_right"} className="text-[14px]" />
+                            <Icon
+                              name={
+                                isExpanded ? "expand_more" : "chevron_right"
+                              }
+                              className="text-[14px]"
+                            />
                           </button>
                         )}
                         <Link
                           href={`/hubs/${hub.id}`}
                           // The collapsed sidebar shows only the icon, so the title says it too.
-                          title={isArchived(hub) ? `${hub.name} (archived)` : hub.name}
+                          title={
+                            isArchived(hub)
+                              ? `${hub.name} (archived)`
+                              : hub.name
+                          }
                           className={cn(
                             "flex flex-1 items-center gap-2 text-left text-[13px] transition-colors min-w-0",
-                            collapsed ? "justify-center px-1 py-1.5" : "px-2 py-1.5",
+                            collapsed
+                              ? "justify-center px-1 py-1.5"
+                              : "px-2 py-1.5",
                             isActive
                               ? "text-[#2563EB] font-medium"
-                              : "text-[#737686] hover:bg-[#EAEDFF]"
+                              : "text-[#737686] hover:bg-[#EAEDFF]",
                           )}
                         >
-                          <Icon name="folder" className="text-[16px] shrink-0" />
-                          {!collapsed && <span className="truncate">{hub.name}</span>}
-                          {!collapsed && isArchived(hub) && <ArchivedBadge className="ml-auto shrink-0" />}
+                          <Icon
+                            name="folder"
+                            className="text-[16px] shrink-0"
+                          />
+                          {!collapsed && (
+                            <span className="truncate">{hub.name}</span>
+                          )}
+                          {!collapsed && isArchived(hub) && (
+                            <ArchivedBadge className="ml-auto shrink-0" />
+                          )}
                         </Link>
                       </div>
                       {!collapsed && isExpanded && hub.id === hubId && (
@@ -383,14 +504,18 @@ export function WikiSidebar() {
                                 <Link
                                   href={`/hubs/${hub.id}/pages/${page.id}`}
                                   title={page.title}
-                                  aria-current={page.id === currentPageId ? "page" : undefined}
+                                  aria-current={
+                                    page.id === currentPageId
+                                      ? "page"
+                                      : undefined
+                                  }
                                   // DESIGN.md's px-3 would leave a deep title too little of the 220px
                                   // sidebar beside the toggle and the indentation, so the row keeps px-1.5.
                                   className={cn(
                                     "flex items-center px-1.5 py-1.5 text-[13px] transition-all",
                                     page.id === currentPageId
                                       ? "text-[#2563EB] font-bold border-l-4 border-[#2563EB] bg-[#2563EB]/10"
-                                      : "text-[#737686] hover:bg-[#EAEDFF] rounded-md"
+                                      : "text-[#737686] hover:bg-[#EAEDFF] rounded-md",
                                   )}
                                 >
                                   <span className="truncate">{page.title}</span>
@@ -425,99 +550,127 @@ export function WikiSidebar() {
                   title="Users"
                   className={cn(
                     "flex items-center gap-3 text-[#737686] hover:bg-[#EAEDFF] transition-all px-3 py-1.5 rounded-lg",
-                    collapsed && "justify-center px-2"
+                    collapsed && "justify-center px-2",
                   )}
                 >
                   <Icon name="people" className="text-[18px]" />
-                  {!collapsed && <span className="text-[13px] font-medium">Users</span>}
+                  {!collapsed && (
+                    <span className="text-[13px] font-medium">Users</span>
+                  )}
                 </Link>
                 <Link
                   href="/admin/hubs"
                   title="Hub directory"
                   className={cn(
                     "flex items-center gap-3 text-[#737686] hover:bg-[#EAEDFF] transition-all px-3 py-1.5 rounded-lg",
-                    collapsed && "justify-center px-2"
+                    collapsed && "justify-center px-2",
                   )}
                 >
                   <Icon name="hub" className="text-[18px]" />
-                  {!collapsed && <span className="text-[13px] font-medium">Hub directory</span>}
+                  {!collapsed && (
+                    <span className="text-[13px] font-medium">
+                      Hub directory
+                    </span>
+                  )}
                 </Link>
                 <Link
                   href="/admin/two-step-sign-in"
                   title="Two-step sign-in"
                   className={cn(
                     "flex items-center gap-3 text-[#737686] hover:bg-[#EAEDFF] transition-all px-3 py-1.5 rounded-lg",
-                    collapsed && "justify-center px-2"
+                    collapsed && "justify-center px-2",
                   )}
                 >
                   <Icon name="security" className="text-[18px]" />
-                  {!collapsed && <span className="text-[13px] font-medium">Two-step sign-in</span>}
+                  {!collapsed && (
+                    <span className="text-[13px] font-medium">
+                      Two-step sign-in
+                    </span>
+                  )}
                 </Link>
                 <Link
                   href="/admin/period-of-restoring"
                   title="Period of restoring"
                   className={cn(
                     "flex items-center gap-3 text-[#737686] hover:bg-[#EAEDFF] transition-all px-3 py-1.5 rounded-lg",
-                    collapsed && "justify-center px-2"
+                    collapsed && "justify-center px-2",
                   )}
                 >
                   <Icon name="restore_from_trash" className="text-[18px]" />
-                  {!collapsed && <span className="text-[13px] font-medium">Period of restoring</span>}
+                  {!collapsed && (
+                    <span className="text-[13px] font-medium">
+                      Period of restoring
+                    </span>
+                  )}
                 </Link>
                 <Link
                   href="/admin/link-lifetimes"
                   title="Link lifetimes"
                   className={cn(
                     "flex items-center gap-3 text-[#737686] hover:bg-[#EAEDFF] transition-all px-3 py-1.5 rounded-lg",
-                    collapsed && "justify-center px-2"
+                    collapsed && "justify-center px-2",
                   )}
                 >
                   <Icon name="schedule" className="text-[18px]" />
-                  {!collapsed && <span className="text-[13px] font-medium">Link lifetimes</span>}
+                  {!collapsed && (
+                    <span className="text-[13px] font-medium">
+                      Link lifetimes
+                    </span>
+                  )}
                 </Link>
                 <Link
                   href="/admin/indexing"
                   title="Indexing"
                   className={cn(
                     "flex items-center gap-3 text-[#737686] hover:bg-[#EAEDFF] transition-all px-3 py-1.5 rounded-lg",
-                    collapsed && "justify-center px-2"
+                    collapsed && "justify-center px-2",
                   )}
                 >
                   <Icon name="manage_search" className="text-[18px]" />
-                  {!collapsed && <span className="text-[13px] font-medium">Indexing</span>}
+                  {!collapsed && (
+                    <span className="text-[13px] font-medium">Indexing</span>
+                  )}
                 </Link>
                 <Link
                   href="/admin/providers"
                   title="Providers"
                   className={cn(
                     "flex items-center gap-3 text-[#737686] hover:bg-[#EAEDFF] transition-all px-3 py-1.5 rounded-lg",
-                    collapsed && "justify-center px-2"
+                    collapsed && "justify-center px-2",
                   )}
                 >
                   <Icon name="dns" className="text-[18px]" />
-                  {!collapsed && <span className="text-[13px] font-medium">Providers</span>}
+                  {!collapsed && (
+                    <span className="text-[13px] font-medium">Providers</span>
+                  )}
                 </Link>
                 <Link
                   href="/admin/security-events"
                   title="Security events"
                   className={cn(
                     "flex items-center gap-3 text-[#737686] hover:bg-[#EAEDFF] transition-all px-3 py-1.5 rounded-lg",
-                    collapsed && "justify-center px-2"
+                    collapsed && "justify-center px-2",
                   )}
                 >
                   <Icon name="policy" className="text-[18px]" />
-                  {!collapsed && <span className="text-[13px] font-medium">Security events</span>}
+                  {!collapsed && (
+                    <span className="text-[13px] font-medium">
+                      Security events
+                    </span>
+                  )}
                 </Link>
                 <Link
                   href="/admin/usage"
                   title="Usage"
                   className={cn(
                     "flex items-center gap-3 text-[#737686] hover:bg-[#EAEDFF] transition-all px-3 py-1.5 rounded-lg",
-                    collapsed && "justify-center px-2"
+                    collapsed && "justify-center px-2",
                   )}
                 >
                   <Icon name="monitoring" className="text-[18px]" />
-                  {!collapsed && <span className="text-[13px] font-medium">Usage</span>}
+                  {!collapsed && (
+                    <span className="text-[13px] font-medium">Usage</span>
+                  )}
                 </Link>
               </div>
             </div>
@@ -537,10 +690,25 @@ export function WikiSidebar() {
       </div>
 
       {/* Footer */}
-      <div className={cn("mt-auto p-4 border-t border-[#C3C6D7]", collapsed && "px-2 py-3")}>
-        <div className={cn("flex items-center gap-2", collapsed && "flex-col gap-1.5")}>
-          <div className="flex h-7 w-7 items-center justify-center rounded-full bg-[#2563EB] text-xs font-bold text-white shrink-0" title={user?.full_name || user?.email || ""}>
-            {user?.full_name?.charAt(0)?.toUpperCase() || user?.email?.charAt(0)?.toUpperCase() || "?"}
+      <div
+        className={cn(
+          "mt-auto p-4 border-t border-[#C3C6D7]",
+          collapsed && "px-2 py-3",
+        )}
+      >
+        <div
+          className={cn(
+            "flex items-center gap-2",
+            collapsed && "flex-col gap-1.5",
+          )}
+        >
+          <div
+            className="flex h-7 w-7 items-center justify-center rounded-full bg-[#2563EB] text-xs font-bold text-white shrink-0"
+            title={user?.full_name || user?.email || ""}
+          >
+            {user?.full_name?.charAt(0)?.toUpperCase() ||
+              user?.email?.charAt(0)?.toUpperCase() ||
+              "?"}
           </div>
           {!collapsed && (
             <div className="flex-1 truncate text-xs text-[#737686]">
@@ -563,8 +731,13 @@ export function WikiSidebar() {
           </button>
           <button
             onClick={() => {
-              signOut();
-              router.push("/login");
+              signOut().then(
+                () => router.push("/login"),
+                () =>
+                  window.alert(
+                    "Could not sign out. Check the connection and try again.",
+                  ),
+              );
             }}
             className="rounded p-1 text-[#737686] hover:bg-[#EAEDFF] transition-colors"
             title="Sign out"
@@ -573,8 +746,12 @@ export function WikiSidebar() {
           </button>
         </div>
       </div>
-      {changingPassword && <ChangePasswordModal onClose={() => setChangingPassword(false)} />}
-      {showingAuthenticator && <AuthenticatorModal onClose={() => setShowingAuthenticator(false)} />}
+      {changingPassword && (
+        <ChangePasswordModal onClose={() => setChangingPassword(false)} />
+      )}
+      {showingAuthenticator && (
+        <AuthenticatorModal onClose={() => setShowingAuthenticator(false)} />
+      )}
     </aside>
   );
 }

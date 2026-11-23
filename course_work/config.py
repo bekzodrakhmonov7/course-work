@@ -1,5 +1,6 @@
 from functools import lru_cache
 from typing import Literal
+from urllib.parse import urlsplit
 
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -16,11 +17,15 @@ class Settings(BaseSettings):
     database_url: str = Field(
         default="postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/course_work"
     )
-    # No default — app refuses to start without a real secret.
+    # The wiki's secret: the key authenticator secrets are encrypted with is derived from it. No default — the app
+    # refuses to start without a real one. (Named after the signed tokens of the prototype, which used it too.)
     jwt_secret_key: str = Field(min_length=32)
-    jwt_algorithm: str = "HS256"
-    access_token_expire_minutes: int = 60
-    # Comma-separated list of allowed CORS origins. Defaults to local dev origins.
+    # A session ends after this many minutes without a request, and this many hours after it was opened however used
+    # (docs/adr/0020).
+    session_idle_minutes: int = Field(default=30, gt=0)
+    session_lifetime_hours: int = Field(default=12, gt=0)
+    # Comma-separated list of allowed CORS origins. Defaults to local dev origins. A request that changes data is
+    # taken only from these and from `public_url`: the wiki's own pages.
     cors_origins: str = "http://localhost:3000,http://localhost:8000"
 
     # Email. The defaults are the mail catcher that `docker compose up` starts
@@ -80,6 +85,13 @@ class Settings(BaseSettings):
         return value.rstrip("/")
 
     @property
+    def own_origins(self) -> frozenset[str]:
+        """The origins of the wiki's own pages: `public_url`'s and those of `cors_origins`."""
+        origins = {origin_of(self.public_url)}
+        origins.update(origin_of(o.strip()) for o in self.cors_origins.split(",") if o.strip())
+        return frozenset(origins)
+
+    @property
     def sqlalchemy_database_url(self) -> str:
         if self.database_url.startswith("postgresql://"):
             return self.database_url.replace("postgresql://", "postgresql+asyncpg://", 1)
@@ -102,6 +114,21 @@ class Settings(BaseSettings):
                 "WIKI_JWT_SECRET_KEY is set to a known weak value. "
                 "Generate a strong random secret."
             )
+
+
+def origin_of(url: str) -> str:
+    """The origin of a URL as a browser sends it in `Origin`: scheme, host and a port other than the default."""
+    parts = urlsplit(url)
+    scheme = parts.scheme.lower()
+    host = parts.hostname or ""
+    if ":" in host:  # IPv6
+        host = f"[{host}]"
+    try:
+        port = parts.port
+    except ValueError:
+        port = None
+    default_port = {"http": 80, "https": 443}.get(scheme)
+    return f"{scheme}://{host}" + (f":{port}" if port is not None and port != default_port else "")
 
 
 @lru_cache

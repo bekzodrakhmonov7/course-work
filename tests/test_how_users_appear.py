@@ -3,7 +3,7 @@
 from httpx import AsyncClient
 
 from course_work.first_system_administrator import create_first_system_administrator
-from tests.api import PASSWORD, add_first_system_administrator, auth_header, login, token_in
+from tests.api import PASSWORD, add_first_system_administrator, auth_header, login, session_token_in, token_in
 
 MARIA = {"email": "maria@example.com", "password": "river-stone-lantern", "full_name": "Maria Petrova"}
 
@@ -64,7 +64,7 @@ async def test_a_fresh_wiki_gets_its_second_user_through_the_command_and_an_invi
     assert accepted.status_code == 200, accepted.text
 
     # Accepting signed them in, and they sign in again with the password they chose.
-    me = await client.get("/auth/me", headers=auth_header(accepted.json()["access_token"]))
+    me = await client.get("/auth/me", headers=auth_header(session_token_in(accepted)))
     assert me.json()["email"] == "nina@example.com"
     assert me.json()["full_name"] == "Nina Novak"
     assert me.json()["role"] == "user"

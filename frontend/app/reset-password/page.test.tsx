@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { createFakeApi, fakeUser, type FakeApi } from "@/lib/api/fake";
-import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
+import { renderWithApi } from "@/test/render-with-api";
 import ResetPasswordPage from "./page";
 
 const navigation = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn(), query: "" }));
@@ -68,7 +68,6 @@ describe("ResetPasswordPage", () => {
     // The sign-in page shows the note for this address.
     await waitFor(() => expect(navigation.replace).toHaveBeenCalledWith("/login?reset=1"));
     expect(api.state.signInPassword).toBe(PASSWORD);
-    expect(localStorage.getItem("course_work_token")).toBeNull();
     expect(api.state.currentUser).toBeNull();
   });
 
@@ -141,7 +140,6 @@ describe("ResetPasswordPage", () => {
 
   it("works while someone else is signed in, and leaves their session alone", async () => {
     const other = fakeUser({ email: "other@example.com", full_name: "Other" });
-    signedInFakeApi({ currentUser: other });
     const api = ninaForgot({ users: [other], currentUser: other });
     renderWithApi(<ResetPasswordPage />, api);
 
@@ -155,7 +153,6 @@ describe("ResetPasswordPage", () => {
 
     await waitFor(() => expect(navigation.replace).toHaveBeenCalledWith("/login?reset=1"));
     expect(api.state.signInPassword).toBe(PASSWORD);
-    expect(localStorage.getItem("course_work_token")).toBe(`fake-token-${other.id}`);
     expect(api.state.currentUser).toBe(other);
   });
 });

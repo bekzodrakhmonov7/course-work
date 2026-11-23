@@ -6,7 +6,7 @@ import pytest
 from httpx import AsyncClient
 
 from course_work.models import Hub, HubMembership, HubRole
-from tests.api import PASSWORD, add_system_administrator, add_user, signed_in, token_in
+from tests.api import PASSWORD, add_system_administrator, add_user, auth_header, session_token_in, signed_in, time_passes, token_in
 from tests.fakes import RecordingMailer
 
 # START in the comments below is where the shared client's clock stands at first: 17 November 2026, 09:30 UTC.
@@ -26,9 +26,9 @@ async def root_user(client) -> dict:
 
 
 @pytest.fixture
-def root(root_user) -> dict[str, str]:
+async def root(client, root_user) -> dict[str, str]:
     """The headers of a signed-in system administrator named Root Admin."""
-    return signed_in(root_user)
+    return await signed_in(client, root_user)
 
 
 async def invited(client: AsyncClient, headers: dict[str, str], mailer: RecordingMailer, email: str, **extra):
@@ -79,11 +79,11 @@ async def test_the_list_shows_a_pending_invitation_with_its_address_global_role_
     assert token not in str(invitation)
 
 
-async def test_the_list_tells_an_expired_invitation_from_a_pending_one(client, root, mailer, clock):
+async def test_the_list_tells_an_expired_invitation_from_a_pending_one(client, root, mailer):
     await invited(client, root, mailer, "old@example.com")
-    clock.pass_(hours=1)
+    await time_passes(client, hours=1)
     await invited(client, root, mailer, "fresh@example.com")
-    clock.pass_(hours=71)
+    await time_passes(client, hours=71)
 
     invitations = await listed(client, root)
 
@@ -119,9 +119,9 @@ async def _hub_administrator(client) -> dict:
 async def test_only_system_administrators_can_list_resend_and_revoke(client, root, mailer, sessions, who):
     invitation_id, token = await invited(client, root, mailer, "new@example.com")
     if who == "user":
-        headers = signed_in(await add_user(client, "plain@example.com", full_name="Plain"))
+        headers = await signed_in(client, await add_user(client, "plain@example.com", full_name="Plain"))
     elif who == "hub administrator":
-        headers = signed_in(await _hub_administrator(client))
+        headers = await signed_in(client, await _hub_administrator(client))
     else:
         headers = {}
     refused = 401 if who == "nobody" else 403
@@ -150,13 +150,13 @@ async def test_after_a_resend_the_earlier_link_is_refused_and_the_new_one_works(
     assert (refused.status_code, refused.json()) == (410, NOT_VALID)
     accepted = await accept(client, new)
     assert accepted.status_code == 200, accepted.text
-    session = {"Authorization": f"Bearer {accepted.json()['access_token']}"}
+    session = auth_header(session_token_in(accepted))
     assert (await client.get("/auth/me", headers=session)).json()["role"] == "admin"
 
 
-async def test_a_resend_starts_the_72_hours_anew(client, root, mailer, clock):
+async def test_a_resend_starts_the_72_hours_anew(client, root, mailer):
     invitation_id, _ = await invited(client, root, mailer, "new@example.com")
-    clock.pass_(hours=50)
+    await time_passes(client, hours=50)
 
     response = await resend(client, root, invitation_id)
 
@@ -166,13 +166,13 @@ async def test_a_resend_starts_the_72_hours_anew(client, root, mailer, clock):
     (invitation,) = await listed(client, root)
     assert (invitation["id"], invitation["expires_at"]) == (invitation_id, "2026-11-22T11:30:00Z")
     # The first sending would have run out 22 hours from now; the resent link outlives it.
-    clock.pass_(hours=71, minutes=59)
+    client.clock.pass_(hours=71, minutes=59)
     assert (await accept(client, token_in(mailer.sent[1]))).status_code == 200
 
 
-async def test_a_resend_works_on_an_expired_invitation(client, root, mailer, clock):
+async def test_a_resend_works_on_an_expired_invitation(client, root, mailer):
     invitation_id, earlier = await invited(client, root, mailer, "new@example.com")
-    clock.pass_(hours=100)
+    await time_passes(client, hours=100)
     assert (await listed(client, root))[0]["expired"] is True
 
     response = await resend(client, root, invitation_id)
@@ -184,10 +184,10 @@ async def test_a_resend_works_on_an_expired_invitation(client, root, mailer, clo
 
 
 async def test_when_the_email_of_a_resend_cannot_be_sent_the_earlier_link_stays_as_it_was(
-    client, root, mailer, clock
+    client, root, mailer
 ):
     invitation_id, earlier = await invited(client, root, mailer, "new@example.com")
-    clock.pass_(hours=10)
+    await time_passes(client, hours=10)
     mailer.fail = True
 
     response = await resend(client, root, invitation_id)
@@ -230,9 +230,9 @@ async def test_after_a_revoke_the_address_can_be_invited_again(client, root, mai
     assert (await accept(client, token)).status_code == 200
 
 
-async def test_an_expired_invitation_can_be_revoked(client, root, mailer, clock):
+async def test_an_expired_invitation_can_be_revoked(client, root, mailer):
     invitation_id, _ = await invited(client, root, mailer, "new@example.com")
-    clock.pass_(hours=100)
+    await time_passes(client, hours=100)
 
     assert (await revoke(client, root, invitation_id)).status_code == 204
 
@@ -267,7 +267,7 @@ async def test_an_invitation_outlives_its_senders_deactivation_or_demotion(
     client, root, mailer, sessions, fate, action
 ):
     sender = await add_system_administrator(client, "sender@example.com", full_name="Former Sender")
-    invitation_id, token = await invited(client, signed_in(sender), mailer, "new@example.com")
+    invitation_id, token = await invited(client, await signed_in(client, sender), mailer, "new@example.com")
     change = {"is_active": False} if fate == "deactivated" else {"role": "user"}
     assert (await client.patch(f"/users/{sender['id']}", headers=root, json=change)).status_code == 200
 
@@ -290,7 +290,7 @@ async def test_the_email_of_a_resend_names_the_system_administrator_who_sent_it_
     client, root, mailer, sessions
 ):
     sender = await add_system_administrator(client, "sender@example.com", full_name="First Sender")
-    invitation_id, _ = await invited(client, signed_in(sender), mailer, "new@example.com")
+    invitation_id, _ = await invited(client, await signed_in(client, sender), mailer, "new@example.com")
 
     await resend(client, root, invitation_id)
 
@@ -301,10 +301,10 @@ async def test_the_email_of_a_resend_names_the_system_administrator_who_sent_it_
 
 
 async def test_inviting_an_address_with_a_pending_or_expired_invitation_points_to_send_again(
-    client, root, mailer, clock
+    client, root, mailer
 ):
     await invited(client, root, mailer, "pending@example.com")
-    clock.pass_(hours=100)
+    await time_passes(client, hours=100)
     await invited(client, root, mailer, "Fresh@example.com")
 
     answers = [

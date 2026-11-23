@@ -71,6 +71,6 @@ describe("the fake API holds the period of restoring as the server does", () => 
 
     const entries = await as(hubAdministrator).deletedPages.list(hub.id);
     expect(Object.fromEntries(entries.map((e) => [e.title, daysRestorable(e)]))).toEqual({ After: 7, Before: 30 });
-    expect((await as(hubAdministrator).auth.me(`fake-token-${hubAdministrator.id}`)).restorable_days).toBe(7);
+    expect((await as(hubAdministrator).auth.me()).restorable_days).toBe(7);
   });
 });

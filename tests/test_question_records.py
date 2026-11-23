@@ -13,10 +13,12 @@ from uuid import UUID
 import pytest
 from sqlalchemy import delete, select
 
+from course_work.config import get_settings
 from course_work.deps import get_search_index
 from course_work.models import ChatMessage, ChatSession, QuestionRecord
 from course_work.routers import chat
 from course_work.services.rag.ai_retrieval import PROMPT_VERSION
+from course_work.services.sessions import COOKIE_NAME
 from tests.api import WikiClient, add_first_system_administrator, add_user, auth_header, login, run_the_worker
 from tests.fakes import make_search_index
 from tests.hubs import add_member, create_hub, remove_member
@@ -304,7 +306,8 @@ async def ask_and_leave(
         "query_string": b"",
         "headers": [
             (b"host", b"test"),
-            (b"authorization", f"Bearer {token}".encode()),
+            (b"cookie", f"{COOKIE_NAME}={token}".encode()),
+            (b"origin", get_settings().public_url.encode()),
             (b"content-type", b"application/json"),
         ],
         "client": ("127.0.0.1", 50000),

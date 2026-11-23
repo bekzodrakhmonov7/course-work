@@ -13,6 +13,7 @@ from course_work.deps import (
     get_db,
     get_lockouts,
     get_password_resets,
+    get_sessions,
     get_signed_in,
     get_two_step_sign_in,
 )
@@ -30,17 +31,24 @@ from course_work.schemas import (
     PasswordResetConfirm,
     PasswordResetRequest,
     RecoveryCodes,
-    SignInToken,
+    SignInAnswer,
     UnlockLinkRequest,
     UnlockLinkUse,
     UserPublic,
 )
-from course_work.security import create_access_token, hash_password, verify_password
+from course_work.security import hash_password, verify_password
 from course_work import security_events
 from course_work.security_events import EventType, ObjectType, SignInFailure
 from course_work.services.lockouts import LockedOut, Lockouts
 from course_work.services.pages import restorable_days
 from course_work.services.password_resets import PasswordResets
+from course_work.services.sessions import (
+    COOKIE_NAME,
+    Sessions,
+    clear_session_cookie,
+    end_sessions_of,
+    set_session_cookie,
+)
 from course_work.services.two_step_sign_in import SetUpBegun, TwoStepSignIn, WrongCode, forget_remembered_browsers
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -60,10 +68,11 @@ class WrongCodeAtSignIn(WrongCode):
     """A wrong code at sign-in: answered as a failed sign-in, where inside a session it must not look like the session ended."""
 
 
-@router.post("/token", response_model=SignInToken)
+@router.post("/token", response_model=SignInAnswer)
 @limiter.limit("5/minute")
 async def login(
     request: Request,
+    response: Response,
     form_data: OAuth2PasswordRequestForm = Depends(),
     code: str | None = Form(None),
     remember_browser: bool = Form(False),
@@ -71,7 +80,8 @@ async def login(
     session: AsyncSession = Depends(get_db),
     lockouts: Lockouts = Depends(get_lockouts),
     two_step_sign_in: TwoStepSignIn = Depends(get_two_step_sign_in),
-) -> SignInToken:
+    sessions: Sessions = Depends(get_sessions),
+) -> SignInAnswer:
     """Five failed sign-ins in a row close sign-in for the address typed, whoever's it is (ADR-0009).
 
     A user who has an authenticator sends a code from it with the address and
@@ -91,6 +101,10 @@ async def login(
 
     While two-step sign-in is required, the session of a user who has no
     authenticator is a set-up session: good for setting one up and nothing else.
+
+    The session comes in a cookie scripts cannot read (docs/adr/0020). A
+    session the browser carried in ends: whoever planted a token in the
+    browser does not share the session opened now.
     """
     email = form_data.username
     if await lockouts.is_locked_out(email=email):
@@ -109,11 +123,7 @@ async def login(
     if user is None or not password_is_right:
         reason = SignInFailure.no_account if user is None else SignInFailure.wrong_password
         await lockouts.record_failed_sign_in(email=email, user=user, reason=reason)
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Incorrect email or password",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Incorrect email or password")
     if not user.is_active:
         # Counted, so that a deactivated user's address locks out like any other.
         await lockouts.record_failed_sign_in(email=email, user=user, reason=SignInFailure.deactivated)
@@ -136,11 +146,45 @@ async def login(
     await lockouts.record_successful_sign_in(
         user=user, recovery_code=recovery_codes_left is not None, remembered_browser=remembered
     )
-    return SignInToken(
-        access_token=create_access_token(user.id, for_set_up_only=for_set_up_only),
+    await open_session(request, response, session, sessions, user, for_set_up_only=for_set_up_only)
+    return SignInAnswer(
+        set_up_due=for_set_up_only,
         recovery_codes_left=recovery_codes_left,
         remembered_browser_token=new_browser_token,
     )
+
+
+@router.post("/sign-out", status_code=status.HTTP_204_NO_CONTENT)
+async def sign_out(
+    request: Request, session: AsyncSession = Depends(get_db), sessions: Sessions = Depends(get_sessions)
+) -> Response:
+    """Ends the session the browser carries, if any, and drops its cookie. Answered the same whether there was one."""
+    response = Response(status_code=status.HTTP_204_NO_CONTENT)
+    token = request.cookies.get(COOKIE_NAME)
+    if token:
+        await sessions.end(token)
+        await session.commit()
+    clear_session_cookie(response)
+    return response
+
+
+async def open_session(
+    request: Request,
+    response: Response,
+    session: AsyncSession,
+    sessions: Sessions,
+    user: User,
+    *,
+    for_set_up_only: bool = False,
+) -> None:
+    """Open a session of the user in this browser, in place of the one it carried if any, and commit it."""
+    carried = request.cookies.get(COOKIE_NAME)
+    if carried:
+        await sessions.end(carried)
+    token = await sessions.start(user, for_set_up_only=for_set_up_only)
+    await session.commit()
+    set_session_cookie(response, token)
+
 
 
 @router.post("/unlock-link", status_code=status.HTTP_204_NO_CONTENT)
@@ -190,12 +234,14 @@ async def read_me(
 async def change_own_password(
     request: Request,
     payload: PasswordChange,
+    sessions: Sessions = Depends(get_sessions),
     current_user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),
     password_resets: PasswordResets = Depends(get_password_resets),
     lockouts: Lockouts = Depends(get_lockouts),
 ) -> Response:
-    """Sets the signed-in user's password. Sessions already open, this one included, keep working.
+    """Sets the signed-in user's password. Every session of the user ends, in every browser; this browser is
+    given a new one, so whoever changed the password stays signed in here.
 
     A reset link the user was emailed stops working: whoever holds it can no
     longer undo the change. The user's remembered browsers are forgotten.
@@ -217,8 +263,11 @@ async def change_own_password(
     await security_events.record(
         session, EventType.password_changed, actor=current_user, target=(ObjectType.user, current_user.id)
     )
+    await end_sessions_of(session, current_user)
+    response = Response(status_code=status.HTTP_204_NO_CONTENT)
+    set_session_cookie(response, await sessions.start(current_user))
     await session.commit()
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
+    return response
 
 
 @router.post("/authenticator/set-up", response_model=AuthenticatorSetUp)
@@ -248,24 +297,26 @@ async def begin_authenticator_set_up(
 @limiter.limit("5/minute")
 async def complete_authenticator_set_up(
     request: Request,
+    response: Response,
     payload: AuthenticatorCode,
     signed_in: SignedIn = Depends(get_signed_in),
     lockouts: Lockouts = Depends(get_lockouts),
     two_step_sign_in: TwoStepSignIn = Depends(get_two_step_sign_in),
+    session: AsyncSession = Depends(get_db),
+    sessions: Sessions = Depends(get_sessions),
 ) -> AuthenticatorSetUpCompleted:
     """Completes set-up with a first code from the authenticator. Sessions already open keep working.
 
     The answer is the user's recovery codes, shown this once. A wrong code
-    counts as a failed sign-in for the user's address. A set-up session gets
-    an ordinary session with them: what it was opened for is done.
+    counts as a failed sign-in for the user's address. A set-up session is
+    replaced by an ordinary session, in a new cookie: what it was opened for is done.
     """
     current_user = signed_in.user
     async with _proving(current_user, lockouts):
         recovery_codes = await two_step_sign_in.complete_set_up(current_user, code=payload.code)
-    return AuthenticatorSetUpCompleted(
-        recovery_codes=recovery_codes,
-        access_token=create_access_token(current_user.id) if signed_in.for_set_up_only else None,
-    )
+    if signed_in.for_set_up_only:
+        await open_session(request, response, session, sessions, current_user)
+    return AuthenticatorSetUpCompleted(recovery_codes=recovery_codes)
 
 
 @router.post("/authenticator/recovery-codes", response_model=RecoveryCodes)
@@ -388,8 +439,8 @@ async def reset_password(
 ) -> Response:
     """Open to whoever holds the token of the link. Sets the password and gives no session (ADR-0010).
 
-    Sessions already open keep working until they end on their own. A lockout
-    of the user's address ends: sign-in is open again at once.
+    Every session of the user ends, in every browser. A lockout of the
+    user's address ends: sign-in is open again at once.
     """
     await password_resets.reset(token=payload.token, password=payload.password)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

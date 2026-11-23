@@ -6,7 +6,7 @@ from sqlalchemy import select
 from course_work import reset_authenticator as command
 from course_work.models import User
 from course_work.reset_authenticator import Refused, reset_authenticator
-from tests.api import WikiClient, add_user, auth_header, security_events, signed_in
+from tests.api import WikiClient, add_user, auth_header, security_events, session_token_in, signed_in
 from tests.test_recovery_codes import add_user_with_recovery_codes
 from tests.test_remembered_browsers import sign_in as sign_in_from_browser
 from tests.test_two_step_sign_in import CODE_NEEDED, WRONG_CODE, begin_set_up, code_of, complete_set_up, sign_in
@@ -61,7 +61,7 @@ async def test_while_two_step_sign_in_is_required_the_command_takes_the_user_to_
 
     response = await sign_in(client, "root@example.com")
     assert response.status_code == 200, response.text
-    assert (await me(client, auth_header(response.json()["access_token"])))["set_up_due"] is True
+    assert (await me(client, auth_header(session_token_in(response))))["set_up_due"] is True
 
 
 async def test_the_address_is_matched_without_regard_to_letter_case(client):
@@ -105,7 +105,7 @@ async def test_an_unknown_address_is_refused_and_nothing_changes(client, mailer)
 
 
 async def test_a_user_without_an_authenticator_is_refused_and_a_pending_set_up_stays_pending(client, mailer):
-    omar = signed_in(await add_user(client, "omar@example.com"))
+    omar = await signed_in(client, await add_user(client, "omar@example.com"))
     secret = (await begin_set_up(client, omar)).json()["secret"]
 
     with pytest.raises(Refused, match="omar@example.com has no authenticator set up"):

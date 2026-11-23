@@ -4,16 +4,13 @@ import { AuthProvider } from "@/components/auth-provider";
 import { createFakeApi, fakeUser, type FakeApi, type FakeApiState } from "@/lib/api/fake";
 import type { UserPublic } from "@/lib/api";
 
-const TOKEN_KEY = "course_work_token";
-
 /**
- * A fake API with one signed-in user whose token is already in localStorage,
- * so AuthProvider restores the session and hands the client to useApi().
+ * A fake API with one signed-in user: the browser has their session (`currentUser` stands for its cookie),
+ * so AuthProvider learns of it from who-am-I and hands the client to useApi().
  */
 export function signedInFakeApi(seed: Partial<FakeApiState> = {}): { api: FakeApi; user: UserPublic } {
   const user = seed.currentUser ?? fakeUser({ email: "me@example.com" });
   const api = createFakeApi({ ...seed, users: [user, ...(seed.users ?? [])], currentUser: user });
-  localStorage.setItem(TOKEN_KEY, `fake-token-${user.id}`);
   return { api, user };
 }
 

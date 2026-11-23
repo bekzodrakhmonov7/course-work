@@ -11,19 +11,18 @@ answering model; the first hub administrator is appointed with the hub's creatio
 """
 
 from dataclasses import dataclass, field
-from uuid import UUID
 
 import pytest
 
-from course_work.security import create_access_token
 from tests.api import (
     PASSWORD,
     WikiClient,
     add_first_system_administrator,
     add_user,
     from_elsewhere,
-    auth_header,
     run_the_worker,
+    signed_in,
+    token_of,
 )
 from tests.hubs import add_member, create_hub, remove_member
 from tests.test_content_scan import IN_ENGLISH
@@ -59,8 +58,8 @@ async def _world(client: WikiClient) -> World:
     people = {"system administrator": await add_first_system_administrator(client, "root@example.com")}
     for who in ("viewer", "editor", "hub administrator", "non-member", "removed member"):
         people[who] = await add_user(client, f"{who.replace(' ', '.')}@example.com")
-    tokens = {who: create_access_token(UUID(person["id"])) for who, person in people.items()}
-    headers = {who: auth_header(token) for who, token in tokens.items()}
+    headers = {who: await signed_in(client, person) for who, person in people.items()}
+    tokens = {who: token_of(header) for who, header in headers.items()}
     root_token, lead_token = tokens["system administrator"], tokens["hub administrator"]
     hub = (await create_hub(client, root_token, hub_administrator_id=people["hub administrator"]["id"]))["id"]
     world = World(client, hub, people, headers)

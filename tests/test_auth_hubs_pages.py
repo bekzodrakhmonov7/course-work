@@ -8,6 +8,7 @@ from tests.api import (
     auth_header,
     login,
     run_the_worker,
+    signed_in,
     wiki_client,
 )
 from tests.fakes import FakeStorageService
@@ -798,7 +799,9 @@ async def test_a_system_administrator_can_deactivate_and_reactivate_another_the_
         assert resp.status_code == 200, resp.text
         assert resp.json()["is_active"] is True
         assert resp.json()["role"] == target["role"]
-        assert (await client.get("/users", headers=auth_header(target_token))).status_code == 200
+        # Deactivation ended the session: reactivating does not bring it back, a new one works.
+        assert (await client.get("/users", headers=auth_header(target_token))).status_code == 401
+        assert (await client.get("/users", headers=await signed_in(client, target))).status_code == 200
 
 
 async def test_a_system_administrator_cannot_deactivate_themselves(client: AsyncClient):

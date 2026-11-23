@@ -15,7 +15,7 @@ from course_work.models import Hub, ModelPolicy, SwitchedOffProvider
 from course_work.services.ai.factory import Use
 from course_work.services.ai.model_giver import ModelRefused
 from course_work.services.search_index import EMBEDDING_BATCH, SCAN_BATCH
-from tests.api import run_the_worker
+from tests.api import run_the_worker, time_passes, token_of
 from tests.fakes import FakeProviders
 from tests.hubs import create_hub
 from tests.test_a_hub_without_its_embedding_model import UNAVAILABLE, _refusals, _switch, _tea
@@ -74,7 +74,7 @@ async def _hubs_of_the_cloud(client) -> tuple[HubOverHttp, HubOverHttp]:
     """"Tea" answers by the cloud, and so scans by it, and is indexed by it, a page of it indexed; "Coffee" answers by
     the cloud and is indexed on-premises."""
     tea = await _hub(client, policy="any_configured_provider", embedding_model=CLOUD_EMBEDDING)
-    token = tea.admin["Authorization"].removeprefix("Bearer ")
+    token = token_of(tea.admin)
     created = await create_hub(client, token, "Coffee", policy="any_configured_provider")
     coffee = HubOverHttp(client, created["id"], tea.admin, tea.editor, tea.viewer)
     for hub in (tea, coffee):
@@ -305,7 +305,7 @@ async def test_switching_off_while_a_large_attachment_is_indexed_sends_no_furthe
     embedding.while_embedding = switching_off
     for _ in range(5):
         await run_the_worker(client)
-        client.clock.pass_(hours=2)
+        await time_passes(client, hours=2)
 
     # The batch in flight when the provider was switched off, and nothing after it.
     in_flight = ["%PDF-1.4", *texts][:EMBEDDING_BATCH]
@@ -315,7 +315,7 @@ async def test_switching_off_while_a_large_attachment_is_indexed_sends_no_furthe
     assert (await hub.page(hub.page_id, hub.viewer))["content"] == "Oolong is steeped at 90 degrees"
 
     await _switch(hub, "on")
-    client.clock.pass_(hours=2)
+    await time_passes(client, hours=2)
     await run_the_worker(client)
     events = await ask(client, hub, texts[-1])
 
@@ -342,7 +342,7 @@ async def test_switching_off_while_a_large_attachment_is_scanned_sends_no_furthe
     scan.while_asked = switching_off
     for _ in range(5):
         await run_the_worker(client)
-        client.clock.pass_(hours=2)
+        await time_passes(client, hours=2)
 
     # The batch in flight when the provider was switched off, and nothing after it.
     sent = scan.asked[before:]

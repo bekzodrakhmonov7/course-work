@@ -67,8 +67,35 @@ describe("createFakeApi", () => {
 
     const result = await api.auth.signIn({ email: "a@b.c", password: "password" });
     expect(result.user).toMatchObject(user);
-    expect(await api.auth.me(result.token)).toMatchObject(user);
+    expect(await api.auth.me()).toMatchObject(user);
     expect(await api.hubs.list()).toEqual([]);
+  });
+
+  it("asks who is signed in of the browser's session, and signing out ends it, also when there is none", async () => {
+    const user = fakeUser({ email: "a@b.c" });
+    const api = createFakeApi({ users: [user] });
+
+    await expect(api.auth.me()).rejects.toMatchObject({ kind: "unauthorized" });
+    await api.auth.signIn({ email: "a@b.c", password: "password" });
+    expect(await api.auth.me()).toMatchObject(user);
+
+    await api.auth.signOut();
+    await expect(api.auth.me()).rejects.toMatchObject({ kind: "unauthorized" });
+    await expect(api.hubs.list()).rejects.toMatchObject({ kind: "unauthorized" });
+    await expect(api.auth.signOut()).resolves.toBeUndefined();
+  });
+
+  it("ends the browser's session with a reset of its user's password, and leaves another user's as it is", async () => {
+    const nina = fakeUser({ email: "nina@example.com" });
+    const omar = fakeUser({ email: "omar@example.com" });
+    const api = createFakeApi({ users: [nina, omar], resetTokens: { "for-nina": nina.id, "for-omar": omar.id } });
+    await api.auth.signIn({ email: "nina@example.com", password: "password" });
+
+    await api.auth.resetPassword({ token: "for-omar", password: "a-newly-chosen-password" });
+    expect(await api.auth.me()).toMatchObject({ id: nina.id });
+
+    await api.auth.resetPassword({ token: "for-nina", password: "another-chosen-password" });
+    await expect(api.auth.me()).rejects.toMatchObject({ kind: "unauthorized" });
   });
 
   it("changes the password only with the right current one, and refuses an unsafe new one", async () => {
@@ -1204,10 +1231,10 @@ describe("createFakeApi decides the two-step sign-in requirement as the server d
   it("gives a user without an authenticator a set-up session: who am I says so, and nothing else answers", async () => {
     const { api } = wiki("required");
 
-    const { token, user } = await api.auth.signIn({ email: "nina@example.com", password: "password" });
+    const { user } = await api.auth.signIn({ email: "nina@example.com", password: "password" });
 
     expect(user).toMatchObject({ set_up_due: true, two_step_sign_in_required: true });
-    expect(await api.auth.me(token)).toMatchObject({ email: "nina@example.com", set_up_due: true });
+    expect(await api.auth.me()).toMatchObject({ email: "nina@example.com", set_up_due: true });
     await expect(api.hubs.list()).rejects.toMatchObject(SET_UP_DUE);
     await expect(api.auth.changePassword({ current_password: "password", new_password: "x" })).rejects.toMatchObject(
       SET_UP_DUE
@@ -1220,11 +1247,13 @@ describe("createFakeApi decides the two-step sign-in requirement as the server d
 
     await api.auth.beginAuthenticatorSetUp();
     await expect(api.auth.completeAuthenticatorSetUp("000000")).rejects.toMatchObject({ status: 400, code: "wrong_code" });
-    const { token, recoveryCodes } = await api.auth.completeAuthenticatorSetUp(api.state.authenticatorCode);
+    const completed = await api.auth.completeAuthenticatorSetUp(api.state.authenticatorCode);
 
-    expect(new Set(recoveryCodes).size).toBe(10);
+    expect(completed).toEqual({ recoveryCodes: completed.recoveryCodes });
+    expect(new Set(completed.recoveryCodes).size).toBe(10);
     expect(nina.has_authenticator).toBe(true);
-    expect(await api.auth.me(token!)).toMatchObject({ has_authenticator: true, set_up_due: false });
+    // The browser's session is the ordinary one now.
+    expect(await api.auth.me()).toMatchObject({ has_authenticator: true, set_up_due: false });
     expect(await api.hubs.list()).toEqual([]);
   });
 
@@ -1237,10 +1266,10 @@ describe("createFakeApi decides the two-step sign-in requirement as the server d
 
   it("leaves a session opened before the change as it was, and signs in a user with an authenticator as before", async () => {
     const { api, nina } = wiki();
-    const before = await api.auth.signIn({ email: "nina@example.com", password: "password" });
+    await api.auth.signIn({ email: "nina@example.com", password: "password" });
     api.state.requirement = "required";
 
-    expect(await api.auth.me(before.token)).toMatchObject({ set_up_due: false, two_step_sign_in_required: true });
+    expect(await api.auth.me()).toMatchObject({ set_up_due: false, two_step_sign_in_required: true });
     expect(await api.hubs.list()).toEqual([]);
 
     nina.has_authenticator = true;

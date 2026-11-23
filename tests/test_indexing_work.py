@@ -12,7 +12,7 @@ from datetime import timedelta
 from course_work.models import WorkState
 from course_work.services.indexing import IndexingWorker
 from course_work.services.search_index import UNREADABLE_PAGE
-from tests.api import WikiClient, add_first_system_administrator, auth_header, login, run_the_worker, wiki_client
+from tests.api import WikiClient, add_first_system_administrator, auth_header, login, run_the_worker, time_passes, wiki_client
 from tests.fakes import FakeExtractor, UnreliableEmbedding, fake_embedding
 from tests.hubs import create_hub
 
@@ -113,7 +113,7 @@ async def test_the_waiting_work_of_an_erased_page_goes_with_its_versions(session
         assert deleted.status_code == 204, deleted.text
 
         # Past its period of restoring, the page is erased when the deleted pages are next listed.
-        client.clock.pass_(days=31)
+        await time_passes(client, days=31)
         listed = await client.get(f"/hubs/{hub_id}/deleted-pages", headers=headers)
         assert listed.status_code == 200, listed.text
 

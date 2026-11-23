@@ -364,5 +364,5 @@ async def test_a_request_asks_for_its_signed_in_user(client):
         return (await access.read(hub.id)).hub_role
 
     client.app.add_api_route("/my-hub-role", my_hub_role)
-    assert (await client.get("/my-hub-role", headers=api.signed_in(member))).json() == "viewer"
-    assert (await client.get("/my-hub-role", headers=api.signed_in(outsider))).status_code == 403
+    assert (await client.get("/my-hub-role", headers=await api.signed_in(client, member))).json() == "viewer"
+    assert (await client.get("/my-hub-role", headers=await api.signed_in(client, outsider))).status_code == 403

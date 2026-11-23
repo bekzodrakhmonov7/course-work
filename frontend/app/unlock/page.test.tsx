@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, screen, waitFor } from "@testing-library/react";
 import { ApiError } from "@/lib/api";
 import { createFakeApi, fakeUser, type FakeApi } from "@/lib/api/fake";
-import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
+import { renderWithApi } from "@/test/render-with-api";
 import UnlockPage from "./page";
 
 const navigation = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn(), query: "" }));
@@ -48,7 +48,6 @@ describe("UnlockPage", () => {
     await waitFor(() => expect(navigation.replace).toHaveBeenCalledWith("/login?unlocked=1"));
 
     expect(screen.queryByText(NOT_VALID)).toBeNull();
-    expect(localStorage.getItem("course_work_token")).toBeNull();
     expect(api.state.currentUser).toBeNull();
     // Sign-in is open again, with the password as it was.
     expect((await api.auth.signIn({ email: "nina@example.com", password: "password" })).user.email).toBe("nina@example.com");
@@ -107,14 +106,12 @@ describe("UnlockPage", () => {
 
   it("works while someone else is signed in, and leaves their session alone", async () => {
     const other = fakeUser({ email: "other@example.com", full_name: "Other" });
-    signedInFakeApi({ currentUser: other });
-    const api = await ninaIsLockedOut({ users: [other] });
+    const api = await ninaIsLockedOut({ users: [other], currentUser: other });
     renderWithApi(<UnlockPage />, api);
 
     await waitFor(() => expect(navigation.replace).toHaveBeenCalledWith("/login?unlocked=1"));
 
     await waitFor(() => expect(api.state.currentUser).toBe(other));
-    expect(localStorage.getItem("course_work_token")).toBe(`fake-token-${other.id}`);
     // That session still answers.
     expect(await api.hubs.list()).toEqual([]);
   });

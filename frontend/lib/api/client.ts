@@ -53,18 +53,19 @@ import type {
   PeriodOfRestoring,
   ProviderPublic,
   QuestionRecordsPeriod,
+  SignInAnswer,
   SignInPayload,
   SignInResult,
-  TokenResponse,
   TwoStepSignInSettings,
   UserAdminUpdatePayload,
   UserPublic,
 } from "./types";
 
 export interface ApiClientConfig {
-  /** Current session token, or null when signed out. Read on every request. */
-  getToken: () => string | null;
-  /** Called when an authenticated request is rejected with 401. */
+  /**
+   * Called when a request made in a session is rejected with 401. The session is a cookie the browser
+   * keeps (HttpOnly): it goes with every request, and no script reads it.
+   */
   onUnauthorized?: () => void;
   /** Prefix for ordinary requests. Defaults to the Next.js `/api` proxy. */
   baseUrl?: string;
@@ -88,8 +89,14 @@ export interface ApiClient {
      * remembered and the code is from the authenticator, the result carries a token for it to keep.
      */
     signIn(payload: SignInPayload): Promise<SignInResult>;
-    me(token: string): Promise<Me>;
-    /** Sets the signed-in user's own password; the session stays as it is. */
+    /** The user whose session the browser's cookie carries. Rejects with status 401 when there is none. */
+    me(): Promise<Me>;
+    /** Ends the session the browser's cookie carries, and the server clears the cookie. Works without a session too. */
+    signOut(): Promise<void>;
+    /**
+     * Sets the signed-in user's own password. Every session of the user ends; the server gives this
+     * browser a new one, so it stays signed in.
+     */
     changePassword(payload: PasswordChangePayload): Promise<void>;
     /**
      * Begins setting up the signed-in user's authenticator, proving their password.
@@ -99,8 +106,8 @@ export interface ApiClient {
     beginAuthenticatorSetUp(password?: string): Promise<AuthenticatorSetUp>;
     /**
      * Completes set-up with a first code from the authenticator. Resolves with the user's recovery codes,
-     * which no later request returns. An ordinary session stays as it is; a set-up session
-     * is given the token of the ordinary session that replaces it.
+     * which no later request returns. An ordinary session stays as it is; for a set-up session the server
+     * sets the cookie of the ordinary session that replaces it.
      */
     completeAuthenticatorSetUp(code: string): Promise<AuthenticatorSetUpCompleted>;
     /**
@@ -353,7 +360,8 @@ export interface ApiClient {
   };
 }
 
-type Auth = { kind: "session" } | { kind: "explicit"; token: string } | { kind: "none" };
+/** "none": a request made outside a session (signing in, a link from an email), whose 401 says nothing about one. */
+type Auth = { kind: "session" } | { kind: "none" };
 
 interface SendOptions {
   method?: string;
@@ -374,13 +382,6 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
     const auth = options.auth ?? { kind: "session" };
     const headers: Record<string, string> = { ...options.headers };
 
-    if (auth.kind === "session") {
-      const token = config.getToken();
-      if (!token) throw new ApiError(defaultMessageForStatus(401), 401);
-      headers.Authorization = `Bearer ${token}`;
-    } else if (auth.kind === "explicit") {
-      headers.Authorization = `Bearer ${auth.token}`;
-    }
     if (typeof options.body === "string" && !headers["Content-Type"]) {
       headers["Content-Type"] = "application/json";
     }
@@ -392,6 +393,8 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
         method: options.method ?? "GET",
         body: options.body,
         headers,
+        // The session cookie goes along, also to the stream base URL, which may be another origin.
+        credentials: "include",
         signal: options.signal,
       });
     } catch (err) {
@@ -417,18 +420,8 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
 
   const json = (value: unknown): BodyInit => JSON.stringify(value);
 
-  async function me(token: string): Promise<Me> {
-    return request<Me>("/auth/me", { auth: { kind: "explicit", token } });
-  }
-
-  /** Posts JSON without a session to an endpoint that answers with a token, and loads the user it belongs to. */
-  async function sessionFrom(path: string, payload: unknown): Promise<SignInResult> {
-    const tokenRes = await request<TokenResponse>(path, {
-      method: "POST",
-      body: json(payload),
-      auth: { kind: "none" },
-    });
-    return { token: tokenRes.access_token, user: await me(tokenRes.access_token) };
+  async function me(): Promise<Me> {
+    return request<Me>("/auth/me");
   }
 
   async function* streamEvents(res: Response): AsyncGenerator<ChatStreamEvent> {
@@ -465,30 +458,31 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
           ...(remember_browser ? { remember_browser: "true" } : {}),
           ...(remembered_browser_token ? { remembered_browser_token } : {}),
         });
-        const tokenRes = await request<TokenResponse>("/auth/token", {
+        const answer = await request<SignInAnswer>("/auth/token", {
           method: "POST",
           body: form.toString(),
           headers: { "Content-Type": "application/x-www-form-urlencoded" },
           auth: { kind: "none" },
         });
-        const user = await me(tokenRes.access_token);
+        // The answer set the session cookie: who it belongs to is asked with it.
+        const user = await me();
         return {
-          token: tokenRes.access_token,
           user,
-          recoveryCodesLeft: tokenRes.recovery_codes_left ?? undefined,
-          rememberedBrowserToken: tokenRes.remembered_browser_token ?? undefined,
+          recoveryCodesLeft: answer.recovery_codes_left ?? undefined,
+          rememberedBrowserToken: answer.remembered_browser_token ?? undefined,
         };
       },
       me,
+      signOut: () => request<void>("/auth/sign-out", { method: "POST", auth: { kind: "none" } }),
       changePassword: (payload) => request<void>("/auth/password", { method: "POST", body: json(payload) }),
       beginAuthenticatorSetUp: (password) =>
         request<AuthenticatorSetUp>("/auth/authenticator/set-up", { method: "POST", body: json({ password }) }),
       completeAuthenticatorSetUp: async (code) => {
-        const answer = await request<{ recovery_codes: string[]; access_token?: string | null }>(
-          "/auth/authenticator/confirm",
-          { method: "POST", body: json({ code }) }
-        );
-        return { recoveryCodes: answer.recovery_codes, token: answer.access_token ?? undefined };
+        const answer = await request<{ recovery_codes: string[] }>("/auth/authenticator/confirm", {
+          method: "POST",
+          body: json({ code }),
+        });
+        return { recoveryCodes: answer.recovery_codes };
       },
       newRecoveryCodes: async (payload) =>
         (
@@ -672,7 +666,15 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
       list: () => request<InvitationListed[]>("/invitations"),
       resend: (invitationId) => request<InvitationPublic>(`/invitations/${invitationId}/resend`, { method: "POST" }),
       revoke: (invitationId) => request<void>(`/invitations/${invitationId}`, { method: "DELETE" }),
-      accept: (payload) => sessionFrom("/invitations/accept", payload),
+      accept: async (payload) => {
+        // The answer set the session cookie, in place of any the browser had.
+        await request<{ set_up_due: boolean }>("/invitations/accept", {
+          method: "POST",
+          body: json(payload),
+          auth: { kind: "none" },
+        });
+        return { user: await me() };
+      },
     },
     aiNotice: {
       read: () => request<AiNotice>("/ai-notice"),

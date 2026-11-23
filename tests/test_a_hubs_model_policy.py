@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from course_work.models import Hub, ModelPolicy
 from course_work.services.ai.factory import Use
 from course_work.services.ai.model_giver import ModelRefused
-from tests.api import add_system_administrator, add_user, run_the_worker, security_events, signed_in
+from tests.api import add_system_administrator, add_user, auth_header, run_the_worker, security_events, signed_in, time_passes, token_of
 from tests.fakes import FakeProviders
 from tests.hubs import create_hub
 from tests.test_every_model_is_asked_of_one_module import ask
@@ -100,10 +100,10 @@ CLOUD_EMBEDDING = {"provider": "cloud", "name": "cloud-embedding"}
 
 async def _create(client, token: str, name: str = "Coffee", **models):
     """`token`'s user creates a hub named `name`, its own hub administrator, with `models`; the response."""
-    me = await client.get("/auth/me", headers={"Authorization": f"Bearer {token}"})
+    me = await client.get("/auth/me", headers=auth_header(token))
     return await client.post(
         "/hubs",
-        headers={"Authorization": f"Bearer {token}"},
+        headers=auth_header(token),
         json={"name": name, "hub_administrator_id": me.json()["id"], **models},
     )
 
@@ -206,7 +206,7 @@ async def test_an_embedding_model_the_policy_does_not_permit_or_not_registered_f
     hub = await _hub(client)
     before = await _creations(client)
 
-    refused = await _create(client, hub.admin["Authorization"].removeprefix("Bearer "), **models)
+    refused = await _create(client, token_of(hub.admin), **models)
 
     assert (refused.status_code, refused.json()["detail"]) == (400, detail)
     assert set(await _directory(hub)) == {"Starter Hub", "Tea"}
@@ -218,8 +218,8 @@ async def test_only_a_system_administrator_creates_a_hub_and_the_creation_record
 ):
     hub = await _hub(client)
     before = len(await _creations(client))
-    editor = hub.editor["Authorization"].removeprefix("Bearer ")
-    admin = hub.admin["Authorization"].removeprefix("Bearer ")
+    editor = token_of(hub.editor)
+    admin = token_of(hub.admin)
 
     refused = await _create(client, editor, policy="any_configured_provider", embedding_model=CLOUD_EMBEDDING)
     created = await _create(client, admin, policy="any_configured_provider", embedding_model=CLOUD_EMBEDDING)
@@ -354,7 +354,7 @@ async def test_a_hub_following_the_default_answers_by_a_new_default_and_one_that
     client,
 ):
     following = await _hub(client, policy="any_configured_provider")
-    token = following.admin["Authorization"].removeprefix("Bearer ")
+    token = token_of(following.admin)
     # Its hub administrator writes in it and asks.
     coffee = await create_hub(client, token, "Coffee", policy="any_configured_provider")
     by_name = HubOverHttp(client, coffee["id"], *[following.admin] * 3)
@@ -426,7 +426,7 @@ async def test_a_local_only_hub_whose_row_names_a_cloud_model_is_refused_by_the_
         embedding_provider="cloud",
         embedding_model="cloud-embedding",
     )
-    client.clock.pass_(hours=1)  # past the wait before the work is tried again
+    await time_passes(client, hours=1)  # past the wait before the work is tried again
     embedded = await client.worker.step()
     # The hub is without its embedding model: the version waits, the earlier one staying current.
     assert (embedded.state.value, embedded.failure) == ("queued", "the hub's embedding model is unavailable")
@@ -500,8 +500,8 @@ async def test_the_settings_are_refused_to_editors_and_viewers_non_members_and_a
     client,
 ):
     hub = await _hub(client)
-    outsider = signed_in(await add_user(client, "outsider@example.com"))
-    system_administrator = signed_in(await add_system_administrator(client, "other-admin@example.com"))
+    outsider = await signed_in(client, await add_user(client, "outsider@example.com"))
+    system_administrator = await signed_in(client, await add_system_administrator(client, "other-admin@example.com"))
 
     answers = {}
     for who, headers in [
@@ -578,14 +578,14 @@ async def test_a_save_that_changes_nothing_writes_no_record(client):
 async def test_a_real_change_of_the_answering_model_writes_one_record_with_before_after_and_who(client):
     hub = await _hub(client, policy="any_configured_provider")
 
-    client.clock.pass_(hours=1)
+    await time_passes(client, hours=1)
     await _change(hub, answering_model=CLOUD_ANSWERING)
 
     await _change(hub, answering_model=CLOUD_ANSWERING)
-    client.clock.pass_(hours=1)
+    await time_passes(client, hours=1)
     await _change(hub, answering_model=LOCAL_ANSWERING)
 
-    client.clock.pass_(hours=1)
+    await time_passes(client, hours=1)
     await _change(hub, answering_model="installation_default")
 
 
@@ -600,7 +600,7 @@ async def test_a_real_change_of_the_answering_model_writes_one_record_with_befor
 
 async def test_a_change_refused_by_the_policy_or_the_permission_check_writes_no_record(client):
     hub = await _hub(client)
-    outsider = signed_in(await add_user(client, "outsider@example.com"))
+    outsider = await signed_in(client, await add_user(client, "outsider@example.com"))
 
     refused = [
         await _change(hub, answering_model=CLOUD_ANSWERING),

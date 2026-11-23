@@ -14,7 +14,7 @@ from contextlib import asynccontextmanager
 
 from course_work.main import create_app
 from course_work.services.at_start import at_start
-from tests.api import run_the_worker
+from tests.api import run_the_worker, token_of
 from tests.fakes import FakeProviders
 from tests.hubs import create_hub
 from tests.test_a_hub_without_its_embedding_model import UNAVAILABLE, _refusals, _tea
@@ -29,7 +29,7 @@ CLOUD_EMBEDDING = {"provider": "cloud", "name": "cloud-embedding"}
 async def _hubs_answering_by_the_cloud(client) -> tuple[HubOverHttp, HubOverHttp]:
     """"Tea" and "Coffee" answer by the cloud's answering model, which they chose by name."""
     tea = await _hub(client, policy="any_configured_provider")
-    token = tea.admin["Authorization"].removeprefix("Bearer ")
+    token = token_of(tea.admin)
     created = await create_hub(client, token, "Coffee", policy="any_configured_provider")
     coffee = HubOverHttp(client, created["id"], tea.admin, tea.editor, tea.viewer)
     for hub in (tea, coffee):
@@ -144,7 +144,7 @@ async def test_the_wiki_starts_with_a_warning_while_a_hub_is_indexed_by_a_model_
     client, caplog
 ):
     hub = await _tea(client)
-    token = hub.admin["Authorization"].removeprefix("Bearer ")
+    token = token_of(hub.admin)
     coffee = await create_hub(client, token, "Coffee", policy="any_configured_provider", embedding_model=CLOUD_EMBEDDING)
     # An archived hub counts: it is brought back with the passages it has.
     archived = await client.post(f"/admin/hubs/{coffee['id']}/archive", headers=hub.admin)

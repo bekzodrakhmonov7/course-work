@@ -11,7 +11,7 @@ import { usePasswordRefusal } from "@/components/ui/use-password-refusal";
 import { PASSWORD_REFUSALS, refusedRequirement } from "@/lib/password-rule";
 
 /**
- * The signed-in user changes their own password. The session stays as it is.
+ * The signed-in user changes their own password. Every session of theirs ends; the server gives this browser a new one, so they stay signed in here.
  * Mount only while open; the fields reset by unmounting.
  */
 export function ChangePasswordModal({ onClose }: { onClose: () => void }) {

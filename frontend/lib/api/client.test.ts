@@ -15,7 +15,6 @@ function jsonResponse(body: unknown, init: ResponseInit = {}): Response {
 function makeClient(fetchMock: FetchMock, overrides: Partial<Parameters<typeof createApiClient>[0]> = {}) {
   const onUnauthorized = vi.fn();
   const client = createApiClient({
-    getToken: () => "tok-1",
     onUnauthorized,
     baseUrl: "/api",
     streamBaseUrl: "http://backend",
@@ -32,7 +31,7 @@ function lastRequest(fetchMock: FetchMock): { url: string; init: RequestInit } {
 }
 
 describe("createApiClient: requests", () => {
-  it("adds the Bearer header and JSON content type for session requests", async () => {
+  it("sends the session cookie and the JSON content type, and no Authorization header", async () => {
     const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(jsonResponse({ id: "h1" }));
     const { client } = makeClient(fetchMock);
 
@@ -41,10 +40,9 @@ describe("createApiClient: requests", () => {
     const { url, init } = lastRequest(fetchMock);
     expect(url).toBe("/api/hubs");
     expect(init.method).toBe("POST");
-    expect(init.headers).toMatchObject({
-      Authorization: "Bearer tok-1",
-      "Content-Type": "application/json",
-    });
+    expect(init.credentials).toBe("include");
+    expect(init.headers).toMatchObject({ "Content-Type": "application/json" });
+    expect((init.headers as Record<string, string>).Authorization).toBeUndefined();
     expect(init.body).toBe(JSON.stringify({ name: "Docs", hub_administrator_id: "u1" }));
   });
 
@@ -69,7 +67,7 @@ describe("createApiClient: requests", () => {
 
     const { url, init } = lastRequest(fetchMock);
     expect(url).toBe("/api/hubs/h1/pages/p1/attachments/a1/download");
-    expect(init.headers).toMatchObject({ Authorization: "Bearer tok-1" });
+    expect(init.credentials).toBe("include");
     expect(blob.type).toBe("image/png");
     expect(blob.size).toBe("png bytes".length);
   });
@@ -82,7 +80,7 @@ describe("createApiClient: requests", () => {
 
     const { url, init } = lastRequest(fetchMock);
     expect(url).toBe("/api/hubs/h1/pages/p1/attachments");
-    expect(init.headers).toMatchObject({ Authorization: "Bearer tok-1" });
+    expect(init.credentials).toBe("include");
   });
 
   it("lists an attachment's versions with the session", async () => {
@@ -94,7 +92,7 @@ describe("createApiClient: requests", () => {
 
     const { url, init } = lastRequest(fetchMock);
     expect(url).toBe("/api/hubs/h1/pages/p1/attachments/a1/versions");
-    expect(init.headers).toMatchObject({ Authorization: "Bearer tok-1" });
+    expect(init.credentials).toBe("include");
   });
 
   it("deletes an attachment with the session", async () => {
@@ -106,7 +104,7 @@ describe("createApiClient: requests", () => {
     const { url, init } = lastRequest(fetchMock);
     expect(url).toBe("/api/hubs/h1/pages/p1/attachments/a1");
     expect(init.method).toBe("DELETE");
-    expect(init.headers).toMatchObject({ Authorization: "Bearer tok-1" });
+    expect(init.credentials).toBe("include");
   });
 
   it("fetches the bytes of one attachment version with the session, as a blob", async () => {
@@ -119,7 +117,7 @@ describe("createApiClient: requests", () => {
 
     const { url, init } = lastRequest(fetchMock);
     expect(url).toBe("/api/hubs/h1/pages/p1/attachments/a1/versions/2/download");
-    expect(init.headers).toMatchObject({ Authorization: "Bearer tok-1" });
+    expect(init.credentials).toBe("include");
     expect(blob.type).toBe("application/pdf");
   });
 
@@ -134,7 +132,7 @@ describe("createApiClient: requests", () => {
     const { url, init } = lastRequest(fetchMock);
     expect(url).toBe("/api/hubs/h1/pages/p1/attachments/a1/versions/av3/try-again");
     expect(init.method).toBe("POST");
-    expect(init.headers).toMatchObject({ Authorization: "Bearer tok-1" });
+    expect(init.credentials).toBe("include");
   });
 
   it("reads the hub's needs attention list and takes a version off it with the session", async () => {
@@ -148,7 +146,7 @@ describe("createApiClient: requests", () => {
     const { url, init } = lastRequest(fetchMock);
     expect(url).toBe("/api/hubs/h1/needs-attention/v2");
     expect(init.method).toBe("DELETE");
-    expect(init.headers).toMatchObject({ Authorization: "Bearer tok-1" });
+    expect(init.credentials).toBe("include");
   });
 
   it("reads the hub's gap report with the session", async () => {
@@ -158,7 +156,7 @@ describe("createApiClient: requests", () => {
     expect(await client.gapReport.read("h1")).toEqual([]);
     const { url, init } = lastRequest(fetchMock);
     expect(url).toBe("/api/hubs/h1/gap-report");
-    expect(init.headers).toMatchObject({ Authorization: "Bearer tok-1" });
+    expect(init.credentials).toBe("include");
   });
 
   it("reads the hub's question records with the session and only the filters given", async () => {
@@ -169,7 +167,7 @@ describe("createApiClient: requests", () => {
     expect(await client.questionRecords.list("h1")).toEqual(page);
     const { url, init } = lastRequest(fetchMock);
     expect(url).toBe("/api/hubs/h1/question-records");
-    expect(init.headers).toMatchObject({ Authorization: "Bearer tok-1" });
+    expect(init.credentials).toBe("include");
 
     await client.questionRecords.list("h1", { end: "not_found", from: "2026-11-01", to: undefined, page: 2 });
     expect(lastRequest(fetchMock).url).toBe("/api/hubs/h1/question-records?end=not_found&from=2026-11-01&page=2");
@@ -193,7 +191,7 @@ describe("createApiClient: requests", () => {
     expect(blob.type).toMatch(/^text\/csv/);
     const { url, init } = lastRequest(fetchMock);
     expect(url).toBe("/api/hubs/h1/question-records/export?format=csv");
-    expect(init.headers).toMatchObject({ Authorization: "Bearer tok-1" });
+    expect(init.credentials).toBe("include");
   });
 
   it("approves a held version and rejects one with a note, with the session", async () => {
@@ -203,7 +201,7 @@ describe("createApiClient: requests", () => {
     await expect(client.needsAttention.approve("h1", "v2")).resolves.toBeUndefined();
     expect(lastRequest(fetchMock)).toMatchObject({
       url: "/api/hubs/h1/needs-attention/v2/approve",
-      init: { method: "POST", headers: { Authorization: "Bearer tok-1" } },
+      init: { method: "POST", credentials: "include" },
     });
     await expect(client.needsAttention.reject("h1", "v3", "Quote it instead.")).resolves.toBeUndefined();
     const { url, init } = lastRequest(fetchMock);
@@ -225,7 +223,7 @@ describe("createApiClient: requests", () => {
     const { url, init } = lastRequest(fetchMock);
     expect(url).toBe("/api/admin/indexing/hurry");
     expect(init.method).toBe("POST");
-    expect(init.headers).toMatchObject({ Authorization: "Bearer tok-1" });
+    expect(init.credentials).toBe("include");
   });
 
   it("returns undefined for 204 responses", async () => {
@@ -252,16 +250,30 @@ describe("createApiClient: requests", () => {
       ["/api/invitations/i1", "DELETE"],
     ]);
     for (const [, init] of fetchMock.mock.calls) {
-      expect(init?.headers).toMatchObject({ Authorization: "Bearer tok-1" });
+      expect(init?.credentials).toBe("include");
     }
   });
 
-  it("rejects with an unauthorized ApiError when there is no session token", async () => {
-    const fetchMock = vi.fn<typeof fetch>();
-    const { client, onUnauthorized } = makeClient(fetchMock, { getToken: () => null });
+  it("asks the server whether there is a session: a 401 from who-am-I is unauthorized and ends the session here", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(jsonResponse({ detail: "Not signed in" }, { status: 401 }));
+    const { client, onUnauthorized } = makeClient(fetchMock);
 
-    await expect(client.hubs.list()).rejects.toMatchObject({ kind: "unauthorized", status: 401 });
-    expect(fetchMock).not.toHaveBeenCalled();
+    await expect(client.auth.me()).rejects.toMatchObject({ kind: "unauthorized", status: 401 });
+    const { url, init } = lastRequest(fetchMock);
+    expect(url).toBe("/api/auth/me");
+    expect(init.credentials).toBe("include");
+    expect(onUnauthorized).toHaveBeenCalledTimes(1);
+  });
+
+  it("signs out with the session cookie, and resolves on the empty answer", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 204 }));
+    const { client, onUnauthorized } = makeClient(fetchMock);
+
+    await expect(client.auth.signOut()).resolves.toBeUndefined();
+    const { url, init } = lastRequest(fetchMock);
+    expect(url).toBe("/api/auth/sign-out");
+    expect(init.method).toBe("POST");
+    expect(init.credentials).toBe("include");
     expect(onUnauthorized).not.toHaveBeenCalled();
   });
 });
@@ -471,7 +483,7 @@ describe("createApiClient: errors", () => {
     expect(onUnauthorized).not.toHaveBeenCalled();
   });
 
-  it("changes the password with the session's token and names no user", async () => {
+  it("changes the password with the session and names no user", async () => {
     const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 204 }));
     const { client } = makeClient(fetchMock);
 
@@ -480,7 +492,7 @@ describe("createApiClient: errors", () => {
     const { url, init } = lastRequest(fetchMock);
     expect(url).toBe("/api/auth/password");
     expect(init.method).toBe("POST");
-    expect((init.headers as Record<string, string>).Authorization).toBe("Bearer tok-1");
+    expect(init.credentials).toBe("include");
     expect(JSON.parse(init.body as string)).toEqual({
       current_password: "the-old-password",
       new_password: "copper-window-harvest",
@@ -521,31 +533,33 @@ describe("createApiClient: errors", () => {
 });
 
 describe("createApiClient: auth", () => {
-  it("signIn exchanges credentials for a token, then loads the user with that token", async () => {
+  it("signIn sends the credentials, whose answer sets the session cookie, then loads the user with that cookie", async () => {
     const fetchMock = vi
       .fn<typeof fetch>()
-      .mockResolvedValueOnce(jsonResponse({ access_token: "fresh", token_type: "bearer" }))
+      .mockResolvedValueOnce(jsonResponse({ set_up_due: false, recovery_codes_left: null, remembered_browser_token: null }))
       .mockResolvedValueOnce(jsonResponse({ id: "u1", email: "a@b.c", role: "user" }));
-    const { client } = makeClient(fetchMock, { getToken: () => null });
+    const { client } = makeClient(fetchMock);
 
     const result = await client.auth.signIn({ email: "a@b.c", password: "secret" });
 
-    expect(result.token).toBe("fresh");
+    expect(result).not.toHaveProperty("token");
     expect(result.user).toMatchObject({ id: "u1" });
     const [tokenCall, meCall] = fetchMock.mock.calls;
     expect(String(tokenCall[0])).toBe("/api/auth/token");
     expect(tokenCall[1]?.headers).toMatchObject({ "Content-Type": "application/x-www-form-urlencoded" });
     expect(String(tokenCall[1]?.body)).toBe("username=a%40b.c&password=secret");
+    expect(tokenCall[1]?.credentials).toBe("include");
     expect(String(meCall[0])).toBe("/api/auth/me");
-    expect(meCall[1]?.headers).toMatchObject({ Authorization: "Bearer fresh" });
+    expect(meCall[1]?.credentials).toBe("include");
+    expect((meCall[1]?.headers as Record<string, string>).Authorization).toBeUndefined();
   });
 
   it("signIn sends the code from the authenticator together with the address and the password", async () => {
     const fetchMock = vi
       .fn<typeof fetch>()
-      .mockResolvedValueOnce(jsonResponse({ access_token: "fresh", token_type: "bearer" }))
+      .mockResolvedValueOnce(jsonResponse({ set_up_due: false }))
       .mockResolvedValueOnce(jsonResponse({ id: "u1", email: "a@b.c", role: "user" }));
-    const { client } = makeClient(fetchMock, { getToken: () => null });
+    const { client } = makeClient(fetchMock);
 
     await client.auth.signIn({ email: "a@b.c", password: "secret", code: "123456" });
 
@@ -564,25 +578,24 @@ describe("createApiClient: auth", () => {
     expect(onUnauthorized).not.toHaveBeenCalled();
   });
 
-  it("in a set-up session begins set-up without a password, and completing gives the token of the ordinary session", async () => {
+  it("in a set-up session begins set-up without a password, and completing gives the recovery codes alone", async () => {
     const setUp = { secret: "JBSWY3DP", otpauth_uri: "otpauth://totp/Wiki:a%40b.c?secret=JBSWY3DP&issuer=Wiki" };
     const fetchMock = vi
       .fn<typeof fetch>()
       .mockResolvedValueOnce(jsonResponse(setUp))
-      .mockResolvedValueOnce(jsonResponse({ recovery_codes: ["AAAA-BBBB-CCCC-DDDD"], access_token: "ordinary" }));
+      .mockResolvedValueOnce(jsonResponse({ recovery_codes: ["AAAA-BBBB-CCCC-DDDD"] }));
     const { client } = makeClient(fetchMock);
 
     expect(await client.auth.beginAuthenticatorSetUp()).toEqual(setUp);
     expect(await client.auth.completeAuthenticatorSetUp("123456")).toEqual({
       recoveryCodes: ["AAAA-BBBB-CCCC-DDDD"],
-      token: "ordinary",
     });
 
     const [begin, complete] = fetchMock.mock.calls;
     expect(JSON.parse(begin[1]?.body as string)).toEqual({});
     expect(String(complete[0])).toBe("/api/auth/authenticator/confirm");
     expect(JSON.parse(complete[1]?.body as string)).toEqual({ code: "123456" });
-    expect((complete[1]?.headers as Record<string, string>).Authorization).toBe("Bearer tok-1");
+    expect(complete[1]?.credentials).toBe("include");
   });
 
   it("a refusal of a set-up session keeps its code and ends no session", async () => {
@@ -718,7 +731,7 @@ describe("createApiClient: auth", () => {
     await expect(client.auth.signIn({ email: "a@b.c", password: "secret" })).rejects.toMatchObject({ rememberedBrowserDays: null });
   });
 
-  it("begins and completes the set-up of an authenticator with the session's token", async () => {
+  it("begins and completes the set-up of an authenticator with the session", async () => {
     const setUp = { secret: "JBSWY3DP", otpauth_uri: "otpauth://totp/Wiki:a%40b.c?secret=JBSWY3DP&issuer=Wiki" };
     const fetchMock = vi
       .fn<typeof fetch>()
@@ -739,7 +752,7 @@ describe("createApiClient: auth", () => {
     expect(JSON.parse(complete[1]?.body as string)).toEqual({ code: "123456" });
     for (const [, init] of [begin, complete]) {
       expect(init?.method).toBe("POST");
-      expect(init?.headers).toMatchObject({ Authorization: "Bearer tok-1" });
+      expect(init?.credentials).toBe("include");
     }
   });
 
@@ -747,11 +760,11 @@ describe("createApiClient: auth", () => {
     const user = { id: "u1", email: "a@b.c", role: "user" };
     const fetchMock = vi
       .fn<typeof fetch>()
-      .mockResolvedValueOnce(jsonResponse({ access_token: "fresh", token_type: "bearer", recovery_codes_left: 0 }))
+      .mockResolvedValueOnce(jsonResponse({ set_up_due: false, recovery_codes_left: 0 }))
       .mockResolvedValueOnce(jsonResponse(user))
-      .mockResolvedValueOnce(jsonResponse({ access_token: "fresh", token_type: "bearer", recovery_codes_left: null }))
+      .mockResolvedValueOnce(jsonResponse({ set_up_due: false, recovery_codes_left: null }))
       .mockResolvedValueOnce(jsonResponse(user));
-    const { client } = makeClient(fetchMock, { getToken: () => null });
+    const { client } = makeClient(fetchMock);
 
     expect((await client.auth.signIn({ email: "a@b.c", password: "secret", code: "AAAA-BBBB-CCCC-DDDD" })).recoveryCodesLeft).toBe(0);
     expect((await client.auth.signIn({ email: "a@b.c", password: "secret", code: "123456" })).recoveryCodesLeft).toBeUndefined();
@@ -767,7 +780,7 @@ describe("createApiClient: auth", () => {
     expect(String(url)).toBe("/api/auth/authenticator/recovery-codes");
     expect(init?.method).toBe("POST");
     expect(JSON.parse(init?.body as string)).toEqual({ password: "the-password", code: "123456" });
-    expect(init?.headers).toMatchObject({ Authorization: "Bearer tok-1" });
+    expect(init?.credentials).toBe("include");
   });
 
   it("begins a move of the authenticator and turns it off with the password, a code and the session's token", async () => {
@@ -788,11 +801,11 @@ describe("createApiClient: auth", () => {
     expect(JSON.parse(turnOff[1]?.body as string)).toEqual({ password: "the-password", code: "654321" });
     for (const [, init] of [move, turnOff]) {
       expect(init?.method).toBe("POST");
-      expect(init?.headers).toMatchObject({ Authorization: "Bearer tok-1" });
+      expect(init?.credentials).toBe("include");
     }
   });
 
-  it("resets another user's authenticator with the session's token and no body", async () => {
+  it("resets another user's authenticator with the session and no body", async () => {
     const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(new Response(null, { status: 204 }));
     const { client } = makeClient(fetchMock);
 
@@ -802,21 +815,21 @@ describe("createApiClient: auth", () => {
     expect(String(url)).toBe("/api/users/u2/authenticator/reset");
     expect(init?.method).toBe("POST");
     expect(init?.body).toBeUndefined();
-    expect(init?.headers).toMatchObject({ Authorization: "Bearer tok-1" });
+    expect(init?.credentials).toBe("include");
   });
 
   it("signIn asks to remember the browser and sends the browser's token, and returns the token the server gives", async () => {
     const fetchMock = vi
       .fn<typeof fetch>()
       .mockResolvedValueOnce(
-        jsonResponse({ access_token: "fresh", token_type: "bearer", remembered_browser_token: "new-browser" })
+        jsonResponse({ set_up_due: false, remembered_browser_token: "new-browser" })
       )
       .mockResolvedValueOnce(jsonResponse({ id: "u1", email: "a@b.c", role: "user" }))
       .mockResolvedValueOnce(
-        jsonResponse({ access_token: "fresh", token_type: "bearer", remembered_browser_token: null })
+        jsonResponse({ set_up_due: false, remembered_browser_token: null })
       )
       .mockResolvedValueOnce(jsonResponse({ id: "u1", email: "a@b.c", role: "user" }));
-    const { client } = makeClient(fetchMock, { getToken: () => null });
+    const { client } = makeClient(fetchMock);
 
     const remembered = await client.auth.signIn({ email: "a@b.c", password: "secret", code: "123456", remember_browser: true });
     const later = await client.auth.signIn({ email: "a@b.c", password: "secret", remembered_browser_token: "new-browser" });
@@ -831,7 +844,7 @@ describe("createApiClient: auth", () => {
     expect(later.rememberedBrowserToken).toBeUndefined();
   });
 
-  it("forgets the signed-in user's remembered browsers with the session's token and nothing else", async () => {
+  it("forgets the signed-in user's remembered browsers with the session and nothing else", async () => {
     const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(new Response(null, { status: 204 }));
     const { client } = makeClient(fetchMock);
 
@@ -841,27 +854,27 @@ describe("createApiClient: auth", () => {
     expect(String(url)).toBe("/api/auth/remembered-browsers");
     expect(init?.method).toBe("DELETE");
     expect(init?.body).toBeUndefined();
-    expect(init?.headers).toMatchObject({ Authorization: "Bearer tok-1" });
+    expect(init?.credentials).toBe("include");
   });
 
-  it("accepting an invitation sends no session, even when one exists, then loads the new user with the token it got", async () => {
+  it("accepting an invitation, whose answer sets the session cookie, then loads the new user with that cookie", async () => {
     const fetchMock = vi
       .fn<typeof fetch>()
-      .mockResolvedValueOnce(jsonResponse({ access_token: "fresh", token_type: "bearer" }))
+      .mockResolvedValueOnce(jsonResponse({ set_up_due: false }))
       .mockResolvedValueOnce(jsonResponse({ id: "u2", email: "nina@example.com", role: "user" }));
-    const { client } = makeClient(fetchMock, { getToken: () => "someone-elses" });
+    const { client } = makeClient(fetchMock);
     const payload = { token: "link-token", full_name: "Nina Novak", password: "a-long-enough-password" };
 
     const result = await client.invitations.accept(payload);
 
-    expect(result).toMatchObject({ token: "fresh", user: { id: "u2" } });
+    expect(result).toEqual({ user: { id: "u2", email: "nina@example.com", role: "user" } });
     const [acceptCall, meCall] = fetchMock.mock.calls;
     expect(String(acceptCall[0])).toBe("/api/invitations/accept");
     expect(acceptCall[1]?.method).toBe("POST");
     expect(acceptCall[1]?.body).toBe(JSON.stringify(payload));
-    expect((acceptCall[1]?.headers as Record<string, string>).Authorization).toBeUndefined();
+    expect(acceptCall[1]?.credentials).toBe("include");
     expect(String(meCall[0])).toBe("/api/auth/me");
-    expect(meCall[1]?.headers).toMatchObject({ Authorization: "Bearer fresh" });
+    expect(meCall[1]?.credentials).toBe("include");
   });
 
   it("an invitation link that is no longer valid is the kind 'gone', with the backend's sentence", async () => {
@@ -877,9 +890,9 @@ describe("createApiClient: auth", () => {
     expect(onUnauthorized).not.toHaveBeenCalled();
   });
 
-  it("asking for a reset link sends the address and no session, and resolves on the empty answer", async () => {
+  it("asking for a reset link sends the address, and resolves on the empty answer", async () => {
     const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 204 }));
-    const { client } = makeClient(fetchMock, { getToken: () => "someone-elses" });
+    const { client } = makeClient(fetchMock);
 
     await expect(client.auth.requestPasswordReset("nina@example.com")).resolves.toBeUndefined();
 
@@ -890,9 +903,9 @@ describe("createApiClient: auth", () => {
     expect((call[1]?.headers as Record<string, string>).Authorization).toBeUndefined();
   });
 
-  it("asking for an unlock link sends the address as typed and no session, and resolves on the empty answer", async () => {
+  it("asking for an unlock link sends the address as typed, and resolves on the empty answer", async () => {
     const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 204 }));
-    const { client } = makeClient(fetchMock, { getToken: () => "someone-elses" });
+    const { client } = makeClient(fetchMock);
 
     await expect(client.auth.requestUnlockLink("Nina@example.com")).resolves.toBeUndefined();
 
@@ -903,9 +916,9 @@ describe("createApiClient: auth", () => {
     expect((call[1]?.headers as Record<string, string>).Authorization).toBeUndefined();
   });
 
-  it("using an unlock link sends its token and no session, even when one exists, and resolves on the empty answer", async () => {
+  it("using an unlock link sends its token, and resolves on the empty answer", async () => {
     const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 204 }));
-    const { client } = makeClient(fetchMock, { getToken: () => "someone-elses" });
+    const { client } = makeClient(fetchMock);
 
     await expect(client.auth.unlock("link-token")).resolves.toBeUndefined();
 
@@ -916,14 +929,14 @@ describe("createApiClient: auth", () => {
     expect((call[1]?.headers as Record<string, string>).Authorization).toBeUndefined();
   });
 
-  it("using a reset link sends no session, even when one exists, and gets none", async () => {
+  it("using a reset link loads no user", async () => {
     const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(new Response(null, { status: 204 }));
-    const { client } = makeClient(fetchMock, { getToken: () => "someone-elses" });
+    const { client } = makeClient(fetchMock);
     const payload = { token: "link-token", password: "a-long-enough-password" };
 
     await expect(client.auth.resetPassword(payload)).resolves.toBeUndefined();
 
-    // One call: no user is loaded, as there is no session to load one with.
+    // One call: no user is loaded, as the link gives no session.
     const [resetCall] = fetchMock.mock.calls;
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(String(resetCall[0])).toBe("/api/auth/password-reset/confirm");
@@ -981,7 +994,9 @@ describe("createApiClient: chat streaming", () => {
     ]);
     const { url, init } = lastRequest(fetchMock);
     expect(url).toBe("http://backend/chat/sessions/s1/messages");
-    expect(init.headers).toMatchObject({ Accept: "text/event-stream", Authorization: "Bearer tok-1" });
+    expect(init.headers).toMatchObject({ Accept: "text/event-stream" });
+    // The stream base URL is another origin: the session cookie goes along all the same.
+    expect(init.credentials).toBe("include");
   });
 
   it("rejects before yielding when the stream request fails", async () => {

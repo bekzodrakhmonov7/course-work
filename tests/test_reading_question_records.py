@@ -167,7 +167,7 @@ async def test_only_a_hub_administrator_of_the_hub_reads_its_records(client: Wik
 
     answers = {}
     for user in (other_admin, editor, viewer, stranger, system_outsider):
-        response = await client.get(RECORDS.format(hub_id), headers=signed_in(user))
+        response = await client.get(RECORDS.format(hub_id), headers=await signed_in(client, user))
         answers[user["email"]] = (response.status_code, response.json()["detail"])
 
     # The hub administrator is the first system administrator, who made the hub.

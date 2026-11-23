@@ -582,13 +582,14 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     }
     return user;
   };
-  // A set-up session has a token of its own, as the server marks its token.
-  const SET_UP_TOKEN = "fake-set-up-token-";
-  /** Opens the user's session, a set-up session where one is due, and answers as sign-in does. */
+  /**
+   * Opens the user's session in place of the one the browser had, a set-up session where one is due,
+   * and answers as sign-in does. `currentUser` and `setUpSession` stand for the browser's session cookie.
+   */
   const sessionOf = (user: UserPublic) => {
     state.currentUser = user;
     state.setUpSession = state.requirement === "required" && !user.has_authenticator;
-    return { token: `${state.setUpSession ? SET_UP_TOKEN : "fake-token-"}${user.id}`, user: whoAmI(user) };
+    return { user: whoAmI(user) };
   };
   /** The user as "who am I" shows them: with what their session and the wiki ask of them. */
   const whoAmI = (user: UserPublic): Me => ({
@@ -1350,13 +1351,11 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         delete state.failedSignIns[address];
         return { ...sessionOf(user), recoveryCodesLeft, rememberedBrowserToken };
       },
-      me: async (token) => {
-        const setUpSession = token.startsWith(SET_UP_TOKEN);
-        const user = state.users.find((u) => token === `${setUpSession ? SET_UP_TOKEN : "fake-token-"}${u.id}`);
-        if (!user) throw new ApiError("Authentication required", 401);
-        state.currentUser = user;
-        state.setUpSession = setUpSession;
-        return whoAmI(user);
+      me: async () => whoAmI(requireSignedIn()),
+      // Works without a session too.
+      signOut: async () => {
+        state.currentUser = null;
+        state.setUpSession = false;
       },
       changePassword: async ({ current_password, new_password }) => {
         const user = requireUser();
@@ -1405,8 +1404,9 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         // After a move, as the backend does.
         delete state.rememberedBrowsers[user.id];
         const recoveryCodes = issueRecoveryCodes(user);
-        // A set-up session gets the ordinary session with them: what it was opened for is done.
-        return { recoveryCodes, token: state.setUpSession ? sessionOf(user).token : undefined };
+        // A set-up session is replaced by the ordinary session: what it was opened for is done.
+        if (state.setUpSession) sessionOf(user);
+        return { recoveryCodes };
       },
       newRecoveryCodes: async ({ password, code }) => issueRecoveryCodes(requireUserProving(password, code)),
       beginAuthenticatorMove: async ({ password, code }) => {
@@ -1462,6 +1462,11 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         delete state.failedSignIns[user.email.toLowerCase()];
         delete state.rememberedBrowsers[user.id];
         state.signInPassword = password;
+        // As the backend does: every session of the user ends, this browser's among them.
+        if (state.currentUser?.id === user.id) {
+          state.currentUser = null;
+          state.setUpSession = false;
+        }
       },
     },
     hubs: {
