@@ -21,7 +21,7 @@ class OnePassageIndex:
         self.nearest = nearest
         self.model_giver = model_giver
 
-    async def search(self, query, hub_ids, *, asker=None):
+    async def search(self, query, hub_ids, *, asker=None, chat_session=None):
         embedding = await self.model_giver.model(hub_ids[0], Use.embedding)
         passage = Passage(
             id=uuid.uuid4(), page_id=uuid.uuid4(), hub_id=hub_ids[0], attachment_id=None,

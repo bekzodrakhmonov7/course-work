@@ -29,7 +29,7 @@ LEAVE, TRAVEL = passage("Leave is 25 days a year."), passage("Travel is booked b
 class TwoPassagesIndex:
     """Finds the same two passages for every question, near enough for any closeness limit."""
 
-    async def search(self, query, hub_ids, *, asker=None):
+    async def search(self, query, hub_ids, *, asker=None, chat_session=None):
         return Found([LEAVE, TRAVEL], nearest=0.2, by_words=False, closeness_limit=None)
 
 

@@ -8,6 +8,10 @@ migrations and the wiki's own commands connect as `wiki_owner`, who owns the tab
 - **Who asks.** A session of the API acting for a signed-in person says so with `act_for`; from then on each of its
   transactions starts by telling the database (`wiki.asker`), and the rules of the hubs' tables admit only what that
   person's memberships open. A transaction that names nobody sees no hub's content at all.
+- **Where the question is asked.** The search for a question's passages also says in which of the asker's chat
+  sessions it is asked (`asking_in`, `wiki.chat_session`): the rule of the passages admits only those of that chat
+  session's hub, so a member of two hubs never gets the other hub's passages, whatever the application's filter says
+  (SR-04). A search that names no chat session finds no passage.
 - **Upkeep.** A few acts of the wiki cross hubs without anyone's membership: a system administrator archiving a hub
   or asking for a rebuild, the usage summed over every hub, deleted pages erased once their time is up. Each does it
   inside `upkeep`, which switches its transaction to the role `wiki_upkeep` and back. The places that may are listed
@@ -83,9 +87,10 @@ async def refuse_an_unbound_account(sessions: async_sessionmaker[AsyncSession]) 
         )
 
 
-# ----- who asks -----
+# ----- who asks, and where -----
 
 _ASKER = "wiki_asker"
+_CHAT_SESSION = "wiki_chat_session"
 
 
 async def act_for(session: AsyncSession, user_id: UUID) -> None:
@@ -100,9 +105,23 @@ def asker_of(session: AsyncSession) -> UUID | None:
     return session.sync_session.info.get(_ASKER)
 
 
+async def asking_in(session: AsyncSession, chat_session_id: UUID) -> None:
+    """From now on `session` searches for a question asked in the chat session `chat_session_id`: this transaction and
+    every later one tells the database so, and only passages of that chat session's hub are found."""
+    session.sync_session.info[_CHAT_SESSION] = chat_session_id
+    if session.in_transaction():
+        await session.execute(_tell_chat_session(chat_session_id))
+
+
 def _tell_asker(user_id: UUID):
     # Local to the transaction: a pooled connection never carries it to the next borrower.
     return text("SELECT set_config('wiki.asker', :asker, true)").bindparams(asker=str(user_id))
+
+
+def _tell_chat_session(chat_session_id: UUID):
+    return text("SELECT set_config('wiki.chat_session', :chat_session, true)").bindparams(
+        chat_session=str(chat_session_id)
+    )
 
 
 @event.listens_for(Session, "after_begin")
@@ -110,6 +129,9 @@ def _told_at_begin(session: Session, transaction, connection) -> None:
     user_id = session.info.get(_ASKER)
     if user_id is not None:
         connection.execute(_tell_asker(user_id))
+    chat_session_id = session.info.get(_CHAT_SESSION)
+    if chat_session_id is not None:
+        connection.execute(_tell_chat_session(chat_session_id))
 
 
 # ----- upkeep -----

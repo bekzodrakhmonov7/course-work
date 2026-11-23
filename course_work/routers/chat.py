@@ -160,7 +160,7 @@ async def stream_chat_response(
             search_index=search_index,
             session=session,
             query=user_message.content,
-            hub_id=chat_session.hub_id,
+            chat_session=chat_session,
         )
         record.search_ms = _ms_since(searching)
         record.found = [passage.recorded() for passage in passages]

@@ -6,6 +6,7 @@ account: what it must find, and what it must be refused even though the applicat
 
 import ast
 import uuid
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -13,7 +14,14 @@ import pytest
 from sqlalchemy import select, text, update
 from sqlalchemy.exc import DBAPIError
 
-from course_work.database import UPKEEP_CALLERS, Base, UnboundAccount, act_for, refuse_an_unbound_account
+from course_work.database import (
+    UPKEEP_CALLERS,
+    Base,
+    UnboundAccount,
+    act_for,
+    asking_in,
+    refuse_an_unbound_account,
+)
 from course_work.models import (
     ChatSession,
     Deletion,
@@ -49,25 +57,57 @@ async def _member(sessions, hub_id: uuid.UUID, user_id: uuid.UUID, role: HubRole
         await session.commit()
 
 
-async def _texts_as(sessions, account: str, asker: uuid.UUID | None, statement: str = "SELECT content FROM page_chunks"):
+async def _texts_as(
+    sessions,
+    account: str,
+    asker: uuid.UUID | None,
+    statement: str = "SELECT content FROM page_chunks",
+    *,
+    chat_session: uuid.UUID | None = None,
+):
     async with sessions_as(sessions, account)() as session:
         if asker is not None:
             await act_for(session, asker)
+        if chat_session is not None:
+            await asking_in(session, chat_session)
         return sorted(row[0] for row in await session.execute(text(statement)))
 
 
+@dataclass
+class Leaky:
+    asker: uuid.UUID
+    # The asker's chat session in "Theirs", where the question is asked; another of theirs in "Also theirs"; and a
+    # stranger's in "Theirs".
+    chat: uuid.UUID
+    chat_elsewhere: uuid.UUID
+    strangers_chat: uuid.UUID
+    every_hub: list[uuid.UUID]
+
+
+async def _chat(sessions, user_id: uuid.UUID, hub_id: uuid.UUID) -> uuid.UUID:
+    async with sessions() as session:
+        chat = ChatSession(user_id=user_id, hub_id=hub_id)
+        session.add(chat)
+        await session.commit()
+        return chat.id
+
+
 @pytest.fixture
-async def leaky(sessions):
-    """Passages of every kind the API must never be given: of a hub the asker is not a member of, of an archived hub
-    they are a member of, of a deleted page and of a version no longer current; and one it must: of a current version
-    of a page in view of a hub of theirs. Indexed by the worker, under its account."""
+async def leaky(sessions) -> Leaky:
+    """Passages of every kind a question asked in the hub "Theirs" must never be given: of a hub the asker is not a
+    member of, of another hub they are a member of, of an archived hub they are a member of, of a deleted page and of a
+    version no longer current; and one it must: of a current version of a page in view of "Theirs". Indexed by the
+    worker, under its account."""
     worker_index = make_search_index(sessions_as(sessions, "worker"))
-    asker = await _user(sessions)
-    theirs, others, archived = await add_hub(sessions, "Theirs"), await add_hub(sessions, "Others"), await add_hub(sessions, "Archived")
-    await _member(sessions, theirs, asker)
-    await _member(sessions, archived, asker)
+    asker, stranger = await _user(sessions), await _user(sessions, "stranger@example.com")
+    theirs, also_theirs = await add_hub(sessions, "Theirs"), await add_hub(sessions, "Also theirs")
+    others, archived = await add_hub(sessions, "Others"), await add_hub(sessions, "Archived")
+    for hub_id in (theirs, also_theirs, archived):
+        await _member(sessions, hub_id, asker)
+    await _member(sessions, theirs, stranger)
     pages = {
         "tea current": theirs,
+        "tea of their other hub": also_theirs,
         "tea of another hub": others,
         "tea of an archived hub": archived,
         "tea of a deleted page": theirs,
@@ -93,37 +133,53 @@ async def leaky(sessions):
         await session.flush()
         await session.execute(update(Page).where(Page.id == page_id).values(current_version_id=newer.id))
         await session.commit()
-    assert len(await _texts_as(sessions, "owner", None)) == 5
-    return asker, [theirs, others, archived]
+    assert len(await _texts_as(sessions, "owner", None)) == 6
+    return Leaky(
+        asker=asker,
+        chat=await _chat(sessions, asker, theirs),
+        chat_elsewhere=await _chat(sessions, asker, also_theirs),
+        strangers_chat=await _chat(sessions, stranger, theirs),
+        every_hub=[theirs, also_theirs, others, archived],
+    )
 
 
-async def test_the_apis_account_reads_no_passage_unless_told_who_asks(sessions, leaky):
+async def test_the_apis_account_reads_no_passage_unless_told_who_asks_and_where(sessions, leaky):
     assert await _texts_as(sessions, "api", None) == []
+    assert await _texts_as(sessions, "api", None, chat_session=leaky.chat) == []
+    # A member of every hub with passages in view, but asking nowhere.
+    assert await _texts_as(sessions, "api", leaky.asker) == []
 
 
-async def test_the_apis_account_reads_only_current_passages_of_pages_in_view_of_the_askers_hubs(sessions, leaky):
-    asker, _ = leaky
+async def test_the_apis_account_reads_only_current_passages_in_view_of_the_hub_the_question_is_asked_in(
+    sessions, leaky
+):
     # No filter of the application's: every passage the database holds is asked for.
-    assert await _texts_as(sessions, "api", asker) == ["tea current"]
+    assert await _texts_as(sessions, "api", leaky.asker, chat_session=leaky.chat) == ["tea current"]
+    assert await _texts_as(sessions, "api", leaky.asker, chat_session=leaky.chat_elsewhere) == ["tea of their other hub"]
 
 
-async def test_a_search_told_to_look_in_every_hub_finds_only_what_the_asker_may_read(sessions, leaky):
-    """The leakage test of Section 2.11: the application's hub filter is wrong (it names hubs the asker is not in, and
-    an archived one), and the database still gives nothing from outside the asker's current, visible content."""
-    asker, every_hub = leaky
+async def test_another_persons_chat_session_opens_no_passage(sessions, leaky):
+    assert await _texts_as(sessions, "api", leaky.asker, chat_session=leaky.strangers_chat) == []
+
+
+async def test_a_search_told_to_look_in_every_hub_finds_only_the_hub_the_question_is_asked_in(sessions, leaky):
+    """The leakage test of Section 2.11: the application's hub filter is wrong (it names another hub of the asker's,
+    hubs the asker is not in, and an archived one), and the database still gives nothing from outside the current,
+    visible content of the hub of the chat session the question is asked in."""
     index = make_search_index(sessions_as(sessions, "api"))
-    found = await index.search("tea", every_hub, limit=50, asker=asker)
+    found = await index.search("tea", leaky.every_hub, limit=50, asker=leaky.asker, chat_session=leaky.chat)
     assert [passage.text for passage in found] == ["tea current"]
-    nobody = await index.search("tea", every_hub, limit=50)
+    nowhere = await index.search("tea", leaky.every_hub, limit=50, asker=leaky.asker)
+    assert list(nowhere) == []
+    nobody = await index.search("tea", leaky.every_hub, limit=50)
     assert list(nobody) == []
 
 
 async def test_a_hubs_pages_and_versions_are_its_members_alone(sessions, leaky):
-    asker, _ = leaky
-    stranger = await _user(sessions, "stranger@example.com")
+    stranger = await _user(sessions, "someone@example.com")
     titles = "SELECT content FROM page_versions"
-    # Of the two hubs they are a member of, the archived one's too: only its passages are out of the asker's reach.
-    assert len(await _texts_as(sessions, "api", asker, titles)) == 5
+    # Of the three hubs they are a member of, the archived one's too: only its passages are out of the asker's reach.
+    assert len(await _texts_as(sessions, "api", leaky.asker, titles)) == 6
     assert await _texts_as(sessions, "api", stranger, titles) == []
     assert await _texts_as(sessions, "api", None, "SELECT content FROM pages") == []
 
@@ -359,3 +415,25 @@ async def test_the_wiki_refuses_to_start_on_an_account_its_rules_do_not_bind(ses
         await refuse_an_unbound_account(sessions_as(sessions, account))
     with pytest.raises(UnboundAccount, match="wiki_owner"):
         await refuse_an_unbound_account(sessions)
+
+
+async def test_a_chat_session_is_never_moved_to_another_hub_to_open_its_passages(sessions, leaky):
+    also_theirs = leaky.every_hub[1]
+    async with sessions_as(sessions, "api")() as session:
+        await act_for(session, leaky.asker)
+        await session.execute(update(ChatSession).where(ChatSession.id == leaky.chat).values(title="Renamed"))
+        await session.commit()
+    await _refused(sessions, "api", f"UPDATE chat_sessions SET hub_id = '{also_theirs}' WHERE id = '{leaky.chat}'")
+    assert await _texts_as(sessions, "api", leaky.asker, chat_session=leaky.chat) == ["tea current"]
+
+
+async def test_a_passage_counts_as_its_hubs_only_while_its_page_is_in_that_hub(sessions, leaky):
+    theirs = leaky.every_hub[0]
+    async with sessions() as session:
+        # What a mistake of the worker, or a page moved between hubs, would leave: a passage naming the wrong hub.
+        await session.execute(
+            text("UPDATE page_chunks SET hub_id = :theirs WHERE content = 'tea of their other hub'"), {"theirs": theirs}
+        )
+        await session.commit()
+    assert await _texts_as(sessions, "api", leaky.asker, chat_session=leaky.chat) == ["tea current"]
+    assert await _texts_as(sessions, "api", leaky.asker, chat_session=leaky.chat_elsewhere) == []

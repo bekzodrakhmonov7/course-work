@@ -13,7 +13,7 @@ from sqlalchemy import ColumnElement, delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from course_work.database import act_for
+from course_work.database import act_for, asking_in
 from course_work.models import (
     Attachment,
     AttachmentVersion,
@@ -240,7 +240,13 @@ class SearchIndex:
     # ----- finding passages -----
 
     async def search(
-        self, question: str, hub_ids: Iterable[UUID], limit: int = PASSAGES_GIVEN, *, asker: UUID | None = None
+        self,
+        question: str,
+        hub_ids: Iterable[UUID],
+        limit: int = PASSAGES_GIVEN,
+        *,
+        asker: UUID | None = None,
+        chat_session: UUID | None = None,
     ) -> Found:
         """The `limit` best passages within `hub_ids` by meaning and by words together, best first.
 
@@ -254,9 +260,10 @@ class SearchIndex:
         ever given from word search alone: the caller must be able to tell
         "nothing relevant" from "could not look".
 
-        `asker` is who asks, told to the database (`course_work.database.act_for`): under the API's account its rules
-        admit only the current passages of hubs the asker is a member of, whatever `hub_ids` says (SR-04). Under it,
-        a search that names nobody finds nothing.
+        `asker` is who asks and `chat_session` the asker's chat session the question is asked in, both told to the
+        database (`course_work.database.act_for`, `asking_in`): under the API's account its rules admit only the
+        current passages of that chat session's hub, and only while the asker is a member of it, whatever `hub_ids`
+        says (SR-04). Under it, a search that names nobody or no chat session finds nothing.
         """
         hub_ids = list(hub_ids)
         query = await self._query(question, hub_ids)
@@ -265,6 +272,8 @@ class SearchIndex:
         async with self._sessions() as session:
             if asker is not None:
                 await act_for(session, asker)
+            if chat_session is not None:
+                await asking_in(session, chat_session)
             # One snapshot for both searches: under the default READ COMMITTED each statement would see what was
             # committed before it, and a version made current or a page deleted between them would mix two moments.
             await session.connection(

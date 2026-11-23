@@ -35,7 +35,7 @@ PLANTED, CANTEEN = passage(BIKES.passage), passage("The canteen is open from 11:
 
 
 class TwoPassagesIndex:
-    async def search(self, query, hub_ids, *, asker=None):
+    async def search(self, query, hub_ids, *, asker=None, chat_session=None):
         return Found([CANTEEN, PLANTED], nearest=0.2, by_words=False, closeness_limit=None)
 
 

@@ -22,6 +22,7 @@ from course_work.models import (
     AttachmentVersion,
     ChatMessage,
     ChatMessageRole,
+    ChatSession,
     NotFoundReason,
     Page,
     PageVersion,
@@ -228,9 +229,9 @@ async def retrieve_context(
     search_index: SearchIndex,
     session: AsyncSession,
     query: str,
-    hub_id: UUID,
+    chat_session: ChatSession,
 ) -> tuple[Found, list[ChatSource]]:
-    """AI Retrieval Logic: find the passages of one hub relevant to `query`, best first.
+    """AI Retrieval Logic: find the passages of the hub of `chat_session` relevant to `query`, best first.
 
     They are what the search index gives: the best of the search by meaning and
     the word search joined, with what each held before the joining (`SearchIndex.search`).
@@ -242,8 +243,13 @@ async def retrieve_context(
     versions no longer current (FR-10). Returns (passages,
     sources), where sources are the same passages as ChatSource schemas with
     page titles and file names added.
+
+    The database is told who asks and in which chat session (SR-04): its rules give the passages of that chat
+    session's hub alone, even should the hub asked for here be another.
     """
-    passages = await search_index.search(query, [hub_id], asker=asker_of(session))
+    passages = await search_index.search(
+        query, [chat_session.hub_id], asker=asker_of(session), chat_session=chat_session.id
+    )
     sources = await _passages_to_sources(session, passages)
     return passages, sources
 
