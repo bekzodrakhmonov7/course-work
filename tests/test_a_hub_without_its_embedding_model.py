@@ -16,6 +16,7 @@ import json
 import pytest
 
 from course_work.models import Hub as HubRow, ModelPolicy
+from course_work.services.rag.ai_retrieval import unmarked
 from tests.api import run_the_worker, time_passes
 from tests.fakes import FakeProviders
 from tests.test_every_model_is_asked_of_one_module import ask
@@ -216,7 +217,7 @@ async def test_once_its_provider_is_switched_on_the_waiting_passages_are_indexed
     # Scanned once, when it could be indexed: the attempts while it waited asked no scan.
     assert [text for text in client.providers.local.scan.asked if "Sencha" in text] == ["Sencha is steeped at 70 degrees"]
     assert [e["type"] for e in events] == ["token", "sources", "done"]
-    prompt = "\n".join(client.providers.local.answering.received)
+    prompt = unmarked("\n".join(client.providers.local.answering.received))
     assert "Sencha is steeped at 70 degrees" in prompt
     assert "Oolong" not in prompt
 
@@ -303,6 +304,6 @@ async def test_a_page_saved_meanwhile_answers_from_its_previous_version_until_th
     client.providers.restore()
     await ask(client, hub, "How hot is it steeped?")
 
-    prompt = "\n".join(client.providers.local.answering.received)
+    prompt = unmarked("\n".join(client.providers.local.answering.received))
     assert "Oolong is steeped at 90 degrees" in prompt
     assert "Sencha" not in prompt

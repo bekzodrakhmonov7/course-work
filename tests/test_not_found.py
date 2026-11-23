@@ -10,6 +10,7 @@ import pytest
 from sqlalchemy import select
 
 from course_work.models import QuestionRecord
+from course_work.services.rag.ai_retrieval import datamarked
 from tests.api import WikiClient, add_first_system_administrator, auth_header, login, run_the_worker, token_of
 from tests.hubs import create_hub
 from tests.test_a_hubs_model_policy import CLOUD_EMBEDDING
@@ -212,10 +213,10 @@ async def test_a_later_request_about_an_earlier_answer_goes_to_the_model_with_th
     events, [messages] = await ask(client, token, session_id, "Make it shorter", ["A lot."])
 
     assert [(type(m).__name__, m.content) for m in messages[1:]] == [
-        ("HumanMessage", "What about holidays?"),
-        ("AIMessage", SENTENCE),
-        ("HumanMessage", "What does the handbook say?"),
-        ("AIMessage", "It says a lot; of holidays nothing."),
+        ("HumanMessage", datamarked("What about holidays?")),
+        ("AIMessage", datamarked(SENTENCE)),
+        ("HumanMessage", datamarked("What does the handbook say?")),
+        ("AIMessage", datamarked("It says a lot; of holidays nothing.")),
         ("HumanMessage", "Make it shorter"),
     ]
     assert [e["type"] for e in events] == ["token", "sources", "done"]

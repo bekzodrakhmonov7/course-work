@@ -10,4 +10,4 @@ from course_work.services.rag.ai_retrieval import PROMPT_VERSION, SYSTEM_PROMPT_
 def test_the_prompts_wording_is_the_one_its_version_names():
     wording = hashlib.sha256(SYSTEM_PROMPT_TEMPLATE.encode("utf-8")).hexdigest()
 
-    assert (PROMPT_VERSION, wording) == (1, "33566b92e02abad0926b5539e893e7ee6f7d8cdd863a34b8db06e6a568c09c65")
+    assert (PROMPT_VERSION, wording) == (3, "a6d449aa5c51c0de1d96334edb06daf4a5cca506807a43eaaca66f2f20755f02")

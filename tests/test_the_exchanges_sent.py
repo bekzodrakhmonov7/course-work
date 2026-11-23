@@ -10,12 +10,13 @@ import pytest
 from pydantic import ValidationError
 
 from course_work.config import Settings, get_settings
+from course_work.services.rag.ai_retrieval import datamarked
 from tests.api import WikiClient, auth_header
 from tests.test_not_found import FAR, SENTENCE, ask, closeness_limit, handbook
 
 
 def sent(messages) -> list[tuple[str, str]]:
-    """What the model was given after the system prompt, as (who, text)."""
+    """What the model was given after the system prompt, as (who, text); earlier exchanges come datamarked."""
     return [(type(m).__name__, m.content) for m in messages[1:]]
 
 
@@ -30,8 +31,8 @@ async def test_after_four_exchanges_the_model_receives_the_last_three_and_the_qu
 
     assert type(messages[0]).__name__ == "SystemMessage"
     assert sent(messages) == [
-        ("HumanMessage", "What about holidays?"),
-        ("AIMessage", SENTENCE),
+        ("HumanMessage", datamarked("What about holidays?")),
+        ("AIMessage", datamarked(SENTENCE)),
         ("HumanMessage", "Q3"),
         ("AIMessage", "A3"),
         ("HumanMessage", "Q4"),

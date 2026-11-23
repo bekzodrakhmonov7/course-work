@@ -8,6 +8,7 @@ from sqlalchemy.exc import IntegrityError
 from uuid import UUID
 
 from course_work.models import ChatMessage, ChatMessageRole, ChatSession
+from course_work.services.rag.ai_retrieval import datamarked
 from tests.api import add_first_system_administrator, add_user, auth_header, login, run_the_worker
 from tests.hubs import add_member, create_hub, remove_member
 
@@ -317,7 +318,7 @@ async def test_an_answer_in_a_hub_of_more_than_eight_passages_comes_from_the_eig
     prompt, asked = client.providers.local.answering.received
     assert asked == question
     numbered = re.findall(r'<source id="(\d+)">\n(.*?)\n</source>', prompt, flags=re.DOTALL)
-    assert numbered == [(str(i), text) for i, text in enumerate(best_first, 1)]
+    assert numbered == [(str(i), datamarked(text)) for i, text in enumerate(best_first, 1)]
     kept = (await client.get(f"/chat/sessions/{session_id}", headers=auth_header(token))).json()["messages"]
     assert [s["content"] for s in kept[-1]["sources"]] == best_first
 
