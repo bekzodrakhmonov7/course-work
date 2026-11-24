@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { builtApiAddress } from "@/lib/api/address";
 import { apiOriginOutside, contentSecurityPolicy } from "@/lib/security-headers";
 
 /**
@@ -11,8 +12,8 @@ export function middleware(request: NextRequest) {
   const policy = contentSecurityPolicy({
     nonce,
     dev: process.env.NODE_ENV === "development",
-    // The wiki's own API: chat answers stream straight from it (see the auth provider).
-    apiOrigin: apiOriginOutside(process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000", request.nextUrl.origin),
+    // The wiki's own API, when it is on another origin: chat answers stream straight from it (see the auth provider).
+    apiOrigin: apiOriginOutside(builtApiAddress, request.nextUrl.origin),
   });
 
   const requestHeaders = new Headers(request.headers);
