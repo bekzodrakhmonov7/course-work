@@ -50,6 +50,10 @@ class Kind:
     # Whether its answering client must be asked to report the tokens of a streamed answer; the others report them
     # unasked.
     llm_asked_for_usage: bool = False
+    # The argument that sets how many tokens its answering model holds, prompt and answer together, where the provider
+    # would otherwise choose: Ollama's own default is smaller than the prompt may be, and it cuts a longer prompt
+    # from the start, the instructions first.
+    llm_context_kwarg: str | None = None
 
 
 KINDS: dict[str, Kind] = {
@@ -72,6 +76,7 @@ KINDS: dict[str, Kind] = {
         llm_class_path="langchain_ollama:ChatOllama",
         embedding_class_path="langchain_ollama:OllamaEmbeddings",
         default_base_url="http://localhost:11434",
+        llm_context_kwarg="num_ctx",
     ),
 }
 

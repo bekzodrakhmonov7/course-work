@@ -7,7 +7,12 @@ import importlib
 from functools import cache
 from typing import Any
 
+from course_work.config import get_settings
+
 from .providers import KINDS, Provider
+
+# The tokens left beside the longest prompt for the answer, where a provider must be told how many its model holds.
+ANSWER_ROOM_TOKENS = 4096
 
 
 class Use(enum.Enum):
@@ -49,4 +54,6 @@ def build_client(provider: Provider, model: str, use: Use) -> Any:
         kwargs["temperature"] = 0
     if use is not Use.embedding and kind.llm_asked_for_usage:
         kwargs["stream_usage"] = True
+    if use is not Use.embedding and kind.llm_context_kwarg:
+        kwargs[kind.llm_context_kwarg] = get_settings().prompt_max_tokens + ANSWER_ROOM_TOKENS
     return _resolve_class(class_path)(**kwargs)

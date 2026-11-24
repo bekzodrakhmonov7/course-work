@@ -200,13 +200,14 @@ async def stream_chat_response(
                 record.provider, record.model, record.location = answering.provider, answering.name, answering.location
                 record.prompt_version = PROMPT_VERSION
                 settings = get_settings()
-                # A prompt over its limit loses earlier exchanges, then the worst passages; the sources stay those
-                # given, so a passage's number is the same to the model and to the asker.
+                # A prompt over its limit loses earlier exchanges, then the worst passages; the sources and the record
+                # keep those given, so a passage's number is the same to the model, to the asker and in the record.
                 sent, exchanges = within_prompt_limit(
                     passages, history, settings.chat_exchanges_sent, settings.prompt_max_tokens
                 )
                 given = len(sent)
                 sources = sources[:given]
+                record.found = record.found[:given]
                 async for token in stream_answer(
                     answering.model,
                     sent,

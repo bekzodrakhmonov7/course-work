@@ -159,23 +159,28 @@ def unmarked(text: str) -> str:
     return text.replace(MARKER, " ")
 
 
-def _sent_to_the_model(history: list[ChatMessage], exchanges: int) -> list:
-    """The last `exchanges` exchanges of `history`, datamarked, then its last message, the question asked now, as
-    LangChain messages. An exchange is a question and the answer stored right after it; a question without one is left
-    out."""
-    *earlier, asked = history
-    pairs = [
+def _exchanges(history: list[ChatMessage]) -> list[tuple[ChatMessage, ChatMessage]]:
+    """The earlier exchanges of `history`, oldest first: each question with the answer stored right after it. The last
+    message, the question asked now, is none of them."""
+    earlier = history[:-1]
+    return [
         (question, answer)
         for question, answer in zip(earlier, earlier[1:])
         if question.role == ChatMessageRole.user and answer.role == ChatMessageRole.assistant
     ]
+
+
+def _sent_to_the_model(history: list[ChatMessage], exchanges: int) -> list:
+    """The last `exchanges` exchanges of `history`, datamarked, then its last message, the question asked now, as
+    LangChain messages. An exchange is a question and the answer stored right after it; a question without one is left
+    out."""
     lc_messages = []
-    for question, answer in (pairs[-exchanges:] if exchanges else []):
+    for question, answer in (_exchanges(history)[-exchanges:] if exchanges else []):
         lc_messages += [
             HumanMessage(content=datamarked(question.content)),
             AIMessage(content=datamarked(without_passage_numbers(answer))),
         ]
-    return lc_messages + [HumanMessage(content=asked.content)]
+    return lc_messages + [HumanMessage(content=history[-1].content)]
 
 
 def _format_passages(passages: list[Passage]) -> str:
@@ -192,10 +197,14 @@ def _format_passages(passages: list[Passage]) -> str:
 
 
 def estimated_tokens(text: str) -> int:
-    """How many tokens `text` is to the answering model, estimated generously: one to every three characters, rounded
-    up. The model's own tokenizer is not known to the wiki, an Ollama model's or a cloud provider's alike; most make a
-    token of about four characters of English, and three leaves room for other languages, numbers and the marker."""
-    return -(-len(text) // 3)
+    """How many tokens `text` is to the answering model, estimated generously: one to each `MARKER` and one to every two
+    other characters, rounded up. The model's own tokenizer is not known to the wiki, an Ollama model's or a cloud
+    provider's alike. Most make a token of about four characters of English, but the prompt is sent datamarked, and a
+    word that follows the marker rather than a space, and the marker itself, are split into more: measured on English
+    and Russian passages, datamarked, the tokenizers of bge-m3 and of OpenAI's newer models made a token of about two
+    characters, nearly twice what one to every three characters would count."""
+    markers = text.count(MARKER)
+    return markers + -(-(len(text) - markers) // 2)
 
 
 def _prompt(passages: list[Passage], history: list[ChatMessage], exchanges: int) -> list:
@@ -216,6 +225,7 @@ def within_prompt_limit(
     def over() -> bool:
         return sum(estimated_tokens(m.content) for m in _prompt(passages, history, exchanges)) > max_tokens
 
+    exchanges = min(exchanges, len(_exchanges(history)))
     while exchanges and over():
         exchanges -= 1
     while passages and over():

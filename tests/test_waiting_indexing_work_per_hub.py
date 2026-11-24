@@ -8,12 +8,17 @@ set to 2 here: the hub's first page and its first save fill it.
 """
 
 import pytest
+from pydantic import ValidationError
 from sqlalchemy import func, select
 
-from course_work.config import get_settings
+from course_work.config import Settings, get_settings
 from course_work.models import AttachmentVersion, IndexingWork, Page, PageVersion
 from tests.api import WikiClient, run_the_worker, security_events, token_of, wiki_client
 from tests.hubs import create_hub
+from tests.test_content_scan import _a_page_with_a_held_second_version, _approve
+from tests.test_held_versions_through_deleting_and_archiving import _delete_and_restore
+from tests.test_index_status import _archive_and_bring_back
+from tests.test_index_status import _hub as _hub_with_an_editor
 from tests.test_indexing_work import _create, _hub, _save
 
 PDF = b"%PDF-1.4\n|"
@@ -116,3 +121,65 @@ async def test_once_the_worker_has_indexed_the_waiting_versions_saving_works_aga
         )
         assert uploaded.status_code == 429, uploaded.text
         assert uploaded.json()["waiting"] == 2
+
+
+async def test_the_versions_of_attachments_count_and_a_new_version_of_a_searchable_file_is_refused(sessions):
+    async with wiki_client(sessions) as client:
+        hub = await _hub_with_an_editor(client)
+        page_id = await hub.create("oolong")
+        await hub.upload(page_id, "report.pdf", PDF + b"oolong")
+
+        saved = await client.patch(f"/hubs/{hub.id}/pages/{page_id}", headers=hub.editor, json={"content": "sencha"})
+        again = await client.post(
+            hub.attachments_url(page_id), headers=hub.editor, files={"file": ("report.pdf", PDF + b"sencha")}
+        )
+
+        assert [(r.status_code, r.json().get("waiting")) for r in (saved, again)] == [(429, 2)] * 2
+
+
+async def test_a_held_version_and_a_rebuild_do_not_count(sessions):
+    async with wiki_client(sessions) as client:
+        hub = await _hub_with_an_editor(client)
+        await _a_page_with_a_held_second_version(client, hub)
+        reindexed = await client.post("/admin/reindex", headers=hub.admin)
+        assert reindexed.status_code == 202, reindexed.text
+
+        # With a version held and one under rebuild, two new pages still fit, and only a third is refused.
+        await hub.create("assam")
+        await hub.create("keemun")
+        refused = await client.post(
+            f"/hubs/{hub.id}/pages", headers=hub.editor, json={"title": "More", "content": "darjeeling"}
+        )
+
+        assert (refused.status_code, refused.json().get("waiting")) == (429, 2)
+
+
+async def test_approving_a_held_version_and_bringing_a_page_or_the_hub_back_are_not_refused_in_a_full_hub(sessions):
+    async with wiki_client(sessions) as client:
+        hub = await _hub_with_an_editor(client)
+        _, held = await _a_page_with_a_held_second_version(client, hub)
+        page_id = await hub.create("darjeeling")
+        await run_the_worker(client)
+        await hub.create("assam")
+        await hub.create("keemun")
+        refused = await client.patch(f"/hubs/{hub.id}/pages/{page_id}", headers=hub.editor, json={"content": "puer"})
+        assert refused.status_code == 429, refused.text
+
+        approved = await _approve(hub, held["id"])
+        assert approved.status_code == 204, approved.text
+        await _delete_and_restore(hub, page_id)
+        await _archive_and_bring_back(hub)
+
+        assert len(await security_events(client, type="limit_refused")) == 1
+
+
+def test_a_hub_may_have_100_versions_waiting_when_the_setting_is_unset():
+    assert Settings(_env_file=None).max_waiting_indexing_jobs == 100
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "1.5", "many", ""])
+def test_the_wiki_refuses_to_start_when_the_waiting_limit_is_not_a_whole_number_above_zero(monkeypatch, value):
+    monkeypatch.setenv("WIKI_MAX_WAITING_INDEXING_JOBS", value)
+
+    with pytest.raises(ValidationError, match="max_waiting_indexing_jobs"):
+        Settings(_env_file=None)

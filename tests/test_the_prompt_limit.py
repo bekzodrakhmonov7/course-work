@@ -1,6 +1,8 @@
 """The prompt sent to the answering model is at most so many tokens, estimated (SR-12): over it, the oldest earlier
 exchanges are left out first, then the worst passages; the system prompt and the question asked now always stay, and
-nothing is refused. The passages left out are not the answer's sources, and a number past those given is invented.
+nothing is refused. The passages left out are neither the answer's sources nor in its question record, and a number
+past those given is invented. An Ollama model is told to hold the longest prompt and room for its answer, so it cuts
+nothing of it.
 """
 
 import re
@@ -10,12 +12,15 @@ import pytest
 from pydantic import ValidationError
 
 from course_work.config import Settings, get_settings
+from course_work.services.ai.factory import ANSWER_ROOM_TOKENS, Use, build_client
+from course_work.services.ai.providers import load_providers
 from course_work.services.rag.ai_retrieval import SYSTEM_PROMPT_TEMPLATE, datamarked, estimated_tokens
 from tests.api import WikiClient, add_first_system_administrator, auth_header, login
+from tests.fakes import PROVIDERS_FILE
 from tests.test_chat import NAMING_EVERY_PASSAGE, add_indexed_page, sources_of, sse_events, start_session
 from tests.test_not_found import ask, handbook, records
 
-# A passage of about 470 tokens by the estimate.
+# A passage of about 800 tokens by the estimate.
 FILLER = " ".join(["filler"] * 200)
 
 
@@ -36,7 +41,8 @@ async def test_long_passages_are_left_out_from_the_worst_and_the_sources_keep_th
     hub_id, _ = await add_indexed_page(client, token, "Notes", "|".join(f"note {i} {FILLER}" for i in range(8)))
     session_id = await start_session(client, token, hub_id)
     question = "note 7"
-    best_first = [p.text for p in await client.search_index.search(question, [UUID(hub_id)])]
+    found = await client.search_index.search(question, [UUID(hub_id)])
+    best_first = [p.text for p in found]
     # Room for the system prompt, the question and about three and a half passages.
     limit = estimated_tokens(SYSTEM_PROMPT_TEMPLATE + question) + int(3.5 * estimated_tokens(best_first[0]))
     monkeypatch.setattr(get_settings(), "prompt_max_tokens", limit)
@@ -62,9 +68,9 @@ async def test_long_passages_are_left_out_from_the_worst_and_the_sources_keep_th
     events = sse_events(resp.text)
     assert [e["type"] for e in events] == ["token", "sources", "done"]
     assert [(s["number"], s["content"]) for s in sources_of(events)] == list(enumerate(best_first[:count], 1))
-    # The record keeps every passage found; a number past those given names no passage.
+    # The record keeps the passages given, as the model was sent them; a number past them names no passage.
     [record] = await records(client)
-    assert len(record.found) == 8
+    assert [p["passage_id"] for p in record.found] == [str(p.id) for p in found[:count]]
     assert record.named == list(range(1, count + 1))
     assert record.invented == list(range(count + 1, 9))
     assert record.end == "unsupported"
@@ -113,7 +119,30 @@ async def test_a_limit_below_the_system_prompt_and_the_question_still_sends_them
     assert [e["type"] for e in events] == ["token", "sources", "done"]
     assert sources_of(events) == []
     record = (await records(client))[-1]
-    assert (record.end, record.named, record.invented, len(record.found)) == ("unsupported", [], [1], 1)
+    assert (record.end, record.named, record.invented, record.found) == ("unsupported", [], [1], [])
+
+
+# A passage in English and in Russian, and how many tokens each is datamarked, as the tokenizers of bge-m3 and of
+# OpenAI's o200k_base counted them when the estimate was chosen. One token to every three characters counted 99 and 108.
+MEASURED = [
+    (
+        "New employees request access to the build servers through the service desk. The request names the project, "
+        "the manager who approves it, and the date access ends. Access is granted within two working days; until then, "
+        "use the shared read-only account described on the Onboarding page (section 3.2).",
+        {"bge-m3": 127, "o200k_base": 109},
+    ),
+    (
+        "Новые сотрудники запрашивают доступ к серверам сборки через службу поддержки. В заявке указываются проект, "
+        "руководитель, который её утверждает, и дата окончания доступа. Доступ выдаётся в течение двух рабочих дней; до "
+        "этого используйте общую учётную запись только для чтения, описанную на странице «Адаптация» (раздел 3.2).",
+        {"bge-m3": 149, "o200k_base": 157},
+    ),
+]
+
+
+@pytest.mark.parametrize(("passage", "counted"), MEASURED, ids=["english", "russian"])
+def test_the_estimate_of_a_datamarked_passage_is_no_less_than_the_tokens_measured(passage, counted):
+    assert estimated_tokens(datamarked(passage)) >= max(counted.values())
 
 
 def test_the_prompt_is_limited_to_8000_tokens_when_the_setting_is_unset():
@@ -126,3 +155,12 @@ def test_the_wiki_refuses_to_start_when_the_prompt_limit_is_not_a_whole_number_a
 
     with pytest.raises(ValidationError, match="prompt_max_tokens"):
         Settings(_env_file=None)
+
+
+def test_an_ollama_answering_model_is_told_to_hold_the_longest_prompt_and_room_for_its_answer(monkeypatch):
+    monkeypatch.setattr(get_settings(), "prompt_max_tokens", 6000)
+    [local] = [provider for provider in load_providers(PROVIDERS_FILE) if provider.kind == "ollama"]
+
+    answering = build_client.__wrapped__(local, "local-answering", Use.answering)
+
+    assert answering.num_ctx == 6000 + ANSWER_ROOM_TOKENS
