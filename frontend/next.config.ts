@@ -2,6 +2,9 @@ import type { NextConfig } from "next";
 import { fixedSecurityHeaders } from "./lib/security-headers";
 
 const nextConfig: NextConfig = {
+  // The build leaves a server of its own with only the files it needs, which is what the web client image holds
+  // (Dockerfile).
+  output: "standalone",
   async rewrites() {
     return [
       {

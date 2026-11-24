@@ -1,0 +1,12 @@
+# What is not sent to the build of the web client image (Dockerfile): the libraries and the output of a build on
+# this machine, environment files, and the tests.
+node_modules/
+.next/
+.env*
+*.tsbuildinfo
+Dockerfile
+.dockerignore
+test/
+**/*.test.ts
+**/*.test.tsx
+vitest.config.ts

@@ -1,0 +1,70 @@
+# The wiki's Python image: the API and the indexing worker, told apart by the command it is started with.
+#
+#   docker build -t wiki-backend .
+#   API (the default):  uvicorn course_work.main:app --host 0.0.0.0 --port 8000
+#   worker:             python -m course_work.worker
+#   database accounts:  python -m course_work.database_accounts
+#   migrations:         alembic upgrade head
+#
+# It holds the tokenizer and the document converter's layout and table models, fetched while it is built and read
+# offline, so indexing needs nothing from outside while the wiki runs. It holds no secret, no environment file and
+# no providers.toml: all three are given when a container is started.
+#
+# It runs as the user 10001 and writes to two places only: the attachments (WIKI_ATTACHMENTS_DIR, a volume) and
+# /tmp. With a read-only file system, give it temporary space at /tmp.
+
+FROM python:3.13.18-slim-bookworm@sha256:f0fa218d5b06f9b9235024fa061cde2cb141f726de52134471053d2d9b5324a3 AS base
+
+
+# The libraries, exactly as uv.lock names them, without the development ones.
+FROM base AS libraries
+COPY --from=ghcr.io/astral-sh/uv:0.13.7@sha256:96f40d3904aad8d0bd010539001d36c8e2188b981e1334471a90c4a1d93bb490 /uv /bin/uv
+ENV UV_COMPILE_BYTECODE=1 \
+    UV_LINK_MODE=copy \
+    UV_PYTHON_DOWNLOADS=never
+WORKDIR /app
+COPY pyproject.toml uv.lock ./
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv sync --locked --no-dev --no-install-project
+
+
+# The tokenizer that cuts text into passages and the converter's layout and table models (README, "Setup").
+FROM libraries AS models
+ARG WIKI_AI_CHUNK_TOKENIZER=sentence-transformers/all-MiniLM-L6-v2
+RUN HF_HOME=/opt/models/huggingface /app/.venv/bin/hf download "$WIKI_AI_CHUNK_TOKENIZER" \
+        config.json special_tokens_map.json tokenizer.json tokenizer_config.json vocab.txt \
+    && HF_HOME=/tmp/huggingface /app/.venv/bin/docling-tools models download layout tableformer -o /opt/models/docling
+
+
+FROM base AS runtime
+# What the document converter's image library (OpenCV) loads from the system to read a PDF.
+RUN apt-get update \
+    && apt-get install --yes --no-install-recommends libgl1 libglib2.0-0 \
+    && rm -rf /var/lib/apt/lists/*
+RUN groupadd --gid 10001 wiki \
+    && useradd --uid 10001 --gid wiki --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin wiki \
+    && install -d -o wiki -g wiki /var/lib/wiki/attachments
+WORKDIR /app
+COPY --from=libraries /app/.venv /app/.venv
+COPY --from=models /opt/models /opt/models
+COPY alembic.ini ./
+COPY migrations ./migrations
+COPY course_work ./course_work
+
+# The libraries are told they are offline; a model that is not in the image is an error, never a download.
+ARG WIKI_AI_CHUNK_TOKENIZER=sentence-transformers/all-MiniLM-L6-v2
+ENV PATH=/app/.venv/bin:$PATH \
+    PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    HOME=/tmp \
+    HF_HOME=/opt/models/huggingface \
+    HF_HUB_OFFLINE=1 \
+    TRANSFORMERS_OFFLINE=1 \
+    DOCLING_ARTIFACTS_PATH=/opt/models/docling \
+    WIKI_AI_CHUNK_TOKENIZER=$WIKI_AI_CHUNK_TOKENIZER \
+    WIKI_ENVIRONMENT=production \
+    WIKI_ATTACHMENTS_DIR=/var/lib/wiki/attachments
+
+USER 10001:10001
+EXPOSE 8000
+CMD ["uvicorn", "course_work.main:app", "--host", "0.0.0.0", "--port", "8000"]

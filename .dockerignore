@@ -1,0 +1,11 @@
+# What is sent to the build of the Python image (Dockerfile): nothing but what is named here. So no secret, key
+# file, environment file, test, measurement output or scratch folder can reach the image, whatever is added to the
+# folder later.
+*
+!pyproject.toml
+!uv.lock
+!alembic.ini
+!course_work/
+!migrations/
+**/__pycache__/
+**/*.py[co]
