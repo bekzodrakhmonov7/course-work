@@ -68,8 +68,10 @@ class Settings(BaseSettings):
     chat_exchanges_sent: int = Field(default=3, ge=0)
     # The most tokens the prompt sent to the answering model may be, estimated (SR-12): the oldest earlier exchanges,
     # then the worst passages, are left out until it fits; nothing is refused. An Ollama model is given room for this
-    # and its answer.
-    prompt_max_tokens: int = Field(default=8000, gt=0)
+    # and its answer. The default holds the system prompt and eight passages of the largest size the chunker makes
+    # (500 tokens of its tokenizer and the overlap, about 2,900 characters of English, some 1,700 tokens by the
+    # estimate each, 15,400 in all) with about 1,000 to spare, room for the question asked now.
+    prompt_max_tokens: int = Field(default=16_500, gt=0)
     # The longest question, in characters; a longer one is refused before anything is searched (SR-12).
     question_max_chars: int = Field(default=2000, gt=0)
     # How many questions one person may post in 60 seconds, across hubs (SR-12).

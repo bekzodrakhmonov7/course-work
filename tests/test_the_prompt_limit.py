@@ -145,8 +145,8 @@ def test_the_estimate_of_a_datamarked_passage_is_no_less_than_the_tokens_measure
     assert estimated_tokens(datamarked(passage)) >= max(counted.values())
 
 
-def test_the_prompt_is_limited_to_8000_tokens_when_the_setting_is_unset():
-    assert Settings(_env_file=None).prompt_max_tokens == 8000
+def test_the_prompt_is_limited_to_16500_tokens_when_the_setting_is_unset():
+    assert Settings(_env_file=None).prompt_max_tokens == 16_500
 
 
 @pytest.mark.parametrize("value", ["0", "-1", "1.5", "many", ""])
