@@ -19,6 +19,7 @@ import {
   type SignInPayload,
   type SignInResult,
 } from "@/lib/api";
+import { builtApiAddress } from "@/lib/api/address";
 import { ApiError } from "@/lib/api/errors";
 
 interface AuthContextValue {
@@ -110,9 +111,9 @@ export function AuthProvider({
       client ??
       createApiClient({
         onUnauthorized: recheckSession,
-        // SSE must reach the backend directly: the Next.js dev proxy buffers streams.
-        streamBaseUrl:
-          process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000",
+        // Streamed answers go to the API's address itself: in development the proxy of Next.js holds a stream back,
+        // and deployed the address is the relative /api, which the reverse proxy passes on unbuffered.
+        streamBaseUrl: builtApiAddress,
       }),
     [client, recheckSession],
   );

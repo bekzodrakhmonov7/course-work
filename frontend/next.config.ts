@@ -1,14 +1,10 @@
 import type { NextConfig } from "next";
+import { apiProxyRules, builtApiAddress } from "./lib/api/address";
 import { fixedSecurityHeaders } from "./lib/security-headers";
 
 const nextConfig: NextConfig = {
   async rewrites() {
-    return [
-      {
-        source: "/api/:path*",
-        destination: `${process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000"}/:path*`,
-      },
-    ];
+    return apiProxyRules(builtApiAddress);
   },
   async headers() {
     return [
