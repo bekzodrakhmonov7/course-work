@@ -1,13 +1,32 @@
 from functools import lru_cache
-from typing import Literal
+from pathlib import Path
+from typing import Any, Literal
 from urllib.parse import urlsplit
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# The settings that are secrets (SR-10): the wiki's secret, each database account's address with its password, the mail
+# server's password. Each can be given as a file instead: the setting of the same name ending in `_file`
+# (WIKI_JWT_SECRET_KEY_FILE, WIKI_DATABASE_URL_FILE, ...) names it.
+SECRET_SETTINGS = (
+    "jwt_secret_key",
+    "database_url",
+    "worker_database_url",
+    "expirer_database_url",
+    "owner_database_url",
+    "superuser_database_url",
+    "smtp_password",
+)
+
+
+class SecretFileUnreadable(RuntimeError):
+    """A secret file was named and is missing or cannot be read. Says the file, never what is in one."""
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", env_prefix="WIKI_", extra="ignore")
+    # A refused value is never shown in the refusal: it may be a secret.
+    model_config = SettingsConfigDict(env_file=".env", env_prefix="WIKI_", extra="ignore", hide_input_in_errors=True)
 
     app_name: str = "Course Work Wiki"
     environment: str = "development"
@@ -95,6 +114,39 @@ class Settings(BaseSettings):
     ai_chunk_tokenizer: str = "sentence-transformers/all-MiniLM-L6-v2"
     ai_chunk_size: int = 500
     ai_chunk_overlap: int = 50
+
+    # The secret files. A secret is read from its file when one is named, the whitespace around it left out, and from
+    # the environment or the environment file otherwise, as in development. A file named and missing or unreadable
+    # stops whatever is starting. A relative path is taken from the working directory.
+    jwt_secret_key_file: Path | None = None
+    database_url_file: Path | None = None
+    worker_database_url_file: Path | None = None
+    expirer_database_url_file: Path | None = None
+    owner_database_url_file: Path | None = None
+    superuser_database_url_file: Path | None = None
+    smtp_password_file: Path | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _secrets_from_their_files(cls, values: Any) -> Any:
+        if not isinstance(values, dict):
+            return values
+        values = dict(values)
+        for name in SECRET_SETTINGS:
+            file = values.get(f"{name}_file")
+            if file in (None, ""):
+                # An empty setting names no file.
+                values.pop(f"{name}_file", None)
+                continue
+            try:
+                values[name] = Path(file).read_text(encoding="utf-8").strip()
+            except (OSError, UnicodeDecodeError) as error:
+                reason = error.strerror if isinstance(error, OSError) and error.strerror else "it is not text"
+                # Not chained to the error: a decoding error carries the bytes it could not read.
+                raise SecretFileUnreadable(
+                    f"The secret file {file} named by WIKI_{name.upper()}_FILE is missing or cannot be read ({reason})."
+                ) from None
+        return values
 
     @field_validator("public_url")
     @classmethod
