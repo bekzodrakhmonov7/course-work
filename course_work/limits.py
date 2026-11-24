@@ -32,6 +32,8 @@ class Limit(str, enum.Enum):
     user_daily_tokens = "user_daily_tokens"
     # How many tokens one hub may use a UTC day, across its members.
     hub_daily_tokens = "hub_daily_tokens"
+    # How many versions of one hub may wait to be indexed; there is no time to try again, only once some are indexed.
+    indexing_queue = "indexing_queue"
 
 
 # The sentence of each refusal: `{time}` is when to try again, the rest the numbers the refusal is given.
@@ -41,12 +43,16 @@ SENTENCES = {
     Limit.question_rate: "You have asked {questions} questions in the last minute. You can ask again at {time}.",
     Limit.user_daily_tokens: "You have used today's allowance of the assistant. You can ask again at {time}.",
     Limit.hub_daily_tokens: "This hub has used today's allowance of the assistant. You can ask again at {time}.",
+    Limit.indexing_queue: (
+        "This hub has {waiting:,} versions waiting to be indexed, and may have at most {most:,}. "
+        "Try again once some have been indexed."
+    ),
 }
 
 
 def refusal(limit: Limit, *, retry_at: datetime | None = None, now: datetime | None = None, **numbers: int) -> JSONResponse:
     """The refusal by `limit`, to try again at `retry_at` as of `now`; none is given for a question too long, which no
-    time makes fit. `numbers` are those the limit's sentence names."""
+    time makes fit, nor for a hub's indexing work, whose end no one knows. `numbers` are those the limit's sentence names."""
     content = {"code": limit.value, "retry_at": None, **numbers}
     headers = {}
     when = None

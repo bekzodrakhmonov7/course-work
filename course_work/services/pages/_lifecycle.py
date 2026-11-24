@@ -16,6 +16,7 @@ from course_work.database import upkeep
 from course_work.models import VERSIONS_BEEN_CURRENT, Attachment, Deletion, IndexingWork, Page, PageVersion, User
 from course_work.services.attachments import Attachments
 from course_work.services.indexing import cancel_waiting_work, queue_the_newest
+from course_work.services.indexing_queue import make_room
 
 from ._content import sanitize_html
 from ._period import restorable_days
@@ -255,6 +256,7 @@ class Pages:
         """Add a page to the hub, at the top or as a child page of `parent_id`. Its text is version 1."""
         if parent_id is not None and not await self._exists(hub_id, parent_id):
             raise ParentNotFound()
+        await make_room(self._session, hub_id, author.id)
 
         page = Page(
             hub_id=hub_id,
@@ -290,6 +292,8 @@ class Pages:
         new_content = page.content if content is None else sanitize_html(content)
         if (new_title, new_content) == (page.title, page.content):
             return page
+        if new_content != page.content:
+            await make_room(self._session, hub_id, editor.id)
 
         page.title = new_title
         page.updated_by_id = editor.id
@@ -338,6 +342,7 @@ class Pages:
             raise VersionNotFound()
         if version.version_number == page.latest_version_number:
             raise AlreadyLatest()
+        await make_room(self._session, hub_id, editor.id)
 
         page.title = version.title
         page.content = version.content

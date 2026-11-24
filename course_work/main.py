@@ -27,6 +27,7 @@ from course_work.services import invitations as invitation_rules
 from course_work.services.ai.model_giver import ModelGiver
 from course_work.services.ai.providers import installation_providers
 from course_work.services.at_start import at_start
+from course_work.services.indexing_queue import IndexingQueueFull
 from course_work.services.lockouts import LockedOut, UnlockLinkNotValid
 from course_work.services.pages import NotFound, PageError
 from course_work.services.password_resets import ResetLinkNotValid
@@ -176,6 +177,20 @@ def create_app() -> FastAPI:
             source_address(request),
         )
         return response
+
+    @app.exception_handler(IndexingQueueFull)
+    async def indexing_queue_full_handler(request: Request, exc: IndexingQueueFull):
+        # An act that would write indexing work in a hub that has as much waiting as it may: nothing of it was stored,
+        # and its event is kept in a session of its own.
+        await record_alone(
+            request.app.state.sessions,
+            EventType.limit_refused,
+            actor_id=exc.by_id,
+            hub=exc.hub_id,
+            outcome=Outcome.refused,
+            details={"limit": Limit.indexing_queue},
+        )
+        return refusal(Limit.indexing_queue, waiting=exc.waiting, most=exc.most)
 
     @app.exception_handler(PageError)
     async def page_error_handler(request: Request, exc: PageError):

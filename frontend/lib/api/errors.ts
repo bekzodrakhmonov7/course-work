@@ -49,6 +49,12 @@ export const HUB_DAILY_TOKENS = "hub_daily_tokens";
 /** The code of the refusal (HTTP 422) of a question longer than a question may be; it has no time to try again. */
 export const QUESTION_LENGTH = "question_length";
 
+/**
+ * The code of the refusal (HTTP 429) of a save, a restore, a new page or an upload in a hub that has as many versions
+ * waiting to be indexed as it may have. It has no time to try again: the server's sentence, with its numbers, is shown.
+ */
+export const INDEXING_QUEUE = "indexing_queue";
+
 /** The numbers a refusal by a limit names, each a field of the server's answer. */
 export interface LimitNumbers {
   /** For `"question_rate"`: how many questions a person may post in a minute. */

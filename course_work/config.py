@@ -79,6 +79,10 @@ class Settings(BaseSettings):
     hub_daily_tokens: int = Field(default=2_000_000, gt=0)
     # How long the answering model is waited for, in seconds: for its first token, and between one token and the
     # next. Past either the question ends failed; the whole answer has no cap.
+    # How many versions of one hub may wait to be indexed (SR-12): with that many waiting, a save, a restore, a new page
+    # or an upload that would write indexing work in the hub is refused until some are indexed. Saves at once may pass
+    # it by a few.
+    max_waiting_indexing_jobs: int = Field(default=100, gt=0)
     answer_first_token_wait_seconds: float = Field(default=120, gt=0)
     answer_between_tokens_wait_seconds: float = Field(default=60, gt=0)
 

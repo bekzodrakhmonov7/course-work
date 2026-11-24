@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createApiClient, parseSseLine } from "./client";
-import { ADDRESS_RATE, AI_NOTICE_CHANGED, AI_NOTICE_NOT_ACKNOWLEDGED, ApiError, deactivatedUserIn, describeError, isApiError, QUESTION_LENGTH, QUESTION_RATE } from "./errors";
+import { ADDRESS_RATE, AI_NOTICE_CHANGED, AI_NOTICE_NOT_ACKNOWLEDGED, ApiError, deactivatedUserIn, describeError, INDEXING_QUEUE, isApiError, QUESTION_LENGTH, QUESTION_RATE } from "./errors";
 
 type FetchMock = ReturnType<typeof vi.fn<typeof fetch>>;
 
@@ -406,6 +406,18 @@ describe("createApiClient: errors", () => {
 
       const err = await client.hubs.get("h1").catch((e) => e);
       expect(err).toMatchObject({ status: 422, message: detail, code: QUESTION_LENGTH, retryAt: null });
+    });
+
+    it("of a save in a hub with too much waiting to be indexed keeps the server's sentence, with no time to try again", async () => {
+      const detail =
+        "This hub has 100 versions waiting to be indexed, and may have at most 100. Try again once some have been indexed.";
+      const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
+        jsonResponse({ detail, code: "indexing_queue", retry_at: null, waiting: 100, most: 100 }, { status: 429 })
+      );
+      const { client } = makeClient(fetchMock);
+
+      const err = await client.pages.update("h1", "p1", { content: "<p>Tea</p>" }).catch((e) => e);
+      expect(err).toMatchObject({ status: 429, message: detail, code: INDEXING_QUEUE, retryAt: null });
     });
 
     it("of a code the client does not know keeps the server's sentence", async () => {

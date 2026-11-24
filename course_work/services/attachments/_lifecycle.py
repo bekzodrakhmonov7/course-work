@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, with_expression
 
 from course_work.models import VERSIONS_BEEN_CURRENT, Attachment, AttachmentVersion, IndexingWork, Page, User
+from course_work.services.indexing_queue import make_room
 
 from ._names import LONGEST_NAME, folded, with_version
 from ._types import (
@@ -336,6 +337,9 @@ class Attachments:
         await self._require_page(hub_id, page_id)
         filename = _valid_name(filename)
         kind = _accepted(filename, data, self._limits)
+        # Before the bytes are stored: a refused upload leaves nothing behind.
+        if is_searchable(kind.content_type):
+            await make_room(self._session, hub_id, author.id)
         # Read now: a rollback before a retry expires `author`, and an expired object cannot load here.
         author_id = author.id
 
