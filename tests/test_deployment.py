@@ -15,6 +15,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -48,6 +49,8 @@ ALSO_WITH_A_WAY_OUT: dict[str, set[str]] = {"demonstration": {"mailpit"}}
 # The container that fetches the local models (`make models`) has a way out too, and may only because it is run once
 # and removed, away from every other container: the runtime that stays is on the internal network alone.
 FETCHES_THE_MODELS = "models"
+# The network the reverse proxy reaches the API on.
+BETWEEN_THE_PROXY_AND_THE_API = "proxy-api"
 
 # Containers of images the wiki does not build run as their images ship them: of the container rules only the limits
 # and "may not gain privileges" are asked of them. Every other service is the wiki's own.
@@ -101,25 +104,28 @@ _missing = _compose_is_missing()
 pytestmark = pytest.mark.skipif(_missing is not None, reason=f"The rendered configuration needs Docker Compose: {_missing}")
 
 
+# The folder every project is rendered in, removed when the tests end.
+_PROJECT_FOLDER = tempfile.TemporaryDirectory(prefix="wiki-deployment-")
+
+
 @functools.cache
 def _rendered(files: tuple[str, ...], settings: tuple[tuple[str, str], ...]) -> dict:
-    environment_file = ROOT / "tests" / f".deployment-{os.getpid()}.env"
-    environment_file.write_text("".join(f"{name}={value}\n" for name, value in settings), encoding="utf-8")
     # Only the settings given here decide: neither the tests' own variables nor the developer's reach the rendering.
     environment = {
         name: value
         for name, value in os.environ.items()
-        if not name.startswith("WIKI_") and not name.endswith(("_MEMORY", "_CPUS", "_PIDS"))
+        if not name.startswith("WIKI_") and not name.endswith(("_MEMORY", "_CPUS", "_PIDS", "_SUBNET"))
     }
-    command = ["docker", "compose", "--env-file", str(environment_file)]
+    # Nor does the production.env of the developer's checkout, which the containers of the Python image are given
+    # whole: the project's folder is an empty one and the settings are its production.env, as in an installation.
+    environment_file = Path(_PROJECT_FOLDER.name) / "production.env"
+    environment_file.write_text("".join(f"{name}={value}\n" for name, value in settings), encoding="utf-8")
+    command = ["docker", "compose", "--project-directory", _PROJECT_FOLDER.name, "--env-file", str(environment_file)]
     for file in files:
-        command += ["-f", file]
+        command += ["-f", str(ROOT / file)]
     # Every profile, so that the containers run once and removed are read too.
     command += ["--profile", "*", "config", "--format", "json"]
-    try:
-        result = subprocess.run(command, cwd=ROOT, env=environment, capture_output=True, text=True, encoding="utf-8")
-    finally:
-        environment_file.unlink()
+    result = subprocess.run(command, cwd=ROOT, env=environment, capture_output=True, text=True, encoding="utf-8")
     assert result.returncode == 0, result.stderr
     return json.loads(result.stdout)
 
@@ -148,7 +154,7 @@ def secrets_of(service: dict) -> set[str]:
     return {secret["source"] for secret in service.get("secrets", [])}
 
 
-def test_only_the_reverse_proxy_publishes_ports_and_only_80_and_443(project: str, services: dict[str, dict]) -> None:
+def test_the_published_ports_are_exactly_those_named_for_the_project(project: str, services: dict[str, dict]) -> None:
     published = {
         name: {(port.get("host_ip", ""), str(port["published"])) for port in service["ports"]}
         for name, service in services.items()
@@ -166,7 +172,7 @@ def test_the_internal_network_has_no_way_out_and_holds_every_long_running_servic
         assert "internal" in service.get("networks", {}), name
 
 
-def test_only_the_reverse_proxy_the_api_and_the_worker_are_on_a_network_with_a_way_out(project: str) -> None:
+def test_only_the_services_named_for_the_project_are_on_a_network_with_a_way_out(project: str) -> None:
     configuration = render(*PROJECTS[project])
     with_a_way_out = {name for name, network in configuration["networks"].items() if not network.get("internal")}
 
@@ -192,15 +198,45 @@ def test_the_models_are_fetched_by_a_container_run_once_and_the_runtime_that_sta
     assert FETCHES_THE_MODELS not in long_running(services)
     assert fetching.get("restart", "no") == "no"
     assert not any(FETCHES_THE_MODELS in service.get("depends_on", {}) for service in services.values())
-    # It writes into the volume the runtime reads, and is on no network another container is on but the one out.
+    # It writes into the volume the runtime reads, and is alone on its network, which has a way out.
     assert {volume["source"] for volume in fetching["volumes"]} == {volume["source"] for volume in runtime["volumes"]}
-    assert not configuration["networks"]["outside"].get("internal")
-    assert set(fetching["networks"]) == {"outside"}
+    (network,) = fetching["networks"]
+    assert not configuration["networks"][network].get("internal")
+    assert {name for name, service in services.items() if network in service.get("networks", {})} == {FETCHES_THE_MODELS}
     assert set(runtime["networks"]) == {"internal"}
     assert "network_mode" not in runtime
     # The container that names the models to fetch is on no network at all.
     assert services["default-models"].get("network_mode") == "none"
     assert not services["default-models"].get("networks")
+    # It is asked for the defaults of this project's runtime only: another provider's are not fetched into it.
+    assert services["default-models"]["command"][-2:] == ["--local-runtime", "http://ollama:11434"]
+
+
+def test_the_api_takes_the_address_a_request_came_from_only_from_the_reverse_proxy(project: str) -> None:
+    configuration = render(*PROJECTS[project])
+    services = configuration["services"]
+    api = services["api"]
+
+    # The API believes the forwarded address of a request that comes from one network, which has no way out and holds
+    # the reverse proxy and the API alone: no other container can pass a made-up address for a client's.
+    network = configuration["networks"][BETWEEN_THE_PROXY_AND_THE_API]
+    assert network.get("internal") is True
+    assert [pool["subnet"] for pool in network["ipam"]["config"]] == [api["environment"]["FORWARDED_ALLOW_IPS"]]
+    on_it = {name for name, service in services.items() if BETWEEN_THE_PROXY_AND_THE_API in service.get("networks", {})}
+    assert on_it == {"proxy", "api"}
+    # The reverse proxy reaches the API by a name the API has on that network only, so from its address there.
+    (name,) = api["networks"][BETWEEN_THE_PROXY_AND_THE_API]["aliases"]
+    for other, joined in api["networks"].items():
+        assert other == BETWEEN_THE_PROXY_AND_THE_API or name not in ((joined or {}).get("aliases") or []), other
+    assert name not in services
+    assert f"reverse_proxy {name}:8000" in (ROOT / "Caddyfile").read_text(encoding="utf-8")
+
+
+def test_the_network_between_the_reverse_proxy_and_the_api_is_changed_by_a_setting_of_the_environment_file() -> None:
+    configuration = render(PRODUCTION, settings={"PROXY_SUBNET": "10.99.0.0/29"})
+
+    assert configuration["networks"][BETWEEN_THE_PROXY_AND_THE_API]["ipam"]["config"] == [{"subnet": "10.99.0.0/29"}]
+    assert configuration["services"]["api"]["environment"]["FORWARDED_ALLOW_IPS"] == "10.99.0.0/29"
 
 
 def test_every_service_has_limits_of_memory_processor_and_processes(services: dict[str, dict]) -> None:
@@ -223,14 +259,14 @@ def test_each_limit_is_changed_by_a_setting_of_the_environment_file() -> None:
     settings: dict[str, str] = {}
     for number, name in enumerate(names):
         settings[f"{name.upper()}_MEMORY"] = f"{100 + number}m"
-        settings[f"{name.upper()}_CPUS"] = f"0.{number + 1}"
+        settings[f"{name.upper()}_CPUS"] = str((number + 1) / 4)
         settings[f"{name.upper()}_PIDS"] = str(70 + number)
 
     services = render(PRODUCTION, settings=settings)["services"]
 
     for number, name in enumerate(names):
         assert int(services[name]["mem_limit"]) == (100 + number) * MB, name
-        assert float(services[name]["cpus"]) == pytest.approx((number + 1) / 10), name
+        assert float(services[name]["cpus"]) == pytest.approx((number + 1) / 4), name
         assert int(services[name]["pids_limit"]) == 70 + number, name
 
 
@@ -254,17 +290,41 @@ def test_the_wikis_own_containers_run_without_root_read_only_and_without_capabil
         assert not service.get("cap_add"), name
 
 
-def test_no_environment_holds_a_secret_or_a_database_address_with_a_password(services: dict[str, dict]) -> None:
-    secret_name = re.compile(r"SECRET|PASSWORD|KEY|TOKEN|DATABASE_URL")
+def secrets_in_the_environment(services: dict[str, dict]) -> set[str]:
+    """Every "service: variable" whose value is a secret or a database address with a password."""
+    # A whole word of the name: WIKI_AI_CHUNK_TOKENIZER and WIKI_USER_DAILY_TOKENS are ordinary settings.
+    secret_name = re.compile(r"(?:^|_)(?:SECRET|PASSWORD|KEY|TOKEN|DATABASE_URL)(?:_|$)")
     address_with_a_password = re.compile(r"://[^/@\s]*:[^/@\s]+@")
 
+    found = set()
     for name, service in services.items():
         for variable, value in (service.get("environment") or {}).items():
             value = value or ""
-            assert not address_with_a_password.search(value), f"{name}: {variable}"
-            if secret_name.search(variable) and value:
-                # Such a setting names the file its secret is read from, and nothing else.
-                assert variable.endswith("_FILE") and value.startswith("/run/secrets/"), f"{name}: {variable}"
+            # A setting named as a secret names the file its secret is read from, and nothing else.
+            names_its_file = variable.endswith("_FILE") and value.startswith("/run/secrets/")
+            if address_with_a_password.search(value) or (secret_name.search(variable) and value and not names_its_file):
+                found.add(f"{name}: {variable}")
+    return found
+
+
+def test_no_environment_holds_a_secret_or_a_database_address_with_a_password(services: dict[str, dict]) -> None:
+    assert secrets_in_the_environment(services) == set()
+
+
+def test_a_secret_put_into_the_environment_file_is_found_and_an_ordinary_setting_is_not() -> None:
+    ordinary = {"WIKI_AI_CHUNK_TOKENIZER": "some/tokenizer", "WIKI_USER_DAILY_TOKENS": "1000", "WIKI_SMTP_HOST": "mail"}
+    secret = {
+        "WIKI_SMTP_PASSWORD": "a password",
+        "WIKI_JWT_SECRET_KEY": "a secret",
+        "WIKI_OWNER_DATABASE_URL": "postgresql://postgres/wiki",
+        "WIKI_MAIL_FROM": "postgresql://wiki_owner:a-password@postgres/wiki",
+    }
+
+    services = render(PRODUCTION, settings=ordinary | secret)["services"]
+
+    # The containers of the Python image are given the environment file whole.
+    assert services["api"]["environment"]["WIKI_AI_CHUNK_TOKENIZER"] == "some/tokenizer"
+    assert {found.split(": ")[1] for found in secrets_in_the_environment(services)} == set(secret)
 
 
 def test_each_service_is_given_exactly_its_secrets(services: dict[str, dict]) -> None:

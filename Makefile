@@ -8,7 +8,8 @@
 #   make admin     create the first system administrator, asked in the terminal
 #   make up        start the wiki: https://localhost, or https://$WIKI_DOMAIN
 #
-# Then: `make down` stops it and keeps its volumes, `make logs` follows its logs.
+# Then: `make down` stops it and keeps its volumes, `make logs` follows its logs. A command that starts a container
+# first looks for the secret files and providers.toml, and stops with the name of the one that is missing.
 #
 #   make upgrade   a new version: rebuild the images, migrate, restart, in that order
 #   make demo      the demonstration: the wiki and a mail catcher, its screen at http://127.0.0.1:8025
@@ -37,10 +38,14 @@ endif
 ROOT_CERTIFICATE := wiki-root.crt
 COMPOSE = docker compose --env-file $(ENV_FILE) $(COMPOSE_FILES)
 
-.PHONY: help secrets models setup admin up down logs upgrade demo trust
+# The secret files that may not be empty; beside them, smtp_password (which may) and the folder provider_keys.
+SECRET_FILES := wiki_secret postgres_password database_url_superuser database_url_owner database_url_api \
+	database_url_worker database_url_expirer
+
+.PHONY: help secrets files models setup admin up down logs upgrade demo trust
 
 help:
-	@sed -n '3,18p' Makefile | sed 's/^# \{0,1\}//'
+	@sed -n '3,19p' Makefile | sed 's/^# \{0,1\}//'
 
 $(ENV_FILE):
 	cp production.env.example $@
@@ -67,42 +72,66 @@ secrets:
 	if [ -e "$(SECRETS)/smtp_password" ]; then echo "kept     $(SECRETS)/smtp_password"; \
 	else : > "$(SECRETS)/smtp_password"; chmod 644 "$(SECRETS)/smtp_password"; echo "written  $(SECRETS)/smtp_password (empty)"; fi
 
+# What every command that starts a container needs, looked for before Docker is asked. Where a file it is to hand
+# to a container is missing, Docker makes an empty folder of that name and starts the container, which then fails
+# on the folder; so the command stops here instead, with the file's name and what to run.
+files: $(ENV_FILE)
+	@set -eu; \
+	refuse() { echo "make: $$1" >&2; exit 1; }; \
+	left() { refuse "$$1 is a folder, left by Docker where the file was missing. Remove it (rmdir $$1), then: $$2"; }; \
+	for name in $(SECRET_FILES) smtp_password; do \
+		file="$(SECRETS)/$$name"; \
+		if [ -d "$$file" ]; then left "$$file" "make secrets"; fi; \
+		[ -f "$$file" ] || refuse "The secret file $$file is missing. Run: make secrets (it overwrites no file that exists)"; \
+		[ -s "$$file" ] || [ "$$name" = smtp_password ] || refuse "The secret file $$file is empty. Delete it, then: make secrets"; \
+	done; \
+	[ -d "$(SECRETS)/provider_keys" ] || refuse "The folder $(SECRETS)/provider_keys is missing. Run: make secrets"; \
+	if [ -z "$${WIKI_PROVIDERS_FILE:-}" ] && ! grep -q '^WIKI_PROVIDERS_FILE=' $(ENV_FILE); then \
+		if [ -d providers.toml ]; then left providers.toml "cp providers.example.toml providers.toml"; fi; \
+		[ -f providers.toml ] || refuse "providers.toml is missing. Run: cp providers.example.toml providers.toml (and give the on-premises provider the address http://ollama:11434)"; \
+	fi
+
 # The models are the two the configuration of providers marks as defaults, asked of the wiki itself, so no second
-# list of them exists. A one-off container with a way out fetches them and is removed; the runtime that `make up`
-# starts has none.
-models: $(ENV_FILE)
+# list of them exists. It names only those of the project's own runtime, and says which default is another
+# provider's and so not fetched. A one-off container with a way out fetches them and is removed; the runtime that
+# `make up` starts has none.
+models: files
 	@set -eu; \
 	models=$$($(COMPOSE) run --rm -T default-models); \
+	if [ -z "$$models" ]; then echo "No default model is the local runtime's: nothing to fetch."; exit 0; fi; \
 	echo "fetching:" $$models; \
 	$(COMPOSE) run --rm models $$models
 
 # One-off containers, removed when done. Starting the wiki never changes the database's structure.
-setup: $(ENV_FILE)
+setup: files
 	$(COMPOSE) run --rm accounts
 	$(COMPOSE) run --rm migrate
 
-admin: $(ENV_FILE)
+admin: files
 	$(COMPOSE) run --rm admin
 
-up: $(ENV_FILE)
+up: files
 	$(COMPOSE) up --detach --wait
 
+# With the demonstration's file and every profile, so that the mail catcher and its network go too, and the network
+# of the container that fetched the models.
+down: COMPOSE_FILES += -f compose.demo.yaml
 down: $(ENV_FILE)
-	$(COMPOSE) down --remove-orphans
+	$(COMPOSE) --profile '*' down --remove-orphans
 
 logs: $(ENV_FILE)
 	$(COMPOSE) logs --follow
 
 # In this order, so that new code never meets an old database. make stops at the first step that fails: when the
 # migration fails nothing is restarted and the containers that were running keep running, as the old version.
-upgrade: $(ENV_FILE)
+upgrade: files
 	$(COMPOSE) build
 	$(COMPOSE) run --rm migrate
 	$(COMPOSE) up --detach --wait
 
 # The wiki as `make up` starts it, with the mail catcher of compose.demo.yaml. `make down` stops it too.
 demo: COMPOSE_FILES += -f compose.demo.yaml
-demo: $(ENV_FILE)
+demo: files
 	$(COMPOSE) up --detach --wait
 
 # The reverse proxy's internal authority is trusted by nobody until its root certificate is handed out. In an

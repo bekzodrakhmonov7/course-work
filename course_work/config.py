@@ -19,9 +19,12 @@ SECRET_SETTINGS = (
     "smtp_password",
 )
 
+# The mail server's password is empty where the mail server asks for none.
+MAY_BE_EMPTY = ("smtp_password",)
+
 
 class SecretFileUnreadable(RuntimeError):
-    """A secret file was named and is missing or cannot be read. Says the file, never what is in one."""
+    """A secret file was named and is missing, cannot be read or is empty. Says the file, never what is in one."""
 
 
 class Settings(BaseSettings):
@@ -116,8 +119,9 @@ class Settings(BaseSettings):
     ai_chunk_overlap: int = 50
 
     # The secret files. A secret is read from its file when one is named, the whitespace around it left out, and from
-    # the environment or the environment file otherwise, as in development. A file named and missing or unreadable
-    # stops whatever is starting. A relative path is taken from the working directory.
+    # the environment or the environment file otherwise, as in development. A file named and missing, unreadable or
+    # empty (but the mail server's password) stops whatever is starting. A relative path is taken from the working
+    # directory.
     jwt_secret_key_file: Path | None = None
     database_url_file: Path | None = None
     worker_database_url_file: Path | None = None
@@ -146,6 +150,8 @@ class Settings(BaseSettings):
                 raise SecretFileUnreadable(
                     f"The secret file {file} named by WIKI_{name.upper()}_FILE is missing or cannot be read ({reason})."
                 ) from None
+            if not values[name] and name not in MAY_BE_EMPTY:
+                raise SecretFileUnreadable(f"The secret file {file} named by WIKI_{name.upper()}_FILE is empty.")
         return values
 
     @field_validator("public_url")

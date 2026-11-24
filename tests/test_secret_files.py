@@ -120,6 +120,26 @@ def test_a_secret_file_that_cannot_be_read_is_refused_by_its_name_without_its_co
         assert "not-to-be-shown" not in str(refused.value)
 
 
+@pytest.mark.parametrize("setting", sorted(set(SECRET_SETTINGS) - {"smtp_password"}))
+@pytest.mark.parametrize("content", ["", " \r\n\n"], ids=["empty", "whitespace"])
+def test_an_empty_secret_file_is_refused_by_its_name(tmp_path, setting, content):
+    empty = _file(tmp_path, "empty", content)
+
+    with pytest.raises(SecretFileUnreadable) as refused:
+        Settings(_env_file=None, **{f"{setting}_file": empty})
+
+    assert str(empty) in str(refused.value)
+    assert f"WIKI_{setting.upper()}_FILE" in str(refused.value)
+    assert "is empty" in str(refused.value)
+
+
+def test_the_mail_servers_password_file_may_be_empty(tmp_path):
+    # As `make secrets` writes it: a mail server that asks for no password.
+    settings = Settings(_env_file=None, smtp_password_file=_file(tmp_path, "smtp_password", ""))
+
+    assert settings.smtp_password == ""
+
+
 def test_a_short_secret_read_from_a_file_is_refused_without_its_content(tmp_path):
     with pytest.raises(ValidationError) as refused:
         Settings(_env_file=None, jwt_secret_key_file=_file(tmp_path, "wiki_secret", "short-secret-in-a-file\n"))

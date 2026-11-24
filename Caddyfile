@@ -23,7 +23,7 @@ http:// {
 	# What is under /api/ goes to the API with the prefix removed, passed on as it is written, so a streamed answer
 	# arrives word by word.
 	handle_path /api/* {
-		reverse_proxy api:8000 {
+		reverse_proxy api-for-proxy:8000 {
 			flush_interval -1
 		}
 	}

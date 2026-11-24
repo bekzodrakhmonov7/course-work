@@ -1,0 +1,4 @@
+# A certificate and its key supplied as files for the reverse proxy (README, "The certificate"). The folder is in the
+# repository so that Docker does not make it, as root, at the first start; nothing put into it is tracked.
+*
+!.gitignore

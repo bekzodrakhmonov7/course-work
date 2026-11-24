@@ -52,7 +52,7 @@ def configured(monkeypatch, tmp_path):
 def test_the_command_prints_the_default_answering_and_embedding_models_and_no_other(configured, capsys):
     configured(PROVIDERS)
 
-    assert command.main() == 0
+    assert command.main([]) == 0
 
     assert capsys.readouterr().out.split() == ["gemma3:12b", "bge-m3"]
 
@@ -60,8 +60,52 @@ def test_the_command_prints_the_default_answering_and_embedding_models_and_no_ot
 def test_the_command_fails_and_prints_no_model_when_the_wiki_would_refuse_the_providers(configured, capsys):
     configured(PROVIDERS.replace(", default = true", ""))
 
-    assert command.main() == 1
+    assert command.main([]) == 1
 
     printed = capsys.readouterr()
     assert printed.out == ""
     assert "No on-premises default" in printed.err
+
+
+def test_only_the_defaults_of_the_local_runtime_are_named_for_fetching_and_the_others_are_said(configured, capsys):
+    # The embedding default stays the local runtime's; the answering default is another on-premises server's.
+    configured(
+        PROVIDERS.replace(', purpose = "answering", default = true', ', purpose = "answering"')
+        + """
+[[providers]]
+name = "the GPU server"
+kind = "openai"
+address = "http://gpu.example.internal:8000/v1"
+location = "on_premises"
+models = [{ name = "served-model", purpose = "answering", default = true }]
+"""
+    )
+
+    assert command.main(["--local-runtime", "http://ollama:11434/"]) == 0
+
+    printed = capsys.readouterr()
+    assert printed.out.split() == ["bge-m3"]
+    assert "served-model" in printed.err
+    assert "the GPU server" in printed.err
+    assert "http://gpu.example.internal:8000/v1" in printed.err
+    assert "not fetched" in printed.err
+
+
+def test_an_ollama_at_another_address_is_not_the_local_runtime(configured, capsys):
+    configured(PROVIDERS.replace("http://ollama:11434", "http://ollama.example.internal:11434"))
+
+    assert command.main(["--local-runtime", "http://ollama:11434"]) == 0
+
+    printed = capsys.readouterr()
+    assert printed.out == ""
+    assert "gemma3:12b" in printed.err and "bge-m3" in printed.err
+
+
+def test_with_the_local_runtime_named_its_defaults_are_printed_and_nothing_is_said(configured, capsys):
+    configured(PROVIDERS)
+
+    assert command.main(["--local-runtime", "http://ollama:11434"]) == 0
+
+    printed = capsys.readouterr()
+    assert printed.out.split() == ["gemma3:12b", "bge-m3"]
+    assert printed.err == ""

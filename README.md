@@ -108,14 +108,14 @@ An installation is one Docker Compose project, `wiki` (`compose.production.yaml`
 
 | Container | What it is | Networks | Reached from outside the server |
 | --- | --- | --- | --- |
-| `proxy` | The reverse proxy (Caddy). Ends HTTPS, sends plain HTTP to HTTPS, passes `/api/` to the API and the rest to the web client. | `internal`, `outside` | ports 80 and 443 |
+| `proxy` | The reverse proxy (Caddy). Ends HTTPS, sends plain HTTP to HTTPS, passes `/api/` to the API and the rest to the web client. | `internal`, `outside`, `proxy-api` | ports 80 and 443 |
 | `web` | The web client (Next.js). Holds no secret and no setting. | `internal` | no |
-| `api` | The API. | `internal`, `outside` | no |
+| `api` | The API. | `internal`, `outside`, `proxy-api` | no |
 | `worker` | The indexing worker. | `internal`, `outside` | no |
 | `postgres` | The database (PostgreSQL 18 with pgvector). | `internal` | no |
 | `ollama` | The local model runtime. | `internal` | no |
 
-The network `internal` has no way out of the server; `outside` has one, for cloud providers, the mail server and a publicly trusted certificate. So the runtime, the database and the web client open no connection to the outside whatever they do, and only the reverse proxy publishes ports. Pages, the API and streamed answers are under one address, `https://` and `WIKI_DOMAIN`.
+The network `internal` has no way out of the server; `outside` has one, for cloud providers, the mail server and a publicly trusted certificate. So the runtime, the database and the web client open no connection to the outside whatever they do, and only the reverse proxy publishes ports. A third network, `proxy-api`, has no way out either and holds the reverse proxy and the API alone: the reverse proxy reaches the API on it, and the API believes what a request says about the address it came from (`X-Forwarded-For`) only when the request comes from that network. A request sent to the API by any other container counts as that container's, so no container can pass a made-up address for a client's to sign-in lockout or to the limits of requests. The network's addresses are fixed (`PROXY_SUBNET`, see [The settings](#the-settings)). Pages, the API and streamed answers are under one address, `https://` and `WIKI_DOMAIN`.
 
 No container may gain privileges and each has limits of memory, processor and processes. The wiki's own containers (`web`, `api`, `worker` and the commands run once) also run as a user other than root (1000 for the web client, 10001 for the Python image), on a read-only file system with temporary space in memory, with every capability dropped. The third-party containers (`proxy`, `postgres`, `ollama`, and the mail catcher of the demonstration) run as their images ship them: as root at start, on a writable file system, with the default capabilities. `tests/test_deployment.py` keeps these rules: it reads the configuration Docker Compose renders and starts nothing.
 
@@ -148,6 +148,8 @@ In the folder of the repository, in this order:
 5. `make admin` creates the first system administrator: it asks in the terminal for an email address, a name and a password (twice, without echo). See [The first user](#the-first-user).
 6. `make up` starts the six containers and waits until they answer.
 
+Every command from step 3 on first looks for the secret files and `providers.toml`, and stops, starting nothing, with the name of the one that is missing and the command that writes it. Nothing looks whether `make setup` was run: `make up` before it starts the containers, the API cannot sign in to the database and is reported unhealthy, and `make logs` says why.
+
 The wiki is at `https://localhost`, or `https://` and your `WIKI_DOMAIN`. Sign in as the system administrator of step 5. Until the certificate is one the browser trusts, the browser warns first: see [The certificate](#the-certificate).
 
 ### The commands
@@ -157,11 +159,11 @@ Run in the folder of the repository. `make` alone prints this list.
 | Command | What it does and changes | When |
 | --- | --- | --- |
 | `make secrets` | Writes the secret files of [The secrets](#the-secrets) into `./secrets` with random values (the mail server's password empty). It never overwrites a file that exists, so a second run changes nothing. | Once, first. Again after deleting a file, to get a new one; see the note under [The secrets](#the-secrets). |
-| `make models` | Asks the wiki itself which answering and embedding model `providers.toml` marks as defaults (a container on no network), then fetches them into the volume `wiki_ollama-models` with a container of the runtime's image that is run once, on the network with a way out, and removed. Changes that volume only. It needs `secrets/wiki_secret` and `providers.toml`. | Once, before `make up`; again after changing a default in `providers.toml`. |
+| `make models` | Asks the wiki itself which answering and embedding model `providers.toml` marks as defaults (a container on no network), then fetches them into the volume `wiki_ollama-models` with a container of the runtime's image that is run once, alone on a network with a way out, and removed. A default of a provider that is not the project's runtime (an Ollama at `http://ollama:11434`) is not fetched, and the command says which. Changes that volume only. It needs the secret files and `providers.toml`. | Once, before `make up`; again after changing a default in `providers.toml`. |
 | `make setup` | Starts the database if it is not running, makes the wiki's database accounts as the superuser and hands the database to `wiki_owner`, then runs the migrations as the owner. Both are containers run once and removed. | Once, before `make admin`; again after changing an account's password file. |
 | `make admin` | Creates the first system administrator and their starter hub, asked in the terminal. Refuses, changing nothing, once any user exists. It works as the API's database account, not the owner's. | Once, after `make setup`. |
 | `make up` | Starts the six containers, or recreates those whose configuration changed, and waits for them. It builds an image only when there is none. It never changes the database's structure. | To start the wiki; after changing `production.env` or `providers.toml` (for `providers.toml` also restart: `docker compose --env-file production.env -f compose.production.yaml restart api worker`). |
-| `make down` | Stops and removes the containers and networks, the mail catcher too. Keeps every volume: the data stays. | To stop the wiki. |
+| `make down` | Stops and removes the containers and networks, the mail catcher and its network too. Keeps every volume: the data stays. | To stop the wiki. |
 | `make logs` | Follows the logs of the six containers until stopped with Ctrl+C. Changes nothing. | To see why something fails. |
 | `make upgrade` | Rebuilds the two images, migrates, restarts, in that order, so that new code never meets an old database. When the migration fails nothing is restarted and the old version keeps running. | After fetching a new version of the repository. See [An upgrade](#an-upgrade). |
 | `make demo` | `make up` with a mail catcher beside the wiki; the wiki's mail goes to it. | For showing the wiki, never for an installation. See [The demonstration](#the-demonstration). |
@@ -178,7 +180,8 @@ Ordinary settings are in `production.env`, which `make` copies from `production.
 | `WIKI_DOMAIN` | The wiki's one address, without `https://`. The certificate, the API's allowed origins and the links in emails follow it. | `localhost` |
 | `WIKI_PROVIDERS_FILE` | The registry of providers on the server, mounted read-only into the API and the worker. | `./providers.toml` |
 | `WIKI_SMTP_HOST`, `WIKI_SMTP_PORT`, `WIKI_SMTP_TLS`, `WIKI_SMTP_USERNAME`, `WIKI_MAIL_FROM` | The mail server, as under [Email](#email). Its password is the file `secrets/smtp_password`. Without a mail server nobody can be invited. | none |
-| any other ordinary `WIKI_*` setting of `.env.example` | A limit or a wait, for instance `WIKI_SESSION_IDLE_MINUTES`. | as in `.env.example` |
+| any other ordinary `WIKI_*` setting of `.env.example` | A limit or a wait, for instance `WIKI_SESSION_IDLE_MINUTES`. Not `WIKI_AI_CHUNK_TOKENIZER`: the image holds only the tokenizer fetched when it was built and fetches nothing while the wiki runs, so another named here cannot be loaded. | as in `.env.example` |
+| `PROXY_SUBNET` | The addresses of the network between the reverse proxy and the API, the only ones the API believes about where a request came from. Change it only where the server or its network already uses these addresses; then `make down` and `make up`. | `192.168.255.248/29` |
 
 The Compose file sets these itself, whatever `production.env` says: `WIKI_ENVIRONMENT` (`production`), `WIKI_PUBLIC_URL` and `WIKI_CORS_ORIGINS` (`https://` and `WIKI_DOMAIN`), and where each secret file is.
 
@@ -198,7 +201,7 @@ A `_CPUS` value above the number of processors of the server stops the container
 
 ### The secrets
 
-Every secret is a file in `./secrets`, mounted read-only at `/run/secrets/` into the containers that need it and no other. No secret is an environment variable of a container. A part started without one of its files stops, naming the file and not its content. The folder is the operator's alone (mode 0700); each file is readable by all inside it (0444), since the containers do not run as the operator.
+Every secret is a file in `./secrets`, mounted read-only at `/run/secrets/` into the containers that need it and no other. No secret is an environment variable of a container. A part started without one of its files, or with an empty one, stops, naming the file and not its content; only `smtp_password` may be empty. The commands of the `Makefile` that start a container look for the files first and stop with the name of the one that is missing: started without that check, Docker makes an empty folder where a file is missing, and the folder must be removed before `make secrets` writes the file. The folder is the operator's alone (mode 0700); each file is readable by all inside it (0444), since the containers do not run as the operator.
 
 | File | What it is | Given to |
 | --- | --- | --- |
@@ -233,7 +236,7 @@ docker compose --env-file production.env -f compose.production.yaml restart prox
 
 **3. A certificate supplied as files.**
 
-1. Put the certificate with its chain and its key into the folder `certificates` of the installation, as `wiki.crt` and `wiki.key` (PEM). The folder is mounted read-only into the reverse proxy and ignored by git; Docker makes it, owned by root, at the first start if it is not there.
+1. Put the certificate with its chain and its key into the folder `certificates` of the installation, as `wiki.crt` and `wiki.key` (PEM). The folder is in the repository, empty, and mounted read-only into the reverse proxy; git ignores what is put into it.
 2. Set `WIKI_DOMAIN` in `production.env` to the name the certificate is for.
 3. Replace the line `tls internal` in the `Caddyfile` with `tls /certificates/wiki.crt /certificates/wiki.key`.
 4. `make up`, and restart the reverse proxy as above; restart it again after replacing the files.
@@ -264,7 +267,7 @@ docker compose --env-file production.env -f compose.production.yaml exec ollama 
 
 ### The local models
 
-`make models` fetches only the two on-premises defaults of `providers.toml`, and assumes the on-premises provider is the project's own runtime. Another model of the runtime registered there is fetched by name:
+`make models` fetches only the on-premises defaults of `providers.toml` that belong to the project's own runtime: the provider of kind `ollama` whose address is `http://ollama:11434`. A default of any other on-premises provider (another server, or an Ollama elsewhere) is not fetched: the command names the model and its provider and goes on, and making the model available there is that server's matter. Another model of the runtime registered there is fetched by name:
 
 ```bash
 docker compose --env-file production.env -f compose.production.yaml run --rm models <name>
@@ -280,7 +283,7 @@ make demo
 
 starts the wiki as `make up` does, with `compose.demo.yaml` laid over the production file: one container more, a mail catcher (Mailpit), and the API's mail settings pointed at it. Nothing else differs from production. Invitations and reset links are then read at http://127.0.0.1:8025, on the machine itself only; the port the mail catcher takes mail on is published nowhere. `make down` stops it too. Not for an installation: the mail catcher keeps every message for whoever opens its screen.
 
-The mail catcher is on `internal` and on a network of its own, `demo`, which has a way out and holds no other container: Docker publishes no port of a container that is on internal networks only. `make down` leaves that empty network behind (`docker network rm wiki_demo` removes it).
+The mail catcher is on `internal` and on a network of its own, `demo`, which has a way out and holds no other container: Docker publishes no port of a container that is on internal networks only. `make down` removes it with the rest.
 
 To show the wiki in a browser without a warning:
 

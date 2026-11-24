@@ -9,8 +9,9 @@
 #
 # Only the reverse proxy is reached from outside, on ports 80 and 443. The network `internal` has no way out and holds
 # every container; `outside` has one and holds only the reverse proxy, the API and the worker (cloud providers, the
-# mail server). A secret is a file under ./secrets, given to the containers named here and to no other, and never an
-# environment variable. Ordinary settings are in production.env (production.env.example), which holds no secret.
+# mail server). The reverse proxy reaches the API on `proxy-api`, which holds the two alone. A secret is a file under
+# ./secrets, given to the containers named here and to no other, and never an environment variable. Ordinary settings
+# are in production.env (production.env.example), which holds no secret.
 #
 # No container may gain privileges and each has limits of memory, processor and processes, changed in production.env
 # by <SERVICE>_MEMORY, <SERVICE>_CPUS and <SERVICE>_PIDS. The wiki's own containers (the web client and those of the
@@ -81,7 +82,7 @@ services:
       # Its internal authority and the certificates it issued, and the configuration it keeps for itself.
       - caddy-data:/data
       - caddy-config:/config
-    networks: [internal, outside]
+    networks: [internal, outside, proxy-api]
     depends_on: [web, api]
 
   # Holds no secret and no setting: the API's address is built in as the relative /api.
@@ -105,13 +106,21 @@ services:
       <<: *backend-environment
       WIKI_DATABASE_URL_FILE: /run/secrets/database_url_api
       WIKI_SMTP_PASSWORD_FILE: /run/secrets/smtp_password
-      # The address a request came from is the one the reverse proxy reports: nothing else reaches the API.
-      FORWARDED_ALLOW_IPS: "*"
+      # The address a request came from is the one the reverse proxy reports, and only the reverse proxy is
+      # believed: a request from another container's address counts as that container's, whatever it says of
+      # itself. Sign-in lockout and the limits of requests count by this address.
+      FORWARDED_ALLOW_IPS: &proxy-subnet ${PROXY_SUBNET:-192.168.255.248/29}
     secrets: [wiki_secret, database_url_api, smtp_password, provider_keys]
     volumes:
       - *providers-file
       - attachments:/var/lib/wiki/attachments
-    networks: [internal, outside]
+    networks:
+      internal:
+      outside:
+      # The name the reverse proxy asks for (Caddyfile). It is the API's on this network only, so the reverse
+      # proxy's requests come from its address here.
+      proxy-api:
+        aliases: [api-for-proxy]
     depends_on:
       postgres:
         condition: service_healthy
@@ -183,12 +192,13 @@ services:
 
   # `make models`, run once each and removed; `make up` starts neither. The first prints the names of the default
   # models as the configuration of providers gives them, on no network at all. The second fetches the models it is
-  # named into the runtime's volume: it is the runtime's image, started for the fetching only, on `outside` alone,
-  # so nothing of the wiki reaches it and the long-running runtime never needs a way out.
+  # named into the runtime's volume: it is the runtime's image, started for the fetching only, alone on a network
+  # with a way out, so no container of the wiki reaches it and the long-running runtime never needs a way out.
   default-models:
     <<: *backend
     profiles: [models]
-    command: ["python", "-m", "course_work.default_models"]
+    # Only the defaults of the provider that is this project's runtime: another provider's are not fetched into it.
+    command: ["python", "-m", "course_work.default_models", "--local-runtime", "http://ollama:11434"]
     environment:
       <<: *backend-environment
     secrets: [wiki_secret, provider_keys]
@@ -212,7 +222,7 @@ services:
       - models
     volumes:
       - ollama-models:/root/.ollama
-    networks: [outside]
+    networks: [fetching]
 
   # The commands of an installation, run once each and removed (`make setup`, `make admin`); `make up` starts none
   # of them. Only the first two are given the superuser's and the owner's addresses (docs/adr/0021).
@@ -274,6 +284,15 @@ networks:
   internal:
     internal: true
   outside:
+  # The reverse proxy and the API, and no other container. Its addresses are fixed, so that the API can be told
+  # which to believe; PROXY_SUBNET in production.env changes them where the server already uses these.
+  proxy-api:
+    internal: true
+    ipam:
+      config:
+        - subnet: *proxy-subnet
+  # The container that fetches the models (`make models`), alone.
+  fetching:
 
 volumes:
   postgres-data:
