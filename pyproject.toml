@@ -31,6 +31,10 @@ dependencies = [
     "nh3>=0.2.21",
     "slowapi>=0.1.9",
     "pyotp>=2.12.0",
+    # Docling's, named here so that they come from the CPU index below: a library that only another one asks for
+    # is taken from PyPI, whose Linux build brings the CUDA libraries, some 4 GB the wiki never uses.
+    "torch>=2.12.1",
+    "torchvision>=0.27.1",
 ]
 
 [dependency-groups]
