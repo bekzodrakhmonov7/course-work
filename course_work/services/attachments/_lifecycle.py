@@ -114,8 +114,10 @@ class StorageFailed(AttachmentError):
 
 @dataclass(frozen=True)
 class Download:
-    """An attachment's bytes, with the name and content type to hand them over under."""
+    """The bytes of one attachment version, with the name and content type to hand them over under."""
 
+    version_id: UUID
+    version_number: int
     filename: str
     content_type: str
     data: bytes
@@ -227,7 +229,7 @@ class Attachments:
         """The bytes of the attachment's current version, or with `every_version` of its newest while none is
         current, whole, under the attachment's name."""
         attachment = await self._find(hub_id, page_id, attachment_id, every_version=every_version)
-        return await self._download(attachment.id, attachment.storage_path, attachment.content_type, attachment.filename)
+        return await self._download(await self._shown_version(attachment), attachment.filename)
 
     async def versions(
         self, hub_id: UUID, page_id: UUID, attachment_id: UUID, *, every_version: bool
@@ -271,9 +273,7 @@ class Attachments:
         )
         if version is None:
             raise AttachmentVersionNotFound()
-        return await self._download(
-            attachment.id, version.storage_path, version.content_type, with_version(attachment.filename, number)
-        )
+        return await self._download(version, with_version(attachment.filename, number))
 
     async def version(self, hub_id: UUID, page_id: UUID, attachment_id: UUID, version_id: UUID) -> AttachmentVersion:
         """One version of the attachment, by its id, whether or not it has been current."""
@@ -296,7 +296,7 @@ class Attachments:
         attachment = await self._find(hub_id, page_id, attachment_id, every_version=False, deleted=True)
         if not is_image(attachment.content_type):
             raise PageNotFound()
-        return await self._download(attachment.id, attachment.storage_path, attachment.content_type, attachment.filename)
+        return await self._download(await self._shown_version(attachment), attachment.filename)
 
     # ----- writing -----
 
@@ -426,15 +426,27 @@ class Attachments:
 
     # ----- implementation -----
 
-    async def _download(self, attachment_id: UUID, path: str, content_type: str, filename: str) -> Download:
+    async def _shown_version(self, attachment: Attachment) -> AttachmentVersion:
+        """The version whose type, size and bytes the attachment shows: its current one, or its newest while it
+        has none. Each version's bytes have a path of their own."""
+        return await self._session.scalar(
+            select(AttachmentVersion).where(
+                AttachmentVersion.attachment_id == attachment.id,
+                AttachmentVersion.storage_path == attachment.storage_path,
+            )
+        )
+
+    async def _download(self, version: AttachmentVersion, filename: str) -> Download:
         data = await self._from_storage(
-            lambda storage: storage.download_file(path),
+            lambda storage: storage.download_file(version.storage_path),
             "Failed to retrieve file from storage",
-            attachment_id,
+            version.attachment_id,
         )
         return Download(
+            version_id=version.id,
+            version_number=version.version_number,
             filename=filename,
-            content_type=content_type or "application/octet-stream",
+            content_type=version.content_type or "application/octet-stream",
             data=data,
         )
 

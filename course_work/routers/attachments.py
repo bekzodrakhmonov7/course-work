@@ -5,6 +5,9 @@ its refusals (`AttachmentError`) are turned into responses by the handler in
 `create_app`. All but one are raised there: a request declaring a body no
 attachment could need is refused here with the module's `TooLarge`, before the
 body is read (`_SizeGuardedRoute`).
+
+Bytes handed over as a download are a security event (SR-14); an image shown in a
+page is not one.
 """
 
 import hashlib
@@ -18,11 +21,13 @@ from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, 
 from fastapi.routing import APIRoute
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from course_work import security_events
 from course_work.deps import attachment_limits, get_attachments, get_current_user, get_db, get_hub_access, get_now
 from course_work.hub_access import HubAccess
 from course_work.models import Attachment, User
 from course_work.rate_limit import limiter
 from course_work.schemas import AttachmentPublic, AttachmentVersionPublic, IndexStatusPublic
+from course_work.security_events import EventType, ObjectType
 from course_work.services.attachments import (
     MB,
     Attachments,
@@ -213,8 +218,10 @@ async def download_attachment(
     hub_id: UUID,
     page_id: UUID,
     attachment_id: UUID,
+    session: AsyncSession = Depends(get_db),
     attachments: Attachments = Depends(get_attachments),
     hub_access: HubAccess = Depends(get_hub_access),
+    current_user: User = Depends(get_current_user),
 ) -> Response:
     """The attachment's bytes: the one route they leave the wiki by (docs/adr/0004).
 
@@ -222,8 +229,10 @@ async def download_attachment(
     request. An image comes back inline, so a page can show it, and may be kept
     by the browser, which must still ask here before each display: a member
     whose copy is good is answered "not modified", anyone else is refused.
-    Everything else comes back as a download and is never kept. Of a deleted
-    page, an image is served to whoever may read that page, and nothing else to anyone.
+    Everything else comes back as a download, is never kept and is a security
+    event; showing an image is not one, or the events would tell who read which
+    page. Of a deleted page, an image is served to whoever may read that page,
+    and nothing else to anyone.
 
     The bytes are those of the current version, for everyone; while there is none, a viewer finds no
     attachment and an editor or a hub administrator is served the newest version.
@@ -236,7 +245,7 @@ async def download_attachment(
         await hub_access.read_deleted(hub_id, page_id)
         download = await attachments.read_image_of_deleted_page(hub_id, page_id, attachment_id)
     if not is_image(download.content_type):
-        return _as_a_download(download)
+        return await _as_a_download(session, download, current_user, hub_id, page_id, attachment_id)
     etag = f'"{hashlib.sha256(download.data).hexdigest()}"'
     headers = {
         **_BYTES_HEADERS,
@@ -257,23 +266,38 @@ async def download_attachment_version(
     page_id: UUID,
     attachment_id: UUID,
     version_number: int,
+    session: AsyncSession = Depends(get_db),
     attachments: Attachments = Depends(get_attachments),
     hub_access: HubAccess = Depends(get_hub_access),
+    current_user: User = Depends(get_current_user),
 ) -> Response:
     """The bytes of one attachment version, checked as the attachment's own route checks them; a viewer
     is served only a version that has been current.
 
     Always a download, an image included, under a name that carries the version's number:
-    an image is shown in a page through the attachment's own route only.
+    an image is shown in a page through the attachment's own route only. So it is always a security event.
     """
     access = await hub_access.read(hub_id)
-    return _as_a_download(
-        await attachments.read_version(hub_id, page_id, attachment_id, version_number, every_version=access.every_version)
+    download = await attachments.read_version(
+        hub_id, page_id, attachment_id, version_number, every_version=access.every_version
     )
+    return await _as_a_download(session, download, current_user, hub_id, page_id, attachment_id)
 
 
-def _as_a_download(download: Download) -> Response:
-    """The bytes as a download that is never kept (docs/adr/0004)."""
+async def _as_a_download(
+    session: AsyncSession, download: Download, by: User, hub_id: UUID, page_id: UUID, attachment_id: UUID
+) -> Response:
+    """The bytes as a download that is never kept (docs/adr/0004), recorded as an `attachment_downloaded` event of
+    the version handed over."""
+    await security_events.record(
+        session,
+        EventType.attachment_downloaded,
+        actor=by,
+        target=(ObjectType.attachment_version, download.version_id),
+        hub=hub_id,
+        details={"version_number": download.version_number, "page_id": page_id, "attachment_id": attachment_id},
+    )
+    await session.commit()
     return Response(
         content=download.data,
         media_type=download.content_type,

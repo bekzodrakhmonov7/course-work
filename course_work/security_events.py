@@ -134,6 +134,8 @@ DETAILS: dict[EventType, dict[str, type]] = {
         "page": int,
     },
     EventType.usage_viewed: {"from": datetime, "to": datetime},
+    # The version by its ids and number, never the file's name.
+    EventType.attachment_downloaded: _VERSION,
     # A question too long also gives its length, never its text.
     EventType.limit_refused: {"limit": Limit, "length": int},
 }

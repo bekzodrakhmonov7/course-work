@@ -66,6 +66,7 @@ const TYPES: Record<SecurityEventType, string> = {
   gap_report_viewed: "Gap report viewed",
   security_events_viewed: "Security events viewed",
   usage_viewed: "Usage viewed",
+  attachment_downloaded: "Attachment downloaded",
   limit_refused: "Refused by a limit",
 };
 const OUTCOMES: Record<SecurityEventOutcome, string> = {

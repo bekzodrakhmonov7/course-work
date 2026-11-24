@@ -911,6 +911,8 @@ class SecurityEventType(str, enum.Enum):
     # A system administrator reading the security events or the usage.
     security_events_viewed = "security_events_viewed"
     usage_viewed = "usage_viewed"
+    # A member taking an attachment's bytes as a download; an image shown in a page is not one.
+    attachment_downloaded = "attachment_downloaded"
     limit_refused = "limit_refused"
 
 

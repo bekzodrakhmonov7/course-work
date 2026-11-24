@@ -9,7 +9,7 @@ import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tests.api import add_system_administrator, run_the_worker
+from tests.api import add_system_administrator, run_the_worker, security_events
 from tests.fakes import FakeStorageService
 from tests.hubs import hub_roles, remove_member
 from tests.test_archiving_hubs import archive
@@ -373,3 +373,74 @@ async def test_adding_a_version_is_refused_to_a_viewer_and_in_an_archived_hub(
     assert [v["version_number"] for v in versions] == [1]
     fetched = await client.get(f"{ctx['attachment_url']}/download", headers=auth_header(ctx["viewer_token"]))
     assert fetched.content == PDF
+
+
+# ---------- a download is a security event; an image shown in a page is not (SR-14) ----------
+
+
+async def test_a_document_downloaded_is_one_attachment_downloaded_event_naming_who_the_version_and_the_hub(
+    client: AsyncClient,
+):
+    ctx = await _hub_with_an_attachment(client)
+    assert (await _upload(client, ctx, "report.pdf", PDF_2)).status_code == 201
+    await run_the_worker(client)
+    versions = (await client.get(f"{ctx['attachment_url']}/versions", headers=auth_header(ctx["editor_token"]))).json()
+    id_of = {version["version_number"]: version["id"] for version in versions}
+    page_id, attachment_id = ctx["attachment_url"].split("/")[4], ctx["uploaded"]["id"]
+
+    # The attachment's own route serves the current version, the second; the version's route the one asked.
+    assert (await client.get(f"{ctx['attachment_url']}/download", headers=auth_header(ctx["viewer_token"]))).status_code == 200
+    assert (
+        await client.get(f"{ctx['attachment_url']}/versions/1/download", headers=auth_header(ctx["editor_token"]))
+    ).status_code == 200
+
+    events = await security_events(client, type="attachment_downloaded")
+    assert [
+        (e["actor"]["email"], e["hub"]["id"], e["object_type"], e["object_id"], e["outcome"], e["details"]) for e in events
+    ] == [
+        (
+            "editor@example.com",
+            ctx["hub_id"],
+            "attachment_version",
+            id_of[1],
+            "success",
+            {"version_number": 1, "page_id": page_id, "attachment_id": attachment_id},
+        ),
+        (
+            "viewer@example.com",
+            ctx["hub_id"],
+            "attachment_version",
+            id_of[2],
+            "success",
+            {"version_number": 2, "page_id": page_id, "attachment_id": attachment_id},
+        ),
+    ]
+    assert all(e["source_address"] for e in events)
+    assert "report" not in str(events)
+
+
+async def test_an_image_shown_in_a_page_is_no_event_and_a_version_of_it_downloaded_is_one(client: AsyncClient):
+    ctx = await _hub_with_an_attachment(client, ("chart.png", PNG, "image/png"))
+    headers = auth_header(ctx["viewer_token"])
+
+    shown = await client.get(f"{ctx['attachment_url']}/download", headers=headers)
+    kept_copy = await client.get(f"{ctx['attachment_url']}/download", headers={**headers, "If-None-Match": shown.headers["etag"]})
+
+    assert (shown.status_code, kept_copy.status_code) == (200, 304)
+    assert await security_events(client, type="attachment_downloaded") == []
+
+    version = await client.get(f"{ctx['attachment_url']}/versions/1/download", headers=headers)
+
+    assert version.headers["content-disposition"].startswith("attachment;")
+    [event] = await security_events(client, type="attachment_downloaded")
+    assert (event["actor"]["email"], event["details"]["version_number"]) == ("viewer@example.com", 1)
+
+
+async def test_a_download_refused_or_of_nothing_there_is_no_attachment_downloaded_event(client: AsyncClient):
+    ctx = await _hub_with_an_attachment(client)
+
+    refused = await client.get(f"{ctx['attachment_url']}/download", headers=auth_header(ctx["outsider_token"]))
+    missing = await client.get(f"{ctx['attachment_url']}/versions/7/download", headers=auth_header(ctx["viewer_token"]))
+
+    assert (refused.status_code, missing.status_code) == (403, 404)
+    assert await security_events(client, type="attachment_downloaded") == []
