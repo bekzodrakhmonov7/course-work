@@ -1,0 +1,128 @@
+"""The prompt sent to the answering model is at most so many tokens, estimated (SR-12): over it, the oldest earlier
+exchanges are left out first, then the worst passages; the system prompt and the question asked now always stay, and
+nothing is refused. The passages left out are not the answer's sources, and a number past those given is invented.
+"""
+
+import re
+from uuid import UUID
+
+import pytest
+from pydantic import ValidationError
+
+from course_work.config import Settings, get_settings
+from course_work.services.rag.ai_retrieval import SYSTEM_PROMPT_TEMPLATE, datamarked, estimated_tokens
+from tests.api import WikiClient, add_first_system_administrator, auth_header, login
+from tests.test_chat import NAMING_EVERY_PASSAGE, add_indexed_page, sources_of, sse_events, start_session
+from tests.test_not_found import ask, handbook, records
+
+# A passage of about 470 tokens by the estimate.
+FILLER = " ".join(["filler"] * 200)
+
+
+def numbered(prompt: str) -> list[tuple[str, str]]:
+    """The (number, text) of each passage in the system prompt, as the model was sent it."""
+    return re.findall(r'<source id="(\d+)">\n(.*?)\n</source>', prompt, flags=re.DOTALL)
+
+
+def tokens_of(received: list[str]) -> int:
+    return sum(estimated_tokens(text) for text in received)
+
+
+async def test_long_passages_are_left_out_from_the_worst_and_the_sources_keep_their_numbers(
+    client: WikiClient, monkeypatch
+):
+    await add_first_system_administrator(client, "prompt-limit@test.com")
+    token = await login(client, "prompt-limit@test.com")
+    hub_id, _ = await add_indexed_page(client, token, "Notes", "|".join(f"note {i} {FILLER}" for i in range(8)))
+    session_id = await start_session(client, token, hub_id)
+    question = "note 7"
+    best_first = [p.text for p in await client.search_index.search(question, [UUID(hub_id)])]
+    # Room for the system prompt, the question and about three and a half passages.
+    limit = estimated_tokens(SYSTEM_PROMPT_TEMPLATE + question) + int(3.5 * estimated_tokens(best_first[0]))
+    monkeypatch.setattr(get_settings(), "prompt_max_tokens", limit)
+    model = client.providers.local.answering
+    model.answer = NAMING_EVERY_PASSAGE
+
+    resp = await client.post(
+        f"/chat/sessions/{session_id}/messages", headers=auth_header(token), json={"content": question}
+    )
+
+    assert resp.status_code == 200, resp.text
+    prompt, asked = model.received
+    assert asked == question
+    given = numbered(prompt)
+    count = len(given)
+    assert len(best_first) == 8 and 1 <= count < 8
+    # The best passages, numbered from 1 as the sources are.
+    assert given == [(str(i), datamarked(text)) for i, text in enumerate(best_first[:count], 1)]
+    assert tokens_of(model.received) <= limit
+    next_passage = f'\n<source id="{count + 1}">\n{datamarked(best_first[count])}\n</source>'
+    assert tokens_of(model.received) + estimated_tokens(next_passage) > limit
+    # Nothing is refused: the answer arrives, its sources the passages given, in their numbers.
+    events = sse_events(resp.text)
+    assert [e["type"] for e in events] == ["token", "sources", "done"]
+    assert [(s["number"], s["content"]) for s in sources_of(events)] == list(enumerate(best_first[:count], 1))
+    # The record keeps every passage found; a number past those given names no passage.
+    [record] = await records(client)
+    assert len(record.found) == 8
+    assert record.named == list(range(1, count + 1))
+    assert record.invented == list(range(count + 1, 9))
+    assert record.end == "unsupported"
+
+
+async def test_the_oldest_earlier_exchanges_are_left_out_before_any_passage(client: WikiClient, monkeypatch):
+    token, _, session_id = await handbook(client)
+    q1, a1 = " ".join(["first"] * 300), " ".join(["one"] * 300)
+    q2, a2 = " ".join(["second"] * 250), " ".join(["two"] * 300)
+    await ask(client, token, session_id, q1, [a1])
+    await ask(client, token, session_id, q2, [a2])
+    _, [whole] = await ask(client, token, session_id, "Q3", ["A3"])
+    system = whole[0].content
+    assert [m.content for m in whole[1:]] == [datamarked(q1), datamarked(a1), datamarked(q2), datamarked(a2), "Q3"]
+    kept = [datamarked(q2), datamarked(a2), "Q3", "A3", "Q4"]
+
+    # Room for all but the oldest exchange.
+    monkeypatch.setattr(get_settings(), "prompt_max_tokens", tokens_of([system, *kept]))
+    events, [messages] = await ask(client, token, session_id, "Q4", ["A4"])
+
+    assert [m.content for m in messages] == [system, *kept]
+    assert numbered(messages[0].content) == [("1", datamarked("handbook text"))]
+    assert [e["type"] for e in events] == ["token", "sources", "done"]
+
+    # One token less: the next oldest goes too, and the passage still stays.
+    kept = ["Q3", "A3", "Q4", "A4", "Q5"]
+    limit = tokens_of([system, datamarked(q2), datamarked(a2), *kept]) - 1
+    monkeypatch.setattr(get_settings(), "prompt_max_tokens", limit)
+    _, [messages] = await ask(client, token, session_id, "Q5", ["A5"])
+
+    assert [m.content for m in messages] == [system, *kept]
+
+
+async def test_a_limit_below_the_system_prompt_and_the_question_still_sends_them_and_refuses_nothing(
+    client: WikiClient, monkeypatch
+):
+    token, _, session_id = await handbook(client)
+    await ask(client, token, session_id, "Q1", ["A1"])
+    monkeypatch.setattr(get_settings(), "prompt_max_tokens", 1)
+
+    events, [messages] = await ask(client, token, session_id, "handbook", ["It says [1]."])
+
+    assert [type(m).__name__ for m in messages] == ["SystemMessage", "HumanMessage"]
+    assert messages[-1].content == "handbook"
+    assert numbered(messages[0].content) == []
+    assert [e["type"] for e in events] == ["token", "sources", "done"]
+    assert sources_of(events) == []
+    record = (await records(client))[-1]
+    assert (record.end, record.named, record.invented, len(record.found)) == ("unsupported", [], [1], 1)
+
+
+def test_the_prompt_is_limited_to_8000_tokens_when_the_setting_is_unset():
+    assert Settings(_env_file=None).prompt_max_tokens == 8000
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "1.5", "many", ""])
+def test_the_wiki_refuses_to_start_when_the_prompt_limit_is_not_a_whole_number_above_zero(monkeypatch, value):
+    monkeypatch.setenv("WIKI_PROMPT_MAX_TOKENS", value)
+
+    with pytest.raises(ValidationError, match="prompt_max_tokens"):
+        Settings(_env_file=None)

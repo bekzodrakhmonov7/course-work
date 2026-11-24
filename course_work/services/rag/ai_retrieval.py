@@ -191,6 +191,38 @@ def _format_passages(passages: list[Passage]) -> str:
     )
 
 
+def estimated_tokens(text: str) -> int:
+    """How many tokens `text` is to the answering model, estimated generously: one to every three characters, rounded
+    up. The model's own tokenizer is not known to the wiki, an Ollama model's or a cloud provider's alike; most make a
+    token of about four characters of English, and three leaves room for other languages, numbers and the marker."""
+    return -(-len(text) // 3)
+
+
+def _prompt(passages: list[Passage], history: list[ChatMessage], exchanges: int) -> list:
+    """The messages the answering model is sent: the system prompt with `passages`, then `_sent_to_the_model`."""
+    system_msg = SystemMessage(content=SYSTEM_PROMPT_TEMPLATE.format(context=_format_passages(passages)))
+    return [system_msg] + _sent_to_the_model(history, exchanges)
+
+
+def within_prompt_limit(
+    passages: list[Passage], history: list[ChatMessage], exchanges: int, max_tokens: int
+) -> tuple[list[Passage], int]:
+    """The passages, best first, and the number of earlier exchanges whose prompt is at most `max_tokens` tokens by
+    `estimated_tokens`, counted as it is sent, datamarked (SR-12). Nothing is refused: the system prompt and the
+    question asked now always stay, the oldest earlier exchanges go first, then the passages from the worst. A prompt
+    still over the limit without either is sent as it is; the question's own length is limited apart, so with the
+    limits as installed it never is."""
+
+    def over() -> bool:
+        return sum(estimated_tokens(m.content) for m in _prompt(passages, history, exchanges)) > max_tokens
+
+    while exchanges and over():
+        exchanges -= 1
+    while passages and over():
+        passages = passages[:-1]
+    return passages, exchanges
+
+
 async def _version_numbers(
     session: AsyncSession, version: type[PageVersion] | type[AttachmentVersion], ids: set[UUID]
 ) -> dict[UUID, int]:
@@ -308,9 +340,7 @@ async def stream_answer(
     `between_tokens_wait` seconds after its first text; the whole answer has no cap.
     Raises whatever reaching the model raises.
     """
-    context = _format_passages(passages)
-    system_msg = SystemMessage(content=SYSTEM_PROMPT_TEMPLATE.format(context=context))
-    messages = [system_msg] + _sent_to_the_model(history, exchanges)
+    messages = _prompt(passages, history, exchanges)
 
     async def written():
         reported = None

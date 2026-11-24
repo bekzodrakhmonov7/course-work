@@ -66,6 +66,9 @@ class Settings(BaseSettings):
 
     # How many of the chat session's last exchanges the answering model receives with the question asked now.
     chat_exchanges_sent: int = Field(default=3, ge=0)
+    # The most tokens the prompt sent to the answering model may be, estimated (SR-12): the oldest earlier exchanges,
+    # then the worst passages, are left out until it fits; nothing is refused.
+    prompt_max_tokens: int = Field(default=8000, gt=0)
     # The longest question, in characters; a longer one is refused before anything is searched (SR-12).
     question_max_chars: int = Field(default=2000, gt=0)
     # How many questions one person may post in 60 seconds, across hubs (SR-12).

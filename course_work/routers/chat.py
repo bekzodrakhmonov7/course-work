@@ -57,6 +57,7 @@ from course_work.services.rag.ai_retrieval import (
     passage_numbers,
     retrieve_context,
     stream_answer,
+    within_prompt_limit,
 )
 from course_work.services.rag.served_sources import mark_outdated_and_gone
 from course_work.services.search_index import QuestionNotEmbedded, SearchIndex
@@ -138,6 +139,8 @@ async def stream_chat_response(
         end=QuestionEnd.stopped,
     )
 
+    # How many passages the answering model was given, the best found; the numbers an answer writes are read by it.
+    given = 0
     answer = None  # the asker's copy of the answer once it is whole, kept with the record even if the asker then leaves
     record_committed = False
     # The details of the answering model's failure, a security event kept with the record; None while it has not failed.
@@ -197,11 +200,18 @@ async def stream_chat_response(
                 record.provider, record.model, record.location = answering.provider, answering.name, answering.location
                 record.prompt_version = PROMPT_VERSION
                 settings = get_settings()
+                # A prompt over its limit loses earlier exchanges, then the worst passages; the sources stay those
+                # given, so a passage's number is the same to the model and to the asker.
+                sent, exchanges = within_prompt_limit(
+                    passages, history, settings.chat_exchanges_sent, settings.prompt_max_tokens
+                )
+                given = len(sent)
+                sources = sources[:given]
                 async for token in stream_answer(
                     answering.model,
-                    passages,
+                    sent,
                     history,
-                    settings.chat_exchanges_sent,
+                    exchanges,
                     usage,
                     first_token_wait=settings.answer_first_token_wait_seconds,
                     between_tokens_wait=settings.answer_between_tokens_wait_seconds,
@@ -252,7 +262,7 @@ async def stream_chat_response(
             record.end, record.reason = QuestionEnd.not_found, reason
         else:
             # The numbers are read once the answer is whole: one may arrive split across tokens.
-            record.named, record.invented = passage_numbers(full_response, len(sources))
+            record.named, record.invented = passage_numbers(full_response, given)
             named = [sources[n - 1].model_copy(update={"number": n}) for n in record.named]
             sent_sources = [source.model_dump(mode="json") for source in named]
             grounded = bool(record.named)
@@ -300,7 +310,7 @@ async def stream_chat_response(
             with anyio.CancelScope(shield=True):
                 # A stopped or failed answer, whose numbers were not read yet, is read as far as it arrived.
                 if answer is None and record.named is None:
-                    record.named, record.invented = passage_numbers(record.answer, len(record.found))
+                    record.named, record.invented = passage_numbers(record.answer, given)
                 try:
                     await session.rollback()  # a failure may have left the transaction unusable
                     if provider_error is not None:
