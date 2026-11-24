@@ -1,0 +1,34 @@
+# The demonstration: compose.production.yaml with a mail catcher (Mailpit), so that an invitation sent from the
+# deployed wiki can be read without a mail server. An overlay, never used alone:
+#
+#   make demo      the six containers and the mail catcher; its screen is at http://127.0.0.1:8025
+#
+# Nothing else differs from production. Not for an installation: the mail catcher keeps every message for whoever
+# opens its screen.
+services:
+  # The wiki's mail goes to the mail catcher, which asks for no password and speaks no TLS. These win over the mail
+  # settings of production.env.
+  api:
+    environment:
+      WIKI_SMTP_HOST: mailpit
+      WIKI_SMTP_PORT: "1025"
+      WIKI_SMTP_TLS: none
+      WIKI_SMTP_USERNAME: ""
+
+  # Takes mail on `internal`, port 1025, published nowhere. Its screen is published on the machine's own address
+  # only. Docker publishes no port of a container that is on internal networks only, so the mail catcher is also on
+  # a network of its own with a way out, which no other container is on.
+  mailpit:
+    image: axllent/mailpit:v1.34.0
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8025:8025"
+    networks: [internal, demo]
+    security_opt: ["no-new-privileges:true"]
+    # Changed in production.env by MAILPIT_MEMORY, MAILPIT_CPUS and MAILPIT_PIDS.
+    mem_limit: ${MAILPIT_MEMORY:-128m}
+    cpus: ${MAILPIT_CPUS:-0.25}
+    pids_limit: ${MAILPIT_PIDS:-64}
+
+networks:
+  demo:

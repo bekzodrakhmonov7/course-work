@@ -9,6 +9,12 @@
 #
 # Then: `make down` stops it and keeps its volumes, `make logs` follows its logs.
 #
+#   make upgrade   a new version: rebuild the images, migrate, restart, in that order
+#   make demo      the demonstration: the wiki and a mail catcher, its screen at http://127.0.0.1:8025
+#   make trust     write the reverse proxy's root certificate to a file; for the demonstration only
+#
+# GPU=1 gives the local model runtime the machine's NVIDIA GPUs: `make up GPU=1`, `make demo GPU=1`.
+#
 # Ordinary settings are in production.env, made from production.env.example when missing; providers.toml (from
 # providers.example.toml) registers the providers of models.
 
@@ -22,12 +28,17 @@ DATABASE := wiki
 DATABASE_HOST := postgres:5432
 
 COMPOSE_FILES := -f compose.production.yaml
+ifeq ($(GPU),1)
+COMPOSE_FILES += -f compose.gpu.yaml
+endif
+# Where `make trust` writes the reverse proxy's root certificate.
+ROOT_CERTIFICATE := wiki-root.crt
 COMPOSE = docker compose --env-file $(ENV_FILE) $(COMPOSE_FILES)
 
-.PHONY: help secrets setup admin up down logs
+.PHONY: help secrets setup admin up down logs upgrade demo trust
 
 help:
-	@sed -n '3,10p' Makefile | sed 's/^# \{0,1\}//'
+	@sed -n '3,16p' Makefile | sed 's/^# \{0,1\}//'
 
 $(ENV_FILE):
 	cp production.env.example $@
@@ -66,7 +77,27 @@ up: $(ENV_FILE)
 	$(COMPOSE) up --detach --wait
 
 down: $(ENV_FILE)
-	$(COMPOSE) down
+	$(COMPOSE) down --remove-orphans
 
 logs: $(ENV_FILE)
 	$(COMPOSE) logs --follow
+
+# In this order, so that new code never meets an old database. make stops at the first step that fails: when the
+# migration fails nothing is restarted and the containers that were running keep running, as the old version.
+upgrade: $(ENV_FILE)
+	$(COMPOSE) build
+	$(COMPOSE) run --rm migrate
+	$(COMPOSE) up --detach --wait
+
+# The wiki as `make up` starts it, with the mail catcher of compose.demo.yaml. `make down` stops it too.
+demo: COMPOSE_FILES += -f compose.demo.yaml
+demo: $(ENV_FILE)
+	$(COMPOSE) up --detach --wait
+
+# The reverse proxy's internal authority is trusted by nobody until its root certificate is handed out. In an
+# organisation that is the administrator's act; this is for showing the wiki on one's own machine.
+trust: $(ENV_FILE)
+	@$(COMPOSE) exec -T proxy cat /data/caddy/pki/authorities/local/root.crt > $(ROOT_CERTIFICATE) \
+		|| { rm -f $(ROOT_CERTIFICATE); exit 1; }
+	@echo "The reverse proxy's root certificate is in $(ROOT_CERTIFICATE): add it to the browser's trusted authorities."
+	@printf '\033[1;31m%s\033[0m\n' "FOR DEMONSTRATION ONLY, NOT FOR PRODUCTION: WHOEVER HOLDS THIS AUTHORITY'S KEY CAN PASS FOR ANY SITE TO A BROWSER THAT TRUSTS IT."
