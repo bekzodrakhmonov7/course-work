@@ -122,6 +122,18 @@ DETAILS: dict[EventType, dict[str, type]] = {
     # The filters of the page read, never more.
     EventType.question_records_viewed: {"end": QuestionEnd, "from": date, "to": date, "page": int},
     EventType.question_records_exported: {"format": ExportFormat},
+    EventType.gap_report_viewed: {},
+    # The filters of the page read, never more.
+    EventType.security_events_viewed: {
+        "type": EventType,
+        "hub_id": UUID,
+        "actor_id": UUID,
+        "outcome": Outcome,
+        "from": datetime,
+        "to": datetime,
+        "page": int,
+    },
+    EventType.usage_viewed: {"from": datetime, "to": datetime},
     # A question too long also gives its length, never its text.
     EventType.limit_refused: {"limit": Limit, "length": int},
 }

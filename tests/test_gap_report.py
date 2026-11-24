@@ -1,6 +1,7 @@
 """A hub's editors and hub administrators read its gap report: one gap per question that ended "not found", the same
 question counting once, with the text and reason of its latest asking, how many times it was asked and the day, never
-who asked nor the time of day (GLOSSARY "Gap report"). It is read only, archived hub or not.
+who asked nor the time of day (GLOSSARY "Gap report"). It is read only, archived hub or not. Each opening is one
+security event (SR-13, SR-15).
 
 The questions are asked over HTTP with the fake answering model of `tests.test_not_found` and the test clock.
 """
@@ -9,7 +10,16 @@ import asyncio
 from datetime import timedelta
 from types import SimpleNamespace
 
-from tests.api import WikiClient, add_system_administrator, add_user, auth_header, login, signed_in, time_passes
+from tests.api import (
+    WikiClient,
+    add_system_administrator,
+    add_user,
+    auth_header,
+    login,
+    security_events,
+    signed_in,
+    time_passes,
+)
 from tests.hubs import add_member, create_hub, remove_member
 from tests.test_archiving_hubs import archive
 from tests.test_chat import start_session
@@ -208,3 +218,26 @@ async def test_the_report_is_read_in_a_hub_without_its_embedding_model_and_in_an
 
     assert (await archive(client, token, hub_id)).status_code == 200
     assert [g["question"] for g in await gap_report(client, hub_id, auth_header(token))] == ["What about holidays?"]
+
+
+async def test_each_opening_is_one_gap_report_viewed_event_with_the_actor_and_the_hub_and_a_refusal_none(
+    client: WikiClient,
+):
+    token, hub_id, session_id = await handbook(client)
+    await ask(client, token, session_id, "What about holidays?", UNANSWERED)
+    editor = await add_user(client, "editor@example.com")
+    viewer = await add_user(client, "viewer@example.com")
+    for user, role in ((editor, "editor"), (viewer, "viewer")):
+        await add_member(client, token, hub_id, user["id"], role)
+
+    await gap_report(client, hub_id, auth_header(token))
+    await gap_report(client, hub_id, await signed_in(client, editor))
+    refused = await client.get(f"/hubs/{hub_id}/gap-report", headers=await signed_in(client, viewer))
+
+    assert refused.status_code == 403
+    events = await security_events(client, type="gap_report_viewed")
+    assert [(e["actor"]["email"], e["hub"]["id"], e["outcome"], e["details"]) for e in events] == [
+        ("editor@example.com", hub_id, "success", {}),
+        ("asker@example.com", hub_id, "success", {}),
+    ]
+    assert "holidays" not in str(events)

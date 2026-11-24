@@ -906,6 +906,11 @@ class SecurityEventType(str, enum.Enum):
     question_records_viewed = "question_records_viewed"
     # A hub administrator downloading the hub's question records.
     question_records_exported = "question_records_exported"
+    # An editor or hub administrator opening the hub's gap report.
+    gap_report_viewed = "gap_report_viewed"
+    # A system administrator reading the security events or the usage.
+    security_events_viewed = "security_events_viewed"
+    usage_viewed = "usage_viewed"
     limit_refused = "limit_refused"
 
 

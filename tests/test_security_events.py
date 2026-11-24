@@ -49,10 +49,15 @@ def _cloud(client):
     return next(p for p in client.providers.model_giver.providers if p.name == "cloud")
 
 
-async def _events(client, headers, **query) -> dict:
+async def _events(client, headers, *, readings: bool = False, **query) -> dict:
+    """A page of the events; the test's own earlier readings, each an event, left out unless `readings` or asked for
+    by type."""
     read = await client.get("/admin/security-events", headers=headers, params=query)
     assert read.status_code == 200, read.text
-    return read.json()
+    body = read.json()
+    if not readings and query.get("type") != "security_events_viewed":
+        body["events"] = [e for e in body["events"] if e["type"] != "security_events_viewed"]
+    return body
 
 
 # ---------- the first source: switching a provider off and on ----------
@@ -264,13 +269,14 @@ async def test_the_events_come_50_a_page(client):
         await session.commit()
     await _record(client, EventType.provider_switched_off, actor=wiki["admin"]["id"], target=_cloud(client))
 
-    first = await _events(client, admin)
-    second = await _events(client, admin, page=2)
-    beyond = await _events(client, admin, page=3)
+    first = await _events(client, admin, readings=True)
+    second = await _events(client, admin, readings=True, page=2)
+    beyond = await _events(client, admin, readings=True, page=3)
 
     assert (len(first["events"]), first["page"], first["pages"], first["total"]) == (50, 1, 2, 52)
     assert first["events"][0]["type"] == "provider_switched_off"
-    assert (len(second["events"]), second["page"], second["pages"]) == (2, 2, 2)
+    # The first reading is an event of its own, the newest: one more on the second page.
+    assert (len(second["events"]), second["page"], second["pages"], second["total"]) == (3, 2, 2, 53)
     assert beyond["events"] == []
 
 
@@ -282,3 +288,42 @@ async def test_only_a_system_administrator_reads_the_events(client):
 
     assert (refused.status_code, refused.json()["detail"]) == (403, "Administrator access required")
     assert anonymous.status_code == 401
+
+
+async def test_each_page_read_is_one_security_events_viewed_event_with_its_filters_not_on_the_page_it_reads(client):
+    w = await _wiki(client)
+    admin = await signed_in(client, w["admin"])
+    other = await signed_in(client, w["other"])
+
+    first = await _events(client, admin)
+    assert all(e["type"] != "security_events_viewed" for e in first["events"])
+    await _events(
+        client,
+        admin,
+        type="hub_created",
+        hub_id=str(w["tea"]),
+        actor_id=w["user"]["id"],
+        outcome="success",
+        page=2,
+        **{"from": "2026-11-01T00:00:00Z", "to": "2026-12-01T00:00:00Z"},
+    )
+    assert (await client.get("/admin/security-events", headers=await signed_in(client, w["user"]))).status_code == 403
+
+    read = (await _events(client, other, type="security_events_viewed"))["events"]
+    assert [(e["actor"]["email"], e["hub"], e["outcome"], e["details"]) for e in read] == [
+        (
+            "admin@example.com",
+            None,
+            "success",
+            {
+                "type": "hub_created",
+                "hub_id": str(w["tea"]),
+                "actor_id": w["user"]["id"],
+                "outcome": "success",
+                "from": "2026-11-01T00:00:00+00:00",
+                "to": "2026-12-01T00:00:00+00:00",
+                "page": 2,
+            },
+        ),
+        ("admin@example.com", None, "success", {"page": 1}),
+    ]

@@ -731,6 +731,9 @@ export type SecurityEventType =
   | "link_lifetimes_set"
   | "question_records_viewed"
   | "question_records_exported"
+  | "gap_report_viewed"
+  | "security_events_viewed"
+  | "usage_viewed"
   | "limit_refused";
 export type SecurityEventObject = "provider" | "hub" | "user" | "invitation" | "page_version" | "attachment_version";
 export type SecurityEventOutcome = "success" | "failure" | "refused";

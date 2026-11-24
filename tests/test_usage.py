@@ -1,13 +1,21 @@
 """A system administrator sees usage: for a period, per hub and per person, how many questions were asked and how many
 tokens went in and out, derived from the question records and counting a missing token count as 0. Numbers and names
-only, never a question or an answer (FR-21).
+only, never a question or an answer (FR-21). Each reading is one security event (SR-13).
 
 Questions are asked over HTTP with the fake answering model, reporting tokens as `usage` says, and the test clock.
 """
 
 import json
 
-from tests.api import WikiClient, add_first_system_administrator, add_user, login, signed_in, time_passes
+from tests.api import (
+    WikiClient,
+    add_first_system_administrator,
+    add_user,
+    login,
+    security_events,
+    signed_in,
+    time_passes,
+)
 from tests.hubs import add_member, create_hub, remove_member
 from tests.test_chat import add_indexed_page, ask, start_session
 
@@ -160,3 +168,17 @@ async def test_only_a_system_administrator_sees_the_usage(client: WikiClient):
 
     assert (refused.status_code, refused.json()["detail"]) == (403, "Administrator access required")
     assert (await client.get("/admin/usage")).status_code == 401
+
+
+async def test_each_reading_is_one_usage_viewed_event_with_the_actor_and_the_period(client: WikiClient):
+    w = await _wiki(client)
+
+    await usage(client, w["ann"])
+    await usage(client, w["ann"], **NOVEMBER_17)
+    assert (await client.get("/admin/usage", headers=await signed_in(client, w["bob"]))).status_code == 403
+
+    events = await security_events(client, type="usage_viewed")
+    assert [(e["actor"]["email"], e["hub"], e["outcome"], e["details"]) for e in events] == [
+        ("ann@example.com", None, "success", {"from": "2026-11-17T00:00:00+00:00", "to": "2026-11-18T00:00:00+00:00"}),
+        ("ann@example.com", None, "success", {}),
+    ]

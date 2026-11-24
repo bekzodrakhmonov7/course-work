@@ -671,10 +671,10 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
   const requireHubAdministrator = (hubId: string): void => {
     if (requireMember(hubId).role !== "admin") throw new ApiError("Insufficient hub role", 403);
   };
-  /** Records the signed-in hub administrator's viewing or export of the hub's question records. */
+  /** Records the signed-in member's viewing or export of the hub's question records or its gap report. */
   const recordsRead = (
     hubId: string,
-    type: "question_records_viewed" | "question_records_exported",
+    type: "question_records_viewed" | "question_records_exported" | "gap_report_viewed",
     details: Record<string, string | number>
   ): void => {
     const by = requireUser();
@@ -1675,6 +1675,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     gapReport: {
       read: async (hubId) => {
         if (requireMember(hubId).role === "viewer") throw new ApiError("Insufficient hub role", 403);
+        recordsRead(hubId, "gap_report_viewed", {});
         return [...(state.gapReports[hubId] ?? [])];
       },
     },

@@ -241,13 +241,18 @@ async def add_user(
 
 async def security_events(client: WikiClient, **query) -> list[dict]:
     """The first page of the security events, newest first, as a system administrator reads them: one stored for
-    reading them, at the first call, if the test has none of its own to read with."""
+    reading them, at the first call, if the test has none of its own to read with. Its own earlier readings, each an
+    event, are left out."""
     reader = getattr(client, "events_reader", None)
     if reader is None:
         reader = client.events_reader = await _add(client, "events-reader@example.com", GlobalRole.admin)
     read = await client.get("/admin/security-events", headers=await signed_in(client, reader), params=query)
     assert read.status_code == 200, read.text
-    return read.json()["events"]
+    return [
+        event
+        for event in read.json()["events"]
+        if not (event["type"] == "security_events_viewed" and event["actor"]["id"] == reader["id"])
+    ]
 
 
 async def signed_in(client: WikiClient, user: dict, *, for_set_up_only: bool = False) -> dict[str, str]:
