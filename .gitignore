@@ -32,3 +32,6 @@ frontend/node_modules/
 .DS_Store
 Thumbs.db
 frontend/tsconfig.tsbuildinfo
+
+# The reverse proxy's root certificate, written by `make trust`
+wiki-root.crt
