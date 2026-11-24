@@ -11,15 +11,39 @@
 # mail server). A secret is a file under ./secrets, given to the containers named here and to no other, and never an
 # environment variable. Ordinary settings are in production.env (production.env.example), which holds no secret.
 #
+# No container may gain privileges and each has limits of memory, processor and processes, changed in production.env
+# by <SERVICE>_MEMORY, <SERVICE>_CPUS and <SERVICE>_PIDS. The wiki's own containers (the web client and those of the
+# Python image) also run as a user other than root, on a read-only file system with temporary space in memory where
+# they write, with every capability dropped; the reverse proxy, the database and the runtime otherwise run as their
+# images ship them. tests/test_deployment.py keeps these rules.
+#
 # The project has a name of its own, so on one machine it shares no volume with the development project
 # (compose.development.yaml).
 name: wiki
 
+x-may-not-gain-privileges: &may-not-gain-privileges
+  security_opt: ["no-new-privileges:true"]
+
+# The rules of the wiki's own containers, beside their user and the places they write to.
+x-own-container: &own-container
+  <<: *may-not-gain-privileges
+  read_only: true
+  cap_drop: [ALL]
+
 # What every container of the Python image is given: the registry of providers and the access keys it names, and
 # the wiki's secret, without which no part of the wiki starts.
 x-backend: &backend
+  <<: *own-container
   image: wiki-backend
   build: .
+  # The user of the image. Uploads being received, the document converter's files and the libraries' caches go to
+  # /tmp and count towards the container's memory.
+  user: "10001:10001"
+  tmpfs: [/tmp]
+  # The API's limits, which the commands run once take too; the worker has its own.
+  mem_limit: ${API_MEMORY:-2g}
+  cpus: ${API_CPUS:-2}
+  pids_limit: ${API_PIDS:-256}
   env_file:
     - path: production.env
       required: false
@@ -38,8 +62,12 @@ services:
   # Ends HTTPS and is the only container with published ports. Port 80 only redirects. What is under /api/ goes to
   # the API, everything else to the web client (Caddyfile).
   proxy:
+    <<: *may-not-gain-privileges
     image: caddy:2.11.2
     restart: unless-stopped
+    mem_limit: ${PROXY_MEMORY:-256m}
+    cpus: ${PROXY_CPUS:-0.5}
+    pids_limit: ${PROXY_PIDS:-128}
     environment:
       WIKI_DOMAIN: ${WIKI_DOMAIN:-localhost}
     ports:
@@ -55,9 +83,16 @@ services:
 
   # Holds no secret and no setting: the API's address is built in as the relative /api.
   web:
+    <<: *own-container
     image: wiki-web
     build: frontend
     restart: unless-stopped
+    # The user of the image; it writes only its cache of optimised images.
+    user: "1000:1000"
+    tmpfs: ["/app/.next/cache:uid=1000,gid=1000,mode=0700"]
+    mem_limit: ${WEB_MEMORY:-512m}
+    cpus: ${WEB_CPUS:-1}
+    pids_limit: ${WEB_PIDS:-128}
     networks: [internal]
 
   api:
@@ -88,6 +123,10 @@ services:
     <<: *backend
     restart: unless-stopped
     command: ["python", "-m", "course_work.worker"]
+    mem_limit: ${WORKER_MEMORY:-4g}
+    cpus: ${WORKER_CPUS:-2}
+    # The document converter's models take some 130 threads.
+    pids_limit: ${WORKER_PIDS:-512}
     environment:
       <<: *backend-environment
       WIKI_WORKER_DATABASE_URL_FILE: /run/secrets/database_url_worker
@@ -105,8 +144,12 @@ services:
   # Publishes no port: only the containers on `internal` reach it. Its superuser's password is a file; the wiki's
   # own accounts are made by `make setup`.
   postgres:
+    <<: *may-not-gain-privileges
     image: pgvector/pgvector:0.8.7-pg18
     restart: unless-stopped
+    mem_limit: ${POSTGRES_MEMORY:-2g}
+    cpus: ${POSTGRES_CPUS:-2}
+    pids_limit: ${POSTGRES_PIDS:-256}
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
@@ -125,8 +168,12 @@ services:
   # The on-premises provider of models, reached as http://ollama:11434 (the address providers.toml gives it). On
   # `internal` only: whatever it does, it opens no connection to the outside.
   ollama:
+    <<: *may-not-gain-privileges
     image: ollama/ollama:0.40.16
     restart: unless-stopped
+    mem_limit: ${OLLAMA_MEMORY:-12g}
+    cpus: ${OLLAMA_CPUS:-8}
+    pids_limit: ${OLLAMA_PIDS:-512}
     volumes:
       - ollama-models:/root/.ollama
     networks: [internal]

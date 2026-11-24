@@ -1,0 +1,265 @@
+"""The rules of the deployment, read from what Docker Compose resolves from the production file.
+
+Nothing is started: `docker compose config` needs the Docker command and no running daemon. Where the command is
+absent every test here is skipped, with that reason.
+
+To put another project under the same rules (the production file with an overlay), add it to PROJECTS; what it adds
+beside the production project goes into the tables below under the service's name. A service met in a project and
+named in no table is held to the strictest rule: no published port, the internal network only, the rules of the
+wiki's own containers, no secret.
+"""
+
+import functools
+import json
+import os
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+
+PRODUCTION = "compose.production.yaml"
+DEVELOPMENT = "compose.development.yaml"
+
+# Every project the rules are asked of: its name here, and the files Docker Compose is given, in order.
+PROJECTS: dict[str, tuple[str, ...]] = {
+    "production": (PRODUCTION,),
+}
+
+# The ports reachable from outside a container, by project and service: (the machine's address, the port). An empty
+# address is every address of the machine.
+PUBLISHED: dict[str, dict[str, set[tuple[str, str]]]] = {
+    "production": {"proxy": {("", "80"), ("", "443")}},
+}
+
+# The only services that may be on a network with a way out.
+WITH_A_WAY_OUT = {"proxy", "api", "worker"}
+
+# Containers of images the wiki does not build run as their images ship them: of the container rules only the limits
+# and "may not gain privileges" are asked of them. Every other service is the wiki's own.
+THIRD_PARTY = {"proxy", "postgres", "ollama"}
+
+# Exactly the secrets each service is given; a service not named here is given none.
+SECRETS: dict[str, set[str]] = {
+    "api": {"wiki_secret", "database_url_api", "smtp_password", "provider_keys"},
+    "worker": {"wiki_secret", "database_url_worker", "database_url_expirer", "provider_keys"},
+    "postgres": {"postgres_password"},
+    "accounts": {
+        "wiki_secret",
+        "database_url_superuser",
+        "database_url_owner",
+        "database_url_api",
+        "database_url_worker",
+        "database_url_expirer",
+    },
+    "migrate": {"wiki_secret", "database_url_owner"},
+    "admin": {"wiki_secret", "database_url_api", "provider_keys"},
+}
+
+# The addresses of the account that owns the tables and of the database's superuser (docs/adr/0021).
+OWNERS_AND_SUPERUSERS = {"database_url_owner", "database_url_superuser"}
+
+# The default limits of the long-running services: memory, processors. Each is changed in the environment file by
+# <SERVICE>_MEMORY, <SERVICE>_CPUS and <SERVICE>_PIDS, the service's name in capitals.
+MB = 1024 * 1024
+GB = 1024 * MB
+DEFAULT_LIMITS: dict[str, tuple[int, float]] = {
+    "proxy": (256 * MB, 0.5),
+    "web": (512 * MB, 1),
+    "api": (2 * GB, 2),
+    "worker": (4 * GB, 2),
+    "postgres": (2 * GB, 2),
+    "ollama": (12 * GB, 8),
+}
+
+
+def _compose_is_missing() -> str | None:
+    """Why the configuration cannot be rendered here, or None when it can."""
+    if shutil.which("docker") is None:
+        return "the Docker command is not installed"
+    if subprocess.run(["docker", "compose", "version"], capture_output=True).returncode != 0:
+        return "the Docker command has no Compose"
+    return None
+
+
+_missing = _compose_is_missing()
+pytestmark = pytest.mark.skipif(_missing is not None, reason=f"The rendered configuration needs Docker Compose: {_missing}")
+
+
+@functools.cache
+def _rendered(files: tuple[str, ...], settings: tuple[tuple[str, str], ...]) -> dict:
+    environment_file = ROOT / "tests" / f".deployment-{os.getpid()}.env"
+    environment_file.write_text("".join(f"{name}={value}\n" for name, value in settings), encoding="utf-8")
+    # Only the settings given here decide: neither the tests' own variables nor the developer's reach the rendering.
+    environment = {
+        name: value
+        for name, value in os.environ.items()
+        if not name.startswith("WIKI_") and not name.endswith(("_MEMORY", "_CPUS", "_PIDS"))
+    }
+    command = ["docker", "compose", "--env-file", str(environment_file)]
+    for file in files:
+        command += ["-f", file]
+    # Every profile, so that the containers run once and removed are read too.
+    command += ["--profile", "*", "config", "--format", "json"]
+    try:
+        result = subprocess.run(command, cwd=ROOT, env=environment, capture_output=True, text=True, encoding="utf-8")
+    finally:
+        environment_file.unlink()
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+def render(*files: str, settings: dict[str, str] | None = None) -> dict:
+    """What Docker Compose resolves from the files, with the settings as the installation's environment file."""
+    return _rendered(files, tuple(sorted((settings or {}).items())))
+
+
+@pytest.fixture(params=sorted(PROJECTS))
+def project(request) -> str:
+    return request.param
+
+
+@pytest.fixture
+def services(project: str) -> dict[str, dict]:
+    return render(*PROJECTS[project])["services"]
+
+
+def long_running(services: dict[str, dict]) -> dict[str, dict]:
+    """The services the project starts and keeps; the others are run once by a command and removed."""
+    return {name: service for name, service in services.items() if not service.get("profiles")}
+
+
+def secrets_of(service: dict) -> set[str]:
+    return {secret["source"] for secret in service.get("secrets", [])}
+
+
+def test_only_the_reverse_proxy_publishes_ports_and_only_80_and_443(project: str, services: dict[str, dict]) -> None:
+    published = {
+        name: {(port.get("host_ip", ""), str(port["published"])) for port in service["ports"]}
+        for name, service in services.items()
+        if service.get("ports")
+    }
+
+    assert published == PUBLISHED[project]
+
+
+def test_the_internal_network_has_no_way_out_and_holds_every_long_running_service(project: str) -> None:
+    configuration = render(*PROJECTS[project])
+
+    assert configuration["networks"]["internal"].get("internal") is True
+    for name, service in long_running(configuration["services"]).items():
+        assert "internal" in service.get("networks", {}), name
+
+
+def test_only_the_reverse_proxy_the_api_and_the_worker_are_on_a_network_with_a_way_out(project: str) -> None:
+    configuration = render(*PROJECTS[project])
+    with_a_way_out = {name for name, network in configuration["networks"].items() if not network.get("internal")}
+
+    on_one = {
+        name
+        for name, service in configuration["services"].items()
+        if with_a_way_out & set(service.get("networks", {})) or service.get("network_mode")
+    }
+
+    assert on_one <= WITH_A_WAY_OUT
+    assert on_one >= {"proxy", "api", "worker"}
+
+
+def test_every_service_has_limits_of_memory_processor_and_processes(services: dict[str, dict]) -> None:
+    for name, service in services.items():
+        assert int(service.get("mem_limit", 0)) > 0, name
+        assert float(service.get("cpus", 0)) > 0, name
+        assert int(service.get("pids_limit", 0)) > 0, name
+
+
+def test_the_default_limits_are_those_of_the_specification() -> None:
+    services = render(PRODUCTION)["services"]
+
+    limits = {name: (int(service["mem_limit"]), float(service["cpus"])) for name, service in long_running(services).items()}
+
+    assert limits == DEFAULT_LIMITS
+
+
+def test_each_limit_is_changed_by_a_setting_of_the_environment_file() -> None:
+    names = sorted(long_running(render(PRODUCTION)["services"]))
+    settings: dict[str, str] = {}
+    for number, name in enumerate(names):
+        settings[f"{name.upper()}_MEMORY"] = f"{100 + number}m"
+        settings[f"{name.upper()}_CPUS"] = f"0.{number + 1}"
+        settings[f"{name.upper()}_PIDS"] = str(70 + number)
+
+    services = render(PRODUCTION, settings=settings)["services"]
+
+    for number, name in enumerate(names):
+        assert int(services[name]["mem_limit"]) == (100 + number) * MB, name
+        assert float(services[name]["cpus"]) == pytest.approx((number + 1) / 10), name
+        assert int(services[name]["pids_limit"]) == 70 + number, name
+
+
+def test_no_service_may_gain_privileges(services: dict[str, dict]) -> None:
+    for name, service in services.items():
+        assert "no-new-privileges:true" in service.get("security_opt", []), name
+        assert not service.get("privileged"), name
+
+
+def test_the_wikis_own_containers_run_without_root_read_only_and_without_capabilities(
+    services: dict[str, dict],
+) -> None:
+    own = {name: service for name, service in services.items() if name not in THIRD_PARTY}
+
+    assert {"api", "worker", "web"} <= set(own)
+    for name, service in own.items():
+        user = str(service.get("user", "")).split(":")[0]
+        assert user not in ("", "0", "root"), name
+        assert service.get("read_only") is True, name
+        assert service.get("cap_drop") == ["ALL"], name
+        assert not service.get("cap_add"), name
+
+
+def test_no_environment_holds_a_secret_or_a_database_address_with_a_password(services: dict[str, dict]) -> None:
+    secret_name = re.compile(r"SECRET|PASSWORD|KEY|TOKEN|DATABASE_URL")
+    address_with_a_password = re.compile(r"://[^/@\s]*:[^/@\s]+@")
+
+    for name, service in services.items():
+        for variable, value in (service.get("environment") or {}).items():
+            value = value or ""
+            assert not address_with_a_password.search(value), f"{name}: {variable}"
+            if secret_name.search(variable) and value:
+                # Such a setting names the file its secret is read from, and nothing else.
+                assert variable.endswith("_FILE") and value.startswith("/run/secrets/"), f"{name}: {variable}"
+
+
+def test_each_service_is_given_exactly_its_secrets(services: dict[str, dict]) -> None:
+    given = {name: secrets_of(service) for name, service in services.items() if secrets_of(service)}
+
+    assert given == {name: secrets for name, secrets in SECRETS.items() if name in services}
+
+
+def test_the_worker_only_reads_attachments(services: dict[str, dict]) -> None:
+    mounts = [volume for volume in services["worker"]["volumes"] if volume["source"] == "attachments"]
+
+    assert len(mounts) == 1
+    assert mounts[0].get("read_only") is True
+    # The API, which stores them, is the one that writes.
+    assert any(
+        volume["source"] == "attachments" and not volume.get("read_only") for volume in services["api"]["volumes"]
+    )
+
+
+def test_no_long_running_service_holds_the_owners_or_the_superusers_address(services: dict[str, dict]) -> None:
+    for name, service in long_running(services).items():
+        assert not secrets_of(service) & OWNERS_AND_SUPERUSERS, name
+        for variable in service.get("environment") or {}:
+            assert "OWNER" not in variable and "SUPERUSER" not in variable, f"{name}: {variable}"
+
+
+def test_the_project_is_not_the_development_project(project: str) -> None:
+    production = render(*PROJECTS[project])
+    development = render(DEVELOPMENT)
+
+    assert production["name"] != development["name"]
+    volumes = {volume["name"] for volume in production["volumes"].values()}
+    assert not volumes & {volume["name"] for volume in development.get("volumes", {}).values()}
