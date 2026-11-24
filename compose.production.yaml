@@ -2,6 +2,7 @@
 # database (PostgreSQL 18 with pgvector) and the local model runtime (Ollama). Started through the Makefile:
 #
 #   make secrets   every secret file, with random values (./secrets)
+#   make models    the default models, fetched into the local runtime's volume
 #   make setup     the database accounts and the migrations
 #   make admin     the first system administrator
 #   make up        the six containers; the wiki is at https://localhost, or https://$WIKI_DOMAIN
@@ -125,11 +126,39 @@ services:
   # The on-premises provider of models, reached as http://ollama:11434 (the address providers.toml gives it). On
   # `internal` only: whatever it does, it opens no connection to the outside.
   ollama:
-    image: ollama/ollama:0.40.16
+    image: &ollama-image ollama/ollama:0.40.16
     restart: unless-stopped
     volumes:
       - ollama-models:/root/.ollama
     networks: [internal]
+
+  # `make models`, run once each and removed; `make up` starts neither. The first prints the names of the default
+  # models as the configuration of providers gives them, on no network at all. The second fetches the models it is
+  # named into the runtime's volume: it is the runtime's image, started for the fetching only, on `outside` alone,
+  # so nothing of the wiki reaches it and the long-running runtime never needs a way out.
+  default-models:
+    <<: *backend
+    profiles: [models]
+    command: ["python", "-m", "course_work.default_models"]
+    environment:
+      <<: *backend-environment
+    secrets: [wiki_secret, provider_keys]
+    network_mode: none
+
+  models:
+    image: *ollama-image
+    profiles: [models]
+    entrypoint:
+      - /bin/sh
+      - -euc
+      - |
+        ollama serve >/dev/null 2>&1 &
+        until ollama list >/dev/null 2>&1; do sleep 1; done
+        for model in "$$@"; do ollama pull "$$model"; done
+      - models
+    volumes:
+      - ollama-models:/root/.ollama
+    networks: [outside]
 
   # The commands of an installation, run once each and removed (`make setup`, `make admin`); `make up` starts none
   # of them. Only the first two are given the superuser's and the owner's addresses (docs/adr/0021).

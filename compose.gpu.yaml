@@ -2,6 +2,7 @@
 # Desktop on WSL 2; without them the stack fails to start, so it is a separate file:
 #
 #   docker compose -f compose.development.yaml -f compose.gpu.yaml up -d --wait
+#   make up GPU=1                                                                 (the production project)
 services:
   ollama:
     deploy:
