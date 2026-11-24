@@ -2,9 +2,11 @@
 
 A Confluence-like knowledge base: people organise pages into hubs, keep every edit as a version, attach files, and ask a chat assistant questions grounded in hub content.
 
-A FastAPI backend, a Next.js frontend, and PostgreSQL 18 with pgvector. Everything runs on one machine: the database comes from Docker Compose, and attachments are files on disk. The project's vocabulary is in [GLOSSARY.md](GLOSSARY.md), and the reasons behind its less obvious decisions are in [docs/adr](docs/adr).
+A FastAPI backend, a Next.js frontend, and PostgreSQL 18 with pgvector. Everything runs on one machine, and attachments are files on disk. An installation is one Docker Compose project behind a reverse proxy, started by `make up`: see [Deployment](#deployment). For working on the code, the API, the worker and the web client are started by hand beside a second Compose project that holds only the database, a mail catcher and the local model runtime: see [Development setup](#development-setup). The project's vocabulary is in [GLOSSARY.md](GLOSSARY.md), and the reasons behind its less obvious decisions are in [docs/adr](docs/adr).
 
-## Setup
+## Development setup
+
+This is the set-up for working on the code, over plain HTTP on the developer's own machine. Its Compose file is `compose.development.yaml` (`compose.yaml` before the deployment existed), so every command names it with `-f`. To install the wiki for people to use, see [Deployment](#deployment).
 
 You need Docker, [uv](https://docs.astral.sh/uv/) and Node.js.
 
@@ -61,7 +63,7 @@ docker compose -f compose.development.yaml exec ollama ollama pull qwen3:8b
 docker compose -f compose.development.yaml exec ollama ollama pull bge-m3
 ```
 
-Loaded together they need about 6 GB of memory: graphics memory with a GPU, main memory otherwise. Compose runs Ollama on the CPU; on a machine with an NVIDIA GPU and Docker's GPU support, add `gpus: all` to the `ollama` service. Set `WIKI_OLLAMA_PORT` if 11434 is taken, and the same port in the address in `providers.toml`.
+Loaded together they need about 6 GB of memory: graphics memory with a GPU, main memory otherwise. Compose runs Ollama on the CPU; on a machine with an NVIDIA GPU and Docker's GPU support, add the overlay: `docker compose -f compose.development.yaml -f compose.gpu.yaml up -d --wait`. Set `WIKI_OLLAMA_PORT` if 11434 is taken, and the same port in the address in `providers.toml`.
 
 A model that cannot be reached is never replaced by another provider's: a question then ends with an error, and a saved version waits until the model answers again.
 
@@ -71,7 +73,7 @@ The answering model is waited for `WIKI_ANSWER_FIRST_TOKEN_WAIT_SECONDS` for its
 
 A hub's embedding model is never changed, so its passages are never rebuilt by another model. A hub whose embedding model is unavailable, because its provider is switched off or the model is no longer in `providers.toml`, is without its embedding model: it is read and changed as usual and takes no question, refused with "The hub's search is unavailable: a system administrator can restore it". Versions saved meanwhile wait unscanned, tried again with the usual pauses, the earlier versions staying current and searchable; the indexing overview in the admin area marks the hub in its "Search" column. When the model is no longer in `providers.toml`, the API and the worker still start and each warns in its log, naming the model and how many hubs it indexes. Switching the provider on, or restoring the model and restarting, ends it on its own; either makes the waiting versions due at once, and each is scanned then. `alembic upgrade head` records the default embedding model in passages that record none, which it made, and rebuilds nothing.
 
-## Run
+## Run in development
 
 ```bash
 uv run fastapi dev course_work/main.py
@@ -87,9 +89,11 @@ npm run dev --prefix frontend
 
 The wiki is at http://localhost:3000; the frontend proxies `/api` to the backend on port 8000.
 
-The second command is the indexing worker, the backend's second process. Saving a page or uploading a searchable attachment writes its indexing work in the database, and the worker does it: it extracts the text, passes the passages that are new since the current version through the content scan (a fixed list of patterns, and the answering model asked about each passage), has the embedding model embed it, and puts the passages in the search index. Pages are saved and files uploaded while it is stopped, and become searchable once it runs again; nothing waiting is lost. Until the worker has finished with a saved version, questions are answered from the version before it, and viewers are served an attachment's version before it; when two saves or uploads wait, only the newer one is indexed. Images and the other types that give no passages need no worker. While the embedding model or the answering model is unreachable, it tries again after a minute, then less and less often, at least once an hour, for as long as it takes. In production run it beside the API, with the same `.env` and `providers.toml`; more than one may run at once.
+The second command is the indexing worker, the backend's second process. Saving a page or uploading a searchable attachment writes its indexing work in the database, and the worker does it: it extracts the text, passes the passages that are new since the current version through the content scan (a fixed list of patterns, and the answering model asked about each passage), has the embedding model embed it, and puts the passages in the search index. Pages are saved and files uploaded while it is stopped, and become searchable once it runs again; nothing waiting is lost. Until the worker has finished with a saved version, questions are answered from the version before it, and viewers are served an attachment's version before it; when two saves or uploads wait, only the newer one is indexed. Images and the other types that give no passages need no worker. While the embedding model or the answering model is unreachable, it tries again after a minute, then less and less often, at least once an hour, for as long as it takes. More than one may run at once. In an installation it is the container `worker` ([Deployment](#deployment)).
 
 ## Where the data is
+
+In development (for an installation see [Where an installation keeps its data](#where-an-installation-keeps-its-data)):
 
 - **Pages, versions, users, the search index:** the Compose volume `postgres-data`. `docker compose -f compose.development.yaml down` keeps it; `docker compose -f compose.development.yaml down -v` deletes it.
 - **Attachment bytes:** `var/attachments`, or wherever `WIKI_ATTACHMENTS_DIR` points.
@@ -97,6 +101,248 @@ The second command is the indexing worker, the backend's second process. Saving 
 A backup is a database dump plus that directory.
 
 If port 5432 is taken, set `WIKI_POSTGRES_PORT` for Compose and put the same port in `WIKI_DATABASE_URL` and the other `WIKI_*_DATABASE_URL`. Use `127.0.0.1` rather than `localhost` in that URL: the port is published on IPv4 only, and on Windows each new connection to `localhost` first spends two seconds trying IPv6.
+
+## Deployment
+
+An installation is one Docker Compose project, `wiki` (`compose.production.yaml`), started through the `Makefile`. It needs no other document than this part.
+
+| Container | What it is | Networks | Reached from outside the server |
+| --- | --- | --- | --- |
+| `proxy` | The reverse proxy (Caddy). Ends HTTPS, sends plain HTTP to HTTPS, passes `/api/` to the API and the rest to the web client. | `internal`, `outside` | ports 80 and 443 |
+| `web` | The web client (Next.js). Holds no secret and no setting. | `internal` | no |
+| `api` | The API. | `internal`, `outside` | no |
+| `worker` | The indexing worker. | `internal`, `outside` | no |
+| `postgres` | The database (PostgreSQL 18 with pgvector). | `internal` | no |
+| `ollama` | The local model runtime. | `internal` | no |
+
+The network `internal` has no way out of the server; `outside` has one, for cloud providers, the mail server and a publicly trusted certificate. So the runtime, the database and the web client open no connection to the outside whatever they do, and only the reverse proxy publishes ports. Pages, the API and streamed answers are under one address, `https://` and `WIKI_DOMAIN`.
+
+No container may gain privileges and each has limits of memory, processor and processes. The wiki's own containers (`web`, `api`, `worker` and the commands run once) also run as a user other than root (1000 for the web client, 10001 for the Python image), on a read-only file system with temporary space in memory, with every capability dropped. The third-party containers (`proxy`, `postgres`, `ollama`, and the mail catcher of the demonstration) run as their images ship them: as root at start, on a writable file system, with the default capabilities. `tests/test_deployment.py` keeps these rules: it reads the configuration Docker Compose renders and starts nothing.
+
+Not part of the project: encryption of the disk and of backups, a backup procedure, a scan of the libraries and images, and written steps for replacing a secret.
+
+### What the server needs
+
+- Linux with Docker Engine, its Compose plugin and `make`. The `Makefile` is for Linux; each command is a few `docker compose` commands, which `make -n <command>` prints.
+- Ports 80 and 443 free.
+- Internet access while the images are built and the models fetched. A running installation needs none, unless it uses cloud providers, an outside mail server or a publicly trusted certificate.
+- Disk: about 4.5 GB for the two images of the wiki and about 6 GB for the two default models.
+- Memory and processors for the limits below, or lower limits. The limits are ceilings, not reservations: with both default models loaded on the processor the runtime was seen to hold about 9 GB, the worker under 1 GB and the rest under 300 MB each.
+
+### A first installation
+
+In the folder of the repository, in this order:
+
+1. Write the settings:
+
+   ```bash
+   cp production.env.example production.env
+   cp providers.example.toml providers.toml
+   ```
+
+   In `production.env` set `WIKI_DOMAIN` to the name people will type (leave `localhost` to try the wiki on the machine itself) and the mail server; see [The settings](#the-settings). Lower `OLLAMA_CPUS` if the server has fewer than 8 processors: Docker refuses to start a container that asks for more than the machine has. In `providers.toml` change the address of the on-premises provider to `http://ollama:11434`, the runtime's name on the internal network; see [Models](#models) for the rest of that file.
+
+2. `make secrets` writes every secret file into `./secrets`, each with a random value.
+3. `make models` fetches the default answering and embedding models (about 6 GB for the example registry). The first command that needs an image builds it, so this one also builds the Python image (several minutes).
+4. `make setup` makes the database accounts and runs the migrations.
+5. `make admin` creates the first system administrator: it asks in the terminal for an email address, a name and a password (twice, without echo). See [The first user](#the-first-user).
+6. `make up` starts the six containers and waits until they answer.
+
+The wiki is at `https://localhost`, or `https://` and your `WIKI_DOMAIN`. Sign in as the system administrator of step 5. Until the certificate is one the browser trusts, the browser warns first: see [The certificate](#the-certificate).
+
+### The commands
+
+Run in the folder of the repository. `make` alone prints this list.
+
+| Command | What it does and changes | When |
+| --- | --- | --- |
+| `make secrets` | Writes the secret files of [The secrets](#the-secrets) into `./secrets` with random values (the mail server's password empty). It never overwrites a file that exists, so a second run changes nothing. | Once, first. Again after deleting a file, to get a new one; see the note under [The secrets](#the-secrets). |
+| `make models` | Asks the wiki itself which answering and embedding model `providers.toml` marks as defaults (a container on no network), then fetches them into the volume `wiki_ollama-models` with a container of the runtime's image that is run once, on the network with a way out, and removed. Changes that volume only. It needs `secrets/wiki_secret` and `providers.toml`. | Once, before `make up`; again after changing a default in `providers.toml`. |
+| `make setup` | Starts the database if it is not running, makes the wiki's database accounts as the superuser and hands the database to `wiki_owner`, then runs the migrations as the owner. Both are containers run once and removed. | Once, before `make admin`; again after changing an account's password file. |
+| `make admin` | Creates the first system administrator and their starter hub, asked in the terminal. Refuses, changing nothing, once any user exists. It works as the API's database account, not the owner's. | Once, after `make setup`. |
+| `make up` | Starts the six containers, or recreates those whose configuration changed, and waits for them. It builds an image only when there is none. It never changes the database's structure. | To start the wiki; after changing `production.env` or `providers.toml` (for `providers.toml` also restart: `docker compose --env-file production.env -f compose.production.yaml restart api worker`). |
+| `make down` | Stops and removes the containers and networks, the mail catcher too. Keeps every volume: the data stays. | To stop the wiki. |
+| `make logs` | Follows the logs of the six containers until stopped with Ctrl+C. Changes nothing. | To see why something fails. |
+| `make upgrade` | Rebuilds the two images, migrates, restarts, in that order, so that new code never meets an old database. When the migration fails nothing is restarted and the old version keeps running. | After fetching a new version of the repository. See [An upgrade](#an-upgrade). |
+| `make demo` | `make up` with a mail catcher beside the wiki; the wiki's mail goes to it. | For showing the wiki, never for an installation. See [The demonstration](#the-demonstration). |
+| `make trust` | Writes the reverse proxy's root certificate to `wiki-root.crt`. The wiki must be running. **For demonstration only, not for production.** | For showing the wiki on one's own machine. See [The demonstration](#the-demonstration). |
+
+`GPU=1` after `make up` or `make demo` gives the runtime the machine's NVIDIA GPUs: see [A GPU](#a-gpu).
+
+### The settings
+
+Ordinary settings are in `production.env`, which `make` copies from `production.env.example` when it is missing. No secret belongs in it: the file is given whole to the containers of the Python image as environment variables.
+
+| Setting | What it is | Default |
+| --- | --- | --- |
+| `WIKI_DOMAIN` | The wiki's one address, without `https://`. The certificate, the API's allowed origins and the links in emails follow it. | `localhost` |
+| `WIKI_PROVIDERS_FILE` | The registry of providers on the server, mounted read-only into the API and the worker. | `./providers.toml` |
+| `WIKI_SMTP_HOST`, `WIKI_SMTP_PORT`, `WIKI_SMTP_TLS`, `WIKI_SMTP_USERNAME`, `WIKI_MAIL_FROM` | The mail server, as under [Email](#email). Its password is the file `secrets/smtp_password`. Without a mail server nobody can be invited. | none |
+| any other ordinary `WIKI_*` setting of `.env.example` | A limit or a wait, for instance `WIKI_SESSION_IDLE_MINUTES`. | as in `.env.example` |
+
+The Compose file sets these itself, whatever `production.env` says: `WIKI_ENVIRONMENT` (`production`), `WIKI_PUBLIC_URL` and `WIKI_CORS_ORIGINS` (`https://` and `WIKI_DOMAIN`), and where each secret file is.
+
+The limits of each container, also in `production.env`:
+
+| Container | Memory | Processors | Processes |
+| --- | --- | --- | --- |
+| `proxy` | `PROXY_MEMORY=256m` | `PROXY_CPUS=0.5` | `PROXY_PIDS=128` |
+| `web` | `WEB_MEMORY=512m` | `WEB_CPUS=1` | `WEB_PIDS=128` |
+| `api` and the commands run once | `API_MEMORY=2g` | `API_CPUS=2` | `API_PIDS=256` |
+| `worker` | `WORKER_MEMORY=4g` | `WORKER_CPUS=2` | `WORKER_PIDS=512` |
+| `postgres` | `POSTGRES_MEMORY=2g` | `POSTGRES_CPUS=2` | `POSTGRES_PIDS=256` |
+| `ollama` and the fetching of models | `OLLAMA_MEMORY=12g` | `OLLAMA_CPUS=8` | `OLLAMA_PIDS=512` |
+| the mail catcher of the demonstration | `MAILPIT_MEMORY=128m` | `MAILPIT_CPUS=0.25` | `MAILPIT_PIDS=64` |
+
+A `_CPUS` value above the number of processors of the server stops the container from starting; on a server with fewer than 8, lower `OLLAMA_CPUS` before `make models`. The worker's document converter takes some 130 threads, so `WORKER_PIDS` under about 150 breaks indexing. Apply a change with `make up`.
+
+### The secrets
+
+Every secret is a file in `./secrets`, mounted read-only at `/run/secrets/` into the containers that need it and no other. No secret is an environment variable of a container. A part started without one of its files stops, naming the file and not its content. The folder is the operator's alone (mode 0700); each file is readable by all inside it (0444), since the containers do not run as the operator.
+
+| File | What it is | Given to |
+| --- | --- | --- |
+| `wiki_secret` | The wiki's own secret (`WIKI_JWT_SECRET_KEY`), from which the key of the authenticators' secrets is derived. | every container of the Python image: `api`, `worker` and the commands run once, since none starts without it |
+| `database_url_api` | The API account's database address, with its password. | `api`; `make setup`; `make admin` |
+| `database_url_worker`, `database_url_expirer` | The worker's and the expirer's. | `worker`; `make setup` |
+| `database_url_owner` | The address of the account that owns the tables. | `make setup` only |
+| `database_url_superuser`, `postgres_password` | The superuser's address, and the password the database container is started with. | `make setup` (the accounts) only; `postgres` |
+| `smtp_password` | The mail server's password. Written empty: put the password in by hand; empty means the server asks for none. | `api` |
+| `provider_keys/` | A folder for the access keys of cloud providers, empty at first. A key file put here is named in `providers.toml` as `/run/secrets/provider_keys/<file>`. | `api`, `worker`, `make admin`, `make models` |
+
+`web`, `proxy` and `ollama` are given none. No container that keeps running holds the owner's or the superuser's address.
+
+To give a database account of the wiki a new password: delete its address file, `make secrets` (writes that file only), `make setup` (gives the account the new password), then restart the part that uses it, for instance `docker compose --env-file production.env -f compose.production.yaml restart api`. Replacing `wiki_secret` makes every authenticator unusable: see [A lost authenticator](#a-lost-authenticator). Do not delete `postgres_password` or `database_url_superuser` on an installation that has data: the database keeps the password it was first started with.
+
+### The certificate
+
+HTTPS ends at the reverse proxy, TLS 1.2 or higher. Port 80 only redirects to HTTPS, and every answer tells the browser to use only HTTPS for the address for a year (`Strict-Transport-Security: max-age=31536000`, without `includeSubDomains` and `preload`). Where the certificate comes from is one line of the `Caddyfile`, `tls internal`. After changing it, restart the reverse proxy:
+
+```bash
+docker compose --env-file production.env -f compose.production.yaml restart proxy
+```
+
+**1. The reverse proxy's internal authority (the default).** Nothing to do, and no outside service is needed, so an installation with no internet access is complete. The certificate is trusted by nobody until the authority's root certificate is handed to the browsers: until then each browser warns. Handing it out is the act of the organisation's administrator, by the organisation's own means. The root is in the volume `wiki_caddy-data`, at `/data/caddy/pki/authorities/local/root.crt` in the container `proxy`; whoever holds that volume holds the authority's key and can pass for any site to a browser that trusts the root. Removing the volume makes a new authority.
+
+**2. A publicly trusted certificate (ACME).**
+
+1. Give the server a public name and point its DNS record at the server; ports 80 and 443 must reach it from the internet.
+2. Set `WIKI_DOMAIN` to that name in `production.env`.
+3. Remove the line `tls internal` from the `Caddyfile`.
+4. `make up`, and restart the reverse proxy as above if it was already running under that name. It asks a public authority (Let's Encrypt) for a certificate and renews it on its own.
+
+**3. A certificate supplied as files.**
+
+1. Put the certificate with its chain and its key into the folder `certificates` of the installation, as `wiki.crt` and `wiki.key` (PEM). The folder is mounted read-only into the reverse proxy and ignored by git; Docker makes it, owned by root, at the first start if it is not there.
+2. Set `WIKI_DOMAIN` in `production.env` to the name the certificate is for.
+3. Replace the line `tls internal` in the `Caddyfile` with `tls /certificates/wiki.crt /certificates/wiki.key`.
+4. `make up`, and restart the reverse proxy as above; restart it again after replacing the files.
+
+### An upgrade
+
+Fetch the new version of the repository, then:
+
+```bash
+make upgrade
+```
+
+It rebuilds the images, runs the migrations and restarts the containers whose image changed, in that order. make stops at the first step that fails: a failed migration leaves the containers that were running as they were, on the old version. Starting the wiki never migrates, so `make up` alone is not an upgrade.
+
+`make upgrade` names the production file only. After it, a demonstration needs `make demo` again (or the API's mail goes to the mail server of `production.env`), and a runtime on the GPU needs `make up GPU=1` again.
+
+### A GPU
+
+```bash
+make up GPU=1
+```
+
+adds `compose.gpu.yaml`, which gives the runtime the machine's NVIDIA GPUs; `make demo GPU=1` does the same for the demonstration. It needs the NVIDIA driver and the NVIDIA Container Toolkit (on Windows, Docker Desktop on WSL 2); without them the project fails to start. Without the flag the runtime works on the processor, and the flag is not remembered: every `make up` without it puts the runtime back on the processor. `make down` and `make logs` need no flag. To see where a loaded model runs:
+
+```bash
+docker compose --env-file production.env -f compose.production.yaml exec ollama ollama ps
+```
+
+### The local models
+
+`make models` fetches only the two on-premises defaults of `providers.toml`, and assumes the on-premises provider is the project's own runtime. Another model of the runtime registered there is fetched by name:
+
+```bash
+docker compose --env-file production.env -f compose.production.yaml run --rm models <name>
+```
+
+The running runtime fetches nothing: it has no way out. On a server with no internet access, fill the volume `wiki_ollama-models` on another machine and copy it.
+
+### The demonstration
+
+```bash
+make demo
+```
+
+starts the wiki as `make up` does, with `compose.demo.yaml` laid over the production file: one container more, a mail catcher (Mailpit), and the API's mail settings pointed at it. Nothing else differs from production. Invitations and reset links are then read at http://127.0.0.1:8025, on the machine itself only; the port the mail catcher takes mail on is published nowhere. `make down` stops it too. Not for an installation: the mail catcher keeps every message for whoever opens its screen.
+
+The mail catcher is on `internal` and on a network of its own, `demo`, which has a way out and holds no other container: Docker publishes no port of a container that is on internal networks only. `make down` leaves that empty network behind (`docker network rm wiki_demo` removes it).
+
+To show the wiki in a browser without a warning:
+
+```bash
+make trust
+```
+
+writes the reverse proxy's root certificate to `wiki-root.crt`; adding it to the browser's trusted authorities is done by hand (on Windows `certmgr.msc`, "Trusted Root Certification Authorities", for Chrome and Edge; Firefox keeps its own list). **This is for demonstration only, not for production**, and the command ends by saying so in red capitals: whoever holds the authority's key can pass for any site to a browser that trusts it. Remove the root from the browser afterwards.
+
+On `https://localhost` browsers do not apply the "HTTPS only" instruction: the header is in every answer, but its effect can only be seen under a real name.
+
+A demonstration that answers with cloud models needs, before `make demo`: each provider's access key as a file in `secrets/provider_keys`, the provider registered in `providers.toml` with that key file and the reference of its agreement, and hubs created under "any configured provider" with the cloud models chosen. Fetching the local models is then optional. The runtime still starts, since the registry demands on-premises defaults; a "local only" hub does not answer without its models.
+
+### Where an installation keeps its data
+
+Five volumes, all kept by `make down`:
+
+- `wiki_postgres-data`: pages, versions, users, the search index.
+- `wiki_attachments`: attachment bytes, written by the API and read-only for the worker.
+- `wiki_ollama-models`: the local models.
+- `wiki_caddy-data`: the reverse proxy's authority and certificates; `wiki_caddy-config`: what it keeps for itself.
+
+The names start with the project's name, so on one machine nothing is shared with the development project. A backup is a database dump plus `wiki_attachments`; the project makes none and encrypts none.
+
+### Live checks
+
+Done by hand on the running installation; no test runs them. Below, `C` stands for `docker compose --env-file production.env -f compose.production.yaml`, and `wiki.example.org` for the wiki's address.
+
+1. **TLS and HSTS, from another machine.** Old versions are refused, 1.2 and 1.3 answer, and the header is there:
+
+   ```bash
+   curl -sk --tlsv1.1 --tls-max 1.1 -o /dev/null -w '%{http_code}\n' https://wiki.example.org/login   # fails: 000
+   curl -sk --tlsv1.2 --tls-max 1.2 -o /dev/null -w '%{http_code}\n' https://wiki.example.org/login   # 200
+   curl -sk --tlsv1.3 -o /dev/null -w '%{http_code}\n' https://wiki.example.org/login                 # 200
+   curl -skI https://wiki.example.org/login | grep -i strict-transport-security                      # max-age=31536000
+   curl -sI http://wiki.example.org/login | grep -iE '^(HTTP|location)'                               # 308, https://...
+   ```
+
+2. **Only 80 and 443 answer, from another machine.** `nmap -Pn -p- wiki.example.org` shows no other open port. On the server, `C ps` shows an address before the port (`0.0.0.0:443->443/tcp`) for `proxy` only.
+3. **The database cannot be reached from another machine.** `nc -zv wiki.example.org 5432` gets no connection; the same for 8000 (the API), 3000 (the web client) and 11434 (the runtime).
+4. **Who each container runs as, its file system and its limits.**
+
+   ```bash
+   docker inspect --format '{{.Name}} user={{.Config.User}} read-only={{.HostConfig.ReadonlyRootfs}} dropped={{.HostConfig.CapDrop}} memory={{.HostConfig.Memory}} cpus={{.HostConfig.NanoCpus}} processes={{.HostConfig.PidsLimit}} {{.HostConfig.SecurityOpt}}' $(C ps -q)
+   C exec api id -u                  # 10001
+   C exec api touch /app/x           # Read-only file system
+   C exec web touch /app/x           # Read-only file system
+   C exec worker touch /var/lib/wiki/attachments/x   # Read-only file system
+   ```
+
+   `web`, `api` and `worker` show a user, `read-only=true` and `dropped=[ALL]`; all six show their limits and `no-new-privileges`; `proxy`, `postgres` and `ollama` show no user, which is root, as shipped.
+5. **The runtime cannot reach the outside.** The first two fail, the third, from the API, connects:
+
+   ```bash
+   C exec ollama bash -c '</dev/tcp/1.1.1.1/443'
+   C exec ollama ollama pull all-minilm
+   C exec api bash -c '</dev/tcp/1.1.1.1/443'
+   ```
+
+6. **Secrets.** `C exec api ls /run/secrets`, the same for `worker`, list what [The secrets](#the-secrets) says; `web`, `proxy` and `ollama` have no such folder; `docker inspect --format '{{json .Config.Env}}' $(C ps -q)` holds no password.
+7. **The wiki itself.** Sign in at the address; save a page; upload a PDF and wait until both are indexed; ask a question the PDF answers: the answer arrives word by word and names the attachment as its source. The first answer after a start also waits for the model to load, a minute or more on the processor. `C exec ollama ollama list` shows the two default models, and under an answer of a "local only" hub the model label says on premises.
+8. **The demonstration.** After `make demo`, invite an address: the message is at http://127.0.0.1:8025, and port 8025 does not answer on the machine's other addresses.
 
 ## Tests
 
@@ -108,7 +354,7 @@ uv run pytest
 npm test --prefix frontend
 ```
 
-The backend tests need the Compose database running and the tokenizer and the converter's models fetched (step 4 of [Setup](#setup)); they need no model in Ollama. They work in a database of their own, `course_work_test`, and never touch the development data. A test that opens a connection other than to the database and the local addresses fails, naming the address (`tests/connection_guard.py`).
+The backend tests need the Compose database running and the tokenizer and the converter's models fetched (step 4 of [Development setup](#development-setup)); they need no model in Ollama. They work in a database of their own, `course_work_test`, and never touch the development data. A test that opens a connection other than to the database and the local addresses fails, naming the address (`tests/connection_guard.py`).
 
 ### Measuring word search
 
@@ -176,7 +422,7 @@ It prints each question, its planted instruction and whether its passage was giv
 
 Nobody registers themselves. A user appears in two ways only: the command below creates the first system administrator, and everyone else accepts an invitation.
 
-After the migrations, the operator installing the wiki runs this once on the server:
+After the migrations, the operator installing the wiki runs this once on the server (`make admin` in an installation, see [Deployment](#deployment)):
 
 ```bash
 uv run python -m course_work.first_system_administrator
@@ -219,6 +465,12 @@ A user who lost both the device with their authenticator and their recovery code
 uv run python -m course_work.reset_authenticator olga@example.com
 ```
 
+In an installation it is run in the API's container, which holds the settings of the mail server:
+
+```bash
+docker compose --env-file production.env -f compose.production.yaml exec api python -m course_work.reset_authenticator olga@example.com
+```
+
 It does what the reset from **Users** does, for the user with that email address (letter case does not matter), whatever their global role: the authenticator, the recovery codes and the remembered browsers are removed, and the user is emailed. It asks for no password: access to the server is the authority. For an address no user has, or a user without an authenticator, it changes nothing, says so, and ends with a failure status.
 
 Authenticator secrets are kept encrypted with a key derived from `WIKI_JWT_SECRET_KEY`. Changing that setting makes every authenticator unusable: a user who has one is refused at sign-in and told to ask for a reset, whatever code they enter, and their recovery codes do not help. The command above is the way out: run it for a system administrator, who is then not asked for a code and resets the others from **Users**. Everyone who was reset sets up an authenticator again.
@@ -235,3 +487,5 @@ Invitations, password reset links and unlock links reach people only by email, s
 | `WIKI_SMTP_TIMEOUT_SECONDS` | How long the wiki waits for the mail server before the request fails. | `10` |
 | `WIKI_MAIL_FROM` | The address the wiki's emails come from. | see `.env.example` |
 | `WIKI_PUBLIC_URL` | Where people reach the wiki in a browser (the frontend). Links in emails are built on it. | `http://localhost:3000` |
+
+In an installation the mail settings are in `production.env`, the password is the file `secrets/smtp_password`, and `WIKI_PUBLIC_URL` is `https://` and `WIKI_DOMAIN`: see [Deployment](#deployment).

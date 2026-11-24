@@ -19,6 +19,8 @@ production.env
 # The installation's providers (WIKI_PROVIDERS_FILE), and their access keys
 /providers.toml
 secrets/
+# A certificate and its key supplied as files, for the reverse proxy
+/certificates/
 
 # Test artifacts
 test-results/

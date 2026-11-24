@@ -76,6 +76,8 @@ services:
       - "443:443"
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # Empty unless the certificate is supplied as files (README, "The certificate").
+      - ./certificates:/certificates:ro
       # Its internal authority and the certificates it issued, and the configuration it keeps for itself.
       - caddy-data:/data
       - caddy-config:/config
