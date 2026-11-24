@@ -1,5 +1,10 @@
 import type { Metadata } from "next";
+import { connection } from "next/server";
 import { AuthProvider } from "@/components/auth-provider";
+// The fonts are files of the wiki itself: no page asks another server for anything (SR-06). The icon font is the
+// one with the fill axis, which the icons use.
+import "@fontsource-variable/inter/wght.css";
+import "@fontsource-variable/material-symbols-outlined/fill.css";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -7,25 +12,17 @@ export const metadata: Metadata = {
   description: "A collaborative knowledge management platform",
 };
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  // Every page is rendered for its own request, never ahead of time: only then do its scripts carry the nonce of
+  // that response's content security policy (SR-06).
+  await connection();
+
   return (
     <html lang="en">
-      <head>
-        <link rel="preconnect" href="https://fonts.googleapis.com" />
-        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
-        <link
-          href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap"
-          rel="stylesheet"
-        />
-        <link
-          href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap"
-          rel="stylesheet"
-        />
-      </head>
       <body className="min-h-dvh bg-surface text-foreground antialiased">
         <AuthProvider>{children}</AuthProvider>
       </body>

@@ -430,6 +430,16 @@ async def test_an_image_is_served_inline_to_a_member_who_must_ask_again_before_e
     assert (await client.get(f"{attachment_url}/download", headers={"If-None-Match": etag})).status_code == 401
 
 
+async def test_every_answer_of_the_api_carries_the_headers_that_keep_it_inside_the_wiki(client: AsyncClient):
+    """SR-06: an answer is shown in no frame, is not guessed at, loads only from the wiki, and no other site is told
+    the address it was asked from. A refusal carries them as an answer does."""
+    for answer in (await client.get("/health"), await client.get("/auth/me")):
+        assert answer.headers["x-frame-options"] == "DENY"
+        assert answer.headers["x-content-type-options"] == "nosniff"
+        assert answer.headers["referrer-policy"] == "same-origin"
+        assert "frame-ancestors 'none'" in answer.headers["content-security-policy"]
+
+
 async def test_no_route_serves_an_attachment_without_a_session(client: AsyncClient):
     """The signed links of ADR 0003 are gone (ADR 0004): neither asking for one nor following one is a route."""
     hub_id, page_id, token = await _setup_hub_with_page(client)

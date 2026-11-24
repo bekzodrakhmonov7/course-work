@@ -178,8 +178,9 @@ export function sourceNumberLinks(sources: ChatSource[]): {
     const walk = (parent: { children: RootContent[] }) => {
       parent.children = parent.children.flatMap((node): RootContent[] => {
         if (node.type === "text") return splitText(node, numbers);
-        if (node.type === "link") {
-          // `[N](x)` parses as a markdown link: the number becomes a number link and the rest stays text.
+        if (node.type === "link" || node.type === "linkReference") {
+          // `[N](x)` parses as a markdown link, and `[N]` as one when the answer gives `N` an address further down:
+          // the number becomes a number link and the rest stays text.
           const start = node.position?.start.offset;
           const end = node.position?.end.offset;
           const raw = start != null && end != null ? markdown.slice(start, end) : "";
@@ -189,7 +190,7 @@ export function sourceNumberLinks(sources: ChatSource[]): {
           }
           return [node];
         }
-        if (node.type !== "linkReference" && "children" in node) walk(node as { children: RootContent[] });
+        if ("children" in node) walk(node as { children: RootContent[] });
         return [node];
       });
     };
@@ -197,11 +198,12 @@ export function sourceNumberLinks(sources: ChatSource[]): {
   };
 
   const components: Components = {
-    a({ node, children, ...props }) {
+    // The renderer hands this the marked links only; anything else in an answer is never a link (SR-06).
+    a({ node, children }) {
       const source = byNumber.get(Number(node?.properties?.dataSource));
       if (node?.properties?.dataSource != null && source) return <NumberLink source={source} />;
       if (node?.properties?.dataInvented != null) return <InventedNumber n={Number(node.properties.dataInvented)} />;
-      return <a {...props}>{children as ReactNode}</a>;
+      return <>{children as ReactNode}</>;
     },
   };
 

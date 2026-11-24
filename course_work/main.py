@@ -151,6 +151,9 @@ def create_app() -> FastAPI:
         response = await call_next(request)
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
+        # No other site is told the address an answer was asked from: a token or a signed link may sit in it. The
+        # pages of the web client are sent with the same value (SR-06).
+        response.headers["Referrer-Policy"] = "same-origin"
         # A route that set a stricter policy of its own keeps it (attachment bytes do).
         response.headers.setdefault(
             "Content-Security-Policy",
