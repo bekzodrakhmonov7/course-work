@@ -1,6 +1,6 @@
 """Fixtures shared by the backend tests.
 
-Every test that touches the database runs on Postgres with pgvector: by default the one `docker compose up -d --wait`
+Every test that touches the database runs on Postgres with pgvector: by default the one `docker compose -f compose.development.yaml up -d --wait`
 starts. Set WIKI_TEST_DATABASE_URL (a superuser's) to use another Postgres; the development data is never touched.
 
 The wiki's database accounts (docs/adr/0021) are made on the cluster once, as `course_work.database_accounts` makes
@@ -151,7 +151,7 @@ async def _ensure_test_database() -> None:
     if failure:
         pytest.fail(
             f"The tests need Postgres with pgvector at {url.render_as_string(hide_password=True)}, "
-            f"and it could not be used ({failure}). Start it with: docker compose up -d --wait",
+            f"and it could not be used ({failure}). Start it with: docker compose -f compose.development.yaml up -d --wait",
             pytrace=False,
         )
     _test_database_ready = True

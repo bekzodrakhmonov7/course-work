@@ -11,10 +11,10 @@ You need Docker, [uv](https://docs.astral.sh/uv/) and Node.js.
 1. Start the database, the mail catcher and the local model runtime (Ollama):
 
    ```bash
-   docker compose up -d --wait
+   docker compose -f compose.development.yaml up -d --wait
    ```
 
-   This is PostgreSQL 18, on the pinned image `pgvector/pgvector:0.8.7-pg18`. If you have a volume left from PostgreSQL 17, run `docker compose down -v` first: version 18 cannot read it and keeps its data in a different directory. That deletes the old database.
+   This is PostgreSQL 18, on the pinned image `pgvector/pgvector:0.8.7-pg18`. If you have a volume left from PostgreSQL 17, run `docker compose -f compose.development.yaml down -v` first: version 18 cannot read it and keeps its data in a different directory. That deletes the old database.
 
 2. Create `.env` from `.env.example` and set `WIKI_JWT_SECRET_KEY` to a long random value. It has no default, and the backend does not start without it. Create `providers.toml` from `providers.example.toml`: see [Models](#models).
 
@@ -54,11 +54,11 @@ Nothing else needs configuring for development. The default `WIKI_DATABASE_URL` 
 
 The models the wiki answers with, turns text into searchable form with and asks in the content scan come from the providers registered in one configuration file, `providers.toml` at the project root (or wherever `WIKI_PROVIDERS_FILE` points). `providers.example.toml` describes every field. Each provider is declared `on_premises` or `cloud`; a cloud provider needs the reference of its data-processing agreement, and its access key is a file the wiki reads, never shows and never logs. One on-premises answering model and one on-premises embedding model are the installation's defaults. A system administrator sets a hub's model policy and embedding model when creating it, and nobody changes either afterwards: a "local only" hub is indexed by the default embedding model, and a hub under "any configured provider" may be indexed by a registered cloud one. A hub administrator chooses only the answering model, either "The installation's default", which the hub follows when the default changes, or a model by name, which stays; the answering model also makes the content scan. The API and the worker read the file when they start, so restart both after changing it, and both refuse to start, saying which provider and why, when a key file is missing, a cloud provider has no agreement, an on-premises provider has no address, no on-premises default exists for answering or for embedding, an on-premises embedding model other than the default is registered (another embedding model may be registered only for a cloud provider), a model's purpose or an embedding model's dimensions are missing, an embedding model has more dimensions than the search index stores (1024), or request tracing to an outside service (`LANGSMITH_TRACING`, `LANGCHAIN_TRACING_V2`) is switched on. A system administrator switches a cloud provider off and on without a restart (`/admin/providers`); once it is switched off nothing more is sent to it, not even by indexing under way, which sends a version's passages in batches and asks before each; the hubs that answered by it get the installation's default answering model in the same act, recorded for each hub, and the hubs indexed by it are without their embedding model until it is switched on again. When they start, a hub whose answering model is no longer in the file gets the installation's default answering model, recorded for each hub as done by the system, once whichever of the two starts first.
 
-`providers.example.toml` registers the Ollama that `docker compose up` starts as the on-premises provider, with `qwen3:8b` for answering and BGE-M3 for embedding as the defaults. Ollama starts with no model; fetch the two once, with the network on (about 6.5 GB, kept in the Compose volume `ollama-models`):
+`providers.example.toml` registers the Ollama that `docker compose -f compose.development.yaml up` starts as the on-premises provider, with `qwen3:8b` for answering and BGE-M3 for embedding as the defaults. Ollama starts with no model; fetch the two once, with the network on (about 6.5 GB, kept in the Compose volume `ollama-models`):
 
 ```bash
-docker compose exec ollama ollama pull qwen3:8b
-docker compose exec ollama ollama pull bge-m3
+docker compose -f compose.development.yaml exec ollama ollama pull qwen3:8b
+docker compose -f compose.development.yaml exec ollama ollama pull bge-m3
 ```
 
 Loaded together they need about 6 GB of memory: graphics memory with a GPU, main memory otherwise. Compose runs Ollama on the CPU; on a machine with an NVIDIA GPU and Docker's GPU support, add `gpus: all` to the `ollama` service. Set `WIKI_OLLAMA_PORT` if 11434 is taken, and the same port in the address in `providers.toml`.
@@ -91,7 +91,7 @@ The second command is the indexing worker, the backend's second process. Saving 
 
 ## Where the data is
 
-- **Pages, versions, users, the search index:** the Compose volume `postgres-data`. `docker compose down` keeps it; `docker compose down -v` deletes it.
+- **Pages, versions, users, the search index:** the Compose volume `postgres-data`. `docker compose -f compose.development.yaml down` keeps it; `docker compose -f compose.development.yaml down -v` deletes it.
 - **Attachment bytes:** `var/attachments`, or wherever `WIKI_ATTACHMENTS_DIR` points.
 
 A backup is a database dump plus that directory.

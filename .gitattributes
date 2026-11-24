@@ -1,0 +1,3 @@
+# Read by Linux programs (make, the reverse proxy in its container) wherever the repository is checked out.
+Makefile text eol=lf
+Caddyfile text eol=lf

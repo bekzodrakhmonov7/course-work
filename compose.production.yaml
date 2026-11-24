@@ -1,0 +1,223 @@
+# The whole wiki, as it is installed: the reverse proxy (Caddy), the web client, the API, the indexing worker, the
+# database (PostgreSQL 18 with pgvector) and the local model runtime (Ollama). Started through the Makefile:
+#
+#   make secrets   every secret file, with random values (./secrets)
+#   make setup     the database accounts and the migrations
+#   make admin     the first system administrator
+#   make up        the six containers; the wiki is at https://localhost, or https://$WIKI_DOMAIN
+#
+# Only the reverse proxy is reached from outside, on ports 80 and 443. The network `internal` has no way out and holds
+# every container; `outside` has one and holds only the reverse proxy, the API and the worker (cloud providers, the
+# mail server). A secret is a file under ./secrets, given to the containers named here and to no other, and never an
+# environment variable. Ordinary settings are in production.env (production.env.example), which holds no secret.
+#
+# The project has a name of its own, so on one machine it shares no volume with the development project
+# (compose.development.yaml).
+name: wiki
+
+# What every container of the Python image is given: the registry of providers and the access keys it names, and
+# the wiki's secret, without which no part of the wiki starts.
+x-backend: &backend
+  image: wiki-backend
+  build: .
+  env_file:
+    - path: production.env
+      required: false
+  volumes:
+    - &providers-file ${WIKI_PROVIDERS_FILE:-./providers.toml}:/app/providers.toml:ro
+
+# Settings every container of the Python image shares. The address is one: pages, the API and streamed answers.
+x-backend-environment: &backend-environment
+  WIKI_ENVIRONMENT: production
+  WIKI_PUBLIC_URL: https://${WIKI_DOMAIN:-localhost}
+  WIKI_CORS_ORIGINS: https://${WIKI_DOMAIN:-localhost}
+  WIKI_PROVIDERS_FILE: /app/providers.toml
+  WIKI_JWT_SECRET_KEY_FILE: /run/secrets/wiki_secret
+
+services:
+  # Ends HTTPS and is the only container with published ports. Port 80 only redirects. What is under /api/ goes to
+  # the API, everything else to the web client (Caddyfile).
+  proxy:
+    image: caddy:2.11.2
+    restart: unless-stopped
+    environment:
+      WIKI_DOMAIN: ${WIKI_DOMAIN:-localhost}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # Its internal authority and the certificates it issued, and the configuration it keeps for itself.
+      - caddy-data:/data
+      - caddy-config:/config
+    networks: [internal, outside]
+    depends_on: [web, api]
+
+  # Holds no secret and no setting: the API's address is built in as the relative /api.
+  web:
+    image: wiki-web
+    build: frontend
+    restart: unless-stopped
+    networks: [internal]
+
+  api:
+    <<: *backend
+    restart: unless-stopped
+    environment:
+      <<: *backend-environment
+      WIKI_DATABASE_URL_FILE: /run/secrets/database_url_api
+      WIKI_SMTP_PASSWORD_FILE: /run/secrets/smtp_password
+      # The address a request came from is the one the reverse proxy reports: nothing else reaches the API.
+      FORWARDED_ALLOW_IPS: "*"
+    secrets: [wiki_secret, database_url_api, smtp_password, provider_keys]
+    volumes:
+      - *providers-file
+      - attachments:/var/lib/wiki/attachments
+    networks: [internal, outside]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+  worker:
+    <<: *backend
+    restart: unless-stopped
+    command: ["python", "-m", "course_work.worker"]
+    environment:
+      <<: *backend-environment
+      WIKI_WORKER_DATABASE_URL_FILE: /run/secrets/database_url_worker
+      WIKI_EXPIRER_DATABASE_URL_FILE: /run/secrets/database_url_expirer
+    secrets: [wiki_secret, database_url_worker, database_url_expirer, provider_keys]
+    volumes:
+      - *providers-file
+      # The worker reads attachments and never writes them.
+      - attachments:/var/lib/wiki/attachments:ro
+    networks: [internal, outside]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # Publishes no port: only the containers on `internal` reach it. Its superuser's password is a file; the wiki's
+  # own accounts are made by `make setup`.
+  postgres:
+    image: pgvector/pgvector:0.8.7-pg18
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    secrets: [postgres_password]
+    volumes:
+      # From PostgreSQL 18 the image keeps its data in /var/lib/postgresql/18/docker and declares the volume one
+      # level up.
+      - postgres-data:/var/lib/postgresql
+    networks: [internal]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # The on-premises provider of models, reached as http://ollama:11434 (the address providers.toml gives it). On
+  # `internal` only: whatever it does, it opens no connection to the outside.
+  ollama:
+    image: ollama/ollama:0.40.16
+    restart: unless-stopped
+    volumes:
+      - ollama-models:/root/.ollama
+    networks: [internal]
+
+  # The commands of an installation, run once each and removed (`make setup`, `make admin`); `make up` starts none
+  # of them. Only the first two are given the superuser's and the owner's addresses (docs/adr/0021).
+  accounts:
+    <<: *backend
+    profiles: [setup]
+    command: ["python", "-m", "course_work.database_accounts"]
+    environment:
+      <<: *backend-environment
+      WIKI_SUPERUSER_DATABASE_URL_FILE: /run/secrets/database_url_superuser
+      WIKI_OWNER_DATABASE_URL_FILE: /run/secrets/database_url_owner
+      WIKI_DATABASE_URL_FILE: /run/secrets/database_url_api
+      WIKI_WORKER_DATABASE_URL_FILE: /run/secrets/database_url_worker
+      WIKI_EXPIRER_DATABASE_URL_FILE: /run/secrets/database_url_expirer
+    secrets:
+      - wiki_secret
+      - database_url_superuser
+      - database_url_owner
+      - database_url_api
+      - database_url_worker
+      - database_url_expirer
+    networks: [internal]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  migrate:
+    <<: *backend
+    profiles: [setup]
+    command: ["alembic", "upgrade", "head"]
+    environment:
+      <<: *backend-environment
+      WIKI_OWNER_DATABASE_URL_FILE: /run/secrets/database_url_owner
+    secrets: [wiki_secret, database_url_owner]
+    networks: [internal]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # Asks in the terminal. It works as the API's account, as the API would: the starter hub it makes is the new
+  # system administrator's own.
+  admin:
+    <<: *backend
+    profiles: [setup]
+    command: ["python", "-m", "course_work.first_system_administrator"]
+    environment:
+      <<: *backend-environment
+      WIKI_DATABASE_URL_FILE: /run/secrets/database_url_api
+    secrets: [wiki_secret, database_url_api, provider_keys]
+    volumes:
+      - *providers-file
+      - attachments:/var/lib/wiki/attachments
+    networks: [internal]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+networks:
+  internal:
+    internal: true
+  outside:
+
+volumes:
+  postgres-data:
+  ollama-models:
+  attachments:
+  caddy-data:
+  caddy-config:
+
+# Written by `make secrets`, which overwrites none that exists. Each database address holds its account's password.
+secrets:
+  wiki_secret:
+    file: ./secrets/wiki_secret
+  database_url_api:
+    file: ./secrets/database_url_api
+  database_url_worker:
+    file: ./secrets/database_url_worker
+  database_url_expirer:
+    file: ./secrets/database_url_expirer
+  database_url_owner:
+    file: ./secrets/database_url_owner
+  database_url_superuser:
+    file: ./secrets/database_url_superuser
+  postgres_password:
+    file: ./secrets/postgres_password
+  # The mail server's password; empty when the mail server asks for none.
+  smtp_password:
+    file: ./secrets/smtp_password
+  # A folder: the access key files of the providers, named in providers.toml as /run/secrets/provider_keys/<file>.
+  provider_keys:
+    file: ./secrets/provider_keys

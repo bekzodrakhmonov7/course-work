@@ -1,7 +1,7 @@
-# Gives Ollama the machine's NVIDIA GPUs, on top of compose.yaml. Needs the NVIDIA driver and, on Windows, Docker
+# Gives Ollama the machine's NVIDIA GPUs, on top of compose.development.yaml or compose.production.yaml. Needs the NVIDIA driver and, on Windows, Docker
 # Desktop on WSL 2; without them the stack fails to start, so it is a separate file:
 #
-#   docker compose -f compose.yaml -f compose.gpu.yaml up -d --wait
+#   docker compose -f compose.development.yaml -f compose.gpu.yaml up -d --wait
 services:
   ollama:
     deploy:

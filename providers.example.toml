@@ -35,6 +35,10 @@
 # dimensions are missing or its dimensions are more than the search index stores (1024), a closeness limit is no
 # cosine distance, or request tracing to an outside service (LANGSMITH_TRACING, LANGCHAIN_TRACING_V2) is switched on.
 
+# In the production project (compose.production.yaml) this file is mounted read-only into the API and the worker, the
+# local runtime answers at http://ollama:11434, its name on the internal network, and a key file put in
+# ./secrets/provider_keys is named /run/secrets/provider_keys/<file>.
+
 [[providers]]
 name = "ollama"
 kind = "ollama"

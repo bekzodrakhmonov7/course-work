@@ -2,7 +2,7 @@
 # with pgvector), a mail catcher (Mailpit) and a local model runtime (Ollama),
 # all on pinned images.
 #
-#   docker compose up -d --wait
+#   docker compose -f compose.development.yaml up -d --wait
 #
 # The superuser's credentials match the default WIKI_SUPERUSER_DATABASE_URL, so the
 # tests reach it with no configuration; the wiki's own accounts are made on it by

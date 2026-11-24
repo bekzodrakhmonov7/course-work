@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async
 
 # Imports nothing of the wiki: tests/conftest.py uses it before it fixes the settings.
 
-# The development passwords of compose.yaml's cluster; `course_work.database_accounts` sets them.
+# The development passwords of compose.development.yaml's cluster; `course_work.database_accounts` sets them.
 PASSWORDS = {"wiki_owner": "wiki_owner", "wiki_api": "wiki_api", "wiki_worker": "wiki_worker", "wiki_expirer": "wiki_expirer"}
 ACCOUNTS = {"owner": "wiki_owner", "api": "wiki_api", "worker": "wiki_worker", "expirer": "wiki_expirer"}
 

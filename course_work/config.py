@@ -30,7 +30,7 @@ class Settings(BaseSettings):
 
     app_name: str = "Course Work Wiki"
     environment: str = "development"
-    # The Postgres started by `docker compose up` (see compose.yaml). 127.0.0.1 and not
+    # The Postgres started by `docker compose -f compose.development.yaml up`. 127.0.0.1 and not
     # localhost: the port is published on IPv4 only, and on Windows every new connection
     # to "localhost" first spends two seconds trying IPv6.
     #
@@ -54,8 +54,8 @@ class Settings(BaseSettings):
     # taken only from these and from `public_url`: the wiki's own pages.
     cors_origins: str = "http://localhost:3000,http://localhost:8000"
 
-    # Email. The defaults are the mail catcher that `docker compose up` starts
-    # (see compose.yaml), which takes mail on port 1025 without credentials or TLS.
+    # Email. The defaults are the mail catcher that `docker compose -f compose.development.yaml up`
+    # starts, which takes mail on port 1025 without credentials or TLS.
     smtp_host: str = "127.0.0.1"
     smtp_port: int = 1025
     smtp_username: str | None = None

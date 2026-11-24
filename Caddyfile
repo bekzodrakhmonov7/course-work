@@ -1,0 +1,35 @@
+# The reverse proxy of the production project (compose.production.yaml): the wiki's one address.
+
+{
+	# The authority's root is handed to browsers, not installed in this container.
+	skip_install_trust
+}
+
+# Plain HTTP only redirects, whatever host was asked for.
+http:// {
+	redir https://{host}{uri} permanent
+}
+
+{$WIKI_DOMAIN:localhost} {
+	# The certificate comes from the reverse proxy's own authority, which needs no outside service. Change this one
+	# line for another: remove it for a publicly trusted certificate (ACME; the domain must reach this server on 80
+	# and 443), or name a certificate and its key supplied as files: tls /certificates/wiki.crt /certificates/wiki.key
+	tls internal
+
+	# Browsers use only HTTPS for this address for a year. Without includeSubDomains and preload: the wiki does not
+	# decide for the organisation's other sites, and preload cannot be undone quickly.
+	header Strict-Transport-Security "max-age=31536000"
+
+	# What is under /api/ goes to the API with the prefix removed, passed on as it is written, so a streamed answer
+	# arrives word by word.
+	handle_path /api/* {
+		reverse_proxy api:8000 {
+			flush_interval -1
+		}
+	}
+
+	# Everything else is the web client's.
+	handle {
+		reverse_proxy web:3000
+	}
+}

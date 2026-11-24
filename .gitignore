@@ -14,6 +14,8 @@ var/
 
 # Environment files
 .env
+# The settings of an installation (production.env.example)
+production.env
 # The installation's providers (WIKI_PROVIDERS_FILE), and their access keys
 /providers.toml
 secrets/

@@ -46,7 +46,7 @@ def test_the_example_file_points_email_at_the_mail_catcher_from_compose() -> Non
         for line in ENV_EXAMPLE.read_text(encoding="utf-8").splitlines()
         if "=" in line and not line.startswith("#")
     )
-    compose = (ENV_EXAMPLE.parent / "compose.yaml").read_text(encoding="utf-8")
+    compose = (ENV_EXAMPLE.parent / "compose.development.yaml").read_text(encoding="utf-8")
 
     assert (example["WIKI_SMTP_HOST"], example["WIKI_SMTP_PORT"], example["WIKI_SMTP_TLS"]) == ("127.0.0.1", "1025", "none")
     assert '"127.0.0.1:${WIKI_SMTP_PORT:-1025}:1025"' in compose
