@@ -23,24 +23,32 @@ ROOT = Path(__file__).resolve().parent.parent
 
 PRODUCTION = "compose.production.yaml"
 DEVELOPMENT = "compose.development.yaml"
+# An overlay on the production file: the demonstration, which adds a mail catcher.
+DEMONSTRATION = "compose.demo.yaml"
 
 # Every project the rules are asked of: its name here, and the files Docker Compose is given, in order.
 PROJECTS: dict[str, tuple[str, ...]] = {
     "production": (PRODUCTION,),
+    "demonstration": (PRODUCTION, DEMONSTRATION),
 }
 
 # The ports reachable from outside a container, by project and service: (the machine's address, the port). An empty
 # address is every address of the machine.
 PUBLISHED: dict[str, dict[str, set[tuple[str, str]]]] = {
     "production": {"proxy": {("", "80"), ("", "443")}},
+    # One port more: the mail catcher's screen, on the machine's own address only.
+    "demonstration": {"proxy": {("", "80"), ("", "443")}, "mailpit": {("127.0.0.1", "8025")}},
 }
 
 # The only services that may be on a network with a way out.
 WITH_A_WAY_OUT = {"proxy", "api", "worker"}
+# What a project adds to them. Docker publishes no port of a container that is on internal networks only, so the
+# mail catcher, whose screen is published, is on a network with a way out too.
+ALSO_WITH_A_WAY_OUT: dict[str, set[str]] = {"demonstration": {"mailpit"}}
 
 # Containers of images the wiki does not build run as their images ship them: of the container rules only the limits
 # and "may not gain privileges" are asked of them. Every other service is the wiki's own.
-THIRD_PARTY = {"proxy", "postgres", "ollama"}
+THIRD_PARTY = {"proxy", "postgres", "ollama", "mailpit"}
 
 # Exactly the secrets each service is given; a service not named here is given none.
 SECRETS: dict[str, set[str]] = {
@@ -164,7 +172,7 @@ def test_only_the_reverse_proxy_the_api_and_the_worker_are_on_a_network_with_a_w
         if with_a_way_out & set(service.get("networks", {})) or service.get("network_mode")
     }
 
-    assert on_one <= WITH_A_WAY_OUT
+    assert on_one <= WITH_A_WAY_OUT | ALSO_WITH_A_WAY_OUT.get(project, set())
     assert on_one >= {"proxy", "api", "worker"}
 
 
@@ -263,3 +271,33 @@ def test_the_project_is_not_the_development_project(project: str) -> None:
     assert production["name"] != development["name"]
     volumes = {volume["name"] for volume in production["volumes"].values()}
     assert not volumes & {volume["name"] for volume in development.get("volumes", {}).values()}
+
+
+def test_the_demonstration_is_the_production_project_with_a_mail_catcher_and_the_wikis_mail_sent_to_it() -> None:
+    production = render(PRODUCTION)
+    demonstration = render(PRODUCTION, DEMONSTRATION)
+
+    assert demonstration["name"] == production["name"]
+    assert demonstration["volumes"] == production["volumes"]
+    assert demonstration["secrets"] == production["secrets"]
+    assert set(demonstration["services"]) - set(production["services"]) == {"mailpit"}
+    differing = {
+        name for name, service in production["services"].items() if demonstration["services"][name] != service
+    }
+    assert differing == {"api"}
+    # The API differs only in where it sends mail: to the mail catcher, on the internal network.
+    api, shown = production["services"]["api"], demonstration["services"]["api"]
+    assert {key: value for key, value in shown.items() if key != "environment"} == {
+        key: value for key, value in api.items() if key != "environment"
+    }
+    changed = {name for name in shown["environment"] if shown["environment"][name] != api["environment"].get(name)}
+    assert changed and all(name.startswith("WIKI_SMTP_") for name in changed)
+    assert shown["environment"]["WIKI_SMTP_HOST"] == "mailpit"
+    assert "internal" in demonstration["services"]["mailpit"]["networks"]
+
+
+def test_the_mail_catcher_has_the_limits_of_the_specification() -> None:
+    mail_catcher = render(PRODUCTION, DEMONSTRATION)["services"]["mailpit"]
+
+    assert (int(mail_catcher["mem_limit"]), float(mail_catcher["cpus"])) == (128 * MB, 0.25)
+    assert int(mail_catcher["pids_limit"]) > 0
