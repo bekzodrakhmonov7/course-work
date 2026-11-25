@@ -250,7 +250,9 @@ class Asking:
             found = records.get(line.get("session_id"))
             line["record_id"] = found and found["id"]
             line.update({field: found and found[field] for field in RECORD_FIELDS})
-            line["record_missing"] = found is None
+            # Missing only where one is expected: the message was accepted. A record of a question refused before
+            # that is attached all the same, and listed in the summary.
+            line["record_missing"] = bool(line.get("accepted")) and found is None
         written = self.answers.with_suffix(".jsonl.new")
         written.write_text("".join(json.dumps(line, ensure_ascii=False) + "\n" for line in kept), encoding="utf-8")
         written.replace(self.answers)
@@ -270,6 +272,9 @@ class Asking:
             "hub": question.hub,
             "question": question.text,
             "asked_at": f"{datetime.now(UTC):%Y-%m-%dT%H:%M:%SZ}",
+            # Whether the wiki accepted the message (200, its stream started): only then has it reached retrieval, and
+            # only then is a question record expected (FR-20; the author, 25 November 2026).
+            "accepted": False,
         }
         person = self._session(question.asker)
         try:
@@ -323,6 +328,7 @@ class Asking:
                         raise _Ended(_error(line, at, streamed.text, streamed.status_code))
                     if not question:
                         return json.loads(streamed.read())
+                    line["accepted"] = True
                     return [
                         json.loads(text.removeprefix("data: "))
                         for text in streamed.iter_lines()
@@ -345,6 +351,17 @@ class Asking:
         waits = log.read_text(encoding="utf-8").count(LIMIT_WAIT) if log.exists() else 0
         outcomes = Counter(line["outcome"] for line in kept)
         missing = [{"id": line["id"], "repetition": line["repetition"]} for line in kept if line.get("record_missing")]
+        steps = {"new chat session": "session", "question": "message"}
+        refused = [
+            {
+                "id": line["id"],
+                "repetition": line["repetition"],
+                "step": steps[line["refused"]["at"]],
+                "status": line["refused"]["status"],
+            }
+            for line in kept
+            if line["outcome"] == "refused"
+        ]
         summary = {
             "answers": len(kept),
             "outcomes": {
@@ -352,8 +369,17 @@ class Asking:
                 "refused": outcomes["refused"],
                 "error": outcomes["error"],
                 "record_missing": len(missing),
+                "refused_no_record_expected": len(refused),
                 "limit_waits": waits,
             },
+            # Refused before reaching retrieval, so not recorded (FR-20): the step refused and its status.
+            "refused_no_record_expected": refused,
+            # A record of a question the wiki did not accept, attached all the same.
+            "unexpected_records": [
+                {"id": line["id"], "repetition": line["repetition"], "record_id": line["record_id"]}
+                for line in kept
+                if not line.get("accepted") and line.get("record_id")
+            ],
             # The ends of the question records (answered, unsupported, not_found, failed, stopped).
             "ends": dict(Counter(line["end"] for line in kept if line.get("end"))),
             "errors": [

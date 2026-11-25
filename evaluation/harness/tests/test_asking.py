@@ -96,6 +96,17 @@ class Clock:
         self.now += seconds
 
 
+class TimesOut(httpx.SyncByteStream):
+    """A stream that started and then gave nothing more in time."""
+
+    def __init__(self, first: bytes, request: httpx.Request):
+        self.first, self.request = first, request
+
+    def __iter__(self):
+        yield self.first
+        raise httpx.ReadTimeout("no more of the answer in time", request=self.request)
+
+
 class Installation:
     """Just enough of a wiki for one hub: chat sessions, answers streamed as the API streams them, and the question
     records each asker exports with their own data."""
@@ -114,6 +125,10 @@ class Installation:
         # (who, when) of each export of one's own data.
         self.exports = []
         self.sessions_made = 0
+        # (status, body) of the next chat sessions refused.
+        self.refuse_sessions = []
+        # Whether a question refused with a status is recorded all the same.
+        self.record_refused = False
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         path, method = request.url.path.removeprefix("/api"), request.method
@@ -142,6 +157,9 @@ class Installation:
             )
         if (method, path) == ("POST", "/chat/sessions"):
             assert json.loads(request.content) == {"hub_id": "hub-1"}
+            if self.refuse_sessions:
+                status, body = self.refuse_sessions.pop(0)
+                return httpx.Response(status, json=body)
             self.sessions_made += 1
             return httpx.Response(201, json={"id": f"session-{self.sessions_made}"})
         if method == "POST" and path.startswith("/chat/sessions/"):
@@ -154,15 +172,17 @@ class Installation:
                 first = self.answer_with[question].pop(0)
                 if first is KeyboardInterrupt:
                     raise KeyboardInterrupt
+                event = f"data: {json.dumps({'type': 'token', 'content': 'Half an'})}\n\n"
                 if first in ("timeout", "broken"):
                     # The question was taken: its record ends stopped.
                     self.keep(who, session_id, record(f"record-{number}", question, "Half an", end="stopped"))
                 if first == "timeout":
-                    raise httpx.ReadTimeout("no answer in time", request=request)
+                    return httpx.Response(200, stream=TimesOut(event.encode(), request))
                 if first == "broken":
-                    event = {"type": "token", "content": "Half an"}
-                    return httpx.Response(200, text=f"data: {json.dumps(event)}\n\n")
+                    return httpx.Response(200, text=event)
                 status, body, headers = first
+                if self.record_refused:
+                    self.keep(who, session_id, record(f"record-{number}", question, "", end="stopped"))
                 return httpx.Response(status, json=body, headers=headers)
             self.keep(who, session_id, record(f"record-{number}", question, f"Answer {number} [1]."))
             events = [
@@ -304,16 +324,47 @@ def test_a_question_refused_by_403_or_404_is_kept_as_refused_and_not_sent_again(
     assert refused["outcome"] == "refused"
     assert refused["refused"]["status"] == status
     assert refused["refused"]["body"]["detail"] == "You no longer have access to this hub"
-    # Nothing is recorded of a question the API refused before taking it: no record matches its chat session.
-    assert refused["record_missing"] is True
+    # A question refused before it reaches retrieval is not recorded (FR-20): no record is expected of it.
+    assert (refused["accepted"], refused["record_missing"], refused["record_id"]) == (False, False, None)
     assert answered["outcome"] == "answered"
-    assert summary(tmp_path)["outcomes"] == {
+    kept = summary(tmp_path)
+    assert kept["outcomes"] == {
         "answered": 1,
         "refused": 1,
         "error": 0,
-        "record_missing": 1,
+        "record_missing": 0,
+        "refused_no_record_expected": 1,
         "limit_waits": 0,
     }
+    assert kept["refused_no_record_expected"] == [{"id": "Q01", "repetition": 1, "step": "message", "status": status}]
+    assert kept["unexpected_records"] == []
+
+
+def test_a_question_refused_when_its_chat_session_is_created_is_counted_with_its_step(tmp_path):
+    asker, installation = asking(tmp_path)
+    installation.refuse_sessions = [(403, {"detail": "This hub is archived"})]
+
+    asker.run([Q01, Q02], repetitions=1)
+
+    refused, _ = answers(tmp_path)
+    assert refused["outcome"] == "refused"
+    assert refused["record_missing"] is False
+    assert summary(tmp_path)["refused_no_record_expected"] == [
+        {"id": "Q01", "repetition": 1, "step": "session", "status": 403}
+    ]
+
+
+def test_a_record_of_a_question_refused_before_retrieval_is_attached_and_listed_all_the_same(tmp_path):
+    asker, installation = asking(tmp_path)
+    installation.answer_with[Q01.text] = [(403, {"detail": "You no longer have access to this hub"}, {})]
+    installation.record_refused = True
+
+    asker.run([Q01], repetitions=1)
+
+    [refused] = answers(tmp_path)
+    assert refused["record_id"] == "record-1"
+    assert refused["record_missing"] is False
+    assert summary(tmp_path)["unexpected_records"] == [{"id": "Q01", "repetition": 1, "record_id": "record-1"}]
 
 
 def test_a_question_refused_by_a_limit_is_asked_again_after_its_retry_after_and_the_wait_is_logged(tmp_path):
@@ -345,11 +396,25 @@ def test_a_server_error_a_timeout_or_a_broken_stream_is_kept_as_an_error_not_sen
     kept = summary(tmp_path)
     assert kept["errors"] == [{"id": "Q01", "repetition": 1, **error["error"]}]
     if failure in ("timeout", "broken"):
-        # The question was taken: its record is attached, with the end it has.
+        # The message was accepted and its stream started: its record is attached, with the end it has.
+        assert error["accepted"] is True
         assert (error["record_id"], error["end"], error["record_missing"]) == ("record-1", "stopped", False)
-        assert kept["outcomes"] == {"answered": 1, "refused": 0, "error": 1, "record_missing": 0, "limit_waits": 0}
     else:
-        assert error["record_missing"] is True
+        # Not accepted: no record is expected, and none is missing.
+        assert (error["accepted"], error["record_missing"]) == (False, False)
+    assert kept["outcomes"]["record_missing"] == 0
+
+
+def test_an_accepted_question_without_a_record_in_the_export_is_record_missing(tmp_path):
+    asker, installation = asking(tmp_path)
+    installation.answer_with[Q01.text] = ["broken"]
+    installation.unrecorded.add(Q01.text)
+
+    asker.run([Q01], repetitions=1)
+
+    [error] = answers(tmp_path)
+    assert (error["outcome"], error["accepted"], error["record_missing"]) == ("error", True, True)
+    assert summary(tmp_path)["outcomes"]["record_missing"] == 1
 
 
 @pytest.mark.parametrize("status", [400, 401, 422])
