@@ -138,17 +138,28 @@ export class Audit {
   }
 
   /**
-   * Presses Tab until `target` has focus, checking each element focus reaches on the way: no trap (2.1.2), focus
-   * visible (2.4.7), not obscured (2.4.11), no change of context on focus (3.2.1), and the order (2.4.3).
+   * Presses Tab until `target` has focus, or Shift+Tab when it comes before the focused element, as a keyboard user
+   * goes back to a control they passed: Firefox starts Tab again from where focus last was, not from the top. Each
+   * element focus reaches on the way is checked: no trap (2.1.2), focus visible (2.4.7), not obscured (2.4.11), no
+   * change of context on focus (3.2.1), and the order (2.4.3).
    */
   async tabTo(target: Locator, what: string): Promise<void> {
     const isTarget = () => target.evaluate((el) => el === document.activeElement).catch(() => false);
+    const backwards = await target
+      .evaluate((el) => {
+        const active = document.activeElement;
+        if (!active || active === document.body || active === el) return false;
+        return (el.compareDocumentPosition(active) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+      })
+      .catch(() => false);
+    const key = backwards ? "Shift+Tab" : "Tab";
     let segment: Box[] = [];
     let previous: { handle: ElementHandle; focused: Focused } | null = null;
     const counts = { visible: 0, notVisible: [] as string[], obscured: [] as string[], changed: [] as string[] };
     const orderBreaks: string[] = [];
     const endSegment = () => {
-      orderBreaks.push(...focusOrderBreaks(segment).map((b) => `"${b.from}" then "${b.to}"`));
+      const inOrder = backwards ? [...segment].reverse() : segment;
+      orderBreaks.push(...focusOrderBreaks(inOrder).map((b) => `"${b.from}" then "${b.to}"`));
       segment = [];
     };
     const finish = () => {
@@ -185,16 +196,26 @@ export class Audit {
       }
       const url = this.page.url();
       const dialogs = await openDialogs(this.page);
-      await this.page.keyboard.press("Tab");
-      const handle = (await this.page.evaluateHandle(() => document.activeElement ?? document.body)).asElement()!;
+      const press = async () => {
+        await this.page.keyboard.press(key);
+        return (await this.page.evaluateHandle(() => document.activeElement ?? document.body)).asElement()!;
+      };
+      const same = (h: ElementHandle) => (previous ? h.evaluate((a, b) => a === b, previous.handle) : false);
+      let handle = await press();
+      // Firefox leaves the page's last element for its own controls, keeping it as the active element: one press more
+      // brings focus back to the page. A trap is an element no second press leaves either.
+      if (previous && !previous.focused.isBody && (await same(handle))) {
+        await handle.dispose();
+        handle = await press();
+      }
       const focused = await measure(handle);
       if (this.page.url() !== url || (await openDialogs(this.page)) > dialogs) counts.changed.push(focused.label);
 
       if (previous) {
-        if (!previous.focused.isBody && (await handle.evaluate((a, b) => a === b, previous.handle))) {
-          this.record({ criterion: "2.1.2", ok: false, detail: `Tab did not move focus off ${focused.label}` });
+        if (!previous.focused.isBody && (await same(handle))) {
+          this.record({ criterion: "2.1.2", ok: false, detail: `${key} did not move focus off ${focused.label}` });
           finish();
-          throw new Error(`2.1.2: Tab did not move focus off ${focused.label}`);
+          throw new Error(`2.1.2: ${key} did not move focus off ${focused.label}`);
         }
         if (!previous.focused.isBody) {
           const after = await unfocusedStyle(previous.handle);
@@ -214,7 +235,7 @@ export class Audit {
     }
     // The target itself: its indicator is compared once focus has left it, in leavesAndComesBack.
     finish();
-    this.record({ criterion: "2.1.1", ok: true, detail: `${what} reached by Tab` });
+    this.record({ criterion: "2.1.1", ok: true, detail: `${what} reached by ${key}` });
     await this.leavesAndComesBack(target, what);
   }
 
