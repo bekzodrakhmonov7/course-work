@@ -488,9 +488,9 @@ def add_commands(commands, *, root: Path, evaluation: Path, commit, run_folder) 
     scan.add_argument("--environment", default=DEFAULT_ENVIRONMENT, help="the command printing the API's environment")
     scan.set_defaults(command_function=partial(_run, _scan, **common))
 
-    from evaluation.harness import events, limits, policy
+    from evaluation.harness import events, limits, policy, sessions
 
-    for module in (policy, events, limits):
+    for module in (policy, events, limits, sessions):
         module.add_command(commands, root=root, evaluation=evaluation, **common)
 
 
