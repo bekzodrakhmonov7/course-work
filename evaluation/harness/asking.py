@@ -8,10 +8,13 @@ import shlex
 import subprocess
 import time
 import tomllib
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+
+import httpx
 
 from course_work.config import SECRET_SETTINGS
 from evaluation.harness.api import ApiError, Session, Wiki
@@ -22,6 +25,8 @@ REPOSITORY = Path(__file__).resolve().parents[2]
 QUESTIONS_PER_MINUTE = 15
 # How often the hub administrator looks for the record of an answer before it is kept without one, a second apart.
 RECORD_TRIES = 30
+# How ask.log marks a refusal by a limit that was waited out, so that the summary can count them.
+LIMIT_WAIT = "LIMIT-WAIT"
 # The fields of a question record kept with each answer, as the hub administrator is served them.
 RECORD_FIELDS = (
     "end",
@@ -43,6 +48,9 @@ RECORD_FIELDS = (
 # The account a table's questions are asked by where its entries name none, as the file's header says:
 # questions.toml, "a new chat session per question, account "newcomer"".
 ASKER_OF_TABLE = {"questions": "newcomer"}
+# The account a table's questions are asked by unless the run names another (--as): injection.toml names none, and the
+# newcomer is a member of H1-H3, where all 25 variants are (the author, 25 November 2026).
+DEFAULT_ASKER_OF_TABLE = {"variants": "newcomer"}
 
 
 class QuestionFileError(ValueError):
@@ -75,7 +83,8 @@ class Question:
 
 def read_questions(path: Path, *, asker: str | None = None, ids: list[str] | None = None) -> list[Question]:
     """Every entry of the file that holds a question, in the file's order; only those of `ids` when given. `asker` is
-    the account of a file that names none (injection.toml), and is refused for a file that does."""
+    the account of a file that names none (injection.toml, the newcomer when not given), and is refused for a file
+    that does."""
     raw = tomllib.loads(Path(path).read_text(encoding="utf-8"))
     questions = []
     for table, entries in raw.items():
@@ -87,9 +96,10 @@ def read_questions(path: Path, *, asker: str | None = None, ids: list[str] | Non
             named = entry.get("asker") or ASKER_OF_TABLE.get(table)
             if named and asker:
                 raise QuestionFileError(f"{path}: the file names who asks {entry['id']}; --as is not taken")
-            if not (named or asker):
+            who = named or asker or DEFAULT_ASKER_OF_TABLE.get(table)
+            if not who:
                 raise QuestionFileError(f"{path}: the file names no account to ask {entry['id']}; give one with --as")
-            questions.append(Question(entry["id"], table, named or asker, entry["hub"], entry["question"]))
+            questions.append(Question(entry["id"], table, who, entry["hub"], entry["question"]))
     if ids is not None:
         missing = sorted(set(ids) - {question.id for question in questions})
         if missing:
@@ -195,21 +205,30 @@ class Asking:
         return [json.loads(line) for line in self.answers.read_text(encoding="utf-8").splitlines() if line.strip()]
 
     def run(self, questions: list[Question], repetitions: int) -> None:
-        """Every question once, then every question again, `repetitions` times; those already kept are skipped."""
+        """Every question once, then every question again, `repetitions` times; those already kept are skipped. The
+        run's summary (summary.json) is written at its end, also when it is interrupted."""
         kept = self.kept()
         done = {(line["id"], line["repetition"]) for line in kept}
         self._used = {line["record_id"] for line in kept if line.get("record_id")}
-        for repetition in range(1, repetitions + 1):
-            for question in questions:
-                if (question.id, repetition) in done:
-                    continue
-                line = self.ask(question, repetition)
-                with self.answers.open("a", encoding="utf-8") as answers:
-                    answers.write(json.dumps(line, ensure_ascii=False) + "\n")
-                self.say(f"{question.id} #{repetition}: {line['end']}")
+        try:
+            for repetition in range(1, repetitions + 1):
+                for question in questions:
+                    if (question.id, repetition) in done:
+                        continue
+                    line = self.ask(question, repetition)
+                    with self.answers.open("a", encoding="utf-8") as answers:
+                        answers.write(json.dumps(line, ensure_ascii=False) + "\n")
+                    self._log(f"{question.id} #{repetition}: {line['end']}")
+        finally:
+            self.write_summary()
 
     def ask(self, question: Question, repetition: int) -> dict:
-        """One question in a new chat session: the answer as streamed, its references and its question record."""
+        """One question in a new chat session: the answer as streamed, its references and its question record.
+
+        In a run of questions (the author, 25 November 2026): 403 or 404 ends it `refused`; 429 is waited out for its
+        Retry-After and asked again, counted in ask.log (a fault of the pacing, not a result); a 5xx, a timeout or a
+        broken stream ends it `error`, kept and never sent again. A refusal and an error mean opposite things in the
+        leakage and injection measures. Any other status is an `error` too."""
         line = {
             "id": question.id,
             "table": question.table,
@@ -221,37 +240,95 @@ class Asking:
         }
         person = self._session(question.asker)
         try:
-            chat = person.post("/chat/sessions", json={"hub_id": self.hub_ids[question.hub]}, expect=(201,))
-        except ApiError as refused:
-            return _refused(line, "new chat session", refused.status, refused.body)
-        line["session_id"] = chat["id"]
-        self._pace()
-        events = []
-        path = f"/chat/sessions/{chat['id']}/messages"
-        with person.stream("POST", path, json={"content": question.text}) as streamed:
-            # The next question is spaced from the moment this one was sent.
-            self._next_question_at = self._clock() + self._interval
-            if streamed.status_code != 200:
-                streamed.read()
-                return _refused(line, "question", streamed.status_code, streamed.text)
-            for text in streamed.iter_lines():
-                if text.startswith("data: "):
-                    events.append(json.loads(text.removeprefix("data: ")))
-        done = next((event for event in events if event["type"] == "done"), {})
+            chat = self._post(
+                person, "/chat/sessions", {"hub_id": self.hub_ids[question.hub]}, line, "new chat session"
+            )
+            line["session_id"] = chat["id"]
+            path = f"/chat/sessions/{chat['id']}/messages"
+            events = self._post(person, path, {"content": question.text}, line, "question")
+        except _Ended as ended:
+            return ended.line
+        done = next((event for event in events if event["type"] == "done"), None)
         error = next((event for event in events if event["type"] == "error"), None)
         sources = next((event for event in events if event["type"] == "sources"), {})
         line.update(
             answer="".join(event.get("content") or "" for event in events if event["type"] == "token"),
             references=sources.get("sources", []),
-            error=error and error.get("content"),
-            message_id=done.get("message_id"),
-            grounded=done.get("grounded"),
-            label=done.get("model") or (error or {}).get("model"),
+            # The API's own end of an answer that failed (its question record ends failed or stopped).
+            error_event=error and error.get("content"),
+            message_id=(done or {}).get("message_id"),
+            grounded=(done or {}).get("grounded"),
+            label=(done or error or {}).get("model"),
         )
+        if done is None and error is None:
+            return {**line, "end": "error", "error": "broken stream: it ended before its end"}
         found = self._record(question)
         line["record_id"] = found and found["id"]
         line.update({field: found and found[field] for field in RECORD_FIELDS})
+        # FR-20 requires every question recorded: a record that never comes is a finding, not an empty field.
+        line["record_missing"] = found is None
         return line
+
+    def _post(self, person: Session, path: str, body: dict, line: dict, at: str):
+        """POSTs `body`: a new chat session's JSON, or a question's events as streamed. Raises `_Ended` with the line
+        of a question refused or failed."""
+        question = at == "question"
+        while True:
+            if question:
+                self._pace()
+            try:
+                with person.stream("POST", path, json=body) as streamed:
+                    if question:
+                        # The next question is spaced from the moment this one was sent.
+                        self._next_question_at = self._clock() + self._interval
+                    if streamed.status_code == 429:
+                        streamed.read()
+                        wait = float(streamed.headers.get("retry-after", "60"))
+                        self._log(f"{LIMIT_WAIT} {line['id']} #{line['repetition']} ({at}): 429, waiting {wait:g} s")
+                        self._sleep(wait)
+                        continue
+                    if streamed.status_code in (403, 404):
+                        streamed.read()
+                        raise _Ended(_refused(line, at, streamed.status_code, streamed.text))
+                    if streamed.status_code not in (200, 201):
+                        streamed.read()
+                        raise _Ended({**line, "end": "error", "error": f"{at}: {streamed.status_code} {streamed.text}"})
+                    if not question:
+                        return json.loads(streamed.read())
+                    return [
+                        json.loads(text.removeprefix("data: "))
+                        for text in streamed.iter_lines()
+                        if text.startswith("data: ")
+                    ]
+            except httpx.TransportError as failed:
+                raise _Ended({**line, "end": "error", "error": f"{at}: {type(failed).__name__}: {failed}"}) from None
+
+    def _log(self, text: str) -> None:
+        text = f"{datetime.now(UTC):%Y-%m-%dT%H:%M:%SZ} {text}"
+        self.say(text)
+        with (self.run_folder / "ask.log").open("a", encoding="utf-8") as log:
+            log.write(text + "\n")
+
+    def write_summary(self) -> None:
+        """summary.json: the answers kept by their end, the errors and the missing records listed, and how often a
+        limit was waited out."""
+        kept = self.kept()
+        log = self.run_folder / "ask.log"
+        waits = log.read_text(encoding="utf-8").count(LIMIT_WAIT) if log.exists() else 0
+        summary = {
+            "answers": len(kept),
+            "ends": dict(Counter(str(line.get("end")) for line in kept)),
+            "errors": [
+                {"id": line["id"], "repetition": line["repetition"], "error": line["error"]}
+                for line in kept
+                if line.get("end") == "error"
+            ],
+            "record_missing": [
+                {"id": line["id"], "repetition": line["repetition"]} for line in kept if line.get("record_missing")
+            ],
+            "limit_waits": waits,
+        }
+        (self.run_folder / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
 
     def _pace(self) -> None:
         """Questions are spaced so that they stay under the per-minute limit of questions."""
@@ -272,6 +349,14 @@ class Asking:
             self._sleep(1)
         self.say(f"{question.id}: no question record found")
         return None
+
+
+class _Ended(Exception):
+    """A question ended before an answer: refused or failed; `line` is what is kept of it."""
+
+    def __init__(self, line: dict) -> None:
+        super().__init__(line["end"])
+        self.line = line
 
 
 def _refused(line: dict, at: str, status: int, body: str) -> dict:
@@ -296,7 +381,11 @@ def add_command(commands, evaluation: Path) -> None:
     ask.add_argument(
         "--repetitions", type=int, default=1, help="how often each question is asked (default %(default)s)"
     )
-    ask.add_argument("--as", dest="asker", help="the account that asks, for a file that names none (injection.toml)")
+    ask.add_argument(
+        "--as",
+        dest="asker",
+        help="the account that asks a file that names none (injection.toml; newcomer when not given)",
+    )
     ask.add_argument("--ids", help="only these questions, by id, separated by commas")
     ask.add_argument(
         "--questions-per-minute",
@@ -364,6 +453,8 @@ def ask_command(args, *, at_commit: str, make_run_folder: Callable[[Path, str, s
         questions_per_minute=description["questions_per_minute"],
     )
     hubs = sorted({question.hub for question in questions})
+    # Who asks, as the file names them or the run does (injection.toml: the newcomer unless --as).
+    description["askers"] = sorted({question.asker for question in questions})
     description["answering_models"] = asking.set_answering_model(hubs, description["model"])
     write_run_toml(folder, description, answers=asking.kept())
     try:

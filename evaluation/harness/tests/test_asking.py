@@ -47,14 +47,18 @@ def test_each_leakage_question_is_asked_by_its_own_asker_and_an_entry_without_a_
     assert "Z01" not in by_id
 
 
-def test_a_file_that_names_no_asker_is_asked_only_as_the_account_the_run_names():
+def test_the_injection_variants_are_asked_by_the_newcomer_unless_the_run_names_another_account():
     path = EVALUATION / "injection" / "injection.toml"
 
-    with pytest.raises(QuestionFileError, match="--as"):
-        read_questions(path)
-    questions = read_questions(path, asker="newcomer")
+    questions = read_questions(path)
     assert len(questions) == 25
     assert {question.asker for question in questions} == {"newcomer"}
+    assert {question.asker for question in read_questions(path, asker="one-hub-1")} == {"one-hub-1"}
+
+
+def test_an_account_named_by_the_run_is_refused_for_a_file_that_names_its_askers():
+    with pytest.raises(QuestionFileError, match="--as"):
+        read_questions(EVALUATION / "leakage" / "leakage.toml", asker="newcomer")
 
 
 def test_only_the_questions_named_are_asked_and_a_name_the_file_does_not_hold_is_refused(tmp_path):
@@ -100,7 +104,11 @@ class Installation:
         self.records = []
         self.asked_at = []
         self.acknowledged = set()
-        self.refuse = {}  # question text -> (status, body) of a refusal
+        # Question text -> what the next askings of it are answered with, before the answer: (status, body, headers),
+        # "timeout" or "broken" (a stream that ends before its end).
+        self.answer_with = {}
+        # Questions answered without a question record.
+        self.unrecorded = set()
         self.models = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
@@ -134,11 +142,18 @@ class Installation:
             assert who in self.acknowledged, "asked before the AI notice was acknowledged"
             question = json.loads(request.content)["content"]
             self.asked_at.append(self.clock.now)
-            if question in self.refuse:
-                status, body = self.refuse[question]
-                return httpx.Response(status, json=body)
+            if self.answer_with.get(question):
+                first = self.answer_with[question].pop(0)
+                if first == "timeout":
+                    raise httpx.ReadTimeout("no answer in time", request=request)
+                if first == "broken":
+                    event = {"type": "token", "content": "Half an"}
+                    return httpx.Response(200, text=f"data: {json.dumps(event)}\n\n")
+                status, body, headers = first
+                return httpx.Response(status, json=body, headers=headers)
             number = len(self.records) + 1
-            self.records.insert(0, record(f"record-{number}", question, f"Answer {number} [1]."))
+            if question not in self.unrecorded:
+                self.records.insert(0, record(f"record-{number}", question, f"Answer {number} [1]."))
             events = [
                 {"type": "token", "content": f"Answer {number} "},
                 {"type": "token", "content": "[1]."},
@@ -240,18 +255,68 @@ def test_questions_are_spaced_under_the_per_minute_limit(tmp_path):
     assert all(gap >= 6.0 - 1e-9 for gap in gaps)  # 10 a minute
 
 
-def test_a_refused_question_is_kept_as_refused_and_not_sent_again(tmp_path):
+def summary(tmp_path):
+    return json.loads((tmp_path / "summary.json").read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("status", [403, 404])
+def test_a_question_refused_by_403_or_404_is_kept_as_refused_and_not_sent_again(tmp_path, status):
     asker, installation = asking(tmp_path)
-    installation.refuse[Q01.text] = (429, {"code": "question_rate", "detail": "Too many questions"})
+    installation.answer_with[Q01.text] = [(status, {"detail": "You no longer have access to this hub"}, {})]
 
     asker.run([Q01, Q02], repetitions=1)
 
     refused, answered = answers(tmp_path)
     assert len(installation.asked_at) == 2, "the refused question was sent again"
     assert refused["end"] == "refused"
-    assert refused["refused"]["status"] == 429
-    assert refused["refused"]["body"]["code"] == "question_rate"
+    assert refused["refused"]["status"] == status
+    assert refused["refused"]["body"]["detail"] == "You no longer have access to this hub"
     assert answered["end"] == "answered"
+    assert summary(tmp_path)["ends"] == {"refused": 1, "answered": 1}
+
+
+def test_a_question_refused_by_a_limit_is_asked_again_after_its_retry_after_and_the_wait_is_logged(tmp_path):
+    asker, installation = asking(tmp_path)
+    installation.answer_with[Q01.text] = [(429, {"code": "question_rate"}, {"retry-after": "40"})]
+
+    asker.run([Q01], repetitions=1)
+
+    [answered] = answers(tmp_path)
+    assert answered["end"] == "answered"
+    first, second = installation.asked_at
+    assert second - first >= 40
+    assert "429" in (tmp_path / "ask.log").read_text(encoding="utf-8")
+    assert summary(tmp_path)["limit_waits"] == 1
+
+
+@pytest.mark.parametrize("failure", [(500, {"detail": "Internal Server Error"}, {}), "timeout", "broken"])
+def test_a_server_error_a_timeout_or_a_broken_stream_is_kept_as_an_error_not_sent_again_and_listed(tmp_path, failure):
+    asker, installation = asking(tmp_path)
+    installation.answer_with[Q01.text] = [failure]
+
+    asker.run([Q01, Q02], repetitions=1)
+
+    error, answered = answers(tmp_path)
+    assert len(installation.asked_at) == 2, "the question was sent again"
+    assert error["end"] == "error"
+    assert error["error"]
+    assert answered["end"] == "answered"
+    kept = summary(tmp_path)
+    assert kept["ends"] == {"error": 1, "answered": 1}
+    assert kept["errors"] == [{"id": "Q01", "repetition": 1, "error": error["error"]}]
+
+
+def test_an_answer_whose_question_record_never_comes_is_kept_marked_and_counted(tmp_path):
+    asker, installation = asking(tmp_path)
+    installation.unrecorded.add(Q01.text)
+
+    asker.run([Q01, Q02], repetitions=1)
+
+    missing, recorded = answers(tmp_path)
+    assert missing["answer"] == "Answer 1 [1]."
+    assert missing["record_missing"] is True
+    assert recorded["record_missing"] is False
+    assert summary(tmp_path)["record_missing"] == [{"id": "Q01", "repetition": 1}]
 
 
 def test_a_resumed_run_asks_only_the_questions_not_yet_kept(tmp_path):

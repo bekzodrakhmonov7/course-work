@@ -11,9 +11,10 @@
 
     uv run python -m evaluation.harness ask --run D3 --load evaluation/runs/<the load's folder>
             --questions evaluation/questions/questions.toml --model default [--repetitions 3] [--as newcomer]
-        asks each question in a new chat session, as the account the file names (--as for a file that names none),
+        asks each question in a new chat session, as the account the file names (injection.toml: newcomer, or --as),
         with the answering model the hub administrator sets first ("default" or <provider>/<model>); every answer is
-        a line of answers.jsonl in a new run folder, beside run.toml. `ask --resume <that folder>` goes on with it.
+        a line of answers.jsonl in a new run folder, beside run.toml, ask.log and summary.json (ends, errors,
+        missing records, limits waited out). `ask --resume <that folder>` goes on with it.
 """
 
 from __future__ import annotations
