@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from course_work import security_events
 from course_work.deps import get_current_user, get_db, get_now, get_two_step_sign_in, require_admin
 from course_work.models import GlobalRole, User
+from course_work.refused_access import AccessRefusal, Refused
 from course_work.schemas import UserAdminUpdate, UserPublic
 from course_work.security_events import EventType, ObjectType
 from course_work.services.personal_data import personal_data, pseudonymise
@@ -116,7 +117,7 @@ async def export_personal_data(
     themselves; for a system administrator exporting another, all but their chat sessions and question records."""
     by_themselves = user_id == current_user.id
     if not by_themselves and current_user.role == GlobalRole.user:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Administrator access required")
+        raise Refused(AccessRefusal.not_the_person, status.HTTP_403_FORBIDDEN, "Administrator access required")
     user = current_user if by_themselves else await session.get(User, user_id)
     if user is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")

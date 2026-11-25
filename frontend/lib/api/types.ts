@@ -725,6 +725,7 @@ export type SecurityEventType =
   | "member_removed"
   | "hub_model_changed"
   | "hub_access_refused"
+  | "access_refused"
   | "content_flagged"
   | "held_version_approved"
   | "held_version_rejected"
@@ -738,7 +739,7 @@ export type SecurityEventType =
   | "usage_viewed"
   | "attachment_downloaded"
   | "limit_refused";
-export type SecurityEventObject = "provider" | "hub" | "user" | "invitation" | "page_version" | "attachment_version";
+export type SecurityEventObject = "provider" | "hub" | "user" | "invitation" | "page_version" | "attachment_version" | "page" | "attachment" | "chat_session";
 export type SecurityEventOutcome = "success" | "failure" | "refused";
 
 /** A security event as system administrators read it: who, what, how it ended, from where and when. */
