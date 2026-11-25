@@ -1,0 +1,20 @@
+<h2>What runs on every merge request</h2>
+<p>The pipeline runs five stages in this order: lint, unit tests, integration tests, contract tests and image build. A merge request can be merged only when all five have passed.</p>
+<ul>
+<li><strong>Integration tests</strong> run a service against a real database and the fake meter feed drizzle.</li>
+<li><strong>Contract tests</strong> check that the messages between rill, ledgerline and wellspring still have the agreed shape.</li>
+</ul>
+<h2>Coverage</h2>
+<p>New and changed code must be covered by tests to at least 78%. The pipeline shows the figure on the merge request.</p>
+<h2>Flaky tests</h2>
+<p>A test that fails and then passes without any change of the code is flaky. Do not simply run the pipeline again. Mark the test with the label <code>quarantine</code>, which takes it out of the required stages, and open a ticket. A quarantined test must be fixed or deleted within 5 working days; the squad lead goes through the list every Monday.</p>
+<h2>Nightly run</h2>
+<p>Every night at 01:00 the pipeline runs the full test suite against the main branch, the slow tests included. Failures are posted in #plat-builds, and the squad that owns a failing test fixes it first thing in the morning.</p>
+<h2>Running tests on your laptop</h2>
+<p><code>make check</code> runs the fast tests in a few minutes. <code>make test-all</code> runs everything that the nightly run does, slow tests included, and takes about forty minutes; run it before a large change, not before every commit.</p>
+<h2>Test data</h2>
+<p>Each test creates its own utility, meters and readings and removes them afterwards. A test must never rely on data that another test has left behind; tests run in random order to catch this.</p>
+<h2>Browser tests</h2>
+<p>The browser tests of the portal run only in the nightly run, not on every merge request, because they take long. A failure is posted in #plat-builds like any other.</p>
+<h2>When the main branch is red</h2>
+<p>If the pipeline fails on the main branch, nobody merges until it is green again. Whoever merged the change that broke it fixes it or reverts it within one hour.</p>

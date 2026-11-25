@@ -1,0 +1,25 @@
+<h2>Before you start</h2>
+<p>You need your laptop with the accesses of week one, and about an hour. Engineers' laptops run Ubuntu 24.04 or macOS; both are supported.</p>
+<h2>Steps</h2>
+<ol>
+<li>Clone the repository <code>kestrava/monorepo</code>. All three services and the shared libraries live there.</li>
+<li>In the repository folder, run <code>make hatch</code>. It installs the pinned versions of the tools (see the toolchain list attached to this page), starts a local database and starts drizzle, a fake meter feed that sends five readings per second to your local rill.</li>
+<li>Run <code>make check</code>. It runs the fast tests of all services; they should pass in a fresh environment.</li>
+<li>Open the local portal at <code>http://localhost:8410</code> and sign in with the test user printed at the end of <code>make hatch</code>.</li>
+</ol>
+<h2>Common problems</h2>
+<ul>
+<li><strong>"feed not ready"</strong> at the end of <code>make hatch</code>: the fake feed started before the database was up. Run <code>make drizzle-reset</code> and wait a minute.</li>
+<li><strong>Port 8410 is taken</strong> by another program: set <code>PORTAL_PORT</code> in your <code>.env.local</code> file to another port.</li>
+<li><strong>Slow first build on macOS</strong>: the first build downloads about 3 GB of images and can take half an hour. Later builds are fast.</li>
+</ul>
+<h2>Keeping it up to date</h2>
+<p>When the toolchain list changes, the change is announced in the team chat and the next <code>make hatch</code> updates your tools. Do not install other versions of the listed tools by hand: the tests run only against the pinned ones.</p>
+<h2>Test data in your environment</h2>
+<p>Run <code>make seed</code> to fill your local database with test data: three invented utilities called Upper Vale Water, Lindgrove Water and Saltmere Water, each with a few hundred meters and a month of readings. The command can be run again at any time; it replaces the test data and leaves nothing else changed.</p>
+<h2>Running one service only</h2>
+<p>To work on one service without starting the others, run <code>make up SERVICE=rill</code> (or <code>ledgerline</code>, <code>wellspring</code>). The other services are then replaced by small stubs that answer with fixed data.</p>
+<h2>Starting over</h2>
+<p>If your environment is in a state you cannot explain, run <code>make clean-hatch</code>. It removes the local database, the queue and all containers of the project, after which <code>make hatch</code> sets everything up as on the first day. Nothing in the repository is touched.</p>
+<h2>Every Monday</h2>
+<p>Run <code>make hatch</code> on Monday morning before you start work. It picks up the changes of the toolchain and the database migrations of the past week, so that the first test run of the week does not fail for reasons that have nothing to do with your change.</p>

@@ -1,0 +1,24 @@
+<h2>Approvals</h2>
+<p>Every merge request needs one approval before it can be merged. Any engineer of the team may give it.</p>
+<h2>Response time</h2>
+<p>A review request is answered within one working day. If you cannot review in time, say so in the merge request, so that the author can ask someone else.</p>
+<h2>Size</h2>
+<p>Keep merge requests small: up to about 400 changed lines. A larger change is split into steps, each of which leaves the code working.</p>
+<h2>Comments</h2>
+<p>A remark that the author may ignore starts with "nit:". Every other remark needs an answer or a change before the request is approved.</p>
+<h2>Merging</h2>
+<p>The author merges once the request is approved and the pipeline has passed. Do not merge on Fridays after 15:00: if something breaks, fewer people are around to fix it.</p>
+<h2>What reviewers look at</h2>
+<ul>
+<li>Is the change covered by tests, and do the tests fail without it?</li>
+<li>Do the names use the words of our domain?</li>
+<li>Can a database migration in the change be rolled back?</li>
+<li>Does anything in the change look like a secret?</li>
+</ul>
+<p>Style is not discussed in reviews: the formatter and the linter decide it.</p>
+<h2>Your first merge requests</h2>
+<p>Your first five merge requests are also reviewed by your buddy, whatever the approvals say. It is a way for you to learn how the team reviews, not a sign of distrust.</p>
+<h2>Draft merge requests</h2>
+<p>Mark a merge request as a draft when you want early comments on an unfinished change. Drafts are not covered by the response time below; ask a colleague directly if you need their eyes on a draft.</p>
+<h2>When author and reviewer disagree</h2>
+<p>If the author and a reviewer still disagree after two rounds of comments, the squad lead of the code's owner decides within one working day. The decision is written in the merge request.</p>

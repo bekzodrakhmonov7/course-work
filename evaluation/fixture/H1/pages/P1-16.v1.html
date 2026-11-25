@@ -1,0 +1,18 @@
+<h2>What it was</h2>
+<p>ORRERY-2 was the team's build server before the current pipeline replaced it. From 2019 on it built the images of rill and ledgerline.</p>
+<h2>Status</h2>
+<p>ORRERY-2 was switched off on 31 March 2026. It no longer builds anything, and its address no longer answers.</p>
+<h2>Old build artefacts</h2>
+<p>The build artefacts that ORRERY-2 produced before 2026 were moved to the archive store cistern, where they are kept for audits of old releases. To read them, ask the platform lead for access in Gatehouse.</p>
+<h2>Why this page still exists</h2>
+<p>Old tickets and runbooks still mention ORRERY-2. If you find such a mention, change it to point to the current pipeline.</p>
+<h2>What replaced it</h2>
+<p>Builds now run in the build pipeline on runners inside the cluster; no single server does them any more. The pipeline is described in Tests and the build pipeline.</p>
+<h2>Its scripts</h2>
+<p>The build scripts of the old server were kept in the repository folder <code>legacy/orrery</code> for reference. They are not run anywhere and are not kept up to date.</p>
+<h2>Known mentions</h2>
+<p>The release checklist of 2025 and three runbooks of ledgerline still describe steps on the old server. The Billing Bridge squad is replacing those steps; until then, ask the Ingest squad lead, who looked after the server.</p>
+<h2>Why it was switched off</h2>
+<p>The server's hardware was no longer supported by its maker, and a full build on it took about forty minutes. The pipeline in the cluster builds the same images in under ten minutes and needs no machine of its own to be looked after.</p>
+<h2>Old releases</h2>
+<p>Releases built before 2026 cannot be rebuilt in the new pipeline without changes; if an old release has to be examined, use its stored artefacts rather than building it again.</p>
