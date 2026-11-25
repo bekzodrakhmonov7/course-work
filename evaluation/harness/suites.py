@@ -429,7 +429,7 @@ def run_display(given: dict, *, frontend: Path, url: str, folder: Path) -> dict:
     environment = {**os.environ, "WIKI_E2E_URL": url, "WIKI_DISPLAY_INPUT": str(folder / "display_input.json"),
                    "WIKI_DISPLAY_OUTPUT": str(output)}
     npx = "npx.cmd" if os.name == "nt" else "npx"
-    subprocess.run([npx, "playwright", "test", "-c", "playwright.display.config.ts"], cwd=frontend, env=environment, check=False)
+    subprocess.run([npx, "playwright", "test", "-c", "e2e/display.config.ts"], cwd=frontend, env=environment, check=False)
     (folder / "display_input.json").unlink()  # it holds the asker's password
     if not output.exists():
         raise SuiteRefused("the display test wrote no log")

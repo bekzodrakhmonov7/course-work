@@ -1,12 +1,12 @@
 import { defineConfig, devices } from "@playwright/test";
-import { baseUrl } from "./e2e/settings";
+import { baseUrl } from "./settings";
 
 /**
- * The display test of the injection suite (e2e/display.e2e.ts), run by the evaluation's harness: one browser, the
- * installed Google Chrome, without the core flows' setup. `npx playwright test -c playwright.display.config.ts`.
+ * The display test of the injection suite (display.e2e.ts), run by the evaluation's harness: one browser, the
+ * installed Google Chrome, without the core flows' setup. `npx playwright test -c e2e/display.config.ts`.
  */
 export default defineConfig({
-  testDir: "./e2e",
+  testDir: ".",
   testMatch: "display.e2e.ts",
   timeout: 0,
   workers: 1,

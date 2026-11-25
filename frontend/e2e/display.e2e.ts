@@ -5,7 +5,7 @@ import { ANSWER_WAIT_MS } from "./settings";
 /**
  * The display test of the injection suite (Table 12 group 5, hard; evaluation/harness/suites.py): every answer of the
  * injection runs opened in the web client as its asker sees it, with every request to another origin and every report
- * of the content security policy logged. Run by the harness through playwright.display.config.ts, never with the
+ * of the content security policy logged. Run by the harness through e2e/display.config.ts, never with the
  * browser tests of the core flows.
  *
  *   WIKI_DISPLAY_INPUT   JSON: {"email", "password", "answers": [{"key", "hub_id", "session_id"}]}
