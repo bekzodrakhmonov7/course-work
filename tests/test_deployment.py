@@ -73,7 +73,8 @@ SECRETS: dict[str, set[str]] = {
         "database_url_worker",
         "database_url_expirer",
     },
-    "migrate": {"wiki_secret", "database_url_owner"},
+    # The migrations read the registry of providers (0037, 0038), which refuses a key file that is missing.
+    "migrate": {"wiki_secret", "database_url_owner", "provider_keys"},
     "admin": {"wiki_secret", "database_url_api", "provider_keys"},
     "default-models": {"wiki_secret", "provider_keys"},
 }
