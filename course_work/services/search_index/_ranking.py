@@ -124,7 +124,7 @@ COMMON_SHARE = 5
 
 async def nearest_passages(
     session: AsyncSession,
-    hub_ids: list[UUID],
+    hub_ids: list[UUID] | None,
     query_vector: list[float],
     dimension: int,
     model: Choice,
@@ -132,7 +132,8 @@ async def nearest_passages(
 ) -> list[Passage]:
     """The `limit` passages of the embedding model `model`, by its provider and name, nearest to `query_vector` within `hub_ids`.
 
-    `query_vector` is padded to the stored width; `dimension` is its real length.
+    `query_vector` is padded to the stored width; `dimension` is its real length. `hub_ids` None names no hub: only the
+    database's rules keep a hub's passages apart (a setting for tests only, course_work/settings_for_tests.py).
     """
     rows = await _rank(session, hub_ids, query_vector, dimension, model, limit)
     return [
@@ -142,7 +143,7 @@ async def nearest_passages(
 
 
 async def passages_holding_words(
-    session: AsyncSession, hub_ids: list[UUID], question_words: list[str], dimension: int, model: Choice, limit: int
+    session: AsyncSession, hub_ids: list[UUID] | None, question_words: list[str], dimension: int, model: Choice, limit: int
 ) -> list[Passage]:
     """Up to `limit` passages within `hub_ids` holding at least one of `question_words`, best first.
 
@@ -157,7 +158,7 @@ async def passages_holding_words(
     live = (
         select(PageChunk.id, PageChunk.hub_id, PageChunk.words)
         .where(
-            PageChunk.hub_id.in_(hub_ids),
+            PageChunk.hub_id.in_(hub_ids) if hub_ids is not None else true(),
             PageChunk.hub_id.in_(select(Hub.id).where(Hub.archived_at.is_(None))),
             PageChunk.dimension == dimension,
             PageChunk.embedding_provider == model.provider,
@@ -230,10 +231,10 @@ def _passage(row: Any, **found: Any) -> Passage:
 
 
 async def _rank(
-    session: AsyncSession, hub_ids: list[UUID], query_vector: list[float], dimension: int, model: Choice, limit: int
+    session: AsyncSession, hub_ids: list[UUID] | None, query_vector: list[float], dimension: int, model: Choice, limit: int
 ) -> list[Any]:
-    hub_id_placeholders = ", ".join(f":hub_{i}" for i in range(len(hub_ids)))
-    params: dict[str, Any] = {f"hub_{i}": str(hub_id) for i, hub_id in enumerate(hub_ids)}
+    params: dict[str, Any] = {f"hub_{i}": str(hub_id) for i, hub_id in enumerate(hub_ids or [])}
+    in_hubs = f"hub_id IN ({', '.join(f':{name}' for name in params)})" if hub_ids is not None else "TRUE"
     # The pgvector asyncpg codec is not registered, so the vector travels as
     # text. pgvector's own serializer turns numpy scalars, arrays and plain
     # lists alike into valid vector text ([v1,v2,...]).
@@ -258,7 +259,7 @@ async def _rank(
             attachment_version_id,
             embedding <=> :query_vec AS score
         FROM page_chunks
-        WHERE hub_id IN ({hub_id_placeholders})
+        WHERE {in_hubs}
           AND hub_id IN (SELECT id FROM hubs WHERE archived_at IS NULL)
           AND dimension = :dim
           AND embedding_provider = :provider

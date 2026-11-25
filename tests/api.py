@@ -47,6 +47,7 @@ from course_work.services.pages import Pages
 from course_work.services.question_records import KEPT_DAYS
 from course_work.services.search_index import SearchIndex
 from course_work.services.sessions import COOKIE_NAME, Sessions
+from course_work.settings_for_tests import NONE, SettingsForTests
 from tests.accounts import sessions_as
 from tests.fakes import Clock, Deferred, FakeProviders, FakeStorageService, RecordingMailer, make_search_index
 
@@ -88,13 +89,15 @@ async def wiki_client(
     extractor=None,
     embedding=None,
     scan_verdicts=None,
+    settings_for_tests: SettingsForTests = NONE,
 ) -> AsyncIterator[WikiClient]:
     """The application over the test database, with no users yet.
 
     The search index is a real one with fakes for Docling and storage, and every model comes from the fake registry
     `client.providers`: the on-premises provider's embedding model and what its answering model answers the content scan
     with are `embedding` and `scan_verdicts` when given, as `make_search_index` takes them. A saved page is searchable once the worker has run:
-    `run_the_worker`.
+    `run_the_worker`. The API and the worker take `settings_for_tests`, none unless given; the test's own search index
+    takes none.
     """
 
     # The API connects as its database account, the worker as its own; the test arranges and inspects as the owner,
@@ -110,12 +113,14 @@ async def wiki_client(
     # One search index per account, over the same fakes: the API's searches, the worker's indexes, and the test's
     # (`client.search_index`) looks as the owner, whom no rule binds.
     search_index = make_search_index(sessions, storage=storage, extractor=extractor, providers=providers)
-    api_search_index = make_search_index(api_sessions, storage=storage, extractor=extractor, providers=providers)
-    worker_search_index = make_search_index(worker_sessions, storage=storage, extractor=extractor, providers=providers)
+    for_tests = {"providers": providers, "settings_for_tests": settings_for_tests}
+    api_search_index = make_search_index(api_sessions, storage=storage, extractor=extractor, **for_tests)
+    worker_search_index = make_search_index(worker_sessions, storage=storage, extractor=extractor, **for_tests)
     app = create_app()
     app.dependency_overrides[get_db] = override_get_db
     # What the app opens a session of its own from, a refused act's security event among them.
     app.state.sessions = api_sessions
+    app.state.settings_for_tests = settings_for_tests
     app.dependency_overrides[get_search_index] = lambda: api_search_index
     app.dependency_overrides[get_model_giver] = lambda: providers.model_giver
     app.dependency_overrides[get_storage] = lambda: storage

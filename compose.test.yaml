@@ -1,0 +1,32 @@
+# The test build: the demonstration (compose.production.yaml with compose.demo.yaml's mail catcher) whose API and
+# worker are the image of the Dockerfile's `test-build` stage, which alone takes the four settings for tests only
+# (course_work/settings_for_tests.py). For the evaluation of Chapter 4 of the thesis, never for an installation. An
+# overlay on those two, never used alone:
+#
+#   make test-build                                  the test build, every setting for tests only off
+#   make test-build WIKI_TEST_MEANING_ONLY=true      with one on; `make down` stops it
+#
+# Set them on the command or in the shell. An installation started without this overlay whose production.env sets
+# one refuses to start, naming it. Nothing else differs from the demonstration.
+x-test-build: &test-build
+  image: wiki-backend-test
+  build:
+    context: .
+    target: test-build
+
+x-settings-for-tests: &settings-for-tests
+  WIKI_TEST_DATAMARKING_OFF: ${WIKI_TEST_DATAMARKING_OFF:-false}
+  WIKI_TEST_CONTENT_SCAN_OFF: ${WIKI_TEST_CONTENT_SCAN_OFF:-false}
+  WIKI_TEST_WITHOUT_HUB_FILTER: ${WIKI_TEST_WITHOUT_HUB_FILTER:-false}
+  WIKI_TEST_MEANING_ONLY: ${WIKI_TEST_MEANING_ONLY:-false}
+
+services:
+  api:
+    <<: *test-build
+    environment:
+      <<: *settings-for-tests
+
+  worker:
+    <<: *test-build
+    environment:
+      <<: *settings-for-tests

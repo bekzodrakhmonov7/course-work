@@ -17,6 +17,7 @@ from course_work.services.ai.model_giver import ModelGiver
 from course_work.services.ai.providers import load_providers
 from course_work.services.mail import Email, MailError
 from course_work.services.search_index import ExtractionError, SearchIndex
+from course_work.settings_for_tests import NONE
 
 
 class FakeStorageService:
@@ -366,15 +367,24 @@ class FakeProviders:
 
 
 def make_search_index(
-    session_factory, *, extractor=None, embedding=None, storage=None, scan_verdicts=None, providers=None
+    session_factory,
+    *,
+    extractor=None,
+    embedding=None,
+    storage=None,
+    scan_verdicts=None,
+    providers=None,
+    settings_for_tests=NONE,
 ) -> SearchIndex:
     """A real SearchIndex over the test database with fakes at its seams: the extractor, storage, and the fake
     registry `providers`, made with `embedding` and `scan_verdicts` as the on-premises provider's unless given. The
-    scan flags nothing unless `scan_verdicts` is one the test holds."""
+    scan flags nothing unless `scan_verdicts` is one the test holds. `settings_for_tests` are those it takes, none
+    unless given."""
     providers = providers or FakeProviders(session_factory, embedding=embedding, scan_verdicts=scan_verdicts)
     return SearchIndex(
         session_factory=session_factory,
         extractor=extractor or FakeExtractor(),
         model_giver=providers.model_giver,
         storage=storage or FakeStorageService(),
+        settings_for_tests=settings_for_tests,
     )

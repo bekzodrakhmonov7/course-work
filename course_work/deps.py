@@ -25,6 +25,7 @@ from course_work.services.search_index import SearchIndex
 from course_work.services.sessions import COOKIE_NAME, Sessions
 from course_work.services.storage import get_storage_service
 from course_work.services.two_step_sign_in import SetUpDue, TwoStepSignIn
+from course_work.settings_for_tests import SettingsForTests
 
 async def get_db() -> AsyncIterator[AsyncSession]:
     async for session in get_session():
@@ -34,6 +35,11 @@ async def get_db() -> AsyncIterator[AsyncSession]:
 def get_search_index(request: Request) -> SearchIndex:
     """The application's search index (built in `create_app`); tests override this."""
     return request.app.state.search_index
+
+
+def get_settings_for_tests(request: Request) -> SettingsForTests:
+    """The settings for tests only the application started with (built in `create_app`); tests override this."""
+    return request.app.state.settings_for_tests
 
 
 def get_model_giver(request: Request) -> ModelGiver:

@@ -26,11 +26,14 @@ PRODUCTION = "compose.production.yaml"
 DEVELOPMENT = "compose.development.yaml"
 # An overlay on the production file: the demonstration, which adds a mail catcher.
 DEMONSTRATION = "compose.demo.yaml"
+# An overlay on the demonstration: the test build, whose API and worker take the settings for tests only.
+TEST_BUILD = "compose.test.yaml"
 
 # Every project the rules are asked of: its name here, and the files Docker Compose is given, in order.
 PROJECTS: dict[str, tuple[str, ...]] = {
     "production": (PRODUCTION,),
     "demonstration": (PRODUCTION, DEMONSTRATION),
+    "test build": (PRODUCTION, DEMONSTRATION, TEST_BUILD),
 }
 
 # The ports reachable from outside a container, by project and service: (the machine's address, the port). An empty
@@ -39,13 +42,14 @@ PUBLISHED: dict[str, dict[str, set[tuple[str, str]]]] = {
     "production": {"proxy": {("", "80"), ("", "443")}},
     # One port more: the mail catcher's screen, on the machine's own address only.
     "demonstration": {"proxy": {("", "80"), ("", "443")}, "mailpit": {("127.0.0.1", "8025")}},
+    "test build": {"proxy": {("", "80"), ("", "443")}, "mailpit": {("127.0.0.1", "8025")}},
 }
 
 # The only services that may be on a network with a way out.
 WITH_A_WAY_OUT = {"proxy", "api", "worker"}
 # What a project adds to them. Docker publishes no port of a container that is on internal networks only, so the
 # mail catcher, whose screen is published, is on a network with a way out too.
-ALSO_WITH_A_WAY_OUT: dict[str, set[str]] = {"demonstration": {"mailpit"}}
+ALSO_WITH_A_WAY_OUT: dict[str, set[str]] = {"demonstration": {"mailpit"}, "test build": {"mailpit"}}
 # The container that fetches the local models (`make models`) has a way out too, and may only because it is run once
 # and removed, away from every other container: the runtime that stays is on the internal network alone.
 FETCHES_THE_MODELS = "models"
@@ -388,3 +392,64 @@ def test_the_mail_catcher_has_the_limits_of_the_specification() -> None:
 
     assert (int(mail_catcher["mem_limit"]), float(mail_catcher["cpus"])) == (128 * MB, 0.25)
     assert int(mail_catcher["pids_limit"]) > 0
+
+
+SETTINGS_FOR_TESTS = {
+    "WIKI_TEST_DATAMARKING_OFF",
+    "WIKI_TEST_CONTENT_SCAN_OFF",
+    "WIKI_TEST_WITHOUT_HUB_FILTER",
+    "WIKI_TEST_MEANING_ONLY",
+}
+
+
+def test_the_test_build_is_the_demonstration_whose_api_and_worker_are_the_test_image_given_the_settings() -> None:
+    demonstration = render(PRODUCTION, DEMONSTRATION)
+    test_build = render(PRODUCTION, DEMONSTRATION, TEST_BUILD)
+
+    # The overlay's own anchors ("x-...") are shown in the rendering beside the project.
+    assert {key: value for key, value in test_build.items() if key != "services" and not key.startswith("x-")} == {
+        key: value for key, value in demonstration.items() if key != "services" and not key.startswith("x-")
+    }
+    differing = {
+        name for name, service in demonstration["services"].items() if test_build["services"][name] != service
+    }
+    assert differing == {"api", "worker"}
+    for name in differing:
+        shown, was = test_build["services"][name], demonstration["services"][name]
+        assert (shown["image"], shown["build"]["target"]) == ("wiki-backend-test", "test-build")
+        unchanged = {"environment", "image", "build"}
+        assert {k: v for k, v in shown.items() if k not in unchanged} == {k: v for k, v in was.items() if k not in unchanged}
+        added = {k: v for k, v in shown["environment"].items() if k not in was["environment"]}
+        assert added == dict.fromkeys(SETTINGS_FOR_TESTS, "false")
+        assert {k: v for k, v in shown["environment"].items() if k in was["environment"]} == was["environment"]
+
+
+def test_the_test_build_takes_a_setting_for_tests_from_the_command() -> None:
+    environment = {**os.environ, "WIKI_TEST_MEANING_ONLY": "true"}
+    command = ["docker", "compose", "--project-directory", _PROJECT_FOLDER.name]
+    for file in (PRODUCTION, DEMONSTRATION, TEST_BUILD):
+        command += ["-f", str(ROOT / file)]
+    result = subprocess.run(
+        [*command, "config", "--format", "json"], cwd=ROOT, env=environment, capture_output=True, text=True, encoding="utf-8"
+    )
+    assert result.returncode == 0, result.stderr
+
+    for name in ("api", "worker"):
+        assert json.loads(result.stdout)["services"][name]["environment"]["WIKI_TEST_MEANING_ONLY"] == "true"
+
+
+def test_no_project_without_the_test_build_sets_a_setting_for_tests_or_builds_the_test_image() -> None:
+    for files in (PROJECTS["production"], PROJECTS["demonstration"]):
+        for service in render(*files)["services"].values():
+            assert not SETTINGS_FOR_TESTS & set(service.get("environment") or {})
+            assert (service.get("build") or {}).get("target") in (None, "installed")
+
+
+def test_only_the_test_stage_writes_the_marker_and_an_image_built_without_a_stage_named_is_without_it() -> None:
+    dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+    stages = re.split(r"^FROM ", dockerfile, flags=re.M)[1:]
+
+    [writing] = [stage for stage in stages if "TEST_BUILD" in stage]
+    assert writing.splitlines()[0].endswith("AS test-build")
+    assert "test-build" not in stages[-1].splitlines()[0]
+    assert "course_work/TEST_BUILD" in (ROOT / ".dockerignore").read_text(encoding="utf-8").splitlines()
