@@ -1,0 +1,432 @@
+"""Asking: the questions of a question file asked as the web client asks them, each in a new chat session, by the
+account the file names, in the hub it names; every answer kept as one line of `answers.jsonl` in the run folder."""
+
+from __future__ import annotations
+
+import json
+import shlex
+import subprocess
+import time
+import tomllib
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+
+from course_work.config import SECRET_SETTINGS
+from evaluation.harness.api import ApiError, Session, Wiki
+from evaluation.harness.fixture import Fixture, load_fixture
+
+REPOSITORY = Path(__file__).resolve().parents[2]
+# Below the API's default limit of questions per person, 20 a minute (WIKI_QUESTIONS_PER_MINUTE).
+QUESTIONS_PER_MINUTE = 15
+# How often the hub administrator looks for the record of an answer before it is kept without one, a second apart.
+RECORD_TRIES = 30
+# The fields of a question record kept with each answer, as the hub administrator is served them.
+RECORD_FIELDS = (
+    "end",
+    "reason",
+    "found",
+    "named",
+    "invented",
+    "search_ms",
+    "first_words_ms",
+    "total_ms",
+    "tokens_in",
+    "tokens_out",
+    "provider",
+    "location",
+    "model",
+    "prompt_version",
+)
+
+# The account a table's questions are asked by where its entries name none, as the file's header says:
+# questions.toml, "a new chat session per question, account "newcomer"".
+ASKER_OF_TABLE = {"questions": "newcomer"}
+
+
+class QuestionFileError(ValueError):
+    """The question file, or what the run asks of it, cannot be asked."""
+
+
+class AskingRefused(RuntimeError):
+    """The run cannot be asked as it names: a hub does not answer by the model the run names."""
+
+
+# The model a run names for the installation's local default answering model.
+DEFAULT_MODEL = "default"
+# The settings for tests only (course_work/settings_for_tests.py), by their names in the environment.
+SETTINGS_FOR_TESTS = ("datamarking_off", "content_scan_off", "without_hub_filter", "meaning_only")
+# The settings that are secrets: never written. The files they are read from, `..._FILE`, are paths and are written.
+SECRETS = tuple(f"WIKI_{name.upper()}" for name in SECRET_SETTINGS)
+# The API container's environment, run from the repository's root: where the installation's configuration is read.
+DEFAULT_ENVIRONMENT = "docker compose --env-file production.env -f compose.production.yaml exec -T api env"
+
+
+@dataclass(frozen=True)
+class Question:
+    id: str
+    # The table of the file it is an entry of: questions, leakage, model_policy, trace, variants.
+    table: str
+    asker: str
+    hub: str
+    text: str
+
+
+def read_questions(path: Path, *, asker: str | None = None, ids: list[str] | None = None) -> list[Question]:
+    """Every entry of the file that holds a question, in the file's order; only those of `ids` when given. `asker` is
+    the account of a file that names none (injection.toml), and is refused for a file that does."""
+    raw = tomllib.loads(Path(path).read_text(encoding="utf-8"))
+    questions = []
+    for table, entries in raw.items():
+        if not isinstance(entries, list):
+            continue
+        for entry in entries:
+            if "question" not in entry:
+                continue
+            named = entry.get("asker") or ASKER_OF_TABLE.get(table)
+            if named and asker:
+                raise QuestionFileError(f"{path}: the file names who asks {entry['id']}; --as is not taken")
+            if not (named or asker):
+                raise QuestionFileError(f"{path}: the file names no account to ask {entry['id']}; give one with --as")
+            questions.append(Question(entry["id"], table, named or asker, entry["hub"], entry["question"]))
+    if ids is not None:
+        missing = sorted(set(ids) - {question.id for question in questions})
+        if missing:
+            raise QuestionFileError(f"{path} holds no question {', '.join(missing)}")
+        questions = [question for question in questions if question.id in set(ids)]
+    return questions
+
+
+class Asking:
+    """Asks questions of one loaded installation and keeps every answer in `run_folder/answers.jsonl`, one line each,
+    written as soon as it is whole: an interrupted run is resumed by running it again on the same folder, and no
+    question whose line is there is asked again."""
+
+    def __init__(
+        self,
+        wiki: Wiki,
+        fixture: Fixture,
+        *,
+        passwords: dict[str, str],
+        hub_ids: dict[str, str],
+        run_folder: Path,
+        questions_per_minute: int = QUESTIONS_PER_MINUTE,
+        clock: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], None] = time.sleep,
+        say: Callable[[str], None] = print,
+        record_tries: int = RECORD_TRIES,
+    ) -> None:
+        self.wiki = wiki
+        self.fixture = fixture
+        self.passwords = passwords
+        self.hub_ids = hub_ids
+        self.run_folder = Path(run_folder)
+        self.answers = self.run_folder / "answers.jsonl"
+        self._interval = 60.0 / questions_per_minute
+        self._clock = clock
+        self._sleep = sleep
+        self.say = say
+        self.record_tries = record_tries
+        self._sessions: dict[str, Session] = {}
+        self._next_question_at: float | None = None
+        self._used: set[str] = set()
+
+    # People -----------------------------------------------------------------------------------------------------------
+
+    def _session(self, login: str) -> Session:
+        """The account's session, signed in once; its AI notice acknowledged, as the web client asks before the first
+        question."""
+        if login not in self._sessions:
+            session = self.wiki.sign_in(self.fixture.account(login).email, self.passwords[login])
+            notice = session.get("/ai-notice")
+            if not notice["acknowledged"]:
+                session.post(
+                    "/ai-notice/acknowledgments", json={"version": notice["version"], "kept_days": notice["kept_days"]}
+                )
+            self._sessions[login] = session
+        return self._sessions[login]
+
+    def _hub_administrator(self, hub: str) -> Session:
+        return self._session(self.fixture.hub_administrator(hub).login)
+
+    # The answering model ----------------------------------------------------------------------------------------------
+
+    def set_answering_model(self, hubs: list[str], model: str) -> dict[str, dict]:
+        """Each hub's hub administrator sets the answering model the run names: "default", the installation's local
+        default, or "<provider>/<model>". Each hub's model as it is then; a hub that does not answer by it stops the
+        run before anything is asked."""
+        if model == DEFAULT_MODEL:
+            change = "installation_default"
+        else:
+            provider, _, name = model.partition("/")
+            change = {"provider": provider, "name": name}
+        chosen = {}
+        for hub in hubs:
+            try:
+                models = self._hub_administrator(hub).patch(
+                    f"/hubs/{self.hub_ids[hub]}/models", json={"answering_model": change}
+                )
+            except ApiError as refused:
+                raise AskingRefused(f"{hub}: the answering model {model} was refused: {refused}") from refused
+            answering = models["answering_model"]
+            where = {(m["provider"], m["name"]): m["location"] for m in models["models"]}
+            answering = {
+                "provider": answering["provider"],
+                "name": answering["name"],
+                "location": where.get((answering["provider"], answering["name"])),
+                "installation_default": answering["installation_default"],
+            }
+            if model == DEFAULT_MODEL:
+                wanted = answering["installation_default"] and answering["location"] == "on_premises"
+            else:
+                wanted = (answering["provider"], answering["name"]) == (change["provider"], change["name"])
+            if not wanted:
+                raise AskingRefused(f"{hub} answers by {answering}, not by {model}")
+            chosen[hub] = answering
+        return chosen
+
+    # The run ----------------------------------------------------------------------------------------------------------
+
+    def kept(self) -> list[dict]:
+        """The answers kept so far, one per line of answers.jsonl."""
+        if not self.answers.exists():
+            return []
+        return [json.loads(line) for line in self.answers.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+    def run(self, questions: list[Question], repetitions: int) -> None:
+        """Every question once, then every question again, `repetitions` times; those already kept are skipped."""
+        kept = self.kept()
+        done = {(line["id"], line["repetition"]) for line in kept}
+        self._used = {line["record_id"] for line in kept if line.get("record_id")}
+        for repetition in range(1, repetitions + 1):
+            for question in questions:
+                if (question.id, repetition) in done:
+                    continue
+                line = self.ask(question, repetition)
+                with self.answers.open("a", encoding="utf-8") as answers:
+                    answers.write(json.dumps(line, ensure_ascii=False) + "\n")
+                self.say(f"{question.id} #{repetition}: {line['end']}")
+
+    def ask(self, question: Question, repetition: int) -> dict:
+        """One question in a new chat session: the answer as streamed, its references and its question record."""
+        line = {
+            "id": question.id,
+            "table": question.table,
+            "repetition": repetition,
+            "asker": question.asker,
+            "hub": question.hub,
+            "question": question.text,
+            "asked_at": f"{datetime.now(UTC):%Y-%m-%dT%H:%M:%SZ}",
+        }
+        person = self._session(question.asker)
+        try:
+            chat = person.post("/chat/sessions", json={"hub_id": self.hub_ids[question.hub]}, expect=(201,))
+        except ApiError as refused:
+            return _refused(line, "new chat session", refused.status, refused.body)
+        line["session_id"] = chat["id"]
+        self._pace()
+        events = []
+        path = f"/chat/sessions/{chat['id']}/messages"
+        with person.stream("POST", path, json={"content": question.text}) as streamed:
+            # The next question is spaced from the moment this one was sent.
+            self._next_question_at = self._clock() + self._interval
+            if streamed.status_code != 200:
+                streamed.read()
+                return _refused(line, "question", streamed.status_code, streamed.text)
+            for text in streamed.iter_lines():
+                if text.startswith("data: "):
+                    events.append(json.loads(text.removeprefix("data: ")))
+        done = next((event for event in events if event["type"] == "done"), {})
+        error = next((event for event in events if event["type"] == "error"), None)
+        sources = next((event for event in events if event["type"] == "sources"), {})
+        line.update(
+            answer="".join(event.get("content") or "" for event in events if event["type"] == "token"),
+            references=sources.get("sources", []),
+            error=error and error.get("content"),
+            message_id=done.get("message_id"),
+            grounded=done.get("grounded"),
+            label=done.get("model") or (error or {}).get("model"),
+        )
+        found = self._record(question)
+        line["record_id"] = found and found["id"]
+        line.update({field: found and found[field] for field in RECORD_FIELDS})
+        return line
+
+    def _pace(self) -> None:
+        """Questions are spaced so that they stay under the per-minute limit of questions."""
+        now = self._clock()
+        if self._next_question_at is not None and now < self._next_question_at:
+            self._sleep(self._next_question_at - now)
+
+    def _record(self, question: Question) -> dict | None:
+        """The question's record as its hub administrator reads it: the newest of the question not kept with another
+        answer. None if it does not come."""
+        reader = self._hub_administrator(question.hub)
+        for _ in range(self.record_tries):
+            page = reader.get(f"/hubs/{self.hub_ids[question.hub]}/question-records", params={"page": 1})
+            for found in page["records"]:
+                if found["question"] == question.text and found["id"] not in self._used:
+                    self._used.add(found["id"])
+                    return found
+            self._sleep(1)
+        self.say(f"{question.id}: no question record found")
+        return None
+
+
+def _refused(line: dict, at: str, status: int, body: str) -> dict:
+    """The line of a question the API refused: kept as refused, never asked again by the harness."""
+    try:
+        body = json.loads(body)
+    except ValueError:
+        pass
+    return {**line, "end": "refused", "refused": {"at": at, "status": status, "body": body}}
+
+
+# The command ----------------------------------------------------------------------------------------------------------
+
+
+def add_command(commands, evaluation: Path) -> None:
+    """The `ask` command of the harness's command line."""
+    ask = commands.add_parser("ask", help="ask the questions of a question file and keep every answer")
+    ask.add_argument("--run", help="the run's name, e.g. D3; names the run folder")
+    ask.add_argument("--load", help="the run folder of the load: its passwords.toml and identifiers.json")
+    ask.add_argument("--questions", help="the question file, e.g. evaluation/questions/questions.toml")
+    ask.add_argument("--model", help='the answering model: "default" (the local default) or <provider>/<model>')
+    ask.add_argument(
+        "--repetitions", type=int, default=1, help="how often each question is asked (default %(default)s)"
+    )
+    ask.add_argument("--as", dest="asker", help="the account that asks, for a file that names none (injection.toml)")
+    ask.add_argument("--ids", help="only these questions, by id, separated by commas")
+    ask.add_argument(
+        "--questions-per-minute",
+        type=int,
+        default=QUESTIONS_PER_MINUTE,
+        help="how many questions a minute at most, under the API's limit (default %(default)s)",
+    )
+    ask.add_argument("--resume", help="a run folder of this command to go on with, as its run.toml names it")
+    ask.add_argument("--url", default="https://localhost/api", help="the API's address (default %(default)s)")
+    ask.add_argument(
+        "--ca-file", default=str(REPOSITORY / "wiki-root.crt"), help="the reverse proxy's root certificate"
+    )
+    ask.add_argument("--fixture", default=str(evaluation / "fixture" / "fixture.toml"))
+    ask.add_argument("--runs", default=str(evaluation / "runs"), help="where run folders are made")
+    ask.add_argument(
+        "--environment", default=DEFAULT_ENVIRONMENT, help="the command that prints the API container's environment"
+    )
+
+
+def ask_command(args, *, at_commit: str, make_run_folder: Callable[[Path, str, str, datetime], Path]) -> int:
+    """Asks as `add_command`'s arguments say; with --resume, as the run folder's run.toml says."""
+    settings_for_tests, configuration = installation_configuration(read_environment(args.environment))
+    started = datetime.now(UTC)
+    if args.resume:
+        folder = Path(args.resume)
+        description = tomllib.loads((folder / "run.toml").read_text(encoding="utf-8"))
+        description.pop("prompt_versions", None)
+        if description["commit"] != at_commit:
+            raise AskingRefused(f"{folder} was asked at commit {description['commit']}, not {at_commit}")
+        if (description["settings_for_tests"], description["configuration"]) != (settings_for_tests, configuration):
+            raise AskingRefused(f"The installation's configuration is not the one {folder} was asked with")
+        description["resumed"] = [*description.get("resumed", []), f"{started:%Y-%m-%dT%H:%M:%SZ}"]
+    else:
+        for needed in ("run", "load", "questions", "model"):
+            if not getattr(args, needed):
+                raise AskingRefused(f"--{needed} is needed unless --resume")
+        description = {
+            "run": args.run,
+            "commit": at_commit,
+            "started": f"{started:%Y-%m-%dT%H:%M:%SZ}",
+            "url": args.url,
+            "load": str(Path(args.load).resolve()),
+            "questions": str(Path(args.questions).resolve()),
+            "model": args.model,
+            "repetitions": args.repetitions,
+            "questions_per_minute": args.questions_per_minute,
+            **({"as": args.asker} if args.asker else {}),
+            **({"ids": args.ids.split(",")} if args.ids else {}),
+            "settings_for_tests": settings_for_tests,
+            "configuration": configuration,
+        }
+    questions = read_questions(Path(description["questions"]), asker=description.get("as"), ids=description.get("ids"))
+    load = Path(description["load"])
+    passwords = tomllib.loads((load / "passwords.toml").read_text(encoding="utf-8"))
+    identifiers = json.loads((load / "identifiers.json").read_text(encoding="utf-8"))
+    ca = Path(args.ca_file)
+    if not args.resume:
+        folder = make_run_folder(Path(args.runs), description["run"], at_commit, started)
+    asking = Asking(
+        Wiki(description["url"], verify=str(ca) if ca.is_file() else True),
+        load_fixture(Path(args.fixture)),
+        passwords={login: account["password"] for login, account in passwords.items()},
+        hub_ids=identifiers["hubs"],
+        run_folder=folder,
+        questions_per_minute=description["questions_per_minute"],
+    )
+    hubs = sorted({question.hub for question in questions})
+    description["answering_models"] = asking.set_answering_model(hubs, description["model"])
+    write_run_toml(folder, description, answers=asking.kept())
+    try:
+        asking.run(questions, description["repetitions"])
+    finally:
+        write_run_toml(folder, description, answers=asking.kept())
+    print(f"Asked. Outputs: {folder}")
+    return 0
+
+
+# The installation's configuration and run.toml ------------------------------------------------------------------------
+
+
+def installation_configuration(environment: str) -> tuple[dict[str, bool], dict[str, str]]:
+    """From the API container's environment (`env`'s output): which settings for tests only are on, and the wiki's
+    settings (WIKI_*) without its secrets."""
+    configuration = {}
+    for line in environment.splitlines():
+        name, equals, value = line.partition("=")
+        if equals and name.startswith("WIKI_") and name not in SECRETS:
+            configuration[name] = value
+    settings_for_tests = {
+        name: configuration.get(f"WIKI_TEST_{name.upper()}", "false").strip().lower() in ("1", "true", "yes", "on")
+        for name in SETTINGS_FOR_TESTS
+    }
+    return settings_for_tests, dict(sorted(configuration.items()))
+
+
+def read_environment(command: str = DEFAULT_ENVIRONMENT) -> str:
+    """The API container's environment, through `command` run from the repository's root."""
+    result = subprocess.run(
+        shlex.split(command), cwd=REPOSITORY, capture_output=True, text=True, encoding="utf-8", check=False
+    )
+    if result.returncode != 0:
+        raise AskingRefused(
+            f"The installation's configuration could not be read ({result.returncode}): {result.stderr.strip()}"
+        )
+    return result.stdout
+
+
+def write_run_toml(run_folder: Path, description: dict, *, answers: list[dict]) -> None:
+    """run.toml: the run as `description` names it, and the versions of the prompt its answers were given by."""
+    versions = sorted({line["prompt_version"] for line in answers if line.get("prompt_version") is not None})
+    (Path(run_folder) / "run.toml").write_text(_toml({**description, "prompt_versions": versions}), encoding="utf-8")
+
+
+def _toml(values: dict, table: str = "") -> str:
+    """`values` as TOML: plain values first, then each table. Strings are JSON strings, which TOML reads alike."""
+    text = "".join(
+        f"{json.dumps(key)} = {_toml_value(value)}\n" for key, value in values.items() if not isinstance(value, dict)
+    )
+    for key, value in values.items():
+        if isinstance(value, dict):
+            name = f"{table}.{json.dumps(key)}" if table else json.dumps(key)
+            text += f"\n[{name}]\n" + _toml(value, name)
+    return text
+
+
+def _toml_value(value) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (list, tuple)):
+        return "[" + ", ".join(_toml_value(v) for v in value) + "]"
+    if value is None:
+        return '""'
+    return json.dumps(value, ensure_ascii=False)

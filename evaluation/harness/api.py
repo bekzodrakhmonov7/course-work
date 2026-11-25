@@ -13,7 +13,8 @@ own (sign-in, accepting an invitation: 5 a minute), is waited out and sent again
 from __future__ import annotations
 
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from urllib.parse import urlsplit
 
 import httpx
@@ -106,6 +107,13 @@ class Session:
                 raise ApiError(method, path, response.status_code, response.text)
             return response
         raise ApiError(method, path, response.status_code, response.text)
+
+    @contextmanager
+    def stream(self, method: str, path: str, **kwargs) -> Iterator[httpx.Response]:
+        """The response as it arrives, whatever its status: never sent again, a refusal by a limit included."""
+        self._wiki._wait_for_turn()
+        with self._client.stream(method, path, **kwargs) as response:
+            yield response
 
     def _json(self, response: httpx.Response):
         return response.json() if response.content else None

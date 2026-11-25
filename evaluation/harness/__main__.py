@@ -8,6 +8,12 @@
         `make admin` created the fixture's first system administrator, admin@kestrava.test, and `make trust` wrote
         wiki-root.crt); its password is read from WIKI_EVAL_ADMIN_PASSWORD or asked. Outputs go to
         evaluation/runs/<run>_<commit>_<date>/. A second load into the same installation is refused.
+
+    uv run python -m evaluation.harness ask --run D3 --load evaluation/runs/<the load's folder>
+            --questions evaluation/questions/questions.toml --model default [--repetitions 3] [--as newcomer]
+        asks each question in a new chat session, as the account the file names (--as for a file that names none),
+        with the answering model the hub administrator sets first ("default" or <provider>/<model>); every answer is
+        a line of answers.jsonl in a new run folder, beside run.toml. `ask --resume <that folder>` goes on with it.
 """
 
 from __future__ import annotations
@@ -21,6 +27,7 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
+from evaluation.harness import asking
 from evaluation.harness.api import Wiki
 from evaluation.harness.fixture import check_layer, load_fixture, load_injection_layer
 from evaluation.harness.loader import Loader, LoadRefused
@@ -66,7 +73,14 @@ def main(argv: list[str] | None = None) -> int:
     load.add_argument("--fixture", default=str(EVALUATION / "fixture" / "fixture.toml"))
     load.add_argument("--injection", default=str(EVALUATION / "injection" / "injection.toml"))
     load.add_argument("--runs", default=str(EVALUATION / "runs"), help="where run folders are made")
+    asking.add_command(commands, EVALUATION)
     args = parser.parse_args(argv)
+    if args.command == "ask":
+        try:
+            return asking.ask_command(args, at_commit=commit(), make_run_folder=run_folder)
+        except (asking.AskingRefused, asking.QuestionFileError) as refused:
+            print(f"The run stopped: {refused}", file=sys.stderr)
+            return 1
 
     fixture = load_fixture(Path(args.fixture))
     layer = load_injection_layer(Path(args.injection)) if args.with_injection_layer else ()
