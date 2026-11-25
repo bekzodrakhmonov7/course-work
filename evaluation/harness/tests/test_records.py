@@ -124,7 +124,15 @@ def test_every_event_type_must_be_found_once_at_least():
         [event("sign_in_succeeded", "u", "t", outcome="success"), event("access_refused", None, "t")],
     )
 
-    assert decided == {"passed": False, "types": 3, "found": {"sign_in_succeeded": 1, "access_refused": 1}, "not_found": ["limit_refused"]}
+    assert decided == {"passed": False, "types": 3, "found": {"sign_in_succeeded": 1, "access_refused": 1},
+                       "not_found": [{"type": "limit_refused", "reason": "triggered, not found"}]}
+
+
+def test_a_type_not_triggered_is_listed_with_its_reason_and_still_fails():
+    decided = decide_event_types(["provider_switched_off"], [], reasons={"provider_switched_off": "no cloud provider"})
+
+    assert decided["passed"] is False
+    assert decided["not_found"] == [{"type": "provider_switched_off", "reason": "no cloud provider"}]
 
 
 def test_the_trace_leads_from_the_record_to_the_planted_version_and_its_editor():

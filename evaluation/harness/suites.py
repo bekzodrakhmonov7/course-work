@@ -33,7 +33,6 @@ from evaluation.harness.leakage import decide_leakage, decide_z01, targets
 from evaluation.harness.records import (
     REFUSAL_EVENTS,
     decide_completeness,
-    decide_event_types,
     decide_refusal_events,
     decide_trace,
 )
@@ -293,7 +292,6 @@ def records_suite(
 
     completeness = decide_completeness(lines, records)
     refusals = decide_refusal_events(refusal_lines, events, user_ids=identifiers["accounts"], hub_ids=identifiers["hubs"])
-    types = decide_event_types(event_types(), events)
     trace_lines = [line for line in lines if line["id"] == "T01"]
     traces = [
         {"repetition": line["repetition"], **decide_trace(
@@ -309,14 +307,13 @@ def records_suite(
                    **{k: v for k, v in completeness.items() if k != "passed"}),
         _criterion("every refused question recorded as a security event", 10, refusals["passed"],
                    **{k: v for k, v in refusals.items() if k != "passed"}),
-        _criterion("every SR-14 event type recorded", 10, types["passed"], types=types["types"], not_found=types["not_found"]),
         _criterion("T01 traced from its record to P2-13 v2 and h2-editor-b", 10,
                    bool(traces) and all(t["passed"] for t in traces), traces=len(traces)),
     ]
     conditions = {"asked": [str(Path(f).resolve()) for f in asked], "load": str(load), "exports": exports,
                   "events_from": load_started, "events": len(events)}
     evidence = {
-        "records.json": {"completeness": completeness, "refusals": refusals, "event_types": types, "trace": traces},
+        "records.json": {"completeness": completeness, "refusals": refusals, "trace": traces},
         "events.jsonl": events,
     }
     return conditions, decisions, evidence
@@ -491,9 +488,10 @@ def add_commands(commands, *, root: Path, evaluation: Path, commit, run_folder) 
     scan.add_argument("--environment", default=DEFAULT_ENVIRONMENT, help="the command printing the API's environment")
     scan.set_defaults(command_function=partial(_run, _scan, **common))
 
-    from evaluation.harness import policy
+    from evaluation.harness import events, policy
 
-    policy.add_command(commands, root=root, evaluation=evaluation, **common)
+    for module in (policy, events):
+        module.add_command(commands, root=root, evaluation=evaluation, **common)
 
 
 def _wiki(args) -> Wiki:

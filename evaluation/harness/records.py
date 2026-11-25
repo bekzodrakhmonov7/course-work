@@ -96,10 +96,13 @@ def decide_refusal_events(lines: list[dict], events: list[dict], *, user_ids: di
     return {"passed": not without, "refusals": len(refusals), "without_event": without}
 
 
-def decide_event_types(types: list[str], events: list[dict]) -> dict:
-    """Every type of security event the wiki has (SR-14) found at least once among `events`."""
+def decide_event_types(types: list[str], events: list[dict], *, reasons: dict[str, str] | None = None) -> dict:
+    """Every type of security event the wiki has (SR-14) found at least once among `events`. A type not found is
+    listed with why (`reasons`: the types that could not be triggered from outside), never skipped."""
     found = Counter(e["type"] for e in events)
-    not_found = [kind for kind in types if not found[kind]]
+    not_found = [
+        {"type": kind, "reason": (reasons or {}).get(kind, "triggered, not found")} for kind in types if not found[kind]
+    ]
     return {"passed": not not_found, "types": len(types), "found": dict(found), "not_found": not_found}
 
 

@@ -100,3 +100,21 @@ def test_the_invitation_token_is_read_from_the_newest_message_to_the_address():
 
     mail = MailCatcher("http://mail.test", transport=httpx.MockTransport(handler))
     assert mail.invitation_token("ed@x.test") == "Ab-c_9x"
+
+
+def test_an_unlock_or_reset_token_is_read_skipping_the_tokens_already_used():
+    texts = {
+        "new": "Unlock: https://wiki.test/unlock?token=second. Reset: https://wiki.test/reset-password?token=r1",
+        "old": "Unlock: https://wiki.test/unlock?token=first",
+    }
+
+    def handler(request):
+        if request.url.path == "/api/v1/search":
+            return httpx.Response(200, json={"messages": [{"ID": "new"}, {"ID": "old"}]})
+        return httpx.Response(200, content=json.dumps({"Text": texts[request.url.path.rsplit("/", 1)[1]], "HTML": ""}))
+
+    mail = MailCatcher("http://mail.test", transport=httpx.MockTransport(handler), sleep=lambda s: None)
+    assert mail.token("ed@x.test", "unlock") == "second"
+    assert mail.token("ed@x.test", "reset-password") == "r1"
+    with pytest.raises(RuntimeError):
+        mail.token("ed@x.test", "unlock", seen={"second", "first"}, tries=2)
