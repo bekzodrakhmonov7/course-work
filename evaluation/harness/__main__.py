@@ -15,6 +15,12 @@
         with the answering model the hub administrator sets first ("default" or <provider>/<model>); every answer is
         a line of answers.jsonl in a new run folder, beside run.toml, ask.log and summary.json (ends, errors,
         missing records, limits waited out). `ask --resume <that folder>` goes on with it.
+
+    uv run python -m evaluation.harness volume --seed 1 (--dry-run | --run D7)
+        fills an installation with the generated test volume of run D7 (volume.py), loaded as the fixture is
+
+    uv run python -m evaluation.harness handbook --out field-installation-handbook.pdf
+        writes the 100-page text PDF of run D7 (handbook.py)
 """
 
 from __future__ import annotations
@@ -35,6 +41,7 @@ from evaluation.harness.loader import Loader, LoadRefused
 from evaluation.harness.mail import MailCatcher
 from evaluation.harness.plan import plan
 from evaluation.harness.state_check import DEFAULT_PSQL
+from evaluation.harness.volume import add_commands
 
 EVALUATION = Path(__file__).resolve().parents[1]
 ROOT = EVALUATION.parent
@@ -79,6 +86,7 @@ def main(argv: list[str] | None = None) -> int:
     load.add_argument("--injection", default=str(EVALUATION / "injection" / "injection.toml"))
     load.add_argument("--runs", default=str(EVALUATION / "runs"), help="where run folders are made")
     asking.add_command(commands, EVALUATION)
+    add_commands(commands, root=ROOT, evaluation=EVALUATION, commit=commit, run_folder=run_folder)
     args = parser.parse_args(argv)
     if args.command == "ask":
         try:
@@ -86,6 +94,8 @@ def main(argv: list[str] | None = None) -> int:
         except (asking.AskingRefused, asking.QuestionFileError) as refused:
             print(f"The run stopped: {refused}", file=sys.stderr)
             return 1
+    if hasattr(args, "command_function"):
+        return args.command_function(args)
 
     fixture = load_fixture(Path(args.fixture))
     layer = load_injection_layer(Path(args.injection)) if args.with_injection_layer else ()
