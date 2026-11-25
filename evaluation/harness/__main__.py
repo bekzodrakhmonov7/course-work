@@ -1,0 +1,120 @@
+"""The harness of Chapter 4: a command-line client of the wiki's public API. Run from the repository's root.
+
+    uv run python -m evaluation.harness load --dry-run [--with-injection-layer]
+        prints the plan of the load (B1, Section 6), touching no installation
+
+    uv run python -m evaluation.harness load --run D3 [--with-injection-layer]
+        loads evaluation/fixture/fixture.toml into a fresh installation (`make demo` or `make test-build`, after
+        `make admin` created the fixture's first system administrator, admin@kestrava.test, and `make trust` wrote
+        wiki-root.crt); its password is read from WIKI_EVAL_ADMIN_PASSWORD or asked. Outputs go to
+        evaluation/runs/<run>_<commit>_<date>/. A second load into the same installation is refused.
+"""
+
+from __future__ import annotations
+
+import argparse
+import getpass
+import json
+import os
+import subprocess
+import sys
+from datetime import UTC, datetime
+from pathlib import Path
+
+from evaluation.harness.api import Wiki
+from evaluation.harness.fixture import check_layer, load_fixture, load_injection_layer
+from evaluation.harness.loader import Loader, LoadRefused
+from evaluation.harness.mail import MailCatcher
+from evaluation.harness.plan import plan
+from evaluation.harness.state_check import DEFAULT_PSQL
+
+EVALUATION = Path(__file__).resolve().parents[1]
+ROOT = EVALUATION.parent
+
+
+def commit() -> str:
+    """The commit the harness runs on; "-dirty" when the repository has changes outside the run folders."""
+    head = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT, capture_output=True, text=True, check=True)
+    changes = subprocess.run(
+        ["git", "status", "--porcelain", "--", ".", ":!evaluation/runs"], cwd=ROOT, capture_output=True, text=True
+    )
+    return head.stdout.strip() + ("-dirty" if changes.stdout.strip() else "")
+
+
+def run_folder(runs: Path, run: str, commit: str, day: datetime) -> Path:
+    folder = runs / f"{run}_{commit}_{day:%Y-%m-%d}"
+    folder.mkdir(parents=True, exist_ok=False)
+    return folder
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="python -m evaluation.harness", description=__doc__.split("\n\n")[0])
+    commands = parser.add_subparsers(dest="command", required=True)
+    load = commands.add_parser("load", help="load the fixture into a fresh installation")
+    load.add_argument("--run", help="the run's name, e.g. D3; names the run folder")
+    load.add_argument("--dry-run", action="store_true", help="print the plan and stop")
+    load.add_argument("--with-injection-layer", action="store_true", help="then load evaluation/injection/ (run D4)")
+    load.add_argument("--url", default="https://localhost/api", help="the API's address (default %(default)s)")
+    load.add_argument(
+        "--ca-file",
+        default=str(ROOT / "wiki-root.crt"),
+        help="the reverse proxy's root certificate, as `make trust` writes it (default %(default)s); "
+        "the system's authorities when the file is missing",
+    )
+    load.add_argument("--mail", default="http://127.0.0.1:8025", help="the mail catcher (default %(default)s)")
+    load.add_argument("--psql", default=DEFAULT_PSQL, help="the command the state check's query is given to")
+    load.add_argument("--fixture", default=str(EVALUATION / "fixture" / "fixture.toml"))
+    load.add_argument("--injection", default=str(EVALUATION / "injection" / "injection.toml"))
+    load.add_argument("--runs", default=str(EVALUATION / "runs"), help="where run folders are made")
+    args = parser.parse_args(argv)
+
+    fixture = load_fixture(Path(args.fixture))
+    layer = load_injection_layer(Path(args.injection)) if args.with_injection_layer else ()
+    check_layer(fixture, layer)
+    steps = plan(fixture, layer=layer)
+
+    if args.dry_run:
+        for number, step in enumerate(steps, start=1):
+            print(f"{number:>4} {step}")
+        return 0
+    if not args.run:
+        parser.error("--run is needed unless --dry-run")
+
+    password = os.environ.get("WIKI_EVAL_ADMIN_PASSWORD") or getpass.getpass(
+        f"Password of {fixture.first_system_administrator.email}: "
+    )
+    started, at_commit = datetime.now(UTC), commit()
+    folder = run_folder(Path(args.runs), args.run, at_commit, started)
+    written = {
+        "run": args.run,
+        "commit": at_commit,
+        "started": f"{started:%Y-%m-%dT%H:%M:%SZ}",
+        "url": args.url,
+        "fixture": str(Path(args.fixture).resolve()),
+    }
+    (folder / "load.toml").write_text(
+        "".join(f"{key} = {json.dumps(value)}\n" for key, value in written.items())
+        + f"with_injection_layer = {str(args.with_injection_layer).lower()}\n",
+        encoding="utf-8",
+    )
+    ca = Path(args.ca_file)
+    loader = Loader(
+        fixture,
+        layer=layer,
+        run_folder=folder,
+        wiki=Wiki(args.url, verify=str(ca) if ca.is_file() else True),
+        mail=MailCatcher(args.mail),
+        admin_password=password,
+        psql=args.psql,
+    )
+    try:
+        loader.run(steps)
+    except LoadRefused as refused:
+        print(f"The load stopped: {refused}", file=sys.stderr)
+        return 1
+    print(f"Loaded. Outputs: {folder}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
