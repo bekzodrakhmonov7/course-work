@@ -9,3 +9,5 @@
 !migrations/
 **/__pycache__/
 **/*.py[co]
+# The test build's marker is written by its own stage of the Dockerfile, never sent from the folder.
+course_work/TEST_BUILD

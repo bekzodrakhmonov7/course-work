@@ -111,6 +111,13 @@ class Settings(BaseSettings):
     answer_first_token_wait_seconds: float = Field(default=120, gt=0)
     answer_between_tokens_wait_seconds: float = Field(default=60, gt=0)
 
+    # The settings for tests only (course_work/settings_for_tests.py): read only by the test build; a normal installation
+    # with any of them set refuses to start.
+    test_datamarking_off: bool = False
+    test_content_scan_off: bool = False
+    test_without_hub_filter: bool = False
+    test_meaning_only: bool = False
+
     # The configuration file that registers the providers and their models (see providers.example.toml). A
     # relative path is taken from the project root.
     providers_file: str = "providers.toml"

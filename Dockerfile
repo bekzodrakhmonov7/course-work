@@ -68,3 +68,15 @@ ENV PATH=/app/.venv/bin:$PATH \
 USER 10001:10001
 EXPOSE 8000
 CMD ["uvicorn", "course_work.main:app", "--host", "0.0.0.0", "--port", "8000"]
+
+
+# The test build (compose.test.yaml, `make test-build`): the same image with the marker file without which the four
+# settings for tests only make the wiki refuse to start (course_work/settings_for_tests.py). Never installed.
+FROM runtime AS test-build
+USER root
+RUN touch /app/course_work/TEST_BUILD
+USER 10001:10001
+
+
+# The image of an installation, without the marker: the last stage, the one built when no stage is named.
+FROM runtime AS installed

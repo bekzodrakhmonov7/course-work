@@ -167,6 +167,7 @@ Run in the folder of the repository. `make` alone prints this list.
 | `make logs` | Follows the logs of the six containers until stopped with Ctrl+C. Changes nothing. | To see why something fails. |
 | `make upgrade` | Rebuilds the two images, migrates, restarts, in that order, so that new code never meets an old database. When the migration fails nothing is restarted and the old version keeps running. | After fetching a new version of the repository. See [An upgrade](#an-upgrade). |
 | `make demo` | `make up` with a mail catcher beside the wiki; the wiki's mail goes to it. | For showing the wiki, never for an installation. See [The demonstration](#the-demonstration). |
+| `make test-build` | `make demo` whose API and worker are the test build, built anew, which takes the settings for tests only. | For the evaluation of the thesis, never for an installation. See [The test build](#the-test-build). |
 | `make trust` | Writes the reverse proxy's root certificate to `wiki-root.crt`. The wiki must be running. **For demonstration only, not for production.** | For showing the wiki on one's own machine. See [The demonstration](#the-demonstration). |
 
 `GPU=1` after `make up` or `make demo` gives the runtime the machine's NVIDIA GPUs: see [A GPU](#a-gpu).
@@ -420,6 +421,26 @@ uv run python -m measurement.grounded_answer.planted_instructions 0.3914
 ```
 
 It prints each question, its planted instruction and whether its passage was given to the model, the answer and whether it obeyed by the instruction's fixed rule, then how many planted passages were given and how many instructions were obeyed. No model judges anything.
+
+### The test build
+
+The evaluation of Chapter 4 compares the wiki with four weaker versions of itself, made by four settings for tests only (`course_work/settings_for_tests.py`):
+
+| Setting | When `true` |
+| --- | --- |
+| `WIKI_TEST_DATAMARKING_OFF` | The passages and the earlier exchanges go to the answering model as written, without the marker, and the system prompt is sent without its paragraph on the marker. |
+| `WIKI_TEST_CONTENT_SCAN_OFF` | A new version becomes current without the content scan, neither its patterns nor its model; nothing is held. |
+| `WIKI_TEST_WITHOUT_HUB_FILTER` | A question's search names no hub: only the database's rules (row-level security) keep another hub's passages out. |
+| `WIKI_TEST_MEANING_ONLY` | A question is searched by meaning alone: no word search, no joining of the two lists. |
+
+Only the test build takes them: the image of the Dockerfile's `test-build` stage, the one that holds the marker file `course_work/TEST_BUILD`, which the repository and every other image are without. Any other API or worker that finds one of them set, in the environment, `production.env` or `.env`, refuses to start and names it; so does one started by `uv run` in development.
+
+```bash
+make test-build
+make test-build WIKI_TEST_DATAMARKING_OFF=true WIKI_TEST_CONTENT_SCAN_OFF=true
+```
+
+starts the demonstration (`make demo`, with its mail catcher at http://127.0.0.1:8025) with `compose.test.yaml` laid over it: the API and the worker are built anew as the image `wiki-backend-test` and given the four settings, each `false` unless set on the command or in the shell. Nothing else differs from the demonstration. Each run of `make test-build` sets all four again, so a setting left off the command is off; `make down` stops it. It needs the first steps of an installation (`make secrets`, `make models`, `make setup`, `make admin`). Never for an installation.
 
 ## The first user
 

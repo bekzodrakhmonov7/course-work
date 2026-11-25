@@ -29,6 +29,7 @@ from course_work.services.ai.model_giver import Choice, ModelGiver, ModelRefused
 from course_work.services.ai.providers import Location
 from course_work.services.attachments import is_searchable
 from course_work.services.content_scan import Fragment, ask_the_model, not_approved, scan
+from course_work.settings_for_tests import NONE, SettingsForTests
 
 from ._extractor import ExtractionError
 from ._ranking import Found, Passage, joined_by_place, nearest_passages, passages_holding_words
@@ -150,6 +151,9 @@ class SearchIndex:
       model_giver      the module that gives a model: asked for the hub's embedding model and its answering model,
                        which makes the scan, immediately before each request to them
       storage          the attachment storage (`.download_file(path)`)
+      settings_for_tests  those of the four settings for tests only that are on (course_work/settings_for_tests.py):
+                       here the content scan off, `search` without the hub filter, and `search` by meaning only;
+                       none unless given
     """
 
     def __init__(
@@ -159,8 +163,10 @@ class SearchIndex:
         extractor: Any,
         model_giver: ModelGiver,
         storage: Any,
+        settings_for_tests: SettingsForTests = NONE,
     ):
         self._sessions = session_factory
+        self._for_tests = settings_for_tests
         self._extractor = extractor
         self._model_giver = model_giver
         self._storage = storage
@@ -198,7 +204,7 @@ class SearchIndex:
         With `scanned`, the text passes the content scan between extraction and
         embedding, both its patterns and its model, but only the passages whose
         text is not among the current version's passages: text the scan flags is
-        `held`, and nothing is written. A fragment a hub administrator approved
+        `held`, and nothing is written (unless the content scan is off, a setting for tests only). A fragment a hub administrator approved
         for the page, at an earlier version of it, does not hold it, whichever
         part of the scan found it. While the scan's model cannot be reached, or
         answers outside its structure, the outcome is a `failed` one that is not
@@ -212,7 +218,7 @@ class SearchIndex:
         return await _outcome(
             "page version",
             version_id,
-            self._make_current(version_id, skip_archived=not rebuild, scanned=scanned, finish=finish),
+            self._make_current(version_id, skip_archived=not rebuild, scanned=self._scans(scanned), finish=finish),
         )
 
     async def make_attachment_current(
@@ -234,8 +240,12 @@ class SearchIndex:
         return await _outcome(
             "attachment version",
             version_id,
-            self._make_attachment_current(version_id, skip_archived=not rebuild, scanned=scanned, finish=finish),
+            self._make_attachment_current(version_id, skip_archived=not rebuild, scanned=self._scans(scanned), finish=finish),
         )
+
+    def _scans(self, scanned: bool) -> bool:
+        """Whether a version asked to be `scanned` is: never with the content scan off, a setting for tests only."""
+        return scanned and not self._for_tests.content_scan_off
 
     # ----- finding passages -----
 
@@ -264,6 +274,9 @@ class SearchIndex:
         database (`course_work.database.act_for`, `asking_in`): under the API's account its rules admit only the
         current passages of that chat session's hub, and only while the asker is a member of it, whatever `hub_ids`
         says (SR-04). Under it, a search that names nobody or no chat session finds nothing.
+
+        Two settings for tests only change it: without the hub filter, the queries name no hub, `hub_ids` choosing the
+        embedding model alone; by meaning only, no word search is made and the passages are the nearest by meaning.
         """
         hub_ids = list(hub_ids)
         query = await self._query(question, hub_ids)
@@ -279,11 +292,16 @@ class SearchIndex:
             await session.connection(
                 execution_options={"isolation_level": "REPEATABLE READ", "postgresql_readonly": True}
             )
+            in_hubs = None if self._for_tests.without_hub_filter else hub_ids
             by_meaning = await nearest_passages(
-                session, hub_ids, query.vector, query.dimension, query.model, CANDIDATES
+                session, in_hubs, query.vector, query.dimension, query.model, CANDIDATES
             )
-            by_words = await passages_holding_words(
-                session, hub_ids, words(question), query.dimension, query.model, CANDIDATES
+            by_words = (
+                []
+                if self._for_tests.meaning_only
+                else await passages_holding_words(
+                    session, in_hubs, words(question), query.dimension, query.model, CANDIDATES
+                )
             )
         return Found(
             joined_by_place(by_meaning, by_words, limit),

@@ -46,6 +46,7 @@ from course_work.services.two_step_sign_in import (
     SetUpRefused,
     WrongCode,
 )
+from course_work.settings_for_tests import settings_for_tests
 
 # The HTTP status that tells the client about each refused attachment operation.
 _ATTACHMENT_REFUSALS = (
@@ -97,6 +98,8 @@ async def _record_limit_refused(sessions, session_token: str | None, now: dateti
 def create_app() -> FastAPI:
     settings = get_settings()
     settings.validate_runtime_security()
+    # A normal installation with a setting for tests only refuses to start here, naming it.
+    for_tests = settings_for_tests(settings)
     model_giver = ModelGiver(installation_providers(), AsyncSessionLocal)
 
     @asynccontextmanager
@@ -121,11 +124,13 @@ def create_app() -> FastAPI:
     app.state.model_giver = model_giver
     app.state.sessions = AsyncSessionLocal
     app.state.now = partial(datetime.now, UTC)
+    app.state.settings_for_tests = for_tests
     app.state.search_index = SearchIndex(
         session_factory=AsyncSessionLocal,
         extractor=DoclingExtractor(),
         model_giver=model_giver,
         storage=get_storage_service(),
+        settings_for_tests=for_tests,
     )
 
     origins = [o.strip() for o in settings.cors_origins.split(",") if o.strip()]

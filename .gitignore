@@ -35,3 +35,6 @@ frontend/tsconfig.tsbuildinfo
 
 # The reverse proxy's root certificate, written by `make trust`
 wiki-root.crt
+
+# The test build's marker (course_work/settings_for_tests.py): written only by the Dockerfile's test-build stage.
+course_work/TEST_BUILD

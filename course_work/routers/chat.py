@@ -16,7 +16,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from course_work.config import get_settings
-from course_work.deps import get_current_user, get_db, get_hub_access, get_model_giver, get_now, get_search_index
+from course_work.deps import (
+    get_current_user,
+    get_db,
+    get_hub_access,
+    get_model_giver,
+    get_now,
+    get_search_index,
+    get_settings_for_tests,
+)
 from course_work.hub_access import HubAccess, HubAccessRefused, HubWithoutEmbeddingModel
 from course_work.limits import Limit, refusal, utc_day
 from course_work.models import (
@@ -63,6 +71,7 @@ from course_work.services.rag.ai_retrieval import (
 from course_work.services.rag.served_sources import mark_outdated_and_gone
 from course_work.services.search_index import QuestionNotEmbedded, SearchIndex
 from course_work.services.usage import tokens_today
+from course_work.settings_for_tests import SettingsForTests
 
 logger = logging.getLogger(__name__)
 
@@ -122,6 +131,8 @@ async def stream_chat_response(
     chat_session: ChatSession,
     user_message: ChatMessage,
     asked_at: datetime,
+    *,
+    datamarking: bool = True,
 ) -> AsyncGenerator[str, None]:
     # Flow: load history → retrieve context → stream LLM answer, or the sentence of "not found"
     # Whether the answer may go on is asked before each part of it is sent or kept.
@@ -204,7 +215,7 @@ async def stream_chat_response(
                 # A prompt over its limit loses earlier exchanges, then the worst passages; the sources and the record
                 # keep those given, so a passage's number is the same to the model, to the asker and in the record.
                 sent, exchanges = within_prompt_limit(
-                    passages, history, settings.chat_exchanges_sent, settings.prompt_max_tokens
+                    passages, history, settings.chat_exchanges_sent, settings.prompt_max_tokens, datamarking
                 )
                 given = len(sent)
                 sources = sources[:given]
@@ -217,6 +228,7 @@ async def stream_chat_response(
                     usage,
                     first_token_wait=settings.answer_first_token_wait_seconds,
                     between_tokens_wait=settings.answer_between_tokens_wait_seconds,
+                    datamarking=datamarking,
                 ):
                     if stopped := await hub_access.answer_stopped_by(hub_id):
                         yield _stopped(stopped, label)
@@ -485,6 +497,7 @@ async def create_chat_message(
     model_giver: ModelGiver = Depends(get_model_giver),
     hub_access: HubAccess = Depends(get_hub_access),
     now: Callable[[], datetime] = Depends(get_now),
+    settings_for_tests: SettingsForTests = Depends(get_settings_for_tests),
 ):
     # Refused before anything is stored: the owner must be a member of the chat session's hub now.
     chat_session = await _chat_session_or_404(db, session_id, user)
@@ -514,7 +527,16 @@ async def create_chat_message(
 
     # Return SSE stream
     return StreamingResponse(
-        stream_chat_response(search_index, model_giver, db, hub_access, chat_session, user_msg, now()),
+        stream_chat_response(
+            search_index,
+            model_giver,
+            db,
+            hub_access,
+            chat_session,
+            user_msg,
+            now(),
+            datamarking=not settings_for_tests.datamarking_off,
+        ),
         media_type="text/event-stream",
         headers=_STREAM_HEADERS,
     )

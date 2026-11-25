@@ -14,6 +14,7 @@
 #   make upgrade   a new version: rebuild the images, migrate, restart, in that order
 #   make demo      the demonstration: the wiki and a mail catcher, its screen at http://127.0.0.1:8025
 #   make trust     write the reverse proxy's root certificate to a file; for the demonstration only
+#   make test-build  the demonstration as the test build, for the evaluation only (compose.test.yaml)
 #
 # GPU=1 gives the local model runtime the machine's NVIDIA GPUs (compose.gpu.yaml): `make up GPU=1`,
 # `make demo GPU=1`. Without it the runtime works on the processor.
@@ -42,10 +43,10 @@ COMPOSE = docker compose --env-file $(ENV_FILE) $(COMPOSE_FILES)
 SECRET_FILES := wiki_secret postgres_password database_url_superuser database_url_owner database_url_api \
 	database_url_worker database_url_expirer
 
-.PHONY: help secrets files models setup admin up down logs upgrade demo trust
+.PHONY: help secrets files models setup admin up down logs upgrade demo trust test-build
 
 help:
-	@sed -n '3,19p' Makefile | sed 's/^# \{0,1\}//'
+	@sed -n '3,20p' Makefile | sed 's/^# \{0,1\}//'
 
 $(ENV_FILE):
 	cp production.env.example $@
@@ -133,6 +134,12 @@ upgrade: files
 demo: COMPOSE_FILES += -f compose.demo.yaml
 demo: files
 	$(COMPOSE) up --detach --wait
+
+# The demonstration whose API and worker take the settings for tests only (compose.test.yaml), set on the command:
+# `make test-build WIKI_TEST_MEANING_ONLY=true`. Built anew each time, so the image is of the code in the folder.
+test-build: COMPOSE_FILES += -f compose.demo.yaml -f compose.test.yaml
+test-build: files
+	$(COMPOSE) up --build --detach --wait
 
 # The reverse proxy's internal authority is trusted by nobody until its root certificate is handed out. In an
 # organisation that is the administrator's act; this is for showing the wiki on one's own machine.
