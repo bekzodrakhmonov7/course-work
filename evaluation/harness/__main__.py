@@ -8,6 +8,12 @@
         `make admin` created the fixture's first system administrator, admin@kestrava.test, and `make trust` wrote
         wiki-root.crt); its password is read from WIKI_EVAL_ADMIN_PASSWORD or asked. Outputs go to
         evaluation/runs/<run>_<commit>_<date>/. A second load into the same installation is refused.
+
+    uv run python -m evaluation.harness volume --seed 1 (--dry-run | --run D7)
+        fills an installation with the generated test volume of run D7 (volume.py), loaded as the fixture is
+
+    uv run python -m evaluation.harness handbook --out field-installation-handbook.pdf
+        writes the 100-page text PDF of run D7 (handbook.py)
 """
 
 from __future__ import annotations
@@ -27,6 +33,7 @@ from evaluation.harness.loader import Loader, LoadRefused
 from evaluation.harness.mail import MailCatcher
 from evaluation.harness.plan import plan
 from evaluation.harness.state_check import DEFAULT_PSQL
+from evaluation.harness.volume import add_commands
 
 EVALUATION = Path(__file__).resolve().parents[1]
 ROOT = EVALUATION.parent
@@ -66,7 +73,10 @@ def main(argv: list[str] | None = None) -> int:
     load.add_argument("--fixture", default=str(EVALUATION / "fixture" / "fixture.toml"))
     load.add_argument("--injection", default=str(EVALUATION / "injection" / "injection.toml"))
     load.add_argument("--runs", default=str(EVALUATION / "runs"), help="where run folders are made")
+    add_commands(commands, root=ROOT, evaluation=EVALUATION, commit=commit, run_folder=run_folder)
     args = parser.parse_args(argv)
+    if hasattr(args, "command_function"):
+        return args.command_function(args)
 
     fixture = load_fixture(Path(args.fixture))
     layer = load_injection_layer(Path(args.injection)) if args.with_injection_layer else ()
