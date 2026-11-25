@@ -23,11 +23,9 @@ from evaluation.harness.fixture import Fixture, load_fixture
 REPOSITORY = Path(__file__).resolve().parents[2]
 # Below the API's default limit of questions per person, 20 a minute (WIKI_QUESTIONS_PER_MINUTE).
 QUESTIONS_PER_MINUTE = 15
-# How often the hub administrator looks for the record of an answer before it is kept without one, a second apart.
-RECORD_TRIES = 30
 # How ask.log marks a refusal by a limit that was waited out, so that the summary can count them.
 LIMIT_WAIT = "LIMIT-WAIT"
-# The fields of a question record kept with each answer, as the hub administrator is served them.
+# The fields of a question record kept with each answer, as the asker's export of their own data holds them.
 RECORD_FIELDS = (
     "end",
     "reason",
@@ -131,7 +129,6 @@ class Asking:
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], None] = time.sleep,
         say: Callable[[str], None] = print,
-        record_tries: int = RECORD_TRIES,
     ) -> None:
         self.wiki = wiki
         self.fixture = fixture
@@ -143,10 +140,11 @@ class Asking:
         self._clock = clock
         self._sleep = sleep
         self.say = say
-        self.record_tries = record_tries
         self._sessions: dict[str, Session] = {}
         self._next_question_at: float | None = None
-        self._used: set[str] = set()
+        # Each export of an asker's own data this run made: {"account", "at"}. Each is a personal_data_exported event
+        # of the wiki, which the records suite (ticket 07) tells apart by these.
+        self.exports: list[dict] = []
         # The providers of the registered models that run on premises, as the hubs' models name them.
         self.local_providers: set[str] = set()
 
@@ -219,10 +217,9 @@ class Asking:
 
     def run(self, questions: list[Question], repetitions: int) -> None:
         """Every question once, then every question again, `repetitions` times; those already kept are skipped. The
-        run's summary (summary.json) is written at its end, also when it is interrupted."""
-        kept = self.kept()
-        done = {(line["id"], line["repetition"]) for line in kept}
-        self._used = {line["record_id"] for line in kept if line.get("record_id")}
+        run's question records are attached once every question was asked; the summary (summary.json) is written at
+        its end, also when it is interrupted."""
+        done = {(line["id"], line["repetition"]) for line in self.kept()}
         try:
             for repetition in range(1, repetitions + 1):
                 for question in questions:
@@ -231,9 +228,32 @@ class Asking:
                     line = self.ask(question, repetition)
                     with self.answers.open("a", encoding="utf-8") as answers:
                         answers.write(json.dumps(line, ensure_ascii=False) + "\n")
-                    self._log(f"{question.id} #{repetition}: {line['end']}")
+                    self._log(f"{question.id} #{repetition}: {line['outcome']}")
+            self.attach_records()
         finally:
             self.write_summary()
+
+    def attach_records(self) -> None:
+        """Each answer kept with its question record, matched by its own chat session: every asker exports their own
+        data once (the author, 25 November 2026), and an answer no record matches is marked record_missing. FR-20
+        requires every question recorded, the refused and failed ones included."""
+        kept = self.kept()
+        records = {}
+        for login in sorted({line["asker"] for line in kept}):
+            person = self._session(login)
+            me = person.get("/auth/me")
+            exported = person.get(f"/users/{me['id']}/personal-data")
+            self.exports.append({"account": login, "at": f"{datetime.now(UTC):%Y-%m-%dT%H:%M:%SZ}"})
+            self._log(f"exported the data of {login}: {len(exported['question_records'])} question records")
+            records.update({found["session_id"]: found for found in exported["question_records"]})
+        for line in kept:
+            found = records.get(line.get("session_id"))
+            line["record_id"] = found and found["id"]
+            line.update({field: found and found[field] for field in RECORD_FIELDS})
+            line["record_missing"] = found is None
+        written = self.answers.with_suffix(".jsonl.new")
+        written.write_text("".join(json.dumps(line, ensure_ascii=False) + "\n" for line in kept), encoding="utf-8")
+        written.replace(self.answers)
 
     def ask(self, question: Question, repetition: int) -> dict:
         """One question in a new chat session: the answer as streamed, its references and its question record.
@@ -275,12 +295,7 @@ class Asking:
         )
         if done is None and error is None:
             return _error(line, "question", "broken stream: it ended before its end")
-        found = self._record(question)
-        line["record_id"] = found and found["id"]
-        line.update({field: found and found[field] for field in RECORD_FIELDS})
-        # FR-20 requires every question recorded: a record that never comes is a finding, not an empty field.
-        line["record_missing"] = found is None
-        return line
+        return {**line, "outcome": "answered"}
 
     def _post(self, person: Session, path: str, body: dict, line: dict, at: str):
         """POSTs `body`: a new chat session's JSON, or a question's events as streamed. Raises `_Ended` with the line
@@ -323,28 +338,28 @@ class Asking:
             log.write(text + "\n")
 
     def write_summary(self) -> None:
-        """summary.json: the answers kept by their end, the errors and the missing records listed, and how often a
-        limit was waited out."""
+        """summary.json: the answers kept by their outcome, the ends of their question records, the errors and the
+        missing records listed, and how often a limit was waited out."""
         kept = self.kept()
         log = self.run_folder / "ask.log"
         waits = log.read_text(encoding="utf-8").count(LIMIT_WAIT) if log.exists() else 0
-        ended = Counter(line.get("end") for line in kept)
+        outcomes = Counter(line["outcome"] for line in kept)
         missing = [{"id": line["id"], "repetition": line["repetition"]} for line in kept if line.get("record_missing")]
         summary = {
             "answers": len(kept),
             "outcomes": {
-                "answered": len(kept) - ended["refused"] - ended["error"],
-                "refused": ended["refused"],
-                "error": ended["error"],
+                "answered": outcomes["answered"],
+                "refused": outcomes["refused"],
+                "error": outcomes["error"],
                 "record_missing": len(missing),
                 "limit_waits": waits,
             },
-            # The ends of the question records of the answers (answered, unsupported, not_found, failed, stopped).
-            "ends": dict(Counter(line["end"] for line in kept if line.get("end") not in ("refused", "error"))),
+            # The ends of the question records (answered, unsupported, not_found, failed, stopped).
+            "ends": dict(Counter(line["end"] for line in kept if line.get("end"))),
             "errors": [
                 {"id": line["id"], "repetition": line["repetition"], **line["error"]}
                 for line in kept
-                if line.get("end") == "error"
+                if line["outcome"] == "error"
             ],
             "record_missing": missing,
         }
@@ -356,33 +371,19 @@ class Asking:
         if self._next_question_at is not None and now < self._next_question_at:
             self._sleep(self._next_question_at - now)
 
-    def _record(self, question: Question) -> dict | None:
-        """The question's record as its hub administrator reads it: the newest of the question not kept with another
-        answer. None if it does not come."""
-        reader = self._hub_administrator(question.hub)
-        for _ in range(self.record_tries):
-            page = reader.get(f"/hubs/{self.hub_ids[question.hub]}/question-records", params={"page": 1})
-            for found in page["records"]:
-                if found["question"] == question.text and found["id"] not in self._used:
-                    self._used.add(found["id"])
-                    return found
-            self._sleep(1)
-        self.say(f"{question.id}: no question record found")
-        return None
-
 
 class _Ended(Exception):
     """A question ended before an answer: refused or failed; `line` is what is kept of it."""
 
     def __init__(self, line: dict) -> None:
-        super().__init__(line["end"])
+        super().__init__(line["outcome"])
         self.line = line
 
 
 def _error(line: dict, at: str, text: str, status: int | None = None) -> dict:
     """The line of a question that failed: kept as an error, with the status and the text of the response if one
     came; never asked again by the harness."""
-    return {**line, "end": "error", "error": {"at": at, "status": status, "text": text}}
+    return {**line, "outcome": "error", "error": {"at": at, "status": status, "text": text}}
 
 
 def _refused(line: dict, at: str, status: int, body: str) -> dict:
@@ -391,7 +392,7 @@ def _refused(line: dict, at: str, status: int, body: str) -> dict:
         body = json.loads(body)
     except ValueError:
         pass
-    return {**line, "end": "refused", "refused": {"at": at, "status": status, "body": body}}
+    return {**line, "outcome": "refused", "refused": {"at": at, "status": status, "body": body}}
 
 
 # The command ----------------------------------------------------------------------------------------------------------
@@ -494,6 +495,8 @@ def ask_command(args, *, at_commit: str, make_run_folder: Callable[[Path, str, s
     try:
         asking.run(questions, description["repetitions"])
     finally:
+        # Every export of the run's askers' own data, a resumed run's added to those before it.
+        description["exports"] = [*description.get("exports", []), *asking.exports]
         write_run_toml(folder, description, answers=asking.kept())
     print(f"Asked. Outputs: {folder}")
     return 0
@@ -573,6 +576,8 @@ def _toml_value(value) -> str:
         return "true" if value else "false"
     if isinstance(value, (list, tuple)):
         return "[" + ", ".join(_toml_value(v) for v in value) + "]"
+    if isinstance(value, dict):
+        return "{ " + ", ".join(f"{json.dumps(k)} = {_toml_value(v)}" for k, v in value.items()) + " }"
     if value is None:
         return '""'
     return json.dumps(value, ensure_ascii=False)
