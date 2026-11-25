@@ -47,6 +47,7 @@ const TYPES: Record<SecurityEventType, string> = {
   password_reset: "Password reset",
   password_changed: "Password changed",
   account_changed: "Account changed",
+  account_pseudonymised: "Account pseudonymised",
   global_role_changed: "Global role changed",
   hub_created: "Hub created",
   hub_archived: "Hub archived",

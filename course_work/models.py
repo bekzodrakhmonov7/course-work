@@ -885,6 +885,8 @@ class SecurityEventType(str, enum.Enum):
     password_reset = "password_reset"
     password_changed = "password_changed"
     account_changed = "account_changed"
+    # A system administrator replacing an account's name and email by its pseudonym (NFR-11).
+    account_pseudonymised = "account_pseudonymised"
     global_role_changed = "global_role_changed"
     # Hubs, memberships and models.
     hub_created = "hub_created"
