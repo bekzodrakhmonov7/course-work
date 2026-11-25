@@ -13,7 +13,8 @@ migrations and the wiki's own commands connect as `wiki_owner`, who owns the tab
   session's hub, so a member of two hubs never gets the other hub's passages, whatever the application's filter says
   (SR-04). A search that names no chat session finds no passage.
 - **Upkeep.** A few acts of the wiki cross hubs without anyone's membership: a system administrator archiving a hub
-  or asking for a rebuild, the usage summed over every hub, deleted pages erased once their time is up. Each does it
+  or asking for a rebuild, the usage summed over every hub, deleted pages erased once their time is up, the versions a
+  person saved listed for the export of their data. Each does it
   inside `upkeep`, which switches its transaction to the role `wiki_upkeep` and back. The places that may are listed
   in `UPKEEP_CALLERS` and a test holds the code to them.
 """
@@ -147,6 +148,7 @@ UPKEEP_CALLERS = frozenset(
         "course_work.services.switching_providers:switch_on",
         "course_work.services.at_start:at_start",
         "course_work.services.pages._lifecycle:_erase_past_their_time",
+        "course_work.services.personal_data:_versions_saved_by",
         "course_work.services.usage:tokens_today",
         "course_work.services.usage:usage",
     }

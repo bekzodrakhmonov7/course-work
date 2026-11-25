@@ -442,6 +442,20 @@ make test-build WIKI_TEST_DATAMARKING_OFF=true WIKI_TEST_CONTENT_SCAN_OFF=true
 
 starts the demonstration (`make demo`, with its mail catcher at http://127.0.0.1:8025) with `compose.test.yaml` laid over it: the API and the worker are built anew as the image `wiki-backend-test` and given the four settings, each `false` unless set on the command or in the shell. Nothing else differs from the demonstration. Each run of `make test-build` sets all four again, so a setting left off the command is off; `make down` stops it. It needs the first steps of an installation (`make secrets`, `make models`, `make setup`, `make admin`). Never for an installation.
 
+### The browser tests
+
+The core flows (sign in, open a hub, read a page, ask a question, open a reference, sign out) run by hand, not with the other tests, against a running demonstration (`make demo`, after `make models`, `make setup` and `make admin`), in the installed Google Chrome and Microsoft Edge and in Playwright's own Firefox, one after the other:
+
+```powershell
+cd frontend
+npx playwright install firefox
+$env:WIKI_E2E_EMAIL="admin@example.org"; $env:WIKI_E2E_PASSWORD="..."; npm run test:browsers
+```
+
+`WIKI_E2E_EMAIL` and `WIKI_E2E_PASSWORD` are those of the system administrator `make admin` created; `WIKI_E2E_URL` is the wiki's address, `https://localhost` when unset. Chrome and Edge must trust the reverse proxy's authority: `make trust`, then add `wiki-root.crt` to the system's trusted authorities as [The demonstration](#the-demonstration) says. Firefox runs with certificate errors ignored, and the report says so. Where Windows will not start Playwright's Firefox ("side-by-side configuration is incorrect"), install the browsers into a short path and run with it set: `$env:PLAYWRIGHT_BROWSERS_PATH="C:\pw-browsers"`. Before the flows the tests make a hub of their own with one page, through the API, and wait until the page is indexed; so **never run them on the installation loaded with the evaluation's fixture**, whose measured runs must start from the fixture's state. The flows are done by keyboard alone. On each page of the flows axe-core checks the WCAG 2.2 success criteria of NFR-07 and the page is measured at a window width of 320 CSS pixels; on every press of Tab the focused element is checked for its indicator, its place and its order. An answer may take minutes when the model runs on the processor; an answer with no reference to open fails the test.
+
+The report is written to `frontend/e2e-report/` (`report.md`, and `run.json` with the same in full), or to the folder `WIKI_E2E_REPORT_DIR` names, such as `evaluation/runs/<run>_<commit>_<date>/browsers/` for a measured run. It names the commit, each browser's version, axe-core's version, tags and rules, every criterion with how it was checked (axe rules, the script, or by hand) and its result in each browser, and a table of the criteria checked by hand (1.4.11, 2.4.6) for the author to fill in. For 2.1.4 the tests press G then A outside a field, the sidebar's shortcut to the administration. A violation of a rule tagged with a criterion of NFR-07 fails the test; any other is listed as a finding.
+
 ## The first user
 
 Nobody registers themselves. A user appears in two ways only: the command below creates the first system administrator, and everyone else accepts an invitation.
@@ -498,6 +512,16 @@ docker compose --env-file production.env -f compose.production.yaml exec api pyt
 It does what the reset from **Users** does, for the user with that email address (letter case does not matter), whatever their global role: the authenticator, the recovery codes and the remembered browsers are removed, and the user is emailed. It asks for no password: access to the server is the authority. For an address no user has, or a user without an authenticator, it changes nothing, says so, and ends with a failure status.
 
 Authenticator secrets are kept encrypted with a key derived from `WIKI_JWT_SECRET_KEY`. Changing that setting makes every authenticator unusable: a user who has one is refused at sign-in and told to ask for a reset, whatever code they enter, and their recovery codes do not help. The command above is the way out: run it for a system administrator, who is then not asked for a code and resets the others from **Users**. Everyone who was reset sets up an authenticator again.
+
+## A person's data
+
+**Export.** A signed-in person downloads, in one JSON file, the personal data the wiki holds about them: `GET /users/{their id}/personal-data` (behind the reverse proxy, `/api/users/...`). It holds their account, their memberships, their chat sessions with every message, the question records of the questions they asked that are still kept, and the page and attachment versions they saved, as references (ids, numbers and dates, never the text); nothing of another person. A system administrator exports another person's data by the same route, but their file holds only the account, the memberships and the versions: chat sessions and question records are exported only by the person themselves, and the file says so. Each export is a security event.
+
+**Pseudonymisation.** A system administrator pseudonymises another person's account: `POST /users/{id}/pseudonymise`. Their name and email become a pseudonym made from the account's id ("Former user 1a2b3c4d", `former-user-…@pseudonymised.example`), the same however often it is asked, in the account, the invitations sent to the address and the count of failed sign-ins; the account is deactivated and signed out. The versions they saved and the question records of what they asked are kept and name the pseudonym. A security event of someone without an account keeps the address as it was typed, and is never changed: a sign-in tried with the address before the account existed, or after the pseudonymisation, keeps it. Each pseudonymisation is a security event.
+
+## The API's description
+
+Every installation serves the API's OpenAPI 3 document, which names the wiki's version, at `/openapi.json` (`/api/openapi.json` behind the reverse proxy) to anyone signed in, as every other route; a client that is not signed in is refused. In development the pages that show it are at `/docs` and `/redoc` on the API's port.
 
 ## Email
 
