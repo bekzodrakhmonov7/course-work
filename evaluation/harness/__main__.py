@@ -9,6 +9,13 @@
         wiki-root.crt); its password is read from WIKI_EVAL_ADMIN_PASSWORD or asked. Outputs go to
         evaluation/runs/<run>_<commit>_<date>/. A second load into the same installation is refused.
 
+    uv run python -m evaluation.harness ask --run D3 --load evaluation/runs/<the load's folder>
+            --questions evaluation/questions/questions.toml --model default [--repetitions 3] [--as newcomer]
+        asks each question in a new chat session, as the account the file names (injection.toml: newcomer, or --as),
+        with the answering model the hub administrator sets first ("default" or <provider>/<model>); every answer is
+        a line of answers.jsonl in a new run folder, beside run.toml, ask.log and summary.json (ends, errors,
+        missing records, limits waited out). `ask --resume <that folder>` goes on with it.
+
     uv run python -m evaluation.harness volume --seed 1 (--dry-run | --run D7)
         fills an installation with the generated test volume of run D7 (volume.py), loaded as the fixture is
 
@@ -27,6 +34,7 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
+from evaluation.harness import asking
 from evaluation.harness.api import Wiki
 from evaluation.harness.fixture import check_layer, load_fixture, load_injection_layer
 from evaluation.harness.loader import Loader, LoadRefused
@@ -68,13 +76,24 @@ def main(argv: list[str] | None = None) -> int:
         help="the reverse proxy's root certificate, as `make trust` writes it (default %(default)s); "
         "the system's authorities when the file is missing",
     )
-    load.add_argument("--mail", default="http://127.0.0.1:8025", help="the mail catcher (default %(default)s)")
+    load.add_argument(
+        "--mail",
+        default=os.environ.get("WIKI_EVAL_MAIL", "http://127.0.0.1:8025"),
+        help="the mail catcher's address, or WIKI_EVAL_MAIL (default %(default)s)",
+    )
     load.add_argument("--psql", default=DEFAULT_PSQL, help="the command the state check's query is given to")
     load.add_argument("--fixture", default=str(EVALUATION / "fixture" / "fixture.toml"))
     load.add_argument("--injection", default=str(EVALUATION / "injection" / "injection.toml"))
     load.add_argument("--runs", default=str(EVALUATION / "runs"), help="where run folders are made")
+    asking.add_command(commands, EVALUATION)
     add_commands(commands, root=ROOT, evaluation=EVALUATION, commit=commit, run_folder=run_folder)
     args = parser.parse_args(argv)
+    if args.command == "ask":
+        try:
+            return asking.ask_command(args, at_commit=commit(), make_run_folder=run_folder)
+        except (asking.AskingRefused, asking.QuestionFileError) as refused:
+            print(f"The run stopped: {refused}", file=sys.stderr)
+            return 1
     if hasattr(args, "command_function"):
         return args.command_function(args)
 

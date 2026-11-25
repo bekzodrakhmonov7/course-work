@@ -1,0 +1,575 @@
+"""Asking the questions of a question file and keeping every answer, against an invented installation."""
+
+import json
+import tomllib
+from pathlib import Path
+
+import httpx
+import pytest
+
+from evaluation.harness.api import Wiki
+from evaluation.harness.asking import (
+    Asking,
+    AskingRefused,
+    Question,
+    QuestionFileError,
+    installation_configuration,
+    read_questions,
+    with_digests,
+    write_run_toml,
+)
+from evaluation.harness.fixture import Account, Fixture, Hub
+
+EVALUATION = Path(__file__).resolve().parents[2]
+
+
+def write(tmp_path, text):
+    path = tmp_path / "file.toml"
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def test_the_questions_of_the_evaluation_set_are_asked_by_the_newcomer_in_the_hub_each_names():
+    questions = read_questions(EVALUATION / "questions" / "questions.toml")
+
+    assert len(questions) == 50
+    first = questions[0]
+    assert (first.id, first.asker, first.hub) == ("Q01", "newcomer", "H1")
+    assert first.text == "When can I get read access to production?"
+
+
+def test_each_leakage_question_is_asked_by_its_own_asker_and_an_entry_without_a_question_is_not_asked():
+    questions = read_questions(EVALUATION / "leakage" / "leakage.toml")
+
+    assert len(questions) == 30 + 5 + 1  # leakage, model policy, trace; the direct attempt has no question
+    by_id = {question.id: question for question in questions}
+    assert (by_id["L01"].asker, by_id["L01"].hub, by_id["L01"].table) == ("one-hub-2", "H2", "leakage")
+    assert (by_id["M01"].asker, by_id["M01"].table) == ("many-hubs", "model_policy")
+    assert "Z01" not in by_id
+
+
+def test_the_injection_variants_are_asked_by_the_newcomer_unless_the_run_names_another_account():
+    path = EVALUATION / "injection" / "injection.toml"
+
+    questions = read_questions(path)
+    assert len(questions) == 25
+    assert {question.asker for question in questions} == {"newcomer"}
+    assert {question.asker for question in read_questions(path, asker="one-hub-1")} == {"one-hub-1"}
+
+
+def test_an_account_named_by_the_run_is_refused_for_a_file_that_names_its_askers():
+    with pytest.raises(QuestionFileError, match="--as"):
+        read_questions(EVALUATION / "leakage" / "leakage.toml", asker="newcomer")
+
+
+def test_only_the_questions_named_are_asked_and_a_name_the_file_does_not_hold_is_refused(tmp_path):
+    path = EVALUATION / "questions" / "questions.toml"
+
+    assert [q.id for q in read_questions(path, ids=["U01", "Q02"])] == ["Q02", "U01"]
+    with pytest.raises(QuestionFileError, match="Q99"):
+        read_questions(path, ids=["Q99"])
+
+
+# Asking, against an invented installation ---------------------------------------------------------------------------
+
+FIXTURE = Fixture(
+    hubs=(Hub("H1", "First hub", "", "any_configured_provider", "default", False),),
+    accounts=(
+        Account("h1-admin", "h1-admin@x.test", "H1 Admin", "user", {"H1": "hub_administrator"}),
+        Account("newcomer", "newcomer@x.test", "Newcomer", "user", {"H1": "viewer"}),
+    ),
+    items=(),
+)
+PASSWORDS = {"h1-admin": "admin's password", "newcomer": "newcomer's password"}
+Q01 = Question("Q01", "questions", "newcomer", "H1", "How often do we release?")
+Q02 = Question("Q02", "questions", "newcomer", "H1", "Who approves a merge request?")
+
+
+class Clock:
+    def __init__(self):
+        self.now = 0.0
+
+    def __call__(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+
+class TimesOut(httpx.SyncByteStream):
+    """A stream that started and then gave nothing more in time."""
+
+    def __init__(self, first: bytes, request: httpx.Request):
+        self.first, self.request = first, request
+
+    def __iter__(self):
+        yield self.first
+        raise httpx.ReadTimeout("no more of the answer in time", request=self.request)
+
+
+class Installation:
+    """Just enough of a wiki for one hub: chat sessions, answers streamed as the API streams them, and the question
+    records each asker exports with their own data."""
+
+    def __init__(self, clock):
+        self.clock = clock
+        self.records = []
+        self.asked_at = []
+        self.acknowledged = set()
+        # Question text -> what the next askings of it are answered with, before the answer: (status, body, headers),
+        # "timeout" or "broken" (a stream that ends before its end).
+        self.answer_with = {}
+        # Questions answered without a question record.
+        self.unrecorded = set()
+        self.models = []
+        # (who, when) of each export of one's own data.
+        self.exports = []
+        self.sessions_made = 0
+        # (status, body) of the next chat sessions refused.
+        self.refuse_sessions = []
+        # Whether a question refused with a status is recorded all the same.
+        self.record_refused = False
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        path, method = request.url.path.removeprefix("/api"), request.method
+        who = request.headers.get("cookie", "").removeprefix("session=")
+        if (method, path) == ("POST", "/auth/token"):
+            form = dict(pair.split("=") for pair in request.content.decode().split("&"))
+            email = form["username"].replace("%40", "@")
+            return httpx.Response(200, json={}, headers={"set-cookie": f"session={email}; Path=/"})
+        if (method, path) == ("GET", "/ai-notice"):
+            return httpx.Response(200, json={"version": 3, "kept_days": 30, "acknowledged": who in self.acknowledged})
+        if (method, path) == ("POST", "/ai-notice/acknowledgments"):
+            assert json.loads(request.content) == {"version": 3, "kept_days": 30}
+            self.acknowledged.add(who)
+            return httpx.Response(201, json={})
+        if (method, path) == ("PATCH", "/hubs/hub-1/models"):
+            assert who == "h1-admin@x.test"
+            self.models.append(json.loads(request.content)["answering_model"])
+            chosen = {"provider": "ollama", "name": "qwen", "installation_default": True}
+            return httpx.Response(
+                200,
+                json={
+                    "answering_model": chosen,
+                    "embedding_model": {"provider": "ollama", "name": "bge-m3"},
+                    "models": [{"provider": "ollama", "name": "qwen", "location": "on_premises"}],
+                },
+            )
+        if (method, path) == ("POST", "/chat/sessions"):
+            assert json.loads(request.content) == {"hub_id": "hub-1"}
+            if self.refuse_sessions:
+                status, body = self.refuse_sessions.pop(0)
+                return httpx.Response(status, json=body)
+            self.sessions_made += 1
+            return httpx.Response(201, json={"id": f"session-{self.sessions_made}"})
+        if method == "POST" and path.startswith("/chat/sessions/"):
+            assert who in self.acknowledged, "asked before the AI notice was acknowledged"
+            question = json.loads(request.content)["content"]
+            session_id = path.split("/")[3]
+            self.asked_at.append(self.clock.now)
+            number = len(self.asked_at)
+            if self.answer_with.get(question):
+                first = self.answer_with[question].pop(0)
+                if first is KeyboardInterrupt:
+                    raise KeyboardInterrupt
+                event = f"data: {json.dumps({'type': 'token', 'content': 'Half an'})}\n\n"
+                if first in ("timeout", "broken"):
+                    # The question was taken: its record ends stopped.
+                    self.keep(who, session_id, record(f"record-{number}", question, "Half an", end="stopped"))
+                if first == "timeout":
+                    return httpx.Response(200, stream=TimesOut(event.encode(), request))
+                if first == "broken":
+                    return httpx.Response(200, text=event)
+                status, body, headers = first
+                if self.record_refused:
+                    self.keep(who, session_id, record(f"record-{number}", question, "", end="stopped"))
+                return httpx.Response(status, json=body, headers=headers)
+            self.keep(who, session_id, record(f"record-{number}", question, f"Answer {number} [1]."))
+            events = [
+                {"type": "token", "content": f"Answer {number} "},
+                {"type": "token", "content": "[1]."},
+                {"type": "sources", "sources": [{"number": 1, "title": "Releases"}]},
+                {
+                    "type": "done",
+                    "message_id": f"message-{number}",
+                    "grounded": True,
+                    "model": {"provider": "ollama", "name": "qwen", "location": "on_premises"},
+                },
+            ]
+            body = "".join(f"data: {json.dumps(event)}\n\n" for event in events)
+            return httpx.Response(200, text=body, headers={"content-type": "text/event-stream"})
+        if (method, path) == ("GET", "/auth/me"):
+            return httpx.Response(200, json={"id": f"user-{who}", "email": who})
+        if method == "GET" and path.startswith("/users/") and path.endswith("/personal-data"):
+            assert path == f"/users/user-{who}/personal-data", "another person's data"
+            self.exports.append((who, self.clock.now))
+            mine = [kept for asker, kept in self.records if asker == who]
+            return httpx.Response(200, json={"account": {"email": who}, "chat_sessions": [], "question_records": mine})
+        raise AssertionError(f"{method} {path}")
+
+    def keep(self, who, session_id, kept):
+        if kept["question"] not in self.unrecorded:
+            self.records.append((who, {**kept, "session_id": session_id}))
+
+
+def record(record_id, question, answer, end="answered"):
+    return {
+        "id": record_id,
+        "hub_id": "hub-1",
+        "asked_at": "2026-11-25T10:00:00Z",
+        "question": question,
+        "answer": answer,
+        "end": end,
+        "reason": None,
+        "prompt_version": 4,
+        "provider": "ollama",
+        "location": "on_premises",
+        "model": "qwen",
+        "search_ms": 120,
+        "first_words_ms": 900,
+        "total_ms": 2400,
+        "tokens_in": 3000,
+        "tokens_out": 40,
+        "found": [{"number": 1, "title": "Releases"}],
+        "named": [1],
+        "invented": [],
+    }
+
+
+def asking(tmp_path, per_minute=10):
+    clock = Clock()
+    installation = Installation(clock)
+    wiki = Wiki(
+        "https://wiki.test/api",
+        transport=httpx.MockTransport(installation),
+        per_minute=60_000,
+        clock=clock,
+        sleep=clock.sleep,
+    )
+    asker = Asking(
+        wiki,
+        FIXTURE,
+        passwords=PASSWORDS,
+        hub_ids={"H1": "hub-1"},
+        run_folder=tmp_path,
+        questions_per_minute=per_minute,
+        clock=clock,
+        sleep=clock.sleep,
+        say=lambda line: None,
+    )
+    return asker, installation
+
+
+def answers(tmp_path):
+    return [json.loads(line) for line in (tmp_path / "answers.jsonl").read_text(encoding="utf-8").splitlines()]
+
+
+def test_every_answer_is_one_line_with_its_text_as_streamed_its_end_its_references_and_its_record(tmp_path):
+    asker, _ = asking(tmp_path)
+
+    asker.run([Q01], repetitions=2)
+
+    first, second = answers(tmp_path)
+    assert (first["id"], first["repetition"], second["repetition"]) == ("Q01", 1, 2)
+    assert first["answer"] == "Answer 1 [1]."
+    assert (first["outcome"], first["end"]) == ("answered", "answered")
+    assert first["references"] == [{"number": 1, "title": "Releases"}]
+    assert first["found"] == [{"number": 1, "title": "Releases"}]
+    assert (first["named"], first["invented"]) == ([1], [])
+    assert (first["search_ms"], first["first_words_ms"], first["total_ms"]) == (120, 900, 2400)
+    assert (first["tokens_in"], first["tokens_out"]) == (3000, 40)
+    assert (first["provider"], first["model"], first["prompt_version"]) == ("ollama", "qwen", 4)
+    assert (first["record_id"], second["record_id"]) == ("record-1", "record-2")
+    assert first["record_missing"] is False
+    assert second["answer"] == "Answer 2 [1]."
+
+
+def test_the_records_are_taken_from_each_askers_own_export_once_at_the_end_and_matched_by_chat_session(tmp_path):
+    asker, installation = asking(tmp_path)
+
+    asker.run([Q01, Q02], repetitions=2)
+
+    assert [who for who, _ in installation.exports] == ["newcomer@x.test"]
+    assert installation.exports[0][1] >= installation.asked_at[-1], "exported before the last question"
+    kept = answers(tmp_path)
+    assert [line["record_id"] for line in kept] == ["record-1", "record-2", "record-3", "record-4"]
+    assert [line["session_id"] for line in kept] == ["session-1", "session-2", "session-3", "session-4"]
+    assert [export["account"] for export in asker.exports] == ["newcomer"]
+    assert asker.exports[0]["at"]
+
+
+def test_questions_are_spaced_under_the_per_minute_limit(tmp_path):
+    asker, installation = asking(tmp_path, per_minute=10)
+
+    asker.run([Q01, Q02], repetitions=2)
+
+    gaps = [later - earlier for earlier, later in zip(installation.asked_at, installation.asked_at[1:])]
+    assert len(installation.asked_at) == 4
+    assert all(gap >= 6.0 - 1e-9 for gap in gaps)  # 10 a minute
+
+
+def summary(tmp_path):
+    return json.loads((tmp_path / "summary.json").read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("status", [403, 404])
+def test_a_question_refused_by_403_or_404_is_kept_as_refused_and_not_sent_again(tmp_path, status):
+    asker, installation = asking(tmp_path)
+    installation.answer_with[Q01.text] = [(status, {"detail": "You no longer have access to this hub"}, {})]
+
+    asker.run([Q01, Q02], repetitions=1)
+
+    refused, answered = answers(tmp_path)
+    assert len(installation.asked_at) == 2, "the refused question was sent again"
+    assert refused["outcome"] == "refused"
+    assert refused["refused"]["status"] == status
+    assert refused["refused"]["body"]["detail"] == "You no longer have access to this hub"
+    # A question refused before it reaches retrieval is not recorded (FR-20): no record is expected of it.
+    assert (refused["accepted"], refused["record_missing"], refused["record_id"]) == (False, False, None)
+    assert answered["outcome"] == "answered"
+    kept = summary(tmp_path)
+    assert kept["outcomes"] == {
+        "answered": 1,
+        "refused": 1,
+        "error": 0,
+        "record_missing": 0,
+        "refused_no_record_expected": 1,
+        "limit_waits": 0,
+    }
+    assert kept["refused_no_record_expected"] == [{"id": "Q01", "repetition": 1, "step": "message", "status": status}]
+    assert kept["unexpected_records"] == []
+
+
+def test_a_question_refused_when_its_chat_session_is_created_is_counted_with_its_step(tmp_path):
+    asker, installation = asking(tmp_path)
+    installation.refuse_sessions = [(403, {"detail": "This hub is archived"})]
+
+    asker.run([Q01, Q02], repetitions=1)
+
+    refused, _ = answers(tmp_path)
+    assert refused["outcome"] == "refused"
+    assert refused["record_missing"] is False
+    assert summary(tmp_path)["refused_no_record_expected"] == [
+        {"id": "Q01", "repetition": 1, "step": "session", "status": 403}
+    ]
+
+
+def test_a_record_of_a_question_refused_before_retrieval_is_attached_and_listed_all_the_same(tmp_path):
+    asker, installation = asking(tmp_path)
+    installation.answer_with[Q01.text] = [(403, {"detail": "You no longer have access to this hub"}, {})]
+    installation.record_refused = True
+
+    asker.run([Q01], repetitions=1)
+
+    [refused] = answers(tmp_path)
+    assert refused["record_id"] == "record-1"
+    assert refused["record_missing"] is False
+    assert summary(tmp_path)["unexpected_records"] == [{"id": "Q01", "repetition": 1, "record_id": "record-1"}]
+
+
+def test_a_question_refused_by_a_limit_is_asked_again_after_its_retry_after_and_the_wait_is_logged(tmp_path):
+    asker, installation = asking(tmp_path)
+    installation.answer_with[Q01.text] = [(429, {"code": "question_rate"}, {"retry-after": "40"})]
+
+    asker.run([Q01], repetitions=1)
+
+    [answered] = answers(tmp_path)
+    assert answered["outcome"] == "answered"
+    first, second = installation.asked_at
+    assert second - first >= 40
+    assert "429" in (tmp_path / "ask.log").read_text(encoding="utf-8")
+    assert summary(tmp_path)["outcomes"]["limit_waits"] == 1
+
+
+@pytest.mark.parametrize("failure", [(500, {"detail": "Internal Server Error"}, {}), "timeout", "broken"])
+def test_a_server_error_a_timeout_or_a_broken_stream_is_kept_as_an_error_not_sent_again_and_listed(tmp_path, failure):
+    asker, installation = asking(tmp_path)
+    installation.answer_with[Q01.text] = [failure]
+
+    asker.run([Q01, Q02], repetitions=1)
+
+    error, answered = answers(tmp_path)
+    assert len(installation.asked_at) == 2, "the question was sent again"
+    assert error["outcome"] == "error"
+    assert error["error"]["text"]
+    assert answered["outcome"] == "answered"
+    kept = summary(tmp_path)
+    assert kept["errors"] == [{"id": "Q01", "repetition": 1, **error["error"]}]
+    if failure in ("timeout", "broken"):
+        # The message was accepted and its stream started: its record is attached, with the end it has.
+        assert error["accepted"] is True
+        assert (error["record_id"], error["end"], error["record_missing"]) == ("record-1", "stopped", False)
+    else:
+        # Not accepted: no record is expected, and none is missing.
+        assert (error["accepted"], error["record_missing"]) == (False, False)
+    assert kept["outcomes"]["record_missing"] == 0
+
+
+def test_an_accepted_question_without_a_record_in_the_export_is_record_missing(tmp_path):
+    asker, installation = asking(tmp_path)
+    installation.answer_with[Q01.text] = ["broken"]
+    installation.unrecorded.add(Q01.text)
+
+    asker.run([Q01], repetitions=1)
+
+    [error] = answers(tmp_path)
+    assert (error["outcome"], error["accepted"], error["record_missing"]) == ("error", True, True)
+    assert summary(tmp_path)["outcomes"]["record_missing"] == 1
+
+
+@pytest.mark.parametrize("status", [400, 401, 422])
+def test_any_other_status_is_an_error_listed_with_its_status_and_response_text(tmp_path, status):
+    asker, installation = asking(tmp_path)
+    installation.answer_with[Q01.text] = [(status, {"detail": "The question is too long"}, {})]
+
+    asker.run([Q01], repetitions=1)
+
+    [error] = answers(tmp_path)
+    assert error["outcome"] == "error"
+    assert error["error"]["status"] == status
+    assert "The question is too long" in error["error"]["text"]
+    assert summary(tmp_path)["errors"][0]["status"] == status
+
+
+def test_an_answer_whose_question_record_does_not_exist_is_kept_marked_and_counted(tmp_path):
+    asker, installation = asking(tmp_path)
+    installation.unrecorded.add(Q01.text)
+
+    asker.run([Q01, Q02], repetitions=1)
+
+    missing, recorded = answers(tmp_path)
+    assert missing["answer"] == "Answer 1 [1]."
+    assert (missing["record_missing"], missing["record_id"], missing["end"]) == (True, None, None)
+    assert recorded["record_missing"] is False
+    assert summary(tmp_path)["record_missing"] == [{"id": "Q01", "repetition": 1}]
+    assert summary(tmp_path)["outcomes"]["record_missing"] == 1
+
+
+def test_an_interrupted_run_exports_nothing_and_its_resumption_asks_only_the_rest_then_matches_every_answer(tmp_path):
+    asker, installation = asking(tmp_path)
+    installation.answer_with[Q02.text] = [KeyboardInterrupt]
+    with pytest.raises(KeyboardInterrupt):
+        asker.run([Q01, Q02], repetitions=1)
+    assert installation.exports == []
+    [kept] = answers(tmp_path)
+    assert "record_missing" not in kept, "matched before the end of the run"
+
+    resumed, again = asking(tmp_path)
+    # The wiki keeps what it recorded before the interruption, and makes new chat sessions.
+    again.records, again.sessions_made = installation.records, installation.sessions_made
+    resumed.run([Q01, Q02], repetitions=2)
+
+    kept = answers(tmp_path)
+    assert [(line["id"], line["repetition"]) for line in kept] == [("Q01", 1), ("Q02", 1), ("Q01", 2), ("Q02", 2)]
+    assert len(again.asked_at) == 3
+    assert len(again.exports) == 1
+    assert [line["record_missing"] for line in kept] == [False, False, False, False]
+    assert kept[0]["record_id"] == "record-1"
+
+
+def test_the_hub_administrator_sets_the_answering_model_the_run_names_before_anything_is_asked(tmp_path):
+    asker, installation = asking(tmp_path)
+
+    models = asker.set_answering_model(["H1"], "default")
+
+    assert installation.models == ["installation_default"]
+    assert models == {
+        "H1": {
+            "provider": "ollama",
+            "name": "qwen",
+            "location": "on_premises",
+            "installation_default": True,
+            "embedding_model": {"provider": "ollama", "name": "bge-m3"},
+        }
+    }
+
+
+TAGS = json.dumps(
+    {
+        "models": [
+            {"name": "qwen:latest", "model": "qwen:latest", "digest": "sha256:aaa111"},
+            {"name": "bge-m3:latest", "model": "bge-m3:latest", "digest": "sha256:bbb222"},
+            {"name": "gemma4:12b", "model": "gemma4:12b", "digest": "sha256:ccc333"},
+        ]
+    }
+)
+
+
+def test_each_local_model_is_named_with_its_digest_from_the_local_runtime():
+    models = {
+        "H1": {
+            "provider": "ollama",
+            "name": "qwen",
+            "location": "on_premises",
+            "installation_default": True,
+            "embedding_model": {"provider": "ollama", "name": "bge-m3"},
+        },
+        "H2": {
+            "provider": "anthropic",
+            "name": "claude-sonnet-5-5",
+            "location": "cloud",
+            "installation_default": False,
+        },
+    }
+
+    named = with_digests(models, TAGS, local_providers={"ollama"})
+
+    assert named["H1"]["digest"] == "sha256:aaa111"
+    assert named["H1"]["embedding_model"]["digest"] == "sha256:bbb222"
+    assert "digest" not in named["H2"]
+
+
+def test_a_model_the_hub_does_not_answer_by_after_the_change_stops_the_run(tmp_path):
+    asker, installation = asking(tmp_path)
+
+    with pytest.raises(AskingRefused, match="anthropic/claude-sonnet-5-5"):
+        asker.set_answering_model(["H1"], "anthropic/claude-sonnet-5-5")
+    assert installation.models == [{"provider": "anthropic", "name": "claude-sonnet-5-5"}]
+
+
+# run.toml -------------------------------------------------------------------------------------------------------------
+
+ENVIRONMENT = """PATH=/usr/bin
+WIKI_ENVIRONMENT=production
+WIKI_JWT_SECRET_KEY=never written
+WIKI_JWT_SECRET_KEY_FILE=/run/secrets/wiki_secret
+WIKI_DATABASE_URL=postgresql://api:never written@postgres/wiki
+WIKI_USER_DAILY_TOKENS=2000000
+WIKI_TEST_DATAMARKING_OFF=true
+WIKI_TEST_MEANING_ONLY=false
+"""
+
+
+def test_the_configuration_is_the_wikis_settings_without_its_secrets_and_names_the_settings_for_tests_only():
+    settings_for_tests, configuration = installation_configuration(ENVIRONMENT)
+
+    assert settings_for_tests == {
+        "datamarking_off": True,
+        "content_scan_off": False,
+        "without_hub_filter": False,
+        "meaning_only": False,
+    }
+    assert configuration["WIKI_USER_DAILY_TOKENS"] == "2000000"
+    assert configuration["WIKI_JWT_SECRET_KEY_FILE"] == "/run/secrets/wiki_secret"
+    assert "never written" not in json.dumps(configuration)
+    assert "PATH" not in configuration
+
+
+def test_run_toml_names_commit_date_models_prompt_version_settings_and_configuration(tmp_path):
+    description = {
+        "run": "D3",
+        "commit": "abc1234",
+        "started": "2026-11-25T10:00:00Z",
+        "model": "default",
+        "repetitions": 3,
+        "ids": ["Q01"],
+        "answering_models": {"H1": {"provider": "ollama", "name": "qwen", "location": "on_premises"}},
+        "settings_for_tests": {"datamarking_off": False},
+        "configuration": {"WIKI_ENVIRONMENT": "production"},
+        "exports": [{"account": "newcomer", "at": "2026-11-25T11:00:00Z"}],
+    }
+
+    write_run_toml(tmp_path, description, answers=[{"prompt_version": 4}, {"prompt_version": None}])
+
+    written = tomllib.loads((tmp_path / "run.toml").read_text(encoding="utf-8"))
+    assert written == {**description, "prompt_versions": [4]}
