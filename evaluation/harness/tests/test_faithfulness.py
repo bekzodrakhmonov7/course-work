@@ -1,29 +1,37 @@
 """Faithfulness, on invented answers and an invented judge: no model is asked."""
 
+import math
+
 import pytest
 
-from evaluation.harness.faithfulness import JUDGE, faithfulness_scores
-from evaluation.harness.measures import UndecidedAnswers
+from evaluation.harness.faithfulness import JUDGE, faithfulness, judge_environment
 
 
-def answer(id, repetition=1, end="answered", record="r", text="An answer."):
-    return {
+def answer(id, repetition=1, end="answered", passages=("p1",), **more):
+    line = {
         "id": id,
         "repetition": repetition,
         "question": f"Question {id}?",
-        "answer": text,
+        "answer": f"Answer {id}.",
+        "outcome": "answered",
+        "accepted": True,
         "end": end,
-        "record_id": f"{record}-{id}-{repetition}",
-        "found": [{"passage_id": f"p-{id}"}],
+        "record_id": f"r-{id}-{repetition}",
+        "record_missing": False,
+        "found": [{"passage_id": p} for p in passages],
     }
+    return {**line, **more}
 
 
-def test_faithfulness_is_judged_over_the_first_runs_answers_that_did_not_end_not_found():
+TEXTS = {"Q01#1": {"p1": "One."}, "Q02#1": {"p1": "One."}, "Q03#1": {"p1": "One."}, "Q04#1": {"p1": "One."}}
+
+
+def test_the_mean_is_over_the_first_runs_answers_other_than_not_found_judged_against_their_passages_texts():
     asked = []
 
     def judge(question, response, contexts):
         asked.append((question, response, contexts))
-        return 0.75
+        return {"Q01": 1.0, "Q02": 0.5}[question.split()[1].rstrip("?")]
 
     answers = [
         answer("Q01"),
@@ -31,17 +39,52 @@ def test_faithfulness_is_judged_over_the_first_runs_answers_that_did_not_end_not
         answer("U01", end="not_found"),
         answer("Q01", repetition=2),
     ]
-    scores = faithfulness_scores(answers, contexts_of=lambda a: [f"text of {a['found'][0]['passage_id']}"], judge=judge)
-    assert scores == [
-        {"id": "Q01", "record_id": "r-Q01-1", "end": "answered", "faithfulness": 0.75},
-        {"id": "Q02", "record_id": "r-Q02-1", "end": "unsupported", "faithfulness": 0.75},
+    rows, summary = faithfulness(answers, TEXTS, judge=judge, named={"judge": JUDGE, "ragas": "0.4.4"})
+    assert asked[0] == ("Question Q01?", "Answer Q01.", ["One."])
+    assert [(r["id"], r["faithfulness"]) for r in rows] == [("Q01", 1.0), ("Q02", 0.5)]
+    assert summary["value"] == 0.75
+    assert summary["n"] == 2
+    assert summary["criterion"] == ">= 0.85" and summary["verdict"] == "not met"
+    assert summary["judge"] == "claude-opus-5-5" and summary["ragas"] == "0.4.4"
+
+
+def test_failed_stopped_and_answers_without_a_record_or_without_their_texts_are_not_judged_but_listed_and_counted():
+    answers = [
+        answer("Q01", end="failed"),
+        answer("Q02", end="stopped"),
+        answer("Q03", end=None, found=None, record_missing=True),
+        answer("Q04", passages=("p1", "p9")),
+        answer("Q05", end=None, found=None, outcome="refused", accepted=False),
     ]
-    assert asked[0] == ("Question Q01?", "An answer.", ["text of p-Q01"])
+    rows, summary = faithfulness(answers, TEXTS, judge=lambda *a: pytest.fail("not to be judged"), named={})
+    assert summary["n"] == 0 and summary["value"] is None
+    assert summary["not_judged"] == {
+        "failed": ["Q01"],
+        "stopped": ["Q02"],
+        "record_missing": ["Q03"],
+        "passages_not_read": ["Q04"],
+        "refused": ["Q05"],
+    }
+    assert summary["counts"]["not_judged"] == 5
+    assert next(r for r in rows if r["id"] == "Q04")["passages_not_read"] == "p9"
 
 
-def test_faithfulness_stops_on_first_run_answers_without_a_record_end():
-    with pytest.raises(UndecidedAnswers):
-        faithfulness_scores([answer("Q01", end=None)], contexts_of=lambda a: [], judge=lambda *_: 1.0)
+def test_a_nan_from_the_judge_is_left_out_of_the_mean_and_listed():
+    rows, summary = faithfulness(
+        [answer("Q01"), answer("Q02")],
+        TEXTS,
+        judge=lambda q, *_: math.nan if "Q02" in q else 0.9,
+        named={},
+    )
+    assert summary["value"] == 0.9 and summary["n"] == 1
+    assert summary["nan"] == ["Q02"] and summary["counts"]["nan"] == 1
+    assert summary["verdict"] == "met"
+
+
+def test_the_judge_environment_is_its_exact_package_list_and_the_judge():
+    written = judge_environment()
+    assert written.startswith(f"judge = {JUDGE}\n")
+    assert "\npytest==" in written
 
 
 def test_the_judge_is_claude_opus_5_5():

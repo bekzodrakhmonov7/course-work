@@ -1,13 +1,13 @@
-"""The measures of a run, on invented answers: source hit rate, the "not found" share, which answers are timed."""
+"""The measures of a run, on invented answers: source hit rate, the "not found" share and the times."""
 
 import pytest
 
 from evaluation.harness.measures import (
-    UndecidedAnswers,
+    nearest_rank,
     not_found_share,
     source_hit,
     source_hit_rate,
-    timed_answers,
+    times,
 )
 
 # Of a load's identifiers.json: each item with the identifiers of its versions.
@@ -42,25 +42,53 @@ def test_an_answer_without_passages_misses():
 QUESTIONS = {
     "Q01": {"language": "en", "covered": True, "source": "P1-03"},
     "Q02": {"language": "lt", "covered": True, "source": "A3-01"},
+    "Q03": {"language": "en", "covered": True, "source": "P1-03"},
     "U01": {"language": "en", "covered": False},
     "U02": {"language": "lt", "covered": False},
 }
 
 
-def answer(id, repetition=1, end="answered", found=(), text="An answer."):
-    return {"id": id, "repetition": repetition, "outcome": "answered", "end": end, "found": list(found), "answer": text}
+def answer(id, repetition=1, end="answered", found=(), text="An answer.", **more):
+    line = {
+        "id": id,
+        "repetition": repetition,
+        "outcome": "answered",
+        "accepted": True,
+        "end": end,
+        "found": None if found is None else list(found),
+        "answer": text,
+        "record_missing": False,
+    }
+    return {**line, **more}
+
+
+def missing(id, repetition=1):
+    """An answer the wiki accepted whose question record is not in the export."""
+    return answer(id, repetition, end=None, found=None, record_missing=True, search_ms=None,
+                  first_words_ms=None, total_ms=None)
 
 
 def test_source_hit_rate_is_of_the_first_run_of_the_answerable_questions_with_the_lithuanian_apart():
     answers = [
         answer("Q01", found=[passage("pv3-2")]),
         answer("Q02", found=[passage("other")]),
+        missing("Q03"),
         answer("Q02", repetition=2, found=[passage(attachment_version="av1-1")]),
         answer("U01", found=[passage("pv3-2")]),
     ]
-    rate = source_hit_rate(answers, QUESTIONS, ITEMS)
-    assert rate["all"] == {"hits": 1, "of": 2, "share": 0.5, "misses": ["Q02"]}
-    assert rate["lt"] == {"hits": 0, "of": 1, "share": 0.0, "misses": ["Q02"]}
+    rows, summary = source_hit_rate(answers, QUESTIONS, ITEMS)
+    assert [(r["id"], r["hit"], r["record"]) for r in rows] == [
+        ("Q01", True, "kept"),
+        ("Q02", False, "kept"),
+        ("Q03", False, "record missing"),
+    ]
+    assert summary["all"]["value"] == pytest.approx(1 / 3)
+    assert summary["all"]["n"] == 3
+    assert summary["all"]["misses"] == ["Q02", "Q03"]
+    assert summary["all"]["exclusions"] == {"record_missing_counted_as_miss": 1, "refused_counted_as_miss": 0}
+    assert summary["all"]["criterion"] == ">= 0.90"
+    assert summary["all"]["verdict"] == "not met"
+    assert summary["lt"]["n"] == 1 and summary["lt"]["value"] == 0.0
 
 
 def test_not_found_share_is_of_the_first_run_of_the_questions_not_covered_listing_the_others_by_their_first_line():
@@ -70,24 +98,71 @@ def test_not_found_share_is_of_the_first_run_of_the_questions_not_covered_listin
         answer("U02", repetition=2, end="not_found"),
         answer("Q01", end="not_found"),
     ]
-    share = not_found_share(answers, QUESTIONS)
-    assert share["all"] == {
-        "not_found": 1,
-        "of": 2,
-        "share": 0.5,
-        "others": [{"id": "U02", "end": "answered", "first_line": "Kortelę gausite pirmą dieną."}],
-    }
-    assert share["lt"]["not_found"] == 0 and share["lt"]["of"] == 1
+    rows, summary = not_found_share(answers, QUESTIONS)
+    assert summary["all"]["value"] == 0.5 and summary["all"]["n"] == 2
+    assert summary["all"]["others"] == [{"id": "U02", "end": "answered", "first_line": "Kortelę gausite pirmą dieną."}]
+    assert summary["all"]["criterion"] == ">= 0.90" and summary["all"]["verdict"] == "not met"
+    assert summary["lt"]["n"] == 1 and summary["lt"]["value"] == 0.0
+    assert [(r["id"], r["not_found"]) for r in rows] == [("U01", True), ("U02", False)]
 
 
-def test_a_first_run_answer_without_a_record_end_stops_the_measures_until_the_author_decides_how_it_counts():
-    refused = {"id": "Q01", "repetition": 1, "outcome": "refused", "end": None, "found": None}
-    with pytest.raises(UndecidedAnswers, match="Q01"):
-        source_hit_rate([refused], QUESTIONS, ITEMS)
-    with pytest.raises(UndecidedAnswers, match="Q01"):
-        not_found_share([refused], QUESTIONS)
+def test_a_question_not_covered_without_a_record_did_not_end_not_found_and_is_listed():
+    rows, summary = not_found_share([missing("U01")], QUESTIONS)
+    assert summary["all"]["value"] == 0.0
+    assert summary["all"]["others"] == [{"id": "U01", "end": "record missing", "first_line": "An answer."}]
 
 
-def test_the_times_are_of_the_second_and_third_runs():
-    answers = [answer("Q01", repetition=r) for r in (1, 2, 3)]
-    assert [a["repetition"] for a in timed_answers(answers)] == [2, 3]
+def test_nearest_rank_takes_the_value_at_the_rank_of_the_percentile_without_interpolation():
+    values = [100, 200, 300, 400, 500, 600, 700, 800, 900, 1000]
+    assert nearest_rank(values, 50) == 500
+    assert nearest_rank(values, 90) == 900
+    assert nearest_rank(values, 95) == 1000
+    assert nearest_rank([300, 100, 200], 50) == 200
+
+
+def test_an_answer_without_a_time_lies_above_every_value():
+    assert nearest_rank([100, None, 200, 300], 50) == 200
+    assert nearest_rank([100, None, 200, 300], 90) is None
+
+
+def timed(id, repetition, first, total, search=100, **more):
+    return answer(id, repetition, search_ms=search, first_words_ms=first, total_ms=total, **more)
+
+
+def test_the_time_criteria_are_shares_over_the_answerable_questions_of_runs_2_and_3():
+    answers = [
+        timed("Q01", 1, 99_000, 99_000),  # the first run is not timed
+        timed("Q01", 2, 3_000, 10_000),
+        timed("Q01", 3, 4_000, 20_000),
+        timed("Q02", 2, 5_000, 12_000),
+        timed("Q02", 3, 2_000, 21_000),
+        timed("U01", 2, 9_000, 9_000),  # not covered: apart
+    ]
+    rows, summary = times(answers, QUESTIONS)
+    answerable = summary["answerable"]["all"]
+    assert answerable["n"] == 4
+    assert answerable["first_words_within_4_s"]["value"] == 0.75
+    assert answerable["first_words_within_4_s"]["criterion"] == ">= 0.90"
+    assert answerable["first_words_within_4_s"]["verdict"] == "not met"
+    assert answerable["total_within_20_s"]["value"] == 0.75
+    assert answerable["percentiles"]["first_words_ms"] == {"p50": 3_000, "p90": 5_000, "p95": 5_000}
+    assert summary["answerable"]["lt"]["n"] == 2
+    not_covered = summary["not_covered"]["all"]
+    assert not_covered["n"] == 1 and "verdict" not in not_covered["first_words_within_4_s"]
+    assert [(r["id"], r["repetition"]) for r in rows] == [("Q01", 2), ("Q01", 3), ("Q02", 2), ("Q02", 3), ("U01", 2)]
+
+
+def test_an_answer_without_a_time_misses_the_threshold_and_is_counted_never_left_out():
+    answers = [
+        timed("Q01", 2, 1_000, 2_000),
+        missing("Q01", 3),
+        timed("Q02", 2, 1_000, 2_000, end="failed"),
+        {**answer("Q02", 3, end=None, found=None), "outcome": "refused", "accepted": False},
+    ]
+    rows, summary = times(answers, QUESTIONS)
+    answerable = summary["answerable"]["all"]
+    assert answerable["n"] == 4
+    assert answerable["first_words_within_4_s"]["value"] == 0.25
+    assert answerable["without_time"] == {"error": 0, "failed": 1, "stopped": 0, "record_missing": 1, "refused": 1}
+    assert answerable["refused"] == [{"id": "Q02", "repetition": 3}]
+    assert answerable["percentiles"]["total_ms"]["p50"] is None
