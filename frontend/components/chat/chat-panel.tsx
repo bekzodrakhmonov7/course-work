@@ -53,7 +53,7 @@ const NAMES_NO_PASSAGE = "This answer names no passage of the hub, so it may not
 
 function AssistantAvatar() {
   return (
-    <div className="w-8 h-8 bg-[#2563EB] rounded-lg flex items-center justify-center shrink-0">
+    <div className="w-8 h-8 bg-accent rounded-lg flex items-center justify-center shrink-0">
       <Icon name="auto_awesome" className="text-[16px] text-white" />
     </div>
   );
@@ -65,7 +65,7 @@ function TypingDots() {
       {[0, 150, 300].map((delay) => (
         <div
           key={delay}
-          className="w-2 h-2 bg-[#94A3B8] rounded-full animate-bounce"
+          className="w-2 h-2 bg-fg-subtle rounded-full animate-bounce"
           style={{ animationDelay: `${delay}ms` }}
         />
       ))}
@@ -76,11 +76,11 @@ function TypingDots() {
 function EmptyState() {
   return (
     <div className="flex flex-col items-center justify-center h-full text-center">
-      <div className="w-16 h-16 bg-[#EFF6FF] rounded-2xl flex items-center justify-center mb-4">
-        <Icon name="auto_awesome" className="text-[28px] text-[#2563EB]" />
+      <div className="w-16 h-16 bg-accent-subtle rounded-lg flex items-center justify-center mb-4">
+        <Icon name="auto_awesome" className="text-[28px] text-accent" />
       </div>
-      <h2 className="text-xl font-semibold text-[#0F172A] mb-2">How can I help you today?</h2>
-      <p className="text-sm text-[#64748B] max-w-md">
+      <h2 className="text-xl font-semibold text-fg mb-2">How can I help you today?</h2>
+      <p className="text-sm text-fg-muted max-w-md">
         Ask me anything about your knowledge base. I can search through your pages and attachments to find relevant
         information.
       </p>
@@ -92,10 +92,10 @@ function EmptyState() {
 function ClosedEmptyState({ icon }: { icon: string }) {
   return (
     <div className="flex flex-col items-center justify-center h-full text-center">
-      <div className="w-16 h-16 bg-[#F1F5F9] rounded-2xl flex items-center justify-center mb-4">
-        <Icon name={icon} className="text-[28px] text-[#64748B]" />
+      <div className="w-16 h-16 bg-surface-muted rounded-lg flex items-center justify-center mb-4">
+        <Icon name={icon} className="text-[28px] text-fg-muted" />
       </div>
-      <p className="text-sm text-[#64748B] max-w-md">Your earlier chats in this hub are still here to read.</p>
+      <p className="text-sm text-fg-muted max-w-md">Your earlier chats in this hub are still here to read.</p>
     </div>
   );
 }
@@ -114,7 +114,7 @@ function AnswerBody({ message, streaming }: { message: ChatMessagePublic; stream
   return (
     <div className="whitespace-pre-wrap break-words">
       {message.content}
-      <span className="inline-block w-[2px] h-[1em] bg-[#2563EB] ml-0.5 align-middle animate-pulse" />
+      <span className="inline-block w-[2px] h-[1em] bg-accent ml-0.5 align-middle animate-pulse" />
     </div>
   );
 }
@@ -175,7 +175,7 @@ export function ChatPanel({
   };
 
   return (
-    <div className="flex flex-col h-full bg-[#F8FAFC]">
+    <div className="flex flex-col h-full bg-surface-subtle">
       <div className="flex-1 overflow-y-auto px-6 py-6">
         {status === "loading" && (
           <div className="flex items-center justify-center h-full">
@@ -192,23 +192,23 @@ export function ChatPanel({
               {isAnswer(msg) && <AssistantAvatar />}
               <div className={`max-w-[80%] ${isUserMessage(msg) ? "" : "w-full"}`}>
                 <div
-                  className={`rounded-2xl px-5 py-3 text-sm leading-relaxed ${
+                  className={`rounded-lg px-5 py-3 text-sm leading-relaxed ${
                     isUserMessage(msg)
-                      ? "bg-[#2563EB] text-white"
-                      : "bg-white border border-[#E2E8F0] text-[#1E293B] chat-markdown"
+                      ? "bg-accent text-white"
+                      : "bg-white border border-line text-fg chat-markdown"
                   }`}
                 >
                   {isAnswer(msg) ? <AnswerBody message={msg} streaming={msg.id === streamingId} /> : msg.content}
                 </div>
                 {isAnswer(msg) && msg.sources && msg.sources.length > 0 && <SourceLinks sources={msg.sources} />}
                 {isAnswer(msg) && msg.grounded === false && (
-                  <p className="text-xs text-[#64748B] mt-2">{NAMES_NO_PASSAGE}</p>
+                  <p className="text-xs text-fg-muted mt-2">{NAMES_NO_PASSAGE}</p>
                 )}
-                {isAnswer(msg) && msg.model && <p className="text-xs text-[#64748B] mt-2">{modelLabel(msg.model)}</p>}
+                {isAnswer(msg) && msg.model && <p className="text-xs text-fg-muted mt-2">{modelLabel(msg.model)}</p>}
               </div>
               {isUserMessage(msg) && (
-                <div className="w-8 h-8 bg-[#F1F4FF] rounded-lg flex items-center justify-center shrink-0">
-                  <span className="text-xs font-semibold text-[#2563EB]">{initial}</span>
+                <div className="w-8 h-8 bg-surface-muted rounded-lg flex items-center justify-center shrink-0">
+                  <span className="text-xs font-semibold text-accent">{initial}</span>
                 </div>
               )}
             </div>
@@ -218,17 +218,17 @@ export function ChatPanel({
       </div>
 
       {error && (
-        <div className="border-t border-[#E2E8F0] px-6 py-3 shrink-0">
+        <div className="border-t border-line px-6 py-3 shrink-0">
           <div className="max-w-3xl mx-auto">
             <ErrorBanner message={error} />
-            {errorLocation && <p className="text-xs text-[#64748B] mt-2">{whereTheQuestionWent(errorLocation)}</p>}
+            {errorLocation && <p className="text-xs text-fg-muted mt-2">{whereTheQuestionWent(errorLocation)}</p>}
           </div>
         </div>
       )}
 
-      <div className="bg-white border-t border-[#E2E8F0] px-6 py-4 shrink-0">
+      <div className="bg-white border-t border-line px-6 py-4 shrink-0">
         {closedNote ? (
-          <p role="status" className="max-w-3xl mx-auto text-sm text-[#64748B] text-center">
+          <p role="status" className="max-w-3xl mx-auto text-sm text-fg-muted text-center">
             {closedNote}
           </p>
         ) : (
@@ -264,27 +264,27 @@ export function ChatPanel({
                 onKeyDown={handleKeyDown}
                 placeholder="Ask anything..."
                 rows={1}
-                className="w-full bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl px-4 py-3 pr-12 text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20 focus:border-[#2563EB] resize-none disabled:cursor-not-allowed disabled:opacity-60"
+                className="w-full bg-surface-subtle border border-line rounded-lg px-4 py-3 pr-12 text-sm text-fg placeholder:text-fg-subtle focus:outline-none focus:ring-2 focus:ring-accent/20 focus:border-accent resize-none disabled:cursor-not-allowed disabled:opacity-60"
                 style={{ minHeight: "48px", maxHeight: "200px" }}
               />
               <button
                 type="submit"
                 aria-label="Send"
                 disabled={!input.trim() || busy || !mayAsk || tooLong}
-                className="absolute right-2 bottom-2 p-2 bg-[#2563EB] text-white rounded-lg hover:bg-[#1D4ED8] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                className="absolute right-2 bottom-2 p-2 bg-accent text-white rounded-lg hover:bg-accent-hover disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
               >
                 <Icon name="arrow_upward" className="text-[16px]" />
               </button>
             </div>
             {questionMaxChars !== null && length * 10 >= questionMaxChars * COUNTED_FROM_TENTHS && (
-              <p className={`text-xs mt-1 text-right ${tooLong ? "text-[#DC2626]" : "text-[#475569]"}`}>
+              <p className={`text-xs mt-1 text-right ${tooLong ? "text-danger" : "text-fg-muted"}`}>
                 {tooLong && `A question can be at most ${questionMaxChars.toLocaleString("en-US")} characters long. `}
                 <span>{`${length.toLocaleString("en-US")} / ${questionMaxChars.toLocaleString("en-US")}`}</span>
               </p>
             )}
             {/* Only once the notice is known to be acknowledged: not while it is read, nor in place of it. */}
             {(!aiNotice || aiNotice.notice?.acknowledged) && (
-              <p className="text-xs text-[#475569] mt-2 text-center">
+              <p className="text-xs text-fg-muted mt-2 text-center">
                 AI answers may be wrong · Your questions are recorded
                 {policy && ` · ${WHERE_QUESTIONS_GO[policy]}`}
                 {aiNotice?.notice && (
@@ -293,7 +293,7 @@ export function ChatPanel({
                     <button
                       type="button"
                       onClick={() => setNoticeReopened(true)}
-                      className="font-medium text-[#2563EB] hover:underline"
+                      className="font-medium text-accent hover:underline"
                     >
                       Details
                     </button>

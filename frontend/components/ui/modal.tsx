@@ -101,25 +101,25 @@ export function Modal({ isOpen, onClose, title, size = "sm", children }: ModalPr
         if (e.target === e.currentTarget) onCloseRef.current();
       }}
       className={cn(
-        "m-auto w-[calc(100%-2rem)] rounded-2xl border border-[#C3C6D7]/50 bg-white p-0 shadow-2xl animate-modal-in",
-        "backdrop:bg-[#0B1C30]/40 backdrop:backdrop-blur-sm",
+        "m-auto w-[calc(100%-2rem)] rounded-lg border border-line bg-white p-0 shadow-overlay animate-modal-in",
+        "backdrop:bg-fg/30",
         PANEL_WIDTH[size]
       )}
     >
-      <div className="flex items-center justify-between px-5 py-3 border-b border-[#C3C6D7]/50">
-        <h2 id={titleId} className="text-base font-semibold text-[#0B1C30]">
+      <div className="flex items-center justify-between px-5 pt-4">
+        <h2 id={titleId} className="text-lg font-semibold text-fg">
           {title}
         </h2>
         <button
           type="button"
           aria-label="Close"
           onClick={onClose}
-          className="rounded-lg p-1.5 text-[#737686] hover:bg-[#F1F4FF] transition-colors"
+          className="flex h-7 w-7 items-center justify-center rounded-md text-fg-muted transition-colors hover:bg-surface-muted hover:text-fg"
         >
-          <Icon name="close" />
+          <Icon name="close" className="text-[18px]" />
         </button>
       </div>
-      <div ref={bodyRef} className="px-5 py-4">
+      <div ref={bodyRef} className="px-5 pb-5 pt-3">
         {children}
       </div>
     </dialog>

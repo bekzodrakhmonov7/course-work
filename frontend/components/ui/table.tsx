@@ -2,8 +2,8 @@ import { cn } from "@/lib/utils";
 
 export function Table({ children, className, label }: { children: React.ReactNode; className?: string; label?: string }) {
   return (
-    <div className={cn("w-full overflow-hidden rounded-lg border border-[#C3C6D7]", className)}>
-      <table aria-label={label} className="w-full border-collapse text-[13px]">
+    <div className={cn("w-full overflow-hidden rounded-lg border border-line", className)}>
+      <table aria-label={label} className="w-full border-collapse text-sm">
         {children}
       </table>
     </div>
@@ -11,11 +11,7 @@ export function Table({ children, className, label }: { children: React.ReactNod
 }
 
 export function Thead({ children }: { children: React.ReactNode }) {
-  return (
-    <thead className="bg-[#F2F3FF] text-[12px] font-bold uppercase tracking-wider text-[#737686]">
-      {children}
-    </thead>
-  );
+  return <thead className="border-b border-line bg-surface-subtle text-fg-muted">{children}</thead>;
 }
 
 export function Tbody({ children }: { children: React.ReactNode }) {
@@ -30,7 +26,7 @@ export function Tr({
   className?: string;
 }) {
   return (
-    <tr className={cn("border-b border-[#C3C6D7] transition-colors last:border-b-0 hover:bg-[#DCE9FF]", className)}>
+    <tr className={cn("border-b border-line transition-colors last:border-b-0 hover:bg-surface-subtle", className)}>
       {children}
     </tr>
   );
@@ -43,11 +39,7 @@ export function Th({
   children: React.ReactNode;
   className?: string;
 }) {
-  return (
-    <th className={cn("px-4 py-2.5 text-left font-bold", className)}>
-      {children}
-    </th>
-  );
+  return <th className={cn("h-9 px-3 text-left font-medium", className)}>{children}</th>;
 }
 
 export function Td({
@@ -56,10 +48,7 @@ export function Td({
   ...props
 }: React.TdHTMLAttributes<HTMLTableCellElement>) {
   return (
-    <td
-      className={cn("px-4 py-3 align-middle text-[#0B1C30]", className)}
-      {...props}
-    >
+    <td className={cn("px-3 py-2.5 align-middle text-fg", className)} {...props}>
       {children}
     </td>
   );

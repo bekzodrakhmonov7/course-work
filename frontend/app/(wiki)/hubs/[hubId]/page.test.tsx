@@ -38,25 +38,18 @@ function renderAsMember(role: HubRole) {
 }
 
 describe("HubDashboardPage", () => {
-  it("shows a viewer neither Settings nor New Page, but keeps the empty state", async () => {
+  // The chat and the hub's settings are in the sidebar, not on the hub's home.
+  it("shows a viewer no New Page, but keeps the empty state", async () => {
     renderAsMember("viewer");
 
     expect(await screen.findByText("No pages yet")).toBeTruthy();
-    expect(screen.queryByTitle("Hub settings")).toBeNull();
     expect(screen.queryByRole("button", { name: /new page/i })).toBeNull();
   });
 
-  it("links to the chat of this hub", async () => {
-    renderAsMember("viewer");
-
-    expect((await screen.findByTitle("Chat")).getAttribute("href")).toBe(`/hubs/${params.hubId}/chat`);
-  });
-
-  it("shows an editor New Page but not Settings", async () => {
-    renderAsMember("editor");
+  it.each(["editor", "admin"] as const)("shows a member with hub role %s New Page in the top bar and the empty state", async (role) => {
+    renderAsMember(role);
 
     expect(await screen.findByText("No pages yet")).toBeTruthy();
-    expect(screen.queryByTitle("Hub settings")).toBeNull();
     expect(screen.getAllByRole("button", { name: /new page/i })).toHaveLength(2);
   });
 
@@ -86,13 +79,5 @@ describe("HubDashboardPage", () => {
       "Guides",
       "Backend",
     ]);
-  });
-
-  it("shows a hub admin both Settings and New Page", async () => {
-    renderAsMember("admin");
-
-    expect(await screen.findByText("No pages yet")).toBeTruthy();
-    expect(screen.getByTitle("Hub settings")).toBeTruthy();
-    expect(screen.getAllByRole("button", { name: /new page/i })).toHaveLength(2);
   });
 });

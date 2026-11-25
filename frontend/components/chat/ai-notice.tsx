@@ -27,18 +27,18 @@ export function AiNoticePanel({
   return (
     <section
       aria-labelledby="ai-notice-title"
-      className="max-w-3xl mx-auto mb-3 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-5 py-4 text-sm text-[#0F172A]"
+      className="max-w-3xl mx-auto mb-3 rounded-lg border border-line bg-surface-subtle px-5 py-4 text-sm text-fg"
     >
       <h2 id="ai-notice-title" className="font-semibold mb-2">
         {notice.title}
       </h2>
-      <ul className="list-disc pl-5 space-y-1 text-[#334155]">
+      <ul className="list-disc pl-5 space-y-1 text-fg-muted">
         {notice.points.map((point) => (
           <li key={point}>{point}</li>
         ))}
       </ul>
       {error && (
-        <p role="alert" className="mt-2 text-[#DC2626]">
+        <p role="alert" className="mt-2 text-danger">
           {error}
         </p>
       )}

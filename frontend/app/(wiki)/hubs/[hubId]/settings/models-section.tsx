@@ -67,8 +67,8 @@ export function ModelsSection() {
   return (
     <Frame>
       <ErrorBanner message={sending.error} />
-      {readOnly && <p className="text-[13px] text-[#737686]">The models are not changed while the hub is archived.</p>}
-      <p className="text-[13px] text-[#737686]">
+      {readOnly && <p className="text-sm text-fg-muted">The models are not changed while the hub is archived.</p>}
+      <p className="text-sm text-fg-muted">
         The model policy and the embedding model were set when the hub was created, and nobody changes them.
       </p>
       <div className="grid gap-4 md:grid-cols-2">
@@ -92,10 +92,10 @@ export function ModelsSection() {
 
 function Frame({ children }: { children: React.ReactNode }) {
   return (
-    <section className="space-y-4 rounded-lg border border-[#C3C6D7] bg-white p-5">
+    <section className="space-y-4 rounded-lg border border-line bg-white p-5">
       <div>
-        <h2 className="text-xl font-semibold text-[#0B1C30]">Models</h2>
-        <p className="mt-1 text-[13px] text-[#737686]">
+        <h2 className="text-xl font-semibold text-fg">Models</h2>
+        <p className="mt-1 text-sm text-fg-muted">
           Which models answer the hub&apos;s questions and scan its text, and turn it into searchable form.
         </p>
       </div>

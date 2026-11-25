@@ -34,16 +34,15 @@ export default function PeriodOfRestoringPage() {
     <>
       <WikiTopbar
         breadcrumbs={[
-          { label: "Home", href: "/dashboard" },
-          { label: "Admin", href: "/admin/users" },
+          { label: "Administration", href: "/admin/users" },
           { label: "Period of restoring" },
         ]}
       />
       <main className="flex-1 overflow-y-auto px-6 py-6">
         <div className="mx-auto max-w-6xl">
           <div className="mb-6">
-            <h1 className="text-2xl font-semibold text-[#0B1C30]">Period of restoring</h1>
-            <p className="mt-1 text-[13px] text-[#737686]">
+            <h1 className="text-xl font-semibold text-fg">Period of restoring</h1>
+            <p className="mt-1 text-sm text-fg-muted">
               For how many days a deleted page can be restored before it is gone for good.
             </p>
           </div>
@@ -67,8 +66,8 @@ export default function PeriodOfRestoringPage() {
                 said={(days) => `A page deleted from now on can be restored for ${howMany(days, "day")}.`}
               />
               <div className="mb-4 mt-8">
-                <h2 className="text-lg font-semibold text-[#0B1C30]">Question records</h2>
-                <p className="mt-1 text-[13px] text-[#737686]">
+                <h2 className="text-lg font-semibold text-fg">Question records</h2>
+                <p className="mt-1 text-sm text-fg-muted">
                   For how many days the wiki keeps the record of a question, whatever the asker does with their chat
                   session.
                 </p>
@@ -125,7 +124,7 @@ function DaysForm(props: {
   }
 
   return (
-    <form onSubmit={onSubmit} noValidate className="max-w-md space-y-4 rounded-lg border border-[#C3C6D7] bg-white p-6">
+    <form onSubmit={onSubmit} noValidate className="max-w-md space-y-4 rounded-lg border border-line bg-white p-6">
       <ErrorBanner message={save.error} />
       <Input
         label={props.label}
@@ -137,7 +136,7 @@ function DaysForm(props: {
         hint={props.hint}
       />
       {saved !== null && (
-        <p role="status" className="text-sm text-[#0B1C30]">
+        <p role="status" className="text-sm text-fg">
           {props.said(saved)}
         </p>
       )}

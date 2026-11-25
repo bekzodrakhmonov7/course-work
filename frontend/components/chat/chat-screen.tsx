@@ -46,7 +46,6 @@ export function ChatScreen() {
     <>
       <WikiTopbar
         breadcrumbs={[
-          { label: "Home", href: "/dashboard" },
           { label: hub.name, href: `/hubs/${hubId}` },
           { label: "Chat" },
         ]}

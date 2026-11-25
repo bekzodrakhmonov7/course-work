@@ -47,7 +47,7 @@ function Unlock() {
   return (
     <SignedOutCard title={notValid ? "Link no longer valid" : "Sign in again"}>
       {notValid ? (
-        <p role="alert" className="w-full text-center text-sm text-[#0F172A]">
+        <p role="alert" className="w-full text-center text-sm text-fg">
           This link is no longer valid.
         </p>
       ) : (
@@ -56,7 +56,7 @@ function Unlock() {
         </div>
       )}
       <footer className="mt-6 text-center">
-        <Link href="/login" className="text-sm text-[#2563EB] font-bold hover:underline">
+        <Link href="/login" className="text-sm text-accent font-semibold hover:underline">
           Back to sign in
         </Link>
       </footer>

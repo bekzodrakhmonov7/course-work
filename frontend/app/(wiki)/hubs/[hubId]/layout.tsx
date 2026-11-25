@@ -25,7 +25,7 @@ export default function HubLayout({ children }: { children: ReactNode }) {
         {isArchived(activeHub) && (
           <p
             role="note"
-            className="flex shrink-0 items-center gap-2 border-b border-[#C3C6D7] bg-[#DBE1FF] px-4 py-2 text-[13px] font-medium text-[#434655]"
+            className="flex shrink-0 items-center gap-2 border-b border-line bg-accent-subtle px-4 py-2 text-sm font-medium text-fg-muted"
           >
             This hub was archived on {formatDate(activeHub.archived_at)} and is read-only.
           </p>
@@ -41,7 +41,7 @@ export default function HubLayout({ children }: { children: ReactNode }) {
     const retryable = hub.error.kind !== "not_found" && hub.error.kind !== "forbidden" && !malformed;
     return (
       <>
-        <WikiTopbar breadcrumbs={[{ label: "Home", href: "/dashboard" }]} />
+        <WikiTopbar breadcrumbs={[]} />
         <main className="flex-1 p-6">
           <ErrorBanner
             message={malformed ? "Hub not found" : hub.error.message}
@@ -54,7 +54,7 @@ export default function HubLayout({ children }: { children: ReactNode }) {
             }
           />
           {!retryable && (
-            <Link href="/dashboard" className="mt-4 inline-block text-sm font-medium text-[#2563EB] hover:underline">
+            <Link href="/dashboard" className="mt-4 inline-block text-sm font-medium text-accent hover:underline">
               Back to dashboard
             </Link>
           )}

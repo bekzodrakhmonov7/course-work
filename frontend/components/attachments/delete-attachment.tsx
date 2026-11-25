@@ -41,7 +41,7 @@ export function DeleteAttachment({ hubId, pageId, attachment, shownByThePage, on
         aria-label={label}
         title={label}
         onClick={() => setConfirming(true)}
-        className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[#565E74] hover:bg-[#FFDAD6] hover:text-[#BA1A1A] transition-colors"
+        className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-fg-muted hover:bg-danger-subtle hover:text-danger transition-colors"
       >
         <Icon name="delete" className="text-[20px]" />
       </button>
@@ -55,12 +55,12 @@ export function DeleteAttachment({ hubId, pageId, attachment, shownByThePage, on
           pendingLabel="Deleting..."
           errorFallback="Could not delete the attachment"
         >
-          <p className="text-sm text-[#434655]">
-            Deleting <span className="font-medium text-[#0B1C30]">{attachment.filename}</span> is final:{" "}
+          <p className="text-sm text-fg-muted">
+            Deleting <span className="font-medium text-fg">{attachment.filename}</span> is final:{" "}
             {versions === 1 ? "its 1 version is" : `its ${versions} versions are`} deleted with it and cannot be
             restored.
           </p>
-          <p className="text-sm text-[#434655]">
+          <p className="text-sm text-fg-muted">
             {shownByThePage
               ? "This page shows this attachment; it will be shown as unavailable."
               : "This page does not show this attachment."}

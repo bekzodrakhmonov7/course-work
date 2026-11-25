@@ -36,7 +36,6 @@ export default function DeletedPageReader() {
     <>
       <WikiTopbar
         breadcrumbs={[
-          { label: "Home", href: "/dashboard" },
           { label: hub.name, href: `/hubs/${hubId}` },
           { label: "Deleted pages", href: `/hubs/${hubId}/deleted-pages` },
           ...(deleted.status === "ready" ? [{ label: deleted.data.title }] : []),
@@ -65,13 +64,13 @@ export default function DeletedPageReader() {
               attachments={deleted.data.attachments.filter((attachment) => attachment.is_image)}
             >
               <header className="mb-4">
-                <h1 className="text-2xl font-bold text-[#0B1C30] mb-3">{deleted.data.title}</h1>
+                <h1 className="text-2xl font-semibold text-fg mb-3">{deleted.data.title}</h1>
                 {deleted.data.attachments.length > 0 && (
-                  <ul aria-label="Attachments" className="flex flex-wrap gap-2 text-[13px] text-[#434655]">
+                  <ul aria-label="Attachments" className="flex flex-wrap gap-2 text-sm text-fg-muted">
                     {deleted.data.attachments.map((attachment) => (
                       <li
                         key={attachment.id}
-                        className="inline-flex items-center rounded-md border border-[#C3C6D7] bg-[#F8F9FE] px-2 py-0.5"
+                        className="inline-flex items-center rounded-md border border-line bg-surface-subtle px-2 py-0.5"
                       >
                         {attachment.filename}
                       </li>
@@ -81,9 +80,9 @@ export default function DeletedPageReader() {
               </header>
             </PageContent>
             {deleted.data.child_pages.length > 0 && (
-              <aside className="w-56 shrink-0 overflow-y-auto border-l border-[#C3C6D7] p-3">
+              <aside className="w-56 shrink-0 overflow-y-auto border-l border-line p-3">
                 <nav aria-label="Pages under it">
-                  <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-[#737686]">
+                  <h3 className="mb-2 text-xs font-semibold text-fg-muted">
                     Pages under it
                   </h3>
                   <PagesComingBack hubId={hubId} pages={deleted.data.child_pages} />
@@ -104,7 +103,7 @@ function DeletedBar({ deleted, onRestore }: { deleted: DeletedPageRead; onRestor
     <div
       role="note"
       aria-label="Deleted page"
-      className="flex shrink-0 items-center gap-4 border-b border-[#C3C6D7] bg-[#DBE1FF] px-4 py-2 text-[13px] text-[#434655]"
+      className="flex shrink-0 items-center gap-4 border-b border-line bg-accent-subtle px-4 py-2 text-sm text-fg-muted"
     >
       <p className="min-w-0 flex-1">
         This page was deleted {deleted.deleted_with !== null && `with “${deleted.deleted_with}” `}by{" "}
@@ -124,15 +123,15 @@ function DeletedBar({ deleted, onRestore }: { deleted: DeletedPageRead; onRestor
 /** The pages that would come back, each opening the same way; one the reader may not restore is named, not linked. */
 function PagesComingBack({ hubId, pages }: { hubId: string; pages: DeletedPageInTree[] }) {
   return (
-    <ul className="space-y-1 text-[13px]">
+    <ul className="space-y-1 text-sm">
       {pages.map((page) => (
         <li key={page.id}>
           {page.may_restore ? (
-            <Link href={`/hubs/${hubId}/deleted-pages/${page.id}`} className="text-[#2563EB] hover:underline">
+            <Link href={`/hubs/${hubId}/deleted-pages/${page.id}`} className="text-accent hover:underline">
               {page.title}
             </Link>
           ) : (
-            <span className="text-[#737686]">{page.title}</span>
+            <span className="text-fg-muted">{page.title}</span>
           )}
           {page.child_pages.length > 0 && (
             <div className="ml-3 mt-1">

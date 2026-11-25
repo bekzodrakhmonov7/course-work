@@ -22,7 +22,7 @@ function renderDashboard(api: FakeApi) {
 
 /** Create a hub called `name` through the dialog, naming the user with `userId` its hub administrator. */
 async function createHub(name: string, userId: string) {
-  fireEvent.click((await screen.findAllByRole("button", { name: /Create Hub/ }))[0]);
+  fireEvent.click(await screen.findByRole("button", { name: /New hub/ }));
   await screen.findByRole("option", { name: /ann@example\.com/ });
   fireEvent.change(screen.getByLabelText("Hub Administrator"), { target: { value: userId } });
   fireEvent.change(screen.getByLabelText("Hub Name"), { target: { value: name } });
@@ -64,7 +64,7 @@ describe("DashboardPage: creating a hub", () => {
 });
 
 describe("DashboardPage: archived hubs", () => {
-  it("still lists an archived hub, marked Archived, and marks no other hub", async () => {
+  it("still lists an archived hub, in the group Archived below the others", async () => {
     const archived = fakeHub({ name: "Old projects", archived_at: "2026-11-17T09:30:00Z" });
     const live = fakeHub({ name: "Docs" });
     const { api, user } = signedInFakeApi({ hubs: [archived, live] });
@@ -72,10 +72,11 @@ describe("DashboardPage: archived hubs", () => {
 
     renderDashboard(api);
 
-    const archivedCard = (await screen.findByText("Old projects")).closest("a")!;
-    expect(archivedCard.getAttribute("href")).toBe(`/hubs/${archived.id}`);
-    expect(within(archivedCard).getByText("Archived")).toBeTruthy();
-    expect(within(screen.getByText("Docs").closest("a")!).queryByText("Archived")).toBeNull();
-    expect(screen.getAllByText("Archived")).toHaveLength(1);
+    const archivedRow = (await screen.findByText("Old projects")).closest("a")!;
+    expect(archivedRow.getAttribute("href")).toBe(`/hubs/${archived.id}`);
+    const archivedGroup = screen.getByRole("region", { name: "Archived hubs" });
+    expect(within(archivedGroup).getByText("Archived")).toBeTruthy();
+    expect(archivedGroup.contains(archivedRow)).toBe(true);
+    expect(archivedGroup.contains(screen.getByText("Docs"))).toBe(false);
   });
 });

@@ -57,8 +57,7 @@ export default function AdminUsersPage() {
     <>
       <WikiTopbar
         breadcrumbs={[
-          { label: "Home", href: "/dashboard" },
-          { label: "Admin", href: "/admin/users" },
+          { label: "Administration", href: "/admin/users" },
           { label: "Users" },
         ]}
         actions={
@@ -73,8 +72,8 @@ export default function AdminUsersPage() {
       <main className="flex-1 overflow-y-auto px-6 py-6">
         <div className="mx-auto max-w-6xl">
           <div className="mb-6">
-            <h1 className="text-2xl font-semibold text-[#0B1C30]">Users</h1>
-            <p className="mt-1 text-[13px] text-[#737686]">
+            <h1 className="text-xl font-semibold text-fg">Users</h1>
+            <p className="mt-1 text-sm text-fg-muted">
               Manage all platform users
             </p>
           </div>
@@ -82,7 +81,7 @@ export default function AdminUsersPage() {
           {invitedEmail && (
             <p
               role="status"
-              className="mb-4 rounded-lg border border-[#C3C6D7] bg-[#EFF4FF] px-4 py-3 text-[13px] text-[#0B1C30]"
+              className="mb-4 rounded-lg border border-line bg-surface-subtle px-4 py-3 text-sm text-fg"
             >
               Invitation sent to {invitedEmail}.
             </p>
@@ -113,11 +112,11 @@ export default function AdminUsersPage() {
                 {usersRes.data.map((u) => (
                   <Tr key={u.id}>
                     <Td>
-                      <span className="text-sm font-medium text-[#0B1C30]">
+                      <span className="text-sm font-medium text-fg">
                         {u.full_name || "(no name)"}
                       </span>
                     </Td>
-                    <Td className="text-[#434655]">{u.email}</Td>
+                    <Td className="text-fg-muted">{u.email}</Td>
                     <Td>
                       <Badge variant={u.role}>{GLOBAL_ROLE_LABELS[u.role]}</Badge>
                     </Td>
@@ -128,15 +127,15 @@ export default function AdminUsersPage() {
                         <Badge variant="inactive">Inactive</Badge>
                       )}
                     </Td>
-                    <Td className="text-[#434655]">{u.has_authenticator ? "Set up" : "Not set up"}</Td>
-                    <Td className="text-[#737686]">
+                    <Td className="text-fg-muted">{u.has_authenticator ? "Set up" : "Not set up"}</Td>
+                    <Td className="text-fg-muted">
                       {formatDate(u.created_at)}
                     </Td>
                     <Td className="text-right">
                       {canResetAuthenticator(user, u) && (
                         <button
                           onClick={() => setResetting(u)}
-                          className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-[#737686] transition-colors hover:bg-[#F1F4FF] hover:text-[#BA1A1A]"
+                          className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-fg-muted transition-colors hover:bg-surface-muted hover:text-danger"
                           title="Reset authenticator"
                         >
                           <Icon name="phonelink_erase" className="text-[18px]" />
@@ -144,7 +143,7 @@ export default function AdminUsersPage() {
                       )}
                       <button
                         onClick={() => setEditingUser(u)}
-                        className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-[#737686] transition-colors hover:bg-[#F1F4FF] hover:text-[#2563EB]"
+                        className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-fg-muted transition-colors hover:bg-surface-muted hover:text-accent"
                         title="Edit user"
                       >
                         <Icon name="edit" className="text-[18px]" />
@@ -203,14 +202,14 @@ function Badge({
   children: React.ReactNode;
 }) {
   const styles: Record<string, string> = {
-    admin: "bg-[#5B6CFF] text-white",
-    user: "bg-[#EFF4FF] text-[#434655]",
-    active: "bg-[#DBE1FF] text-[#2563EB]",
-    inactive: "bg-[#FFDAD6] text-[#BA1A1A]",
+    admin: "bg-accent-subtle text-accent-hover",
+    user: "bg-surface-muted text-fg-muted",
+    active: "bg-success-subtle text-success",
+    inactive: "bg-danger-subtle text-danger",
   };
   return (
     <span
-      className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[12px] font-semibold ${styles[variant]}`}
+      className={`inline-flex items-center rounded-sm px-1.5 py-0.5 text-xs font-medium ${styles[variant]}`}
     >
       {children}
     </span>
@@ -219,12 +218,12 @@ function Badge({
 
 function EmptyState() {
   return (
-    <div className="rounded-lg border border-[#C3C6D7] bg-white py-12 text-center">
+    <div className="rounded-lg border border-line bg-white py-12 text-center">
       <Icon
         name="group_off"
-        className="mx-auto mb-3 text-[40px] text-[#737686]"
+        className="mx-auto mb-3 text-[40px] text-fg-muted"
       />
-      <p className="text-sm text-[#737686]">No users yet.</p>
+      <p className="text-sm text-fg-muted">No users yet.</p>
     </div>
   );
 }
@@ -266,7 +265,7 @@ function InviteModal({
       disabled={!email.trim()}
       errorFallback="Failed to send the invitation"
     >
-      <p className="text-[13px] text-[#737686]">
+      <p className="text-sm text-fg-muted">
         The wiki emails this address a link that works once, for the invitation lifetime in force. The person
         chooses their own name and password.
       </p>
@@ -307,11 +306,11 @@ function ReactivateModal({
       pendingLabel="Reactivating..."
       errorFallback="Failed to reactivate the user"
     >
-      <p className="text-sm text-[#0B1C30]">
+      <p className="text-sm text-fg">
         {user.full_name ? `${user.full_name} (${user.email})` : user.email} is a deactivated user, so no invitation was
         sent. Reactivate them instead?
       </p>
-      <p className="text-[13px] text-[#737686]">
+      <p className="text-sm text-fg-muted">
         They sign in with the password they had and get back their global role and hub memberships. No email is sent.
       </p>
     </FormModal>
@@ -345,11 +344,11 @@ function ResetAuthenticatorModal({
       pendingLabel="Resetting..."
       errorFallback="Failed to reset the authenticator"
     >
-      <p className="text-sm text-[#0B1C30]">
+      <p className="text-sm text-fg">
         {user.full_name ? `${user.full_name} (${user.email})` : user.email} will sign in with the password alone, or set
         up an authenticator again if two-step sign-in is required.
       </p>
-      <p className="text-[13px] text-[#737686]">
+      <p className="text-sm text-fg-muted">
         Their authenticator stops working, and so do their recovery codes. Every browser asks them for a code again.
         They are told by email.
       </p>
@@ -396,7 +395,7 @@ function EditUserModal({
       pendingLabel="Saving..."
       errorFallback="Failed to update user"
     >
-      <p className="text-[13px] text-[#737686]">{user.email}</p>
+      <p className="text-sm text-fg-muted">{user.email}</p>
       <Input
         label="Full name"
         type="text"
@@ -421,7 +420,7 @@ function EditUserModal({
         disabled={locked}
       />
       {locked && (
-        <p className="flex items-start gap-1.5 text-[13px] text-[#737686]">
+        <p className="flex items-start gap-1.5 text-sm text-fg-muted">
           <Icon name="info" className="mt-0.5 text-[16px]" />
           {SELF_EDIT_HINT}
         </p>

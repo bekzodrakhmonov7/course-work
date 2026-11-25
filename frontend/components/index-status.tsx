@@ -43,12 +43,12 @@ const WRONG: IndexStatus[] = ["failed", "held", "rejected"];
  */
 export function IndexStatusPill({ status }: { status?: IndexStatusPublic | null }) {
   if (!status) return null;
-  const colours = WRONG.includes(status.state) ? "bg-[#FFDAD6] text-[#BA1A1A]" : "bg-[#DCE9FF] text-[#565E74]";
+  const colours = WRONG.includes(status.state) ? "bg-danger-subtle text-danger" : "bg-surface-muted text-fg-muted";
   return (
     <span
       data-testid="index-status"
       title={status.delayed ? "Delayed: the wiki keeps trying" : (status.reason ?? status.note ?? undefined)}
-      className={`inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-[12px] font-semibold ${colours}`}
+      className={`inline-flex shrink-0 items-center rounded-sm px-1.5 py-0.5 text-xs font-medium ${colours}`}
     >
       {READS[status.state]}
     </span>
@@ -71,12 +71,12 @@ export function IndexStatusNote({ status, onTryAgain }: IndexStatusNoteProps) {
   const tryAgain = useAsyncAction(async () => onTryAgain?.(), { fallback: "Could not try again" });
   if (status?.state === "held") {
     return (
-      <span className="text-[13px] text-[#434655]">
+      <span className="text-sm text-fg-muted">
         It matched{" "}
         {status.fragments.map((f, i) => (
           <span key={i}>
             {i > 0 && ", "}
-            <mark className="rounded bg-[#FFDAD6] px-0.5 text-[#BA1A1A]">{f.fragment}</mark>
+            <mark className="rounded bg-danger-subtle px-0.5 text-danger">{f.fragment}</mark>
           </span>
         ))}
         . A hub administrator approves or rejects it; a new version without it needs nobody.
@@ -85,7 +85,7 @@ export function IndexStatusNote({ status, onTryAgain }: IndexStatusNoteProps) {
   }
   if (status?.delayed) {
     return (
-      <span className="text-[13px] text-[#434655]">
+      <span className="text-sm text-fg-muted">
         Delayed: the wiki keeps trying.{" "}
         Saved{" "}
         <time dateTime={status.saved_at} title={parseApiDate(status.saved_at).toLocaleString()}>
@@ -98,19 +98,19 @@ export function IndexStatusNote({ status, onTryAgain }: IndexStatusNoteProps) {
   if (status?.state !== "failed") return null;
   return (
     <>
-      <span className="text-[13px] text-[#BA1A1A]">{status.reason}</span>
+      <span className="text-sm text-danger">{status.reason}</span>
       {onTryAgain && (
         <button
           type="button"
           disabled={tryAgain.pending}
           onClick={() => void tryAgain.run()}
-          className="shrink-0 rounded-md px-2 py-0.5 text-[13px] font-medium text-[#2563EB] hover:bg-[#DCE9FF] transition-colors disabled:opacity-60"
+          className="shrink-0 rounded-md px-2 py-0.5 text-sm font-medium text-accent hover:bg-surface-subtle transition-colors disabled:opacity-60"
         >
           {tryAgain.pending ? "Trying again..." : "Try again"}
         </button>
       )}
       {tryAgain.error && (
-        <span role="alert" className="text-[13px] text-[#BA1A1A]">
+        <span role="alert" className="text-sm text-danger">
           {tryAgain.error}
         </span>
       )}
@@ -127,9 +127,9 @@ export function ScanFragmentInContext({ fragment }: { fragment: ScanFragment }) 
   const before = at < 0 ? fragment.passage : fragment.passage.slice(0, at);
   const after = at < 0 ? "" : fragment.passage.slice(at + fragment.fragment.length);
   return (
-    <blockquote className="border-l-2 border-[#C3C6D7] pl-2 text-[13px] text-[#434655]">
+    <blockquote className="border-l-2 border-line pl-2 text-sm text-fg-muted">
       {before}
-      {at >= 0 && <mark className="rounded bg-[#FFDAD6] px-0.5 text-[#BA1A1A]">{fragment.fragment}</mark>}
+      {at >= 0 && <mark className="rounded bg-danger-subtle px-0.5 text-danger">{fragment.fragment}</mark>}
       {after}
     </blockquote>
   );

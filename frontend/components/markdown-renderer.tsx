@@ -53,12 +53,12 @@ function CodeBlock({ language, value }: CodeBlockProps) {
     <div className="relative group my-2">
       <button
         onClick={handleCopy}
-        className="absolute top-2 right-2 z-10 p-1.5 rounded-md bg-white/80 hover:bg-white border border-[#E2E8F0] shadow-sm opacity-0 group-hover:opacity-100 transition-opacity"
+        className="absolute top-2 right-2 z-10 p-1.5 rounded-md bg-white/80 hover:bg-white border border-line opacity-0 group-hover:opacity-100 transition-opacity"
         title="Copy code"
       >
         <Icon
           name={copied ? "check" : "content_copy"}
-          className={`text-[14px] ${copied ? "text-green-600" : "text-[#64748B]"}`}
+          className={`text-[14px] ${copied ? "text-success" : "text-fg-muted"}`}
         />
       </button>
       <SyntaxHighlighter
@@ -70,8 +70,8 @@ function CodeBlock({ language, value }: CodeBlockProps) {
           fontSize: "12px",
           lineHeight: "1.5",
           padding: "12px 16px",
-          backgroundColor: "#F8FAFC",
-          border: "1px solid #E2E8F0",
+          backgroundColor: "#fafafa",
+          border: "1px solid #e4e4e7",
           maxHeight: "400px",
           overflow: "auto",
         }}
@@ -230,7 +230,7 @@ export function MarkdownRenderer({
 
           return (
             <code
-              className="bg-[#F1F4FF] text-[#2563EB] px-1.5 py-0.5 rounded text-[12px] font-mono"
+              className="bg-surface-muted text-accent px-1.5 py-0.5 rounded text-[12px] font-mono"
               {...props}
             >
               {children}

@@ -152,8 +152,14 @@ describe("an archived hub", () => {
     expect(screen.queryByPlaceholderText("Page title")).toBeNull();
   });
 
-  it("keeps the members screen for a hub administrator, with the hub settings link on the hub", async () => {
-    renderInHub("admin", <HubDashboardPage />);
+  it("keeps the members screen for a hub administrator, with the hub settings link in the hub's sidebar", async () => {
+    renderInHub(
+      "admin",
+      <>
+        <WikiSidebar />
+        <HubDashboardPage />
+      </>
+    );
     expect(await screen.findByTitle("Hub settings")).toBeTruthy();
     cleanup();
 

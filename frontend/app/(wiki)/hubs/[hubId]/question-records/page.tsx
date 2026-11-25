@@ -79,7 +79,6 @@ export default function QuestionRecordsPage() {
     <>
       <WikiTopbar
         breadcrumbs={[
-          { label: "Home", href: "/dashboard" },
           { label: hub.name, href: `/hubs/${hubId}` },
           { label: "Question records" },
         ]}
@@ -88,8 +87,8 @@ export default function QuestionRecordsPage() {
         <div className="mx-auto max-w-6xl space-y-4">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
-              <h1 className="text-2xl font-semibold text-[#0B1C30]">Question records</h1>
-              <p className="mt-1 text-[13px] text-[#737686]">
+              <h1 className="text-xl font-semibold text-fg">Question records</h1>
+              <p className="mt-1 text-sm text-fg-muted">
                 Every question asked here and what the assistant answered, newest first. Who asked is never shown.
               </p>
             </div>
@@ -126,7 +125,7 @@ export default function QuestionRecordsPage() {
               <Spinner className="h-8 w-8" />
             </div>
           ) : records.data.total === 0 ? (
-            <p className="text-[13px] text-[#737686]">No question records.</p>
+            <p className="text-sm text-fg-muted">No question records.</p>
           ) : (
             <>
               <Table label="Question records">
@@ -150,7 +149,7 @@ export default function QuestionRecordsPage() {
                 </Tbody>
               </Table>
               <div className="flex items-center justify-between">
-                <p className="text-[13px] text-[#737686]">
+                <p className="text-sm text-fg-muted">
                   {`Page ${records.data.page} of ${records.data.pages}, ${howMany(records.data.total, "record")}`}
                 </p>
                 <div className="flex gap-2">
@@ -176,10 +175,10 @@ function RecordRows({ record, open, onToggle }: { record: QuestionRecordPublic; 
   return (
     <>
       <Tr>
-        <Td className="whitespace-nowrap text-[13px] text-[#434655]">
+        <Td className="whitespace-nowrap text-sm text-fg-muted">
           <time dateTime={record.asked_on}>{formatDay(record.asked_on)}</time>
         </Td>
-        <Td className="text-[13px] text-[#0B1C30]">
+        <Td className="text-sm text-fg">
           <button
             type="button"
             aria-expanded={open}
@@ -190,14 +189,14 @@ function RecordRows({ record, open, onToggle }: { record: QuestionRecordPublic; 
             {record.question}
           </button>
         </Td>
-        <Td className="text-[13px] text-[#434655]">{ended}</Td>
-        <Td className="text-[13px] text-[#434655]">{record.model ?? "—"}</Td>
+        <Td className="text-sm text-fg-muted">{ended}</Td>
+        <Td className="text-sm text-fg-muted">{record.model ?? "—"}</Td>
       </Tr>
       {open && (
         <Tr>
-          <Td colSpan={4} className="bg-[#F8F9FF]">
-            <section id={detailsId} aria-label={`Record of ${record.question}`} className="space-y-2 text-[13px] text-[#434655]">
-              <p className="whitespace-pre-wrap break-words text-sm text-[#0B1C30]">{record.answer}</p>
+          <Td colSpan={4} className="bg-surface">
+            <section id={detailsId} aria-label={`Record of ${record.question}`} className="space-y-2 text-sm text-fg-muted">
+              <p className="whitespace-pre-wrap break-words text-sm text-fg">{record.answer}</p>
               <p>
                 {`Model: ${record.model ?? "—"}`}
                 {record.provider && `, ${record.provider}, ${record.location ? LOCATIONS[record.location] : "—"}`}

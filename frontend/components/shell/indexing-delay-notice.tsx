@@ -34,7 +34,7 @@ export function IndexingDelayNotice() {
   return (
     <Link
       href="/admin/indexing"
-      className="flex items-center gap-2 border-b border-[#C3C6D7] bg-[#FFDAD6] px-6 py-2 text-sm text-[#BA1A1A] hover:underline"
+      className="flex items-center gap-2 border-b border-line bg-danger-subtle px-6 py-2 text-sm text-danger hover:underline"
     >
       <Icon name="warning" className="text-[16px]" />
       <span>{`Indexing has been delayed for longer than ${overviewRes.data.delay_notice_minutes} minutes.`}</span>

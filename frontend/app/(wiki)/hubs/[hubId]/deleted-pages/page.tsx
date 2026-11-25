@@ -35,7 +35,6 @@ export default function DeletedPagesPage() {
     <>
       <WikiTopbar
         breadcrumbs={[
-          { label: "Home", href: "/dashboard" },
           { label: hub.name, href: `/hubs/${hubId}` },
           { label: "Deleted pages" },
         ]}
@@ -43,8 +42,8 @@ export default function DeletedPagesPage() {
       <main className="flex-1 overflow-y-auto px-6 py-6">
         <div className="mx-auto max-w-5xl space-y-4">
           <div>
-            <h1 className="text-2xl font-semibold text-[#0B1C30]">Deleted pages</h1>
-            <p className="mt-1 text-[13px] text-[#737686]">
+            <h1 className="text-xl font-semibold text-fg">Deleted pages</h1>
+            <p className="mt-1 text-sm text-fg-muted">
               {mayRestore ? "A deleted page comes back with the pages that went with it." : NOT_RESTORED_WHILE_ARCHIVED}
             </p>
           </div>
@@ -55,19 +54,19 @@ export default function DeletedPagesPage() {
               <Spinner className="h-8 w-8" />
             </div>
           ) : deleted.data.length === 0 ? (
-            <p className="text-[13px] text-[#737686]">No deleted pages.</p>
+            <p className="text-sm text-fg-muted">No deleted pages.</p>
           ) : (
-            <ul className="divide-y divide-[#C3C6D7] rounded-lg border border-[#C3C6D7] bg-white">
+            <ul className="divide-y divide-line rounded-lg border border-line bg-white">
               {deleted.data.map((entry) => (
                 <li key={entry.id} aria-label={entry.title} className="flex items-center gap-4 px-5 py-3">
                   <div className="min-w-0 flex-1">
                     <Link
                       href={`/hubs/${hubId}/deleted-pages/${entry.id}`}
-                      className="block truncate text-sm font-medium text-[#0B1C30] hover:text-[#2563EB] hover:underline"
+                      className="block truncate text-sm font-medium text-fg hover:text-accent hover:underline"
                     >
                       {entry.title}
                     </Link>
-                    <p className="text-[12px] text-[#737686]">
+                    <p className="text-[12px] text-fg-muted">
                       Deleted {entry.deleted_with !== null && `with “${entry.deleted_with}” `}by{" "}
                       {displayName(entry.deleted_by)} on {formatDate(entry.deleted_at)} ·{" "}
                       {pagesUnderSays(entry.pages_under)} ·{daysLeftSays(daysLeft(entry.restorable_until))}, until{" "}

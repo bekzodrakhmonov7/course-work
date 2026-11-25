@@ -54,8 +54,8 @@ export function PagePicker({
     return (
       <label
         className={cn(
-          "flex items-center gap-2 rounded px-1.5 py-1 text-[13px] min-w-0",
-          isDisabled ? "text-[#C3C6D7]" : "text-[#0B1C30] hover:bg-[#EAEDFF] cursor-pointer"
+          "flex items-center gap-2 rounded px-1.5 py-1 text-sm min-w-0",
+          isDisabled ? "text-line" : "text-fg hover:bg-surface-muted cursor-pointer"
         )}
         title={label}
       >
@@ -65,14 +65,14 @@ export function PagePicker({
           checked={chosen === id}
           disabled={isDisabled}
           onChange={() => setChosen(id)}
-          className="accent-[#2563EB] shrink-0"
+          className="accent-accent shrink-0"
         />
         <span className="truncate">{label}</span>
         {/* The space makes the radio's name "<title> (current place)"; on screen the flex gap sets the two apart. */}
         {id === current && (
           <>
             {" "}
-            <span className="shrink-0 text-[11px] text-[#737686]">(current place)</span>
+            <span className="shrink-0 text-[11px] text-fg-muted">(current place)</span>
           </>
         )}
       </label>

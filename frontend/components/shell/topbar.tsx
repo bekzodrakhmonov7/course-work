@@ -9,29 +9,22 @@ export function WikiTopbar({
   actions?: React.ReactNode;
 }) {
   return (
-    <header className="flex h-12 shrink-0 items-center justify-between border-b border-[#C3C6D7] bg-white px-4">
-      <nav className="flex items-center gap-2 text-[13px] text-[#737686]">
+    <header className="flex h-12 shrink-0 items-center justify-between gap-4 border-b border-line bg-white px-5">
+      <nav className="flex min-w-0 items-center gap-1.5 text-sm text-fg-muted">
         {breadcrumbs.map((crumb, i) => (
-          <span key={i} className="flex items-center gap-2">
-            {i > 0 && <Icon name="chevron_right" className="text-sm text-[#737686]" />}
+          <span key={i} className="flex min-w-0 items-center gap-1.5">
+            {i > 0 && <Icon name="chevron_right" className="text-[16px] text-fg-subtle" />}
             {crumb.href ? (
-              <Link
-                href={crumb.href}
-                className="hover:text-[#2563EB] transition-colors"
-              >
+              <Link href={crumb.href} className="truncate transition-colors hover:text-fg">
                 {crumb.label}
               </Link>
             ) : (
-              <span className="text-[#0B1C30] font-medium truncate max-w-[200px]">
-                {crumb.label}
-              </span>
+              <span className="max-w-[240px] truncate font-medium text-fg">{crumb.label}</span>
             )}
           </span>
         ))}
       </nav>
-      <div className="flex items-center gap-2">
-        {actions && <div className="flex items-center gap-1">{actions}</div>}
-      </div>
+      {actions && <div className="flex shrink-0 items-center gap-1.5">{actions}</div>}
     </header>
   );
 }

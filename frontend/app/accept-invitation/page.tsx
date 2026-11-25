@@ -48,7 +48,7 @@ function AcceptInvitation() {
   if (notValid) {
     return (
       <SignedOutCard title="Invitation no longer valid">
-        <p role="alert" className="w-full text-center text-sm text-[#0F172A]">
+        <p role="alert" className="w-full text-center text-sm text-fg">
           This invitation is no longer valid. Ask a system administrator for a new one.
         </p>
       </SignedOutCard>
@@ -87,7 +87,7 @@ function AcceptInvitation() {
         <Button
           type="submit"
           size="lg"
-          className="w-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white shadow-sm active:scale-[0.98]"
+          className="w-full bg-accent hover:bg-accent-hover text-white"
           disabled={submit.pending}
         >
           {submit.pending ? (

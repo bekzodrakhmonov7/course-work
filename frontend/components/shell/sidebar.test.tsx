@@ -10,11 +10,11 @@ import { WikiProviders } from "./wiki-providers";
 // The sidebar derives everything from the route; New Page navigates through the router.
 const params: { hubId?: string; pageId?: string } = {};
 // The hub's chat sessions are listed only on its chat page.
-const route = { onChat: false };
+const route: { onChat: boolean; path?: string } = { onChat: false };
 const push = vi.fn();
 vi.mock("next/navigation", () => ({
   useParams: () => params,
-  usePathname: () => (params.hubId ? `/hubs/${params.hubId}${route.onChat ? "/chat" : ""}` : "/dashboard"),
+  usePathname: () => route.path ?? (params.hubId ? `/hubs/${params.hubId}${route.onChat ? "/chat" : ""}` : "/dashboard"),
   useRouter: () => ({ push, replace: vi.fn(), back: vi.fn() }),
   useSearchParams: () => new URLSearchParams(),
 }));
@@ -26,7 +26,14 @@ afterEach(() => {
   delete params.hubId;
   delete params.pageId;
   route.onChat = false;
+  delete route.path;
+  sessionStorage.clear();
 });
+
+/** Open the switcher at the top of the sidebar, which lists the hubs. */
+async function openSwitcher() {
+  fireEvent.click(await screen.findByRole("button", { name: /^Switch hub/ }));
+}
 
 /**
  * The sidebar as a plain user with hub role `role` in the hub "Docs" sees it inside that hub;
@@ -93,84 +100,86 @@ describe("WikiSidebar", () => {
     expect(screen.queryByTitle("Users")).toBeNull();
   });
 
-  it("links a system administrator to the hub directory, and a plain user to nothing of the kind", async () => {
-    const { api } = signedInFakeApi({ currentUser: fakeUser({ role: "admin" }) });
+  /** The sidebar of a system administrator at `path`, outside any hub. */
+  function renderAsSystemAdministrator(path: string) {
+    route.path = path;
+    const { api } = signedInFakeApi({ currentUser: fakeUser({ role: "admin" }), hubs: [fakeHub({ name: "Docs" })] });
     renderWithApi(
       <WikiProviders>
         <WikiSidebar />
       </WikiProviders>,
       api
     );
+  }
 
-    const link = await screen.findByTitle("Hub directory");
-    expect(link.getAttribute("href")).toBe("/admin/hubs");
-    expect(link.textContent).toContain("Hub directory");
+  it("leads a system administrator to the administration from the list of hubs and from inside a hub", async () => {
+    renderAsSystemAdministrator("/dashboard");
+    expect((await screen.findByTitle("Administration")).getAttribute("href")).toBe("/admin/users");
 
     cleanup();
-    localStorage.clear();
-    renderSidebar(null);
+    const hub = fakeHub({ name: "Docs" });
+    params.hubId = hub.id;
+    route.path = `/hubs/${hub.id}`;
+    const { api, user } = signedInFakeApi({ currentUser: fakeUser({ role: "admin" }), hubs: [hub] });
+    api.state.members.push(fakeMembership(hub.id, user.id, "viewer"));
+    renderWithApi(
+      <WikiProviders>
+        <WikiSidebar />
+      </WikiProviders>,
+      api
+    );
+    expect(await screen.findByText("No pages yet")).toBeTruthy();
+    expect(screen.getByTitle("Administration").getAttribute("href")).toBe("/admin/users");
+  });
 
-    expect(await screen.findByTitle("Docs")).toBeTruthy();
+  it("shows the administration's screens only inside it", async () => {
+    renderAsSystemAdministrator("/dashboard");
+    expect(await screen.findByTitle("Administration")).toBeTruthy();
     expect(screen.queryByTitle("Hub directory")).toBeNull();
-  });
-
-  it("links a system administrator to the period of restoring, and a hub administrator to nothing of the kind", async () => {
-    const { api } = signedInFakeApi({ currentUser: fakeUser({ role: "admin" }) });
-    renderWithApi(
-      <WikiProviders>
-        <WikiSidebar />
-      </WikiProviders>,
-      api
-    );
-
-    expect((await screen.findByTitle("Period of restoring")).getAttribute("href")).toBe("/admin/period-of-restoring");
-    expect(screen.getByTitle("Link lifetimes").getAttribute("href")).toBe("/admin/link-lifetimes");
 
     cleanup();
-    localStorage.clear();
-    renderSidebar("admin");
-
-    expect(await screen.findByTitle("Docs")).toBeTruthy();
-    expect(screen.queryByTitle("Period of restoring")).toBeNull();
-    expect(screen.queryByTitle("Link lifetimes")).toBeNull();
+    renderAsSystemAdministrator("/admin/indexing");
+    for (const [title, href] of [
+      ["Users", "/admin/users"],
+      ["Hub directory", "/admin/hubs"],
+      ["Two-step sign-in", "/admin/two-step-sign-in"],
+      ["Security events", "/admin/security-events"],
+      ["Link lifetimes", "/admin/link-lifetimes"],
+      ["Indexing", "/admin/indexing"],
+      ["Providers", "/admin/providers"],
+      ["Period of restoring", "/admin/period-of-restoring"],
+      ["Usage", "/admin/usage"],
+    ]) {
+      const link = screen.getAllByTitle(title).find((el) => el.tagName === "A")!;
+      expect(link.getAttribute("href")).toBe(href);
+    }
+    expect(screen.getAllByTitle("Indexing").find((el) => el.tagName === "A")!.getAttribute("aria-current")).toBe("page");
   });
 
-  it("links a system administrator to the indexing overview, and a hub administrator to nothing of the kind", async () => {
-    const { api } = signedInFakeApi({ currentUser: fakeUser({ role: "admin" }) });
-    renderWithApi(
-      <WikiProviders>
-        <WikiSidebar />
-      </WikiProviders>,
-      api
-    );
-
-    expect((await screen.findByTitle("Indexing")).getAttribute("href")).toBe("/admin/indexing");
+  it("leads back from the administration to the place one came from, or to all hubs", async () => {
+    renderAsSystemAdministrator("/admin/users");
+    expect((await screen.findByText("Back to All hubs")).closest("a")!.getAttribute("href")).toBe("/dashboard");
 
     cleanup();
-    localStorage.clear();
-    renderSidebar("admin");
-
-    expect(await screen.findByTitle("Docs")).toBeTruthy();
-    expect(screen.queryByTitle("Indexing")).toBeNull();
+    sessionStorage.setItem("wiki_return_to", JSON.stringify({ href: "/hubs/h1/pages/p1", label: "First week" }));
+    renderAsSystemAdministrator("/admin/users");
+    expect((await screen.findByText("Back to First week")).closest("a")!.getAttribute("href")).toBe("/hubs/h1/pages/p1");
   });
 
-  it("links a system administrator to the providers, and a hub administrator to nothing of the kind", async () => {
-    const { api } = signedInFakeApi({ currentUser: fakeUser({ role: "admin" }) });
-    renderWithApi(
-      <WikiProviders>
-        <WikiSidebar />
-      </WikiProviders>,
-      api
-    );
-
-    expect((await screen.findByTitle("Providers")).getAttribute("href")).toBe("/admin/providers");
-
-    cleanup();
-    localStorage.clear();
+  it("gives a hub administrator who is no system administrator the hub's settings and no administration", async () => {
     renderSidebar("admin");
 
-    expect(await screen.findByTitle("Docs")).toBeTruthy();
-    expect(screen.queryByTitle("Providers")).toBeNull();
+    expect((await screen.findByTitle("Hub settings")).getAttribute("href")).toBe(`/hubs/${params.hubId}/settings`);
+    expect(screen.queryByTitle("Administration")).toBeNull();
+    await openSwitcher();
+    expect(screen.queryByText("Administration")).toBeNull();
+  });
+
+  it("gives an editor no hub settings", async () => {
+    renderSidebar("editor");
+
+    expect(await screen.findByText("No pages yet")).toBeTruthy();
+    expect(screen.queryByTitle("Hub settings")).toBeNull();
   });
 
   it("offers the chat of the hub one is in, and no chat outside a hub", async () => {
@@ -183,7 +192,7 @@ describe("WikiSidebar", () => {
     delete params.hubId;
     renderSidebar(null);
 
-    expect(await screen.findByTitle("Docs")).toBeTruthy();
+    expect(await screen.findByTitle("Hubs")).toBeTruthy();
     expect(screen.queryByTitle("Chat")).toBeNull();
   });
 
@@ -247,7 +256,7 @@ describe("WikiSidebar", () => {
     });
   });
 
-  it("marks an archived hub Archived in the list of hubs, and no other hub", async () => {
+  it("lists an archived hub in the switcher, under Archived, after the other hubs", async () => {
     const archived = fakeHub({ name: "Old projects", archived_at: "2026-11-17T09:30:00Z" });
     const live = fakeHub({ name: "Docs" });
     const { api, user } = signedInFakeApi({ hubs: [archived, live] });
@@ -259,19 +268,21 @@ describe("WikiSidebar", () => {
       api
     );
 
+    await openSwitcher();
     // The archived hub is still listed and still opens.
     const archivedLink = await screen.findByTitle("Old projects (archived)");
     expect(archivedLink.getAttribute("href")).toBe(`/hubs/${archived.id}`);
-    expect(archivedLink.textContent).toContain("Old projects");
-    expect(archivedLink.textContent).toContain("Archived");
-    expect((await screen.findByTitle("Docs")).textContent).not.toContain("Archived");
-    expect(screen.getAllByText("Archived")).toHaveLength(1);
+    const heading = screen.getByText("Archived");
+    const docs = screen.getByTitle("Docs");
+    // Document order: the live hub, the heading, then the archived hub.
+    expect(docs.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(heading.compareDocumentPosition(archivedLink) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("has no New Page outside a hub", async () => {
     renderSidebar(null);
 
-    expect(await screen.findByTitle("Docs")).toBeTruthy();
+    expect(await screen.findByTitle("Hubs")).toBeTruthy();
     expect(screen.queryByTitle("New Page")).toBeNull();
   });
 
