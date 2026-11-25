@@ -164,8 +164,8 @@ async def test_the_user_is_emailed_that_the_authenticator_was_moved_and_it_is_re
 
     [email] = mailer.sent
     assert email.to == "nina@example.com"
-    assert email.subject == "Your authenticator at Course Work Wiki was moved to another device"
-    assert "Your authenticator at Course Work Wiki was moved to another device" in email.text
+    assert email.subject == "Your authenticator at Wiki was moved to another device"
+    assert "Your authenticator at Wiki was moved to another device" in email.text
     assert "If this was not you, tell a system administrator." in email.text
     assert "If this was not you, tell a system administrator." in email.html
     assert all(secret not in email.text + email.html for secret in (new_secret, *new_codes))
@@ -244,7 +244,7 @@ async def test_the_user_is_emailed_that_the_authenticator_was_turned_off_and_it_
 
     [email] = mailer.sent
     assert email.to == "nina@example.com"
-    assert email.subject == "The authenticator of your account at Course Work Wiki was turned off"
+    assert email.subject == "The authenticator of your account at Wiki was turned off"
     assert "From now on, signing in asks for your password only." in email.text
     assert "If this was not you, tell a system administrator." in email.text
     assert "If this was not you, tell a system administrator." in email.html

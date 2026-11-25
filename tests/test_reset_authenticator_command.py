@@ -23,7 +23,7 @@ async def id_of(client: WikiClient, email: str) -> str:
 
 
 async def run_command(client: WikiClient, email: str) -> str:
-    return await reset_authenticator(client.sessions, email, mailer=client.mailer, wiki_name="Course Work Wiki")
+    return await reset_authenticator(client.sessions, email, mailer=client.mailer, wiki_name="Wiki")
 
 
 async def test_the_command_resets_the_only_system_administrators_authenticator_and_the_password_alone_signs_in(
@@ -80,7 +80,7 @@ async def test_the_user_is_emailed_as_after_a_system_administrators_reset_and_it
 
     [email] = mailer.sent
     assert email.to == "nina@example.com"
-    assert email.subject == "A system administrator reset the authenticator of your account at Course Work Wiki"
+    assert email.subject == "A system administrator reset the authenticator of your account at Wiki"
     assert "The authenticator and the recovery codes you had no longer work." in email.text
     [reset] = await security_events(client, type="authenticator_reset")
     assert (reset["actor"], reset["object_id"], reset["details"], reset["source_address"]) == (

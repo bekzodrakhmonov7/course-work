@@ -18,7 +18,7 @@ export function SignedOutCard({
           <div className="w-16 h-16 bg-[#2563EB] rounded-full flex items-center justify-center mb-4 mx-auto overflow-hidden">
             <Image
               src="/logo.svg"
-              alt="Course Work"
+              alt="Wiki"
               width={40}
               height={40}
               className="object-contain brightness-0 invert"

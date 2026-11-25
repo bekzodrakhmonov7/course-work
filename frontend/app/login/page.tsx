@@ -123,7 +123,7 @@ function Login() {
 
   if (recoveryCodesLeft !== null) {
     return (
-      <SignedOutCard title="Sign in to Course Work" subtitle="Continue your knowledge journey">
+      <SignedOutCard title="Sign in to Wiki" subtitle="Continue your knowledge journey">
         <div className="w-full space-y-4">
           <p role="status" className="text-center text-sm text-[#0F172A]">
             You signed in with a recovery code.{" "}
@@ -143,7 +143,7 @@ function Login() {
   }
 
   return (
-    <SignedOutCard title="Sign in to Course Work" subtitle="Continue your knowledge journey">
+    <SignedOutCard title="Sign in to Wiki" subtitle="Continue your knowledge journey">
       <form onSubmit={handleSubmit} noValidate className="w-full space-y-4">
         {note && !submit.error && (
           <p role="status" className="text-center text-sm text-[#0F172A]">

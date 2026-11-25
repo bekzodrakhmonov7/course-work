@@ -103,7 +103,7 @@ async def test_the_user_is_emailed_that_a_recovery_code_was_used_and_how_many_ar
 
     [email] = mailer.sent
     assert email.to == "nina@example.com"
-    assert email.subject == "A recovery code was used to sign in to your account at Course Work Wiki"
+    assert email.subject == "A recovery code was used to sign in to your account at Wiki"
     assert "9 recovery codes are left." in email.text and "9 recovery codes are left." in email.html
     assert "If this was not you, tell a system administrator." in email.text
     assert all(code not in email.text + email.html for code in codes)

@@ -8,7 +8,7 @@ import "@fontsource-variable/material-symbols-outlined/fill.css";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Course Work - Knowledge Management Wiki",
+  title: "Wiki",
   description: "A collaborative knowledge management platform",
 };
 

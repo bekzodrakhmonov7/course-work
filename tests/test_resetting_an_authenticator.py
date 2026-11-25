@@ -116,7 +116,7 @@ async def test_the_user_is_emailed_that_a_system_administrator_reset_their_authe
 
     [email] = mailer.sent
     assert email.to == "nina@example.com"
-    assert email.subject == "A system administrator reset the authenticator of your account at Course Work Wiki"
+    assert email.subject == "A system administrator reset the authenticator of your account at Wiki"
     assert "The authenticator and the recovery codes you had no longer work." in email.text
     assert "If this was not you, tell a system administrator." in email.text
     assert "If this was not you, tell a system administrator." in email.html

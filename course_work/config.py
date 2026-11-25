@@ -31,7 +31,7 @@ class Settings(BaseSettings):
     # A refused value is never shown in the refusal: it may be a secret.
     model_config = SettingsConfigDict(env_file=".env", env_prefix="WIKI_", extra="ignore", hide_input_in_errors=True)
 
-    app_name: str = "Course Work Wiki"
+    app_name: str = "Wiki"
     environment: str = "development"
     # The Postgres started by `docker compose -f compose.development.yaml up`. 127.0.0.1 and not
     # localhost: the port is published on IPv4 only, and on Windows every new connection
@@ -68,7 +68,7 @@ class Settings(BaseSettings):
     smtp_tls: Literal["none", "starttls", "tls"] = "none"
     smtp_timeout_seconds: float = 10
     # The address the wiki's emails come from.
-    mail_from: str = "Course Work Wiki <wiki@localhost>"
+    mail_from: str = "Wiki <wiki@localhost>"
     # Where people reach the wiki in a browser: the frontend's address. Links in
     # emails are built on it.
     public_url: str = "http://localhost:3000"

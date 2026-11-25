@@ -45,12 +45,12 @@ async def test_inviting_an_address_emails_it_one_link_naming_the_sender_and_the_
     assert response.status_code == 201, response.text
     (email,) = mailer.sent
     assert email.to == "new@example.com"
-    assert "Course Work Wiki" in email.subject
+    assert "Wiki" in email.subject
     link = link_in(email.text)
     # The wiki's public address is fixed for tests in conftest.py.
     assert link.startswith("https://wiki.example.test/accept-invitation?token=")
     for body in (email.text, email.html):
-        assert "Course Work Wiki" in body
+        assert "Wiki" in body
         assert "Root Admin" in body
         # 72 hours after NOW.
         assert "20 November 2026, 09:30 UTC" in body

@@ -1107,7 +1107,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
   };
   const authenticatorSetUpOf = (user: UserPublic): AuthenticatorSetUp => {
     const secret = state.authenticatorSecret;
-    const account = encodeURIComponent(`Course Work Wiki:${user.email}`);
+    const account = encodeURIComponent(`Wiki:${user.email}`);
     return { secret, otpauth_uri: `otpauth://totp/${account}?secret=${secret}&issuer=Course%20Work%20Wiki` };
   };
   // As the backend does: letter case and separators, as typed, do not matter.

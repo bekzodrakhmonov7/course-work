@@ -180,7 +180,7 @@ export function WikiSidebar() {
           <Link href="/dashboard" className={cn(collapsed && "hidden")}>
             <Image
               src="/logo.svg"
-              alt="Course Work"
+              alt="Wiki"
               width={40}
               height={40}
               className="object-contain"
@@ -193,7 +193,7 @@ export function WikiSidebar() {
             >
               <Image
                 src="/logo.svg"
-                alt="Course Work"
+                alt="Wiki"
                 width={24}
                 height={24}
                 className="object-contain"

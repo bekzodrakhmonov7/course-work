@@ -1,4 +1,4 @@
-# Course Work Wiki
+# Wiki
 
 A Confluence-like knowledge base: people organise pages into hubs, keep every edit as a version, attach files, and ask a chat assistant questions grounded in hub content.
 

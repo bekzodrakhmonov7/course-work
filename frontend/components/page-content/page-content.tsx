@@ -46,10 +46,6 @@ export function PageContent({ html, hubId, pageId, attachments, children, belowB
           </div>
 
           {belowBody}
-
-          <footer className="mt-8 pt-4 border-t border-[#C3C6D7] flex justify-between items-center text-sm text-[#737686]">
-            <span>&copy; 2024 Course Work</span>
-          </footer>
         </div>
       </article>
 

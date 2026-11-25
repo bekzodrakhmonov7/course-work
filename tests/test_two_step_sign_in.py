@@ -72,8 +72,8 @@ async def test_beginning_set_up_answers_with_the_secret_and_an_address_naming_th
     assert len(secret) == 32
     address = urlsplit(response.json()["otpauth_uri"])
     assert (address.scheme, address.netloc) == ("otpauth", "totp")
-    assert unquote(address.path) == "/Course Work Wiki:nina@example.com"
-    assert parse_qs(address.query) == {"secret": [secret], "issuer": ["Course Work Wiki"]}
+    assert unquote(address.path) == "/Wiki:nina@example.com"
+    assert parse_qs(address.query) == {"secret": [secret], "issuer": ["Wiki"]}
 
 
 async def test_beginning_set_up_needs_the_right_password_and_a_wrong_one_counts_as_a_failed_sign_in(client):
@@ -136,8 +136,8 @@ async def test_the_user_is_emailed_that_an_authenticator_was_set_up_and_it_is_re
 
     [email] = mailer.sent
     assert email.to == "nina@example.com"
-    assert email.subject == "An authenticator was set up for your account at Course Work Wiki"
-    assert "An authenticator was set up for your account at Course Work Wiki" in email.text
+    assert email.subject == "An authenticator was set up for your account at Wiki"
+    assert "An authenticator was set up for your account at Wiki" in email.text
     assert "If this was not you, tell a system administrator." in email.text
     assert "If this was not you, tell a system administrator." in email.html
     # A notice: it carries no link and no secret.
