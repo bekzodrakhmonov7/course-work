@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: accepted; signed links superseded by 0004
 date: 2026-11-10
 ---
 
@@ -11,7 +11,7 @@ Storage is reduced to storing, reading and erasing bytes. The attachments module
 
 ## Considered options
 
-- **`bytea` in Postgres.** One store, one dump, and the row and its bytes commit together. Rejected because files of up to 50 MB would pass whole through the backend's memory on every read and inflate every dump, for a consistency gain the existing rule (bytes are stored before the row and erased after it) already covers well enough.
+- **`bytea` in Postgres.** One store, one dump, and the row and its bytes commit together. Rejected because files of up to 50 MB would inflate every dump and pass through the write-ahead log on every upload, and because a value read from a column arrives whole, while a file in a directory can later be streamed without moving the bytes. Backend memory is not the reason: the disk implementation also reads a file whole today. All this for a consistency gain the existing rule (bytes are stored before the row and erased after it) already covers well enough.
 - **MinIO or another S3-compatible container.** Native presigned URLs, closest to what Supabase Storage did. Rejected: a second service and its credentials, to do what a small module does.
 - **Self-hosted Supabase Storage.** Keeps the old client unchanged. Rejected: it moves the hosting without removing the dependency, and brings several containers with it.
 - **Chosen: a directory on disk, links signed by the wiki.**
