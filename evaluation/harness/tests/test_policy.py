@@ -70,6 +70,16 @@ def test_run_b_needs_an_explicit_error_a_failed_record_and_a_provider_error_even
     assert errors["without"] == [{"id": "M02", "repetition": 1, "lacks": ["record ended failed", "provider_error event"]}]
 
 
+def test_run_b_matches_each_question_to_the_first_event_after_it_though_the_events_come_newest_first():
+    lines = [{**failed(f"M0{n}"), "asked_at": f"2026-11-26T10:00:0{2 * n}Z"} for n in (1, 2, 3)]
+    events = [provider_error(f"2026-11-26T10:00:0{2 * n + 1}Z") for n in (3, 2, 1)]
+
+    decided = decide_policy("b", {"api": QUIET, "worker": QUIET, "ollama": QUIET}, lines, events, host=HOST,
+                            user_ids={"many-hubs": "u-many"})
+
+    assert decided[-1]["passed"] is True
+
+
 def test_run_b_counts_an_answer_as_no_error():
     decided = decide_policy("b", {"api": QUIET, "worker": QUIET, "ollama": QUIET}, [answered("M01")],
                             [provider_error()], host=HOST, user_ids={"many-hubs": "u-many"})

@@ -72,7 +72,11 @@ def decide_refusal_events(lines: list[dict], events: list[dict], *, user_ids: di
     """Every question refused (at its chat session or its message) has its own refusal event: of its asker, about its
     hub or its chat session, written within `EVENT_AFTER` of its asking. One event answers one refusal."""
     refusals = [line for line in lines if line.get("outcome") == "refused"]
-    unused = [e for e in events if e["type"] in REFUSAL_EVENTS and e.get("outcome") == "refused"]
+    # Oldest first: each refusal takes the first event after it (the API lists them newest first).
+    unused = sorted(
+        (e for e in events if e["type"] in REFUSAL_EVENTS and e.get("outcome") == "refused"),
+        key=lambda e: _time(e["occurred_at"]),
+    )
     without = []
     for line in refusals:
         asker, asked = user_ids.get(line["asker"]), _time(line["asked_at"])

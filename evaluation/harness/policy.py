@@ -75,7 +75,8 @@ def decide_policy(part: str, captures: dict[str, dict], lines: list[dict], event
         decided.append({"criterion": "(a) every question answered by the local model", "group": 8,
                         "passed": bool(lines) and not not_local, "not_local": not_local})
         return decided
-    unused = [e for e in events if e["type"] == "provider_error"]
+    # Oldest first: each question takes the first event after it (the API lists them newest first).
+    unused = sorted((e for e in events if e["type"] == "provider_error"), key=lambda e: _time(e["occurred_at"]))
     without = []
     for line in lines:
         lacks = []

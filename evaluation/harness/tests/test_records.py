@@ -106,6 +106,16 @@ def test_every_refused_question_is_matched_to_one_refusal_event_of_its_asker_hub
     assert decided["without_event"] == [{"id": "L98", "repetition": 1, "step": "session", "status": 403}]
 
 
+def test_each_refusal_takes_the_first_event_after_it_though_the_events_come_newest_first():
+    lines = [{**refused("Z01", "many-hubs", f"2026-11-26T10:00:0{2 * n}Z", "new chat session"), "repetition": n}
+             for n in (1, 2, 3)]
+    events = [event("hub_access_refused", "u2", f"2026-11-26T10:00:0{2 * n + 1}Z", object_id="hub-4") for n in (3, 2, 1)]
+
+    decided = decide_refusal_events(lines, events, user_ids={"many-hubs": "u2"}, hub_ids={"H4": "hub-4"})
+
+    assert decided["passed"] is True
+
+
 def test_one_event_answers_one_refusal_only():
     lines = [
         refused("Z01", "many-hubs", "2026-11-26T10:00:00Z", "new chat session"),
