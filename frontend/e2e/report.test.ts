@@ -132,9 +132,12 @@ describe("the report", () => {
     expect(text).not.toContain("| 2.1.4 Character Key Shortcuts |  |");
   });
 
-  it("says which browser ran with certificate errors ignored", () => {
-    expect(text).toContain("firefox ran with certificate errors ignored");
-    expect(text).not.toContain("chrome ran with certificate errors ignored");
+  it("says that the browsers which ignored certificate errors did not check the installation's certificate", () => {
+    expect(text).toContain(
+      "The browser tests did not check the installation's certificate (certificate errors ignored in: firefox); " +
+        "the TLS configuration is checked separately."
+    );
+    expect(renderReport(run([browser()]))).not.toContain("did not check the installation's certificate");
   });
 
   it("lists failures and findings per page, the findings apart", () => {

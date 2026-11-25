@@ -1,5 +1,6 @@
 import { request, type APIRequestContext, type APIResponse } from "@playwright/test";
-import { baseUrl, credentials, TEST_PAGE } from "./settings";
+import { startFirefoxInWsl } from "./firefox-in-wsl";
+import { FIREFOX_WSL_PORT, baseUrl, credentials, firefoxWsl, TEST_PAGE } from "./settings";
 
 /** How long the page may take to be indexed: the embedding model may run on the processor. */
 const INDEXING_WAIT_MS = 15 * 60 * 1000;
@@ -36,7 +37,7 @@ async function waitUntilIndexed(api: APIRequestContext, hubId: string, pageId: s
  * and waits until the page is indexed, so that a question can be answered from it. Through the API, as the web client
  * does; the flows themselves are the browsers'. Never on the installation loaded with the evaluation's fixture.
  */
-export default async function globalSetup(): Promise<void> {
+async function makeHubAndPage(): Promise<void> {
   const base = baseUrl();
   const { email, password } = credentials();
   const api = await request.newContext({
@@ -73,4 +74,17 @@ export default async function globalSetup(): Promise<void> {
   } finally {
     await api.dispose();
   }
+}
+
+/** The run's hub and page, and Firefox's server in WSL 2 when Firefox runs there; returns what stops the server. */
+export default async function globalSetup(): Promise<(() => Promise<void>) | undefined> {
+  const distribution = firefoxWsl();
+  const stop = distribution ? await startFirefoxInWsl(distribution, FIREFOX_WSL_PORT) : undefined;
+  try {
+    await makeHubAndPage();
+  } catch (e) {
+    await stop?.();
+    throw e;
+  }
+  return stop;
 }
