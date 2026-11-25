@@ -16,8 +16,6 @@ export interface Criterion {
   script: string | null;
   /** Left to the author: the report gives it an empty "checked by hand" column. */
   byHand: boolean;
-  /** Why it is checked by hand, said in the report. */
-  note?: string;
 }
 
 const KEYBOARD_PASS = "the flows done by keyboard alone: every control they use reached by Tab and operated by Enter";
@@ -35,9 +33,10 @@ export const CRITERIA: Criterion[] = [
     id: "2.1.4",
     name: "Character Key Shortcuts",
     category: "keyboard",
-    script: null,
-    byHand: true,
-    note: "The client has one: G then A opens the administration, for a system administrator.",
+    script:
+      "character keys pressed outside a field do nothing: G then A, the sidebar's shortcut to the administration " +
+      "(components/shell/sidebar.tsx), which has no way to be turned off or remapped",
+    byHand: false,
   },
   {
     id: "2.4.3",

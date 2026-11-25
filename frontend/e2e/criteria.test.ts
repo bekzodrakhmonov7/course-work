@@ -14,8 +14,9 @@ describe("the criteria of NFR-07", () => {
     ]);
   });
 
-  it("leave 1.4.11, 2.4.6 and 2.1.4 to be checked by hand", () => {
-    expect(CRITERIA.filter((c) => c.byHand).map((c) => c.id)).toEqual(["2.1.4", "1.4.11", "2.4.6"]);
+  it("leave 1.4.11 and 2.4.6 to be checked by hand, and check 2.1.4 by the script", () => {
+    expect(CRITERIA.filter((c) => c.byHand).map((c) => c.id)).toEqual(["1.4.11", "2.4.6"]);
+    expect(CRITERIA.find((c) => c.id === "2.1.4")?.script).toMatch(/G then A/);
   });
 
   it("are named by axe's tag of a success criterion", () => {

@@ -33,6 +33,7 @@ export default class BrowserTestsReporter implements Reporter {
       browser: found?.browser ?? "",
       version: found?.version ?? "",
       status: result.status,
+      certificateErrorsIgnored: test.parent.project()?.use.ignoreHTTPSErrors === true,
       errors: result.errors.map((e) => (e.message ?? String(e.value ?? "")).replace(ANSI, "")),
       axe: found?.axe ?? null,
       pages: found?.pages ?? [],

@@ -93,6 +93,7 @@ describe("the report", () => {
     browser: "Firefox (Playwright's build)",
     version: "144.0.2",
     status: "failed",
+    certificateErrorsIgnored: true,
     errors: ["The answer has no reference to open."],
     pages: [
       {
@@ -128,7 +129,12 @@ describe("the report", () => {
   it("gives the criteria checked by hand a table with an empty column for the author", () => {
     expect(text).toContain("| Criterion | Checked by hand |");
     expect(text).toContain("| 2.4.6 Headings and Labels |  |");
-    expect(text).toContain("G then A opens the administration");
+    expect(text).not.toContain("| 2.1.4 Character Key Shortcuts |  |");
+  });
+
+  it("says which browser ran with certificate errors ignored", () => {
+    expect(text).toContain("firefox ran with certificate errors ignored");
+    expect(text).not.toContain("chrome ran with certificate errors ignored");
   });
 
   it("lists failures and findings per page, the findings apart", () => {

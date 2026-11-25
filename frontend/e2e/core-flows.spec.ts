@@ -60,10 +60,13 @@ test("the core flows by keyboard alone, with the accessibility checks", async ({
       .locator(`a[href^="/hubs/${hubId}/pages/"]`)
       .filter({ has: page.locator(".material-symbols-outlined") })
       .first();
-    const ended = reference.or(page.getByText(/names no passage of the hub/)).or(page.getByRole("alert")).first();
+    // The error banner, by its icon; not role "alert", which Next.js's route announcer has too.
+    const failed = page.locator(".material-symbols-outlined", { hasText: /^error$/ }).locator("..");
+    const ended = reference.or(page.getByText(/names no passage of the hub/)).or(failed).first();
     await expect(ended).toBeVisible({ timeout: ANSWER_WAIT_MS });
     if (!(await reference.isVisible())) {
-      throw new Error(`The answer has no reference to open.`);
+      const why = (await failed.isVisible()) ? ` The chat says: ${await failed.innerText()}` : "";
+      throw new Error(`The answer has no reference to open.${why}`);
     }
 
     await audit.onPage("Chat with the answer");
@@ -72,6 +75,7 @@ test("the core flows by keyboard alone, with the accessibility checks", async ({
     await expect(page.getByText("underground garage on level B2")).toBeVisible();
 
     await audit.onPage("The referenced page");
+    await audit.characterKeysDoNothing();
     await audit.tabTo(page.locator('button[title="Sign out"]'), "Sign out");
     await audit.operate("Enter", "Sign out", () => page.waitForURL("**/login"));
     await audit.onPage("Signed out");

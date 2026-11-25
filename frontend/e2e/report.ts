@@ -22,6 +22,8 @@ export interface BrowserRun {
   browser: string;
   version: string;
   status: string;
+  /** Ran with the browser's certificate errors ignored (Firefox and the demonstration's authority). */
+  certificateErrorsIgnored?: boolean;
   errors: string[];
   /** The accessibility checker as it ran; null when it never ran. */
   axe: { version: string; rules: { id: string; tags: string[] }[] } | null;
@@ -91,6 +93,9 @@ export function renderReport(run: Run): string {
     ...run.browsers.map((b) => row([b.project, b.browser, b.version, b.status])),
     "",
   ];
+  for (const b of run.browsers.filter((b) => b.certificateErrorsIgnored)) {
+    lines.push(`${b.project} ran with certificate errors ignored: it did not trust the installation's authority.`, "");
+  }
   for (const b of run.browsers.filter((b) => b.errors.length > 0)) {
     lines.push(`Errors in ${b.project}:`, "", ...b.errors.map((e) => "    " + e.split("\n").join("\n    ")), "");
   }
@@ -120,7 +125,6 @@ export function renderReport(run: Run): string {
     row(["---", "---"]),
     ...CRITERIA.filter((c) => c.byHand).map((c) => row([`${c.id} ${c.name}`, ""])),
     "",
-    ...CRITERIA.filter((c) => c.note).map((c) => `${c.id}: ${c.note}`),
     ""
   );
 

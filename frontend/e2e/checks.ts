@@ -239,6 +239,31 @@ export class Audit {
     }
   }
 
+  /**
+   * Character keys pressed outside a field must do nothing (2.1.4): G then A, the sidebar's shortcut for a system
+   * administrator. When it leads away, the browser is sent back so that the flow goes on where it was.
+   */
+  async characterKeysDoNothing(): Promise<void> {
+    const url = this.page.url();
+    await this.page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await this.page.keyboard.press("g");
+    await this.page.keyboard.press("a");
+    const moved = await this.page
+      .waitForURL((u) => u.toString() !== url, { timeout: 3000 })
+      .then(() => true, () => false);
+    this.record({
+      criterion: "2.1.4",
+      ok: !moved,
+      detail: moved
+        ? `G then A, pressed outside a field, opened ${new URL(this.page.url()).pathname}; it cannot be turned off or remapped`
+        : "G then A, pressed outside a field, did nothing",
+    });
+    if (moved) {
+      await this.page.goBack();
+      await this.page.waitForURL(url);
+    }
+  }
+
   /** Operates the focused control with a key and records whether it did what the flow needs (2.1.1). */
   async operate(key: "Enter" | "Space", what: string, done: () => Promise<unknown>): Promise<void> {
     await this.page.keyboard.press(key);

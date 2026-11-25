@@ -16,14 +16,22 @@ export default defineConfig({
   reporter: [["list"], ["./e2e/reporter.ts"]],
   use: {
     baseURL: baseUrl(),
-    // The demonstration's reverse proxy signs with an authority of its own (make trust), which Firefox does not read
-    // from the system.
-    ignoreHTTPSErrors: true,
     trace: "retain-on-failure",
   },
+  // The reverse proxy's authority must be trusted by the system (make trust): Chrome and Edge read the system's
+  // authorities.
   projects: [
     { name: "chrome", use: { ...devices["Desktop Chrome"], channel: "chrome" } },
     { name: "msedge", use: { ...devices["Desktop Edge"], channel: "msedge" } },
-    { name: "firefox", use: { ...devices["Desktop Firefox"] } },
+    {
+      name: "firefox",
+      use: {
+        ...devices["Desktop Firefox"],
+        // Firefox keeps a list of authorities of its own. Told to read the system's (security.enterprise_roots.enabled)
+        // it still refused the demonstration's authority, so it runs with certificate errors ignored, which the
+        // report says. Never Chrome or Edge.
+        ignoreHTTPSErrors: true,
+      },
+    },
   ],
 });
