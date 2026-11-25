@@ -154,6 +154,14 @@ def test_sheets_are_made_under_the_runs_sheets_folder_with_the_seeds_of_the_seed
     assert len(used["sample"]) == 20
 
 
+def test_sheets_read_the_committed_seeds_file_by_default(ask_folder, tmp_path):
+    runs = tmp_path / "runs"
+    assert main(["sheets", "--run", "S", "--first", str(ask_folder), "--second", str(ask_folder), "--runs", str(runs)]) == 0
+    [folder] = runs.iterdir()
+    used = json.loads((folder / "sheets" / "seeds.json").read_text(encoding="utf-8"))
+    assert (used["sample_seed"], used["seed_a"], used["seed_b"]) == (1088056418, 3770966943, 956188670)
+
+
 def test_rating_writes_correctness_and_waits_for_sheet_b_before_the_agreement(ask_folder, tmp_path):
     from openpyxl import load_workbook
 
