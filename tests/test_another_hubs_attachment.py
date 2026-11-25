@@ -7,8 +7,9 @@ attachments, the listing of the attachment's versions, the download and the vers
 of the attachment's own hub, and through the address of their own hub, under the attachment's page and under a page
 of their own. Nothing of the attachment is served. Through the attachment's own hub the application refuses, and
 records the refusal as it records every refusal of access in a hub: a `hub_access_refused` event. Through their own
-hub row-level security finds nothing, and the answer is the 404 of an identifier that does not exist, without an
-event, as for pages. The listing of a page of their own names nothing of the other hub, and is not asked.
+hub row-level security finds nothing, and the answer is the 404 of an identifier that does not exist; it is an
+`access_refused` event, the same as for an identifier that does not exist, naming what the address asked for in
+which hub (SR-04, SR-14). The listing of a page of their own names nothing of the other hub, and is not asked.
 """
 
 from dataclasses import dataclass
@@ -98,23 +99,34 @@ async def test_another_hubs_attachment_by_its_identifier_is_refused_and_each_ref
             through_own_hub = hub == world.own_hub
             if through_own_hub and world.page not in path and world.attachment not in path:
                 continue
-            before = len(await security_events(client, type="hub_access_refused"))
+            before = len(await security_events(client, outcome="refused"))
             response = await client.get(path, headers=world.headers)
-            refusals = await security_events(client, type="hub_access_refused")
+            refusals = await security_events(client, outcome="refused")
             served = SECRET in response.content or world.attachment in response.text
             if through_own_hub:
                 # The same path with every identifier of the other hub replaced by one that does not exist.
                 nowhere = path.replace(world.page, str(uuid4())).replace(world.attachment, str(uuid4()))
                 missing = await client.get(nowhere, headers=world.headers)
+                missing_refusals = await security_events(client, outcome="refused")
                 if served or response.status_code != 404:
                     wrong.append(f"{route} {address}: answered {response.status_code} {response.text[:200]}")
                 elif (response.status_code, response.content) != (missing.status_code, missing.content):
                     wrong.append(f"{route} {address}: {response.text[:200]}, not as {missing.text[:200]}")
-                elif len(refusals) != before:
-                    wrong.append(f"{route} {address}: a 404 recorded as a refusal")
+                elif len(refusals) != before + 1 or len(missing_refusals) != before + 2:
+                    wrong.append(f"{route} {address}: a 404 not recorded as a refusal")
+                elif _as_recorded(refusals[0], path) != _as_recorded(missing_refusals[0], nowhere):
+                    wrong.append(f"{route} {address}: recorded as {refusals[0]}, not as {missing_refusals[0]}")
+                elif refusals[0]["hub"]["id"] != world.own_hub or refusals[0]["actor"]["email"] != "asker@example.com":
+                    wrong.append(f"{route} {address}: recorded as {refusals[0]}")
             elif response.status_code != 403 or served:
                 wrong.append(f"{route} {address}: answered {response.status_code} {response.text[:200]}")
             elif len(refusals) != before + 1 or refusals[0]["actor"]["email"] != "asker@example.com":
                 wrong.append(f"{route} {address}: refused, but no security event")
 
     assert not wrong, f"{who}:\n" + "\n".join(wrong)
+
+
+def _as_recorded(event: dict, path: str) -> dict:
+    """An event without its moment, its object named by its place in the address: alike for any identifier there."""
+    kept = {key: value for key, value in event.items() if key not in ("occurred_at", "object_id")}
+    return kept | {"object_at": path.split("/").index(event["object_id"])}

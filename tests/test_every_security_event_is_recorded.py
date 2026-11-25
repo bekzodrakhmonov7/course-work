@@ -1,4 +1,4 @@
-"""Every security event the wiki writes is recorded, and refusals of access in a hub too (FR-21, SR-14).
+"""Every security event the wiki writes is recorded, refusals of access in a hub and outside one too (FR-21, SR-14).
 
 Each source is read back through the system administrator's route, newest first, as `test_security_events` reads the
 first one. The sources tested elsewhere read it there: lockouts, unlock links and the two-step sign-in events in their
@@ -349,9 +349,76 @@ async def test_a_refused_act_keeps_its_event_although_its_transaction_rolls_back
     )
 
 
-async def test_a_hub_that_does_not_exist_is_refused_with_no_event(client):
+# ---------- refusals of access outside the hub-access module ----------
+
+
+def _refused(act: str, refusal: str, *, by=None, object_type=None, object_id=None, hub=None):
+    return _event(
+        "access_refused", by=by, object_type=object_type, object_id=object_id, hub=hub, outcome="refused", act=act,
+        refusal=refusal,
+    )
+
+
+async def test_a_request_without_a_session_is_an_event_without_an_actor_naming_what_it_asked_and_from_where(client):
     root = await _admin(client)
+    starter = await _starter(client)
+    page = (await client.get(f"/hubs/{starter}/pages", headers=await signed_in(client, root))).json()[0]["id"]
 
-    assert (await client.get(f"/hubs/{UUID(int=1)}", headers=await signed_in(client, root))).status_code == 404
+    async with from_elsewhere(client) as someone:
+        assert (await someone.get(f"/hubs/{starter}/pages/{page}")).status_code == 401
 
-    assert await _events(client) == []
+    assert await _events(client) == [
+        _refused("read_page", "not_signed_in", object_type="page", object_id=page, hub="Starter Hub"),
+    ]
+    nobody = (await security_events(client))[0]
+    assert nobody["actor"] is None
+    assert nobody["source_address"].startswith("10.")
+
+
+async def test_a_refusal_keeps_nothing_written_in_its_address_or_body_but_identifiers_and_the_names_of_providers(client):
+    await _admin(client)
+
+    async with from_elsewhere(client) as someone:
+        assert (await someone.post("/admin/providers/my secret plan/switch-off")).status_code == 401
+        assert (await someone.post("/admin/providers/cloud/switch-off", json={"note": "my secret plan"})).status_code == 401
+        assert (await someone.get("/hubs/my secret plan/pages")).status_code == 401
+
+    assert await _events(client) == [
+        _refused("list_pages", "not_signed_in"),
+        _refused("switch_provider_off", "not_signed_in", object_type="provider", object_id="cloud"),
+        _refused("switch_provider_off", "not_signed_in"),
+    ]
+
+
+async def test_a_route_of_system_administrators_refused_to_a_user_is_an_event(client):
+    await _admin(client)
+    nina = await add_user(client, "nina@example.com")
+
+    assert (await client.get("/users", headers=await signed_in(client, nina))).status_code == 403
+
+    assert await _events(client) == [_refused("list_users", "not_administrator", by="nina@example.com")]
+
+
+async def test_another_persons_data_refused_to_a_user_is_an_event_naming_that_person(client):
+    root = await _admin(client)
+    nina = await add_user(client, "nina@example.com")
+
+    assert (await client.get(f"/users/{root['id']}/personal-data", headers=await signed_in(client, nina))).status_code == 403
+
+    assert await _events(client) == [
+        _refused("export_personal_data", "not_the_person", by="nina@example.com", object_type="user", object_id=root["id"]),
+    ]
+
+
+async def test_a_hub_that_does_not_exist_is_an_event_naming_the_hub_asked_for_but_in_no_hub(client):
+    root = await _admin(client)
+    nowhere = str(UUID(int=1))
+
+    assert (await client.get(f"/hubs/{nowhere}", headers=await signed_in(client, root))).status_code == 404
+    assert (await client.post(f"/admin/hubs/{nowhere}/archive", headers=await signed_in(client, root))).status_code == 404
+
+    hub = {"by": "admin@example.com", "object_type": "hub", "object_id": nowhere}
+    assert await _events(client) == [
+        _refused("archive_hub", "not_found", **hub),
+        _refused("read_hub", "not_found", **hub),
+    ]

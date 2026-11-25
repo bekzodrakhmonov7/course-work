@@ -898,6 +898,9 @@ class SecurityEventType(str, enum.Enum):
     member_removed = "member_removed"
     hub_model_changed = "hub_model_changed"
     hub_access_refused = "hub_access_refused"
+    # A request refused outside the acts of a hub: not signed in, not a system administrator, not the person, or what
+    # it names not found where its address looks.
+    access_refused = "access_refused"
     # The content scan.
     content_flagged = "content_flagged"
     held_version_approved = "held_version_approved"
@@ -935,6 +938,9 @@ class SecurityEventObject(str, enum.Enum):
     invitation = "invitation"
     page_version = "page_version"
     attachment_version = "attachment_version"
+    page = "page"
+    attachment = "attachment"
+    chat_session = "chat_session"
 
 
 # Security events are append-only whatever the role (docs/adr/0018): an UPDATE, a DELETE or a TRUNCATE always raises.

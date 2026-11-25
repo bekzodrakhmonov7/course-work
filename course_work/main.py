@@ -5,6 +5,7 @@ from uuid import UUID
 
 import uvicorn
 from fastapi import Depends, FastAPI, Request
+from fastapi.exception_handlers import http_exception_handler
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.docs import get_redoc_html, get_swagger_ui_html
 from fastapi.responses import JSONResponse
@@ -12,7 +13,7 @@ from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
 from starlette.background import BackgroundTask
 
-from course_work import __version__
+from course_work import __version__, refused_access
 from course_work.config import get_settings, origin_of
 from course_work.deps import get_current_user, get_now
 from course_work.database import AsyncSessionLocal, refuse_an_unbound_account
@@ -22,7 +23,7 @@ from course_work.password_rule import PasswordRefused
 from course_work.rate_limit import limiter
 from course_work.routers import admin, ai_notice, attachments, auth, chat, deleted_pages, gap_report, invitations, needs_attention, pages, hubs, question_records, security_events, usage, users
 from course_work.schemas import UserBrief
-from course_work.security_events import EventType, ObjectType, Outcome, record_alone, remember_source_address, source_address
+from course_work.security_events import AccessRefusal, EventType, ObjectType, Outcome, record_alone, remember_source_address, source_address
 from course_work.services import ai_notice as ai_notice_rules
 from course_work.services import attachments as attachment_rules
 from course_work.services import invitations as invitation_rules
@@ -200,9 +201,18 @@ def create_app() -> FastAPI:
         )
         return refusal(Limit.indexing_queue, waiting=exc.waiting, most=exc.most)
 
+    # Each refusal below that is not a hub-access module's is a security event, recorded in one place:
+    # `refused_access.record`.
+    @app.exception_handler(refused_access.Refused)
+    async def refused_handler(request: Request, exc: refused_access.Refused):
+        await refused_access.record(request, exc.refusal)
+        return await http_exception_handler(request, exc)
+
     @app.exception_handler(PageError)
     async def page_error_handler(request: Request, exc: PageError):
         # A refused page operation: 404 when what it names is not in the hub, 400 when it breaks a rule.
+        if isinstance(exc, NotFound):
+            await refused_access.record(request, AccessRefusal.not_found)
         return JSONResponse(
             status_code=404 if isinstance(exc, NotFound) else 400,
             content={"detail": str(exc)},
@@ -211,12 +221,16 @@ def create_app() -> FastAPI:
     @app.exception_handler(HubAccessRefused)
     async def hub_access_refused_handler(request: Request, exc: HubAccessRefused):
         # An act refused in a hub: 404 for a hub that does not exist, 403 for every other refusal. Its security event
-        # is the hub-access module's.
+        # is the hub-access module's, but that of a hub that does not exist.
+        if isinstance(exc, HubNotFound):
+            await refused_access.record(request, AccessRefusal.not_found)
         return JSONResponse(status_code=404 if isinstance(exc, HubNotFound) else 403, content={"detail": str(exc)})
 
     @app.exception_handler(attachment_rules.AttachmentError)
     async def attachment_error_handler(request: Request, exc: attachment_rules.AttachmentError):
         # A refused attachment operation; one that names no status below broke a rule (400).
+        if isinstance(exc, attachment_rules.NotFound):
+            await refused_access.record(request, AccessRefusal.not_found)
         status_code = next(
             (code for refusal, code in _ATTACHMENT_REFUSALS if isinstance(exc, refusal)), 400
         )

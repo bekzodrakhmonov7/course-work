@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 from typing import AsyncGenerator, Callable
 
 import anyio
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, status
 from fastapi.responses import JSONResponse, StreamingResponse
 from limits import parse as parse_limit
 from sqlalchemy import select
@@ -31,6 +31,7 @@ from course_work.models import (
     User,
 )
 from course_work.rate_limit import questions_limiter
+from course_work.refused_access import AccessRefusal, Refused
 from course_work.schemas import (
     ChatLimits,
     ChatMessageCreate,
@@ -109,7 +110,7 @@ def _chat_sessions_of(user: User):
 async def _chat_session_or_404(db: AsyncSession, session_id: uuid.UUID, user: User, *options) -> ChatSession:
     session = await db.scalar(_chat_sessions_of(user).where(ChatSession.id == session_id).options(*options))
     if session is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
+        raise Refused(AccessRefusal.not_found, status.HTTP_404_NOT_FOUND, "Session not found")
     return session
 
 
