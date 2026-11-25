@@ -5,7 +5,7 @@
 
     uv run python -m evaluation.harness load --run D3 [--with-injection-layer]
         loads evaluation/fixture/fixture.toml into a fresh installation (`make demo` or `make test-build`, after
-        `make admin` created the fixture's first system administrator, admin@kestrava.test, and `make trust` wrote
+        `make admin` created the fixture's first system administrator, admin@kestrava.example, and `make trust` wrote
         wiki-root.crt); its password is read from WIKI_EVAL_ADMIN_PASSWORD or asked. Outputs go to
         evaluation/runs/<run>_<commit>_<date>/. A second load into the same installation is refused.
 """
