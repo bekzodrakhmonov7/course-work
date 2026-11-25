@@ -17,16 +17,17 @@ const FIND_FROM = 8;
 
 /** A hub's mark: the first letter of its name in a small grey square. */
 export function HubMark({ name, className }: { name: string; className?: string }) {
+  // The letter is drawn by CSS, not written as text: a control holding the mark shows only the hub's name as text,
+  // so its accessible name contains the text it shows (WCAG 2.5.3).
   return (
     <span
       aria-hidden
+      data-letter={name.trim().charAt(0).toUpperCase() || "?"}
       className={cn(
-        "flex h-5 w-5 shrink-0 items-center justify-center rounded-sm border border-line bg-white text-[11px] font-semibold text-fg-muted",
+        "flex h-5 w-5 shrink-0 items-center justify-center rounded-sm border border-line bg-white text-[11px] font-semibold text-fg-muted before:content-[attr(data-letter)]",
         className
       )}
-    >
-      {name.trim().charAt(0).toUpperCase() || "?"}
-    </span>
+    />
   );
 }
 

@@ -57,12 +57,6 @@ const ADMIN_GROUPS: { label: string; links: { href: string; title: string; icon:
   },
 ];
 
-/** Is the person typing, so that a letter key is text and not a shortcut? */
-function isTyping(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  return target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName);
-}
-
 /**
  * Persistent navigation column. Derives the space (all hubs, a hub, the administration), the active hub and page
  * from the URL, so it needs no props from the page it sits beside. It shows only the space one is in; the switcher
@@ -134,23 +128,6 @@ export function WikiSidebar() {
     const label = currentPageTitle ?? (onChat ? "Chat" : null) ?? hubName ?? "All hubs";
     sessionStorage.setItem(RETURN_KEY, JSON.stringify({ href: pathname + (search ? `?${search}` : ""), label }));
   }, [onAdmin, pathname, search, currentPageTitle, onChat, hubName]);
-
-  // G then A opens the administration from anywhere, for a system administrator.
-  useEffect(() => {
-    if (!isSystemAdministrator) return;
-    let armedAt = 0;
-    function onKey(e: KeyboardEvent) {
-      if (e.metaKey || e.ctrlKey || e.altKey || isTyping(e.target)) return;
-      const key = e.key.toLowerCase();
-      if (key === "g") armedAt = Date.now();
-      else if (key === "a" && Date.now() - armedAt < 1000) {
-        armedAt = 0;
-        router.push("/admin/users");
-      } else armedAt = 0;
-    }
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [isSystemAdministrator, router]);
 
   // Whenever the page changes, the path to it opens. Keyed by the ids on the path, so loading the
   // hub's pages again leaves alone a branch of the path the person has closed since.

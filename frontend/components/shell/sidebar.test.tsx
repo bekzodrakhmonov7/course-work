@@ -132,6 +132,32 @@ describe("WikiSidebar", () => {
     expect(screen.getByTitle("Administration").getAttribute("href")).toBe("/admin/users");
   });
 
+  // WCAG 2.1.4: no shortcut of character keys alone, which cannot be turned off or remapped.
+  it("does nothing on character keys pressed outside a field, even for a system administrator", async () => {
+    renderAsSystemAdministrator("/dashboard");
+    await screen.findByTitle("Administration");
+
+    for (const key of ["g", "a", "G", "A"]) fireEvent.keyDown(document.body, { key });
+
+    expect(push).not.toHaveBeenCalled();
+  });
+
+  // WCAG 2.5.3: the switcher's accessible name contains, as words, the text it shows.
+  it("names the switcher with the words it shows inside a hub", async () => {
+    renderSidebar("viewer");
+    expect(await screen.findByText("No pages yet")).toBeTruthy();
+
+    const button = screen.getByRole("button", { name: /^Switch hub/ });
+    // The text nodes the button shows, icon ligatures aside, as one string, the way axe reads them.
+    const walker = document.createTreeWalker(button, NodeFilter.SHOW_TEXT);
+    let shown = "";
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      if (!n.parentElement?.closest(".material-symbols-outlined")) shown += n.nodeValue;
+    }
+    expect(shown.trim()).toBe("Docs");
+    expect(button.getAttribute("aria-label")).toBe("Switch hub, now: Docs");
+  });
+
   it("shows the administration's screens only inside it", async () => {
     renderAsSystemAdministrator("/dashboard");
     expect(await screen.findByTitle("Administration")).toBeTruthy();
