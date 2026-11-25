@@ -1,0 +1,133 @@
+"""The harness's client of the wiki's public API: the same routes, cookies and headers as the web client (Table 8,
+decision 12 of the thesis), nothing else. Reused by every command of the harness.
+
+    wiki = Wiki("https://localhost/api", verify="wiki-root.crt")
+    admin = wiki.sign_in("admin@kestrava.test", password)
+    hubs = admin.get("/admin/hubs")
+
+Each `Session` holds one person's session cookie. Every request of every session of one `Wiki` is spaced so that
+together they stay under the API's limit per client address (100 a minute); a refusal by that limit, or by a route's
+own (sign-in, accepting an invitation: 5 a minute), is waited out and sent again. A sign-in lockout is not.
+"""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Callable
+from urllib.parse import urlsplit
+
+import httpx
+
+# Below the API's default limit per address, 100 a minute, so that a load is rarely refused at all.
+PER_MINUTE = 80
+# How often a request refused by a limit is sent again before the harness gives up.
+TRIES = 20
+
+
+class ApiError(RuntimeError):
+    """The API answered with a status the harness did not expect."""
+
+    def __init__(self, method: str, path: str, status: int, body: str) -> None:
+        super().__init__(f"{method} {path}: {status} {body}")
+        self.status = status
+        self.body = body
+
+
+class Wiki:
+    """One installation, reached at `url` (the address of its API, e.g. https://localhost/api)."""
+
+    def __init__(
+        self,
+        url: str,
+        *,
+        verify: bool | str = True,
+        per_minute: int = PER_MINUTE,
+        transport: httpx.BaseTransport | None = None,
+        clock: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], None] = time.sleep,
+        timeout: float = 120.0,
+    ) -> None:
+        self.url = url.rstrip("/")
+        parts = urlsplit(self.url)
+        # The API takes a request that changes data only from the wiki's own pages: its Origin.
+        self.origin = f"{parts.scheme}://{parts.netloc}"
+        self._verify = verify
+        self._transport = transport
+        self._timeout = timeout
+        self._interval = 60.0 / per_minute
+        self._clock = clock
+        self.sleep = sleep
+        self._next_at: float | None = None
+
+    def session(self) -> Session:
+        """A session of nobody yet: signing in or accepting an invitation through it makes it someone's."""
+        client = httpx.Client(
+            base_url=self.url,
+            verify=self._verify,
+            transport=self._transport,
+            timeout=self._timeout,
+            headers={"Origin": self.origin},
+        )
+        return Session(self, client)
+
+    def sign_in(self, email: str, password: str) -> Session:
+        session = self.session()
+        session.post("/auth/token", data={"username": email, "password": password})
+        return session
+
+    def accept_invitation(self, token: str, full_name: str, password: str) -> Session:
+        session = self.session()
+        session.post("/invitations/accept", json={"token": token, "full_name": full_name, "password": password})
+        return session
+
+    def _wait_for_turn(self) -> None:
+        now = self._clock()
+        if self._next_at is not None and now < self._next_at:
+            self.sleep(self._next_at - now)
+            now = self._next_at
+        self._next_at = now + self._interval
+
+
+class Session:
+    """One person's session with the API."""
+
+    def __init__(self, wiki: Wiki, client: httpx.Client) -> None:
+        self._wiki = wiki
+        self._client = client
+
+    def request(self, method: str, path: str, *, expect: tuple[int, ...] = (200, 201, 204), **kwargs) -> httpx.Response:
+        for _ in range(TRIES):
+            self._wiki._wait_for_turn()
+            response = self._client.request(method, path, **kwargs)
+            if response.status_code == 429 and _code(response) != "lockout":
+                self._wiki.sleep(float(response.headers.get("retry-after", "60")))
+                continue
+            if response.status_code not in expect:
+                raise ApiError(method, path, response.status_code, response.text)
+            return response
+        raise ApiError(method, path, response.status_code, response.text)
+
+    def _json(self, response: httpx.Response):
+        return response.json() if response.content else None
+
+    def get(self, path: str, **kwargs):
+        return self._json(self.request("GET", path, **kwargs))
+
+    def post(self, path: str, **kwargs):
+        return self._json(self.request("POST", path, **kwargs))
+
+    def patch(self, path: str, **kwargs):
+        return self._json(self.request("PATCH", path, **kwargs))
+
+    def delete(self, path: str, **kwargs):
+        return self._json(self.request("DELETE", path, **kwargs))
+
+    def close(self) -> None:
+        self._client.close()
+
+
+def _code(response: httpx.Response) -> str | None:
+    try:
+        return response.json().get("code")
+    except ValueError:
+        return None
