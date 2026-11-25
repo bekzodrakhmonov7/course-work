@@ -491,6 +491,10 @@ def add_commands(commands, *, root: Path, evaluation: Path, commit, run_folder) 
     scan.add_argument("--environment", default=DEFAULT_ENVIRONMENT, help="the command printing the API's environment")
     scan.set_defaults(command_function=partial(_run, _scan, **common))
 
+    from evaluation.harness import policy
+
+    policy.add_command(commands, root=root, evaluation=evaluation, **common)
+
 
 def _wiki(args) -> Wiki:
     ca = Path(args.ca_file)
