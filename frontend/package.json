@@ -9,6 +9,7 @@
     "lint": "next lint",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:browsers": "playwright test",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
@@ -29,6 +30,8 @@
     "remark-gfm": "^4.0.1"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
+    "@playwright/test": "^1.65.1",
     "@tailwindcss/postcss": "^4.1.4",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/react": "^16.3.3",

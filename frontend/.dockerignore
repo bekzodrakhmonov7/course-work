@@ -10,3 +10,7 @@ test/
 **/*.test.ts
 **/*.test.tsx
 vitest.config.ts
+e2e/
+e2e-report/
+test-results/
+playwright.config.ts

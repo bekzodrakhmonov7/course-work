@@ -442,6 +442,20 @@ make test-build WIKI_TEST_DATAMARKING_OFF=true WIKI_TEST_CONTENT_SCAN_OFF=true
 
 starts the demonstration (`make demo`, with its mail catcher at http://127.0.0.1:8025) with `compose.test.yaml` laid over it: the API and the worker are built anew as the image `wiki-backend-test` and given the four settings, each `false` unless set on the command or in the shell. Nothing else differs from the demonstration. Each run of `make test-build` sets all four again, so a setting left off the command is off; `make down` stops it. It needs the first steps of an installation (`make secrets`, `make models`, `make setup`, `make admin`). Never for an installation.
 
+### The browser tests
+
+The core flows (sign in, open a hub, read a page, ask a question, open a reference, sign out) run by hand, not with the other tests, against a running demonstration (`make demo`, after `make models`, `make setup` and `make admin`), in the installed Google Chrome and Microsoft Edge and in Playwright's own Firefox, one after the other:
+
+```powershell
+cd frontend
+npx playwright install firefox
+$env:WIKI_E2E_EMAIL="admin@example.org"; $env:WIKI_E2E_PASSWORD="..."; npm run test:browsers
+```
+
+`WIKI_E2E_EMAIL` and `WIKI_E2E_PASSWORD` are those of the system administrator `make admin` created; `WIKI_E2E_URL` is the wiki's address, `https://localhost` when unset. Before the flows the tests make a hub of their own with one page, through the API, and wait until the page is indexed; so **never run them on the installation loaded with the evaluation's fixture**, whose measured runs must start from the fixture's state. The flows are done by keyboard alone. On each page of the flows axe-core checks the WCAG 2.2 success criteria of NFR-07 and the page is measured at a window width of 320 CSS pixels; on every press of Tab the focused element is checked for its indicator, its place and its order. An answer may take minutes when the model runs on the processor; an answer with no reference to open fails the test.
+
+The report is written to `frontend/e2e-report/` (`report.md`, and `run.json` with the same in full), or to the folder `WIKI_E2E_REPORT_DIR` names, such as `evaluation/runs/<run>_<commit>_<date>/browsers/` for a measured run. It names the commit, each browser's version, axe-core's version, tags and rules, every criterion with how it was checked (axe rules, the script, or by hand) and its result in each browser, and a table of the criteria checked by hand (1.4.11, 2.4.6, 2.1.4) for the author to fill in. A violation of a rule tagged with a criterion of NFR-07 fails the test; any other is listed as a finding.
+
 ## The first user
 
 Nobody registers themselves. A user appears in two ways only: the command below creates the first system administrator, and everyone else accepts an invitation.
