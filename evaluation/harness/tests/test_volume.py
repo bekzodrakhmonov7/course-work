@@ -58,13 +58,17 @@ def test_the_volume_holds_the_sizes_it_is_asked_for_and_the_loader_can_plan_it(t
     steps = plan(fixture)
 
     assert len(fixture.hubs) == 2
-    # The generated accounts, besides the first system administrator who exists already and invites them.
-    assert len([a for a in fixture.accounts if a.global_role == "user"]) == 7
+    # The first system administrator, who exists already and invites the others, counts among the accounts.
+    assert len(fixture.accounts) == 7
     assert fixture.first_system_administrator.email == "root@x.test"
-    assert all(a.memberships for a in fixture.accounts if a.global_role == "user")
+    generated = [a for a in fixture.accounts if a.global_role == "user"]
+    assert len(generated) == 6
+    assert all(a.memberships for a in generated)
+    # The wiki refuses the reserved domain .test; it accepts .example.
+    assert all(a.email.endswith("@volume.example") for a in generated)
     assert len([i for i in fixture.items if i.kind == "page"]) == 6
     assert len([i for i in fixture.items if i.kind == "attachment"]) == 3
-    assert [s.act for s in steps].count("invite") == 7
+    assert [s.act for s in steps].count("invite") == 6
     for hub in fixture.hubs:
         titles = [i.title or i.file_name for i in fixture.items if i.hub == hub.id]
         assert len(titles) == len(set(titles))

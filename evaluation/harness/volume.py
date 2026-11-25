@@ -1,5 +1,8 @@
 """The test volume of run D7 (decision A3: generated texts, real embeddings): 20% of the design volumes of NFR-03 –
-40 accounts, 10 hubs, 4,000 pages and attachments, about 200,000 passages – of generated onboarding-like text.
+40 accounts, 10 hubs, 4,000 pages and attachments, about 200,000 passages – of generated onboarding-like text. The
+first system administrator is one of the 40 accounts. The volume goes into a fresh installation, separate from the
+fixture's, whose numbers are those of the whole installation; the 100-page PDF (`handbook.py`) goes into one of its
+hubs.
 
 `generate` writes the volume as a fixture of its own (pages as HTML, attachments as Markdown) into a folder; the
 loader of the fixture (`loader.py`) then loads it through the public API, so that the installation's own embedding
@@ -24,7 +27,8 @@ from evaluation.harness.generated_text import FIRST_NAMES, LAST_NAMES, TEAMS, Te
 from evaluation.harness.loader import Loader
 from evaluation.harness.plan import Step
 
-EMAIL_DOMAIN = "volume.test"
+# The wiki refuses the reserved domain .test; it accepts .example.
+EMAIL_DOMAIN = "volume.example"
 ADMIN_LOGIN = "first-system-administrator"
 # Seconds between two looks at the indexing overview while the volume is indexed: the precision of its time.
 INDEXING_POLL_SECONDS = 5
@@ -34,6 +38,7 @@ INDEXING_POLL_SECONDS = 5
 class Sizes:
     """What the volume holds. The default is 20% of the design volumes of NFR-03."""
 
+    # The first system administrator, who exists already, among them: the generator invites the others.
     accounts: int = 40
     hubs: int = 10
     pages: int = 3_000
@@ -74,7 +79,7 @@ def _attachment_md(text: Text, title: str, headings: list[str]) -> str:
 def _accounts(rng: random.Random, sizes: Sizes, hub_ids: list[str], admin_email: str) -> list[Account]:
     """The first system administrator, who exists already, then the generated accounts: one hub administrator per
     hub, then two editors per hub, then viewers of three hubs each, as far as the accounts go."""
-    names = rng.sample([(first, last) for first in FIRST_NAMES for last in LAST_NAMES], sizes.accounts)
+    names = rng.sample([(first, last) for first in FIRST_NAMES for last in LAST_NAMES], sizes.accounts - 1)
     accounts = [Account(ADMIN_LOGIN, admin_email, "First system administrator", "system_administrator", {})]
     count = len(hub_ids)
     for number, (first, last) in enumerate(names):
@@ -212,7 +217,7 @@ class VolumeLoader(Loader):
         settled = [entry for item_id, entry in self.loaded.items() if item_id not in self.pending]
         current_versions = [entry["versions"][max(entry["versions"])] for entry in settled]
         reached = {
-            "accounts": len([a for a in fixture.accounts if a.global_role == "user" and a.login in self.sessions]),
+            "accounts": len([a for a in fixture.accounts if a.login in self.sessions]),
             "hubs": len(self.hub_ids),
             "pages": len([e for e in settled if e["kind"] == "page"]),
             "attachments": len([e for e in settled if e["kind"] == "attachment"]),
@@ -221,7 +226,7 @@ class VolumeLoader(Loader):
             reached["passages"] = sum(self.counts.get(v, 0) for v in current_versions)
             reached["passages_in_installation"] = sum(self.counts.values())
         planned = {
-            "accounts": len([a for a in fixture.accounts if a.global_role == "user"]),
+            "accounts": len(fixture.accounts),
             "hubs": len(fixture.hubs),
             "pages": len([i for i in fixture.items if i.kind == "page"]),
             "attachments": len([i for i in fixture.items if i.kind == "attachment"]),
@@ -254,7 +259,10 @@ def add_commands(commands, *, root: Path, evaluation: Path, commit, run_folder) 
     from evaluation.harness.state_check import DEFAULT_PSQL
 
 
-    volume = commands.add_parser("volume", help="fill an installation with the test volume (run D7)")
+    volume = commands.add_parser("volume", help="fill a fresh installation, separate from the fixture's, with the test volume (run D7)",
+        description="Fills a fresh installation, separate from the one the fixture is loaded into, with the test "
+        "volume of run D7; the 100-page PDF (`handbook`) is then uploaded into one of the volume's hubs.",
+    )
     volume.add_argument("--run", help="the run's name, e.g. D7; names the run folder")
     volume.add_argument("--seed", type=int, required=True, help="the seed the volume is generated from")
     volume.add_argument("--dry-run", action="store_true", help="generate the volume, print its sizes and stop")
@@ -292,7 +300,7 @@ def _volume_command(args, *, commit, run_folder) -> int:
         steps = plan(volume.fixture)
         if args.dry_run:
             fixture = volume.fixture
-            print(f"seed {volume.seed}: {len(fixture.accounts) - 1} accounts, {len(fixture.hubs)} hubs, "
+            print(f"seed {volume.seed}: {len(fixture.accounts)} accounts, {len(fixture.hubs)} hubs, "
                   f"{len([i for i in fixture.items if i.kind == 'page'])} pages, "
                   f"{len([i for i in fixture.items if i.kind == 'attachment'])} attachments, "
                   f"{volume.sections} passages; {len(steps)} steps")

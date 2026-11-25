@@ -19,7 +19,7 @@ FIXTURE = Fixture(
         Item("V01-P0002", "V01", "page", (Version(1, Path("two.html"), "ed"),), title="Two"),
     ),
 )
-VOLUME = Volume(seed=5, sizes=Sizes(accounts=1, hubs=1, pages=2, attachments=0, sections=(2, 2)), fixture=FIXTURE,
+VOLUME = Volume(seed=5, sizes=Sizes(accounts=2, hubs=1, pages=2, attachments=0, sections=(2, 2)), fixture=FIXTURE,
                 sections=4)
 
 
@@ -92,8 +92,10 @@ def test_the_counts_reached_and_the_time_to_index_are_written_to_the_run_folder(
     report = tomllib.loads((tmp_path / "volume.toml").read_text(encoding="utf-8"))
     assert report["seed"] == 5
     assert report["planned"]["passages"] == 4
+    # The first system administrator counts among the accounts.
+    assert report["planned"]["accounts"] == 2
     assert report["reached"] == {
-        "accounts": 1, "hubs": 1, "pages": 2, "attachments": 0, "passages": 5, "passages_in_installation": 14,
+        "accounts": 2, "hubs": 1, "pages": 2, "attachments": 0, "passages": 5, "passages_in_installation": 14,
     }
     # The first save began at 1000; the hubs had nothing waiting after two looks, 5 seconds apart, after the last
     # save ended at 1002.
