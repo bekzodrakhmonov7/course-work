@@ -9,6 +9,7 @@ from course_work.deps import get_db, get_two_step_sign_in, require_admin
 from course_work.models import User
 from course_work.schemas import UserAdminUpdate, UserPublic
 from course_work.security_events import EventType, ObjectType
+from course_work.services.personal_data import pseudonymise
 from course_work.services.sessions import end_sessions_of
 from course_work.services.two_step_sign_in import TwoStepSignIn, forget_remembered_browsers
 
@@ -98,3 +99,29 @@ async def reset_authenticator(
             detail="System administrators cannot reset their own authenticator",
         )
     await two_step_sign_in.reset(user, by=current_user)
+
+
+@router.post("/{user_id}/pseudonymise", response_model=UserPublic)
+async def pseudonymise_user(
+    user_id: UUID,
+    session: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_admin),
+) -> User:
+    """Replace another user's name and email by their pseudonym and deactivate them; what they wrote and asked is kept
+    and names the pseudonym (NFR-11). Asked again, the pseudonym is the same."""
+    user = await session.get(User, user_id)
+    if user is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    # As deactivating: a system administrator does not act against themselves.
+    if user.id == current_user.id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="System administrators cannot pseudonymise themselves",
+        )
+    await pseudonymise(session, user)
+    await security_events.record(
+        session, EventType.account_pseudonymised, actor=current_user, target=(ObjectType.user, user.id)
+    )
+    await session.commit()
+    await session.refresh(user)
+    return user
