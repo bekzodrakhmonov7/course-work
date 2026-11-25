@@ -1,15 +1,19 @@
+import json
+from collections.abc import Callable
+from datetime import datetime
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi.encoders import jsonable_encoder
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from course_work import security_events
-from course_work.deps import get_db, get_two_step_sign_in, require_admin
+from course_work.deps import get_current_user, get_db, get_now, get_two_step_sign_in, require_admin
 from course_work.models import User
 from course_work.schemas import UserAdminUpdate, UserPublic
 from course_work.security_events import EventType, ObjectType
-from course_work.services.personal_data import pseudonymise
+from course_work.services.personal_data import personal_data, pseudonymise
 from course_work.services.sessions import end_sessions_of
 from course_work.services.two_step_sign_in import TwoStepSignIn, forget_remembered_browsers
 
@@ -99,6 +103,28 @@ async def reset_authenticator(
             detail="System administrators cannot reset their own authenticator",
         )
     await two_step_sign_in.reset(user, by=current_user)
+
+
+@router.get("/{user_id}/personal-data")
+async def export_personal_data(
+    user_id: UUID,
+    session: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    now: Callable[[], datetime] = Depends(get_now),
+) -> Response:
+    """The personal data the wiki holds about a person, as one JSON file to download (NFR-11): for themselves only."""
+    if user_id != current_user.id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only a person exports their own data")
+    data = await personal_data(session, current_user, now())
+    await security_events.record(
+        session, EventType.personal_data_exported, actor=current_user, target=(ObjectType.user, current_user.id)
+    )
+    await session.commit()
+    return Response(
+        content=json.dumps(jsonable_encoder(data), ensure_ascii=False, indent=2).encode(),
+        media_type="application/json",
+        headers={"Content-Disposition": f'attachment; filename="personal-data-{user_id}.json"'},
+    )
 
 
 @router.post("/{user_id}/pseudonymise", response_model=UserPublic)

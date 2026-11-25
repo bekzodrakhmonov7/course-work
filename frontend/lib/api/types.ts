@@ -716,6 +716,7 @@ export type SecurityEventType =
   | "password_changed"
   | "account_changed"
   | "account_pseudonymised"
+  | "personal_data_exported"
   | "global_role_changed"
   | "hub_created"
   | "hub_archived"
