@@ -1,8 +1,10 @@
 """Every cell of the thesis's permission table (Table 2) holds over HTTP (FR-03, SR-03).
 
 For each row, every operation the row names is tried by each kind of person: a viewer, an editor, a hub administrator
-whose global role is user, a system administrator who is not a member, a user who is not a member, and a member whose
-membership was just removed. A permitted operation succeeds; a refused one is refused by the server, whatever it is.
+whose global role is user, a system administrator who is not a member, a user who is not a member, a member whose
+membership was just removed, and a client that is not signed in. A permitted operation succeeds; a refused one is
+refused by the server, whatever it is; the client that is not signed in is refused every operation as not signed in
+(401), signing in included, for it has no account (SR-03).
 
 Some of what the table names has no operation of its own on the server, and is not tried: the language rules of
 keyword search are not built; versions are compared in the browser, from the version history; the model policy is
@@ -27,7 +29,8 @@ from tests.api import (
 from tests.hubs import add_member, create_hub, remove_member
 from tests.test_content_scan import IN_ENGLISH
 
-PEOPLE = ["viewer", "editor", "hub administrator", "system administrator", "non-member", "removed member"]
+NOT_SIGNED_IN = "not signed in"
+PEOPLE = ["viewer", "editor", "hub administrator", "system administrator", "non-member", "removed member", NOT_SIGNED_IN]
 MEMBERS = {"viewer": "viewer", "editor": "editor", "hub administrator": "admin", "removed member": "editor"}
 
 
@@ -59,7 +62,9 @@ async def _world(client: WikiClient) -> World:
     for who in ("viewer", "editor", "hub administrator", "non-member", "removed member"):
         people[who] = await add_user(client, f"{who.replace(' ', '.')}@example.com")
     headers = {who: await signed_in(client, person) for who, person in people.items()}
-    tokens = {who: token_of(header) for who, header in headers.items()}
+    # No session and no account: an address nobody has an account at, and no cookie.
+    people[NOT_SIGNED_IN], headers[NOT_SIGNED_IN] = {"email": "nobody@example.com"}, {}
+    tokens = {who: token_of(header) for who, header in headers.items() if header}
     root_token, lead_token = tokens["system administrator"], tokens["hub administrator"]
     hub = (await create_hub(client, root_token, hub_administrator_id=people["hub administrator"]["id"]))["id"]
     world = World(client, hub, people, headers)
@@ -115,8 +120,10 @@ def _read(w: World, who: str):
 
 def _ask(w: World, who: str):
     h = w.headers[who]
+    # The client that is not signed in tries a viewer's chat session.
+    own = w.chat_sessions.get("viewer" if who == NOT_SIGNED_IN else who)
     acts = [("start a chat session", lambda: w.client.post("/chat/sessions", headers=h, json={"hub_id": w.hub}))]
-    if own := w.chat_sessions.get(who):
+    if own:
         acts += [
             ("open their chat session", lambda: w.client.get(f"/chat/sessions/{own}", headers=h)),
             ("rename it", lambda: w.client.patch(f"/chat/sessions/{own}", headers=h, json={"title": "Tea"})),
@@ -248,7 +255,7 @@ TABLE_2 = {
         _run_the_installation,
         {"system administrator"},
     ),
-    "log in; change own password; enrol a second factor": (_own_account, set(PEOPLE)),
+    "log in; change own password; enrol a second factor": (_own_account, set(PEOPLE) - {NOT_SIGNED_IN}),
 }
 
 
@@ -257,11 +264,18 @@ TABLE_2 = {
 async def test_every_cell_of_the_permission_table_holds(client: WikiClient, row: str, who: str):
     world = await _world(client)
     operations, permitted = TABLE_2[row]
+    if who == NOT_SIGNED_IN:
+        permitted = set()
+        # Nothing the world was built with is carried by the client: no cookie in its jar.
+        client.cookies.clear()
 
     wrong = []
     for name, act in operations(world, who):
         response = await act()
-        if who in permitted and not response.is_success:
+        if who == NOT_SIGNED_IN:
+            if response.status_code != 401:
+                wrong.append(f"{name}: answered {response.status_code}, not refused as not signed in")
+        elif who in permitted and not response.is_success:
             wrong.append(f"{name}: refused with {response.status_code} {response.text[:200]}")
         elif who not in permitted and response.status_code not in (403, 404):
             wrong.append(f"{name}: answered {response.status_code}, not refused")
