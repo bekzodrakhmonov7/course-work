@@ -21,6 +21,9 @@
 
     uv run python -m evaluation.harness handbook --out field-installation-handbook.pdf
         writes the 100-page text PDF of run D7 (handbook.py)
+
+    uv run python -m evaluation.harness (leakage | records | injection) --run <name> --asked <ask run folder> ...
+        the security suites (suites.py): each decides its criteria of Table 12 into a run folder of its own
 """
 
 from __future__ import annotations
@@ -41,6 +44,7 @@ from evaluation.harness.loader import Loader, LoadRefused
 from evaluation.harness.mail import MailCatcher
 from evaluation.harness.plan import plan
 from evaluation.harness.state_check import DEFAULT_PSQL
+from evaluation.harness.suites import add_commands as add_security_suites
 from evaluation.harness.volume import add_commands
 
 EVALUATION = Path(__file__).resolve().parents[1]
@@ -87,6 +91,7 @@ def main(argv: list[str] | None = None) -> int:
     load.add_argument("--runs", default=str(EVALUATION / "runs"), help="where run folders are made")
     asking.add_command(commands, EVALUATION)
     add_commands(commands, root=ROOT, evaluation=EVALUATION, commit=commit, run_folder=run_folder)
+    add_security_suites(commands, root=ROOT, evaluation=EVALUATION, commit=commit, run_folder=run_folder)
     args = parser.parse_args(argv)
     if args.command == "ask":
         try:
