@@ -61,11 +61,11 @@ const offered = (label: string, within_: ReturnType<typeof within>) =>
   (within(within_.getByLabelText(label)).getAllByRole("option") as HTMLOptionElement[]).map((o) => o.textContent);
 const chosen = (label: string, within_: ReturnType<typeof within>) =>
   (within_.getByLabelText(label) as HTMLSelectElement).selectedOptions[0].textContent;
-/** What a read-only field shows, and that it cannot be changed. */
+/** What a locked dropdown shows, and that it cannot be changed. */
 const shown = (label: string, within_: ReturnType<typeof within>) => {
-  const field = within_.getByLabelText(label) as HTMLInputElement;
-  expect(field.readOnly).toBe(true);
-  return field.value;
+  const field = within_.getByLabelText(label) as HTMLSelectElement;
+  expect(field.disabled).toBe(true);
+  return field.selectedOptions[0].textContent;
 };
 const choose = (label: string, text: string, within_: ReturnType<typeof within>) => {
   const select = within_.getByLabelText(label) as HTMLSelectElement;
@@ -93,7 +93,7 @@ describe("the Models section of the hub's settings", () => {
     expect(shown("Model policy", models)).toBe("Any configured provider");
     expect(shown("Embedding model", models)).toBe("cloud-embedding (cloud)");
     expect(models.getByText(/set when the hub was created, and nobody changes them/)).toBeTruthy();
-    expect(models.getAllByRole("combobox")).toHaveLength(1);
+    expect(models.getAllByRole("combobox").filter((c) => !(c as HTMLSelectElement).disabled)).toHaveLength(1);
   });
 
   it.each<HubRole>(["editor", "viewer"])("is not shown to a member with hub role %s", async (role) => {

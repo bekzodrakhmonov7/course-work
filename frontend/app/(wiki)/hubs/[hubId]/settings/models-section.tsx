@@ -3,14 +3,16 @@
 import { useEffect, useRef } from "react";
 import { useActiveHub, useApiClient } from "@/components/shell";
 import { ErrorBanner } from "@/components/ui/error-banner";
-import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import { useAsyncAction } from "@/components/ui/use-async-action";
 import { useResource } from "@/components/ui/use-resource";
-import type { HubModels, HubModelsChange, RegisteredModel } from "@/lib/api";
+import type { HubModels, HubModelsChange, ModelPolicy, RegisteredModel } from "@/lib/api";
 import { INSTALLATION_DEFAULT, POLICY_LABELS, keyOf, modelName, modelNameWhere, modelOf } from "@/lib/models";
 import { isArchived } from "@/lib/permissions";
+
+/** Every policy, so the locked field shows what the hub was created with among what there is. */
+const POLICIES = (Object.keys(POLICY_LABELS) as ModelPolicy[]).map((value) => ({ value, label: POLICY_LABELS[value] }));
 
 const optionsFor = (models: RegisteredModel[]) =>
   models.map((m) => ({ value: keyOf(m), label: modelNameWhere(m, m.location) }));
@@ -72,7 +74,7 @@ export function ModelsSection() {
         The model policy and the embedding model were set when the hub was created, and nobody changes them.
       </p>
       <div className="grid gap-4 md:grid-cols-2">
-        <Input label="Model policy" value={POLICY_LABELS[current.policy]} readOnly />
+        <Select label="Model policy" options={POLICIES} value={current.policy} disabled />
         <Select
           label="Answering model"
           options={answeringEntries}
@@ -84,7 +86,12 @@ export function ModelsSection() {
             })
           }
         />
-        <Input label="Embedding model" value={modelName(current.embedding_model)} readOnly />
+        <Select
+          label="Embedding model"
+          options={[{ value: keyOf(current.embedding_model), label: modelName(current.embedding_model) }]}
+          value={keyOf(current.embedding_model)}
+          disabled
+        />
       </div>
     </Frame>
   );
