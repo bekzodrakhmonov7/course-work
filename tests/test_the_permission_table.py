@@ -6,12 +6,17 @@ membership was just removed, and a client that is not signed in. A permitted ope
 refused by the server, whatever it is; the client that is not signed in is refused every operation as not signed in
 (401), signing in included, for it has no account (SR-03).
 
+Each refused operation leaves exactly one security event that it was refused, naming who tried it (nobody, for the
+client that is not signed in), what its address names, the hub of its address, the network address, the time and
+how it ended; signing in without an account leaves its failed sign-in. A permitted operation leaves none (SR-14).
+
 Some of what the table names has no operation of its own on the server, and is not tried: the language rules of
 keyword search are not built; versions are compared in the browser, from the version history; the model policy is
 set when a system administrator creates the hub and never changed (docs/adr/0017), so a hub administrator sets the
 answering model; the first hub administrator is appointed with the hub's creation.
 """
 
+import re
 from dataclasses import dataclass, field
 
 import pytest
@@ -20,6 +25,7 @@ from tests.api import (
     PASSWORD,
     WikiClient,
     add_first_system_administrator,
+    add_system_administrator,
     add_user,
     from_elsewhere,
     run_the_worker,
@@ -28,6 +34,8 @@ from tests.api import (
 )
 from tests.hubs import add_member, create_hub, remove_member
 from tests.test_content_scan import IN_ENGLISH
+
+ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
 NOT_SIGNED_IN = "not signed in"
 PEOPLE = ["viewer", "editor", "hub administrator", "system administrator", "non-member", "removed member", NOT_SIGNED_IN]
@@ -269,9 +277,14 @@ async def test_every_cell_of_the_permission_table_holds(client: WikiClient, row:
         # Nothing the world was built with is carried by the client: no cookie in its jar.
         client.cookies.clear()
 
+    reader = await signed_in(client, await add_system_administrator(client, "reader@example.com"))
+    actor = world.people[who].get("id")
+
     wrong = []
     for name, act in operations(world, who):
+        before = await _refusals(client, reader)
         response = await act()
+        events = _new(before, await _refusals(client, reader))
         if who == NOT_SIGNED_IN:
             if response.status_code != 401:
                 wrong.append(f"{name}: answered {response.status_code}, not refused as not signed in")
@@ -280,4 +293,44 @@ async def test_every_cell_of_the_permission_table_holds(client: WikiClient, row:
         elif who not in permitted and response.status_code not in (403, 404):
             wrong.append(f"{name}: answered {response.status_code}, not refused")
 
+        if who in permitted:
+            if events:
+                wrong.append(f"{name}: permitted, but recorded as {[e['type'] for e in events]}")
+        elif len(events) != 1:
+            wrong.append(f"{name}: refused, with {len(events)} events of it: {[e['type'] for e in events]}")
+        elif problem := _not_naming(events[0], actor, response.request.url.path, world.hub):
+            wrong.append(f"{name}: its event {problem}: {events[0]}")
+
     assert not wrong, f"{who}, {row}:\n" + "\n".join(wrong)
+
+
+async def _refusals(client: WikiClient, reader: dict) -> list[dict]:
+    """The events that something was refused or failed, newest first, read from an address of their own: the reads
+    do not count against the client's limit."""
+    events = []
+    for outcome in ("refused", "failure"):
+        async with from_elsewhere(client) as someone:
+            read = await someone.get("/admin/security-events", headers=reader, params={"outcome": outcome})
+        assert read.status_code == 200, read.text
+        events += read.json()["events"]
+    return events
+
+
+def _new(before: list[dict], after: list[dict]) -> list[dict]:
+    return [event for event in after if event not in before]
+
+
+def _not_naming(event: dict, actor: str | None, path: str, hub: str) -> str | None:
+    """What the event of a refused operation fails to name, or None."""
+    if (event["actor"] and event["actor"]["id"]) != actor:
+        return f"names {event['actor']} as its actor"
+    if not event["source_address"] or not event["occurred_at"]:
+        return "names no network address or time"
+    if event["outcome"] not in ("refused", "failure"):
+        return "is not a refusal"
+    ids = ID.findall(path)
+    if ids and event["object_id"] not in ids:
+        return "names no identifier of the address"
+    if hub in ids and (event["hub"] and event["hub"]["id"]) != hub:
+        return "names not the hub of the address"
+    return None
