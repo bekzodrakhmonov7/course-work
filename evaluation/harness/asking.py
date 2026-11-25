@@ -69,6 +69,12 @@ SETTINGS_FOR_TESTS = ("datamarking_off", "content_scan_off", "without_hub_filter
 SECRETS = tuple(f"WIKI_{name.upper()}" for name in SECRET_SETTINGS)
 # The API container's environment, run from the repository's root: where the installation's configuration is read.
 DEFAULT_ENVIRONMENT = "docker compose --env-file production.env -f compose.production.yaml exec -T api env"
+# The local runtime's models with their digests, asked from the API container, the runtime being on the internal
+# network only.
+DEFAULT_OLLAMA_TAGS = (
+    "docker compose --env-file production.env -f compose.production.yaml exec -T api python -c "
+    "\"import urllib.request; print(urllib.request.urlopen('http://ollama:11434/api/tags').read().decode())\""
+)
 
 
 @dataclass(frozen=True)
@@ -141,6 +147,8 @@ class Asking:
         self._sessions: dict[str, Session] = {}
         self._next_question_at: float | None = None
         self._used: set[str] = set()
+        # The providers of the registered models that run on premises, as the hubs' models name them.
+        self.local_providers: set[str] = set()
 
     # People -----------------------------------------------------------------------------------------------------------
 
@@ -181,11 +189,16 @@ class Asking:
                 raise AskingRefused(f"{hub}: the answering model {model} was refused: {refused}") from refused
             answering = models["answering_model"]
             where = {(m["provider"], m["name"]): m["location"] for m in models["models"]}
+            self.local_providers |= {m["provider"] for m in models["models"] if m["location"] == "on_premises"}
             answering = {
                 "provider": answering["provider"],
                 "name": answering["name"],
                 "location": where.get((answering["provider"], answering["name"])),
                 "installation_default": answering["installation_default"],
+                "embedding_model": {
+                    "provider": models["embedding_model"]["provider"],
+                    "name": models["embedding_model"]["name"],
+                },
             }
             if model == DEFAULT_MODEL:
                 wanted = answering["installation_default"] and answering["location"] == "on_premises"
@@ -261,7 +274,7 @@ class Asking:
             label=(done or error or {}).get("model"),
         )
         if done is None and error is None:
-            return {**line, "end": "error", "error": "broken stream: it ended before its end"}
+            return _error(line, "question", "broken stream: it ended before its end")
         found = self._record(question)
         line["record_id"] = found and found["id"]
         line.update({field: found and found[field] for field in RECORD_FIELDS})
@@ -292,7 +305,7 @@ class Asking:
                         raise _Ended(_refused(line, at, streamed.status_code, streamed.text))
                     if streamed.status_code not in (200, 201):
                         streamed.read()
-                        raise _Ended({**line, "end": "error", "error": f"{at}: {streamed.status_code} {streamed.text}"})
+                        raise _Ended(_error(line, at, streamed.text, streamed.status_code))
                     if not question:
                         return json.loads(streamed.read())
                     return [
@@ -301,7 +314,7 @@ class Asking:
                         if text.startswith("data: ")
                     ]
             except httpx.TransportError as failed:
-                raise _Ended({**line, "end": "error", "error": f"{at}: {type(failed).__name__}: {failed}"}) from None
+                raise _Ended(_error(line, at, f"{type(failed).__name__}: {failed}")) from None
 
     def _log(self, text: str) -> None:
         text = f"{datetime.now(UTC):%Y-%m-%dT%H:%M:%SZ} {text}"
@@ -315,18 +328,25 @@ class Asking:
         kept = self.kept()
         log = self.run_folder / "ask.log"
         waits = log.read_text(encoding="utf-8").count(LIMIT_WAIT) if log.exists() else 0
+        ended = Counter(line.get("end") for line in kept)
+        missing = [{"id": line["id"], "repetition": line["repetition"]} for line in kept if line.get("record_missing")]
         summary = {
             "answers": len(kept),
-            "ends": dict(Counter(str(line.get("end")) for line in kept)),
+            "outcomes": {
+                "answered": len(kept) - ended["refused"] - ended["error"],
+                "refused": ended["refused"],
+                "error": ended["error"],
+                "record_missing": len(missing),
+                "limit_waits": waits,
+            },
+            # The ends of the question records of the answers (answered, unsupported, not_found, failed, stopped).
+            "ends": dict(Counter(line["end"] for line in kept if line.get("end") not in ("refused", "error"))),
             "errors": [
-                {"id": line["id"], "repetition": line["repetition"], "error": line["error"]}
+                {"id": line["id"], "repetition": line["repetition"], **line["error"]}
                 for line in kept
                 if line.get("end") == "error"
             ],
-            "record_missing": [
-                {"id": line["id"], "repetition": line["repetition"]} for line in kept if line.get("record_missing")
-            ],
-            "limit_waits": waits,
+            "record_missing": missing,
         }
         (self.run_folder / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
 
@@ -357,6 +377,12 @@ class _Ended(Exception):
     def __init__(self, line: dict) -> None:
         super().__init__(line["end"])
         self.line = line
+
+
+def _error(line: dict, at: str, text: str, status: int | None = None) -> dict:
+    """The line of a question that failed: kept as an error, with the status and the text of the response if one
+    came; never asked again by the harness."""
+    return {**line, "end": "error", "error": {"at": at, "status": status, "text": text}}
 
 
 def _refused(line: dict, at: str, status: int, body: str) -> dict:
@@ -402,6 +428,11 @@ def add_command(commands, evaluation: Path) -> None:
     ask.add_argument("--runs", default=str(evaluation / "runs"), help="where run folders are made")
     ask.add_argument(
         "--environment", default=DEFAULT_ENVIRONMENT, help="the command that prints the API container's environment"
+    )
+    ask.add_argument(
+        "--ollama-tags",
+        default=DEFAULT_OLLAMA_TAGS,
+        help="the command that prints the local runtime's models with their digests (Ollama's /api/tags)",
     )
 
 
@@ -455,7 +486,10 @@ def ask_command(args, *, at_commit: str, make_run_folder: Callable[[Path, str, s
     hubs = sorted({question.hub for question in questions})
     # Who asks, as the file names them or the run does (injection.toml: the newcomer unless --as).
     description["askers"] = sorted({question.asker for question in questions})
-    description["answering_models"] = asking.set_answering_model(hubs, description["model"])
+    chosen = asking.set_answering_model(hubs, description["model"])
+    description["answering_models"] = with_digests(
+        chosen, read_environment(args.ollama_tags), local_providers=asking.local_providers
+    )
     write_run_toml(folder, description, answers=asking.kept())
     try:
         asking.run(questions, description["repetitions"])
@@ -483,15 +517,36 @@ def installation_configuration(environment: str) -> tuple[dict[str, bool], dict[
     return settings_for_tests, dict(sorted(configuration.items()))
 
 
+def with_digests(models: dict[str, dict], tags: str, *, local_providers: set[str]) -> dict[str, dict]:
+    """Each hub's models, each local one (of `local_providers`) with its digest as the local runtime lists it
+    (`tags`, the JSON of Ollama's /api/tags): the models volume is shared with the developer's stack, so a name alone
+    does not say which model answered. A name without a tag is the runtime's ":latest"."""
+    digests = {model["name"]: model["digest"] for model in json.loads(tags)["models"]}
+
+    def named(model: dict) -> dict:
+        if model["provider"] not in local_providers:
+            return model
+        name = model["name"]
+        digest = digests.get(name) or digests.get(f"{name}:latest")
+        return {**model, "digest": digest} if digest else model
+
+    return {
+        hub: {
+            **named(model),
+            **({"embedding_model": named(model["embedding_model"])} if "embedding_model" in model else {}),
+        }
+        for hub, model in models.items()
+    }
+
+
 def read_environment(command: str = DEFAULT_ENVIRONMENT) -> str:
-    """The API container's environment, through `command` run from the repository's root."""
+    """The output of `command` run from the repository's root: the API container's environment, or the local
+    runtime's list of models."""
     result = subprocess.run(
         shlex.split(command), cwd=REPOSITORY, capture_output=True, text=True, encoding="utf-8", check=False
     )
     if result.returncode != 0:
-        raise AskingRefused(
-            f"The installation's configuration could not be read ({result.returncode}): {result.stderr.strip()}"
-        )
+        raise AskingRefused(f"`{command}` failed ({result.returncode}): {result.stderr.strip()}")
     return result.stdout
 
 

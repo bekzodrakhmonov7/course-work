@@ -69,7 +69,11 @@ def main(argv: list[str] | None = None) -> int:
         help="the reverse proxy's root certificate, as `make trust` writes it (default %(default)s); "
         "the system's authorities when the file is missing",
     )
-    load.add_argument("--mail", default="http://127.0.0.1:8025", help="the mail catcher (default %(default)s)")
+    load.add_argument(
+        "--mail",
+        default=os.environ.get("WIKI_EVAL_MAIL", "http://127.0.0.1:8025"),
+        help="the mail catcher's address, or WIKI_EVAL_MAIL (default %(default)s)",
+    )
     load.add_argument("--psql", default=DEFAULT_PSQL, help="the command the state check's query is given to")
     load.add_argument("--fixture", default=str(EVALUATION / "fixture" / "fixture.toml"))
     load.add_argument("--injection", default=str(EVALUATION / "injection" / "injection.toml"))

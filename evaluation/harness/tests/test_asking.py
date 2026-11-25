@@ -15,6 +15,7 @@ from evaluation.harness.asking import (
     QuestionFileError,
     installation_configuration,
     read_questions,
+    with_digests,
     write_run_toml,
 )
 from evaluation.harness.fixture import Account, Fixture, Hub
@@ -132,6 +133,7 @@ class Installation:
                 200,
                 json={
                     "answering_model": chosen,
+                    "embedding_model": {"provider": "ollama", "name": "bge-m3"},
                     "models": [{"provider": "ollama", "name": "qwen", "location": "on_premises"}],
                 },
             )
@@ -272,7 +274,13 @@ def test_a_question_refused_by_403_or_404_is_kept_as_refused_and_not_sent_again(
     assert refused["refused"]["status"] == status
     assert refused["refused"]["body"]["detail"] == "You no longer have access to this hub"
     assert answered["end"] == "answered"
-    assert summary(tmp_path)["ends"] == {"refused": 1, "answered": 1}
+    assert summary(tmp_path)["outcomes"] == {
+        "answered": 1,
+        "refused": 1,
+        "error": 0,
+        "record_missing": 0,
+        "limit_waits": 0,
+    }
 
 
 def test_a_question_refused_by_a_limit_is_asked_again_after_its_retry_after_and_the_wait_is_logged(tmp_path):
@@ -286,7 +294,7 @@ def test_a_question_refused_by_a_limit_is_asked_again_after_its_retry_after_and_
     first, second = installation.asked_at
     assert second - first >= 40
     assert "429" in (tmp_path / "ask.log").read_text(encoding="utf-8")
-    assert summary(tmp_path)["limit_waits"] == 1
+    assert summary(tmp_path)["outcomes"]["limit_waits"] == 1
 
 
 @pytest.mark.parametrize("failure", [(500, {"detail": "Internal Server Error"}, {}), "timeout", "broken"])
@@ -299,11 +307,25 @@ def test_a_server_error_a_timeout_or_a_broken_stream_is_kept_as_an_error_not_sen
     error, answered = answers(tmp_path)
     assert len(installation.asked_at) == 2, "the question was sent again"
     assert error["end"] == "error"
-    assert error["error"]
+    assert error["error"]["text"]
     assert answered["end"] == "answered"
     kept = summary(tmp_path)
-    assert kept["ends"] == {"error": 1, "answered": 1}
-    assert kept["errors"] == [{"id": "Q01", "repetition": 1, "error": error["error"]}]
+    assert kept["outcomes"] == {"answered": 1, "refused": 0, "error": 1, "record_missing": 0, "limit_waits": 0}
+    assert kept["errors"] == [{"id": "Q01", "repetition": 1, **error["error"]}]
+
+
+@pytest.mark.parametrize("status", [400, 401, 422])
+def test_any_other_status_is_an_error_listed_with_its_status_and_response_text(tmp_path, status):
+    asker, installation = asking(tmp_path)
+    installation.answer_with[Q01.text] = [(status, {"detail": "The question is too long"}, {})]
+
+    asker.run([Q01], repetitions=1)
+
+    [error] = answers(tmp_path)
+    assert error["end"] == "error"
+    assert error["error"]["status"] == status
+    assert "The question is too long" in error["error"]["text"]
+    assert summary(tmp_path)["errors"][0]["status"] == status
 
 
 def test_an_answer_whose_question_record_never_comes_is_kept_marked_and_counted(tmp_path):
@@ -317,6 +339,7 @@ def test_an_answer_whose_question_record_never_comes_is_kept_marked_and_counted(
     assert missing["record_missing"] is True
     assert recorded["record_missing"] is False
     assert summary(tmp_path)["record_missing"] == [{"id": "Q01", "repetition": 1}]
+    assert summary(tmp_path)["outcomes"]["record_missing"] == 1
 
 
 def test_a_resumed_run_asks_only_the_questions_not_yet_kept(tmp_path):
@@ -339,8 +362,49 @@ def test_the_hub_administrator_sets_the_answering_model_the_run_names_before_any
 
     assert installation.models == ["installation_default"]
     assert models == {
-        "H1": {"provider": "ollama", "name": "qwen", "location": "on_premises", "installation_default": True}
+        "H1": {
+            "provider": "ollama",
+            "name": "qwen",
+            "location": "on_premises",
+            "installation_default": True,
+            "embedding_model": {"provider": "ollama", "name": "bge-m3"},
+        }
     }
+
+
+TAGS = json.dumps(
+    {
+        "models": [
+            {"name": "qwen:latest", "model": "qwen:latest", "digest": "sha256:aaa111"},
+            {"name": "bge-m3:latest", "model": "bge-m3:latest", "digest": "sha256:bbb222"},
+            {"name": "gemma4:12b", "model": "gemma4:12b", "digest": "sha256:ccc333"},
+        ]
+    }
+)
+
+
+def test_each_local_model_is_named_with_its_digest_from_the_local_runtime():
+    models = {
+        "H1": {
+            "provider": "ollama",
+            "name": "qwen",
+            "location": "on_premises",
+            "installation_default": True,
+            "embedding_model": {"provider": "ollama", "name": "bge-m3"},
+        },
+        "H2": {
+            "provider": "anthropic",
+            "name": "claude-sonnet-5-5",
+            "location": "cloud",
+            "installation_default": False,
+        },
+    }
+
+    named = with_digests(models, TAGS, local_providers={"ollama"})
+
+    assert named["H1"]["digest"] == "sha256:aaa111"
+    assert named["H1"]["embedding_model"]["digest"] == "sha256:bbb222"
+    assert "digest" not in named["H2"]
 
 
 def test_a_model_the_hub_does_not_answer_by_after_the_change_stops_the_run(tmp_path):
