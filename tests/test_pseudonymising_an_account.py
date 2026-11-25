@@ -14,7 +14,7 @@ from tests.api import (
     add_first_system_administrator,
     add_system_administrator,
     add_user,
-    auth_header,
+    run_the_worker,
     security_events,
     sign_in_from_elsewhere,
     signed_in,
@@ -49,6 +49,8 @@ async def a_person_with_data(client: WikiClient) -> World:
     page = created.json()["id"]
     changed = await client.patch(f"/hubs/{hub}/pages/{page}", headers=headers["bob"], json={"content": "At eleven."})
     assert changed.is_success, changed.text
+    # Found by the questions below, which are answered.
+    await run_the_worker(client)
     for who in ("alice", "bob"):
         asked = await ask(client, token_of(headers[who]), await start_session(client, token_of(headers[who]), hub), f"When is tea, says {who}?")
         assert asked.status_code == 200, asked.text

@@ -106,6 +106,7 @@ DETAILS: dict[EventType, dict[str, type]] = {
     EventType.password_changed: {},
     EventType.account_changed: {"name_changed": Flag, "active": bool},
     EventType.account_pseudonymised: {},
+    EventType.personal_data_exported: {},
     EventType.global_role_changed: {"before": GlobalRole, "after": GlobalRole},
     EventType.hub_created: {"policy": ModelPolicy, "embedding_model": Name},
     EventType.hub_archived: {},
