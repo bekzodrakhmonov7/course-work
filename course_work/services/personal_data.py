@@ -44,14 +44,34 @@ _RECORD_FIELDS = (
 )
 
 
-async def personal_data(session: AsyncSession, user: User, now: datetime) -> dict[str, Any]:
-    """Everything the wiki holds about `user`, in one document: the account, the memberships, the chat sessions with
-    their messages, the question records of the questions they asked and still kept, and the page and attachment
-    versions they saved, as references, never their text. Nothing of another person: not who gave a hub role, not who
-    else wrote in a page. `session` acts for `user` (`act_for`)."""
+# What the export of another person by a system administrator says in place of what it leaves out.
+NOT_INCLUDED = "Chat sessions and question records are exported only by the person themselves."
+
+
+async def personal_data(session: AsyncSession, user: User, now: datetime, *, by_themselves: bool) -> dict[str, Any]:
+    """What the wiki holds about `user`, in one document: the account, the memberships, the page and attachment
+    versions they saved, as references, never their text, and, when `by_themselves`, their chat sessions with their
+    messages and the question records of the questions they asked and still kept. A system administrator exporting
+    another gets no chat and no question: those are the asker's alone (GLOSSARY "Question record"). Nothing of another
+    person: not who gave a hub role, not who else wrote in a page. `session` acts for whoever exports (`act_for`)."""
     memberships = await session.execute(
         select(HubMembership, Hub.name).join(Hub, Hub.id == HubMembership.hub_id).where(HubMembership.user_id == user.id)
     )
+    page_versions, attachment_versions = await _versions_saved_by(session, user.id)
+    data: dict[str, Any] = {
+        "account": UserPublic.model_validate(user).model_dump(mode="json"),
+        "memberships": [
+            {"hub_id": m.hub_id, "hub_name": name, "role": m.role, "since": m.created_at} for m, name in memberships
+        ],
+        "page_versions": page_versions,
+        "attachment_versions": attachment_versions,
+    }
+    if not by_themselves:
+        return {**data, "not_included": NOT_INCLUDED}
+    return {**data, **await _chats_and_questions(session, user, now)}
+
+
+async def _chats_and_questions(session: AsyncSession, user: User, now: datetime) -> dict[str, Any]:
     chats = await session.scalars(
         select(ChatSession)
         .where(ChatSession.user_id == user.id)
@@ -63,12 +83,7 @@ async def personal_data(session: AsyncSession, user: User, now: datetime) -> dic
         .where(QuestionRecord.asker_id == user.id, QuestionRecord.kept_until > now)
         .order_by(QuestionRecord.asked_at)
     )
-    page_versions, attachment_versions = await _versions_saved_by(session, user.id)
     return {
-        "account": UserPublic.model_validate(user).model_dump(mode="json"),
-        "memberships": [
-            {"hub_id": m.hub_id, "hub_name": name, "role": m.role, "since": m.created_at} for m, name in memberships
-        ],
         "chat_sessions": [
             {
                 "id": chat.id,
@@ -89,8 +104,6 @@ async def personal_data(session: AsyncSession, user: User, now: datetime) -> dic
             for chat in chats
         ],
         "question_records": [{field: getattr(r, field) for field in _RECORD_FIELDS} for r in records],
-        "page_versions": page_versions,
-        "attachment_versions": attachment_versions,
     }
 
 
