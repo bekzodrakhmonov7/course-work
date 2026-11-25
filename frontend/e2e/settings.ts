@@ -5,16 +5,16 @@
  *   WIKI_E2E_EMAIL       a system administrator's email address (`make admin`)
  *   WIKI_E2E_PASSWORD    their password
  *   WIKI_E2E_REPORT_DIR  where the report is written, e2e-report/ when unset
- *   WIKI_E2E_FIREFOX_WSL the WSL 2 distribution Firefox runs in, on Windows (e2e/firefox-in-wsl.ts); unset, Firefox
- *                        runs where the tests do
+ *   WIKI_E2E_FIREFOX     "container" when unset: Playwright's Linux Firefox in its container on Docker
+ *                        (e2e/firefox-in-container.ts); "local": Playwright's Firefox where the tests run
  */
 
-export function firefoxWsl(): string | null {
-  return process.env.WIKI_E2E_FIREFOX_WSL || null;
+export function firefoxInContainer(): boolean {
+  return (process.env.WIKI_E2E_FIREFOX || "container") === "container";
 }
 
-/** The port of Playwright's browser server in WSL 2. */
-export const FIREFOX_WSL_PORT = 9333;
+/** The port of Playwright's browser server in the Firefox container. */
+export const FIREFOX_SERVER_PORT = 9333;
 
 export function baseUrl(): string {
   return (process.env.WIKI_E2E_URL || "https://localhost").replace(/\/+$/, "");

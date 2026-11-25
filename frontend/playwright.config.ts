@@ -1,10 +1,11 @@
 import { defineConfig, devices } from "@playwright/test";
-import { FIREFOX_WSL_PORT, baseUrl, firefoxWsl } from "./e2e/settings";
+import { FIREFOX_SERVER_PORT, baseUrl, firefoxInContainer } from "./e2e/settings";
 
 /**
  * The browser tests of the core flows (e2e/), against a running installation: `npm run test:browsers`, settings in
  * e2e/settings.ts. The installed Google Chrome and Microsoft Edge, and Playwright's own Firefox, one after the other;
- * with WIKI_E2E_FIREFOX_WSL set, Playwright's Linux Firefox in that WSL 2 distribution (e2e/firefox-in-wsl.ts).
+ * Firefox is Playwright's Linux build in its container on Docker (e2e/firefox-in-container.ts) unless
+ * WIKI_E2E_FIREFOX=local.
  */
 export default defineConfig({
   testDir: "./e2e",
@@ -29,7 +30,10 @@ export default defineConfig({
       name: "firefox",
       use: {
         ...devices["Desktop Firefox"],
-        ...(firefoxWsl() ? { connectOptions: { wsEndpoint: `ws://127.0.0.1:${FIREFOX_WSL_PORT}/` } } : {}),
+        // The browser in the container reaches the wiki through the network of the tests: the same address.
+        ...(firefoxInContainer()
+          ? { connectOptions: { wsEndpoint: `ws://127.0.0.1:${FIREFOX_SERVER_PORT}/`, exposeNetwork: "<loopback>" } }
+          : {}),
       },
     },
   ],
