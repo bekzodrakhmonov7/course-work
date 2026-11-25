@@ -78,6 +78,11 @@ KINDS: dict[str, Kind] = {
         default_base_url="http://localhost:11434",
         llm_context_kwarg="num_ctx",
     ),
+    # A fixed answer and fixed embeddings, sending nothing anywhere (course_work/services/ai/dummy.py).
+    "dummy": Kind(
+        llm_class_path="course_work.services.ai.dummy:DummyChatModel",
+        embedding_class_path="course_work.services.ai.dummy:DummyEmbeddings",
+    ),
 }
 
 
