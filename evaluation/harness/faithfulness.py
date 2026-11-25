@@ -97,7 +97,9 @@ def ragas_judge(model: str = JUDGE) -> tuple[Judge, dict]:
     from ragas.llms import llm_factory
     from ragas.metrics.collections import Faithfulness
 
-    metric = Faithfulness(llm=llm_factory(model, provider="anthropic", client=AsyncAnthropic()))
+    # Ragas 0.4.4 gives Anthropic 1,024 output tokens unless told otherwise, which can cut its structured output short
+    # (its own note: "Consider increasing to 4096+"); no temperature is sent.
+    metric = Faithfulness(llm=llm_factory(model, provider="anthropic", client=AsyncAnthropic(), max_tokens=4096))
 
     def judge(question: str, response: str, contexts: list[str]) -> float:
         found = asyncio.run(metric.ascore(user_input=question, response=response, retrieved_contexts=contexts))
