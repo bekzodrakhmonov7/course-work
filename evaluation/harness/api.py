@@ -2,7 +2,7 @@
 decision 12 of the thesis), nothing else. Reused by every command of the harness.
 
     wiki = Wiki("https://localhost/api", verify="wiki-root.crt")
-    admin = wiki.sign_in("admin@kestrava.test", password)
+    admin = wiki.sign_in("admin@kestrava.example", password)
     hubs = admin.get("/admin/hubs")
 
 Each `Session` holds one person's session cookie. Every request of every session of one `Wiki` is spaced so that

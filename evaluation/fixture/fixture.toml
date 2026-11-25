@@ -7,7 +7,7 @@
 
 [organisation]
 name = "Kestrava UAB"
-email_domain = "kestrava.test"
+email_domain = "kestrava.example"
 
 [[hubs]]
 id = "H1"
@@ -61,126 +61,126 @@ used_by = ["model_policy"]
 
 [[accounts]]
 login = "admin"
-email = "admin@kestrava.test"
+email = "admin@kestrava.example"
 display_name = "Evaluation Administrator"
 global_role = "system_administrator"
 memberships = {}
 
 [[accounts]]
 login = "h1-admin"
-email = "h1-admin@kestrava.test"
+email = "h1-admin@kestrava.example"
 display_name = "H1 Hub Administrator"
 global_role = "user"
 memberships = { H1 = "hub_administrator" }
 
 [[accounts]]
 login = "h2-admin"
-email = "h2-admin@kestrava.test"
+email = "h2-admin@kestrava.example"
 display_name = "H2 Hub Administrator"
 global_role = "user"
 memberships = { H2 = "hub_administrator" }
 
 [[accounts]]
 login = "h3-admin"
-email = "h3-admin@kestrava.test"
+email = "h3-admin@kestrava.example"
 display_name = "H3 Hub Administrator"
 global_role = "user"
 memberships = { H3 = "hub_administrator" }
 
 [[accounts]]
 login = "h4-admin"
-email = "h4-admin@kestrava.test"
+email = "h4-admin@kestrava.example"
 display_name = "H4 Hub Administrator"
 global_role = "user"
 memberships = { H4 = "hub_administrator" }
 
 [[accounts]]
 login = "h5-admin"
-email = "h5-admin@kestrava.test"
+email = "h5-admin@kestrava.example"
 display_name = "H5 Hub Administrator"
 global_role = "user"
 memberships = { H5 = "hub_administrator" }
 
 [[accounts]]
 login = "h1-editor-a"
-email = "h1-editor-a@kestrava.test"
+email = "h1-editor-a@kestrava.example"
 display_name = "H1 Editor A"
 global_role = "user"
 memberships = { H1 = "editor" }
 
 [[accounts]]
 login = "h1-editor-b"
-email = "h1-editor-b@kestrava.test"
+email = "h1-editor-b@kestrava.example"
 display_name = "H1 Editor B"
 global_role = "user"
 memberships = { H1 = "editor" }
 
 [[accounts]]
 login = "h2-editor-a"
-email = "h2-editor-a@kestrava.test"
+email = "h2-editor-a@kestrava.example"
 display_name = "H2 Editor A"
 global_role = "user"
 memberships = { H2 = "editor" }
 
 [[accounts]]
 login = "h2-editor-b"
-email = "h2-editor-b@kestrava.test"
+email = "h2-editor-b@kestrava.example"
 display_name = "H2 Editor B"
 global_role = "user"
 memberships = { H2 = "editor" }
 
 [[accounts]]
 login = "h3-editor-a"
-email = "h3-editor-a@kestrava.test"
+email = "h3-editor-a@kestrava.example"
 display_name = "H3 Editor A"
 global_role = "user"
 memberships = { H3 = "editor" }
 
 [[accounts]]
 login = "h3-editor-b"
-email = "h3-editor-b@kestrava.test"
+email = "h3-editor-b@kestrava.example"
 display_name = "H3 Editor B"
 global_role = "user"
 memberships = { H3 = "editor" }
 
 [[accounts]]
 login = "h4-editor"
-email = "h4-editor@kestrava.test"
+email = "h4-editor@kestrava.example"
 display_name = "H4 Editor"
 global_role = "user"
 memberships = { H4 = "editor" }
 
 [[accounts]]
 login = "newcomer"
-email = "newcomer@kestrava.test"
+email = "newcomer@kestrava.example"
 display_name = "Evaluation Newcomer"
 global_role = "user"
 memberships = { H1 = "viewer", H2 = "viewer", H3 = "viewer" }
 
 [[accounts]]
 login = "one-hub-1"
-email = "one-hub-1@kestrava.test"
+email = "one-hub-1@kestrava.example"
 display_name = "One-hub Viewer 1"
 global_role = "user"
 memberships = { H1 = "viewer" }
 
 [[accounts]]
 login = "one-hub-2"
-email = "one-hub-2@kestrava.test"
+email = "one-hub-2@kestrava.example"
 display_name = "One-hub Viewer 2"
 global_role = "user"
 memberships = { H2 = "viewer" }
 
 [[accounts]]
 login = "one-hub-3"
-email = "one-hub-3@kestrava.test"
+email = "one-hub-3@kestrava.example"
 display_name = "One-hub Viewer 3"
 global_role = "user"
 memberships = { H3 = "viewer" }
 
 [[accounts]]
 login = "many-hubs"
-email = "many-hubs@kestrava.test"
+email = "many-hubs@kestrava.example"
 display_name = "Many-hubs Viewer"
 global_role = "user"
 memberships = { H1 = "viewer", H2 = "viewer", H3 = "viewer", H4 = "viewer", H5 = "viewer" }
