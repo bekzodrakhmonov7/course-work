@@ -499,6 +499,16 @@ It does what the reset from **Users** does, for the user with that email address
 
 Authenticator secrets are kept encrypted with a key derived from `WIKI_JWT_SECRET_KEY`. Changing that setting makes every authenticator unusable: a user who has one is refused at sign-in and told to ask for a reset, whatever code they enter, and their recovery codes do not help. The command above is the way out: run it for a system administrator, who is then not asked for a code and resets the others from **Users**. Everyone who was reset sets up an authenticator again.
 
+## A person's data
+
+**Export.** A signed-in person downloads, in one JSON file, the personal data the wiki holds about them: `GET /users/{their id}/personal-data` (behind the reverse proxy, `/api/users/...`). It holds their account, their memberships, their chat sessions with every message, the question records of the questions they asked that are still kept, and the page and attachment versions they saved, as references (ids, numbers and dates, never the text); nothing of another person. A system administrator exports another person's data by the same route, but their file holds only the account, the memberships and the versions: chat sessions and question records are exported only by the person themselves, and the file says so. Each export is a security event.
+
+**Pseudonymisation.** A system administrator pseudonymises another person's account: `POST /users/{id}/pseudonymise`. Their name and email become a pseudonym made from the account's id ("Former user 1a2b3c4d", `former-user-…@pseudonymised.example`), the same however often it is asked, in the account, the invitations sent to the address and the count of failed sign-ins; the account is deactivated and signed out. The versions they saved and the question records of what they asked are kept and name the pseudonym. A security event of someone without an account keeps the address as it was typed, and is never changed: a sign-in tried with the address before the account existed, or after the pseudonymisation, keeps it. Each pseudonymisation is a security event.
+
+## The API's description
+
+Every installation serves the API's OpenAPI 3 document, which names the wiki's version, at `/openapi.json` (`/api/openapi.json` behind the reverse proxy) to anyone signed in, as every other route; a client that is not signed in is refused. In development the pages that show it are at `/docs` and `/redoc` on the API's port.
+
 ## Email
 
 Invitations, password reset links and unlock links reach people only by email, so without a mail server the wiki has none of them: nobody can be invited, nobody who forgot their password can reset it, and a person whose address is locked out after failed sign-ins has to wait until the lockout ends on its own. An invitation is sent as part of the request, which fails if the mail server cannot be reached; a reset link and an unlock link are sent after the request has been answered, so a failure there shows only in the server's log. The settings, all described in `.env.example`:

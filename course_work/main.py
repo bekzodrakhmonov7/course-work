@@ -4,15 +4,17 @@ from functools import partial
 from uuid import UUID
 
 import uvicorn
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.openapi.docs import get_redoc_html, get_swagger_ui_html
 from fastapi.responses import JSONResponse
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
 from starlette.background import BackgroundTask
 
+from course_work import __version__
 from course_work.config import get_settings, origin_of
-from course_work.deps import get_now
+from course_work.deps import get_current_user, get_now
 from course_work.database import AsyncSessionLocal, refuse_an_unbound_account
 from course_work.hub_access import HubAccessRefused, HubNotFound
 from course_work.limits import Limit, refusal
@@ -110,9 +112,12 @@ def create_app() -> FastAPI:
     app = FastAPI(
         lifespan=lifespan,
         title=settings.app_name,
-        docs_url="/docs" if is_dev else None,
-        redoc_url="/redoc" if is_dev else None,
-        openapi_url="/openapi.json" if is_dev else None,
+        version=__version__,
+        # The OpenAPI document is published in every installation by a route of its own below, which asks for a
+        # signed-in person as every other route does (NFR-08); the pages that show it, in development only.
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
     )
     app.state.limiter = limiter
     app.state.model_giver = model_giver
@@ -346,6 +351,20 @@ def create_app() -> FastAPI:
     app.include_router(question_records.router)
     app.include_router(security_events.router)
     app.include_router(usage.router)
+
+    @app.get("/openapi.json", include_in_schema=False, dependencies=[Depends(get_current_user)])
+    async def openapi_document() -> JSONResponse:
+        return JSONResponse(app.openapi())
+
+    if is_dev:
+
+        @app.get("/docs", include_in_schema=False)
+        async def swagger_ui():
+            return get_swagger_ui_html(openapi_url="/openapi.json", title=app.title)
+
+        @app.get("/redoc", include_in_schema=False)
+        async def redoc():
+            return get_redoc_html(openapi_url="/openapi.json", title=app.title)
 
     @app.get("/health", tags=["health"])
     async def health() -> dict[str, str]:

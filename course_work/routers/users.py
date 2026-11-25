@@ -1,14 +1,19 @@
+import json
+from collections.abc import Callable
+from datetime import datetime
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi.encoders import jsonable_encoder
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from course_work import security_events
-from course_work.deps import get_db, get_two_step_sign_in, require_admin
-from course_work.models import User
+from course_work.deps import get_current_user, get_db, get_now, get_two_step_sign_in, require_admin
+from course_work.models import GlobalRole, User
 from course_work.schemas import UserAdminUpdate, UserPublic
 from course_work.security_events import EventType, ObjectType
+from course_work.services.personal_data import personal_data, pseudonymise
 from course_work.services.sessions import end_sessions_of
 from course_work.services.two_step_sign_in import TwoStepSignIn, forget_remembered_browsers
 
@@ -98,3 +103,56 @@ async def reset_authenticator(
             detail="System administrators cannot reset their own authenticator",
         )
     await two_step_sign_in.reset(user, by=current_user)
+
+
+@router.get("/{user_id}/personal-data")
+async def export_personal_data(
+    user_id: UUID,
+    session: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    now: Callable[[], datetime] = Depends(get_now),
+) -> Response:
+    """The personal data the wiki holds about a person, as one JSON file to download (NFR-11): all of it for
+    themselves; for a system administrator exporting another, all but their chat sessions and question records."""
+    by_themselves = user_id == current_user.id
+    if not by_themselves and current_user.role == GlobalRole.user:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Administrator access required")
+    user = current_user if by_themselves else await session.get(User, user_id)
+    if user is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    data = await personal_data(session, user, now(), by_themselves=by_themselves)
+    await security_events.record(
+        session, EventType.personal_data_exported, actor=current_user, target=(ObjectType.user, user.id)
+    )
+    await session.commit()
+    return Response(
+        content=json.dumps(jsonable_encoder(data), ensure_ascii=False, indent=2).encode(),
+        media_type="application/json",
+        headers={"Content-Disposition": f'attachment; filename="personal-data-{user_id}.json"'},
+    )
+
+
+@router.post("/{user_id}/pseudonymise", response_model=UserPublic)
+async def pseudonymise_user(
+    user_id: UUID,
+    session: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_admin),
+) -> User:
+    """Replace another user's name and email by their pseudonym and deactivate them; what they wrote and asked is kept
+    and names the pseudonym (NFR-11). Asked again, the pseudonym is the same."""
+    user = await session.get(User, user_id)
+    if user is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    # As deactivating: a system administrator does not act against themselves.
+    if user.id == current_user.id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="System administrators cannot pseudonymise themselves",
+        )
+    await pseudonymise(session, user)
+    await security_events.record(
+        session, EventType.account_pseudonymised, actor=current_user, target=(ObjectType.user, user.id)
+    )
+    await session.commit()
+    await session.refresh(user)
+    return user
