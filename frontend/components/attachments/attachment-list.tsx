@@ -45,7 +45,7 @@ export function AttachmentList({ hubId, pageId, mark, action }: AttachmentListPr
 
   return (
     <section aria-labelledby="page-attachments" className="mt-8">
-      <h2 id="page-attachments" className="mb-2 text-[12px] font-semibold uppercase text-[#565E74]">
+      <h2 id="page-attachments" className="mb-2 text-[12px] font-semibold text-fg-muted">
         Attachments
       </h2>
       {list.status === "loading" ? (
@@ -53,11 +53,11 @@ export function AttachmentList({ hubId, pageId, mark, action }: AttachmentListPr
       ) : list.status === "error" ? (
         <ErrorBanner message={list.error.message} />
       ) : list.data.length === 0 ? (
-        <p className="text-[13px] text-[#565E74]">This page has no attachments.</p>
+        <p className="text-sm text-fg-muted">This page has no attachments.</p>
       ) : (
         <ul
           aria-label="Attachments"
-          className="divide-y divide-[#D3E4FE] rounded-lg border border-[#C3C6D7] bg-white shadow-[0_4px_6px_-1px_rgba(0,0,0,0.1),0_2px_4px_-1px_rgba(0,0,0,0.06)]"
+          className="divide-y divide-accent-subtle rounded-lg border border-line bg-white"
         >
           {list.data.map((attachment) => (
             <AttachmentEntry
@@ -97,15 +97,15 @@ function AttachmentEntry({ hubId, pageId, attachment, mark, action }: EntryProps
           type="button"
           aria-expanded={open}
           onClick={() => setOpen(!open)}
-          className="flex min-w-0 items-center gap-1 rounded-md px-1 py-0.5 text-left text-[13px] font-medium text-[#0B1C30] hover:bg-[#DCE9FF] transition-colors"
+          className="flex min-w-0 items-center gap-1 rounded-md px-1 py-0.5 text-left text-sm font-medium text-fg hover:bg-surface-subtle transition-colors"
         >
           <span aria-hidden>
-            <Icon name={open ? "expand_less" : "expand_more"} className="text-[16px] text-[#565E74]" />
+            <Icon name={open ? "expand_less" : "expand_more"} className="text-[16px] text-fg-muted" />
           </span>
           <span className="truncate">{attachment.filename}</span>
         </button>
         {mark}
-        <span className="ml-auto shrink-0 text-[13px] text-[#565E74]">
+        <span className="ml-auto shrink-0 text-sm text-fg-muted">
           {formatSize(attachment.file_size)}
           {attachment.version_count > 1 && <> · {attachment.version_count} versions</>}
         </span>
@@ -126,7 +126,7 @@ function VersionList({ hubId, pageId, attachment }: EntryProps) {
   );
 
   return (
-    <div className="border-t border-[#D3E4FE] bg-[#EFF4FF] px-3 py-2">
+    <div className="border-t border-accent-subtle bg-surface-subtle px-3 py-2">
       {versions.status === "loading" ? (
         <Spinner />
       ) : versions.status === "error" ? (
@@ -156,10 +156,10 @@ function VersionEntry({ hubId, pageId, attachment, version }: EntryProps & { ver
 
   return (
     <li>
-      <div className="flex items-center gap-2 text-[13px] text-[#434655]">
-        <span className="font-medium text-[#0B1C30]">Version {version.version_number}</span>
+      <div className="flex items-center gap-2 text-sm text-fg-muted">
+        <span className="font-medium text-fg">Version {version.version_number}</span>
         {version.is_current && (
-          <span className="inline-flex items-center rounded-full bg-[#3E3FCC] px-2 py-0.5 text-[12px] font-semibold text-white">
+          <span className="inline-flex items-center rounded-sm bg-surface-muted px-1.5 py-0.5 text-xs font-medium text-fg-muted">
             Current
           </span>
         )}
@@ -168,7 +168,7 @@ function VersionEntry({ hubId, pageId, attachment, version }: EntryProps & { ver
           {version.uploaded_by_name ?? "Unknown"} ·{" "}
           <time dateTime={version.created_at} title={parseApiDate(version.created_at).toLocaleString()}>{timeAgo(version.created_at)}</time>
         </span>
-        <span className="ml-auto shrink-0 text-[#565E74]">{formatSize(version.file_size)}</span>
+        <span className="ml-auto shrink-0 text-fg-muted">{formatSize(version.file_size)}</span>
         <DownloadButton
           label={`Download version ${version.version_number}`}
           pending={download.pending}
@@ -193,7 +193,7 @@ function DownloadButton({ label, pending, onClick }: { label: string; pending: b
       title={label}
       disabled={pending}
       onClick={onClick}
-      className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[#565E74] hover:bg-[#DCE9FF] hover:text-[#2563EB] transition-colors disabled:opacity-60"
+      className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-fg-muted hover:bg-surface-subtle hover:text-accent transition-colors disabled:opacity-60"
     >
       <Icon name="download" className="text-[20px]" />
     </button>
@@ -202,7 +202,7 @@ function DownloadButton({ label, pending, onClick }: { label: string; pending: b
 
 function DownloadError({ message }: { message: string }) {
   return (
-    <p role="alert" className="px-3 pb-2 text-[13px] text-[#BA1A1A]">
+    <p role="alert" className="px-3 pb-2 text-sm text-danger">
       {message}
     </p>
   );

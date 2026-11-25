@@ -56,7 +56,6 @@ export default function NeedsAttentionPage() {
     <>
       <WikiTopbar
         breadcrumbs={[
-          { label: "Home", href: "/dashboard" },
           { label: hub.name, href: `/hubs/${hubId}` },
           { label: "Needs attention" },
         ]}
@@ -64,8 +63,8 @@ export default function NeedsAttentionPage() {
       <main className="flex-1 overflow-y-auto px-6 py-6">
         <div className="mx-auto max-w-5xl space-y-4">
           <div>
-            <h1 className="text-2xl font-semibold text-[#0B1C30]">Needs attention</h1>
-            <p className="mt-1 text-[13px] text-[#737686]">
+            <h1 className="text-xl font-semibold text-fg">Needs attention</h1>
+            <p className="mt-1 text-sm text-fg-muted">
               {mayAct
                 ? "Versions whose indexing failed, and versions the content scan holds. One taken off the list stays failed."
                 : "Nothing is tried again or taken off the list while the hub is archived."}
@@ -79,23 +78,23 @@ export default function NeedsAttentionPage() {
               <Spinner className="h-8 w-8" />
             </div>
           ) : list.data.length === 0 ? (
-            <p className="text-[13px] text-[#737686]">Nothing needs attention.</p>
+            <p className="text-sm text-fg-muted">Nothing needs attention.</p>
           ) : (
-            <ul className="divide-y divide-[#C3C6D7] rounded-lg border border-[#C3C6D7] bg-white">
+            <ul className="divide-y divide-line rounded-lg border border-line bg-white">
               {list.data.map((entry) => (
                 <li key={entry.version_id} aria-label={nameOf(entry)} className="flex items-center gap-4 px-5 py-3">
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-medium text-[#0B1C30]">
+                    <p className="truncate text-sm font-medium text-fg">
                       {entry.attachment_name && <>{entry.attachment_name} on </>}
                       <Link
                         href={`/hubs/${hubId}/pages/${entry.page_id}`}
-                        className="hover:text-[#2563EB] hover:underline"
+                        className="hover:text-accent hover:underline"
                       >
                         {entry.page_title}
                       </Link>
                       , version {entry.version_number}
                     </p>
-                    <p className="text-[12px] text-[#737686]">
+                    <p className="text-[12px] text-fg-muted">
                       Saved by {displayName(entry.saved_by)} on {formatDate(entry.saved_at)}
                     </p>
                     {entry.state === "held" ? (
@@ -106,7 +105,7 @@ export default function NeedsAttentionPage() {
                         ))}
                       </div>
                     ) : (
-                      <p className="text-[13px] text-[#BA1A1A]">{entry.reason}</p>
+                      <p className="text-sm text-danger">{entry.reason}</p>
                     )}
                   </div>
                   {mayAct && entry.state === "held" && (
@@ -198,7 +197,7 @@ function RejectModal({
       pendingLabel="Rejecting..."
       errorFallback="Could not reject the version"
     >
-      <p className="text-sm text-[#434655]">
+      <p className="text-sm text-fg-muted">
         {nameOf(entry)} never becomes current. It stays in the history, marked rejected, and the editor&apos;s next edit
         starts from the version before it.
       </p>

@@ -71,8 +71,6 @@ export default function PageReaderPage() {
     <>
       <WikiTopbar
         breadcrumbs={[
-          { label: "Home", href: "/dashboard" },
-          { label: "Hubs", href: "/dashboard" },
           { label: hub.name, href: `/hubs/${hub.id}` },
           { label: page.title },
         ]}
@@ -81,14 +79,14 @@ export default function PageReaderPage() {
             <div className="flex items-center gap-1">
               <button
                 onClick={() => router.push(`/hubs/${hub.id}/pages/${page.id}/edit`)}
-                className="p-2 text-[#737686] hover:bg-[#EAEDFF] rounded-full transition-all scale-95 active:opacity-80"
+                className="p-2 text-fg-muted hover:bg-surface-muted rounded-full transition-colors scale-95 active:opacity-80"
                 title="Edit page"
               >
                 <Icon name="edit" />
               </button>
               <button
                 onClick={() => router.push(`/hubs/${hub.id}/pages/new?parent=${page.id}`)}
-                className="p-2 text-[#737686] hover:bg-[#EAEDFF] rounded-full transition-all scale-95 active:opacity-80"
+                className="p-2 text-fg-muted hover:bg-surface-muted rounded-full transition-colors scale-95 active:opacity-80"
                 title="Add child page"
               >
                 <Icon name="add" />
@@ -97,7 +95,7 @@ export default function PageReaderPage() {
                 <>
                   <button
                     onClick={() => setMoving(true)}
-                    className="p-2 text-[#737686] hover:bg-[#EAEDFF] rounded-full transition-all scale-95 active:opacity-80"
+                    className="p-2 text-fg-muted hover:bg-surface-muted rounded-full transition-colors scale-95 active:opacity-80"
                     title="Move page"
                   >
                     <Icon name="drive_file_move" />
@@ -173,22 +171,22 @@ export default function PageReaderPage() {
       >
         <header className="mb-4">
           <PagePath hubId={hub.id} pages={pages} pageId={page.id} />
-          <h1 className="text-2xl font-bold text-[#0B1C30] mb-3">{shown.title}</h1>
-          <div className="flex items-center gap-3 text-sm text-[#737686]">
+          <h1 className="text-2xl font-semibold text-fg mb-3">{shown.title}</h1>
+          <div className="flex items-center gap-3 text-sm text-fg-muted">
             <div className="flex items-center gap-1">
               <Icon name="person" className="text-[16px]" />
               <span>
-                Written by <span className="text-[#2563EB] font-medium">{displayName(page.created_by)}</span>
+                Written by <span className="text-accent font-medium">{displayName(page.created_by)}</span>
               </span>
             </div>
-            <span className="mx-2 text-[#C3C6D7]">•</span>
+            <span className="mx-2 text-line">•</span>
             <div className="flex items-center gap-1">
               <Icon name="schedule" className="text-[16px]" />
               <span>Updated {timeAgo(page.updated_at)}</span>
             </div>
             {page.latest_version_number ? (
               <>
-                <span className="mx-2 text-[#C3C6D7]">•</span>
+                <span className="mx-2 text-line">•</span>
                 <VersionHistory
                   latestNumber={page.latest_version_number}
                   versions={history.versions}
@@ -227,7 +225,7 @@ export default function PageReaderPage() {
           disabled={movesWithIt}
           note={
             pagesUnder > 0 && (
-              <p className="mb-3 text-[13px] text-[#737686]">
+              <p className="mb-3 text-sm text-fg-muted">
                 {pagesUnder === 1 ? "1 page under it moves with it." : `${pagesUnder} pages under it move with it.`}
               </p>
             )
@@ -253,7 +251,7 @@ function NewestVersionStatus({ page, onTryAgain }: { page: PagePublic; onTryAgai
     <div
       role="status"
       aria-label="Index status of the newest version"
-      className="mt-2 flex flex-wrap items-center gap-1.5 text-[13px] text-[#434655]"
+      className="mt-2 flex flex-wrap items-center gap-1.5 text-sm text-fg-muted"
     >
       <IndexStatusPill status={page.index_status} />
       <IndexStatusNote status={page.index_status} onTryAgain={onTryAgain} />
@@ -269,8 +267,8 @@ function AnswersComeFrom({ page }: { page: PagePublic }) {
   const current = page.current_version_number;
   if (current === undefined || current === page.latest_version_number) return null;
   return (
-    <p className="mt-2 flex items-center gap-1.5 text-[13px] text-[#434655]">
-      <Icon name="info" className="text-[16px] text-[#565E74] shrink-0" />
+    <p className="mt-2 flex items-center gap-1.5 text-sm text-fg-muted">
+      <Icon name="info" className="text-[16px] text-fg-muted shrink-0" />
       {current === null
         ? "The assistant does not answer from this page yet."
         : `The assistant still answers from version ${current}.`}
@@ -288,15 +286,15 @@ function RejectedVersion({ page }: { page: PagePublic }) {
   if (!rejection) return null;
   const from = page.latest_version_number ? `version ${page.latest_version_number}` : "an empty page";
   return (
-    <div role="status" aria-label="Rejected version" className="mt-2 text-[13px] text-[#434655]">
+    <div role="status" aria-label="Rejected version" className="mt-2 text-sm text-fg-muted">
       <p className="flex items-center gap-1.5">
-        <Icon name="block" className="text-[16px] text-[#BA1A1A] shrink-0" />
+        <Icon name="block" className="text-[16px] text-danger shrink-0" />
         <span>
           Version {rejection.version_number} was rejected by a hub administrator. Your next edit starts from {from}.
         </span>
       </p>
       {rejection.note && (
-        <blockquote className="mt-1 border-l-2 border-[#C3C6D7] pl-2">{rejection.note}</blockquote>
+        <blockquote className="mt-1 border-l-2 border-line pl-2">{rejection.note}</blockquote>
       )}
     </div>
   );

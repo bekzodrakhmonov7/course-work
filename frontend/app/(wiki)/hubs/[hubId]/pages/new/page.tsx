@@ -44,7 +44,7 @@ function NewPageForm({ queried }: { queried: string | null }) {
         hubName={hub.name}
         hubId={hub.id}
         placement={
-          <div className="flex items-center gap-2 px-8 pt-3 text-[13px] text-[#737686]">
+          <div className="flex items-center gap-2 px-8 pt-3 text-sm text-fg-muted">
             <Icon name="account_tree" className="text-[16px]" />
             <span role="status" aria-label="Where the page will stand" className="truncate">
               {parent ? `Under: ${parent.title}` : "Top of the hub"}
@@ -53,7 +53,7 @@ function NewPageForm({ queried }: { queried: string | null }) {
               type="button"
               onClick={() => setPicking(true)}
               aria-label="Change where the page will stand"
-              className="shrink-0 rounded px-1.5 py-0.5 font-medium text-[#2563EB] hover:bg-[#F1F4FF] transition-colors"
+              className="shrink-0 rounded px-1.5 py-0.5 font-medium text-accent hover:bg-surface-muted transition-colors"
             >
               Change
             </button>

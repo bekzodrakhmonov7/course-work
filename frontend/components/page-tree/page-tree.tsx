@@ -42,7 +42,7 @@ function Level<P extends TreePage>({ nodes, depth, ...props }: PageTreeProps<P> 
                   onClick={() => props.onToggle(page.id)}
                   aria-expanded={open}
                   aria-label={`Child pages of ${page.title}`}
-                  className="p-0.5 text-[#737686] hover:bg-[#EAEDFF] rounded transition-colors shrink-0"
+                  className="p-0.5 text-fg-muted hover:bg-surface-muted rounded transition-colors shrink-0"
                 >
                   <Icon name={open ? "expand_more" : "chevron_right"} className="text-[14px]" />
                 </button>

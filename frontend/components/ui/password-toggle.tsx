@@ -8,7 +8,7 @@ export function PasswordToggle({ shown, onToggle }: { shown: boolean; onToggle: 
     <button
       type="button"
       onClick={onToggle}
-      className="text-[#737686] hover:text-[#2563EB] transition-colors duration-200"
+      className="text-fg-muted hover:text-accent transition-colors duration-200"
       aria-label={shown ? "Hide password" : "Show password"}
     >
       <Icon name={shown ? "visibility_off" : "visibility"} className="text-[20px]" />

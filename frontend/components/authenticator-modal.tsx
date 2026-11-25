@@ -48,7 +48,7 @@ export function AuthenticatorModal({ onClose }: { onClose: () => void }) {
       <div className="space-y-4">
         {(changedTo ?? user?.has_authenticator) ? (
           <>
-            <p role="status" className="text-sm text-foreground">
+            <p role="status" className="text-sm text-fg">
               An authenticator is set up. Signing in asks for a code from it after your password.
             </p>
             {action === "new-recovery-codes" && (
@@ -89,7 +89,7 @@ export function AuthenticatorModal({ onClose }: { onClose: () => void }) {
                 </Button>
                 <ErrorBanner message={forgetBrowsers.error} />
                 {browsersForgotten && (
-                  <p role="status" className="text-sm text-foreground">
+                  <p role="status" className="text-sm text-fg">
                     Every browser asks for a code at your next sign-in.
                   </p>
                 )}
@@ -113,7 +113,7 @@ export function AuthenticatorModal({ onClose }: { onClose: () => void }) {
           </>
         ) : (
           <>
-            <p className="text-sm text-foreground">
+            <p className="text-sm text-fg">
               No authenticator is set up. Signing in asks for your password only.
             </p>
             <SetUp
@@ -211,13 +211,13 @@ export function FirstCode({ setUp, complete }: { setUp: AuthenticatorSetUp; comp
 
   return (
     <form onSubmit={(e) => submit(e, confirm)} noValidate className="space-y-4">
-      <p className="text-sm text-foreground">
+      <p className="text-sm text-fg">
         Scan this QR code with your authenticator app, or type the secret into it. Then enter the code the app shows.
       </p>
       <div className="flex justify-center">
         <QRCodeSVG value={setUp.otpauth_uri} size={176} marginSize={2} title="QR code for your authenticator app" />
       </div>
-      <p className="break-all text-center font-mono text-sm text-foreground">{setUp.secret}</p>
+      <p className="break-all text-center font-mono text-sm text-fg">{setUp.secret}</p>
       <ErrorBanner message={confirm.error} />
       <Input
         label="Code"
@@ -254,7 +254,7 @@ function PasswordAndCode({
 
   return (
     <form onSubmit={(e) => submit(e, ask)} noValidate className="space-y-4">
-      <p className="text-sm text-foreground">{note}</p>
+      <p className="text-sm text-fg">{note}</p>
       <ErrorBanner message={ask.error} />
       <Input
         label="Current password"
@@ -286,11 +286,11 @@ export function RecoveryCodes({ codes, onSaved }: { codes: string[]; onSaved: ()
 
   return (
     <div className="space-y-4">
-      <p className="text-sm text-foreground">
+      <p className="text-sm text-fg">
         These are your recovery codes. If you cannot use your authenticator, each of them signs you in once in its
         place. Keep them somewhere safe: they are not shown again.
       </p>
-      <ul aria-label="Recovery codes" className="grid grid-cols-2 gap-1 text-center font-mono text-sm text-foreground">
+      <ul aria-label="Recovery codes" className="grid grid-cols-2 gap-1 text-center font-mono text-sm text-fg">
         {codes.map((code) => (
           <li key={code}>{code}</li>
         ))}
@@ -298,7 +298,7 @@ export function RecoveryCodes({ codes, onSaved }: { codes: string[]; onSaved: ()
       <div className="flex justify-center gap-4 text-sm">
         <button
           type="button"
-          className="text-primary hover:underline"
+          className="text-accent hover:underline"
           onClick={() => {
             // A browser that refuses leaves the codes on the screen to copy by hand.
             void navigator.clipboard.writeText(asText).then(
@@ -310,7 +310,7 @@ export function RecoveryCodes({ codes, onSaved }: { codes: string[]; onSaved: ()
           {copied ? "Copied" : "Copy"}
         </button>
         <a
-          className="text-primary hover:underline"
+          className="text-accent hover:underline"
           download="recovery-codes.txt"
           href={`data:text/plain;charset=utf-8,${encodeURIComponent(`${asText}\n`)}`}
         >

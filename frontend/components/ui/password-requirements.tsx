@@ -82,9 +82,9 @@ export function PasswordRequirements({ password, email, name, refused }: Passwor
           data-state={state}
           className={cn(
             "flex items-start gap-1.5",
-            state === "met" && "text-[#15803D]",
-            state === "unmet" && "text-destructive",
-            state === "pending" && "text-secondary"
+            state === "met" && "text-success",
+            state === "unmet" && "text-danger",
+            state === "pending" && "text-fg-muted"
           )}
         >
           <span aria-hidden="true" className="mt-0.5 shrink-0">

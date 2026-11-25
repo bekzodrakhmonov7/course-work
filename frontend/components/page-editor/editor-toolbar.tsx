@@ -36,7 +36,7 @@ export function EditorToolbar({ editor, onLink, onAttach, canAttach }: EditorToo
   });
 
   return (
-    <div className="flex items-center gap-1 border-b border-[#C3C6D7] bg-white/80 backdrop-blur-md px-4 py-1.5 sticky top-0 z-20">
+    <div className="flex items-center gap-1 border-b border-line bg-white/80 backdrop-blur-md px-4 py-1.5 sticky top-0 z-20">
       <div className="max-w-5xl mx-auto w-full flex items-center gap-1">
         {TOOLBAR_ITEMS.map((item) => (
           <ToolbarButton
@@ -83,9 +83,9 @@ function ToolbarButton({
       disabled={disabled}
       className={`rounded-lg p-1.5 transition-colors ${
         isActive
-          ? "bg-[#2563EB] text-white shadow-sm"
-          : "text-[#737686] hover:bg-[#F1F4FF] hover:text-[#0B1C30]"
-      } ${disabled ? "cursor-not-allowed opacity-40 hover:bg-transparent hover:text-[#737686]" : ""}`}
+          ? "bg-accent text-white"
+          : "text-fg-muted hover:bg-surface-muted hover:text-fg"
+      } ${disabled ? "cursor-not-allowed opacity-40 hover:bg-transparent hover:text-fg-muted" : ""}`}
     >
       <Icon name={icon} />
     </button>

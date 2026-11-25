@@ -101,7 +101,7 @@ export function AttachFileModal({
     return (
       <Modal title="Attach File" isOpen onClose={onClose}>
         <div className="space-y-4">
-          <p className="text-sm text-[#0B1C30]">
+          <p className="text-sm text-fg">
             Uploaded as version {created.version_count} of {created.filename}.
           </p>
           <Button type="button" onClick={onClose} className="w-full">
@@ -137,21 +137,21 @@ export function AttachFileModal({
       />
 
       {chosen ? (
-        <div className="flex items-center gap-3 rounded-lg border border-[#C3C6D7] bg-[#F8F9FF] p-2.5">
+        <div className="flex items-center gap-3 rounded-lg border border-line bg-surface p-2.5">
           <Icon
             name={chosen.isImage ? "image" : "description"}
-            className="text-[20px] text-[#2563EB] shrink-0"
+            className="text-[20px] text-accent shrink-0"
           />
           <div className="flex-1 min-w-0">
-            <p className="text-sm font-medium text-[#0B1C30] truncate">
+            <p className="text-sm font-medium text-fg truncate">
               {chosen.file.name}
             </p>
-            <p className="text-xs text-[#737686]">{formatSize(chosen.file.size)}</p>
+            <p className="text-xs text-fg-muted">{formatSize(chosen.file.size)}</p>
           </div>
           <button
             type="button"
             onClick={clearChoice}
-            className="rounded-lg p-1.5 text-[#737686] hover:bg-[#EAEDFF] transition-colors disabled:opacity-50"
+            className="rounded-lg p-1.5 text-fg-muted hover:bg-surface-muted transition-colors disabled:opacity-50"
             title="Remove"
           >
             <Icon name="close" />
@@ -161,7 +161,7 @@ export function AttachFileModal({
         <button
           type="button"
           onClick={() => inputRef.current?.click()}
-          className="flex w-full flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed border-[#C3C6D7] bg-[#F8F9FF] py-6 text-[#737686] hover:border-[#2563EB] hover:bg-[#F1F4FF] transition-colors"
+          className="flex w-full flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed border-line bg-surface py-6 text-fg-muted hover:border-accent hover:bg-surface-muted transition-colors"
         >
           <Icon name="attach_file" className="text-[24px]" />
           <span className="text-sm font-medium">Choose a file to upload</span>
@@ -169,7 +169,7 @@ export function AttachFileModal({
       )}
 
       {sameName && (
-        <p className="rounded-lg bg-[#DBE1FF] px-3 py-2 text-[13px] text-[#434655]">
+        <p className="rounded-lg bg-accent-subtle px-3 py-2 text-sm text-fg-muted">
           This file will become version {sameName.version_count + 1} of {sameName.filename}.
         </p>
       )}
@@ -181,8 +181,8 @@ export function AttachFileModal({
 /** Said before a file of a type that is not searchable is sent. DESIGN.md: Body XS, On Surface Variant. */
 function NotSearchableNotice() {
   return (
-    <p className="flex items-center gap-1.5 text-[13px] text-[#434655]">
-      <Icon name="info" className="text-[16px] text-[#565E74] shrink-0" />
+    <p className="flex items-center gap-1.5 text-sm text-fg-muted">
+      <Icon name="info" className="text-[16px] text-fg-muted shrink-0" />
       The assistant will not answer from this file.
     </p>
   );

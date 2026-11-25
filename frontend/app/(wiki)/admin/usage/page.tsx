@@ -18,7 +18,7 @@ const startOf = (day: string, daysLater = 0) => {
   return start.toISOString();
 };
 
-const NUMBER = "text-right text-[13px] tabular-nums text-[#434655]";
+const NUMBER = "text-right text-sm tabular-nums text-fg-muted";
 
 /**
  * Usage, for system administrators: for the period picked, each hub and each person, across hubs and within each,
@@ -39,13 +39,13 @@ export default function UsagePage() {
   return (
     <>
       <WikiTopbar
-        breadcrumbs={[{ label: "Home", href: "/dashboard" }, { label: "Admin", href: "/admin/users" }, { label: "Usage" }]}
+        breadcrumbs={[{ label: "Administration", href: "/admin/users" }, { label: "Usage" }]}
       />
       <main className="flex-1 overflow-y-auto px-6 py-6">
         <div className="mx-auto max-w-6xl">
           <div className="mb-6">
-            <h1 className="text-2xl font-semibold text-[#0B1C30]">Usage</h1>
-            <p className="mt-1 text-[13px] text-[#737686]">
+            <h1 className="text-xl font-semibold text-fg">Usage</h1>
+            <p className="mt-1 text-sm text-fg-muted">
               How many questions were asked and how many tokens went in and out, per hub and per person. Questions of
               deleted chat sessions and removed members count.
             </p>
@@ -67,7 +67,7 @@ export default function UsagePage() {
               <Today today={usageRes.data.today} />
 
               <section>
-                <h2 className="mb-3 text-lg font-semibold text-[#0B1C30]">Hubs</h2>
+                <h2 className="mb-3 text-lg font-semibold text-fg">Hubs</h2>
                 <Table label="Usage per hub">
                   <Thead>
                     <Tr>
@@ -78,7 +78,7 @@ export default function UsagePage() {
                   <Tbody>
                     {usageRes.data.hubs.map((hub) => (
                       <Tr key={hub.hub_id}>
-                        <Td className="text-[13px] text-[#0B1C30]">{hub.name}</Td>
+                        <Td className="text-sm text-fg">{hub.name}</Td>
                         <FigureCells figures={hub} />
                       </Tr>
                     ))}
@@ -87,10 +87,10 @@ export default function UsagePage() {
               </section>
 
               <section>
-                <h2 className="mb-3 text-lg font-semibold text-[#0B1C30]">People</h2>
+                <h2 className="mb-3 text-lg font-semibold text-fg">People</h2>
                 {usageRes.data.people.length === 0 ? (
-                  <div className="rounded-lg border border-[#C3C6D7] bg-white py-12 text-center">
-                    <p className="text-sm text-[#737686]">No questions were asked in this period.</p>
+                  <div className="rounded-lg border border-line bg-white py-12 text-center">
+                    <p className="text-sm text-fg-muted">No questions were asked in this period.</p>
                   </div>
                 ) : (
                   <Table label="Usage per person">
@@ -106,16 +106,16 @@ export default function UsagePage() {
                       {usageRes.data.people.map((person) => (
                         <Fragment key={person.user_id}>
                           <Tr>
-                            <Td className="text-[13px] font-medium text-[#0B1C30]">{person.name}</Td>
-                            <Td className="text-[13px] text-[#434655]">{person.email}</Td>
-                            <Td className="text-[13px] text-[#434655]">All hubs</Td>
+                            <Td className="text-sm font-medium text-fg">{person.name}</Td>
+                            <Td className="text-sm text-fg-muted">{person.email}</Td>
+                            <Td className="text-sm text-fg-muted">All hubs</Td>
                             <FigureCells figures={person} />
                           </Tr>
                           {person.per_hub.map((hub) => (
                             <Tr key={hub.hub_id}>
                               <Td />
                               <Td />
-                              <Td className="pl-6 text-[13px] text-[#434655]">{hub.name}</Td>
+                              <Td className="pl-6 text-sm text-fg-muted">{hub.name}</Td>
                               <FigureCells figures={hub} />
                             </Tr>
                           ))}
@@ -164,8 +164,8 @@ function Today({ today }: { today: UsageToday }) {
   const resets = new Date(today.resets_at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
   return (
     <section>
-      <h2 className="text-lg font-semibold text-[#0B1C30]">Today</h2>
-      <p className="mb-3 mt-1 text-[13px] text-[#737686]">
+      <h2 className="text-lg font-semibold text-fg">Today</h2>
+      <p className="mb-3 mt-1 text-sm text-fg-muted">
         Tokens in and out used today (UTC) against each hub&apos;s daily budget and each person&apos;s daily quota.
         They open again at {resets}.
       </p>
@@ -182,7 +182,7 @@ function Today({ today }: { today: UsageToday }) {
           <Tbody>
             {today.hubs.map((hub) => (
               <Tr key={hub.id}>
-                <Td className="text-[13px] text-[#0B1C30]">{hub.name}</Td>
+                <Td className="text-sm text-fg">{hub.name}</Td>
                 <Td className={NUMBER}>{hub.tokens.toLocaleString()}</Td>
                 <Td className={NUMBER}>{today.hub_daily_tokens.toLocaleString()}</Td>
                 <Td className={NUMBER}>{share(hub.tokens, today.hub_daily_tokens)}</Td>
@@ -191,8 +191,8 @@ function Today({ today }: { today: UsageToday }) {
           </Tbody>
         </Table>
         {today.people.length === 0 ? (
-          <div className="rounded-lg border border-[#C3C6D7] bg-white py-8 text-center">
-            <p className="text-sm text-[#737686]">No one asked today.</p>
+          <div className="rounded-lg border border-line bg-white py-8 text-center">
+            <p className="text-sm text-fg-muted">No one asked today.</p>
           </div>
         ) : (
           <Table label="Today per person">
@@ -208,8 +208,8 @@ function Today({ today }: { today: UsageToday }) {
             <Tbody>
               {today.people.map((person) => (
                 <Tr key={person.id}>
-                  <Td className="text-[13px] font-medium text-[#0B1C30]">{person.name}</Td>
-                  <Td className="text-[13px] text-[#434655]">{person.email}</Td>
+                  <Td className="text-sm font-medium text-fg">{person.name}</Td>
+                  <Td className="text-sm text-fg-muted">{person.email}</Td>
                   <Td className={NUMBER}>{person.tokens.toLocaleString()}</Td>
                   <Td className={NUMBER}>{today.user_daily_tokens.toLocaleString()}</Td>
                   <Td className={NUMBER}>{share(person.tokens, today.user_daily_tokens)}</Td>

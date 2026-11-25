@@ -25,7 +25,7 @@ export default function WikiShellLayout({ children }: { children: ReactNode }) {
 
   return (
     <WikiProviders>
-      <div className="flex h-dvh overflow-hidden bg-[#F8F9FF]">
+      <div className="flex h-dvh overflow-hidden bg-surface">
         {/* useSearchParams inside the sidebar needs a Suspense boundary. */}
         <Suspense fallback={null}>
           <WikiSidebar />

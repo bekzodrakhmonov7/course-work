@@ -63,10 +63,10 @@ export function InvitationList({ version = 0 }: { version?: number }) {
   return (
     <section aria-labelledby="invitations-heading" className="mt-10">
       <div className="mb-4">
-        <h2 id="invitations-heading" className="text-lg font-semibold text-[#0B1C30]">
+        <h2 id="invitations-heading" className="text-lg font-semibold text-fg">
           Invitations
         </h2>
-        <p className="mt-1 text-[13px] text-[#737686]">
+        <p className="mt-1 text-sm text-fg-muted">
           People who were invited and have not accepted yet. Sending an invitation again emails a new link, good for the
           whole invitation lifetime, and the link sent before stops working.
         </p>
@@ -75,7 +75,7 @@ export function InvitationList({ version = 0 }: { version?: number }) {
       {notice && (
         <p
           role="status"
-          className="mb-4 rounded-lg border border-[#C3C6D7] bg-[#EFF4FF] px-4 py-3 text-[13px] text-[#0B1C30]"
+          className="mb-4 rounded-lg border border-line bg-surface-subtle px-4 py-3 text-sm text-fg"
         >
           {notice}
         </p>
@@ -105,20 +105,20 @@ export function InvitationList({ version = 0 }: { version?: number }) {
               {rows.map((invitation) => (
                 <Tr key={invitation.id}>
                   <Td>
-                    <span className="text-sm font-medium text-[#0B1C30]">{invitation.email}</span>
+                    <span className="text-sm font-medium text-fg">{invitation.email}</span>
                   </Td>
-                  <Td className="text-[#434655]">{GLOBAL_ROLE_LABELS[invitation.role]}</Td>
-                  <Td className="text-[#434655]">{displayName(invitation.invited_by)}</Td>
+                  <Td className="text-fg-muted">{GLOBAL_ROLE_LABELS[invitation.role]}</Td>
+                  <Td className="text-fg-muted">{displayName(invitation.invited_by)}</Td>
                   <Td>
                     <span
-                      className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[12px] font-semibold ${
-                        invitation.expired ? "bg-[#FFDAD6] text-[#BA1A1A]" : "bg-[#DBE1FF] text-[#2563EB]"
+                      className={`inline-flex items-center rounded-sm px-1.5 py-0.5 text-xs font-medium ${
+                        invitation.expired ? "bg-danger-subtle text-danger" : "bg-accent-subtle text-accent"
                       }`}
                     >
                       {invitation.expired ? "Expired" : "Pending"}
                     </span>
                   </Td>
-                  <Td className="text-[#737686]">
+                  <Td className="text-fg-muted">
                     <time dateTime={invitation.expires_at}>{formatExpiry(invitation.expires_at)}</time>
                   </Td>
                   <Td className="text-right">

@@ -67,27 +67,27 @@ const CHIP_CLASS = "inline-flex items-center gap-1.5 text-xs font-medium px-2.5 
 function SourceChip({ source }: { source: ChatSource }) {
   const label = (
     <>
-      <Icon name={attachmentOf(source) ? "attach_file" : "description"} className="text-[13px]" />
+      <Icon name={attachmentOf(source) ? "attach_file" : "description"} className="text-sm" />
       <SourceNumber number={source.number} /> {source.title}
       {source.outdated && (
         <span
           role="img"
           aria-label="Changed since this answer"
           title="Changed since this answer"
-          className="size-1.5 rounded-full bg-[#F59E0B]"
+          className="size-1.5 rounded-full bg-warning"
         />
       )}
     </>
   );
   if (source.gone) {
     return (
-      <span tabIndex={0} className={`${CHIP_CLASS} bg-[#F8F9FF] text-[#94A3B8] cursor-default`}>
+      <span tabIndex={0} className={`${CHIP_CLASS} bg-surface text-fg-subtle cursor-default`}>
         {label}
       </span>
     );
   }
   return (
-    <Link href={pageHref(source)} className={`${CHIP_CLASS} bg-[#F1F4FF] hover:bg-[#E2E8F0] text-[#2563EB]`}>
+    <Link href={pageHref(source)} className={`${CHIP_CLASS} bg-surface-muted hover:bg-surface-muted text-accent`}>
       {label}
     </Link>
   );
@@ -95,11 +95,11 @@ function SourceChip({ source }: { source: ChatSource }) {
 
 const NUMBER_CLASS = "align-super text-[10px] font-semibold mx-px";
 
-const NUMBER_LINK_CLASS = `${NUMBER_CLASS} text-[#2563EB] hover:underline cursor-pointer`;
+const NUMBER_LINK_CLASS = `${NUMBER_CLASS} text-accent hover:underline cursor-pointer`;
 
-const GONE_NUMBER_CLASS = `${NUMBER_CLASS} text-[#94A3B8] cursor-default`;
+const GONE_NUMBER_CLASS = `${NUMBER_CLASS} text-fg-subtle cursor-default`;
 
-const INVENTED_NUMBER_CLASS = `${NUMBER_CLASS} text-[#94A3B8] underline decoration-dotted underline-offset-2 cursor-help`;
+const INVENTED_NUMBER_CLASS = `${NUMBER_CLASS} text-fg-subtle underline decoration-dotted underline-offset-2 cursor-help`;
 
 /**
  * A passage number in an answer's text: a small link leading where its source under the answer leads; no link when

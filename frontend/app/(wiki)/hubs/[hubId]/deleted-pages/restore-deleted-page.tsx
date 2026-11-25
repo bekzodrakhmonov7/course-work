@@ -31,7 +31,7 @@ export function RestoreDeletedPageModal({ deleted, onClose }: { deleted: Deleted
       pendingLabel="Restoring..."
       errorFallback="Failed to restore page"
     >
-      <p className="text-sm text-[#434655]">
+      <p className="text-sm text-fg-muted">
         Restore “{deleted.title}”
         {deleted.pages_under > 0 && ` and the ${pagesUnderSays(deleted.pages_under)}`}?
         {deleted.parent_is_deleted && " Its parent page is still deleted, so it will stand at the top of the hub."}

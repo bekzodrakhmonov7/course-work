@@ -35,16 +35,15 @@ export default function LinkLifetimesPage() {
     <>
       <WikiTopbar
         breadcrumbs={[
-          { label: "Home", href: "/dashboard" },
-          { label: "Admin", href: "/admin/users" },
+          { label: "Administration", href: "/admin/users" },
           { label: "Link lifetimes" },
         ]}
       />
       <main className="flex-1 overflow-y-auto px-6 py-6">
         <div className="mx-auto max-w-6xl">
           <div className="mb-6">
-            <h1 className="text-2xl font-semibold text-[#0B1C30]">Link lifetimes</h1>
-            <p className="mt-1 text-[13px] text-[#737686]">
+            <h1 className="text-xl font-semibold text-fg">Link lifetimes</h1>
+            <p className="mt-1 text-sm text-fg-muted">
               For how many hours a link the wiki emails works: the link of an invitation and the link that resets a
               forgotten password.
             </p>
@@ -88,7 +87,7 @@ function LifetimesForm({ lifetimes }: { lifetimes: LinkLifetimes }) {
   }
 
   return (
-    <form onSubmit={onSubmit} noValidate className="max-w-md space-y-4 rounded-lg border border-[#C3C6D7] bg-white p-6">
+    <form onSubmit={onSubmit} noValidate className="max-w-md space-y-4 rounded-lg border border-line bg-white p-6">
       <ErrorBanner message={save.error} />
       <Input
         label="Hours an invitation link works"
@@ -109,7 +108,7 @@ function LifetimesForm({ lifetimes }: { lifetimes: LinkLifetimes }) {
         hint={`From 1 to ${RESET_LINK_HOURS_AT_MOST}. A link sent before a change keeps the expiry it was sent with.`}
       />
       {saved !== null && (
-        <p role="status" className="text-sm text-[#0B1C30]">
+        <p role="status" className="text-sm text-fg">
           A link sent from now on works for {howMany(saved.invitation_hours, "hour")} if it invites, for{" "}
           {howMany(saved.reset_link_hours, "hour")} if it resets a password.
         </p>

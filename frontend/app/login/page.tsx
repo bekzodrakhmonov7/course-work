@@ -125,14 +125,14 @@ function Login() {
     return (
       <SignedOutCard title="Sign in to Wiki" subtitle="Continue your knowledge journey">
         <div className="w-full space-y-4">
-          <p role="status" className="text-center text-sm text-[#0F172A]">
+          <p role="status" className="text-center text-sm text-fg">
             You signed in with a recovery code.{" "}
             {recoveryCodesLeft === 1 ? "1 recovery code is left." : `${recoveryCodesLeft} recovery codes are left.`}
           </p>
           <Button
             type="button"
             size="lg"
-            className="w-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white shadow-sm active:scale-[0.98]"
+            className="w-full bg-accent hover:bg-accent-hover text-white"
             onClick={() => router.push("/dashboard")}
           >
             Continue
@@ -146,7 +146,7 @@ function Login() {
     <SignedOutCard title="Sign in to Wiki" subtitle="Continue your knowledge journey">
       <form onSubmit={handleSubmit} noValidate className="w-full space-y-4">
         {note && !submit.error && (
-          <p role="status" className="text-center text-sm text-[#0F172A]">
+          <p role="status" className="text-center text-sm text-fg">
             {note}
           </p>
         )}
@@ -166,7 +166,7 @@ function Login() {
             </Button>
             {/* The same words whatever the address: nothing here says whether it has an account. */}
             {linkAsked && (
-              <p role="status" className="text-center text-sm text-[#0F172A]">
+              <p role="status" className="text-center text-sm text-fg">
                 If this address has an account, we&apos;ve sent a link to it.
               </p>
             )}
@@ -177,7 +177,7 @@ function Login() {
           <>
             {usingRecoveryCode ? (
               <>
-                <p className="text-center text-sm text-[#0F172A]">Enter one of your recovery codes.</p>
+                <p className="text-center text-sm text-fg">Enter one of your recovery codes.</p>
                 <Input
                   // A field of its own, not the code field relabelled: the browser must not offer a code here.
                   key="recovery-code"
@@ -194,7 +194,7 @@ function Login() {
               </>
             ) : (
               <>
-                <p className="text-center text-sm text-[#0F172A]">Enter the code from your authenticator.</p>
+                <p className="text-center text-sm text-fg">Enter the code from your authenticator.</p>
                 <Input
                   key="code"
                   id="code"
@@ -218,12 +218,12 @@ function Login() {
               </>
             )}
             <div className="flex justify-between">
-              <button type="button" className="text-sm text-[#2563EB] hover:underline" onClick={swapCodeField}>
+              <button type="button" className="text-sm text-accent hover:underline" onClick={swapCodeField}>
                 {usingRecoveryCode ? "Use a code from your authenticator instead" : "Use a recovery code instead"}
               </button>
               <button
                 type="button"
-                className="text-sm text-[#2563EB] hover:underline"
+                className="text-sm text-accent hover:underline"
                 onClick={() => {
                   setCodeNeeded(false);
                   setUsingRecoveryCode(false);
@@ -263,7 +263,7 @@ function Login() {
             />
 
             <div className="text-right">
-              <Link href="/forgot-password" className="text-sm text-[#2563EB] hover:underline">
+              <Link href="/forgot-password" className="text-sm text-accent hover:underline">
                 Forgot password?
               </Link>
             </div>
@@ -274,7 +274,7 @@ function Login() {
         <Button
           type="submit"
           size="lg"
-          className="w-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white shadow-sm active:scale-[0.98]"
+          className="w-full bg-accent hover:bg-accent-hover text-white"
           disabled={submit.pending}
         >
           {submit.pending ? (

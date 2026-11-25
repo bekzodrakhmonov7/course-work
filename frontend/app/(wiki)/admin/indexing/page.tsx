@@ -45,8 +45,7 @@ export default function IndexingPage() {
     <>
       <WikiTopbar
         breadcrumbs={[
-          { label: "Home", href: "/dashboard" },
-          { label: "Admin", href: "/admin/users" },
+          { label: "Administration", href: "/admin/users" },
           { label: "Indexing" },
         ]}
       />
@@ -54,8 +53,8 @@ export default function IndexingPage() {
         <div className="mx-auto max-w-6xl">
           <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
             <div>
-              <h1 className="text-2xl font-semibold text-[#0B1C30]">Indexing</h1>
-              <p className="mt-1 text-[13px] text-[#737686]">
+              <h1 className="text-xl font-semibold text-fg">Indexing</h1>
+              <p className="mt-1 text-sm text-fg-muted">
                 How far the indexing of every hub has come. A delayed version is tried again on its own; once the
                 cause is repaired, it can be tried now.
               </p>
@@ -67,7 +66,7 @@ export default function IndexingPage() {
 
           <ErrorBanner message={hurry.error} />
           {hurried !== null && (
-            <p role="status" className="mb-4 text-sm text-[#0B1C30]">
+            <p role="status" className="mb-4 text-sm text-fg">
               {`${howMany(hurried, "delayed version")} tried again now.`}
             </p>
           )}
@@ -79,8 +78,8 @@ export default function IndexingPage() {
           ) : overviewRes.status === "error" ? (
             <ErrorBanner message={overviewRes.error.message} />
           ) : overviewRes.data.hubs.length === 0 ? (
-            <div className="rounded-lg border border-[#C3C6D7] bg-white py-12 text-center">
-              <p className="text-sm text-[#737686]">No hubs yet.</p>
+            <div className="rounded-lg border border-line bg-white py-12 text-center">
+              <p className="text-sm text-fg-muted">No hubs yet.</p>
             </div>
           ) : (
             <Table>
@@ -99,11 +98,11 @@ export default function IndexingPage() {
                 {overviewRes.data.hubs.map((hub) => (
                   <Tr key={hub.id}>
                     <Td>
-                      <span className="text-sm font-medium text-[#0B1C30]">{hub.name}</span>
+                      <span className="text-sm font-medium text-fg">{hub.name}</span>
                     </Td>
-                    <Td className="text-[#434655]">{hub.waiting}</Td>
-                    <Td className={hub.delayed ? "font-semibold text-[#BA1A1A]" : "text-[#434655]"}>{hub.delayed}</Td>
-                    <Td className="text-[13px] text-[#434655]">
+                    <Td className="text-fg-muted">{hub.waiting}</Td>
+                    <Td className={hub.delayed ? "font-semibold text-danger" : "text-fg-muted"}>{hub.delayed}</Td>
+                    <Td className="text-sm text-fg-muted">
                       {hub.delay_reasons.length === 0 ? (
                         "—"
                       ) : (
@@ -114,7 +113,7 @@ export default function IndexingPage() {
                         </ul>
                       )}
                     </Td>
-                    <Td className="text-[13px] text-[#434655]">
+                    <Td className="text-sm text-fg-muted">
                       {hub.oldest_delayed_saved_at ? (
                         <time
                           dateTime={hub.oldest_delayed_saved_at}
@@ -126,7 +125,7 @@ export default function IndexingPage() {
                         "—"
                       )}
                     </Td>
-                    <Td className="text-[13px] text-[#434655]">
+                    <Td className="text-sm text-fg-muted">
                       {hub.rebuild
                         ? `${hub.rebuild.done} of ${howMany(hub.rebuild.done + hub.rebuild.left, "version")} done`
                         : "—"}
@@ -134,8 +133,8 @@ export default function IndexingPage() {
                     <Td
                       className={
                         hub.without_embedding_model
-                          ? "text-[13px] font-semibold text-[#0B1C30]"
-                          : "text-[13px] text-[#434655]"
+                          ? "text-sm font-semibold text-fg"
+                          : "text-sm text-fg-muted"
                       }
                     >
                       {hub.without_embedding_model ? "Unavailable: new versions wait for its embedding model" : "—"}

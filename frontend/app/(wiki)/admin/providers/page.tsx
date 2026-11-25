@@ -36,16 +36,15 @@ export default function ProvidersPage() {
     <>
       <WikiTopbar
         breadcrumbs={[
-          { label: "Home", href: "/dashboard" },
-          { label: "Admin", href: "/admin/users" },
+          { label: "Administration", href: "/admin/users" },
           { label: "Providers" },
         ]}
       />
       <main className="flex-1 overflow-y-auto px-6 py-6">
         <div className="mx-auto max-w-6xl">
           <div className="mb-6">
-            <h1 className="text-2xl font-semibold text-[#0B1C30]">Providers</h1>
-            <p className="mt-1 text-[13px] text-[#737686]">
+            <h1 className="text-xl font-semibold text-fg">Providers</h1>
+            <p className="mt-1 text-sm text-fg-muted">
               Providers, their models and their access keys are registered in the installation&apos;s configuration.
               A cloud provider switched off is used by no hub from the next request; the on-premises provider stays
               on.
@@ -74,30 +73,30 @@ export default function ProvidersPage() {
                 {providersRes.data.map((provider) => (
                   <Tr key={provider.name}>
                     <Td>
-                      <span className="text-sm font-medium text-[#0B1C30]">{provider.name}</span>
+                      <span className="text-sm font-medium text-fg">{provider.name}</span>
                     </Td>
-                    <Td className="text-[#434655]">{provider.location === "cloud" ? "Cloud" : "On-premises"}</Td>
-                    <Td className="text-[13px] text-[#434655]">
+                    <Td className="text-fg-muted">{provider.location === "cloud" ? "Cloud" : "On-premises"}</Td>
+                    <Td className="text-sm text-fg-muted">
                       <ul>
                         {provider.models.map((model) => (
                           <li key={`${model.purpose}/${model.name}`}>{`${model.name} (${model.purpose})`}</li>
                         ))}
                       </ul>
                     </Td>
-                    <Td aria-label="Hubs answering by it" className="text-[#434655]">
+                    <Td aria-label="Hubs answering by it" className="text-fg-muted">
                       {provider.hubs.answering}
                     </Td>
-                    <Td aria-label="Hubs indexed by it" className="text-[#434655]">
+                    <Td aria-label="Hubs indexed by it" className="text-fg-muted">
                       {provider.hubs.embedding}
                     </Td>
                     <Td>
                       <div className="flex flex-wrap items-center gap-3">
                         {provider.switched_on ? (
-                          <span className="inline-flex items-center rounded-full bg-[#DBE1FF] px-2.5 py-0.5 text-[12px] font-semibold text-[#2563EB]">
+                          <span className="inline-flex items-center rounded-sm bg-accent-subtle px-1.5 py-0.5 text-xs font-medium text-accent">
                             Switched on
                           </span>
                         ) : (
-                          <span className="inline-flex items-center rounded-full bg-[#FFDAD6] px-2.5 py-0.5 text-[12px] font-semibold text-[#BA1A1A]">
+                          <span className="inline-flex items-center rounded-sm bg-danger-subtle px-1.5 py-0.5 text-xs font-medium text-danger">
                             Switched off
                           </span>
                         )}
@@ -177,7 +176,7 @@ function SwitchOffModal({
     >
       <ErrorBanner message={countsRes.error?.message ?? ""} />
       {counts ? (
-        <div className="space-y-2 text-sm text-[#434655]">
+        <div className="space-y-2 text-sm text-fg-muted">
           <p>
             Once you confirm, nothing more is sent to {provider.name}, not even by indexing already under way, and hub
             administrators cannot choose its models.
@@ -235,7 +234,7 @@ function SwitchOnModal({
       pendingLabel="Switching on..."
       errorFallback="Failed to switch the provider on"
     >
-      <p className="text-sm text-[#434655]">
+      <p className="text-sm text-fg-muted">
         No hub&apos;s answering model changes: hub administrators may choose its models again, and a hub answers by
         them only once its hub administrator chooses them. Hubs indexed by it take questions again on their own.
       </p>

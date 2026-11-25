@@ -46,7 +46,7 @@ export function AuthenticatorSetUpDue() {
           <>
             {setUp === null ? (
               <>
-                <p className="text-sm text-foreground">
+                <p className="text-sm text-fg">
                   From now on, signing in asks for a code from an authenticator
                   app on your own device after your password. Set one up to go
                   on.

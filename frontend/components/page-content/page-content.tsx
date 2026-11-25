@@ -35,13 +35,13 @@ export function PageContent({ html, hubId, pageId, attachments, children, belowB
         <div className="mx-auto max-w-5xl px-10 py-8">
           {children}
 
-          <hr className="border-[#C3C6D7] mb-4" />
+          <hr className="border-line mb-4" />
 
           <div ref={contentRef} className="prose-content">
             {rendered.html ? (
               <div dangerouslySetInnerHTML={{ __html: rendered.html }} />
             ) : (
-              <p className="text-[#737686] italic">No content yet.</p>
+              <p className="text-fg-muted italic">No content yet.</p>
             )}
           </div>
 
@@ -56,14 +56,14 @@ export function PageContent({ html, hubId, pageId, attachments, children, belowB
 
 function TableOfContents({ entries }: { entries: TocEntry[] }) {
   return (
-    <aside className="hidden w-48 shrink-0 border-l border-[#C3C6D7] p-3 xl:block">
-      <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-[#737686]">On this page</h3>
+    <aside className="hidden w-48 shrink-0 border-l border-line p-3 xl:block">
+      <h3 className="mb-2 text-xs font-semibold text-fg-muted">On this page</h3>
       <nav className="space-y-1">
         {entries.map((entry) => (
           <a
             key={entry.id}
             href={`#${entry.id}`}
-            className="block text-[13px] text-[#737686] hover:text-[#0B1C30] transition-colors"
+            className="block text-sm text-fg-muted hover:text-fg transition-colors"
             style={{ paddingLeft: `${(entry.level - 1) * 12}px` }}
           >
             {entry.text}

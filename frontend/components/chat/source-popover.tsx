@@ -28,14 +28,14 @@ export function SourcePopover({ source, children }: { source: ChatSource; childr
         <span
           id={id}
           role="tooltip"
-          className="absolute left-0 top-full z-20 mt-1 block w-72 max-h-60 overflow-auto rounded-lg border border-[#C3C6D7] bg-white p-3 text-left text-xs font-normal leading-relaxed text-[#434655] shadow-lg whitespace-pre-line"
+          className="absolute left-0 top-full z-20 mt-1 block w-72 max-h-60 overflow-auto rounded-lg border border-line bg-white shadow-overlay p-3 text-left text-xs font-normal leading-relaxed text-fg-muted whitespace-pre-line"
         >
           {source.version != null && (
-            <span className="mb-1 block font-semibold text-[#0B1C30]">Version {source.version}</span>
+            <span className="mb-1 block font-semibold text-fg">Version {source.version}</span>
           )}
           <span className="block">{source.content}</span>
           {source.gone && (
-            <span className="mt-1 block font-semibold text-[#565E74]">
+            <span className="mt-1 block font-semibold text-fg-muted">
               {source.gone === "page" ? "Page deleted" : "Attachment deleted"}
             </span>
           )}

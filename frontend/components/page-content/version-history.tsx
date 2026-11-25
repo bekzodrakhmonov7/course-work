@@ -35,7 +35,7 @@ export function VersionHistory({ latestNumber, versions, loading, open, onOpenCh
     <div className="relative" ref={rootRef}>
       <button
         onClick={() => onOpenChange(!open)}
-        className="inline-flex items-center gap-1 rounded-md px-2 py-1 hover:bg-[#F1F4FF] transition-colors"
+        className="inline-flex items-center gap-1 rounded-md px-2 py-1 hover:bg-surface-muted transition-colors"
         aria-haspopup="listbox"
         aria-expanded={open}
       >
@@ -45,9 +45,9 @@ export function VersionHistory({ latestNumber, versions, loading, open, onOpenCh
       </button>
 
       {open && (
-        <div className="absolute right-0 top-full z-20 mt-1 w-64 rounded-xl border border-[#C3C6D7] bg-white shadow-2xl overflow-hidden">
-          <div className="px-3 py-1.5 border-b border-[#C3C6D7] bg-[#F8F9FE]">
-            <span className="text-xs font-semibold uppercase tracking-wider text-[#737686]">Version history</span>
+        <div className="absolute right-0 top-full z-20 mt-1 w-64 rounded-lg border border-line bg-white shadow-overlay overflow-hidden">
+          <div className="px-3 py-1.5 border-b border-line bg-surface-subtle">
+            <span className="text-xs font-semibold text-fg-muted">Version history</span>
           </div>
           {loading ? (
             <div className="flex items-center justify-center py-6">
@@ -63,25 +63,25 @@ export function VersionHistory({ latestNumber, versions, loading, open, onOpenCh
                     role="option"
                     aria-selected={selected}
                     onClick={() => onPick(v)}
-                    className={`w-full px-3 py-1.5 text-left hover:bg-[#F1F4FF] transition-colors flex items-center justify-between gap-2 ${
-                      selected ? "bg-[#F1F4FF]" : ""
+                    className={`w-full px-3 py-1.5 text-left hover:bg-surface-muted transition-colors flex items-center justify-between gap-2 ${
+                      selected ? "bg-surface-muted" : ""
                     }`}
                   >
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
-                        <span className="text-sm font-medium text-[#0B1C30]">v{v.version_number}</span>
+                        <span className="text-sm font-medium text-fg">v{v.version_number}</span>
                         {v.is_latest && (
-                          <span className="inline-flex items-center rounded-full bg-[#F1F4FF] px-1.5 py-0.5 text-[10px] font-semibold text-[#2563EB] border border-[#C3C6D7]">
+                          <span className="inline-flex items-center rounded-full bg-surface-muted px-1.5 py-0.5 text-[10px] font-semibold text-accent border border-line">
                             Latest
                           </span>
                         )}
                         <IndexStatusPill status={v.index_status} />
                       </div>
-                      <div className="text-xs text-[#737686] truncate">
+                      <div className="text-xs text-fg-muted truncate">
                         {displayName(v.created_by)} • {timeAgo(v.created_at)}
                       </div>
                     </div>
-                    {selected && <Icon name="check" className="text-[#2563EB] text-[16px] shrink-0" />}
+                    {selected && <Icon name="check" className="text-accent text-[16px] shrink-0" />}
                   </button>
                 );
               })}
@@ -105,9 +105,9 @@ export interface ViewingVersionBannerProps {
 /** Tells the reader an older version is on screen and offers to restore it. */
 export function ViewingVersionBanner({ version, onRestore, onBack, restoring = false, error }: ViewingVersionBannerProps) {
   return (
-    <div className="mb-4 rounded-lg border border-[#C3C6D7] bg-[#F8F9FE] px-3 py-2">
+    <div className="mb-4 rounded-lg border border-line bg-surface-subtle px-3 py-2">
       <div className="flex items-center justify-between gap-4">
-        <div className="text-sm text-[#0B1C30]">
+        <div className="text-sm text-fg">
           Viewing version <span className="font-semibold">v{version.version_number}</span> from{" "}
           {timeAgo(version.created_at)} — not the latest.
         </div>
@@ -116,20 +116,20 @@ export function ViewingVersionBanner({ version, onRestore, onBack, restoring = f
             <button
               onClick={onRestore}
               disabled={restoring}
-              className="inline-flex items-center justify-center rounded-md bg-[#2563EB] px-3 py-1.5 text-sm font-medium text-white hover:bg-[#1D4ED8] active:scale-[0.98] transition-all disabled:opacity-60"
+              className="inline-flex items-center justify-center rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-white hover:bg-accent-hover transition-colors disabled:opacity-60"
             >
               {restoring ? "Restoring..." : "Restore this version"}
             </button>
           )}
           <button
             onClick={onBack}
-            className="inline-flex items-center justify-center rounded-md bg-white border border-[#C3C6D7] px-3 py-1.5 text-sm font-medium text-[#0B1C30] hover:bg-[#F1F4FF] active:scale-[0.98] transition-all"
+            className="inline-flex items-center justify-center rounded-md bg-white border border-line px-3 py-1.5 text-sm font-medium text-fg hover:bg-surface-muted transition-colors"
           >
             Back to latest
           </button>
         </div>
       </div>
-      {error && <p className="mt-2 text-sm text-[#BA1A1A]">{error}</p>}
+      {error && <p className="mt-2 text-sm text-danger">{error}</p>}
     </div>
   );
 }

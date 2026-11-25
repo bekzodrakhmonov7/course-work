@@ -47,7 +47,7 @@ export function DeletePageButton({
   }
 
   const error = remove.error ? (
-    <span role="alert" className="max-w-[240px] truncate text-xs font-medium text-[#BA1A1A]" title={remove.error}>
+    <span role="alert" className="max-w-[240px] truncate text-xs font-medium text-danger" title={remove.error}>
       {remove.error}
     </span>
   ) : null;
@@ -58,7 +58,7 @@ export function DeletePageButton({
         {error}
         <button
           onClick={() => void open()}
-          className="p-2 text-[#737686] hover:bg-[#FFDAD6] hover:text-[#BA1A1A] rounded-full transition-all scale-95 active:opacity-80"
+          className="p-2 text-fg-muted hover:bg-danger-subtle hover:text-danger rounded-full transition-colors scale-95 active:opacity-80"
           title="Delete page"
         >
           <Icon name="delete" />
@@ -70,21 +70,21 @@ export function DeletePageButton({
   return (
     <div className="flex items-center gap-1">
       {consequence && !opening && (
-        <p role="note" className="mr-2 max-w-[360px] text-xs text-[#434655]">
+        <p role="note" className="mr-2 max-w-[360px] text-xs text-fg-muted">
           {consequence}
         </p>
       )}
       <button
         onClick={() => void handleConfirm()}
         disabled={remove.pending || opening}
-        className="px-2 py-1 text-xs font-medium text-white bg-[#BA1A1A] rounded-md hover:bg-[#9D1818] transition-colors"
+        className="px-2 py-1 text-xs font-medium text-white bg-danger rounded-md hover:bg-danger transition-colors"
       >
         {remove.pending ? "Deleting..." : "Confirm"}
       </button>
       <button
         onClick={() => setConfirming(false)}
         disabled={remove.pending}
-        className="px-2 py-1 text-xs font-medium text-[#737686] hover:bg-[#EAEDFF] rounded-md transition-colors"
+        className="px-2 py-1 text-xs font-medium text-fg-muted hover:bg-surface-muted rounded-md transition-colors"
       >
         Cancel
       </button>

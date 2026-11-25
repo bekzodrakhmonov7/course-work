@@ -2,7 +2,9 @@
 
 import { useState } from "react";
 import { useRouter, useParams } from "next/navigation";
+import Link from "next/link";
 import { useAuth } from "@/components/auth-provider";
+import { canSeeAdminArea } from "@/lib/permissions";
 import {
   useActiveHub,
   useApiClient,
@@ -76,7 +78,6 @@ export default function HubSettingsPage() {
     <>
       <WikiTopbar
         breadcrumbs={[
-          { label: "Home", href: "/dashboard" },
           { label: hub.name, href: `/hubs/${hubId}` },
           { label: "Settings" },
         ]}
@@ -103,16 +104,29 @@ export default function HubSettingsPage() {
           ) : (
             <>
               <div>
-                <h1 className="text-2xl font-semibold text-[#0B1C30]">
+                <h1 className="text-xl font-semibold text-fg">
                   Hub Settings
                 </h1>
-                <p className="mt-1 text-[13px] text-[#737686]">{hub.name}</p>
+                <p className="mt-1 text-sm text-fg-muted">{hub.name}</p>
               </div>
 
+              {canSeeAdminArea(user) && (
+                <p className="flex items-start gap-2 rounded-md border border-line bg-surface-subtle px-3 py-2.5 text-sm text-fg-muted">
+                  <Icon name="shield" className="mt-0.5 text-[16px]" />
+                  <span>
+                    You are a system administrator. Archive the hub or bring it back in the{" "}
+                    <Link href="/admin/hubs" className="text-accent underline underline-offset-2">
+                      Hub directory
+                    </Link>
+                    .
+                  </span>
+                </p>
+              )}
+
               {/* Members */}
-              <section className="rounded-lg border border-[#C3C6D7] bg-white p-5">
+              <section className="rounded-lg border border-line bg-white p-5">
                 <div className="mb-4 flex items-center justify-between">
-                  <h2 className="text-xl font-semibold text-[#0B1C30]">
+                  <h2 className="text-xl font-semibold text-fg">
                     Members
                   </h2>
                   <div className="flex items-center gap-2">
@@ -136,7 +150,7 @@ export default function HubSettingsPage() {
                   </div>
                 </div>
                 {members.data.length === 0 ? (
-                  <p className="text-[13px] text-[#737686]">No members yet.</p>
+                  <p className="text-sm text-fg-muted">No members yet.</p>
                 ) : (
                   <Table>
                     <Thead>
@@ -152,16 +166,16 @@ export default function HubSettingsPage() {
                     <Tbody>
                       {members.data.map((member) => (
                         <Tr key={member.user_id}>
-                          <Td className="text-sm font-medium text-[#0B1C30]">
+                          <Td className="text-sm font-medium text-fg">
                             {member.full_name || "(no name)"}
-                            <div className="text-[12px] font-normal text-[#737686]">
+                            <div className="text-[12px] font-normal text-fg-muted">
                               {member.email}
                             </div>
                           </Td>
                           <Td>
                             <RoleBadge role={member.role} />
                           </Td>
-                          <Td className="text-[#737686]">
+                          <Td className="text-fg-muted">
                             {formatDate(member.updated_at)}
                           </Td>
                           <Td className="text-right">
@@ -210,7 +224,7 @@ export default function HubSettingsPage() {
           pendingLabel="Removing..."
           errorFallback="Failed to remove member"
         >
-          <p className="text-sm text-[#434655]">
+          <p className="text-sm text-fg-muted">
             {removing.user_id === user?.id
               ? `Remove yourself from ${hub.name}? You will lose access to this hub at once, and only one of its hub administrators can add you back.`
               : `Remove ${removing.full_name || removing.email} from ${hub.name}? They lose access to this hub at once. Nothing they wrote is deleted, and they can be added again later.`}
@@ -261,7 +275,7 @@ function AddMemberModal({
         value={role}
         onChange={(e) => setRole(e.target.value as HubRole)}
       />
-      <p className="flex items-start gap-1.5 text-[13px] text-[#737686]">
+      <p className="flex items-start gap-1.5 text-sm text-fg-muted">
         <Icon name="info" className="mt-0.5 text-[16px]" />
         Type the exact email address the user signs in with.
       </p>
@@ -312,14 +326,14 @@ function ChangeRoleModal({
 
 function RoleBadge({ role }: { role: HubRole }) {
   const styles = {
-    admin: "bg-[#2563EB] text-white",
-    editor: "bg-[#3E3FCC] text-white",
-    viewer: "bg-[#EFF4FF] text-[#434655]",
+    admin: "bg-accent-subtle text-accent-hover",
+    editor: "bg-surface-muted text-fg",
+    viewer: "bg-surface-muted text-fg-muted",
   };
   const labels = { admin: "Hub admin", editor: "Editor", viewer: "Viewer" };
   return (
     <span
-      className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[12px] font-semibold ${styles[role]}`}
+      className={`inline-flex items-center rounded-sm px-1.5 py-0.5 text-xs font-medium ${styles[role]}`}
     >
       {labels[role]}
     </span>

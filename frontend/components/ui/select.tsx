@@ -45,7 +45,7 @@ export const Select = forwardRef<HTMLSelectElement, SelectProps>(
         {label && (
           <label
             htmlFor={selectId}
-            className="mb-1.5 block text-sm font-medium text-foreground"
+            className="mb-1.5 block text-sm font-medium text-fg"
           >
             {label}
           </label>
@@ -56,11 +56,11 @@ export const Select = forwardRef<HTMLSelectElement, SelectProps>(
             id={selectId}
             disabled={disabled}
             className={cn(
-              "w-full appearance-none rounded-lg border bg-white px-3 py-2 pr-10 text-[13px] text-[#0B1C30] outline-none transition-all",
+              "h-8 w-full appearance-none rounded-md border bg-white px-2.5 pr-8 text-sm text-fg outline-none transition-colors",
               error
-                ? "border-[#BA1A1A] focus:border-[#BA1A1A] focus:ring-2 focus:ring-[#BA1A1A]/20"
-                : "border-[#C3C6D7] focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/20",
-              disabled && "cursor-not-allowed bg-[#F2F3FF] opacity-60"
+                ? "border-danger focus:ring-3 focus:ring-danger/15"
+                : "border-line-strong hover:border-fg-subtle focus:border-accent focus:ring-3 focus:ring-accent/15",
+              disabled && "cursor-not-allowed bg-surface-subtle opacity-60"
             )}
             aria-invalid={error ? "true" : undefined}
             aria-describedby={
@@ -81,16 +81,16 @@ export const Select = forwardRef<HTMLSelectElement, SelectProps>(
           </select>
           <Icon
             name="expand_more"
-            className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[18px] text-[#737686]"
+            className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[16px] text-fg-muted"
           />
         </div>
         {error && (
-          <p id={`${selectId}-error`} className="mt-1 text-xs text-[#BA1A1A]" role="alert">
+          <p id={`${selectId}-error`} className="mt-1 text-xs text-danger" role="alert">
             {error}
           </p>
         )}
         {hint && !error && (
-          <p id={`${selectId}-hint`} className="mt-1 flex items-center gap-1 text-xs text-[#737686]">
+          <p id={`${selectId}-hint`} className="mt-1 flex items-center gap-1 text-xs text-fg-muted">
             <Icon name="info" className="text-[14px]" />
             {hint}
           </p>

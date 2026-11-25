@@ -38,10 +38,10 @@ export default function ForgotPasswordPage() {
   if (asked) {
     return (
       <SignedOutCard title="Check your email">
-        <p role="status" className="w-full text-center text-sm text-[#0F172A]">
+        <p role="status" className="w-full text-center text-sm text-fg">
           If this email address belongs to a user, we have sent it a link to set a new password.
         </p>
-        <p className="mt-2 w-full text-center text-sm text-[#6B7280]">The link works once, until the time the email names.</p>
+        <p className="mt-2 w-full text-center text-sm text-fg-muted">The link works once, until the time the email names.</p>
         <BackToSignIn />
       </SignedOutCard>
     );
@@ -66,7 +66,7 @@ export default function ForgotPasswordPage() {
         <Button
           type="submit"
           size="lg"
-          className="w-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white shadow-sm active:scale-[0.98]"
+          className="w-full bg-accent hover:bg-accent-hover text-white"
           disabled={submit.pending}
         >
           {submit.pending ? (
@@ -87,7 +87,7 @@ export default function ForgotPasswordPage() {
 function BackToSignIn() {
   return (
     <footer className="mt-6 text-center">
-      <Link href="/login" className="text-sm text-[#2563EB] font-bold hover:underline">
+      <Link href="/login" className="text-sm text-accent font-semibold hover:underline">
         Back to sign in
       </Link>
     </footer>

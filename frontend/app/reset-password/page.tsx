@@ -47,11 +47,11 @@ function ResetPassword() {
   if (notValid) {
     return (
       <SignedOutCard title="Reset link no longer valid">
-        <p role="alert" className="w-full text-center text-sm text-[#0F172A]">
+        <p role="alert" className="w-full text-center text-sm text-fg">
           This reset link is no longer valid.
         </p>
         <footer className="mt-6 text-center">
-          <Link href="/forgot-password" className="text-sm text-[#2563EB] font-bold hover:underline">
+          <Link href="/forgot-password" className="text-sm text-accent font-semibold hover:underline">
             Ask for a new link
           </Link>
         </footer>
@@ -80,7 +80,7 @@ function ResetPassword() {
         <Button
           type="submit"
           size="lg"
-          className="w-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white shadow-sm active:scale-[0.98]"
+          className="w-full bg-accent hover:bg-accent-hover text-white"
           disabled={submit.pending}
         >
           {submit.pending ? (

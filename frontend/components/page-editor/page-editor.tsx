@@ -149,8 +149,6 @@ export function PageEditor({
       {/* Header */}
       <WikiTopbar
         breadcrumbs={[
-          { label: "Home", href: "/dashboard" },
-          { label: "Hubs", href: "/dashboard" },
           { label: hubName },
           { label: copy.crumb },
         ]}
@@ -159,26 +157,26 @@ export function PageEditor({
             <button
               onClick={onCancel}
               disabled={save.pending}
-              className="rounded-lg p-1.5 text-[#737686] hover:bg-[#F1F4FF] transition-colors"
+              className="rounded-lg p-1.5 text-fg-muted hover:bg-surface-muted transition-colors"
               title={copy.back}
             >
               <Icon name="arrow_back" />
             </button>
             <button
-              className="px-3 py-1.5 text-[13px] font-medium text-[#737686] hover:bg-[#F1F4FF] rounded-lg transition-colors active:scale-[0.98]"
+              className="px-3 py-1.5 text-sm font-medium text-fg-muted hover:bg-surface-muted rounded-lg transition-colors"
               onClick={onCancel}
               disabled={save.pending}
             >
               Cancel
             </button>
             <button
-              className="px-3 py-1.5 text-[13px] font-medium text-[#2563EB] bg-[#F1F4FF] hover:bg-[#EAEDFF] rounded-lg transition-colors active:scale-[0.98] disabled:opacity-50"
+              className="px-3 py-1.5 text-sm font-medium text-accent bg-surface-muted hover:bg-surface-muted rounded-lg transition-colors disabled:opacity-50"
               onClick={() => save.run()}
               disabled={save.pending || !title.trim()}
             >
               {save.pending ? (
                 <span className="flex items-center gap-2">
-                  <Spinner className="h-4 w-4 border-[#2563EB]" />
+                  <Spinner className="h-4 w-4 border-accent" />
                   {copy.pending}
                 </span>
               ) : (
@@ -212,7 +210,7 @@ export function PageEditor({
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             placeholder="Page title"
-            className="border-0 border-b border-[#C3C6D7] px-8 py-4 text-xl font-bold text-[#0B1C30] placeholder:text-[#737686] outline-none ring-0 focus:ring-0 bg-transparent"
+            className="border-0 border-b border-line px-8 py-4 text-xl font-semibold text-fg placeholder:text-fg-muted outline-none ring-0 focus:ring-0 bg-transparent"
             autoFocus={!initialTitle}
           />
 

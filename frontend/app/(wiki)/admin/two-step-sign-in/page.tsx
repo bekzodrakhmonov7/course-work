@@ -42,16 +42,15 @@ export default function TwoStepSignInSettingsPage() {
     <>
       <WikiTopbar
         breadcrumbs={[
-          { label: "Home", href: "/dashboard" },
-          { label: "Admin", href: "/admin/users" },
+          { label: "Administration", href: "/admin/users" },
           { label: "Two-step sign-in" },
         ]}
       />
       <main className="flex-1 overflow-y-auto px-6 py-6">
         <div className="mx-auto max-w-6xl">
           <div className="mb-6">
-            <h1 className="text-2xl font-semibold text-[#0B1C30]">Two-step sign-in</h1>
-            <p className="mt-1 text-[13px] text-[#737686]">
+            <h1 className="text-xl font-semibold text-fg">Two-step sign-in</h1>
+            <p className="mt-1 text-sm text-fg-muted">
               Signing in with the password and then a code from the user&apos;s authenticator.
             </p>
           </div>
@@ -109,7 +108,7 @@ function SettingsForm({ settings }: { settings: TwoStepSignInSettings }) {
   }
 
   return (
-    <form onSubmit={onSubmit} noValidate className="max-w-md space-y-4 rounded-lg border border-[#C3C6D7] bg-white p-6">
+    <form onSubmit={onSubmit} noValidate className="max-w-md space-y-4 rounded-lg border border-line bg-white p-6">
       <ErrorBanner message={save.error} />
       <Select
         label="Two-step sign-in requirement"
@@ -135,14 +134,14 @@ function SettingsForm({ settings }: { settings: TwoStepSignInSettings }) {
         />
       )}
       {saved.requirement !== undefined && (
-        <p role="status" className="text-sm text-[#0B1C30]">
+        <p role="status" className="text-sm text-fg">
           {saved.requirement === "required"
             ? "Two-step sign-in is now required of every user."
             : "Two-step sign-in is now optional."}
         </p>
       )}
       {saved.remembered_browser_days !== undefined && (
-        <p role="status" className="text-sm text-[#0B1C30]">
+        <p role="status" className="text-sm text-fg">
           {saved.remembered_browser_days === null
             ? "Browsers are no longer remembered: a code is asked at every sign-in."
             : `A browser is now remembered for ${

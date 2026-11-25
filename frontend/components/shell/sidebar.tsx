@@ -1,29 +1,22 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import {
-  useParams,
-  usePathname,
-  useRouter,
-  useSearchParams,
-} from "next/navigation";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useParams, usePathname, useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
 import { useAuth } from "@/components/auth-provider";
 import { AuthenticatorModal } from "@/components/authenticator-modal";
 import { ChangePasswordModal } from "@/components/change-password-modal";
-import { Spinner } from "@/components/ui/spinner";
-import { ArchivedBadge } from "@/components/ui/archived-badge";
 import { Icon } from "@/components/ui/icon";
 import { cn } from "@/lib/utils";
 import {
   canEditPages,
+  canManageHub,
   canSeeAdminArea,
   canSeeDeletedPages,
   canSeeGapReport,
   canSeeNeedsAttention,
   canSeeQuestionRecords,
-  isArchived,
 } from "@/lib/permissions";
 import { pagePath, pageTree } from "@/lib/page-tree";
 import { PageTree, useOpenBranches } from "@/components/page-tree";
@@ -31,10 +24,49 @@ import { useHubs } from "./hub-list-provider";
 import { useHub } from "./hub-provider";
 import { useChatSessions } from "./chat-sessions-provider";
 import { useNeedsAttention } from "./needs-attention-provider";
+import { HubSwitcher, type Space } from "./hub-switcher";
+
+/** Where "Back to …" in the administration leads: the last place outside it, kept for the browser tab. */
+const RETURN_KEY = "wiki_return_to";
+
+/** The screens of the administration, in the groups the sidebar shows them in. */
+const ADMIN_GROUPS: { label: string; links: { href: string; title: string; icon: string }[] }[] = [
+  {
+    label: "People",
+    links: [
+      { href: "/admin/users", title: "Users", icon: "group" },
+      { href: "/admin/hubs", title: "Hub directory", icon: "grid_view" },
+    ],
+  },
+  {
+    label: "Security",
+    links: [
+      { href: "/admin/two-step-sign-in", title: "Two-step sign-in", icon: "key" },
+      { href: "/admin/security-events", title: "Security events", icon: "list_alt" },
+      { href: "/admin/link-lifetimes", title: "Link lifetimes", icon: "link" },
+    ],
+  },
+  {
+    label: "Content & AI",
+    links: [
+      { href: "/admin/indexing", title: "Indexing", icon: "database" },
+      { href: "/admin/providers", title: "Providers", icon: "memory" },
+      { href: "/admin/period-of-restoring", title: "Period of restoring", icon: "restore_from_trash" },
+      { href: "/admin/usage", title: "Usage", icon: "bar_chart" },
+    ],
+  },
+];
+
+/** Is the person typing, so that a letter key is text and not a shortcut? */
+function isTyping(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  return target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName);
+}
 
 /**
- * Persistent navigation column. Derives the active hub and page from the URL
- * so it needs no props from the page it sits beside.
+ * Persistent navigation column. Derives the space (all hubs, a hub, the administration), the active hub and page
+ * from the URL, so it needs no props from the page it sits beside. It shows only the space one is in; the switcher
+ * at its top leads to the others.
  */
 export function WikiSidebar() {
   const params = useParams<{ hubId?: string; pageId?: string }>();
@@ -42,53 +74,36 @@ export function WikiSidebar() {
   const currentPageId = params.pageId;
   const { user, signOut } = useAuth();
   const router = useRouter();
-  const pathname = usePathname();
+  const pathname = usePathname() ?? "";
   const searchParams = useSearchParams();
   const activeSessionId = searchParams.get("session");
-  // A chat exists only inside a hub.
-  const onChat = hubId ? pathname?.startsWith(`/hubs/${hubId}/chat`) : false;
+  const onAdmin = pathname.startsWith("/admin");
+  const isSystemAdministrator = canSeeAdminArea(user);
   const { hubs, status: hubsStatus } = useHubs();
   const activeHub = useHub();
   const hubReady = activeHub.status === "ready" && activeHub.hubId === hubId;
   const pages = hubReady ? activeHub.pages : null;
   const tree = useMemo(() => (pages ? pageTree(pages) : []), [pages]);
-  // Above the hub gate, so the state is checked here instead of through useHubPermissions().
-  const showNewPage = hubReady && canEditPages(activeHub.myRole, activeHub.hub);
-  const showDeletedPages = hubReady && canSeeDeletedPages(activeHub.myRole);
-  const onDeletedPages = hubId
-    ? pathname?.startsWith(`/hubs/${hubId}/deleted-pages`)
-    : false;
-  const showNeedsAttention = hubReady && canSeeNeedsAttention(activeHub.myRole);
-  const onNeedsAttention = hubId
-    ? pathname?.startsWith(`/hubs/${hubId}/needs-attention`)
-    : false;
+  const myRole = hubReady ? activeHub.myRole : null;
+  const hubName = hubReady ? activeHub.hub.name : (hubs.find((h) => h.id === hubId)?.name ?? null);
+  const space: Space = onAdmin ? { kind: "admin" } : hubId ? { kind: "hub", name: hubName } : { kind: "home" };
+  const on = (suffix: string) => (hubId ? pathname.startsWith(`/hubs/${hubId}${suffix}`) : false);
+  const onChat = on("/chat");
   const needsAttention = useNeedsAttention();
-  const showGapReport = hubReady && canSeeGapReport(activeHub.myRole);
-  const onGapReport = hubId
-    ? pathname?.startsWith(`/hubs/${hubId}/gap-report`)
-    : false;
-  const showQuestionRecords =
-    hubReady && canSeeQuestionRecords(activeHub.myRole);
-  const onQuestionRecords = hubId
-    ? pathname?.startsWith(`/hubs/${hubId}/question-records`)
-    : false;
   const {
     sessions: chatSessions,
     remove: removeChatSession,
     rename: renameChatSession,
   } = useChatSessions();
   // The chat session whose title is being typed anew in its row, if any.
-  const [renamingSessionId, setRenamingSessionId] = useState<string | null>(
-    null,
-  );
-  const loading = hubsStatus === "loading" && hubs.length === 0;
-  // Hubs start expanded; this holds the ones the user folded.
-  const [collapsedHubs, setCollapsedHubs] = useState<Set<string>>(new Set());
+  const [renamingSessionId, setRenamingSessionId] = useState<string | null>(null);
+  const loadingHubs = hubsStatus === "loading" && hubs.length === 0;
   // Branches of the page tree start closed.
   const branches = useOpenBranches();
   const [collapsed, setCollapsed] = useState(false);
   const [changingPassword, setChangingPassword] = useState(false);
   const [showingAuthenticator, setShowingAuthenticator] = useState(false);
+  const [returnTo, setReturnTo] = useState<{ href: string; label: string } | null>(null);
 
   useEffect(() => {
     const saved = localStorage.getItem("course_work_sidebar_collapsed");
@@ -103,13 +118,39 @@ export function WikiSidebar() {
     });
   }
 
-  function toggleHub(id: string) {
-    setCollapsedHubs((prev) => {
-      const next = new Set(prev);
-      next.has(id) ? next.delete(id) : next.add(id);
-      return next;
-    });
-  }
+  // Outside the administration, remember where one is; inside it, read where one came from.
+  const currentPageTitle = currentPageId ? pages?.find((p) => p.id === currentPageId)?.title : undefined;
+  const search = searchParams.toString();
+  useEffect(() => {
+    if (onAdmin) {
+      try {
+        const saved = sessionStorage.getItem(RETURN_KEY);
+        setReturnTo(saved ? JSON.parse(saved) : null);
+      } catch {
+        setReturnTo(null);
+      }
+      return;
+    }
+    const label = currentPageTitle ?? (onChat ? "Chat" : null) ?? hubName ?? "All hubs";
+    sessionStorage.setItem(RETURN_KEY, JSON.stringify({ href: pathname + (search ? `?${search}` : ""), label }));
+  }, [onAdmin, pathname, search, currentPageTitle, onChat, hubName]);
+
+  // G then A opens the administration from anywhere, for a system administrator.
+  useEffect(() => {
+    if (!isSystemAdministrator) return;
+    let armedAt = 0;
+    function onKey(e: KeyboardEvent) {
+      if (e.metaKey || e.ctrlKey || e.altKey || isTyping(e.target)) return;
+      const key = e.key.toLowerCase();
+      if (key === "g") armedAt = Date.now();
+      else if (key === "a" && Date.now() - armedAt < 1000) {
+        armedAt = 0;
+        router.push("/admin/users");
+      } else armedAt = 0;
+    }
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [isSystemAdministrator, router]);
 
   // Whenever the page changes, the path to it opens. Keyed by the ids on the path, so loading the
   // hub's pages again leaves alone a branch of the path the person has closed since.
@@ -124,10 +165,7 @@ export function WikiSidebar() {
     if (pathKey) openBranches(pathKey.split("/"));
   }, [currentPageId, pathKey, openBranches]);
 
-  async function handleDeleteChatSession(
-    sessionId: string,
-    e: React.MouseEvent,
-  ) {
+  async function handleDeleteChatSession(sessionId: string, e: React.MouseEvent) {
     e.preventDefault();
     e.stopPropagation();
     try {
@@ -147,11 +185,7 @@ export function WikiSidebar() {
   }
 
   /** An empty title, or the one the session already has, changes nothing. */
-  async function handleRenameChatSession(
-    sessionId: string,
-    currentTitle: string | null,
-    typed: string,
-  ) {
+  async function handleRenameChatSession(sessionId: string, currentTitle: string | null, typed: string) {
     setRenamingSessionId(null);
     const title = typed.trim();
     if (!title || title === currentTitle) return;
@@ -165,594 +199,328 @@ export function WikiSidebar() {
   return (
     <aside
       className={cn(
-        "flex h-dvh flex-col border-r border-[#C3C6D7] bg-[#F2F3FF] overflow-y-auto transition-all duration-200",
-        collapsed ? "w-14" : "w-[220px]",
+        "flex h-dvh shrink-0 flex-col border-r border-line bg-surface-subtle transition-[width] duration-150",
+        collapsed ? "w-14" : "w-60"
       )}
     >
-      <div className={cn("p-4", collapsed && "px-2 py-3")}>
+      <div className={cn("flex flex-col gap-3 px-3 pt-3", collapsed && "px-2")}>
         {/* Logo + collapse toggle */}
-        <div
-          className={cn(
-            "flex items-center mb-5",
-            collapsed ? "justify-center" : "justify-between",
-          )}
-        >
-          <Link href="/dashboard" className={cn(collapsed && "hidden")}>
-            <Image
-              src="/logo.svg"
-              alt="Wiki"
-              width={40}
-              height={40}
-              className="object-contain"
-            />
+        <div className={cn("flex h-8 items-center", collapsed ? "justify-center" : "justify-between pl-1")}>
+          <Link href="/dashboard" className="flex items-center gap-2 text-sm font-semibold text-fg">
+            <Image src="/logo.svg" alt="Wiki" width={20} height={20} className="object-contain" />
+            {!collapsed && <span>Wiki</span>}
           </Link>
-          {collapsed && (
-            <Link
-              href="/dashboard"
-              className="flex items-center justify-center"
-            >
-              <Image
-                src="/logo.svg"
-                alt="Wiki"
-                width={24}
-                height={24}
-                className="object-contain"
-              />
-            </Link>
-          )}
           {!collapsed && (
             <button
               onClick={toggleCollapsed}
-              className="p-1 text-[#737686] hover:bg-[#EAEDFF] rounded-lg transition-colors"
+              className="flex h-7 w-7 items-center justify-center rounded-md text-fg-muted transition-colors hover:bg-surface-muted hover:text-fg"
               title="Collapse sidebar"
             >
-              <Icon name="menu_open" className="text-[18px]" />
+              <Icon name="left_panel_close" className="text-[18px]" />
             </button>
           )}
         </div>
 
-        {!collapsed && (
+        <HubSwitcher
+          space={space}
+          hubs={hubs}
+          loading={loadingHubs}
+          activeHubId={hubId}
+          showAdministration={isSystemAdministrator}
+          collapsed={collapsed}
+        />
+      </div>
+
+      <nav className={cn("mt-3 flex flex-1 flex-col gap-0.5 overflow-y-auto px-3 pb-3", collapsed && "px-2")}>
+        {space.kind === "home" && (
+          <NavLink href="/dashboard" title="Hubs" icon="grid_view" active={pathname.startsWith("/dashboard")} collapsed={collapsed}>
+            Hubs
+          </NavLink>
+        )}
+
+        {space.kind === "admin" && (
           <>
-            <h1 className="text-base font-bold text-[#0B1C30] mb-1">
-              Wiki Directory
-            </h1>
-            <p className="text-[13px] text-[#737686] mb-4">
-              Academic Workspace
-            </p>
+            {!collapsed && (
+              <Link
+                href={returnTo?.href ?? "/dashboard"}
+                className="mb-1 flex h-7 items-center gap-1.5 rounded-md px-2 text-sm text-fg-muted transition-colors hover:bg-surface-muted hover:text-fg"
+              >
+                <Icon name="chevron_left" className="text-[16px]" />
+                <span className="truncate">Back to {returnTo?.label ?? "All hubs"}</span>
+              </Link>
+            )}
+            {ADMIN_GROUPS.map((group) => (
+              <div key={group.label} className="flex flex-col gap-0.5">
+                {!collapsed && <GroupLabel>{group.label}</GroupLabel>}
+                {group.links.map((link) => (
+                  <NavLink
+                    key={link.href}
+                    href={link.href}
+                    title={link.title}
+                    icon={link.icon}
+                    active={pathname.startsWith(link.href)}
+                    collapsed={collapsed}
+                  >
+                    {link.title}
+                  </NavLink>
+                ))}
+              </div>
+            ))}
           </>
         )}
 
-        {/* New Page: only inside a hub the user may edit pages in */}
-        {showNewPage && (
-          <button
-            onClick={() => router.push(`/hubs/${hubId}/pages/new`)}
-            title="New Page"
-            className={cn(
-              "w-full mb-5 bg-[#2563EB] text-white py-1.5 rounded-lg text-[13px] font-semibold flex items-center hover:opacity-90 transition-all",
-              collapsed ? "justify-center px-2" : "justify-center gap-2 px-3",
-            )}
-          >
-            <Icon name="add" className="text-sm" />
-            {!collapsed && <span>New Page</span>}
-          </button>
-        )}
+        {space.kind === "hub" && hubId && (
+          <>
+            <NavLink href={`/hubs/${hubId}/chat`} title="Chat" icon="chat_bubble" active={onChat} collapsed={collapsed}>
+              Chat
+            </NavLink>
 
-        <nav className="space-y-1">
-          {/* Home */}
-          <Link
-            href="/dashboard"
-            title="Home"
-            className={cn(
-              "flex items-center gap-3 text-[#737686] hover:bg-[#EAEDFF] transition-all px-3 py-1.5 rounded-lg",
-              collapsed && "justify-center px-2",
-            )}
-          >
-            <Icon name="home" className="text-[18px]" />
-            {!collapsed && (
-              <span className="text-[13px] font-medium">Home</span>
-            )}
-          </Link>
-
-          {/* Chat: the active hub's, so only inside a hub */}
-          {hubId && (
-            <Link
-              href={`/hubs/${hubId}/chat`}
-              title="Chat"
-              className={cn(
-                "flex items-center gap-3 transition-all px-3 py-1.5 rounded-lg",
-                collapsed ? "justify-center px-2" : "",
-                onChat
-                  ? "text-[#2563EB] font-medium bg-[#EAEDFF]"
-                  : "text-[#737686] hover:bg-[#EAEDFF]",
-              )}
-            >
-              <Icon name="chat" className="text-[18px]" />
-              {!collapsed && (
-                <span className="text-[13px] font-medium">Chat</span>
-              )}
-            </Link>
-          )}
-
-          {/* The user's chat sessions in the active hub */}
-          {!collapsed && onChat && (
-            <div className="ml-6 border-l border-[#C3C6D7]">
-              {chatSessions.length > 0 ? (
-                chatSessions.map((session) => {
-                  if (session.id === renamingSessionId) {
+            {/* The user's chat sessions in the active hub */}
+            {!collapsed && onChat && (
+              <div className="mb-1 ml-4 border-l border-line pl-2">
+                {chatSessions.length > 0 ? (
+                  chatSessions.map((session) => {
+                    if (session.id === renamingSessionId) {
+                      return (
+                        <ChatSessionTitleForm
+                          key={session.id}
+                          title={session.title ?? ""}
+                          onSubmit={(typed) => void handleRenameChatSession(session.id, session.title, typed)}
+                          onCancel={() => setRenamingSessionId(null)}
+                        />
+                      );
+                    }
+                    const active = activeSessionId === session.id;
                     return (
-                      <ChatSessionTitleForm
+                      <Link
                         key={session.id}
-                        title={session.title ?? ""}
-                        onSubmit={(typed) =>
-                          void handleRenameChatSession(
-                            session.id,
-                            session.title,
-                            typed,
-                          )
-                        }
-                        onCancel={() => setRenamingSessionId(null)}
-                      />
+                        href={`/hubs/${hubId}/chat?session=${session.id}`}
+                        className={cn(
+                          "group flex h-7 items-center gap-1 rounded-md px-2 text-sm transition-colors",
+                          active ? "bg-white font-medium text-fg ring-1 ring-line" : "text-fg-muted hover:bg-surface-muted hover:text-fg"
+                        )}
+                      >
+                        <span className="flex-1 truncate">{session.title || "New chat"}</span>
+                        <button
+                          onClick={(e) => handleStartRenaming(session.id, e)}
+                          title="Rename chat"
+                          aria-label={`Rename chat: ${session.title || "New chat"}`}
+                          className="shrink-0 rounded-sm p-0.5 text-fg-subtle opacity-0 transition-opacity hover:text-fg group-hover:opacity-100 focus-visible:opacity-100"
+                        >
+                          <Icon name="edit" className="text-[14px]" />
+                        </button>
+                        <button
+                          onClick={(e) => handleDeleteChatSession(session.id, e)}
+                          title="Delete chat"
+                          aria-label={`Delete chat: ${session.title || "New chat"}`}
+                          className="shrink-0 rounded-sm p-0.5 text-fg-subtle opacity-0 transition-opacity hover:text-danger group-hover:opacity-100 focus-visible:opacity-100"
+                        >
+                          <Icon name="delete" className="text-[14px]" />
+                        </button>
+                      </Link>
                     );
-                  }
-                  return (
-                    <Link
-                      key={session.id}
-                      href={`/hubs/${hubId}/chat?session=${session.id}`}
-                      className={cn(
-                        "group flex items-center justify-between px-3 py-1 text-[13px] transition-all",
-                        activeSessionId === session.id
-                          ? "text-[#2563EB] font-bold border-l-4 border-[#2563EB] bg-[#2563EB]/10"
-                          : "text-[#737686] hover:bg-[#EAEDFF]",
-                      )}
-                    >
-                      <span className="truncate flex-1">
-                        {session.title || "New chat"}
-                      </span>
-                      <button
-                        onClick={(e) => handleStartRenaming(session.id, e)}
-                        title="Rename chat"
-                        aria-label={`Rename chat: ${session.title || "New chat"}`}
-                        className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 p-0.5 hover:bg-[#E2E8F0] rounded transition-opacity shrink-0"
-                      >
-                        <Icon
-                          name="edit"
-                          className="text-[14px] text-[#94A3B8]"
-                        />
-                      </button>
-                      <button
-                        onClick={(e) => handleDeleteChatSession(session.id, e)}
-                        title="Delete chat"
-                        aria-label={`Delete chat: ${session.title || "New chat"}`}
-                        className="opacity-0 group-hover:opacity-100 p-0.5 hover:bg-[#E2E8F0] rounded transition-opacity shrink-0"
-                      >
-                        <Icon
-                          name="delete"
-                          className="text-[14px] text-[#94A3B8]"
-                        />
-                      </button>
-                    </Link>
-                  );
-                })
-              ) : (
-                <p className="px-3 py-1 text-xs text-[#737686]">No chats yet</p>
-              )}
-            </div>
-          )}
-
-          {/* The active hub's deleted pages: only for those who may restore them */}
-          {showDeletedPages && (
-            <Link
-              href={`/hubs/${hubId}/deleted-pages`}
-              title="Deleted pages"
-              className={cn(
-                "flex items-center gap-3 transition-all px-3 py-1.5 rounded-lg",
-                collapsed ? "justify-center px-2" : "",
-                onDeletedPages
-                  ? "text-[#2563EB] font-medium bg-[#EAEDFF]"
-                  : "text-[#737686] hover:bg-[#EAEDFF]",
-              )}
-            >
-              <Icon name="restore_from_trash" className="text-[18px]" />
-              {!collapsed && (
-                <span className="text-[13px] font-medium">Deleted pages</span>
-              )}
-            </Link>
-          )}
-
-          {/* The active hub's failed versions: only for its hub administrators, with the number of them */}
-          {showNeedsAttention && (
-            <Link
-              href={`/hubs/${hubId}/needs-attention`}
-              title="Needs attention"
-              className={cn(
-                "flex items-center gap-3 transition-all px-3 py-1.5 rounded-lg",
-                collapsed ? "justify-center px-2" : "",
-                onNeedsAttention
-                  ? "text-[#2563EB] font-medium bg-[#EAEDFF]"
-                  : "text-[#737686] hover:bg-[#EAEDFF]",
-              )}
-            >
-              <Icon name="report" className="text-[18px]" />
-              {!collapsed && (
-                <span className="text-[13px] font-medium">Needs attention</span>
-              )}
-              {!collapsed && needsAttention.status === "ready" && (
-                <span className="ml-auto rounded-full bg-[#3E3FCC] px-2 py-0.5 text-[12px] font-semibold text-white">
-                  {needsAttention.data.length}
-                </span>
-              )}
-            </Link>
-          )}
-
-          {/* The active hub's gap report: only for its editors and hub administrators, with no number */}
-          {showGapReport && (
-            <Link
-              href={`/hubs/${hubId}/gap-report`}
-              title="Gap report"
-              className={cn(
-                "flex items-center gap-3 transition-all px-3 py-1.5 rounded-lg",
-                collapsed ? "justify-center px-2" : "",
-                onGapReport
-                  ? "text-[#2563EB] font-medium bg-[#EAEDFF]"
-                  : "text-[#737686] hover:bg-[#EAEDFF]",
-              )}
-            >
-              <Icon name="help" className="text-[18px]" />
-              {!collapsed && (
-                <span className="text-[13px] font-medium">Gap report</span>
-              )}
-            </Link>
-          )}
-
-          {/* The active hub's question records: only for its hub administrators */}
-          {showQuestionRecords && (
-            <Link
-              href={`/hubs/${hubId}/question-records`}
-              title="Question records"
-              className={cn(
-                "flex items-center gap-3 transition-all px-3 py-1.5 rounded-lg",
-                collapsed ? "justify-center px-2" : "",
-                onQuestionRecords
-                  ? "text-[#2563EB] font-medium bg-[#EAEDFF]"
-                  : "text-[#737686] hover:bg-[#EAEDFF]",
-              )}
-            >
-              <Icon name="forum" className="text-[18px]" />
-              {!collapsed && (
-                <span className="text-[13px] font-medium">
-                  Question records
-                </span>
-              )}
-            </Link>
-          )}
-
-          {/* Hubs Section */}
-          <div className="mt-4">
-            {!collapsed && (
-              <div className="flex items-center gap-2 px-3 py-1 text-xs font-semibold text-[#737686] uppercase tracking-wider">
-                Hubs
+                  })
+                ) : (
+                  <p className="px-2 py-1 text-xs text-fg-subtle">No chats yet</p>
+                )}
               </div>
             )}
-            <div className={cn("space-y-1", !collapsed && "pl-3")}>
-              {loading ? (
-                <div className="flex justify-center py-4">
-                  <Spinner className="h-4 w-4" />
-                </div>
-              ) : (
-                hubs.map((hub) => {
-                  const isExpanded = !collapsedHubs.has(hub.id);
-                  const isActive = hub.id === hubId;
-                  return (
-                    <div key={hub.id}>
-                      <div
-                        className={cn(
-                          "flex items-center",
-                          collapsed && "justify-center",
-                        )}
-                      >
-                        {!collapsed && (
-                          <button
-                            onClick={() => toggleHub(hub.id)}
-                            className="p-0.5 text-[#737686] hover:bg-[#EAEDFF] rounded transition-colors shrink-0"
-                          >
-                            <Icon
-                              name={
-                                isExpanded ? "expand_more" : "chevron_right"
-                              }
-                              className="text-[14px]"
-                            />
-                          </button>
-                        )}
+
+            {/* New Page: only inside a hub the user may edit pages in */}
+            {hubReady && canEditPages(activeHub.myRole, activeHub.hub) && (
+              <button
+                onClick={() => router.push(`/hubs/${hubId}/pages/new`)}
+                title="New Page"
+                className={cn(navRow(false), collapsed && "justify-center px-0")}
+              >
+                <Icon name="add" className="text-[18px]" />
+                {!collapsed && <span>New page</span>}
+              </button>
+            )}
+
+            {myRole && canSeeNeedsAttention(myRole) && (
+              <NavLink
+                href={`/hubs/${hubId}/needs-attention`}
+                title="Needs attention"
+                icon="flag"
+                active={on("/needs-attention")}
+                collapsed={collapsed}
+                trailing={
+                  needsAttention.status === "ready" && needsAttention.data.length > 0 ? (
+                    <span className="ml-auto min-w-[18px] rounded-full bg-surface-muted px-1.5 text-center text-[11px] font-medium leading-[18px] text-fg-muted">
+                      {needsAttention.data.length}
+                    </span>
+                  ) : undefined
+                }
+              >
+                Needs attention
+              </NavLink>
+            )}
+            {myRole && canSeeGapReport(myRole) && (
+              <NavLink href={`/hubs/${hubId}/gap-report`} title="Gap report" icon="help" active={on("/gap-report")} collapsed={collapsed}>
+                Gap report
+              </NavLink>
+            )}
+            {myRole && canSeeQuestionRecords(myRole) && (
+              <NavLink
+                href={`/hubs/${hubId}/question-records`}
+                title="Question records"
+                icon="forum"
+                active={on("/question-records")}
+                collapsed={collapsed}
+              >
+                Question records
+              </NavLink>
+            )}
+            {myRole && canSeeDeletedPages(myRole) && (
+              <NavLink
+                href={`/hubs/${hubId}/deleted-pages`}
+                title="Deleted pages"
+                icon="restore_from_trash"
+                active={on("/deleted-pages")}
+                collapsed={collapsed}
+              >
+                Deleted pages
+              </NavLink>
+            )}
+            {myRole && canManageHub(myRole) && (
+              <NavLink href={`/hubs/${hubId}/settings`} title="Hub settings" icon="settings" active={on("/settings")} collapsed={collapsed}>
+                Hub settings
+              </NavLink>
+            )}
+
+            {/* The hub's pages */}
+            {!collapsed && hubReady && (
+              <>
+                <GroupLabel>Pages</GroupLabel>
+                {tree.length > 0 ? (
+                  <PageTree
+                    nodes={tree}
+                    isOpen={branches.isOpen}
+                    onToggle={branches.toggle}
+                    renderPage={(page) => {
+                      const current = page.id === currentPageId;
+                      return (
                         <Link
-                          href={`/hubs/${hub.id}`}
-                          // The collapsed sidebar shows only the icon, so the title says it too.
-                          title={
-                            isArchived(hub)
-                              ? `${hub.name} (archived)`
-                              : hub.name
-                          }
+                          href={`/hubs/${hubId}/pages/${page.id}`}
+                          title={page.title}
+                          aria-current={current ? "page" : undefined}
                           className={cn(
-                            "flex flex-1 items-center gap-2 text-left text-[13px] transition-colors min-w-0",
-                            collapsed
-                              ? "justify-center px-1 py-1.5"
-                              : "px-2 py-1.5",
-                            isActive
-                              ? "text-[#2563EB] font-medium"
-                              : "text-[#737686] hover:bg-[#EAEDFF]",
+                            "flex h-7 items-center rounded-md px-1.5 text-sm transition-colors",
+                            current ? "bg-white font-medium text-fg ring-1 ring-line" : "text-fg-muted hover:bg-surface-muted hover:text-fg"
                           )}
                         >
-                          <Icon
-                            name="folder"
-                            className="text-[16px] shrink-0"
-                          />
-                          {!collapsed && (
-                            <span className="truncate">{hub.name}</span>
-                          )}
-                          {!collapsed && isArchived(hub) && (
-                            <ArchivedBadge className="ml-auto shrink-0" />
-                          )}
+                          <span className="truncate">{page.title}</span>
                         </Link>
-                      </div>
-                      {!collapsed && isExpanded && hub.id === hubId && (
-                        <div className="ml-6 border-l border-[#C3C6D7]">
-                          {tree.length > 0 ? (
-                            <PageTree
-                              nodes={tree}
-                              isOpen={branches.isOpen}
-                              onToggle={branches.toggle}
-                              renderPage={(page) => (
-                                <Link
-                                  href={`/hubs/${hub.id}/pages/${page.id}`}
-                                  title={page.title}
-                                  aria-current={
-                                    page.id === currentPageId
-                                      ? "page"
-                                      : undefined
-                                  }
-                                  // DESIGN.md's px-3 would leave a deep title too little of the 220px
-                                  // sidebar beside the toggle and the indentation, so the row keeps px-1.5.
-                                  className={cn(
-                                    "flex items-center px-1.5 py-1.5 text-[13px] transition-all",
-                                    page.id === currentPageId
-                                      ? "text-[#2563EB] font-bold border-l-4 border-[#2563EB] bg-[#2563EB]/10"
-                                      : "text-[#737686] hover:bg-[#EAEDFF] rounded-md",
-                                  )}
-                                >
-                                  <span className="truncate">{page.title}</span>
-                                </Link>
-                              )}
-                            />
-                          ) : (
-                            <p className="px-3 py-1 text-xs text-[#737686]">
-                              No pages yet
-                            </p>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })
-              )}
-            </div>
-          </div>
-
-          {/* Admin Section */}
-          {canSeeAdminArea(user) && (
-            <div className="mt-4">
-              {!collapsed && (
-                <div className="flex items-center gap-2 px-3 py-1 text-xs font-semibold text-[#737686] uppercase tracking-wider">
-                  Admin
-                </div>
-              )}
-              <div className={cn("space-y-1", !collapsed && "pl-3")}>
-                <Link
-                  href="/admin/users"
-                  title="Users"
-                  className={cn(
-                    "flex items-center gap-3 text-[#737686] hover:bg-[#EAEDFF] transition-all px-3 py-1.5 rounded-lg",
-                    collapsed && "justify-center px-2",
-                  )}
-                >
-                  <Icon name="people" className="text-[18px]" />
-                  {!collapsed && (
-                    <span className="text-[13px] font-medium">Users</span>
-                  )}
-                </Link>
-                <Link
-                  href="/admin/hubs"
-                  title="Hub directory"
-                  className={cn(
-                    "flex items-center gap-3 text-[#737686] hover:bg-[#EAEDFF] transition-all px-3 py-1.5 rounded-lg",
-                    collapsed && "justify-center px-2",
-                  )}
-                >
-                  <Icon name="hub" className="text-[18px]" />
-                  {!collapsed && (
-                    <span className="text-[13px] font-medium">
-                      Hub directory
-                    </span>
-                  )}
-                </Link>
-                <Link
-                  href="/admin/two-step-sign-in"
-                  title="Two-step sign-in"
-                  className={cn(
-                    "flex items-center gap-3 text-[#737686] hover:bg-[#EAEDFF] transition-all px-3 py-1.5 rounded-lg",
-                    collapsed && "justify-center px-2",
-                  )}
-                >
-                  <Icon name="security" className="text-[18px]" />
-                  {!collapsed && (
-                    <span className="text-[13px] font-medium">
-                      Two-step sign-in
-                    </span>
-                  )}
-                </Link>
-                <Link
-                  href="/admin/period-of-restoring"
-                  title="Period of restoring"
-                  className={cn(
-                    "flex items-center gap-3 text-[#737686] hover:bg-[#EAEDFF] transition-all px-3 py-1.5 rounded-lg",
-                    collapsed && "justify-center px-2",
-                  )}
-                >
-                  <Icon name="restore_from_trash" className="text-[18px]" />
-                  {!collapsed && (
-                    <span className="text-[13px] font-medium">
-                      Period of restoring
-                    </span>
-                  )}
-                </Link>
-                <Link
-                  href="/admin/link-lifetimes"
-                  title="Link lifetimes"
-                  className={cn(
-                    "flex items-center gap-3 text-[#737686] hover:bg-[#EAEDFF] transition-all px-3 py-1.5 rounded-lg",
-                    collapsed && "justify-center px-2",
-                  )}
-                >
-                  <Icon name="schedule" className="text-[18px]" />
-                  {!collapsed && (
-                    <span className="text-[13px] font-medium">
-                      Link lifetimes
-                    </span>
-                  )}
-                </Link>
-                <Link
-                  href="/admin/indexing"
-                  title="Indexing"
-                  className={cn(
-                    "flex items-center gap-3 text-[#737686] hover:bg-[#EAEDFF] transition-all px-3 py-1.5 rounded-lg",
-                    collapsed && "justify-center px-2",
-                  )}
-                >
-                  <Icon name="manage_search" className="text-[18px]" />
-                  {!collapsed && (
-                    <span className="text-[13px] font-medium">Indexing</span>
-                  )}
-                </Link>
-                <Link
-                  href="/admin/providers"
-                  title="Providers"
-                  className={cn(
-                    "flex items-center gap-3 text-[#737686] hover:bg-[#EAEDFF] transition-all px-3 py-1.5 rounded-lg",
-                    collapsed && "justify-center px-2",
-                  )}
-                >
-                  <Icon name="dns" className="text-[18px]" />
-                  {!collapsed && (
-                    <span className="text-[13px] font-medium">Providers</span>
-                  )}
-                </Link>
-                <Link
-                  href="/admin/security-events"
-                  title="Security events"
-                  className={cn(
-                    "flex items-center gap-3 text-[#737686] hover:bg-[#EAEDFF] transition-all px-3 py-1.5 rounded-lg",
-                    collapsed && "justify-center px-2",
-                  )}
-                >
-                  <Icon name="policy" className="text-[18px]" />
-                  {!collapsed && (
-                    <span className="text-[13px] font-medium">
-                      Security events
-                    </span>
-                  )}
-                </Link>
-                <Link
-                  href="/admin/usage"
-                  title="Usage"
-                  className={cn(
-                    "flex items-center gap-3 text-[#737686] hover:bg-[#EAEDFF] transition-all px-3 py-1.5 rounded-lg",
-                    collapsed && "justify-center px-2",
-                  )}
-                >
-                  <Icon name="monitoring" className="text-[18px]" />
-                  {!collapsed && (
-                    <span className="text-[13px] font-medium">Usage</span>
-                  )}
-                </Link>
-              </div>
-            </div>
-          )}
-
-          {/* Expand button (only when collapsed) */}
-          {collapsed && (
-            <button
-              onClick={toggleCollapsed}
-              className="mt-4 w-full flex items-center justify-center p-2 text-[#737686] hover:bg-[#EAEDFF] rounded-lg transition-colors"
-              title="Expand sidebar"
-            >
-              <Icon name="menu" className="text-[18px]" />
-            </button>
-          )}
-        </nav>
-      </div>
-
-      {/* Footer */}
-      <div
-        className={cn(
-          "mt-auto p-4 border-t border-[#C3C6D7]",
-          collapsed && "px-2 py-3",
+                      );
+                    }}
+                  />
+                ) : (
+                  <p className="px-2 py-1 text-xs text-fg-subtle">No pages yet</p>
+                )}
+              </>
+            )}
+          </>
         )}
-      >
-        <div
-          className={cn(
-            "flex items-center gap-2",
-            collapsed && "flex-col gap-1.5",
-          )}
-        >
+
+        {collapsed && (
+          <button
+            onClick={toggleCollapsed}
+            className="mt-2 flex h-8 w-full items-center justify-center rounded-md text-fg-muted transition-colors hover:bg-surface-muted hover:text-fg"
+            title="Expand sidebar"
+          >
+            <Icon name="left_panel_open" className="text-[18px]" />
+          </button>
+        )}
+      </nav>
+
+      {/* Footer: the administration for a system administrator, then the account */}
+      <div className={cn("flex flex-col gap-0.5 border-t border-line p-3", collapsed && "items-center px-2")}>
+        {isSystemAdministrator && (
+          <NavLink href="/admin/users" title="Administration" icon="shield" active={onAdmin} collapsed={collapsed}>
+            Administration
+          </NavLink>
+        )}
+        <div className={cn("flex items-center gap-2 px-1 pt-1", collapsed && "flex-col gap-1 px-0")}>
           <div
-            className="flex h-7 w-7 items-center justify-center rounded-full bg-[#2563EB] text-xs font-bold text-white shrink-0"
+            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-line bg-white text-[11px] font-semibold text-fg-muted"
             title={user?.full_name || user?.email || ""}
           >
-            {user?.full_name?.charAt(0)?.toUpperCase() ||
-              user?.email?.charAt(0)?.toUpperCase() ||
-              "?"}
+            {user?.full_name?.charAt(0)?.toUpperCase() || user?.email?.charAt(0)?.toUpperCase() || "?"}
           </div>
-          {!collapsed && (
-            <div className="flex-1 truncate text-xs text-[#737686]">
-              {user?.full_name || user?.email}
-            </div>
-          )}
-          <button
-            onClick={() => setChangingPassword(true)}
-            className="rounded p-1 text-[#737686] hover:bg-[#EAEDFF] transition-colors"
-            title="Change password"
-          >
-            <Icon name="key" className="text-sm" />
-          </button>
-          <button
-            onClick={() => setShowingAuthenticator(true)}
-            className="rounded p-1 text-[#737686] hover:bg-[#EAEDFF] transition-colors"
-            title="Two-step sign-in"
-          >
-            <Icon name="phonelink_lock" className="text-sm" />
-          </button>
-          <button
+          {!collapsed && <div className="flex-1 truncate text-sm text-fg">{user?.full_name || user?.email}</div>}
+          <FooterButton title="Change password" icon="password" onClick={() => setChangingPassword(true)} />
+          <FooterButton title="Two-step sign-in" icon="phonelink_lock" onClick={() => setShowingAuthenticator(true)} />
+          <FooterButton
+            title="Sign out"
+            icon="logout"
             onClick={() => {
               signOut().then(
                 () => router.push("/login"),
-                () =>
-                  window.alert(
-                    "Could not sign out. Check the connection and try again.",
-                  ),
+                () => window.alert("Could not sign out. Check the connection and try again.")
               );
             }}
-            className="rounded p-1 text-[#737686] hover:bg-[#EAEDFF] transition-colors"
-            title="Sign out"
-          >
-            <Icon name="logout" className="text-sm" />
-          </button>
+          />
         </div>
       </div>
-      {changingPassword && (
-        <ChangePasswordModal onClose={() => setChangingPassword(false)} />
-      )}
-      {showingAuthenticator && (
-        <AuthenticatorModal onClose={() => setShowingAuthenticator(false)} />
-      )}
+      {changingPassword && <ChangePasswordModal onClose={() => setChangingPassword(false)} />}
+      {showingAuthenticator && <AuthenticatorModal onClose={() => setShowingAuthenticator(false)} />}
     </aside>
+  );
+}
+
+/** The classes of one row of the sidebar's navigation. */
+function navRow(active: boolean) {
+  return cn(
+    "flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-sm transition-colors",
+    active ? "bg-white font-medium text-fg ring-1 ring-line" : "text-fg-muted hover:bg-surface-muted hover:text-fg"
+  );
+}
+
+function NavLink({
+  href,
+  title,
+  icon,
+  active,
+  collapsed,
+  trailing,
+  children,
+}: {
+  href: string;
+  title: string;
+  icon: string;
+  active: boolean;
+  collapsed: boolean;
+  trailing?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <Link
+      href={href}
+      title={title}
+      aria-current={active ? "page" : undefined}
+      className={cn(navRow(active), collapsed && "justify-center px-0")}
+    >
+      <Icon name={icon} className="text-[18px]" />
+      {!collapsed && <span className="truncate">{children}</span>}
+      {!collapsed && trailing}
+    </Link>
+  );
+}
+
+function GroupLabel({ children }: { children: ReactNode }) {
+  return <p className="px-2 pb-1 pt-4 text-xs text-fg-subtle">{children}</p>;
+}
+
+function FooterButton({ title, icon, onClick }: { title: string; icon: string; onClick: () => void }) {
+  return (
+    <button
+      onClick={onClick}
+      title={title}
+      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-fg-muted transition-colors hover:bg-surface-muted hover:text-fg"
+    >
+      <Icon name={icon} className="text-[16px]" />
+    </button>
   );
 }
 
@@ -769,7 +537,7 @@ function ChatSessionTitleForm({
   const [typed, setTyped] = useState(title);
   return (
     <form
-      className="px-2 py-0.5"
+      className="py-0.5"
       onSubmit={(e) => {
         e.preventDefault();
         onSubmit(typed);
@@ -786,7 +554,7 @@ function ChatSessionTitleForm({
           if (e.key === "Escape") onCancel();
         }}
         onBlur={onCancel}
-        className="w-full rounded-lg border border-[#C3C6D7] bg-white px-1 py-0.5 text-[13px] text-[#0B1C30] outline-none focus:border-transparent focus:ring-2 focus:ring-[#2563EB]"
+        className="h-7 w-full rounded-md border border-line-strong bg-white px-2 text-sm text-fg outline-none focus:border-accent focus:ring-3 focus:ring-accent/15"
       />
     </form>
   );

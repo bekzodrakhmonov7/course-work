@@ -129,7 +129,7 @@ export function CreateHubModal({ onClose, onCreated }: CreateHubModalProps) {
         hint="Set now and never changed afterwards."
       />
       {confirmingAnyProvider && (
-        <div role="alert" className="space-y-3 rounded-lg bg-[#FFDAD6] px-3 py-2 text-[13px] text-[#434655]">
+        <div role="alert" className="space-y-3 rounded-lg bg-danger-subtle px-3 py-2 text-sm text-fg-muted">
           <p>
             The hub&apos;s passages, its questions and the earlier exchanges of its chat sessions may be sent to the
             provider of each model it uses. Nobody can change the hub&apos;s model policy or its embedding model
@@ -162,7 +162,7 @@ export function CreateHubModal({ onClose, onCreated }: CreateHubModalProps) {
           hint="Turns the hub's text into searchable form; never changed afterwards."
         />
       ) : (
-        <p className="text-[13px] text-[#737686]">
+        <p className="text-sm text-fg-muted">
           The hub is indexed by the installation&apos;s default embedding model, on-premises.
         </p>
       )}

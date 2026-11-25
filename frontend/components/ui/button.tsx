@@ -13,19 +13,19 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
         ref={ref}
         disabled={disabled}
         className={cn(
-          "inline-flex items-center justify-center rounded-md font-medium transition-all duration-150",
-          "focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2",
-          "disabled:cursor-not-allowed disabled:opacity-50",
+          "inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md font-medium transition-colors duration-150",
+          "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
+          "disabled:cursor-not-allowed disabled:opacity-45",
           variant === "primary" &&
-            "bg-primary text-on-primary hover:bg-primary-hover active:scale-[0.98]",
+            "bg-accent text-on-accent hover:bg-accent-hover",
           variant === "secondary" &&
-            "border border-border bg-white text-foreground hover:bg-muted",
-          variant === "ghost" && "text-foreground hover:bg-muted",
+            "border border-line-strong bg-white text-fg hover:bg-surface-muted",
+          variant === "ghost" && "text-fg-muted hover:bg-surface-muted hover:text-fg",
           variant === "destructive" &&
-            "bg-destructive/10 text-destructive hover:bg-destructive/15 active:scale-[0.98]",
-          size === "sm" && "h-9 px-3 text-sm",
-          size === "md" && "h-10 px-4 text-sm",
-          size === "lg" && "h-12 px-6 text-base",
+            "border border-line-strong bg-white text-danger hover:border-danger/30 hover:bg-danger-subtle",
+          size === "sm" && "h-7 px-2.5 text-xs",
+          size === "md" && "h-8 px-3 text-sm",
+          size === "lg" && "h-9 px-3.5 text-sm",
           className
         )}
         {...props}

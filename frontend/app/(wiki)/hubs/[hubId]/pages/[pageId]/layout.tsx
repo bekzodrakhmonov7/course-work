@@ -33,7 +33,7 @@ function PageGate({ hubId, children }: { hubId: string; children: ReactNode }) {
       <main className="flex-1 p-6">
         <ErrorBanner message={malformed ? "Page not found" : page.error.message} />
         {(page.error.kind === "not_found" || malformed) && (
-          <Link href={`/hubs/${hubId}`} className="mt-4 inline-block text-sm font-medium text-[#2563EB] hover:underline">
+          <Link href={`/hubs/${hubId}`} className="mt-4 inline-block text-sm font-medium text-accent hover:underline">
             Back to hub
           </Link>
         )}
