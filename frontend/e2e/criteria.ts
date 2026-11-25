@@ -34,8 +34,8 @@ export const CRITERIA: Criterion[] = [
     name: "Character Key Shortcuts",
     category: "keyboard",
     script:
-      "character keys pressed outside a field do nothing: G then A, the sidebar's shortcut to the administration " +
-      "(components/shell/sidebar.tsx), which has no way to be turned off or remapped",
+      "character keys pressed outside a field do nothing: G then A, once the sidebar's shortcut to the administration " +
+      "(components/shell/sidebar.tsx), which had no way to be turned off or remapped and was removed (evaluation issue 14)",
     byHand: false,
   },
   {

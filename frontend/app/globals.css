@@ -9,7 +9,7 @@
   --color-line-strong: #d4d4d8;      /* input borders, dashed placeholders */
   --color-fg: #18181b;               /* text, headings */
   --color-fg-muted: #52525b;         /* secondary text, labels, icons */
-  --color-fg-subtle: #a1a1aa;        /* placeholders, timestamps, disabled */
+  --color-fg-subtle: #6b6b74;        /* placeholders, timestamps, disabled */
 
   /* ── Accent: links, focus, the one primary action per screen ───────── */
   --color-accent: #2563eb;

@@ -261,8 +261,8 @@ export class Audit {
   }
 
   /**
-   * Character keys pressed outside a field must do nothing (2.1.4): G then A, the sidebar's shortcut for a system
-   * administrator. When it leads away, the browser is sent back so that the flow goes on where it was.
+   * Character keys pressed outside a field must do nothing (2.1.4): G then A, once the sidebar's shortcut for a system
+   * administrator (removed, evaluation issue 14). When it leads away, the browser is sent back so that the flow goes on where it was.
    */
   async characterKeysDoNothing(): Promise<void> {
     const url = this.page.url();

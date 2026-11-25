@@ -4,7 +4,7 @@ import { CRITERIA, classifyViolations, criterionOfTag } from "./criteria";
 const violation = (id: string, tags: string[]) => ({ id, tags, impact: "serious", help: id, nodes: [] });
 
 describe("the criteria of NFR-07", () => {
-  it("are the fifteen the author listed, with 2.1.4 because the client has a character-key shortcut", () => {
+  it("are the fifteen the author listed, with 2.1.4 to show the client has no character-key shortcut", () => {
     expect(CRITERIA.map((c) => c.id)).toEqual([
       "2.1.1", "2.1.2", "2.1.4",
       "2.4.3", "2.4.7", "2.4.11", "3.2.1",
