@@ -44,6 +44,7 @@ from course_work.services.hub_question_records import ExportFormat
 
 __all__ = [
     "APPEND_ONLY",
+    "AccessRefusal",
     "EventType",
     "ObjectType",
     "Outcome",
@@ -65,6 +66,17 @@ class SignInFailure(str, enum.Enum):
     deactivated = "deactivated"
     wrong_code = "wrong_code"
     locked_out = "locked_out"
+
+
+class AccessRefusal(str, enum.Enum):
+    """Why a request was refused outside the acts of a hub (`EventType.access_refused`)."""
+
+    not_signed_in = "not_signed_in"
+    not_administrator = "not_administrator"
+    not_the_person = "not_the_person"
+    # Nothing of the kind at the address, as the asker's rules of the database see it; whether another hub holds it
+    # is not looked for (SR-04).
+    not_found = "not_found"
 
 
 class Flag:
@@ -115,6 +127,8 @@ DETAILS: dict[EventType, dict[str, type]] = {
     EventType.member_removed: {"role": HubRole},
     EventType.hub_model_changed: {"setting": Name, "before": Name, "after": Name, "by_system": Flag},
     EventType.hub_access_refused: {"act": HubAct, "refusal": Name},
+    # The act is the name of the route asked.
+    EventType.access_refused: {"act": Name, "refusal": AccessRefusal},
     EventType.content_flagged: {**_VERSION, "saved_by": UUID},
     EventType.held_version_approved: _VERSION,
     EventType.held_version_rejected: _VERSION,

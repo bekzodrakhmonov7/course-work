@@ -57,6 +57,7 @@ const TYPES: Record<SecurityEventType, string> = {
   member_removed: "Member removed",
   hub_model_changed: "Hub model changed",
   hub_access_refused: "Access refused in a hub",
+  access_refused: "Access refused",
   content_flagged: "Content flagged",
   held_version_approved: "Held version approved",
   held_version_rejected: "Held version rejected",
@@ -76,7 +77,7 @@ const OUTCOMES: Record<SecurityEventOutcome, string> = {
   failure: "Failure",
   refused: "Refused",
 };
-const OBJECTS: Record<SecurityEventObject, string> = { provider: "Provider", hub: "Hub", user: "User", invitation: "Invitation", page_version: "Page version", attachment_version: "Attachment version" };
+const OBJECTS: Record<SecurityEventObject, string> = { provider: "Provider", hub: "Hub", user: "User", invitation: "Invitation", page_version: "Page version", attachment_version: "Attachment version", page: "Page", attachment: "Attachment", chat_session: "Chat session" };
 
 /** The start of a local day, as the server reads a moment; the day after it for the end of a period. */
 const startOf = (day: string, daysLater = 0) => {

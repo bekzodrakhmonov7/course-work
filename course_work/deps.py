@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from uuid import UUID
 
-from fastapi import BackgroundTasks, Depends, HTTPException, Request, status
+from fastapi import BackgroundTasks, Depends, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from course_work import security_events
@@ -11,6 +11,7 @@ from course_work.config import get_settings
 from course_work.database import act_for, get_session
 from course_work.hub_access import HubAccess, HubAccessRefused
 from course_work.hub_acts import HubAct
+from course_work.refused_access import AccessRefusal, Refused, remember_actor
 from course_work.models import GlobalRole, Hub, User
 from course_work.security import authenticator_secret_key
 from course_work.security_events import EventType, ObjectType, Outcome
@@ -181,7 +182,7 @@ async def get_signed_in(
 
     Only setting up an authenticator, "who am I" and signing out take a set-up session.
     """
-    not_signed_in = HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Could not validate credentials")
+    not_signed_in = Refused(AccessRefusal.not_signed_in, status.HTTP_401_UNAUTHORIZED, "Could not validate credentials")
     token = request.cookies.get(COOKIE_NAME)
     signed_in = await sessions.resume(token) if token else None
     if signed_in is None:
@@ -189,6 +190,7 @@ async def get_signed_in(
     user = await session.get(User, signed_in.user_id)
     if user is None or not user.is_active:
         raise not_signed_in
+    remember_actor(request, user.id)
     return SignedIn(user=user, for_set_up_only=signed_in.for_set_up_only)
 
 
@@ -232,7 +234,7 @@ def get_hub_access(
 async def require_admin(current_user: User = Depends(get_current_user)) -> User:
     """Require a system administrator: any global role other than `user`."""
     if current_user.role == GlobalRole.user:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Administrator access required")
+        raise Refused(AccessRefusal.not_administrator, status.HTTP_403_FORBIDDEN, "Administrator access required")
     return current_user
 
 
@@ -240,5 +242,5 @@ async def get_hub_or_404(session: AsyncSession, hub_id: UUID) -> Hub:
     """The hub, for the routes of a system administrator; members are asked of the module of hub access."""
     hub = await session.get(Hub, hub_id)
     if hub is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Hub not found")
+        raise Refused(AccessRefusal.not_found, status.HTTP_404_NOT_FOUND, "Hub not found")
     return hub
