@@ -1,6 +1,8 @@
 """A person downloads, in one JSON file, the personal data the wiki holds about them: their account, their memberships,
 their chat sessions with their messages, the question records of the questions they asked, and the versions they
-saved, as references (their ids, never their text). Nothing of another person is in it. Each export is a security event.
+saved, as references (their ids, never their text). Nothing of another person is in it. A system administrator exports
+another person's account, memberships and versions, never their chat sessions nor question records; nobody else
+exports another's data. Each export is a security event.
 """
 
 import json
@@ -79,6 +81,23 @@ async def test_each_export_is_a_security_event(client: WikiClient):
     [event] = await security_events(client, type="personal_data_exported")
     assert (event["outcome"], event["object_type"], event["object_id"]) == ("success", "user", world.person["id"])
     assert event["actor"]["id"] == world.person["id"]
+
+
+async def test_a_system_administrators_export_of_another_holds_no_chat_session_nor_question_record(client: WikiClient):
+    world = await a_person_with_data(client)
+
+    response = await export(client, world.headers["root"], world.person["id"])
+
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["account"]["email"] == EMAIL
+    assert [(m["hub_id"], m["role"]) for m in data["memberships"]] == [(world.hub, "editor")]
+    assert [(v["page_id"], v["version_number"]) for v in data["page_versions"]] == [(world.page, 1)]
+    assert "chat_sessions" not in data and "question_records" not in data
+    assert data["not_included"] == "Chat sessions and question records are exported only by the person themselves."
+    assert "says alice" not in response.text
+    [event] = await security_events(client, type="personal_data_exported")
+    assert (event["actor"]["email"], event["object_id"]) == ("root@example.com", world.person["id"])
 
 
 async def test_another_member_may_not_export_a_persons_data(client: WikiClient):

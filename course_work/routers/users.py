@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from course_work import security_events
 from course_work.deps import get_current_user, get_db, get_now, get_two_step_sign_in, require_admin
-from course_work.models import User
+from course_work.models import GlobalRole, User
 from course_work.schemas import UserAdminUpdate, UserPublic
 from course_work.security_events import EventType, ObjectType
 from course_work.services.personal_data import personal_data, pseudonymise
@@ -112,12 +112,17 @@ async def export_personal_data(
     current_user: User = Depends(get_current_user),
     now: Callable[[], datetime] = Depends(get_now),
 ) -> Response:
-    """The personal data the wiki holds about a person, as one JSON file to download (NFR-11): for themselves only."""
-    if user_id != current_user.id:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only a person exports their own data")
-    data = await personal_data(session, current_user, now())
+    """The personal data the wiki holds about a person, as one JSON file to download (NFR-11): all of it for
+    themselves; for a system administrator exporting another, all but their chat sessions and question records."""
+    by_themselves = user_id == current_user.id
+    if not by_themselves and current_user.role == GlobalRole.user:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Administrator access required")
+    user = current_user if by_themselves else await session.get(User, user_id)
+    if user is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    data = await personal_data(session, user, now(), by_themselves=by_themselves)
     await security_events.record(
-        session, EventType.personal_data_exported, actor=current_user, target=(ObjectType.user, current_user.id)
+        session, EventType.personal_data_exported, actor=current_user, target=(ObjectType.user, user.id)
     )
     await session.commit()
     return Response(
