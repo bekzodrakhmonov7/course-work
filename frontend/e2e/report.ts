@@ -93,8 +93,13 @@ export function renderReport(run: Run): string {
     ...run.browsers.map((b) => row([b.project, b.browser, b.version, b.status])),
     "",
   ];
-  for (const b of run.browsers.filter((b) => b.certificateErrorsIgnored)) {
-    lines.push(`${b.project} ran with certificate errors ignored: it did not trust the installation's authority.`, "");
+  const unchecked = run.browsers.filter((b) => b.certificateErrorsIgnored).map((b) => b.project);
+  if (unchecked.length > 0) {
+    lines.push(
+      `The browser tests did not check the installation's certificate (certificate errors ignored in: ` +
+        `${unchecked.join(", ")}); the TLS configuration is checked separately.`,
+      ""
+    );
   }
   for (const b of run.browsers.filter((b) => b.errors.length > 0)) {
     lines.push(`Errors in ${b.project}:`, "", ...b.errors.map((e) => "    " + e.split("\n").join("\n    ")), "");
