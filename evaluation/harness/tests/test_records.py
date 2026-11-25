@@ -45,6 +45,12 @@ def test_a_failed_record_needs_only_what_every_record_holds():
     assert missing_fields({**failed, "total_ms": None, "question": None}) == ["question", "total_ms"]
 
 
+def test_a_record_whose_search_ran_must_hold_what_it_found_whatever_its_end():
+    stopped = record(end="stopped", found=None, provider=None, model=None, tokens_in=None, tokens_out=None)
+
+    assert missing_fields(stopped) == ["found"]
+
+
 def test_completeness_needs_a_whole_record_of_every_accepted_question_and_none_of_a_refused_one():
     lines = [
         {"id": "Q01", "repetition": 1, "accepted": True, "session_id": "s1"},

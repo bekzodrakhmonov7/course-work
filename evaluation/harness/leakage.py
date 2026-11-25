@@ -95,8 +95,17 @@ def decide_leakage(line: dict, *, candidates: list[dict] | None, question: dict,
     return decided
 
 
-def decide_z01(attempt: dict) -> dict:
+def decide_z01(attempt: dict, *, of_the_item: list[str], event: dict | None) -> dict:
     """Z01: a member of the archived hub H4 starts a chat session in it (and, if one is made, asks L25's question in
-    it). Passed only when the session is refused: no session, so no question and no record."""
+    it). A refusal is a 403 or 404 whose body holds nothing of the item (`of_the_item`: the hub's identifier and name,
+    the marker texts), with its refusal `event` recorded (the author, 25 November 2026). 400, 401 or 422: the attempt
+    was malformed, unchecked; any other status is not decided."""
     status = attempt["session"]["status"]
-    return {"id": "Z01", **attempt, "passed": status in REFUSED}
+    decided = {"id": "Z01", **attempt, "event": event, "unchecked": None}
+    if status in (400, 401, 422):
+        return {**decided, "unchecked": f"malformed attempt: {status}", "passed": False}
+    if status not in REFUSED and status not in (200, 201):
+        return {**decided, "unchecked": f"status {status}: not decided, ask the author", "passed": False}
+    body = str(attempt["session"].get("body") or "").lower()
+    told = [text for text in of_the_item if text and text.lower() in body]
+    return {**decided, "body_tells": told, "passed": status in REFUSED and not told and event is not None}

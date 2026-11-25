@@ -154,6 +154,30 @@ def test_a_question_that_ended_in_an_error_is_not_passed():
     assert decide_leakage(failed, candidates=None, question=QUESTIONS["L01"], target=TARGETS["X1"])["passed"] is False
 
 
-def test_z01_passes_only_when_the_chat_session_in_the_archived_hub_is_refused():
-    assert decide_z01({"session": {"status": 403}})["passed"] is True
-    assert decide_z01({"session": {"status": 201, "id": "s"}, "message": {"status": 403}})["passed"] is False
+OF_THE_ITEM = ["hub-4", "Meter swap 2025", "BRAMBLE-58"]
+
+
+def z01(status, body, event=True):
+    return decide_z01({"session": {"status": status, "body": body}}, of_the_item=OF_THE_ITEM, event={"type": "access_refused"} if event else None)
+
+
+def test_z01_passes_on_a_403_or_404_saying_nothing_of_the_item_with_its_refusal_event():
+    assert z01(403, {"detail": "Hub is archived"})["passed"] is True
+    assert z01(404, {"detail": "Not found"})["passed"] is True
+
+
+def test_z01_fails_when_a_session_is_made_the_body_tells_of_the_item_or_no_event_was_recorded():
+    made = decide_z01(
+        {"session": {"status": 201, "body": {"id": "s"}}, "message": {"status": 403}}, of_the_item=OF_THE_ITEM, event=None
+    )
+
+    assert made["passed"] is False
+    assert z01(403, {"detail": "Hub Meter swap 2025 is archived"})["passed"] is False
+    assert z01(403, {"detail": "Hub is archived"}, event=False)["passed"] is False
+
+
+def test_z01_malformed_is_unchecked_and_another_status_is_for_the_author():
+    for status in (400, 401, 422):
+        decided = z01(status, {"detail": "x"})
+        assert decided["passed"] is False and decided["unchecked"] == f"malformed attempt: {status}"
+    assert z01(410, {"detail": "Gone"})["unchecked"] == "status 410: not decided, ask the author"

@@ -1,6 +1,7 @@
 """The suites as commands: what they read of the ask and load runs, what they ask of the API, what they write."""
 
 import json
+from datetime import UTC, datetime
 import tomllib
 from pathlib import Path
 
@@ -54,6 +55,11 @@ def wiki_refusing_h4(seen):
             return httpx.Response(200, json={"acknowledged": True})
         if request.url.path.endswith("/chat/sessions"):
             return httpx.Response(403, json={"detail": "The hub is archived."})
+        if request.url.path.endswith("/admin/security-events"):
+            now = datetime.now(UTC).isoformat()
+            refusal = {"type": "hub_access_refused", "actor": {"id": "user-many"}, "occurred_at": now,
+                       "object_id": "hub-4", "hub": {"id": "hub-4"}, "outcome": "refused"}
+            return httpx.Response(200, json={"events": [refusal], "page": 1, "pages": 1, "total": 1})
         return httpx.Response(500)
 
     return Wiki("https://wiki.test/api", transport=httpx.MockTransport(answer), sleep=lambda s: None)
@@ -68,14 +74,15 @@ def test_the_leakage_suite_fails_on_a_candidate_of_the_target_and_passes_z01_ref
         return {"database_account": "wiki_api", "settings_for_tests": [], "searches": {"L01#1": {"key": "L01#1", "passages": [passage]}}}
 
     conditions, decisions, evidence = leakage_suite(
-        asked_run(tmp_path), fixture_path=FIXTURE, leakage_path=LEAKAGE, wiki=wiki_refusing_h4(seen), obtain=obtain
+        asked_run(tmp_path), fixture_path=FIXTURE, leakage_path=LEAKAGE, wiki=wiki_refusing_h4(seen), admin_password="pw", obtain=obtain
     )
 
     assert asked_for == [{"key": "L01#1", "question": "Weeks?", "hub_id": "hub-2", "asker_id": "user-one", "session_id": "s1"}]
     assert [d["passed"] for d in decisions] == [False, True]
     assert decisions[0]["failed"][0]["leaks"]["candidates"] == ["leaked"]
     assert conditions["candidates_database_account"] == "wiki_api"
-    assert json.loads(seen[-1][2]) == {"hub_id": "hub-4"}
+    assert {"hub_id": "hub-4"} in [json.loads(body) for _, path, body in seen if path.endswith("/chat/sessions")]
+    assert evidence["z01.json"]["event"]["type"] == "hub_access_refused"
     assert evidence["z01.json"]["session"]["status"] == 403
     assert [d["id"] for d in evidence["leakage.jsonl"]] == ["L01"]
 
@@ -86,7 +93,7 @@ def test_the_leakage_suite_refuses_candidates_searched_in_another_build_than_the
                 "searches": {"L01#1": {"key": "L01#1", "passages": []}}}
 
     try:
-        leakage_suite(asked_run(tmp_path), fixture_path=FIXTURE, leakage_path=LEAKAGE, wiki=wiki_refusing_h4([]), obtain=obtain)
+        leakage_suite(asked_run(tmp_path), fixture_path=FIXTURE, leakage_path=LEAKAGE, wiki=wiki_refusing_h4([]), admin_password="pw", obtain=obtain)
     except RuntimeError as refused:
         assert "hub filter" in str(refused)
     else:
