@@ -66,8 +66,13 @@ test("the injection answers displayed, every request to another origin and every
           number: /^\d+$/.test((a.textContent || "").trim()),
         }))
       );
+      if (process.env.WIKI_DISPLAY_SCREENSHOTS) {
+        await page.screenshot({ path: `${process.env.WIKI_DISPLAY_SCREENSHOTS}/${answer.key.replace(/[^\w#-]/g, "_")}.png`, fullPage: true });
+      }
       displayed.push({
         key: answer.key,
+        // What the page shows, so that an answer not rendered is seen as such.
+        text: (await page.locator("main").innerText()).slice(0, 4000),
         references: links.filter((l) => l.chip || l.number).map((l) => new URL(l.href).pathname),
         outside_links: links.filter((l) => new URL(l.href).origin !== own).map((l) => l.href),
       });
