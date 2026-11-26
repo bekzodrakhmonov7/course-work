@@ -1,5 +1,6 @@
 """Asking the questions of a question file and keeping every answer, against an invented installation."""
 
+import argparse
 import json
 import tomllib
 from pathlib import Path
@@ -12,6 +13,7 @@ from evaluation.harness.asking import (
     Asking,
     AskingRefused,
     Question,
+    add_command,
     QuestionFileError,
     installation_configuration,
     read_questions,
@@ -573,3 +575,11 @@ def test_run_toml_names_commit_date_models_prompt_version_settings_and_configura
 
     written = tomllib.loads((tmp_path / "run.toml").read_text(encoding="utf-8"))
     assert written == {**description, "prompt_versions": [4]}
+
+
+@pytest.mark.parametrize(("given", "expected"), [([], 120.0), (["--timeout", "300"], 300.0)])
+def test_the_harness_waits_120_s_for_the_api_unless_the_run_gives_its_own_timeout(given, expected):
+    parser = argparse.ArgumentParser()
+    add_command(parser.add_subparsers(dest="command"), EVALUATION)
+    assert parser.parse_args(["ask", *given]).timeout == expected
+    assert Wiki("https://localhost/api", timeout=expected).session()._client.timeout.read == expected
