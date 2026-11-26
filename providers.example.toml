@@ -22,6 +22,10 @@
 # none is sent to it, for answering and for the scan alike. The wiki does not guess it from the model's name, nor try
 # a refused request again without one.
 #
+# A local model that reasons before it answers unless told not to, as Qwen3 does, may be marked no_thinking = true: the
+# runtime is then asked to answer at once (Ollama only), for answering and the scan alike. Its first words come sooner,
+# and a question cannot run out of the wait for them while the model is still reasoning.
+#
 # An embedding model may carry its closeness limit, as bge-m3 below does (0.3914, measured on the measurement corpus): the
 # first question of a chat session whose nearest passage by meaning lies farther than this cosine distance (above 0,
 # up to 2), and which word search finds nothing for, ends "not found" without the answering model. A question uses

@@ -96,6 +96,9 @@ class Model:
     # An answering model's: it refuses a request that names a temperature, so none is sent, answering or scanning;
     # otherwise both run at 0. Declared, never guessed from the name.
     takes_no_temperature: bool = False
+    # An answering model of an on-premises runtime (Ollama) that reasons before it answers unless told not to, as Qwen3
+    # does: with no_thinking it is asked to answer at once, answering or scanning. Declared, never guessed from the name.
+    no_thinking: bool = False
 
 
 @dataclass(frozen=True)
@@ -221,6 +224,7 @@ def _provider(entry: dict[str, Any], folder: Path) -> Provider:
                 model.get("default") is True,
                 closeness_limit=limit,
                 takes_no_temperature=model.get("takes_no_temperature") is True,
+                no_thinking=model.get("no_thinking") is True,
             )
         )
     return Provider(
