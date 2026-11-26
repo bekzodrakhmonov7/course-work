@@ -52,6 +52,12 @@ def build_client(provider: Provider, model: str, use: Use) -> Any:
         m.name == model and m.purpose == "answering" and m.takes_no_temperature for m in provider.models
     ):
         kwargs["temperature"] = 0
+    # An Ollama model registered as no_thinking answers at once instead of reasoning first (Ollama's `think: false`),
+    # answering and scanning alike; any other is left as its runtime has it.
+    if use is not Use.embedding and provider.kind == "ollama" and any(
+        m.name == model and m.purpose == "answering" and m.no_thinking for m in provider.models
+    ):
+        kwargs["reasoning"] = False
     if use is not Use.embedding and kind.llm_asked_for_usage:
         kwargs["stream_usage"] = True
     if use is not Use.embedding and kind.llm_context_kwarg:
