@@ -24,6 +24,7 @@
 
     uv run python -m evaluation.harness passages | measure | faithfulness | sheets | rating ...
         the measures and the raters' sheets of run D3 (measuring.py)
+
     uv run python -m evaluation.harness (leakage | records | injection) --run <name> --asked <ask run folder> ...
         the security suites (suites.py): each decides its criteria of Table 12 into a run folder of its own
 """
