@@ -446,6 +446,13 @@ def add_command(commands, evaluation: Path) -> None:
         default=QUESTIONS_PER_MINUTE,
         help="how many questions a minute at most, under the API's limit (default %(default)s)",
     )
+    ask.add_argument(
+        "--timeout",
+        type=float,
+        default=120.0,
+        help="seconds to wait for a reply of the API or the next part of an answer; above the wiki's own wait for the "
+        "first words, so that the wiki ends a question first (default %(default)s)",
+    )
     ask.add_argument("--resume", help="a run folder of this command to go on with, as its run.toml names it")
     ask.add_argument("--url", default="https://localhost/api", help="the API's address (default %(default)s)")
     ask.add_argument(
@@ -490,6 +497,7 @@ def ask_command(args, *, at_commit: str, make_run_folder: Callable[[Path, str, s
             "model": args.model,
             "repetitions": args.repetitions,
             "questions_per_minute": args.questions_per_minute,
+            "timeout": args.timeout,
             **({"as": args.asker} if args.asker else {}),
             **({"ids": args.ids.split(",")} if args.ids else {}),
             "settings_for_tests": settings_for_tests,
@@ -503,7 +511,7 @@ def ask_command(args, *, at_commit: str, make_run_folder: Callable[[Path, str, s
     if not args.resume:
         folder = make_run_folder(Path(args.runs), description["run"], at_commit, started)
     asking = Asking(
-        Wiki(description["url"], verify=str(ca) if ca.is_file() else True),
+        Wiki(description["url"], verify=str(ca) if ca.is_file() else True, timeout=description.get("timeout", 120.0)),
         load_fixture(Path(args.fixture)),
         passwords={login: account["password"] for login, account in passwords.items()},
         hub_ids=identifiers["hubs"],

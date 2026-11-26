@@ -98,8 +98,6 @@ In development (for an installation see [Where an installation keeps its data](#
 - **Pages, versions, users, the search index:** the Compose volume `postgres-data`. `docker compose -f compose.development.yaml down` keeps it; `docker compose -f compose.development.yaml down -v` deletes it.
 - **Attachment bytes:** `var/attachments`, or wherever `WIKI_ATTACHMENTS_DIR` points.
 
-A backup is a database dump plus that directory.
-
 If port 5432 is taken, set `WIKI_POSTGRES_PORT` for Compose and put the same port in `WIKI_DATABASE_URL` and the other `WIKI_*_DATABASE_URL`. Use `127.0.0.1` rather than `localhost` in that URL: the port is published on IPv4 only, and on Windows each new connection to `localhost` first spends two seconds trying IPv6.
 
 ## Deployment
@@ -119,7 +117,7 @@ The network `internal` has no way out of the server; `outside` has one, for clou
 
 No container may gain privileges and each has limits of memory, processor and processes. The wiki's own containers (`web`, `api`, `worker` and the commands run once) also run as a user other than root (1000 for the web client, 10001 for the Python image), on a read-only file system with temporary space in memory, with every capability dropped. The third-party containers (`proxy`, `postgres`, `ollama`, and the mail catcher of the demonstration) run as their images ship them: as root at start, on a writable file system, with the default capabilities. `tests/test_deployment.py` keeps these rules: it reads the configuration Docker Compose renders and starts nothing.
 
-Not part of the project: encryption of the disk and of backups, a backup procedure, a scan of the libraries and images, and written steps for replacing a secret.
+Not part of the project: encryption of the disk, a scan of the libraries and images, and written steps for replacing a secret.
 
 ### What the server needs
 
@@ -307,7 +305,7 @@ Five volumes, all kept by `make down`:
 - `wiki_ollama-models`: the local models.
 - `wiki_caddy-data`: the reverse proxy's authority and certificates; `wiki_caddy-config`: what it keeps for itself.
 
-The names start with the project's name, so on one machine nothing is shared with the development project. A backup is a database dump plus `wiki_attachments`; the project makes none and encrypts none.
+The names start with the project's name, so on one machine nothing is shared with the development project.
 
 ### Live checks
 

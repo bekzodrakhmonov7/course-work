@@ -515,6 +515,9 @@ dev = [
     { name = "pytest" },
     { name = "pytest-asyncio" },
 ]
+evaluation = [
+    { name = "openpyxl" },
+]
 
 [package.metadata]
 requires-dist = [
@@ -555,6 +558,7 @@ dev = [
     { name = "pytest", specifier = ">=8.3.0" },
     { name = "pytest-asyncio", specifier = ">=0.25.0" },
 ]
+evaluation = [{ name = "openpyxl", specifier = ">=3.1.5" }]
 
 [[package]]
 name = "cryptography"

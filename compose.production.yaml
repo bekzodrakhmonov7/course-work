@@ -256,7 +256,7 @@ services:
     environment:
       <<: *backend-environment
       WIKI_OWNER_DATABASE_URL_FILE: /run/secrets/database_url_owner
-    secrets: [wiki_secret, database_url_owner]
+    secrets: [wiki_secret, database_url_owner, provider_keys]
     networks: [internal]
     depends_on:
       postgres:
