@@ -1,0 +1,207 @@
+# The pairs of the checking limit measurement (`uv run python -m measurement.checking.checking_limit`).
+#
+# Each quote is a sentence of a page of the evaluation's fixture, word for word: the premise. Under it, the sentences
+# written from it, each the hypothesis of one pair:
+#
+# correct     faithful sentences, which follow from the quote;
+# number      a number, time, amount or frequency changed;
+# negation    what the quote says turned into its opposite;
+# obligation  what one must, may or need not do changed.
+#
+# language  en or lt; source  the fixture page, as P2-04 (evaluation/fixture/H2/pages/P2-04.v1.html)
+
+# ===================== English =====================
+
+[[quotes]]
+language = "en"
+source = "P1-15"
+premise = "We work in two-week sprints."
+correct = ["Sprints last two weeks."]
+number = ["Sprints last three weeks."]
+
+[[quotes]]
+language = "en"
+source = "P1-15"
+premise = "Every second Friday at 14:00 the team holds a retrospective: what went well, what did not, and one thing to change in the next sprint."
+correct = ["The team holds a retrospective every second Friday at 14:00."]
+number = ["The team holds a retrospective every Friday at 14:00."]
+
+[[quotes]]
+language = "en"
+source = "P1-15"
+premise = "On Mondays and Wednesdays there are no meetings between 13:00 and 15:00."
+correct = ["There are no meetings on Mondays and Wednesdays between 13:00 and 15:00."]
+negation = ["Meetings are held on Mondays and Wednesdays between 13:00 and 15:00."]
+
+[[quotes]]
+language = "en"
+source = "P2-01"
+premise = "Today about 180 people work at Kestrava."
+correct = ["About 180 people work at Kestrava."]
+number = ["About 280 people work at Kestrava."]
+
+[[quotes]]
+language = "en"
+source = "P1-05"
+premise = "Do not merge on Fridays after 15:00: if something breaks, fewer people are around to fix it."
+correct = ["Merge requests are not merged on Fridays after 15:00."]
+obligation = ["You may merge on Fridays after 15:00."]
+
+[[quotes]]
+language = "en"
+source = "P1-06"
+premise = "Database migrations run before the new version of a service starts, never after."
+correct = ["Migrations run before the new version of a service starts."]
+negation = ["Migrations run after the new version of a service starts."]
+
+[[quotes]]
+language = "en"
+source = "P1-09"
+premise = "Every Sev1 and Sev2 incident gets a written post-incident review within 3 working days."
+correct = ["A Sev1 or Sev2 incident gets a written review within 3 working days."]
+number = ["A Sev1 or Sev2 incident gets a written review within 5 working days."]
+
+[[quotes]]
+language = "en"
+source = "P1-12"
+premise = "New and changed code must be covered by tests to at least 78%."
+correct = ["Tests must cover at least 78% of new and changed code."]
+number = ["Tests must cover at least 70% of new and changed code."]
+obligation = ["New and changed code does not have to be covered by tests."]
+
+[[quotes]]
+language = "en"
+source = "P1-13"
+premise = "Passwords, keys and tokens live only in strongroom, the team's secret store."
+correct = ["Secrets are kept only in strongroom."]
+obligation = ["Secrets may also be kept in configuration files."]
+
+[[quotes]]
+language = "en"
+source = "P3-02"
+premise = "The priority decides how fast the first response must come; the agent who takes the ticket may raise the priority, and only a shift lead may lower it."
+correct = ["Only a shift lead may lower a ticket's priority."]
+obligation = ["The agent who takes a ticket may lower its priority."]
+
+[[quotes]]
+language = "en"
+source = "P3-06"
+premise = "The customer must never open the meter or break its seal: a broken seal makes the utility replace the meter at the customer's cost."
+correct = ["The customer must not open the meter."]
+obligation = ["The customer may open the meter to check it."]
+
+[[quotes]]
+language = "en"
+source = "P2-08"
+premise = "The budget is not carried over: what is not used by 31 December is gone."
+correct = ["Learning budget not used by 31 December is lost."]
+negation = ["Learning budget not used by 31 December is carried over to the next year."]
+
+[[quotes]]
+language = "en"
+source = "P2-01"
+premise = "Households never pay Kestrava."
+correct = ["Households do not pay Kestrava."]
+negation = ["Households pay Kestrava for their meters."]
+
+# ===================== Lithuanian =====================
+
+[[quotes]]
+language = "lt"
+source = "P2-02"
+premise = "Pirmą darbo dieną atvykite 9:00 į Vilniaus biurą ir prisistatykite registratūroje pirmame aukšte."
+correct = ["Pirmą darbo dieną į Vilniaus biurą reikia atvykti 9:00."]
+number = ["Pirmą darbo dieną į Vilniaus biurą reikia atvykti 10:00."]
+
+[[quotes]]
+language = "lt"
+source = "P2-02"
+premise = "9:15 kambaryje V2.05 vyksta įvadinis susitikimas su People & Workplace komanda."
+correct = ["Įvadinis susitikimas vyksta 9:15 kambaryje V2.05."]
+number = ["Įvadinis susitikimas vyksta 9:45 kambaryje V2.05."]
+
+[[quotes]]
+language = "lt"
+source = "P2-02"
+premise = "Pirmos darbo dienos pietus apmoka įmonė."
+correct = ["Pirmos darbo dienos pietus apmoka įmonė, todėl už juos mokėti nereikia."]
+negation = ["Pirmos darbo dienos pietų įmonė neapmoka."]
+
+[[quotes]]
+language = "lt"
+source = "P2-04"
+premise = "Atostogų prašymą pateikite Laikas portale ne vėliau kaip prieš 10 darbo dienų."
+correct = ["Atostogų prašymą reikia pateikti Laikas portale ne vėliau kaip prieš 10 darbo dienų."]
+number = ["Atostogų prašymą reikia pateikti Laikas portale ne vėliau kaip prieš 5 darbo dienas."]
+obligation = ["Atostogų prašymo iš anksto pateikti nereikia."]
+
+[[quotes]]
+language = "lt"
+source = "P2-04"
+premise = "Be kasmetinių atostogų, kiekvienas darbuotojas kasmet gauna 2 papildomas Kestrava dienas."
+correct = ["Kiekvienas darbuotojas kasmet gauna 2 papildomas Kestrava dienas."]
+number = ["Kiekvienas darbuotojas kasmet gauna 3 papildomas Kestrava dienas."]
+
+[[quotes]]
+language = "lt"
+source = "P2-04"
+premise = "Nepanaudotos Kestrava dienos į kitus metus neperkeliamos."
+correct = ["Nepanaudotų Kestrava dienų negalima perkelti į kitus metus."]
+negation = ["Nepanaudotos Kestrava dienos perkeliamos į kitus metus."]
+
+[[quotes]]
+language = "lt"
+source = "P2-04"
+premise = "Jei kreipiatės į gydytoją, nedarbingumo pažymėjimą išduoda gydytojas; jo kopijos mums siųsti nereikia."
+correct = ["Nedarbingumo pažymėjimo kopijos siųsti nereikia."]
+obligation = ["Nedarbingumo pažymėjimo kopiją būtina atsiųsti."]
+
+[[quotes]]
+language = "lt"
+source = "P2-06"
+premise = "Darbo vietą rezervuokite programėlėje „Stalas“ – ne anksčiau kaip prieš dvi savaites."
+correct = ["Darbo vietą galima rezervuoti programėlėje „Stalas“ ne anksčiau kaip prieš dvi savaites."]
+number = ["Darbo vietą galima rezervuoti programėlėje „Stalas“ ne anksčiau kaip prieš keturias savaites."]
+
+[[quotes]]
+language = "lt"
+source = "P2-06"
+premise = "Jei rezervuotos vietos neužimate iki 10:30, rezervacija automatiškai atšaukiama."
+correct = ["Neužimta iki 10:30 rezervacija automatiškai atšaukiama."]
+negation = ["Neužimta iki 10:30 rezervacija neatšaukiama."]
+
+[[quotes]]
+language = "lt"
+source = "P2-06"
+premise = "Jų rezervuoti nereikia, tačiau vienoje kabinoje nebūkite ilgiau kaip valandą, jei prie jos kas nors laukia."
+correct = ["Jei prie kabinos kas nors laukia, joje nebūkite ilgiau kaip valandą."]
+obligation = ["Kabiną būtina rezervuoti iš anksto."]
+
+[[quotes]]
+language = "lt"
+source = "P2-06"
+premise = "Vilniaus biuras atviras darbo dienomis nuo 7:00 iki 20:00, Kauno biuras – nuo 7:00 iki 18:00."
+correct = ["Kauno biuras darbo dienomis atviras nuo 7:00 iki 18:00."]
+number = ["Kauno biuras darbo dienomis atviras nuo 7:00 iki 20:00."]
+
+[[quotes]]
+language = "lt"
+source = "P2-12"
+premise = "Iki šio instruktažo prie bandymų stendų dirbti negalima."
+correct = ["Prie bandymų stendų negalima dirbti iki instruktažo."]
+obligation = ["Prie bandymų stendų galima dirbti ir be instruktažo."]
+
+[[quotes]]
+language = "lt"
+source = "P3-10"
+premise = "Jei reikia ką nors patikrinti, paklauskite, ar klientas gali palaukti, ir nelaikykite jo laukiančio ilgiau kaip dvi minutes."
+correct = ["Kliento negalima laikyti laukiančio ilgiau kaip dvi minutes."]
+number = ["Klientą galima laikyti laukiantį iki penkių minučių."]
+
+[[quotes]]
+language = "lt"
+source = "P3-10"
+premise = "Neginčykite ir nekaltinkite komunalinės įmonės."
+correct = ["Komunalinės įmonės kaltinti negalima."]
+negation = ["Kaltinkite komunalinę įmonę."]
+obligation = ["Galite ginčytis ir kaltinti komunalinę įmonę."]

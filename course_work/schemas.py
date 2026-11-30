@@ -830,7 +830,15 @@ class RemovedPart(BaseModel):
     quotes: list[ServedSource]
 
 
-AnswerPart = Annotated[VerifiedPart | RemovedPart, Field(discriminator="kind")]
+class UncheckedPart(BaseModel):
+    """The place of a sentence the checking model could not check, being unreachable: only its quotes the answer had
+    not shown before it, standing alone, as a removed sentence's. Its text never reaches the asker (docs/adr/0023)."""
+
+    kind: Literal["unchecked"]
+    quotes: list[ServedSource]
+
+
+AnswerPart = Annotated[VerifiedPart | RemovedPart | UncheckedPart, Field(discriminator="kind")]
 
 
 class ChatMessagePublic(BaseModel):
@@ -856,7 +864,8 @@ class ChatSessionDetailPublic(ChatSessionPublic):
 
 class ChatStreamEvent(BaseModel):
     # "sentence": a verified sentence, its quote numbers and its quotes not shown before; "removed": a removed
-    # sentence's quotes not shown before, without its text or why; "not_found": the sentence of "not found"; "done":
+    # sentence's quotes not shown before, without its text or why; "unchecked": the same of a sentence the checking
+    # model could not check; "not_found": the sentence of "not found"; "done":
     # the answer is whole; "error".
     type: str
     content: str | None = None

@@ -55,6 +55,7 @@ from course_work.security_events import EventType, ObjectType, Outcome
 from course_work.security_events import record as record_event
 from course_work.services.ai.factory import Use
 from course_work.services.ai.model_giver import ModelGiver, ModelRefused
+from course_work.services.ai.tei import ModelUnreachable
 from course_work.services.ai_notice import ensure_acknowledged
 from course_work.services.question_records import kept_days
 from course_work.services.rag.ai_retrieval import (
@@ -78,6 +79,11 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/chat", tags=["chat"])
 
 _ANSWERING_MODEL_UNAVAILABLE = "The hub's answering model is unavailable. Please tell a hub administrator."
+# Without the reranking model no sentence can be judged to fit the question, and none is given unjudged (docs/adr/0023).
+_RERANKING_MODEL_UNAVAILABLE = (
+    "The wiki cannot judge now which parts of the documentation fit your question. Please try again later, or tell a "
+    "system administrator if this goes on."
+)
 
 # An answer arrives part by part: no cache keeps it, and no proxy in front (nginx) holds it back until it is whole.
 _STREAM_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
@@ -233,7 +239,9 @@ async def stream_chat_response(
                     settings.prompt_max_tokens,
                     datamarking,
                 )
-                built = Answer(given[: len(sent)])
+                checking = model_giver.checking_model()
+                record.checking_model = checking.name
+                built = Answer(given[: len(sent)], checking=checking.model, checking_limit=checking.limit)
                 record.reranking_scores = [s.score for s in built.given]
                 # The record keeps the passages whose sentences were given, best first.
                 given_from = {s.source.chunk_id for s in built.given}
@@ -276,6 +284,12 @@ async def stream_chat_response(
                 logger.warning("The hub's answering model is not given: %s", refused)
                 record.end = QuestionEnd.failed
                 yield _error(_ANSWERING_MODEL_UNAVAILABLE, label)
+                return
+            except ModelUnreachable:
+                # Only the reranking model's is raised here: the checking model's leaves the answer quotes alone.
+                logger.warning("The reranking model cannot be reached")
+                record.end = QuestionEnd.failed
+                yield _error(_RERANKING_MODEL_UNAVAILABLE, label)
                 return
             except ModelTimedOut:
                 logger.warning("The answering model did not respond in time")
@@ -386,10 +400,11 @@ class _Stopped(Exception):
 
 async def _sentence_event(session: AsyncSession, hub_id: uuid.UUID, part: Part) -> str:
     """The `sentence` event of a verified sentence: its text, its quote numbers and its quotes not shown before, each
-    marked outdated or gone as it is now, as a source is. A removed sentence's `removed` event has its quotes only."""
+    marked outdated or gone as it is now, as a source is. A removed sentence's `removed` event, and an unchecked one's
+    `unchecked` event, has its quotes only."""
     quotes = await mark_outdated_and_gone(session, hub_id, part.quotes)
-    if part.kind == "removed":
-        event = ChatStreamEvent(type="removed", quotes=quotes)
+    if part.kind != "verified":
+        event = ChatStreamEvent(type=part.kind, quotes=quotes)
     else:
         event = ChatStreamEvent(type="sentence", content=part.text, quote_numbers=part.quote_numbers, quotes=quotes)
     return f"data: {event.model_dump_json()}\n\n"

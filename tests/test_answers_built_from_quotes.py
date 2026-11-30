@@ -49,8 +49,8 @@ def shown(events: list[dict]) -> list[tuple]:
     for e in events:
         if e["type"] == "sentence":
             out.append(("sentence", e["content"], e["quote_numbers"], [(q["number"], q["content"]) for q in e["quotes"]]))
-        elif e["type"] == "removed":
-            out.append(("removed", [(q["number"], q["content"]) for q in e["quotes"]]))
+        elif e["type"] in ("removed", "unchecked"):
+            out.append((e["type"], [(q["number"], q["content"]) for q in e["quotes"]]))
         else:
             out.append((e["type"], e.get("content")))
     return out

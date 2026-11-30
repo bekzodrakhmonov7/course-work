@@ -390,6 +390,18 @@ It needs what the measurement of word search needs and the reranking service, an
 
 Enter the chosen limit as `limit` on the reranking model's entry in `providers.toml` (see `providers.example.toml`) and restart the API and the worker. The first question of a chat session whose best sentence scores below it ends "not found" without the answering model; later questions of a session are not held to it.
 
+### Choosing the checking limit
+
+The checking limit of the checking model is chosen by hand, not by the tests, with the checking model of the development setup's TEI service, `MoritzLaurer/mDeBERTa-v3-base-xnli-multilingual-nli-2mil7` at `http://127.0.0.1:8082` (`TEI_PROVIDERS` in `measurement/word_search`), whatever `providers.toml` says:
+
+```bash
+uv run python -m measurement.checking.checking_limit
+```
+
+It needs only the checking service. Its pairs, in `measurement/checking/pairs.toml`, are sentences of the evaluation's fixture pages, word for word, each with faithful sentences written from it and sentences distorted from it: a number changed, a negation, or an obligation changed, in English and Lithuanian. The checking model was not trained on Lithuanian NLI and reads it by transfer alone, so the languages are reported apart. For every pair it prints the entailment probability; then, for each candidate limit, per language, the distorted sentences it removes (caught) and the correct ones (lost); then the highest limit, with four decimals, that loses no correct sentence, per language and for both.
+
+Enter the chosen limit as `limit` on the checking model's entry in `providers.toml` and restart the API and the worker. A sentence of an answer whose probability is below it is removed; its quotes stand alone.
+
 ### Tuning on the development set
 
 The development set is the corpus of the word search measurement and its 30 questions with an answer. The passage size and the number of passages given to the model (k) are tuned on it by hand, not by the tests, one run for each passage size:

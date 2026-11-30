@@ -67,7 +67,8 @@ export function applyChatEvent(state: ChatSessionState, event: ChatEvent): ChatS
         return withPart(answer, part);
       });
     case "removed":
-      return patchAnswer(state, (answer) => withPart(answer, { kind: "removed", quotes: event.quotes }));
+    case "unchecked":
+      return patchAnswer(state, (answer) => withPart(answer, { kind: event.type, quotes: event.quotes }));
     case "not_found":
       return patchAnswer(state, (answer) => ({ ...answer, content: event.content }));
     case "done": {

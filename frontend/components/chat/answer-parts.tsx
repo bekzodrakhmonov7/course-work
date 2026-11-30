@@ -15,6 +15,9 @@ export const ANSWER_BADGE = "Summary written by AI · each sentence quotes the d
 /** Over the quotes of a sentence removed as not confirmed by them, in place of its text. */
 export const REMOVED_SENTENCE_NOTE = "Summary sentence removed: not confirmed by the documentation.";
 
+/** Once, over the quotes of an answer whose sentences the checking model could not check: none of them is shown. */
+export const UNCHECKED_ANSWER_NOTE = "This answer could not be checked against the documentation: only its quotes are shown.";
+
 /** A table cell as the documentation's passages write it: `row, Header = value.` */
 const CELL = /([^,=]+?), ([^=,]+?) = (.*?)\.(?=\s|$)/g;
 
@@ -147,8 +150,9 @@ function CheckingPlaceholder() {
 /**
  * An answer built from quotes: each sentence followed by its quotes, open, the documentation word for word; a quote
  * shown under an earlier sentence is pointed to by its number. A removed sentence's text is never shown: its quotes
- * stand alone under a very small note. While it is `streaming`, the next sentence's place is
- * held by a "checking" placeholder.
+ * stand alone under a very small note. A sentence the checking model could not check is never shown either: its quotes
+ * stand alone, the first of them under a note that the answer could not be checked. While it is `streaming`, the next
+ * sentence's place is held by a "checking" placeholder.
  */
 export function AnswerParts({ parts, streaming }: { parts: AnswerPart[]; streaming: boolean }) {
   return (
@@ -160,6 +164,17 @@ export function AnswerParts({ parts, streaming }: { parts: AnswerPart[]; streami
         </span>
       )}
       {parts.map((part, i) => {
+        if (part.kind === "unchecked") {
+          const first = parts.findIndex((p) => p.kind === "unchecked") === i;
+          return (
+            <div key={i}>
+              {first && <p className="text-[11px] italic text-fg-subtle">{UNCHECKED_ANSWER_NOTE}</p>}
+              {part.quotes.map((quote) => (
+                <InlineQuote key={quote.number} quote={quote} />
+              ))}
+            </div>
+          );
+        }
         if (part.kind === "removed") {
           return (
             <div key={i}>

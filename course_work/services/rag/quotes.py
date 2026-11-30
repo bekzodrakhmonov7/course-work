@@ -5,23 +5,31 @@ given to the answering model, numbered from 1 in order of score: their numbers a
 model writes is held back and cut into sentences as it arrives, and each whole sentence is judged in turn: one naming
 no quote given is dropped, never shown; one naming at least one becomes a part of the answer, with its quotes not shown
 before: a verified sentence, or a removed sentence, whose quotes stand alone, if it holds a number they do not (the
-number rule).
+number rule) or its meaning does not follow from them by the checking model (the checking limit).
 """
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, field
 from typing import Literal, Protocol, Sequence
 
 from course_work.schemas import ChatSource
+from course_work.services.ai.tei import ModelUnreachable
 from course_work.services.search_index import Passage, words
 
 from .ai_retrieval import quote_numbers, without_quote_numbers
 from .sentences import complete_sentences, sentences
 
+logger = logging.getLogger(__name__)
+
 
 class Reranking(Protocol):
     async def scores(self, query: str, texts: Sequence[str]) -> list[float]: ...
+
+
+class Checking(Protocol):
+    async def entailment(self, pairs: Sequence[tuple[str, str]]) -> list[float]: ...
 
 
 @dataclass(frozen=True)
@@ -62,27 +70,28 @@ def quote(given: SentenceGiven, number: int) -> ChatSource:
 class Part:
     """A part of the answer as the asker gets it, with its quotes the answer had not shown before it: a verified
     sentence and its quote numbers, or a removed sentence, whose text and quote numbers never reach the asker and whose
-    quotes stand alone (GLOSSARY "Removed sentence")."""
+    quotes stand alone (GLOSSARY "Removed sentence"), or likewise a sentence left unchecked, the checking model being
+    unreachable."""
 
-    kind: Literal["verified", "removed"]
+    kind: Literal["verified", "removed", "unchecked"]
     text: str
     quote_numbers: list[int]
     quotes: list[ChatSource]
 
     def stored(self) -> dict:
-        """The part as the answer keeps it; a removed sentence keeps only its quotes."""
+        """The part as the answer keeps it; a removed or unchecked sentence keeps only its quotes."""
         quotes = [q.model_dump(mode="json") for q in self.quotes]
-        if self.kind == "removed":
+        if self.kind != "verified":
             return {"kind": self.kind, "quotes": quotes}
         return {"kind": self.kind, "text": self.text, "quote_numbers": self.quote_numbers, "quotes": quotes}
 
 
 @dataclass(frozen=True)
 class Removal:
-    """Why a sentence was removed: `reason` "number" (the number rule) or "checking" (the checking model, with the
-    entailment `probability` it gave)."""
+    """Why a sentence was removed: `reason` "number" (the number rule), "checking" (the checking model, with the
+    entailment `probability` it gave) or "unchecked" (the checking model could not be reached)."""
 
-    reason: Literal["number", "checking"]
+    reason: Literal["number", "checking", "unchecked"]
     probability: float | None = None
 
 
@@ -100,9 +109,14 @@ class Answer:
     """The answer the answering model writes, built part by part from the `given` sentences as its text arrives
     (`add`, then `end`). What came of it: `parts`, the quotes `shown` in order (those of removed sentences too), the
     `invented` quote numbers, those matching no sentence given, in order and each once, and the `removed` sentences,
-    each with its quote numbers and why it was removed."""
+    each with its quote numbers and why it was removed. A sentence that passes the number rule is checked by
+    `checking`, the checking model, against `checking_limit`; none is checked without it. Once the checking model cannot
+    be reached, no sentence of the answer after it is shown, only its quotes (`unchecked`)."""
 
     given: list[SentenceGiven]
+    checking: Checking | None = None
+    checking_limit: float = 0.0
+    unchecked: bool = False
     parts: list[Part] = field(default_factory=list)
     shown: list[ChatSource] = field(default_factory=list)
     invented: list[int] = field(default_factory=list)
@@ -145,11 +159,23 @@ class Answer:
         removal = await self._removal(text, [self.given[n - 1].text for n in named])
         if removal is None:
             return Part("verified", text, named, new)
-        part = Part("removed", text, named, new)
+        part = Part("unchecked" if removal.reason == "unchecked" else "removed", text, named, new)
         self.removed.append((part, removal))
         return part
 
     async def _removal(self, text: str, quotes: list[str]) -> Removal | None:
         """Why the sentence `text` naming `quotes` (in the order it names them) is removed; None if it is verified.
         The number rule first; the checking model is asked of what passes it (docs/adr/0023, step 3)."""
-        return number_rule(text, quotes)
+        if removal := number_rule(text, quotes):
+            return removal
+        if self.checking is None:
+            return None
+        if not self.unchecked:
+            try:
+                [probability] = await self.checking.entailment([(" ".join(quotes), text)])
+            except ModelUnreachable:
+                logger.warning("The checking model cannot be reached: the answer is given as its quotes alone")
+                self.unchecked = True
+        if self.unchecked:
+            return Removal("unchecked")
+        return Removal("checking", probability) if probability < self.checking_limit else None

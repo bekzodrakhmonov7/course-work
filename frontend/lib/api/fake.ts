@@ -410,10 +410,13 @@ export function fakeQuote(number: number, content: string, overrides: Partial<Qu
  * not shown before (`sentences`: text, quote numbers, quotes), or a removed sentence with only those quotes
  * (`{ removed: quotes }`), then `done`.
  */
-export function quotedAnswer(sentences: ([string, number[], Quote[]] | { removed: Quote[] })[]): ChatStreamEvent[] {
+export function quotedAnswer(
+  sentences: ([string, number[], Quote[]] | { removed: Quote[] } | { unchecked: Quote[] })[],
+): ChatStreamEvent[] {
   return [
     ...sentences.map((s): ChatStreamEvent => {
-      if (!Array.isArray(s)) return { type: "removed", quotes: s.removed };
+      if ("removed" in s) return { type: "removed", quotes: s.removed };
+      if ("unchecked" in s) return { type: "unchecked", quotes: s.unchecked };
       const [content, quote_numbers, quotes] = s;
       return { type: "sentence", content, quote_numbers, quotes };
     }),

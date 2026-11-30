@@ -17,7 +17,7 @@ import { HUB_CHECK_MS, WikiProviders, WikiSidebar } from "@/components/shell";
 import HubLayout from "@/app/(wiki)/hubs/[hubId]/layout";
 import { ChatScreen } from "./chat-screen";
 import { ChatPanel } from "./chat-panel";
-import { CHECKING_PLACEHOLDER, REMOVED_SENTENCE_NOTE } from "./answer-parts";
+import { CHECKING_PLACEHOLDER, REMOVED_SENTENCE_NOTE, UNCHECKED_ANSWER_NOTE } from "./answer-parts";
 
 // The chat screen reads the hub and the chat session from the route.
 const route: { hubId?: string; session?: string } = {};
@@ -485,6 +485,23 @@ describe("ChatScreen", () => {
 
       expect(await screen.findByText(REMOVED_SENTENCE_NOTE)).toBeTruthy();
       expect(screen.getByRole("blockquote").textContent).toBe("Leave is 10 days a year.");
+    });
+
+    it("shows an answer that could not be checked as its quotes alone, under one note saying so", async () => {
+      const { api } = renderChat({ archived: false, open: true });
+      api.state.chatReplies = quotedAnswer([
+        { unchecked: [fakeQuote(1, "A hub holds pages.")] },
+        { unchecked: [fakeQuote(2, "Leave is 10 days a year.")] },
+      ]);
+
+      await ask("What does a hub hold?");
+
+      expect(await screen.findAllByText(UNCHECKED_ANSWER_NOTE)).toHaveLength(1);
+      expect(screen.getAllByRole("blockquote").map((q) => q.textContent)).toEqual([
+        "A hub holds pages.",
+        "Leave is 10 days a year.",
+      ]);
+      expect(screen.queryByText(REMOVED_SENTENCE_NOTE)).toBeNull();
     });
 
     it("shows a table row quoted as a table with its headers, and a quote whose version is no longer current marked", async () => {

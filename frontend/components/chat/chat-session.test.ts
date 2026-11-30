@@ -69,6 +69,15 @@ describe("applyChatEvent", () => {
     expect(state.messages[1].content).toBe("It has pages.");
   });
 
+  it("a sentence the checking model could not check becomes a part holding only its quotes", () => {
+    const state = run([submit, { type: "unchecked", quotes: [QUOTE] }, { type: "unchecked", quotes: [] }]);
+    expect(state.messages[1].parts).toEqual([
+      { kind: "unchecked", quotes: [QUOTE] },
+      { kind: "unchecked", quotes: [] },
+    ]);
+    expect(state.messages[1].content).toBe("");
+  });
+
   it("a stream error keeps a partial answer whose only parts are removed sentences", () => {
     const state = run([submit, { type: "removed", quotes: [QUOTE] }, { type: "error", content: "Provider failed" }]);
     expect(state.messages.map((m) => m.parts ?? null)).toEqual([null, [{ kind: "removed", quotes: [QUOTE] }]]);
