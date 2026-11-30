@@ -477,6 +477,16 @@ describe("ChatScreen", () => {
       expect(note.parentElement!.contains(quotes[0])).toBe(false);
     });
 
+    it("shows no bare note for a removed sentence whose quotes were all shown before", async () => {
+      const { api } = renderChat({ archived: false, open: true });
+      api.state.chatReplies = quotedAnswer([["Hubs hold pages.", [1], [fakeQuote(1, "A hub holds pages.")]], { removed: [] }]);
+
+      await ask("What does a hub hold?");
+
+      await screen.findByText("Hubs hold pages.");
+      expect(screen.queryByText(REMOVED_SENTENCE_NOTE)).toBeNull();
+    });
+
     it("shows an answer whose every sentence was removed as its quotes, with the note", async () => {
       const { api } = renderChat({ archived: false, open: true });
       api.state.chatReplies = quotedAnswer([{ removed: [fakeQuote(1, "Leave is 10 days a year.")] }]);

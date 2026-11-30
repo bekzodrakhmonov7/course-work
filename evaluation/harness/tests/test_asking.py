@@ -18,6 +18,7 @@ from evaluation.harness.asking import (
     QuestionFileError,
     installation_configuration,
     read_questions,
+    visible_answer,
     with_digests,
     write_run_toml,
 )
@@ -319,6 +320,15 @@ def test_every_answer_is_one_line_with_what_the_asker_saw_its_end_its_quotes_and
     assert (first["record_id"], second["record_id"]) == ("record-1", "record-2")
     assert first["record_missing"] is False
     assert second["answer"].startswith("Answer 2 [1].\n")
+
+
+def test_a_removed_sentence_whose_quotes_were_shown_before_leaves_no_note_in_the_visible_answer():
+    parts = [
+        {"kind": "verified", "text": "Answer [1].", "quote_numbers": [1], "quotes": [RELEASES]},
+        {"kind": "removed", "quotes": []},
+    ]
+
+    assert visible_answer(parts) == "Answer [1].\n> [1] We release every two weeks. (Releases)"
 
 
 def test_an_answer_that_ended_not_found_is_seen_as_its_sentence_alone(tmp_path):

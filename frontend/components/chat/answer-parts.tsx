@@ -176,6 +176,8 @@ export function AnswerParts({ parts, streaming }: { parts: AnswerPart[]; streami
           );
         }
         if (part.kind === "removed") {
+          // Its quotes all shown before, nothing of it is left to show, not even its note.
+          if (part.quotes.length === 0) return null;
           return (
             <div key={i}>
               <p className="text-[11px] italic text-fg-subtle">{REMOVED_SENTENCE_NOTE}</p>

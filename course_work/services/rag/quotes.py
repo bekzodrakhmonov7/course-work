@@ -5,7 +5,8 @@ given to the answering model, numbered from 1 in order of score: their numbers a
 model writes is held back and cut into sentences as it arrives, and each whole sentence is judged in turn: one naming
 no quote given is dropped, never shown; one naming at least one becomes a part of the answer, with its quotes not shown
 before: a verified sentence, or a removed sentence, whose quotes stand alone, if it holds a number they do not (the
-number rule) or its meaning does not follow from them by the checking model (the checking limit).
+number rule) or its meaning does not follow from them by the checking model (the checking limit). A removed sentence
+whose quotes were all shown before is no part: the question record alone keeps it.
 """
 
 from __future__ import annotations
@@ -161,6 +162,8 @@ class Answer:
             return Part("verified", text, named, new)
         part = Part("unchecked" if removal.reason == "unchecked" else "removed", text, named, new)
         self.removed.append((part, removal))
+        if part.kind == "removed" and not new:
+            return None  # its quotes were all shown already: nothing of it is left to show, not even its note
         return part
 
     async def _removal(self, text: str, quotes: list[str]) -> Removal | None:

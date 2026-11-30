@@ -91,12 +91,19 @@ async def test_a_quote_is_shown_once_whether_its_sentence_was_kept_or_removed(cl
         ["Leave is 12 days [1]. Leave is 10 days [1]. Code INV-2024 [2]. Code INV-2023 [2]."],
     )
 
+    # A removed sentence whose quotes were all shown already leaves nothing in sight, not even its note.
     assert shown(events)[:-1] == [
         ("removed", [(1, "Leave is 10 days a year.")]),
         ("sentence", "Leave is 10 days.", [1], []),
         ("sentence", "Code INV-2024.", [2], [(2, "Invoices are coded INV-2024.")]),
-        ("removed", []),
     ]
+    [record] = await records(client)
+    assert [(r["text"], r["reason"]) for r in record.removed] == [
+        ("Leave is 12 days.", "number"),
+        ("Code INV-2023.", "number"),
+    ]
+    [_, answer] = (await session_of(client, token, session_id))["messages"]
+    assert [p["kind"] for p in answer["parts"]] == ["removed", "verified", "verified"]
 
 
 async def test_an_answer_whose_every_sentence_was_removed_is_answered_by_its_quotes(client: WikiClient):

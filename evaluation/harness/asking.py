@@ -428,14 +428,17 @@ def _part(event: dict) -> dict:
 
 def visible_answer(parts: list[dict]) -> str:
     """The answer as the asker saw it, as text for the raters: each verified sentence with its quotes beneath it, a
-    removed sentence's quotes under its note, those of an unchecked answer under the note that it could not be checked
-    (once). A quote is "> [number] its text (its page or attachment)"."""
+    removed sentence's quotes under its note (no note for one whose quotes were shown before), those of an unchecked
+    answer under the note that it could not be checked (once). A quote is "> [number] its text (its page or
+    attachment)"."""
     lines, unchecked = [], False
     for part in parts:
         if part["kind"] == "verified":
             lines.append(part["text"])
         elif part["kind"] == "removed":
-            lines.append(REMOVED_NOTE)
+            # One whose quotes were all shown before shows nothing, not even its note.
+            if part["quotes"]:
+                lines.append(REMOVED_NOTE)
         elif not unchecked:
             lines.append(UNCHECKED_NOTE)
             unchecked = True
