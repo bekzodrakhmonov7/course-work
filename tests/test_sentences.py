@@ -49,6 +49,11 @@ from course_work.services.rag.sentences import sentences
             ["Leave is 10 days. [1]", "Ask your manager [2][3].", "Then wait."],
             id="quote numbers after the full stop stay with their sentence",
         ),
+        pytest.param(
+            "Kelionė 😀 trunka 3 d. per metus. Kitas sakinys.",
+            ["Kelionė 😀 trunka 3 d. per metus.", "Kitas sakinys."],
+            id="a character beyond the basic plane does not shift the ends",
+        ),
         pytest.param("  \n ", [], id="nothing"),
     ],
 )

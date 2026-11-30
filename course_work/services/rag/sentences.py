@@ -1,4 +1,4 @@
-"""Text cut into sentences by the Unicode sentence-boundary rules (UAX #29, rules SB3 to SB11), the same in every
+"""Text cut into sentences by the Unicode sentence-boundary rules (UAX #29, through ICU), the same in every
 language: the passages found, at answer time, and the answering model's answer as it arrives (docs/adr/0023).
 
 Two shapes of the documentation are kept whole beside the rules: a table row, which Docling writes as a run of
@@ -9,43 +9,14 @@ number. Quote numbers written after a sentence's full stop, `… days. [1]`, sta
 from __future__ import annotations
 
 import re
-import unicodedata
 
-# Sentence_Break classes (UAX #29, table 4) as far as the rules below tell them apart.
-_SEP, _SP, _LOWER, _UPPER, _OLETTER, _NUMERIC, _ATERM, _STERM, _CLOSE, _SCONTINUE, _EXTEND, _OTHER = range(12)
+from icu4py.breakers import SentenceBreaker
 
-_SEPARATORS = "\n\r\x85  "
-_ATERMS = ".․﹒．"
-_STERMS = "!?։؟۔܀܁܂߹।॥‼‽⁇⁈⁉。﹖﹗！？｡"
-_SCONTINUES = ",-:;՝،؍߸᠂᠈–—、︐︑︓︱︲﹐﹑﹕﹘﹣，－：；､"
-_QUOTATION_MARKS = "\"'«»‘’‚‛“”„‟‹›「」『』"
-
-
-def _class(char: str) -> int:
-    if char in _SEPARATORS:
-        return _SEP
-    if char in _ATERMS:
-        return _ATERM
-    if char in _STERMS:
-        return _STERM
-    if char in _SCONTINUES:
-        return _SCONTINUE
-    if char.isspace():
-        return _SP
-    category = unicodedata.category(char)
-    if category == "Ll":
-        return _LOWER
-    if category in ("Lu", "Lt"):
-        return _UPPER
-    if category[0] == "L":
-        return _OLETTER
-    if category == "Nd":
-        return _NUMERIC
-    if category in ("Ps", "Pe", "Pi", "Pf") or char in _QUOTATION_MARKS:
-        return _CLOSE
-    if category in ("Mn", "Me", "Mc", "Cf"):
-        return _EXTEND
-    return _OTHER
+# The root locale: the rules alone, the same in every language.
+_LOCALE = "root"
+# Paragraph separators and sentence ends (Sentence_Break Sep, ATerm, STerm): once one of them, or a letter, follows an
+# end, more text can no longer undo it (UAX #29, SB8).
+_DECIDING = "\n\r\x85\u2028\u2029.\u2024\ufe52\uff0e!?\u0589\u061f\u06d4\u203c\u203d\u2047\u2048\u2049\u3002\ufe56\ufe57\uff01\uff1f\uff61"
 
 
 # Quote numbers, `[1][2]`, after a sentence's end and its spaces.
@@ -61,68 +32,22 @@ _CELL = re.compile(r"(?P<row>[^\s,=.][^,=.\n]*?), (?P<header>[^=\n,]+?) = (?P<va
 def _boundaries(text: str, final: bool) -> list[int]:
     """Where each sentence of `text` ends. Unless `final`, more text may follow, and an end that the text after it
     could yet undo is not given; with `final`, the end of the text is one."""
-    classes = [_class(c) for c in text]
-    # SB5: an Extend or Format character belongs to the one before it.
-    bases = [i for i, c in enumerate(classes) if c != _EXTEND or i == 0]
-    ends = []
-
-    def at(k: int) -> int | None:
-        return classes[bases[k]] if k < len(bases) else None
-
-    k = 0
-    while k < len(bases):
-        c = at(k)
-        if c == _SEP:
-            # SB3, SB4: a paragraph separator ends a sentence, CR LF being one.
-            if text[bases[k]] == "\r" and k + 1 < len(bases) and text[bases[k + 1]] == "\n":
-                k += 1
-            if k + 1 < len(bases) or final:
-                ends.append(bases[k] + 1)
-            k += 1
-            continue
-        if c not in (_ATERM, _STERM):
-            k += 1
-            continue
-        nxt = at(k + 1)
-        if nxt is None and not final:
-            break
-        if c == _ATERM and (nxt == _NUMERIC or (nxt == _UPPER and k > 0 and at(k - 1) in (_UPPER, _LOWER))):
-            k += 1  # SB6, SB7
-            continue
-        # SB9, SB10: closing punctuation, then spaces, then perhaps a paragraph separator, stay with the sentence.
-        r = k + 1
-        if r < len(bases) and (numbers := _QUOTE_NUMBERS.match(text, bases[r])):
-            r += len(numbers[0])
-        while at(r) == _CLOSE:
-            r += 1
-        while at(r) == _SP:
-            r += 1
-        rest = text[bases[r]:] if r < len(bases) else ""
-        if numbers := _QUOTE_NUMBERS.match(rest):
-            r += len(numbers[0])
-        elif not final and _QUOTE_NUMBERS_BEGUN.match(rest):
-            break
-        if at(r) == _SEP:
-            if text[bases[r]] == "\r" and at(r + 1) == _SEP and text[bases[r + 1]] == "\n":
-                r += 1
-            r += 1
-        elif c == _ATERM:
-            # SB8: a full stop before a lowercase word, past anything but letters, separators and ends, ends nothing.
-            ahead = r
-            while ahead < len(bases) and at(ahead) not in (_OLETTER, _UPPER, _LOWER, _SEP, _ATERM, _STERM):
-                ahead += 1
-            if ahead == len(bases) and not final:
+    ends: list[int] = []
+    rule_end = 0
+    # ICU's offsets count UTF-16 units, so the ends are summed from the pieces, which are Python strings.
+    for piece in SentenceBreaker(text, _LOCALE):
+        rule_end += len(piece)
+        end = rule_end
+        if end < len(text):
+            if numbers := _QUOTE_NUMBERS.match(text, end):
+                end += len(numbers[0])
+            elif not final and _QUOTE_NUMBERS_BEGUN.match(text, end):
                 break
-            if at(ahead) == _LOWER:
-                k += 1
-                continue
-        if at(r) in (_SCONTINUE, _ATERM, _STERM):
-            k += 1  # SB8a
+        if ends and end <= ends[-1]:
             continue
-        if r == len(bases) and not final:
+        if not final and (end >= len(text) or not any(c.isalpha() or c in _DECIDING for c in text[end:])):
             break
-        ends.append(bases[r] if r < len(bases) else len(text))
-        k = r
+        ends.append(min(end, len(text)))
     if final and (not ends or ends[-1] < len(text)):
         ends.append(len(text))
     return ends
