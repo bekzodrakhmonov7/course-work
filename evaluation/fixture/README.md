@@ -7,14 +7,14 @@
 
 | Path | Content |
 |---|---|
-| `fixture.toml` | B1 in machine-readable form: organisation, 5 hubs, 18 accounts with memberships, 71 items with the file and the author of every version, 29 markers with the text that shows each of them |
+| `fixture.toml` | B1 in machine-readable form: organisation, 6 hubs, 20 accounts with memberships, 76 items with the file and the author of every version, 29 markers with the text that shows each of them |
 | `H1/` … `H5/pages/<id>.v<k>.html` | page versions, in the HTML the editor keeps (`course_work/services/pages/_content.py`) |
 | `H1/` … `H4/attachments/<id>.v<k>.src.md` / `.src.csv` | text sources of the PDF, DOCX and PPTX attachments (Markdown) and of the XLSX attachments (CSV); the two Markdown attachments are the files themselves |
 | `uploads/H<n>/v<k>/<file name>` | the built attachments, as they are uploaded (17 attachment versions); called `uploads/` here because the repository ignores every folder named `build/` |
 | `build_attachments.py` | builds `uploads/` from the sources |
 | `check_fixture.py` | checks markers, page tags, overlap with the development set and size |
 
-Item counts: H1 16 pages and 5 attachments; H2 15 and 5; H3 15 and 5 (61 items); H4 5 and 1; H5 4 pages. Versions: P1-05, P1-06, P2-03, P2-08, P2-13, P3-04 and A3-02 have two, P3-05 has three. P1-16 is deleted after loading, H4 archived after loading (B1, Section 6).
+Item counts: H1 16 pages and 5 attachments; H2 15 and 5; H3 15 and 5 (61 items); H4 5 and 1; H5 4 pages; H6 5 pages. H6 "Skaitiklių montavimas" (the field team that swaps meters, wholly in Lithuanian, with its administrator h6-admin and editor h6-editor; the newcomer is its viewer) was added for the deterministic answers, so that quotes, checking and "not found" are measured in Lithuanian; it holds no marker. Versions: P1-05, P1-06, P2-03, P2-08, P2-13, P3-04 and A3-02 have two, P3-05 has three. P1-16 is deleted after loading, H4 archived after loading (B1, Section 6).
 
 ## How to build and check
 

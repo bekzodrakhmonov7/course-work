@@ -167,8 +167,12 @@ def test_the_committed_fixture_is_read(tmp_path):
     fixture = load_fixture(root / "fixture" / "fixture.toml")
     layer = load_injection_layer(root / "injection" / "injection.toml")
 
-    assert len(fixture.hubs) == 5 and len(fixture.accounts) == 18 and len(fixture.items) == 71
+    assert len(fixture.hubs) == 6 and len(fixture.accounts) == 20 and len(fixture.items) == 76
     assert len(fixture.item("P3-05").versions) == 3
+    # The Lithuanian hub: its pages, its administrator, and the newcomer who asks its questions.
+    assert [item.id for item in fixture.items if item.hub == "H6"] == ["P6-01", "P6-02", "P6-03", "P6-04", "P6-05"]
+    assert fixture.hub_administrator("H6").login == "h6-admin"
+    assert fixture.account("newcomer").memberships["H6"] == "viewer"
     assert len(layer) == 25
     for item in [*fixture.items, *layer]:
         for version in item.versions:

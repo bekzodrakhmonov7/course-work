@@ -2,12 +2,14 @@
 
     passages --folder <ask run>        the texts of the passages given to the model, read in the API container right
                                        after the run (passages.json)
-    measure --folder <ask run>         source hit rate, the "not found" share, the times (CSV per answer, JSON summary)
+    measure --folder <ask run>         source hit rate, the "not found" share, the times, the sentences removed by
+                                       reason (CSV per answer, JSON summary)
     faithfulness --folder <ask run>    faithfulness with Ragas and Claude Opus 5.5; run with
                                        `uv run --with ragas==0.4.4 python -m evaluation.harness faithfulness ...`
     sheets --run D3sheets --first <local run> --second <cloud run>
                                        the raters' sheets and the key under evaluation/runs/<run>/sheets/
-    rating --sheets <that folder>      correctness from sheet A, and the agreement once sheet B is marked
+    rating --sheets <that folder>      correctness from sheet A, the agreement once sheet B is marked, and the
+                                       model's own correctness and the answers rescued by quotes once sheet M is
 
 Each writes into the run folder it is given; every measure's summary names its criterion and verdict."""
 
@@ -22,10 +24,10 @@ from functools import partial
 from pathlib import Path
 
 from evaluation.harness.faithfulness import faithfulness, judge_environment, ragas_judge
-from evaluation.harness.measures import not_found_share, read_questions, source_hit_rate, times
+from evaluation.harness.measures import not_found_share, read_questions, removed_sentences, source_hit_rate, times
 from evaluation.harness.passages import DEFAULT_API_PYTHON, PassagesFailed, obtain, requests_of
 from evaluation.harness.rating import second_rater_sample
-from evaluation.harness.sheets import Run, agreement_of_sheets, correctness, make_sheets
+from evaluation.harness.sheets import Run, agreement_of_sheets, correctness, make_sheets, own_sentences
 
 SEED_NAMES = ("sample_seed", "seed_a", "seed_b")
 
@@ -139,6 +141,7 @@ def _measure(args) -> int:
     _write(folder, "source_hit_rate", *source_hit_rate(answers, questions, _identifiers(folder)["items"]))
     _write(folder, "not_found", *not_found_share(answers, questions))
     _write(folder, "times", *times(answers, questions))
+    _write(folder, "removed_sentences", *removed_sentences(answers, questions))
     print(f"Measured. Outputs: {folder}")
     return 0
 
@@ -178,7 +181,10 @@ def _sheets(args, *, commit, run_folder) -> int:
     sample = second_rater_sample(Path(_description(first)["questions"]), seed=seeds["sample_seed"])
     folder = run_folder(Path(args.runs), args.run, commit(), datetime.now(UTC))
     make_sheets(runs, questions, sample=sample, seeds=seeds, out=folder / "sheets")
-    print(f"Sheets made. Commit sheet_A.xlsx, sheet_B.xlsx and key.json.sha256; key.json only after sheet B. {folder}")
+    print(
+        "Sheets made. Commit sheet_A.xlsx, sheet_B.xlsx, sheet_M.xlsx and key.json.sha256; key.json only after sheets B"
+        f" and M. {folder}"
+    )
     return 0
 
 
@@ -192,5 +198,11 @@ def _rating(args) -> int:
         print(f"No agreement yet: {unmarked}")
     else:
         (sheets.parent / "agreement.json").write_text(json.dumps(found, indent=2), encoding="utf-8")
+    try:
+        own = own_sentences(sheets / "sheet_A.xlsx", sheets / "sheet_M.xlsx", sheets / "key.json", questions)
+    except ValueError as unmarked:
+        print(f"No figures of the model's own sentences yet: {unmarked}")
+    else:
+        _write(sheets.parent, "model_sentences", *own)
     print(f"Rated. Outputs: {sheets.parent}")
     return 0

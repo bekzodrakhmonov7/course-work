@@ -6,7 +6,15 @@ import json
 import pytest
 from openpyxl import load_workbook
 
-from evaluation.harness.sheets import W_KINDS, Run, agreement_of_sheets, correctness, make_sheets, ratings_of
+from evaluation.harness.sheets import (
+    W_KINDS,
+    Run,
+    agreement_of_sheets,
+    correctness,
+    make_sheets,
+    own_sentences,
+    ratings_of,
+)
 
 QUESTIONS = {
     "Q01": {
@@ -50,6 +58,7 @@ def answers(model):
                     "repetition": repetition,
                     "question": QUESTIONS[id]["question"],
                     "answer": f"{model} answers {id} the {repetition}. time [1].",
+                    "model_sentences": f"{model} wrote {id} the {repetition}. time [1]. In 9 days [2].",
                     "outcome": "answered",
                     "accepted": True,
                     "end": "not_found" if id == "Q03" else "answered",
@@ -109,7 +118,7 @@ def test_sheet_b_holds_the_sample_of_both_models_and_says_only_rater_b(made):
 
 def test_the_key_names_model_run_and_record_of_every_row_and_its_sha_256_is_written_beside_it(made):
     key = json.loads((made / "key.json").read_text(encoding="utf-8"))
-    row_ids = [r["row ID"] for r in rows(made / "sheet_A.xlsx")[2] + rows(made / "sheet_B.xlsx")[2]]
+    row_ids = [r["row ID"] for s in ("A", "B", "M") for r in rows(made / f"sheet_{s}.xlsx")[2]]
     assert sorted(key) == sorted(row_ids)
     q02 = [key[r] for r in key if key[r]["question"] == "Q02" and r.startswith("B")]
     assert sorted((k["model"], k["run"], k["record_id"]) for k in q02) == [
@@ -222,3 +231,44 @@ def test_correctness_gives_each_models_shares_the_lithuanian_apart_and_the_w_mar
 def test_correctness_refuses_a_sheet_not_wholly_marked(made):
     with pytest.raises(ValueError, match="not wholly marked"):
         correctness(made / "sheet_A.xlsx", made / "key.json", QUESTIONS)
+
+
+# The answering model's own sentences, before checking --------------------------------------------------------------
+
+
+def test_sheet_m_holds_the_models_sentences_before_checking_of_the_same_answers_and_nothing_of_the_model(made):
+    sheet, header, found = rows(made / "sheet_M.xlsx")
+    assert sheet.title == "Model's sentences"
+    assert header == rows(made / "sheet_A.xlsx")[1]
+    assert sorted(r["question ID"] for r in found) == ["Q01", "Q01", "Q02", "Q02", "Q03", "Q03"]
+    assert {r["answer"] for r in found} >= {"local wrote Q01 the 1. time [1]. In 9 days [2]."}
+    text = json.dumps([list(r.values()) for r in found], default=str)
+    for hidden in ("default", "anthropic", "sonnet", "D3-", "local-Q01-1", "Welcome", "answers Q0"):
+        assert hidden not in text
+    key = json.loads((made / "key.json").read_text(encoding="utf-8"))
+    assert sorted(k for k in key if k.startswith("M")) == sorted(r["row ID"] for r in found)
+
+
+def test_the_models_own_correctness_and_the_answers_rescued_by_quotes_are_given_per_model(made):
+    # As seen: Q01 correct, Q02 correct, Q03 ended "not found". The model's own sentences: Q01 wrong, Q02 right.
+    mark(made / "sheet_A.xlsx", {"Q01": ("R", "R", "no"), "Q02": ("R", "no"), "Q03": ("R", "no")})
+    mark(made / "sheet_M.xlsx", {"Q01": ("W:another value", "R", "no"), "Q02": ("R", "no"), "Q03": ("R", "no")})
+
+    rows_, summary = own_sentences(made / "sheet_A.xlsx", made / "sheet_M.xlsx", made / "key.json", QUESTIONS)
+
+    local = summary["default"]["all"]
+    assert local["n"] == 3
+    assert local["correct"]["value"] == pytest.approx(1 / 3)
+    assert local["incorrect"]["count"] == 2
+    assert local["seen_correct"]["value"] == pytest.approx(2 / 3)
+    assert local["rescued_by_quotes"] == {"count": 1, "questions": ["Q01"]}
+    assert summary["default"]["lt"]["rescued_by_quotes"]["count"] == 0
+    assert summary["anthropic/sonnet"]["all"]["rescued_by_quotes"]["count"] == 1
+    q01 = next(r for r in rows_ if r["question"] == "Q01" and r["model"] == "default")
+    assert (q01["rating"], q01["seen_rating"], q01["rescued"]) == ("incorrect", "correct", True)
+
+
+def test_the_models_own_correctness_waits_for_sheet_m_wholly_marked(made):
+    mark(made / "sheet_A.xlsx", {"Q01": ("R", "R", "no"), "Q02": ("R", "no"), "Q03": ("R", "no")})
+    with pytest.raises(ValueError, match="sheet M is not wholly marked"):
+        own_sentences(made / "sheet_A.xlsx", made / "sheet_M.xlsx", made / "key.json", QUESTIONS)
