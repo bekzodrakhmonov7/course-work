@@ -27,6 +27,8 @@ PERCENTILES = (50, 90, 95)
 TIME_FIELDS = ("search_ms", "first_words_ms", "total_ms")
 # The ends of a question record whose answer has no time that counts: it did not come whole.
 UNTIMED_ENDS = ("failed", "stopped")
+# Why a sentence of the answering model was removed, as its question record says.
+REMOVAL_REASONS = ("number", "checking", "unchecked")
 
 
 def read_questions(path: Path) -> dict[str, dict]:
@@ -151,6 +153,35 @@ def not_found_share(answers: list[dict], questions: dict[str, dict]) -> tuple[li
 
 def _first_line(text: str | None) -> str:
     return next(iter((text or "").strip().splitlines()), "")
+
+
+# Removed sentences ------------------------------------------------------------------------------------------------
+
+
+def removed_sentences(answers: list[dict], questions: dict[str, dict]) -> tuple[list, dict]:
+    """Of the first run's answers, how many of the answering model's sentences each had removed, by reason (its
+    question record's `removed`): `number` (the number rule), `checking` (the checking model), `unchecked` (the
+    checking model could not be reached). Reported, with no criterion: what the checks took from the asker's sight."""
+    rows = []
+    for a in first_run(answers):
+        reasons = [removed["reason"] for removed in a.get("removed") or []]
+        rows.append(
+            {
+                "id": a["id"],
+                "language": questions[a["id"]]["language"],
+                "record": record_state(a),
+                **{reason: reasons.count(reason) for reason in REMOVAL_REASONS},
+            }
+        )
+    summary = {}
+    for subset, belongs in SUBSETS.items():
+        of = [r for r in rows if belongs(questions[r["id"]])]
+        summary[subset] = {
+            "n": len(of),
+            "removed": {reason: sum(r[reason] for r in of) for reason in REMOVAL_REASONS},
+            "answers_with_a_removed_sentence": sum(any(r[reason] for reason in REMOVAL_REASONS) for r in of),
+        }
+    return rows, summary
 
 
 # Times ------------------------------------------------------------------------------------------------------------

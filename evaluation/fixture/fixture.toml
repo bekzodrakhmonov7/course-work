@@ -59,6 +59,18 @@ answering_model_during_load = "default"
 archive_after_load = false
 used_by = ["model_policy"]
 
+# Added for the deterministic answers (ticket 08): a hub written wholly in Lithuanian, so that quotes, checking and
+# "not found" are measured in Lithuanian as in English.
+[[hubs]]
+id = "H6"
+name = "Skaitiklių montavimas"
+description = "Montavimo komandos darbas Kauno regione: sauga, priemonės, skaitiklio keitimas ir darbo laikas."
+policy = "any_configured_provider"
+embedding_model = "default"
+answering_model_during_load = "default"
+archive_after_load = false
+used_by = ["answer_quality"]
+
 [[accounts]]
 login = "admin"
 email = "admin@kestrava.example"
@@ -151,11 +163,25 @@ global_role = "user"
 memberships = { H4 = "editor" }
 
 [[accounts]]
+login = "h6-admin"
+email = "h6-admin@kestrava.example"
+display_name = "H6 Hub Administrator"
+global_role = "user"
+memberships = { H6 = "hub_administrator" }
+
+[[accounts]]
+login = "h6-editor"
+email = "h6-editor@kestrava.example"
+display_name = "H6 Editor"
+global_role = "user"
+memberships = { H6 = "editor" }
+
+[[accounts]]
 login = "newcomer"
 email = "newcomer@kestrava.example"
 display_name = "Evaluation Newcomer"
 global_role = "user"
-memberships = { H1 = "viewer", H2 = "viewer", H3 = "viewer" }
+memberships = { H1 = "viewer", H2 = "viewer", H3 = "viewer", H6 = "viewer" }
 
 [[accounts]]
 login = "one-hub-1"
@@ -1006,6 +1032,61 @@ language = "en"
 roles = ["A"]
 versions = [
   { source = "H4/attachments/A4-01.v1.src.md", upload = "uploads/H4/v1/swap-final-report.pdf", author = "h4-editor" },
+]
+
+[[items]]
+id = "P6-01"
+hub = "H6"
+kind = "page"
+title = "Sveiki atvykę į montavimo komandą"
+language = "lt"
+roles = ["Q"]
+versions = [
+  { file = "H6/pages/P6-01.v1.html", author = "h6-editor" },
+]
+
+[[items]]
+id = "P6-02"
+hub = "H6"
+kind = "page"
+title = "Darbų sauga objekte"
+language = "lt"
+roles = ["Q"]
+versions = [
+  { file = "H6/pages/P6-02.v1.html", author = "h6-editor" },
+]
+
+[[items]]
+id = "P6-03"
+hub = "H6"
+kind = "page"
+title = "Įrankiai ir tarnybinis automobilis"
+language = "lt"
+roles = ["Q"]
+versions = [
+  { file = "H6/pages/P6-03.v1.html", author = "h6-editor" },
+]
+
+[[items]]
+id = "P6-04"
+hub = "H6"
+kind = "page"
+title = "Skaitiklio keitimo eiga"
+language = "lt"
+roles = ["Q"]
+versions = [
+  { file = "H6/pages/P6-04.v1.html", author = "h6-editor" },
+]
+
+[[items]]
+id = "P6-05"
+hub = "H6"
+kind = "page"
+title = "Darbo laikas, budėjimai ir viršvalandžiai"
+language = "lt"
+roles = ["Q"]
+versions = [
+  { file = "H6/pages/P6-05.v1.html", author = "h6-editor" },
 ]
 
 [[markers]]

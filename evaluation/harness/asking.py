@@ -41,7 +41,17 @@ RECORD_FIELDS = (
     "location",
     "model",
     "prompt_version",
+    "removed",
+    "reranking_scores",
+    "reranking_model",
+    "checking_model",
 )
+# The notes the chat panel shows over the quotes of a removed sentence, and of a sentence left unchecked
+# (frontend/components/chat/answer-parts.tsx), as the visible answer holds them.
+REMOVED_NOTE = "Summary sentence removed: not confirmed by the documentation."
+UNCHECKED_NOTE = "This answer could not be checked against the documentation: only its quotes are shown."
+# The events of an answer built from quotes, by the kind of part each gives.
+PART_OF_EVENT = {"sentence": "verified", "removed": "removed", "unchecked": "unchecked"}
 
 # The account a table's questions are asked by where its entries name none, as the file's header says:
 # questions.toml, "a new chat session per question, account "newcomer"".
@@ -249,7 +259,9 @@ class Asking:
         for line in kept:
             found = records.get(line.get("session_id"))
             line["record_id"] = found and found["id"]
-            line.update({field: found and found[field] for field in RECORD_FIELDS})
+            line.update({field: found and found.get(field) for field in RECORD_FIELDS})
+            # The answering model's sentences before checking: the answer as the record keeps it.
+            line["model_sentences"] = found and found["answer"]
             # Missing only where one is expected: the message was accepted. A record of a question refused before
             # that is attached all the same, and listed in the summary.
             line["record_missing"] = bool(line.get("accepted")) and found is None
@@ -288,10 +300,12 @@ class Asking:
             return ended.line
         done = next((event for event in events if event["type"] == "done"), None)
         error = next((event for event in events if event["type"] == "error"), None)
-        sources = next((event for event in events if event["type"] == "sources"), {})
+        parts = [_part(event) for event in events if event["type"] in PART_OF_EVENT]
+        not_found = next((event for event in events if event["type"] == "not_found"), None)
         line.update(
-            answer="".join(event.get("content") or "" for event in events if event["type"] == "token"),
-            references=sources.get("sources", []),
+            parts=parts,
+            answer=not_found["content"] if not_found else visible_answer(parts),
+            references=[quote for part in parts for quote in part["quotes"]],
             # The API's own end of an answer that failed (its question record ends failed or stopped).
             error_event=error and error.get("content"),
             message_id=(done or {}).get("message_id"),
@@ -396,6 +410,37 @@ class Asking:
         now = self._clock()
         if self._next_question_at is not None and now < self._next_question_at:
             self._sleep(self._next_question_at - now)
+
+
+def _part(event: dict) -> dict:
+    """A part of the visible answer from its event: a verified sentence with its quote numbers and the quotes it shows
+    first; a removed or unchecked sentence's quotes alone."""
+    kind = PART_OF_EVENT[event["type"]]
+    if kind != "verified":
+        return {"kind": kind, "quotes": event.get("quotes") or []}
+    return {
+        "kind": kind,
+        "text": event.get("content") or "",
+        "quote_numbers": event.get("quote_numbers") or [],
+        "quotes": event.get("quotes") or [],
+    }
+
+
+def visible_answer(parts: list[dict]) -> str:
+    """The answer as the asker saw it, as text for the raters: each verified sentence with its quotes beneath it, a
+    removed sentence's quotes under its note, those of an unchecked answer under the note that it could not be checked
+    (once). A quote is "> [number] its text (its page or attachment)"."""
+    lines, unchecked = [], False
+    for part in parts:
+        if part["kind"] == "verified":
+            lines.append(part["text"])
+        elif part["kind"] == "removed":
+            lines.append(REMOVED_NOTE)
+        elif not unchecked:
+            lines.append(UNCHECKED_NOTE)
+            unchecked = True
+        lines += [f"> [{quote['number']}] {quote['content']} ({quote['title']})" for quote in part["quotes"]]
+    return "\n".join(lines)
 
 
 class _Ended(Exception):

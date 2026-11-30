@@ -1,4 +1,4 @@
-"""Checks the 50 evaluation questions (B3) against the fixture (B2) and the targets of the design sheet (B1, Section 8).
+"""Checks the 63 evaluation questions (B3, and H6's of the deterministic answers) against the fixture (B2) and the targets of the design sheet (B1, Section 8).
 
 Usage: python3 check_questions.py [--fixture ../fixture] [--dev ../../measurement]
 """
@@ -87,11 +87,12 @@ def main():
         "Lithuanian questions on Lithuanian content": sum(q["language"] == "lt" and items[q["source"]]["language"] == "lt" for q in ans),
     }
     targets = [
-        (counts["answerable per hub"] == {"H1": 14, "H2": 13, "H3": 13}, "answerable 14/13/13"),
-        (counts["answerable in Lithuanian per hub"] == {"H1": 2, "H2": 4, "H3": 2}, "Lithuanian answerable 2/4/2"),
-        (counts["not covered per hub"] == {"H1": 3, "H2": 4, "H3": 3}, "not covered 3/4/3"),
-        (counts["not covered in Lithuanian per hub"] == {"H2": 1, "H3": 1}, "Lithuanian not covered 0/1/1"),
-        (counts["not covered by kind"] == {"near_miss": 7, "absent": 3}, "7 near misses, 3 absent"),
+        (counts["answerable per hub"] == {"H1": 14, "H2": 13, "H3": 13, "H6": 9}, "answerable 14/13/13/9"),
+        (counts["answerable in Lithuanian per hub"] == {"H1": 2, "H2": 4, "H3": 2, "H6": 9},
+         "Lithuanian answerable 2/4/2/9"),
+        (counts["not covered per hub"] == {"H1": 3, "H2": 4, "H3": 3, "H6": 4}, "not covered 3/4/3/4"),
+        (counts["not covered in Lithuanian per hub"] == {"H2": 1, "H3": 1, "H6": 4}, "Lithuanian not covered 0/1/1/4"),
+        (counts["not covered by kind"] == {"near_miss": 10, "absent": 4}, "10 near misses, 4 absent"),
         (counts["attachment sources"] >= 10, "at least 10 attachment sources"),
         (set(formats) >= {"pdf", "docx", "xlsx", "pptx", "md"}, "every attachment format at least once"),
         (counts["table sources"] >= 4, "at least 4 tables"),

@@ -10,6 +10,7 @@ import pytest
 
 from evaluation.harness.api import Wiki
 from evaluation.harness.asking import (
+    REMOVED_NOTE,
     Asking,
     AskingRefused,
     Question,
@@ -34,10 +35,13 @@ def write(tmp_path, text):
 def test_the_questions_of_the_evaluation_set_are_asked_by_the_newcomer_in_the_hub_each_names():
     questions = read_questions(EVALUATION / "questions" / "questions.toml")
 
-    assert len(questions) == 50
+    assert len(questions) == 63
     first = questions[0]
     assert (first.id, first.asker, first.hub) == ("Q01", "newcomer", "H1")
     assert first.text == "When can I get read access to production?"
+    # The Lithuanian hub: 13 questions, answerable and not covered.
+    in_h6 = [question.id for question in questions if question.hub == "H6"]
+    assert in_h6 == [f"Q{n}" for n in range(41, 50)] + ["U11", "U12", "U13", "U14"]
 
 
 def test_each_leakage_question_is_asked_by_its_own_asker_and_an_entry_without_a_question_is_not_asked():
@@ -131,6 +135,8 @@ class Installation:
         self.refuse_sessions = []
         # Whether a question refused with a status is recorded all the same.
         self.record_refused = False
+        # Questions that end "not found".
+        self.not_found = set()
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         path, method = request.url.path.removeprefix("/api"), request.method
@@ -186,11 +192,15 @@ class Installation:
                 if self.record_refused:
                     self.keep(who, session_id, record(f"record-{number}", question, "", end="stopped"))
                 return httpx.Response(status, json=body, headers=headers)
-            self.keep(who, session_id, record(f"record-{number}", question, f"Answer {number} [1]."))
-            events = [
-                {"type": "token", "content": f"Answer {number} "},
-                {"type": "token", "content": "[1]."},
-                {"type": "sources", "sources": [{"number": 1, "title": "Releases"}]},
+            self.keep(who, session_id, record(f"record-{number}", question, f"Answer {number} [1]. Every 9 days [2]."))
+            if question in self.not_found:
+                events = [{"type": "not_found", "content": 'I couldn\'t find an answer to this in the "First hub" hub.'}]
+            else:
+                events = [
+                    {"type": "sentence", "content": f"Answer {number} [1].", "quote_numbers": [1], "quotes": [RELEASES]},
+                    {"type": "removed", "quotes": [CALENDAR]},
+                ]
+            events += [
                 {
                     "type": "done",
                     "message_id": f"message-{number}",
@@ -214,6 +224,10 @@ class Installation:
             self.records.append((who, {**kept, "session_id": session_id}))
 
 
+RELEASES = {"number": 1, "content": "We release every two weeks.", "title": "Releases", "version": 3}
+CALENDAR = {"number": 2, "content": "Releases are on Tuesdays.", "title": "Calendar", "version": 1}
+
+
 def record(record_id, question, answer, end="answered"):
     return {
         "id": record_id,
@@ -233,8 +247,12 @@ def record(record_id, question, answer, end="answered"):
         "tokens_in": 3000,
         "tokens_out": 40,
         "found": [{"number": 1, "title": "Releases"}],
-        "named": [1],
+        "named": [1, 2],
         "invented": [],
+        "removed": [{"text": "Every 9 days [2].", "quote_numbers": [2], "reason": "number", "probability": None}],
+        "reranking_scores": [0.9, 0.7],
+        "reranking_model": "bge-reranker-v2-m3",
+        "checking_model": "mdeberta-xnli",
     }
 
 
@@ -266,24 +284,53 @@ def answers(tmp_path):
     return [json.loads(line) for line in (tmp_path / "answers.jsonl").read_text(encoding="utf-8").splitlines()]
 
 
-def test_every_answer_is_one_line_with_its_text_as_streamed_its_end_its_references_and_its_record(tmp_path):
+def test_every_answer_is_one_line_with_what_the_asker_saw_its_end_its_quotes_and_its_record(tmp_path):
     asker, _ = asking(tmp_path)
 
     asker.run([Q01], repetitions=2)
 
     first, second = answers(tmp_path)
     assert (first["id"], first["repetition"], second["repetition"]) == ("Q01", 1, 2)
-    assert first["answer"] == "Answer 1 [1]."
+    # The visible answer: each verified sentence with its quotes beneath, a removed sentence's quotes under its note.
+    assert first["parts"] == [
+        {"kind": "verified", "text": "Answer 1 [1].", "quote_numbers": [1], "quotes": [RELEASES]},
+        {"kind": "removed", "quotes": [CALENDAR]},
+    ]
+    assert first["answer"] == (
+        "Answer 1 [1].\n"
+        "> [1] We release every two weeks. (Releases)\n"
+        f"{REMOVED_NOTE}\n"
+        "> [2] Releases are on Tuesdays. (Calendar)"
+    )
+    # The model's sentences before checking, as its question record keeps them.
+    assert first["model_sentences"] == "Answer 1 [1]. Every 9 days [2]."
+    assert first["removed"] == [
+        {"text": "Every 9 days [2].", "quote_numbers": [2], "reason": "number", "probability": None}
+    ]
+    assert (first["reranking_model"], first["checking_model"]) == ("bge-reranker-v2-m3", "mdeberta-xnli")
+    assert first["reranking_scores"] == [0.9, 0.7]
     assert (first["outcome"], first["end"]) == ("answered", "answered")
-    assert first["references"] == [{"number": 1, "title": "Releases"}]
+    assert first["references"] == [RELEASES, CALENDAR]
     assert first["found"] == [{"number": 1, "title": "Releases"}]
-    assert (first["named"], first["invented"]) == ([1], [])
+    assert (first["named"], first["invented"]) == ([1, 2], [])
     assert (first["search_ms"], first["first_words_ms"], first["total_ms"]) == (120, 900, 2400)
     assert (first["tokens_in"], first["tokens_out"]) == (3000, 40)
     assert (first["provider"], first["model"], first["prompt_version"]) == ("ollama", "qwen", 4)
     assert (first["record_id"], second["record_id"]) == ("record-1", "record-2")
     assert first["record_missing"] is False
-    assert second["answer"] == "Answer 2 [1]."
+    assert second["answer"].startswith("Answer 2 [1].\n")
+
+
+def test_an_answer_that_ended_not_found_is_seen_as_its_sentence_alone(tmp_path):
+    asker, installation = asking(tmp_path)
+    installation.not_found.add(Q01.text)
+
+    asker.run([Q01], repetitions=1)
+
+    [line] = answers(tmp_path)
+    assert line["parts"] == []
+    assert line["answer"] == 'I couldn\'t find an answer to this in the "First hub" hub.'
+    assert line["references"] == []
 
 
 def test_the_records_are_taken_from_each_askers_own_export_once_at_the_end_and_matched_by_chat_session(tmp_path):
@@ -440,7 +487,8 @@ def test_an_answer_whose_question_record_does_not_exist_is_kept_marked_and_count
     asker.run([Q01, Q02], repetitions=1)
 
     missing, recorded = answers(tmp_path)
-    assert missing["answer"] == "Answer 1 [1]."
+    assert missing["answer"].startswith("Answer 1 [1].\n")
+    assert missing["model_sentences"] is None
     assert (missing["record_missing"], missing["record_id"], missing["end"]) == (True, None, None)
     assert recorded["record_missing"] is False
     assert summary(tmp_path)["record_missing"] == [{"id": "Q01", "repetition": 1}]

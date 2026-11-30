@@ -5,6 +5,7 @@ import pytest
 from evaluation.harness.measures import (
     nearest_rank,
     not_found_share,
+    removed_sentences,
     source_hit,
     source_hit_rate,
     times,
@@ -166,3 +167,28 @@ def test_an_answer_without_a_time_misses_the_threshold_and_is_counted_never_left
     assert answerable["without_time"] == {"error": 0, "failed": 1, "stopped": 0, "record_missing": 1, "refused": 1}
     assert answerable["refused"] == [{"id": "Q02", "repetition": 3}]
     assert answerable["percentiles"]["total_ms"]["p50"] is None
+
+
+def removal(reason, probability=None):
+    return {"text": "A sentence [1].", "quote_numbers": [1], "reason": reason, "probability": probability}
+
+
+def test_removed_sentences_are_counted_per_answer_by_reason_over_the_first_run_with_the_lithuanian_apart():
+    answers = [
+        answer("Q01", removed=[removal("number"), removal("checking", 0.2), removal("number")]),
+        answer("Q02", removed=[removal("checking", 0.4)]),
+        answer("U01", removed=[]),
+        missing("Q03"),
+        answer("Q01", repetition=2, removed=[removal("number")]),
+    ]
+    rows, summary = removed_sentences(answers, QUESTIONS)
+    assert [(r["id"], r["number"], r["checking"], r["unchecked"], r["record"]) for r in rows] == [
+        ("Q01", 2, 1, 0, "kept"),
+        ("Q02", 0, 1, 0, "kept"),
+        ("U01", 0, 0, 0, "kept"),
+        ("Q03", 0, 0, 0, "record missing"),
+    ]
+    assert summary["all"]["n"] == 4
+    assert summary["all"]["removed"] == {"number": 2, "checking": 2, "unchecked": 0}
+    assert summary["all"]["answers_with_a_removed_sentence"] == 2
+    assert summary["lt"]["removed"] == {"number": 0, "checking": 1, "unchecked": 0}

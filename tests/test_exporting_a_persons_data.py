@@ -44,6 +44,12 @@ async def test_a_persons_export_holds_their_account_memberships_chats_records_an
         "When is tea, says alice?",
         "Answer [1].",
     )
+    # What the answer was built from: the sentences removed, how the sentences given fitted, and the reranking and
+    # checking models; the evaluation reads them here. The quotes are the documentation's text, not the person's.
+    assert "quotes" not in record
+    assert record["removed"] == []
+    assert len(record["reranking_scores"]) >= 1
+    assert record["reranking_model"] and record["checking_model"]
     assert [(v["page_id"], v["hub_id"], v["version_number"]) for v in data["page_versions"]] == [
         (world.page, world.hub, 1)
     ]

@@ -40,6 +40,10 @@ def line(id, repetition, end="answered", hit=True, first=1000, total=3000):
         "search_ms": 100,
         "first_words_ms": first,
         "total_ms": total,
+        "model_sentences": f"Answer {id} [1].",
+        "removed": [{"text": "In 9 days [1].", "quote_numbers": [1], "reason": "number", "probability": None}]
+        if id == "Q01"
+        else [],
     }
 
 
@@ -91,6 +95,13 @@ def test_measure_writes_each_measure_as_a_csv_per_answer_and_a_json_summary(ask_
     timed = json.loads((ask_folder / "times.json").read_text(encoding="utf-8"))
     assert timed["answerable"]["all"]["first_words_within_4_s"]["value"] == 0.5
     assert len(read_csv(ask_folder / "times.csv")) == 6
+    removed = json.loads((ask_folder / "removed_sentences.json").read_text(encoding="utf-8"))
+    assert removed["all"]["removed"] == {"number": 1, "checking": 0, "unchecked": 0}
+    assert [(r["id"], r["number"]) for r in read_csv(ask_folder / "removed_sentences.csv")] == [
+        ("Q01", "1"),
+        ("Q09", "0"),
+        ("U01", "0"),
+    ]
 
 
 def test_passages_writes_the_texts_read_in_the_api_container_and_the_ids_not_read(ask_folder, monkeypatch):
@@ -162,24 +173,41 @@ def test_sheets_read_the_committed_seeds_file_by_default(ask_folder, tmp_path):
     assert (used["sample_seed"], used["seed_a"], used["seed_b"]) == (1088056418, 3770966943, 956188670)
 
 
-def test_rating_writes_correctness_and_waits_for_sheet_b_before_the_agreement(ask_folder, tmp_path):
-    from openpyxl import load_workbook
-
+def test_rating_writes_correctness_and_waits_for_sheets_b_and_m_before_the_agreement_and_the_models_own(
+    ask_folder, tmp_path
+):
     seeds = tmp_path / "seeds.json"
     seeds.write_text(json.dumps({"sample_seed": 3, "seed_a": 4, "seed_b": 5}), encoding="utf-8")
     runs = tmp_path / "runs"
     main(["sheets", "--run", "S", "--first", str(ask_folder), "--second", str(ask_folder), "--seeds", str(seeds),
           "--runs", str(runs)])
     [folder] = runs.iterdir()
-    book = load_workbook(folder / "sheets" / "sheet_A.xlsx")
-    sheet = book.active
-    header = [cell.value for cell in sheet[1]]
-    for row in range(2, sheet.max_row + 1):
-        sheet.cell(row=row, column=header.index("K1 mark") + 1, value="R")
-        sheet.cell(row=row, column=header.index("C") + 1, value="no")
-    book.save(folder / "sheets" / "sheet_A.xlsx")
+    mark_all(folder / "sheets" / "sheet_A.xlsx", "R")
     questions = ask_folder.parent / "questions.toml"
     assert main(["rating", "--sheets", str(folder / "sheets"), "--questions", str(questions)]) == 0
     summary = json.loads((folder / "correctness.json").read_text(encoding="utf-8"))
     assert summary["default"]["all"]["correct"]["value"] == 1.0
     assert not (folder / "agreement.json").exists()
+    assert not (folder / "model_sentences.json").exists()
+
+    mark_all(folder / "sheets" / "sheet_M.xlsx", "W", kind="another value")
+    assert main(["rating", "--sheets", str(folder / "sheets"), "--questions", str(questions)]) == 0
+    own = json.loads((folder / "model_sentences.json").read_text(encoding="utf-8"))
+    assert own["default"]["all"]["correct"]["value"] == 0.0
+    # Q01 and Q09 of the first run, twice: both runs given are the same folder.
+    assert own["default"]["all"]["rescued_by_quotes"]["count"] == 4
+    assert len(read_csv(folder / "model_sentences.csv")) == 4
+
+
+def mark_all(path, value, kind=None):
+    from openpyxl import load_workbook
+
+    book = load_workbook(path)
+    sheet = book.active
+    header = [cell.value for cell in sheet[1]]
+    for row in range(2, sheet.max_row + 1):
+        sheet.cell(row=row, column=header.index("K1 mark") + 1, value=value)
+        if kind:
+            sheet.cell(row=row, column=header.index("K1 W kind") + 1, value=kind)
+        sheet.cell(row=row, column=header.index("C") + 1, value="no")
+    book.save(path)

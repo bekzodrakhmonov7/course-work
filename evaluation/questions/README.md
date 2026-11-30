@@ -5,7 +5,7 @@
 
 ## What is here
 
-- `questions.toml` – 50 questions: 40 answerable (Q01–Q40) and 10 not covered (U01–U10). Each answerable question has its hub, language, expected source (an item of the fixture), a reference answer, 1–3 key elements for the rating rule of B6, accepted variants, and the exact text of the source that shows each key element. Each question not covered says whether it is a near miss or an absent subject and why no item answers it.
+- `questions.toml` – 50 questions: 40 answerable (Q01–Q40) and 10 not covered (U01–U10); and, added for the deterministic answers, 13 of the Lithuanian hub H6: 9 answerable (Q41–Q49) and 4 not covered (U11–U14), 63 in all. Each answerable question has its hub, language, expected source (an item of the fixture), a reference answer, 1–3 key elements for the rating rule of B6, accepted variants, and the exact text of the source that shows each key element. Each question not covered says whether it is a near miss or an absent subject and why no item answers it.
 - `check_questions.py` – checks the questions against the fixture and the targets of B1, Section 8.
 
 ## State of the check on 25 November 2026: 0 problems

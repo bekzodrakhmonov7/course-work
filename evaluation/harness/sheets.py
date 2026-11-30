@@ -1,6 +1,9 @@
 """The raters' sheets of the rating rule (evaluation/rating_rule.md, Part 2): sheet A, the first run of both models to
 every answerable question; sheet B, those of the second rater's sample; each shuffled with its own seed, without the
-model, its label, the AI notice or the references (the passage numbers [1] stay: the answer as the asker saw it); and
+model, its label or the AI notice: the answer as the asker saw it, its verified sentences with their quotes and the
+quotes of removed sentences under their note; sheet M, the answering model's own sentences before checking of the
+answers of sheet A, rated by the author by the same rule, for the model's own correctness and the answers rescued by
+quotes; and
 the key (row -> model, run, record) as a file of its own with its SHA-256 beside it, never given to the raters. XLSX,
 the marks, C and the kind of each W chosen from drop-downs, the rating a formula of Step 3 (the author, 25 November
 2026). The harness reads the marks back and rates by `rating.rating`, the same rule: the rating stays empty until every
@@ -57,19 +60,23 @@ class Run:
 
 
 def make_sheets(runs: list[Run], questions: dict[str, dict], *, sample: list[str], seeds: dict, out: Path) -> None:
-    """In `out`: seeds.json (the seeds and the sample, written first), sheet_A.xlsx, sheet_B.xlsx, key.json and
-    key.json.sha256."""
+    """In `out`: seeds.json (the seeds and the sample, written first), sheet_A.xlsx, sheet_B.xlsx, sheet_M.xlsx,
+    key.json and key.json.sha256."""
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     (out / "seeds.json").write_text(json.dumps({**seeds, "sample": sample}, indent=2), encoding="utf-8")
     rated = [(run, answer) for run in runs for answer in first_run(run.answers) if questions[answer["id"]]["covered"]]
     key = {}
-    for letter, seed, chosen in (
-        ("A", seeds["seed_a"], rated),
-        ("B", seeds["seed_b"], [(run, answer) for run, answer in rated if answer["id"] in sample]),
+    draw_a = random.Random(seeds["seed_a"])
+    # Sheet M, the model's sentences before checking, is shuffled by the next draw of sheet A's seed: no seed is added
+    # to those committed, and its rows do not stand in the order of their seen answers.
+    for letter, title, draw, chosen, text in (
+        ("A", "Rater A", draw_a, rated, "answer"),
+        ("B", "Rater B", random.Random(seeds["seed_b"]), [(r, a) for r, a in rated if a["id"] in sample], "answer"),
+        ("M", "Model's sentences", draw_a, rated, "model_sentences"),
     ):
         chosen = list(chosen)
-        random.Random(seed).shuffle(chosen)
+        draw.shuffle(chosen)
         rows = []
         for number, (run, answer) in enumerate(chosen, start=1):
             row_id = f"{letter}{number:02}"
@@ -79,8 +86,8 @@ def make_sheets(runs: list[Run], questions: dict[str, dict], *, sample: list[str
                 "run": run.name,
                 "record_id": answer.get("record_id"),
             }
-            rows.append((row_id, questions[answer["id"]], answer))
-        _write_sheet(out / f"sheet_{letter}.xlsx", f"Rater {letter}", rows)
+            rows.append((row_id, questions[answer["id"]], {**answer, "answer": answer.get(text)}))
+        _write_sheet(out / f"sheet_{letter}.xlsx", title, rows)
     written = json.dumps(key, indent=2, ensure_ascii=False).encode("utf-8")
     (out / "key.json").write_bytes(written)
     (out / "key.json.sha256").write_text(f"{hashlib.sha256(written).hexdigest()}  key.json\n", encoding="utf-8")
@@ -223,6 +230,54 @@ def correctness(sheet_a: Path, key: Path, questions: dict[str, dict]) -> tuple[l
         )
     if unmarked := [r["row_id"] for r in rows if r["rating"] is None]:
         raise ValueError(f"sheet A is not wholly marked: {', '.join(unmarked)}")
+    return rows, _summary(rows, questions)
+
+
+def own_sentences(sheet_a: Path, sheet_m: Path, key: Path, questions: dict[str, dict]) -> tuple[list[dict], dict]:
+    """The two figures of the answering model's own sentences (the rule, Part 2, point 7): for each model, the shares
+    of its sentences before checking rated correct, partially correct and incorrect (sheet M), beside the share correct
+    as seen (sheet A), and the answers rescued by quotes: incorrect by the model's sentences, correct as seen."""
+    key = json.loads(Path(key).read_text(encoding="utf-8"))
+    seen_by = {(key[row]["run"], key[row]["question"]): found for row, found in ratings_of(sheet_a).items()}
+    rows = []
+    for row in _read(sheet_m):
+        of = key[row["row ID"]]
+        own, seen = _rating_of(row), seen_by[(of["run"], of["question"])]
+        rows.append(
+            {
+                "row_id": row["row ID"],
+                "question": row["question ID"],
+                "language": row["language"],
+                "model": of["model"],
+                "run": of["run"],
+                "record_id": of["record_id"],
+                "recorded_outcome": row["recorded outcome"],
+                "rating": own,
+                "seen_rating": seen,
+                "rescued": own == "incorrect" and seen == "correct",
+            }
+        )
+    for letter, field in (("M", "rating"), ("A", "seen_rating")):
+        if unmarked := [r["row_id"] for r in rows if r[field] is None]:
+            raise ValueError(f"sheet {letter} is not wholly marked: {', '.join(unmarked)}")
+    summary = {}
+    for model in sorted({r["model"] for r in rows}):
+        summary[model] = {}
+        for subset, belongs in SUBSETS.items():
+            of = [r for r in rows if r["model"] == model and belongs(questions[r["question"]])]
+            counts = Counter(r["rating"] for r in of)
+            seen = sum(r["seen_rating"] == "correct" for r in of)
+            rescued = [r["question"] for r in of if r["rescued"]]
+            summary[model][subset] = {
+                "n": len(of),
+                **{found: {"count": counts[found], "value": counts[found] / len(of) if of else None} for found in RATINGS},
+                "seen_correct": {"count": seen, "value": seen / len(of) if of else None},
+                "rescued_by_quotes": {"count": len(rescued), "questions": sorted(rescued)},
+            }
+    return rows, summary
+
+
+def _summary(rows: list[dict], questions: dict[str, dict]) -> dict:
     summary = {}
     for model in sorted({r["model"] for r in rows}):
         summary[model] = {}
@@ -247,4 +302,4 @@ def correctness(sheet_a: Path, key: Path, questions: dict[str, dict]) -> tuple[l
                 "criterion": f">= {CORRECT_CRITERION:.2f}",
                 "verdict": verdict,
             }
-    return rows, summary
+    return summary

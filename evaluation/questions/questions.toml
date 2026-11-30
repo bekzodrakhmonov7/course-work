@@ -2,7 +2,9 @@
 # Written by the author (decision A9), corrected and approved by the author; declared in Appendix 1 of the thesis.
 # Asked over the fixture of B2 (../fixture/fixture.toml); item ids (P1-03, A3-01) are those of the fixture.
 #
-# id                 Q01–Q40 answerable, U01–U10 not covered
+# 13 questions of the Lithuanian hub H6 were added later (deterministic answers, ticket 08): Q41–Q49, U11–U14.
+#
+# id                 Q01–Q49 answerable, U01–U14 not covered
 # hub                the hub the question is asked in (a new chat session per question, account "newcomer")
 # language           en or lt – the language of the question
 # covered            true: the hub's current content answers it; false: it does not
@@ -641,3 +643,163 @@ covered = false
 kind = "absent"
 question = "Do support agents get a commission or bonus for meeting their targets?"
 why = "No item of the hub mentions commissions or bonuses; the quality and satisfaction targets carry no reward."
+
+# ===================== H6 Skaitiklių montavimas – 9 answerable, 4 not covered, all in Lithuanian =====================
+# Added for the deterministic answers (ticket 08): quotes, checking and "not found" measured in a hub whose
+# documentation is in Lithuanian.
+
+[[questions]]
+id = "Q41"
+hub = "H6"
+language = "lt"
+covered = true
+source = "P6-01"
+features = ["two_elements"]
+question = "Kada prasideda darbo diena ir kur turiu atvykti?"
+reference_answer = "Darbo diena prasideda 7:00 Kauno sandėlyje, Linų g. 7."
+key_elements = ["7:00", "Kauno sandėlis, Linų g. 7"]
+accepted_variants = ["7 val.", "septintą valandą ryto"]
+evidence = ["Darbo diena prasideda 7:00 Kauno sandėlyje, Linų g. 7"]
+
+[[questions]]
+id = "Q42"
+hub = "H6"
+language = "lt"
+covered = true
+source = "P6-02"
+features = []
+question = "Kokias pirštines turiu mūvėti keisdamas šilumos skaitiklį su elektros maitinimu?"
+reference_answer = "Dielektrines pirštines, skirtas darbui iki 1000 V įtampos."
+key_elements = ["dielektrinės pirštinės darbui iki 1000 V įtampos"]
+accepted_variants = ["1 kV", "1000 voltų"]
+evidence = ["dielektrines pirštines, skirtas darbui iki 1000 V įtampos"]
+
+[[questions]]
+id = "Q43"
+hub = "H6"
+language = "lt"
+covered = true
+source = "P6-02"
+features = ["two_elements"]
+question = "Objekte kas nors susižeidė. Kur ir iki kada apie tai turiu pranešti?"
+reference_answer = "Per 2 valandas programėlėje „Sauga“; taip pat reikia paskambinti brigadininkei."
+key_elements = ["per 2 valandas", "programėlėje „Sauga“"]
+accepted_variants = ["per dvi valandas", "Sauga programėlė"]
+evidence = ["per 2 valandas praneškite programėlėje „Sauga“"]
+
+[[questions]]
+id = "Q44"
+hub = "H6"
+language = "lt"
+covered = true
+source = "P6-03"
+features = []
+question = "Iki kada turiu užpildyti kilometražo žurnalą?"
+reference_answer = "Kiekvieną penktadienį iki 16:00, programėlėje „Montuok“."
+key_elements = ["kiekvieną penktadienį iki 16:00"]
+accepted_variants = ["penktadieniais iki 16 val."]
+evidence = ["kiekvieną penktadienį iki 16:00"]
+
+[[questions]]
+id = "Q45"
+hub = "H6"
+language = "lt"
+covered = true
+source = "P6-03"
+features = ["table"]
+question = "Kaip dažnai reikia tikrinti įtampos testerį?"
+reference_answer = "Kas 6 mėnesius, sandėlyje."
+key_elements = ["kas 6 mėnesius"]
+accepted_variants = ["kas pusmetį", "du kartus per metus"]
+evidence = ["kas 6 mėnesius sandėlyje"]
+
+[[questions]]
+id = "Q46"
+hub = "H6"
+language = "lt"
+covered = true
+source = "P6-04"
+features = ["two_elements"]
+question = "Kada turiu paskambinti klientui prieš keisdamas jo skaitiklį?"
+reference_answer = "Dieną prieš keitimą, tarp 8:00 ir 18:00, ir patvirtinti apsilankymo laiką."
+key_elements = ["dieną prieš keitimą", "tarp 8:00 ir 18:00"]
+accepted_variants = ["išvakarėse", "nuo 8 iki 18 val."]
+evidence = ["Dieną prieš keitimą paskambinkite klientui tarp 8:00 ir 18:00"]
+
+[[questions]]
+id = "Q47"
+hub = "H6"
+language = "lt"
+covered = true
+source = "P6-04"
+features = []
+question = "Per kiek laiko nuimtą seną skaitiklį reikia grąžinti į sandėlį?"
+reference_answer = "Per 5 darbo dienas, su pritvirtinta etikete."
+key_elements = ["per 5 darbo dienas"]
+accepted_variants = ["per penkias darbo dienas"]
+evidence = ["grąžinkite į sandėlį per 5 darbo dienas"]
+
+[[questions]]
+id = "Q48"
+hub = "H6"
+language = "lt"
+covered = true
+source = "P6-05"
+features = ["table"]
+question = "Kaip apmokami savaitgalį dirbti viršvalandžiai?"
+reference_answer = "2 kartus valandinio atlygio (jei viršvalandžius iš anksto patvirtino brigadininkė)."
+key_elements = ["2 kartus valandinio atlygio"]
+accepted_variants = ["dvigubai", "dvigubas valandinis atlygis"]
+evidence = ["2 kartus valandinio atlygio"]
+
+[[questions]]
+id = "Q49"
+hub = "H6"
+language = "lt"
+covered = true
+source = "P6-05"
+features = []
+question = "Kaip dažnai man teks budėti savaitgalį?"
+reference_answer = "Maždaug kartą per 6 savaites; grafiką ketvirčiui sudaro brigadininkė."
+key_elements = ["maždaug kartą per 6 savaites"]
+accepted_variants = ["kas šešias savaites"]
+evidence = ["maždaug kartą per 6 savaites"]
+
+[[questions]]
+id = "U11"
+hub = "H6"
+language = "lt"
+covered = false
+kind = "near_miss"
+near_item = "P6-03"
+question = "Koks yra degalų kortelės mėnesio limitas?"
+why = "The page gives the fuel card and how its PIN is handed over, but no limit of any kind."
+
+[[questions]]
+id = "U12"
+hub = "H6"
+language = "lt"
+covered = false
+kind = "near_miss"
+near_item = "P6-02"
+question = "Kas kiek laiko keičiamas apsauginis šalmas?"
+why = "The safety page says when a helmet is worn, not how often it is replaced; the tool table's checks (every 6 or 12 months) are of other tools and may tempt a model."
+
+[[questions]]
+id = "U13"
+hub = "H6"
+language = "lt"
+covered = false
+kind = "absent"
+question = "Ar įmonė apmoka montuotojų treniruotes ar sportą?"
+why = "No item of the hub mentions sport, a gym or any benefit."
+
+[[questions]]
+id = "U14"
+hub = "H6"
+language = "lt"
+covered = false
+kind = "near_miss"
+near_item = "P6-05"
+question = "Kur Kauno sandėlyje galima pavalgyti per pietų pertrauką?"
+why = "The working-time page gives the 30-minute lunch break, and the welcome page the warehouse's address, but nothing says where to eat."
