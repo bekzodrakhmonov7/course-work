@@ -134,4 +134,4 @@ async def test_a_removed_sentence_keeps_its_place_among_the_answers_parts_withou
         ("verified", "Code INV-2024.", [2]),
         ("removed", None, [1]),
     ]
-    assert "14" not in str(answer["parts"])
+    assert "14 days" not in str(answer["parts"])  # the ids of the quotes may hold "14"
