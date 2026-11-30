@@ -43,11 +43,14 @@ def ranked(client: WikiClient, *best_first: str) -> None:
 
 
 def shown(events: list[dict]) -> list[tuple]:
-    """Each event as the asker reads it: a sentence with its quote numbers and its quotes' (number, text)."""
+    """Each event as the asker reads it: a sentence with its quote numbers and its quotes' (number, text); a removed
+    sentence with its quotes' alone."""
     out = []
     for e in events:
         if e["type"] == "sentence":
             out.append(("sentence", e["content"], e["quote_numbers"], [(q["number"], q["content"]) for q in e["quotes"]]))
+        elif e["type"] == "removed":
+            out.append(("removed", [(q["number"], q["content"]) for q in e["quotes"]]))
         else:
             out.append((e["type"], e.get("content")))
     return out

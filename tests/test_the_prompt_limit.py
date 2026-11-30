@@ -82,24 +82,24 @@ async def test_the_oldest_earlier_exchanges_are_left_out_before_any_passage(clie
     q2, a2 = " ".join(["second"] * 250), " ".join(["two"] * 300)
     await ask(client, token, session_id, q1, [a1 + " [1]"])
     await ask(client, token, session_id, q2, [a2 + " [1]"])
-    _, [whole] = await ask(client, token, session_id, "Q3", ["A3 [1]"])
+    _, [whole] = await ask(client, token, session_id, "Q3", ["Ac [1]"])
     system = whole[0].content
     assert [m.content for m in whole[1:]] == [datamarked(q1), datamarked(a1), datamarked(q2), datamarked(a2), "Q3"]
-    kept = [datamarked(q2), datamarked(a2), "Q3", "A3", "Q4"]
+    kept = [datamarked(q2), datamarked(a2), "Q3", "Ac", "Q4"]
 
     # Room for all but the oldest exchange.
     monkeypatch.setattr(get_settings(), "prompt_max_tokens", tokens_of([system, *kept]))
-    events, [messages] = await ask(client, token, session_id, "Q4", ["A4 [1]"])
+    events, [messages] = await ask(client, token, session_id, "Q4", ["Ad [1]"])
 
     assert [m.content for m in messages] == [system, *kept]
     assert numbered(messages[0].content) == [("1", datamarked("handbook text"))]
     assert [e["type"] for e in events] == ["sentence", "done"]
 
     # One token less: the next oldest goes too, and the passage still stays.
-    kept = ["Q3", "A3", "Q4", "A4", "Q5"]
+    kept = ["Q3", "Ac", "Q4", "Ad", "Q5"]
     limit = tokens_of([system, datamarked(q2), datamarked(a2), *kept]) - 1
     monkeypatch.setattr(get_settings(), "prompt_max_tokens", limit)
-    _, [messages] = await ask(client, token, session_id, "Q5", ["A5 [1]"])
+    _, [messages] = await ask(client, token, session_id, "Q5", ["Ae [1]"])
 
     assert [m.content for m in messages] == [system, *kept]
 
@@ -108,7 +108,7 @@ async def test_a_limit_below_the_system_prompt_and_the_question_still_sends_them
     client: WikiClient, monkeypatch
 ):
     token, _, session_id = await handbook(client)
-    await ask(client, token, session_id, "Q1", ["A1 [1]"])
+    await ask(client, token, session_id, "Q1", ["Aa [1]"])
     monkeypatch.setattr(get_settings(), "prompt_max_tokens", 1)
 
     events, [messages] = await ask(client, token, session_id, "handbook", ["It says [1]."])

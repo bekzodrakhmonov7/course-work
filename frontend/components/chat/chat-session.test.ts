@@ -60,6 +60,20 @@ describe("applyChatEvent", () => {
     expect(state.status).toBe("streaming");
   });
 
+  it("a removed sentence becomes a part holding only its quotes, and adds nothing to the answer's text", () => {
+    const state = run([submit, { type: "removed", quotes: [QUOTE] }, sentence("It has pages.")]);
+    expect(state.messages[1].parts).toEqual([
+      { kind: "removed", quotes: [QUOTE] },
+      { kind: "verified", text: "It has pages.", quote_numbers: [1], quotes: [] },
+    ]);
+    expect(state.messages[1].content).toBe("It has pages.");
+  });
+
+  it("a stream error keeps a partial answer whose only parts are removed sentences", () => {
+    const state = run([submit, { type: "removed", quotes: [QUOTE] }, { type: "error", content: "Provider failed" }]);
+    expect(state.messages.map((m) => m.parts ?? null)).toEqual([null, [{ kind: "removed", quotes: [QUOTE] }]]);
+  });
+
   it("not_found gives the answer the fixed sentence and no parts", () => {
     const sentenceOfNotFound = 'I couldn\'t find an answer to this in the "Hubs" hub.';
     const state = run([submit, { type: "not_found", content: sentenceOfNotFound }, { type: "done", message_id: "m" }]);

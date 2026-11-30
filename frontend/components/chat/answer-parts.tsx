@@ -12,6 +12,9 @@ export const CHECKING_PLACEHOLDER = "Checking against the documentation…";
 /** Over an answer built from quotes: who wrote the sentences, and where they come from. */
 export const ANSWER_BADGE = "Summary written by AI · each sentence quotes the documentation under it";
 
+/** Over the quotes of a sentence removed as not confirmed by them, in place of its text. */
+export const REMOVED_SENTENCE_NOTE = "Summary sentence removed: not confirmed by the documentation.";
+
 /** A table cell as the documentation's passages write it: `row, Header = value.` */
 const CELL = /([^,=]+?), ([^=,]+?) = (.*?)\.(?=\s|$)/g;
 
@@ -143,7 +146,8 @@ function CheckingPlaceholder() {
 
 /**
  * An answer built from quotes: each sentence followed by its quotes, open, the documentation word for word; a quote
- * shown under an earlier sentence is pointed to by its number. While it is `streaming`, the next sentence's place is
+ * shown under an earlier sentence is pointed to by its number. A removed sentence's text is never shown: its quotes
+ * stand alone under a very small note. While it is `streaming`, the next sentence's place is
  * held by a "checking" placeholder.
  */
 export function AnswerParts({ parts, streaming }: { parts: AnswerPart[]; streaming: boolean }) {
@@ -156,6 +160,16 @@ export function AnswerParts({ parts, streaming }: { parts: AnswerPart[]; streami
         </span>
       )}
       {parts.map((part, i) => {
+        if (part.kind === "removed") {
+          return (
+            <div key={i}>
+              <p className="text-[11px] italic text-fg-subtle">{REMOVED_SENTENCE_NOTE}</p>
+              {part.quotes.map((quote) => (
+                <InlineQuote key={quote.number} quote={quote} />
+              ))}
+            </div>
+          );
+        }
         const own = new Set(part.quotes.map((q) => q.number));
         return (
           <div key={i}>

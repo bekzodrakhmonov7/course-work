@@ -17,7 +17,7 @@ import { HUB_CHECK_MS, WikiProviders, WikiSidebar } from "@/components/shell";
 import HubLayout from "@/app/(wiki)/hubs/[hubId]/layout";
 import { ChatScreen } from "./chat-screen";
 import { ChatPanel } from "./chat-panel";
-import { CHECKING_PLACEHOLDER } from "./answer-parts";
+import { CHECKING_PLACEHOLDER, REMOVED_SENTENCE_NOTE } from "./answer-parts";
 
 // The chat screen reads the hub and the chat session from the route.
 const route: { hubId?: string; session?: string } = {};
@@ -458,6 +458,33 @@ describe("ChatScreen", () => {
       const later = await screen.findByText("Pages belong to one hub.");
       expect(screen.getAllByRole("blockquote")).toHaveLength(1);
       expect(within(later.parentElement!).getByTitle("Quote 1, above").textContent).toBe("1");
+    });
+
+    it("shows a removed sentence's quotes standing alone under a very small note, never its text", async () => {
+      const { api } = renderChat({ archived: false, open: true });
+      api.state.chatReplies = quotedAnswer([
+        ["Hubs hold pages.", [1], [fakeQuote(1, "A hub holds pages.")]],
+        { removed: [fakeQuote(2, "Leave is 10 days a year.")] },
+      ]);
+
+      await ask("What does a hub hold?");
+
+      const note = await screen.findByText(REMOVED_SENTENCE_NOTE);
+      expect(note.className).toMatch(/text-\[11px\]/);
+      const quotes = screen.getAllByRole("blockquote");
+      expect(quotes.map((q) => q.textContent)).toEqual(["A hub holds pages.", "Leave is 10 days a year."]);
+      expect(note.parentElement!.contains(quotes[1])).toBe(true);
+      expect(note.parentElement!.contains(quotes[0])).toBe(false);
+    });
+
+    it("shows an answer whose every sentence was removed as its quotes, with the note", async () => {
+      const { api } = renderChat({ archived: false, open: true });
+      api.state.chatReplies = quotedAnswer([{ removed: [fakeQuote(1, "Leave is 10 days a year.")] }]);
+
+      await ask("How much leave?");
+
+      expect(await screen.findByText(REMOVED_SENTENCE_NOTE)).toBeTruthy();
+      expect(screen.getByRole("blockquote").textContent).toBe("Leave is 10 days a year.");
     });
 
     it("shows a table row quoted as a table with its headers, and a quote whose version is no longer current marked", async () => {

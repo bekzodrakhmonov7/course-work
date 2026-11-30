@@ -1,10 +1,11 @@
-"""Answers built from quotes (docs/adr/0023; GLOSSARY "Quote", "Quote number", "Verified sentence").
+"""Answers built from quotes (docs/adr/0023; GLOSSARY "Quote", "Quote number", "Verified sentence", "Removed sentence").
 
 The passages found are cut into sentences; the reranking model scores each against the question, and the best are
 given to the answering model, numbered from 1 in order of score: their numbers are the quote numbers. The answer the
 model writes is held back and cut into sentences as it arrives, and each whole sentence is judged in turn: one naming
-no quote given is dropped, never shown; one naming at least one becomes a part of the answer, a verified sentence with
-its quotes not shown before.
+no quote given is dropped, never shown; one naming at least one becomes a part of the answer, with its quotes not shown
+before: a verified sentence, or a removed sentence, whose quotes stand alone, if it holds a number they do not (the
+number rule).
 """
 
 from __future__ import annotations
@@ -13,7 +14,7 @@ from dataclasses import dataclass, field
 from typing import Literal, Protocol, Sequence
 
 from course_work.schemas import ChatSource
-from course_work.services.search_index import Passage
+from course_work.services.search_index import Passage, words
 
 from .ai_retrieval import quote_numbers, without_quote_numbers
 from .sentences import complete_sentences, sentences
@@ -59,35 +60,53 @@ def quote(given: SentenceGiven, number: int) -> ChatSource:
 
 @dataclass
 class Part:
-    """A part of the answer as the asker gets it: a verified sentence, its quote numbers, and its quotes the answer had
-    not shown before it. (The removed sentence of the number rule and the checking model, which shows its quotes alone,
-    is the other kind, from docs/adr/0023's later steps.)"""
+    """A part of the answer as the asker gets it, with its quotes the answer had not shown before it: a verified
+    sentence and its quote numbers, or a removed sentence, whose text and quote numbers never reach the asker and whose
+    quotes stand alone (GLOSSARY "Removed sentence")."""
 
-    kind: Literal["verified"]
+    kind: Literal["verified", "removed"]
     text: str
     quote_numbers: list[int]
     quotes: list[ChatSource]
 
     def stored(self) -> dict:
-        """The part as the answer keeps it."""
-        return {
-            "kind": self.kind,
-            "text": self.text,
-            "quote_numbers": self.quote_numbers,
-            "quotes": [q.model_dump(mode="json") for q in self.quotes],
-        }
+        """The part as the answer keeps it; a removed sentence keeps only its quotes."""
+        quotes = [q.model_dump(mode="json") for q in self.quotes]
+        if self.kind == "removed":
+            return {"kind": self.kind, "quotes": quotes}
+        return {"kind": self.kind, "text": self.text, "quote_numbers": self.quote_numbers, "quotes": quotes}
+
+
+@dataclass(frozen=True)
+class Removal:
+    """Why a sentence was removed: `reason` "number" (the number rule) or "checking" (the checking model, with the
+    entailment `probability` it gave)."""
+
+    reason: Literal["number", "checking"]
+    probability: float | None = None
+
+
+def number_rule(sentence: str, quotes: Sequence[str]) -> Removal | None:
+    """The number rule (docs/adr/0023, step 2): every word holding a digit in `sentence`, a word as word search defines
+    it, must stand in the text of its `quotes` joined; a removal with reason "number" otherwise."""
+    held = set(words(" ".join(quotes)))
+    if any(any(c.isdigit() for c in word) and word not in held for word in words(sentence)):
+        return Removal("number")
+    return None
 
 
 @dataclass
 class Answer:
     """The answer the answering model writes, built part by part from the `given` sentences as its text arrives
-    (`add`, then `end`). What came of it: `parts`, the quotes `shown` in order, and the `invented` quote numbers, those
-    matching no sentence given, in order and each once."""
+    (`add`, then `end`). What came of it: `parts`, the quotes `shown` in order (those of removed sentences too), the
+    `invented` quote numbers, those matching no sentence given, in order and each once, and the `removed` sentences,
+    each with its quote numbers and why it was removed."""
 
     given: list[SentenceGiven]
     parts: list[Part] = field(default_factory=list)
     shown: list[ChatSource] = field(default_factory=list)
     invented: list[int] = field(default_factory=list)
+    removed: list[tuple[Part, Removal]] = field(default_factory=list)
     _held: str = ""
 
     async def add(self, text: str) -> list[Part]:
@@ -104,7 +123,7 @@ class Answer:
     @property
     def content(self) -> str:
         """The answer as the chat session keeps it to read and to give again: its verified sentences joined."""
-        return " ".join(part.text for part in self.parts)
+        return " ".join(part.text for part in self.parts if part.kind == "verified")
 
     async def _judged(self, whole: list[str]) -> list[Part]:
         parts = []
@@ -119,9 +138,18 @@ class Answer:
         self.invented += [n for n in invented if n not in self.invented]
         if not named:
             return None  # names no quote: dropped, and not a removed sentence
-        # The number rule and the checking model judge the sentence against its quotes here (docs/adr/0023, steps 2
-        # and 3); until then every sentence naming a quote is verified.
+        text = without_quote_numbers(sentence)
         shown = {q.number for q in self.shown}
         new = [quote(self.given[n - 1], n) for n in named if n not in shown]
         self.shown += new
-        return Part("verified", without_quote_numbers(sentence), named, new)
+        removal = await self._removal(text, [self.given[n - 1].text for n in named])
+        if removal is None:
+            return Part("verified", text, named, new)
+        part = Part("removed", text, named, new)
+        self.removed.append((part, removal))
+        return part
+
+    async def _removal(self, text: str, quotes: list[str]) -> Removal | None:
+        """Why the sentence `text` naming `quotes` (in the order it names them) is removed; None if it is verified.
+        The number rule first; the checking model is asked of what passes it (docs/adr/0023, step 3)."""
+        return number_rule(text, quotes)

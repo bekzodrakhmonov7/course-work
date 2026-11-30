@@ -371,16 +371,29 @@ class _Stopped(Exception):
 
 async def _sentence_event(session: AsyncSession, hub_id: uuid.UUID, part: Part) -> str:
     """The `sentence` event of a verified sentence: its text, its quote numbers and its quotes not shown before, each
-    marked outdated or gone as it is now, as a source is."""
+    marked outdated or gone as it is now, as a source is. A removed sentence's `removed` event has its quotes only."""
     quotes = await mark_outdated_and_gone(session, hub_id, part.quotes)
-    event = ChatStreamEvent(type="sentence", content=part.text, quote_numbers=part.quote_numbers, quotes=quotes)
+    if part.kind == "removed":
+        event = ChatStreamEvent(type="removed", quotes=quotes)
+    else:
+        event = ChatStreamEvent(type="sentence", content=part.text, quote_numbers=part.quote_numbers, quotes=quotes)
     return f"data: {event.model_dump_json()}\n\n"
 
 
 def _built_into(record: QuestionRecord, built: Answer) -> None:
-    """What the question record keeps of the answer built: the quotes shown and the invented quote numbers."""
+    """What the question record keeps of the answer built: the quotes shown, the invented quote numbers and the removed
+    sentences."""
     record.named = [q.number for q in built.shown]
     record.invented = list(built.invented)
+    record.removed = [
+        {
+            "text": part.text,
+            "quote_numbers": part.quote_numbers,
+            "reason": removal.reason,
+            "probability": removal.probability,
+        }
+        for part, removal in built.removed
+    ]
     record.quotes = [
         {
             "number": q.number,

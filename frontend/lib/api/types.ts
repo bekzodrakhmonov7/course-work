@@ -634,15 +634,13 @@ export interface ChatSource {
 export type Quote = ChatSource & { number: number };
 
 /**
- * One part of an answer built from quotes, in order: a verified sentence with its quote numbers and those of its
- * quotes the answer had not shown before it (a quote is shown once per answer).
+ * One part of an answer built from quotes, in order, with those of its quotes the answer had not shown before it (a
+ * quote is shown once per answer): a verified sentence with its quote numbers, or a removed sentence, of which only
+ * its quotes reach the asker.
  */
-export interface AnswerPart {
-  kind: "verified";
-  text: string;
-  quote_numbers: number[];
-  quotes: Quote[];
-}
+export type AnswerPart =
+  | { kind: "verified"; text: string; quote_numbers: number[]; quotes: Quote[] }
+  | { kind: "removed"; quotes: Quote[] };
 
 export interface ChatMessagePublic {
   id: string;
@@ -701,10 +699,12 @@ export interface ChatLimits {
 
 /**
  * One server-sent event while an answer streams: a `sentence` for each verified sentence as it is checked, with its
- * quote numbers and its quotes not shown before, or the one `not_found` sentence; then exactly one of `done` or `error`.
+ * quote numbers and its quotes not shown before, a `removed` for each removed sentence with only its quotes not shown
+ * before, or the one `not_found` sentence; then exactly one of `done` or `error`.
  */
 export type ChatStreamEvent =
   | { type: "sentence"; content: string; quote_numbers: number[]; quotes: Quote[] }
+  | { type: "removed"; quotes: Quote[] }
   | { type: "not_found"; content: string }
   | { type: "done"; message_id?: string | null; grounded?: boolean | null; model?: ModelLabel | null }
   /** `model`: the label as far as the question went once it was searched (FR-19); absent before. */

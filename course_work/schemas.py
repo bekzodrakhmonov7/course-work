@@ -811,7 +811,7 @@ class ModelLabel(BaseModel):
     location: Location
 
 
-class AnswerPart(BaseModel):
+class VerifiedPart(BaseModel):
     """One part of an answer built from quotes (docs/adr/0023): a verified sentence, its quote numbers, and those of its
     quotes the answer had not shown before it. A quote is a source whose `content` is the quote's verbatim text and
     whose `number` is its quote number."""
@@ -820,6 +820,17 @@ class AnswerPart(BaseModel):
     text: str
     quote_numbers: list[int]
     quotes: list[ServedSource]
+
+
+class RemovedPart(BaseModel):
+    """The place of a removed sentence in an answer built from quotes: only its quotes the answer had not shown before
+    it, standing alone. Its text never reaches the asker (GLOSSARY "Removed sentence")."""
+
+    kind: Literal["removed"]
+    quotes: list[ServedSource]
+
+
+AnswerPart = Annotated[VerifiedPart | RemovedPart, Field(discriminator="kind")]
 
 
 class ChatMessagePublic(BaseModel):
@@ -844,8 +855,9 @@ class ChatSessionDetailPublic(ChatSessionPublic):
 
 
 class ChatStreamEvent(BaseModel):
-    # "sentence": a verified sentence, its quote numbers and its quotes not shown before; "not_found": the sentence of
-    # "not found"; "done": the answer is whole; "error".
+    # "sentence": a verified sentence, its quote numbers and its quotes not shown before; "removed": a removed
+    # sentence's quotes not shown before, without its text or why; "not_found": the sentence of "not found"; "done":
+    # the answer is whole; "error".
     type: str
     content: str | None = None
     message_id: UUID | None = None

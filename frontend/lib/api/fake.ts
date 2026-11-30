@@ -407,13 +407,16 @@ export function fakeQuote(number: number, content: string, overrides: Partial<Qu
 
 /**
  * An answer built from quotes, as the server streams it: each sentence with its quote numbers and those of its quotes
- * not shown before (`sentences`: text, quote numbers, quotes), then `done`.
+ * not shown before (`sentences`: text, quote numbers, quotes), or a removed sentence with only those quotes
+ * (`{ removed: quotes }`), then `done`.
  */
-export function quotedAnswer(sentences: [string, number[], Quote[]][]): ChatStreamEvent[] {
+export function quotedAnswer(sentences: ([string, number[], Quote[]] | { removed: Quote[] })[]): ChatStreamEvent[] {
   return [
-    ...sentences.map(
-      ([content, quote_numbers, quotes]): ChatStreamEvent => ({ type: "sentence", content, quote_numbers, quotes })
-    ),
+    ...sentences.map((s): ChatStreamEvent => {
+      if (!Array.isArray(s)) return { type: "removed", quotes: s.removed };
+      const [content, quote_numbers, quotes] = s;
+      return { type: "sentence", content, quote_numbers, quotes };
+    }),
     { type: "done", grounded: true, model: ANSWERED_BY },
   ];
 }

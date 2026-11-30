@@ -697,8 +697,8 @@ class ChatMessage(TimestampMixin, Base):
     content: Mapped[str] = mapped_column(Text)
     sources: Mapped[list[dict] | None] = mapped_column(JSON, nullable=True)
     # An answer built from quotes, its parts in order (docs/adr/0023): `{"kind": "verified", "text", "quote_numbers",
-    # "quotes"}`, the quotes being those the part showed first, each a source holding its quote's verbatim text and
-    # number. None for a question, for the sentence of "not found" and for every answer stored before, which keeps
+    # "quotes"}`, or `{"kind": "removed", "quotes"}` for a removed sentence, the quotes being those the part showed
+    # first, each a source holding its quote's verbatim text and number. None for a question, for the sentence of "not found" and for every answer stored before, which keeps
     # `sources`.
     parts: Mapped[list[dict] | None] = mapped_column(JSON, nullable=True)
     # Whether an answer names a passage of the hub; None for the sentence of "not found", for a question, and for
@@ -790,6 +790,11 @@ class QuestionRecord(Base):
     # quote number, its verbatim text and the page or attachment version it came from. None in a record made before
     # answers were built from quotes.
     quotes: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    # The sentences of the answer that were removed, in order, each `{"text", "quote_numbers", "reason",
+    # "probability"}`: its text without its quote numbers, the quotes it named, why it was removed ("number": the
+    # number rule; "checking": the checking model) and the checking model's entailment probability (None for
+    # "number"). None in a record made before sentences were removed.
+    removed: Mapped[list | None] = mapped_column(JSON, nullable=True)
     # The name of the answering model; None when no model was asked.
     model: Mapped[str | None] = mapped_column(String(255))
     # Of the model asked, as its model label names them, and the version of the prompt's wording it was sent
