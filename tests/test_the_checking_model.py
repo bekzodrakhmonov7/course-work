@@ -157,6 +157,23 @@ async def test_without_the_checking_model_every_sentence_naming_a_quote_shows_it
     assert "Keep the code" not in str(answer["parts"])
 
 
+async def test_once_the_checking_model_failed_every_later_sentence_is_unchecked_even_one_the_number_rule_removes(
+    client: WikiClient,
+):
+    token, _, _, session_id = await handbook(client, POLICY)
+    ranked(client, "Leave is 10 days a year.", "Visitors may park in the yard.")
+    client.providers.checking.unreachable = True
+
+    events, _ = await ask(client, token, session_id, "?", ["Visitors park in the yard [2]. Leave is 14 days [1]."])
+
+    assert [e["type"] for e in events] == ["unchecked", "unchecked", "done"]
+    [record] = await records(client)
+    assert [(r["text"], r["reason"]) for r in record.removed] == [
+        ("Visitors park in the yard.", "unchecked"),
+        ("Leave is 14 days.", "unchecked"),
+    ]
+
+
 async def test_without_the_reranking_model_the_question_fails_with_an_error_and_no_answering_model_is_asked(
     client: WikiClient,
 ):

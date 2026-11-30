@@ -168,17 +168,18 @@ class Answer:
 
     async def _removal(self, text: str, quotes: list[str]) -> Removal | None:
         """Why the sentence `text` naming `quotes` (in the order it names them) is removed; None if it is verified.
-        The number rule first; the checking model is asked of what passes it (docs/adr/0023, step 3)."""
+        The number rule first; the checking model is asked of what passes it (docs/adr/0023, step 3). Once the checking
+        model could not be reached, every later sentence is unchecked, whatever the number rule says of it."""
+        if self.unchecked:
+            return Removal("unchecked")
         if removal := number_rule(text, quotes):
             return removal
         if self.checking is None:
             return None
-        if not self.unchecked:
-            try:
-                [probability] = await self.checking.entailment([(" ".join(quotes), text)])
-            except ModelUnreachable:
-                logger.warning("The checking model cannot be reached: the answer is given as its quotes alone")
-                self.unchecked = True
-        if self.unchecked:
+        try:
+            [probability] = await self.checking.entailment([(" ".join(quotes), text)])
+        except ModelUnreachable:
+            logger.warning("The checking model cannot be reached: the answer is given as its quotes alone")
+            self.unchecked = True
             return Removal("unchecked")
         return Removal("checking", probability) if probability < self.checking_limit else None
