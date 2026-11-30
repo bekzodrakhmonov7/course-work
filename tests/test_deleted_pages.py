@@ -16,7 +16,7 @@ from sqlalchemy import func, select
 from course_work.models import Attachment, Page, PageChunk, PageVersion
 from tests.api import WikiClient, add_first_system_administrator, add_user, auth_header, login, run_the_worker, time_passes
 from tests.hubs import add_member, create_hub
-from tests.test_chat import NAMING_EVERY_PASSAGE, ask, sse_events, start_session
+from tests.test_chat import NAMING_EVERY_PASSAGE, ask, sources_of, sse_events, start_session
 
 RESTORABLE_FOR = timedelta(days=30)
 
@@ -121,7 +121,7 @@ async def _ask(client: AsyncClient, token: str, session_id: str, question: str) 
     client.providers.local.answering.answer = NAMING_EVERY_PASSAGE
     resp = await ask(client, token, session_id, question)
     assert resp.status_code == 200, resp.text
-    return [s["content"] for event in sse_events(resp.text) if event["type"] == "sources" for s in event["sources"]]
+    return [quote["content"] for quote in sources_of(sse_events(resp.text))]
 
 
 async def test_a_question_the_page_answered_finds_nothing_while_it_is_deleted_and_again_after_restoring(
@@ -139,11 +139,12 @@ async def test_a_question_the_page_answered_finds_nothing_while_it_is_deleted_an
     await _delete(client, admin, hub_id, top)
 
     assert await _ask(client, ann, session_id, "tea ceremony") == []
-    # The old answer, and the sources it cited, are as they were, only now gone with their page.
+    # The old answer, and the quotes it showed, are as they were, only now gone with their page.
     after = (await client.get(f"/chat/sessions/{session_id}", headers=auth_header(ann))).json()["messages"]
-    assert [s["gone"] for s in after[1]["sources"]] == ["page", "page"]
-    for source in after[1]["sources"]:
-        source["gone"] = None
+    quotes = [quote for part in after[1]["parts"] for quote in part["quotes"]]
+    assert [quote["gone"] for quote in quotes] == ["page", "page"]
+    for quote in quotes:
+        quote["gone"] = None
     assert after[: len(before)] == before
 
     assert (await _restore(client, admin, hub_id, top)).status_code == 200

@@ -11,7 +11,7 @@ from tests.test_chat import add_indexed_page, sse_events, start_session
 
 QUESTION = "What is the salary of Jane Doe in accounting?"
 # Postgres refuses a NUL in text: the answer, and the question record holding it, cannot be committed.
-ANSWER = "Jane Doe earns a secret sum\x00"
+ANSWER = "Jane Doe earns a secret sum\x00 [1]."
 
 
 async def ask(client: AsyncClient, email: str) -> tuple[str, str]:

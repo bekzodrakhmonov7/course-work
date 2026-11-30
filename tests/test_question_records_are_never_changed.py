@@ -43,7 +43,7 @@ async def test_a_record_within_its_time_is_neither_updated_truncated_nor_deleted
         await _run(client, sql)
 
     [record] = await records(client)
-    assert record.answer == "Answer"
+    assert record.answer == "Answer [1]."
 
 
 async def test_a_record_past_its_time_by_the_database_clock_is_deleted_but_still_not_updated(client: WikiClient):

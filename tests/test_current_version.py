@@ -2,7 +2,7 @@
 
 Pages are saved and questions asked over HTTP; the worker is the wiki's second
 process, which the test steps itself (`client.worker.step()`). Which passages a
-question is answered from is read from the sources the answer lists.
+question is answered from is read from the quotes the answer shows.
 """
 
 import asyncio
@@ -11,7 +11,7 @@ import uuid
 from course_work.models import WorkState
 from tests.api import WikiClient, add_first_system_administrator, auth_header, login, run_the_worker, wiki_client
 from tests.hubs import create_hub
-from tests.test_chat import NAMING_EVERY_PASSAGE, sse_events, start_session
+from tests.test_chat import NAMING_EVERY_PASSAGE, sources_of, sse_events, start_session
 from tests.test_indexing_work import HeldEmbedding
 
 
@@ -43,9 +43,8 @@ class Hub:
             json={"content": question},
         )
         assert response.status_code == 200, response.text
-        # No `sources` event when the question ends "not found".
-        events = sse_events(response.text)
-        return sorted(source["content"] for e in events if e["type"] == "sources" for source in e["sources"])
+        # No quote when the question ends "not found".
+        return sorted(quote["content"] for quote in sources_of(sse_events(response.text)))
 
     async def found_by_words(self, question: str) -> list[str]:
         """The texts of the passages of the hub word search finds for `question`, sorted."""
