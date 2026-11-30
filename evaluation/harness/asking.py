@@ -45,6 +45,7 @@ RECORD_FIELDS = (
     "reranking_scores",
     "reranking_model",
     "checking_model",
+    "from_memory",
 )
 # The notes the chat panel shows over the quotes of a removed sentence, and of a sentence left unchecked
 # (frontend/components/chat/answer-parts.tsx), as the visible answer holds them.
@@ -260,8 +261,11 @@ class Asking:
             found = records.get(line.get("session_id"))
             line["record_id"] = found and found["id"]
             line.update({field: found and found.get(field) for field in RECORD_FIELDS})
-            # The answering model's sentences before checking: the answer as the record keeps it.
-            line["model_sentences"] = found and found["answer"]
+            # The answering model's sentences before checking: the answer as the record keeps it, or, of one that ended
+            # "not found" as it showed no quote, the model's own words the record keeps apart.
+            line["model_sentences"] = found and (
+                found["answer"] if found.get("model_answer") is None else found["model_answer"]
+            )
             # Missing only where one is expected: the message was accepted. A record of a question refused before
             # that is attached all the same, and listed in the summary.
             line["record_missing"] = bool(line.get("accepted")) and found is None

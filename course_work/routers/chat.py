@@ -340,6 +340,8 @@ async def stream_chat_response(
                 # "Not found" after the model: the answer showed no quote, whatever its words.
                 reason = NotFoundReason.unanswered
         if reason is not None:
+            if reason is NotFoundReason.unanswered:
+                record.model_answer = record.answer
             record.answer = NOT_FOUND_SENTENCE.format(hub=hub_name)
             record.end, record.reason = QuestionEnd.not_found, reason
             content, parts = record.answer, None

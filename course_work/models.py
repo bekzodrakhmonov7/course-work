@@ -778,8 +778,13 @@ class QuestionRecord(Base):
     # "attachment_version_id", "distance", "meaning_place", "word_place"}`; the passage's text is not copied. A record
     # made before the passage's id and position were kept has neither.
     found: Mapped[list] = mapped_column(JSON)
-    # The answer as far as it arrived: whole unless the question was stopped or failed.
+    # The answer as far as it arrived: whole unless the question was stopped or failed. For "not found", the sentence
+    # of "not found" the asker saw.
     answer: Mapped[str] = mapped_column(Text)
+    # What the answering model wrote of an answer that ended "not found" as it showed no quote (unanswered), its
+    # `answer` being the sentence of "not found"; None for every other end, whose `answer` is the model's own, and in a
+    # record made before it was kept.
+    model_answer: Mapped[str | None] = mapped_column(Text, nullable=True)
     # The quote numbers of the quotes the answer showed, in order; in a record made before answers were built from
     # quotes, the passages the answer named, as their places in `found` counted from 1. Empty for "not found".
     named: Mapped[list] = mapped_column(JSON, default=list)

@@ -193,10 +193,15 @@ class Installation:
                 if self.record_refused:
                     self.keep(who, session_id, record(f"record-{number}", question, "", end="stopped"))
                 return httpx.Response(status, json=body, headers=headers)
-            self.keep(who, session_id, record(f"record-{number}", question, f"Answer {number} [1]. Every 9 days [2]."))
             if question in self.not_found:
-                events = [{"type": "not_found", "content": 'I couldn\'t find an answer to this in the "First hub" hub.'}]
+                # Ended "not found" as the answer showed no quote: the record's answer is the sentence the asker saw,
+                # the model's own words kept apart.
+                kept = record(f"record-{number}", question, NOT_FOUND, end="not_found")
+                self.keep(who, session_id, {**kept, "reason": "unanswered", "model_answer": "The pages do not say."})
+                events = [{"type": "not_found", "content": NOT_FOUND}]
             else:
+                kept = record(f"record-{number}", question, f"Answer {number} [1]. Every 9 days [2].")
+                self.keep(who, session_id, kept)
                 events = [
                     {"type": "sentence", "content": f"Answer {number} [1].", "quote_numbers": [1], "quotes": [RELEASES]},
                     {"type": "removed", "quotes": [CALENDAR]},
@@ -227,6 +232,7 @@ class Installation:
 
 RELEASES = {"number": 1, "content": "We release every two weeks.", "title": "Releases", "version": 3}
 CALENDAR = {"number": 2, "content": "Releases are on Tuesdays.", "title": "Calendar", "version": 1}
+NOT_FOUND = 'I couldn\'t find an answer to this in the "First hub" hub.'
 
 
 def record(record_id, question, answer, end="answered"):
@@ -254,6 +260,8 @@ def record(record_id, question, answer, end="answered"):
         "reranking_scores": [0.9, 0.7],
         "reranking_model": "bge-reranker-v2-m3",
         "checking_model": "mdeberta-xnli",
+        "from_memory": False,
+        "model_answer": None,
     }
 
 
@@ -339,8 +347,11 @@ def test_an_answer_that_ended_not_found_is_seen_as_its_sentence_alone(tmp_path):
 
     [line] = answers(tmp_path)
     assert line["parts"] == []
-    assert line["answer"] == 'I couldn\'t find an answer to this in the "First hub" hub.'
+    assert line["answer"] == NOT_FOUND
     assert line["references"] == []
+    # The answering model's own words, kept apart in its record, are its sentences before checking.
+    assert line["model_sentences"] == "The pages do not say."
+    assert line["from_memory"] is False
 
 
 def test_the_records_are_taken_from_each_askers_own_export_once_at_the_end_and_matched_by_chat_session(tmp_path):

@@ -141,8 +141,20 @@ async def test_an_answer_showing_no_quote_ends_not_found_unanswered_with_the_fix
     assert events[-1]["type"] == "done" and events[-1]["grounded"] is None
     [record] = await records(client)
     assert (record.end, record.reason, record.answer, record.quotes) == ("not_found", "unanswered", SENTENCE, [])
+    # The answering model's own words stay in the record, for the evaluation of what the model wrote.
+    assert record.model_answer == "The documentation does not say."
     [_, answer] = (await session_of(client, token, session_id))["messages"]
     assert (answer["content"], answer["parts"]) == (SENTENCE, None)
+
+
+async def test_only_an_answer_that_ended_not_found_after_the_model_keeps_the_models_words_apart(client: WikiClient):
+    token, _, _, session_id = await handbook(client)
+    ranked(client, "Parking is free for staff.")
+
+    await ask(client, token, session_id, "Parking?", ["Parking is free [1]."])
+
+    [record] = await records(client)
+    assert (record.answer, record.model_answer) == ("Parking is free [1].", None)
 
 
 async def test_the_answer_is_stored_as_its_parts_in_order_and_its_content_is_the_sentences_joined(client: WikiClient):
