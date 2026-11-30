@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import aliased
 
 from course_work import security_events
-from course_work.models import AiNoticeAcknowledgment, QuestionRecord, QuestionRecordsPeriod, User
+from course_work.models import AiNoticeAcknowledgment, AnswerMemoryEntry, QuestionRecord, QuestionRecordsPeriod, User
 from course_work.security_events import EventType
 
 logger = logging.getLogger(__name__)
@@ -51,13 +51,16 @@ async def set_kept_days(session: AsyncSession, days: int, *, by: User) -> None:
 
 
 async def remove_past_their_time(session: AsyncSession, now: datetime) -> None:
-    """Remove for good every question record of the wiki whose time has passed, archived hubs included, and every
-    acknowledgment of the AI notice no longer needed to show what a remaining record's asker was told. Commits.
+    """Remove for good every question record of the wiki whose time has passed, archived hubs included, every answer
+    remembered with one, and every acknowledgment of the AI notice no longer needed to show what a remaining record's
+    asker was told. Commits.
 
     An acknowledgment is no longer needed once it is not its user's latest and no record of that user asked between it
     and their next acknowledgment remains. A user's latest acknowledgment stays while the account exists.
     """
     await session.execute(delete(QuestionRecord).where(QuestionRecord.kept_until <= now))
+    # An answer remembered goes with the record it was made with.
+    await session.execute(delete(AnswerMemoryEntry).where(AnswerMemoryEntry.kept_until <= now))
     acknowledgment = AiNoticeAcknowledgment
     later = aliased(AiNoticeAcknowledgment)
     next_acknowledged_at = (

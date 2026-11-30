@@ -828,6 +828,37 @@ class QuestionRecord(Base):
     reason: Mapped[NotFoundReason | None] = mapped_column(Enum(NotFoundReason, native_enum=False, length=16))
     # Until when it is kept: the period in force when it is made, counted from `asked_at`, and never changed.
     kept_until: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    # Whether the answer was replayed from answer memory, without the answering or checking model; false in a record
+    # made before answers were remembered.
+    from_memory: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+
+
+class AnswerMemoryEntry(Base):
+    """An answer remembered (answer memory): the first question of a chat session that ended answered, kept to be
+    replayed to the same first question asked again while nothing it was keyed on changed.
+
+    The key is a digest of the question as a gap normalises it, the hub, the answering, reranking and checking models,
+    the prompt version and the passage versions given; the question itself and its asker are not kept. An entry is
+    removed with the question record it was made with, once `kept_until` has passed.
+    """
+
+    __tablename__ = "answer_memory"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    hub_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("hubs.id", ondelete="CASCADE"), index=True)
+    # The answer as the chat session keeps it: its verified sentences joined, and its parts.
+    content: Mapped[str] = mapped_column(Text)
+    parts: Mapped[list] = mapped_column(JSON)
+    # What the question record keeps of it, copied into the record of each answer replayed: the answer as the answering
+    # model wrote it, the quote numbers of the quotes shown, the invented quote numbers, the quotes and the removed
+    # sentences, as `QuestionRecord` has them.
+    answer: Mapped[str] = mapped_column(Text)
+    named: Mapped[list] = mapped_column(JSON)
+    invented: Mapped[list] = mapped_column(JSON)
+    quotes: Mapped[list] = mapped_column(JSON)
+    removed: Mapped[list] = mapped_column(JSON)
+    # That of the question record it was made with.
+    kept_until: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
 
 
 # The database refuses to change a question record, whatever the role (ADR-0018): an UPDATE or TRUNCATE always raises,

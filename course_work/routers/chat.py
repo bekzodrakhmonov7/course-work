@@ -68,6 +68,7 @@ from course_work.services.rag.ai_retrieval import (
     stream_answer,
     within_prompt_limit,
 )
+from course_work.services.rag.answer_memory import memory_key, remember, remembered, replayed_into, stored_parts
 from course_work.services.rag.quotes import Answer, Part, sentences_given
 from course_work.services.rag.served_sources import mark_outdated_and_gone
 from course_work.services.search_index import QuestionNotEmbedded, SearchIndex
@@ -159,6 +160,9 @@ async def stream_chat_response(
 
     # The answer as it is built from the sentences given; None until the answering model is asked.
     built = None
+    # The key of answer memory, of a first question once its passages are given; the answer remembered under it if any.
+    memory = None
+    replayed = None
     answer = None  # the asker's copy of the answer once it is whole, kept with the record even if the asker then leaves
     record_committed = False
     # The details of the answering model's failure, a security event kept with the record; None while it has not failed.
@@ -241,11 +245,21 @@ async def stream_chat_response(
                 )
                 checking = model_giver.checking_model()
                 record.checking_model = checking.name
-                built = Answer(given[: len(sent)], checking=checking.model, checking_limit=checking.limit)
-                record.reranking_scores = [s.score for s in built.given]
+                given = given[: len(sent)]
+                record.reranking_scores = [s.score for s in given]
                 # The record keeps the passages whose sentences were given, best first.
-                given_from = {s.source.chunk_id for s in built.given}
+                given_from = {s.source.chunk_id for s in given}
                 record.found = [r for p, r in zip(passages, record.found) if p.id in given_from]
+                if first_question:
+                    # Only a first question is remembered: a later one is asked with the exchanges before it.
+                    memory = memory_key(
+                        user_message.content,
+                        hub_id,
+                        (answering.provider, answering.name, reranking.name, checking.name),
+                        PROMPT_VERSION,
+                        record.found,
+                    )
+                    replayed = await remembered(session, memory)
 
                 async def sent_parts(parts):
                     for part in parts:
@@ -255,21 +269,28 @@ async def stream_chat_response(
                             record.first_words_ms = _ms_since(started)
                         yield await _sentence_event(session, hub_id, part)
 
-                async for text in stream_answer(
-                    answering.model,
-                    sent,
-                    history,
-                    exchanges,
-                    usage,
-                    first_token_wait=settings.answer_first_token_wait_seconds,
-                    between_tokens_wait=settings.answer_between_tokens_wait_seconds,
-                    datamarking=datamarking,
-                ):
-                    record.answer += text
-                    async for event in sent_parts(await built.add(text)):
+                if replayed is not None:
+                    # The answer remembered, sent again in the same events without the answering or checking model.
+                    replayed_into(record, replayed)
+                    async for event in sent_parts(stored_parts(replayed.parts)):
                         yield event
-                async for event in sent_parts(await built.end()):
-                    yield event
+                else:
+                    built = Answer(given, checking=checking.model, checking_limit=checking.limit)
+                    async for text in stream_answer(
+                        answering.model,
+                        sent,
+                        history,
+                        exchanges,
+                        usage,
+                        first_token_wait=settings.answer_first_token_wait_seconds,
+                        between_tokens_wait=settings.answer_between_tokens_wait_seconds,
+                        datamarking=datamarking,
+                    ):
+                        record.answer += text
+                        async for event in sent_parts(await built.add(text)):
+                            yield event
+                    async for event in sent_parts(await built.end()):
+                        yield event
             except _Unrelated:
                 # Its best sentence fits the question less than the relevance limit: "not found" before any answering
                 # model is asked.
@@ -325,7 +346,14 @@ async def stream_chat_response(
         else:
             grounded = True
             record.end = QuestionEnd.unsupported if record.invented else QuestionEnd.answered
-            content, parts = built.content, [part.stored() for part in built.parts]
+            if replayed is not None:
+                content, parts = replayed.content, replayed.parts
+            else:
+                content, parts = built.content, [part.stored() for part in built.parts]
+        # Remembered: a first question that ended answered with its sentences checked, not one given as quotes alone.
+        to_remember = (
+            memory if replayed is None and record.end is QuestionEnd.answered and not built.unchecked else None
+        )
         answer = ChatMessage(
             session_id=chat_session.id,
             role=ChatMessageRole.assistant,
@@ -345,7 +373,7 @@ async def stream_chat_response(
         # The answer is whole: it and its record are kept together, before anything more is sent, and the asker
         # leaving now cuts neither short. A failed commit keeps neither; the record is then written failed.
         with anyio.CancelScope(shield=True):
-            await _keep(session, record, started, asked_at, answer)
+            await _keep(session, record, started, asked_at, answer, to_remember)
             record_committed = True
             await session.refresh(answer)
 
@@ -446,12 +474,16 @@ async def _keep(
     started: float,
     asked_at: datetime,
     answer: ChatMessage | None = None,
+    memory: str | None = None,
 ) -> None:
-    """Commit the question record, and the answer kept with it if any, in one transaction; a failure rolls back both."""
+    """Commit the question record, and the answer kept with it if any, in one transaction; a failure rolls back both.
+    The answer is remembered under the key `memory` if given, in the same transaction."""
     record.total_ms = _ms_since(started)
     record.kept_until = asked_at + timedelta(days=await kept_days(session))
     session.add_all([record] if answer is None else [answer, record])
     try:
+        if memory is not None:
+            await remember(session, memory, record, answer.content, answer.parts)
         await session.commit()
     except Exception:
         await session.rollback()

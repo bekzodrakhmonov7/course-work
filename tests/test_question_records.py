@@ -144,10 +144,15 @@ async def test_from_a_set_of_questions_the_records_alone_give_the_answer_rate_th
     token = await login(client, "asker@example.com")
     hub_id, _ = await add_indexed_page(client, token, "Handbook", "handbook text")
     answering = client.providers.local.answering
-    # Two answered, one "not found" as it showed no quote, one "not found" in a hub with nothing in it.
-    for answer in (["Answer [1]"], ["Answer [1]."], ["The handbook does not tell."]):
+    # Two answered, one "not found" as it showed no quote, one "not found" in a hub with nothing in it. Each question
+    # is another, so that none is answered from memory.
+    for question, answer in (
+        ("handbook text", ["Answer [1]"]),
+        ("the handbook text", ["Answer [1]."]),
+        ("about the handbook text", ["The handbook does not tell."]),
+    ):
         answering.answer = answer
-        await ask(client, token, await start_session(client, token, hub_id), "handbook text")
+        await ask(client, token, await start_session(client, token, hub_id), question)
     empty = await create_hub(client, token, "Empty")
     await ask(client, token, await start_session(client, token, empty["id"]), "Anything?")
 
