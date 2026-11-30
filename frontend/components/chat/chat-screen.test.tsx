@@ -446,6 +446,27 @@ describe("ChatScreen", () => {
       expect(screen.getByRole("blockquote").textContent).toBe("A hub holds pages.");
     });
 
+    it("folds all the quotes of one sentence with its one Hide, leaving another sentence's open", async () => {
+      const { api } = renderChat({ archived: false, open: true });
+      api.state.chatReplies = quotedAnswer([
+        [
+          "Hubs hold pages and files.",
+          [1, 2],
+          [fakeQuote(1, "A hub holds pages.", { title: "Hub rules" }), fakeQuote(2, "Files stay with their page.", { title: "Files" })],
+        ],
+        ["Leave is 10 days.", [3], [fakeQuote(3, "Leave is 10 days a year.", { title: "Leave" })]],
+      ]);
+
+      await ask("What does a hub hold?");
+      const hides = await screen.findAllByRole("button", { name: /Hide/ });
+      expect(hides).toHaveLength(2);
+      fireEvent.click(hides[0]);
+
+      expect(screen.getAllByRole("blockquote").map((q) => q.textContent)).toEqual(["Leave is 10 days a year."]);
+      fireEvent.click(screen.getByRole("button", { name: /Quotes 1, 2 · Hub rules, Files/ }));
+      expect(screen.getAllByRole("blockquote")).toHaveLength(3);
+    });
+
     it("points a later sentence to a quote shown before by its number, showing the quote once", async () => {
       const { api } = renderChat({ archived: false, open: true });
       api.state.chatReplies = quotedAnswer([

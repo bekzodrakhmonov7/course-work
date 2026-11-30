@@ -84,10 +84,15 @@ function QuoteSource({ quote }: { quote: Quote }) {
   );
 }
 
-/** A quote under its sentence, open; "Hide" folds it to a chip that opens it again. */
-function InlineQuote({ quote }: { quote: Quote }) {
+/**
+ * The quotes of one sentence under it, open; the one "Hide" of the sentence, on its last quote, folds them all to a
+ * chip that opens them again.
+ */
+function SentenceQuotes({ quotes }: { quotes: Quote[] }) {
   const [open, setOpen] = useState(true);
+  if (quotes.length === 0) return null;
   if (!open) {
+    const titles = [...new Set(quotes.map((q) => q.title))].join(", ");
     return (
       <button
         type="button"
@@ -95,29 +100,38 @@ function InlineQuote({ quote }: { quote: Quote }) {
         className="ml-1 inline-flex items-center gap-1 rounded-sm bg-success-subtle px-1.5 py-0.5 align-middle text-[11px] font-medium text-success hover:brightness-95"
       >
         <Icon name="format_quote" className="text-[12px]" />
-        Quote {quote.number} · {quote.title}
+        {quotes.length === 1 ? "Quote" : "Quotes"} {quotes.map((q) => q.number).join(", ")} · {titles}
         <Icon name="expand_more" className="text-[12px]" />
       </button>
     );
   }
   return (
-    <figure className="mt-1.5 mb-1 border-l-[3px] border-success/60 bg-success-subtle/60 pl-3 pr-2 py-1.5">
-      <blockquote className="text-fg">
-        <QuoteText text={quote.content} />
-      </blockquote>
-      <figcaption className="mt-1 flex items-center gap-2">
-        <span className="text-[11px] font-semibold text-success">{quote.number}</span>
-        <QuoteSource quote={quote} />
-        <button
-          type="button"
-          onClick={() => setOpen(false)}
-          className="ml-auto inline-flex items-center gap-0.5 rounded-sm border border-success/40 bg-white px-1.5 py-0.5 text-[11px] font-medium text-success hover:bg-success-subtle"
+    <>
+      {quotes.map((quote, i) => (
+        <figure
+          key={quote.number}
+          className="mt-1.5 mb-1 border-l-[3px] border-success/60 bg-success-subtle/60 pl-3 pr-2 py-1.5"
         >
-          <Icon name="expand_less" className="text-[14px]" />
-          Hide
-        </button>
-      </figcaption>
-    </figure>
+          <blockquote className="text-fg">
+            <QuoteText text={quote.content} />
+          </blockquote>
+          <figcaption className="mt-1 flex items-center gap-2">
+            <span className="text-[11px] font-semibold text-success">{quote.number}</span>
+            <QuoteSource quote={quote} />
+            {i === quotes.length - 1 && (
+              <button
+                type="button"
+                onClick={() => setOpen(false)}
+                className="ml-auto inline-flex items-center gap-0.5 rounded-sm border border-success/40 bg-white px-1.5 py-0.5 text-[11px] font-medium text-success hover:bg-success-subtle"
+              >
+                <Icon name="expand_less" className="text-[14px]" />
+                Hide
+              </button>
+            )}
+          </figcaption>
+        </figure>
+      ))}
+    </>
   );
 }
 
@@ -169,9 +183,7 @@ export function AnswerParts({ parts, streaming }: { parts: AnswerPart[]; streami
           return (
             <div key={i}>
               {first && <p className="text-[11px] italic text-fg-subtle">{UNCHECKED_ANSWER_NOTE}</p>}
-              {part.quotes.map((quote) => (
-                <InlineQuote key={quote.number} quote={quote} />
-              ))}
+              <SentenceQuotes quotes={part.quotes} />
             </div>
           );
         }
@@ -181,9 +193,7 @@ export function AnswerParts({ parts, streaming }: { parts: AnswerPart[]; streami
           return (
             <div key={i}>
               <p className="text-[11px] italic text-fg-subtle">{REMOVED_SENTENCE_NOTE}</p>
-              {part.quotes.map((quote) => (
-                <InlineQuote key={quote.number} quote={quote} />
-              ))}
+              <SentenceQuotes quotes={part.quotes} />
             </div>
           );
         }
@@ -196,9 +206,7 @@ export function AnswerParts({ parts, streaming }: { parts: AnswerPart[]; streami
               .map((n) => (
                 <EarlierQuote key={n} number={n} />
               ))}
-            {part.quotes.map((quote) => (
-              <InlineQuote key={quote.number} quote={quote} />
-            ))}
+            <SentenceQuotes quotes={part.quotes} />
           </div>
         );
       })}
