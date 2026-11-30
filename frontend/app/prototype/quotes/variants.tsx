@@ -214,8 +214,13 @@ function InlineQuote({ quote, open }: { quote: Quote; open: boolean }) {
       <figcaption className="mt-1 flex items-center gap-2">
         <PageLink title={quote.passage.pageTitle} version={quote.passage.version} />
         {!open && (
-          <button type="button" onClick={() => setExpanded(false)} className="text-[11px] text-fg-muted hover:underline">
-            Hide
+          <button
+            type="button"
+            onClick={() => setExpanded(false)}
+            className="ml-auto inline-flex items-center gap-0.5 rounded-sm border border-success/40 bg-white px-1.5 py-0.5 text-[11px] font-medium text-success hover:bg-success-subtle"
+          >
+            <Icon name="expand_less" className="text-[14px]" />
+            Hide quote
           </button>
         )}
       </figcaption>
