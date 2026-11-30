@@ -76,9 +76,9 @@ def below_the_relevance_limit(best: float | None, limit: float) -> bool:
     return best is None or best < limit
 
 
-# A passage number as the prompt teaches it, `[2]`.
-# A fenced code block (to its closing fence or the end), an inline code span, or a passage number; a number in code is
-# never a passage number, as the frontend, which reads the markdown, does not link it.
+# A quote number as the prompt teaches it, `[2]`.
+# A fenced code block (to its closing fence or the end), an inline code span, or a quote number; a number in code is
+# never a quote number, as the frontend, which reads the markdown, does not link it.
 _CODE_OR_NUMBER = re.compile(
     r"(?ms:^[ \t]*(?P<fence>`{3,}|~{3,}).*?(?:^[ \t]*(?P=fence)|\Z))"
     r"|(?s:(?P<tick>`+)[^`].*?(?P=tick))"
@@ -86,30 +86,20 @@ _CODE_OR_NUMBER = re.compile(
 )
 
 
-class PassageNumbers(NamedTuple):
-    """The numbers in square brackets outside code in an answer."""
+class QuoteNumbers(NamedTuple):
+    """The numbers in square brackets outside code in a sentence of an answer."""
 
-    # The numbers of the passages the answer names, each once and in order.
+    # The quote numbers it names, each once and in the order written.
     named: list[int]
-    # The numbers that match no passage given, in order and each once (GLOSSARY "Invented passage number").
+    # The numbers that match no sentence given, in order and each once (GLOSSARY "Invented quote number").
     invented: list[int]
 
 
-def passage_numbers(answer: str, given: int) -> PassageNumbers:
-    """The numbers in square brackets outside code in `answer`, which was given passages 1 to `given`: those naming a
-    passage and those invented."""
-    numbers = [int(m["n"]) for m in _CODE_OR_NUMBER.finditer(answer) if m["n"]]
-    return PassageNumbers(
-        named=sorted({n for n in numbers if 1 <= n <= given}),
-        invented=list(dict.fromkeys(n for n in numbers if not 1 <= n <= given)),
-    )
-
-
-def quote_numbers(sentence: str, given: int) -> PassageNumbers:
+def quote_numbers(sentence: str, given: int) -> QuoteNumbers:
     """The numbers in square brackets outside code in `sentence` of an answer given sentences 1 to `given`: the quote
     numbers it names, each once and in the order written, and its invented quote numbers (GLOSSARY "Quote number")."""
     numbers = [int(m["n"]) for m in _CODE_OR_NUMBER.finditer(sentence) if m["n"]]
-    return PassageNumbers(
+    return QuoteNumbers(
         named=list(dict.fromkeys(n for n in numbers if 1 <= n <= given)),
         invented=list(dict.fromkeys(n for n in numbers if not 1 <= n <= given)),
     )

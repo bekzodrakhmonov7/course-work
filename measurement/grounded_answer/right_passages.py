@@ -28,7 +28,7 @@ from uuid import UUID
 from course_work.models import Hub, QuestionEnd, QuestionRecord, User
 from course_work.services.ai.factory import Use, build_client
 from course_work.services.ai.model_giver import ModelGiver
-from course_work.services.rag.ai_retrieval import passage_numbers
+from course_work.services.rag.ai_retrieval import quote_numbers
 from measurement.not_found import whole_way
 from measurement.word_search import (
     PROVIDER,
@@ -107,7 +107,7 @@ def report(results: list[Asked], limit: float | None) -> str:
         lines += ["", f"{a.question.question} (the answer is in {where})", f"  {_end(a.record)}"]
         for sentence in _sentences(a.record.answer):
             lines.append(f"  {sentence}")
-            named = passage_numbers(sentence, len(a.given)).named
+            named = sorted(quote_numbers(sentence, len(a.given)).named)
             lines += [f"      [{n}] {' '.join(a.given[n - 1].split())}" for n in named]
     return "\n".join(lines)
 

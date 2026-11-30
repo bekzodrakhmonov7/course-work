@@ -727,8 +727,8 @@ class QuestionEnd(str, enum.Enum):
     """How a question ended."""
 
     answered = "answered"
-    # Answered, the answer whole, but naming an invented passage number (GLOSSARY "Invented passage number"); the
-    # asker sees it as answered. A stopped or failed answer ends so whatever numbers it holds.
+    # Answered, the answer whole, but naming an invented quote number (GLOSSARY "Invented quote number"); the asker
+    # sees it as answered. A stopped or failed answer ends so whatever numbers it holds.
     unsupported = "unsupported"
     # The hub's content does not answer it; the record keeps the reason.
     not_found = "not_found"
