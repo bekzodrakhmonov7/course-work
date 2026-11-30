@@ -1,9 +1,10 @@
 """Faithfulness with Ragas, the judge being Claude Opus 5.5 (decision A2): of the first run's answers that did not end
 "not found", how far each answer's claims are supported by the texts of the passages given to the model (passages.py),
-and their mean (Table 12: mean faithfulness >= 0.85; the author, 25 November 2026).
+and their mean (Table 12: mean faithfulness >= 0.85; the author, 25 November 2026). The claims of an answer built from
+quotes are its verified sentences alone: its quotes are the documentation's words and its notes the wiki's.
 
 Not judged, listed and counted: answers that ended failed or stopped, answers without a question record (no
-contexts), and answers a passage text of which was not read. A NaN of the judge is left out of the mean and listed.
+contexts), answers a passage text of which was not read, and answers without a verified sentence. A NaN of the judge is left out of the mean and listed.
 
 Ragas is not a dependency of the project: its libraries would change those of the wiki's runtime (it holds `rich` and
 `jiter` below the versions the wiki locks). The command that judges is run with it added for that run alone:
@@ -21,7 +22,7 @@ from evaluation.harness.passages import contexts_of
 
 JUDGE = "claude-opus-5-5"
 CRITERION = 0.85
-NOT_JUDGED = ("failed", "stopped", "record_missing", "refused", "error", "passages_not_read")
+NOT_JUDGED = ("failed", "stopped", "record_missing", "refused", "error", "passages_not_read", "no_verified_sentence")
 
 # (question, answer, the texts of the passages given) -> the answer's faithfulness, 0 to 1.
 Judge = Callable[[str, str, list[str]], float]
@@ -37,8 +38,9 @@ def faithfulness(
         if answer.get("end") == "not_found":
             continue
         contexts, not_read = contexts_of(answer, texts)
-        reason = _not_judged(answer, not_read)
-        score = None if reason else judge(answer["question"], answer.get("answer") or "", contexts)
+        claims = _claims(answer)
+        reason = _not_judged(answer, not_read) or (None if claims else "no_verified_sentence")
+        score = None if reason else judge(answer["question"], claims, contexts)
         rows.append(
             {
                 "id": answer["id"],
@@ -65,6 +67,14 @@ def faithfulness(
         "verdict": "no answers" if value is None else "met" if value >= CRITERION else "not met",
     }
     return rows, summary
+
+
+def _claims(answer: dict) -> str:
+    """What of `answer` is judged: its verified sentences joined; the answer as streamed for one kept before answers
+    were built from quotes."""
+    if "parts" not in answer:
+        return answer.get("answer") or ""
+    return " ".join(part["text"] for part in answer["parts"] if part["kind"] == "verified")
 
 
 def _not_judged(answer: dict, not_read: list[str]) -> str | None:

@@ -81,6 +81,37 @@ def test_a_nan_from_the_judge_is_left_out_of_the_mean_and_listed():
     assert summary["verdict"] == "met"
 
 
+def test_an_answer_built_from_quotes_is_judged_by_its_verified_sentences_alone_not_its_quotes_or_notes():
+    asked = []
+
+    def judge(question, response, contexts):
+        asked.append(response)
+        return 1.0
+
+    quote = {"number": 1, "content": "One.", "title": "Page"}
+    parts = [
+        {"kind": "verified", "text": "First.", "quote_numbers": [1], "quotes": [quote]},
+        {"kind": "removed", "quotes": [{**quote, "number": 2}]},
+        {"kind": "verified", "text": "Second.", "quote_numbers": [1], "quotes": []},
+    ]
+    seen = "First.\n> [1] One. (Page)\nSummary sentence removed.\n> [2] One. (Page)\nSecond."
+
+    faithfulness([answer("Q01", answer=seen, parts=parts)], TEXTS, judge=judge, named={})
+
+    assert asked == ["First. Second."]
+
+
+def test_an_answer_without_a_verified_sentence_is_not_judged_but_listed():
+    parts = [{"kind": "removed", "quotes": [{"number": 1, "content": "One.", "title": "Page"}]}]
+
+    rows, summary = faithfulness(
+        [answer("Q01", parts=parts)], TEXTS, judge=lambda *a: pytest.fail("not to be judged"), named={}
+    )
+
+    assert summary["not_judged"] == {"no_verified_sentence": ["Q01"]}
+    assert rows[0]["faithfulness"] is None
+
+
 def test_the_judge_environment_is_its_exact_package_list_and_the_judge():
     written = judge_environment()
     assert written.startswith(f"judge = {JUDGE}\n")
