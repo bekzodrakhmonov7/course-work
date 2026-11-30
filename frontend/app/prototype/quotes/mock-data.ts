@@ -174,6 +174,91 @@ const budgetUnused: Passage = {
   ],
 };
 
+// Q21 (P2-03 v2): the answer is 15 working days; the local model's kind of error is another value, here 14 days.
+const goalsProbation: Passage = {
+  number: 1,
+  pageTitle: "Probation and first goals",
+  hubName: "People & Workplace",
+  version: 2,
+  sentences: [
+    { id: "1.1", text: "Every new employment contract at Kestrava starts with a probation period of three months." },
+    { id: "1.2", text: "It gives you and the company time to see whether the work and the team suit you." },
+  ],
+};
+
+const goalsFirst: Passage = {
+  number: 2,
+  pageTitle: "Probation and first goals",
+  hubName: "People & Workplace",
+  version: 2,
+  sentences: [
+    {
+      id: "2.1",
+      text: "You agree your first goals with your manager within 15 working days of your first working day.",
+    },
+    {
+      id: "2.2",
+      text: "Use the template attached to this page and save the filled-in copy in your folder in the Laikas portal.",
+    },
+    { id: "2.3", text: "Good first goals describe something you will finish, not only something you will learn." },
+  ],
+};
+
+const goalsHalfway: Passage = {
+  number: 3,
+  pageTitle: "Probation and first goals",
+  hubName: "People & Workplace",
+  version: 2,
+  sentences: [
+    { id: "3.1", text: "Halfway through probation, in your seventh week, you and your manager meet for an hour." },
+    {
+      id: "3.2",
+      text: "You look at the goals together, say what helps and what is in the way, and change the goals if the work has changed.",
+    },
+  ],
+};
+
+/** The exchange the arrival variants (V5–V7) animate. */
+export const GOALS: Exchange = {
+  key: "goals",
+  label: "Goals (14 days)",
+  hubName: "People & Workplace",
+  question: "How soon after I start do I have to agree my first goals with my manager?",
+  modelLabel: MODEL,
+  end: "answered",
+  passages: [goalsProbation, goalsFirst, goalsHalfway],
+  // In the reranker's order; the last one is found but referenced by no sentence.
+  quoteIds: ["2.1", "2.2", "2.3", "3.1", "3.2", "1.1"],
+  summary: [
+    {
+      text: "You agree your first goals with your manager within 14 days of starting.",
+      quotes: [1],
+      supported: false,
+      failure: "14 is not in Quote 1, which says 15 working days.",
+    },
+    {
+      text: "Use the template attached to the page and keep the filled-in copy in your folder in the Laikas portal.",
+      quotes: [2],
+      supported: true,
+    },
+    {
+      text: "The goals should name something you will finish, not just something you will learn.",
+      quotes: [3],
+      supported: true,
+    },
+    {
+      text: "Halfway through probation, in your seventh week, you go through the goals with your manager and change them if the work has changed.",
+      quotes: [4, 5],
+      supported: true,
+    },
+  ],
+  baseline:
+    "You agree your first goals with your manager within **14 days** of starting [2]. Use the template attached to " +
+    "the page and keep the filled-in copy in your folder in the Laikas portal [2]. The goals should name something " +
+    "you will finish, not just something you will learn [2]. Halfway through probation, in your seventh week, you go " +
+    "through the goals with your manager and change them if the work has changed [3].",
+};
+
 export const EXCHANGES: Exchange[] = [
   {
     key: "sev2",
@@ -255,6 +340,7 @@ export const EXCHANGES: Exchange[] = [
     summary: null,
     baseline: 'I couldn\'t find an answer to this in the "People & Workplace" hub.',
   },
+  GOALS,
 ];
 
 /** The Quotes of an exchange, numbered in the order the model picked them. */

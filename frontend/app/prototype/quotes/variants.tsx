@@ -21,7 +21,7 @@ export interface VariantProps {
 
 const NOT_FOUND_ICON = "search_off";
 
-function NotFound({ exchange }: { exchange: Exchange }) {
+export function NotFound({ exchange }: { exchange: Exchange }) {
   return (
     <div className="flex items-start gap-2 text-fg">
       <Icon name={NOT_FOUND_ICON} className="text-[18px] text-fg-muted mt-0.5" />
@@ -30,7 +30,7 @@ function NotFound({ exchange }: { exchange: Exchange }) {
   );
 }
 
-function AiBadge({ children = "Written by AI · may be wrong" }: { children?: ReactNode }) {
+export function AiBadge({ children = "Written by AI · may be wrong" }: { children?: ReactNode }) {
   return (
     <span className="inline-flex items-center gap-1 rounded-sm bg-surface-muted px-1.5 py-0.5 text-[11px] font-medium text-fg-muted">
       <Icon name="auto_awesome" className="text-[12px]" />
@@ -191,7 +191,8 @@ export function V0Baseline({ exchange }: VariantProps) {
 
 // ---------- V1 Inline quotes: each sentence followed by its Quote ----------
 
-function InlineQuote({ quote, open }: { quote: Quote; open: boolean }) {
+/** A Quote under its sentence: open, with "Hide" to fold it into a chip, or folded, opening on a click. */
+export function InlineQuote({ quote, open }: { quote: Quote; open: boolean }) {
   const [expanded, setExpanded] = useState(open);
   if (!expanded) {
     return (
@@ -213,18 +214,53 @@ function InlineQuote({ quote, open }: { quote: Quote; open: boolean }) {
       </blockquote>
       <figcaption className="mt-1 flex items-center gap-2">
         <PageLink title={quote.passage.pageTitle} version={quote.passage.version} />
-        {!open && (
-          <button
-            type="button"
-            onClick={() => setExpanded(false)}
-            className="ml-auto inline-flex items-center gap-0.5 rounded-sm border border-success/40 bg-white px-1.5 py-0.5 text-[11px] font-medium text-success hover:bg-success-subtle"
-          >
-            <Icon name="expand_less" className="text-[14px]" />
-            Hide
-          </button>
-        )}
+        <button
+          type="button"
+          onClick={() => setExpanded(false)}
+          className="ml-auto inline-flex items-center gap-0.5 rounded-sm border border-success/40 bg-white px-1.5 py-0.5 text-[11px] font-medium text-success hover:bg-success-subtle"
+        >
+          <Icon name="expand_less" className="text-[14px]" />
+          Hide
+        </button>
       </figcaption>
     </figure>
+  );
+}
+
+export const REMOVED_SENTENCE_NOTE = "Summary sentence removed: not confirmed by the documentation.";
+
+/**
+ * One summary sentence with its Quotes under it. A sentence that failed the check is either marked, or its text is
+ * removed and its Quotes stay on their own, with or without a subtle note.
+ */
+export function SentenceBlock({
+  sentence,
+  quotes,
+  open,
+  failed,
+  note = true,
+}: {
+  sentence: SummarySentence;
+  quotes: Quote[];
+  open: boolean;
+  failed: VariantProps["failed"];
+  note?: boolean;
+}) {
+  const own = sentence.quotes.map((n) => quotes[n - 1]);
+  const removed = !sentence.supported && failed === "remove";
+  return (
+    <div>
+      {removed ? (
+        note && <p className="text-[11px] italic text-fg-subtle">{REMOVED_SENTENCE_NOTE}</p>
+      ) : sentence.supported ? (
+        <span className="text-fg">{sentence.text}</span>
+      ) : (
+        <FailedSentence s={sentence} />
+      )}
+      {own.map((q) => (
+        <InlineQuote key={q.number} quote={q} open={open} />
+      ))}
+    </div>
   );
 }
 
@@ -241,18 +277,12 @@ export function V1Inline({ exchange, quotesOpen, failed }: VariantProps) {
       </div>
     );
   }
-  const { shown, removed } = visibleSummary(exchange.summary, failed);
   return (
     <div className="space-y-2">
       <AiBadge>Summary written by AI · each sentence checked against the Quote under it</AiBadge>
-      {shown.map((s, i) => (
-        <div key={i}>
-          {s.supported ? <span className="text-fg">{s.text}</span> : <FailedSentence s={s} />}
-          {!quotesOpen && s.quotes.map((n) => <InlineQuote key={`${n}-c`} quote={quotes[n - 1]} open={false} />)}
-          {quotesOpen && s.quotes.map((n) => <InlineQuote key={`${n}-o`} quote={quotes[n - 1]} open />)}
-        </div>
+      {exchange.summary.map((s, i) => (
+        <SentenceBlock key={i} sentence={s} quotes={quotes} open={quotesOpen} failed={failed} />
       ))}
-      {failed === "remove" && removed > 0 && <RemovedNote count={removed} />}
     </div>
   );
 }
