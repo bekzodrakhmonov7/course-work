@@ -678,6 +678,14 @@ class QuestionRecordPublic(BaseModel):
     found: list[FoundPassagePublic]
     named: list[int]
     invented: list[int]
+    # Each `{"number", "text", "version_id", "page_id", "attachment_id"}`; None before answers were built from quotes.
+    quotes: list[dict] | None
+    # Each `{"text", "quote_numbers", "reason", "probability"}`; None before sentences were removed.
+    removed: list[dict] | None
+    reranking_scores: list[float] | None
+    reranking_model: str | None
+    checking_model: str | None
+    from_memory: bool
 
 
 class QuestionRecordsPage(BaseModel):

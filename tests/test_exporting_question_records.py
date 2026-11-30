@@ -16,6 +16,7 @@ from course_work.models import QuestionRecord, User
 from tests.api import WikiClient, add_system_administrator, add_user, auth_header, security_events, signed_in
 from tests.hubs import add_member, create_hub
 from tests.test_archiving_hubs import archive
+from tests.test_chat import start_session
 from tests.test_not_found import ask, handbook
 from tests.test_reading_question_records import seed
 
@@ -39,6 +40,12 @@ FIELDS = [
     "found",
     "named",
     "invented",
+    "quotes",
+    "removed",
+    "reranking_scores",
+    "reranking_model",
+    "checking_model",
+    "from_memory",
 ]
 
 
@@ -101,6 +108,39 @@ async def test_the_export_has_the_fields_of_the_screen_and_no_asker_session_nor_
     assert json.loads(as_csv["named"]) == as_json["named"] == [1]
     assert json.loads(as_csv["invented"]) == as_json["invented"] == []
     assert as_csv["total_ms"] == str(as_json["total_ms"])
+    # What the answer was built from: the quotes shown, the sentences removed, how the sentences given fitted the
+    # question, the reranking and checking models, and whether it was given again from memory.
+    assert [(q["number"], q["text"]) for q in as_json["quotes"]] == [(1, "handbook text")]
+    assert json.loads(as_csv["quotes"]) == as_json["quotes"]
+    assert json.loads(as_csv["removed"]) == as_json["removed"] == []
+    assert len(as_json["reranking_scores"]) == 1
+    assert json.loads(as_csv["reranking_scores"]) == as_json["reranking_scores"]
+    assert as_csv["reranking_model"] == as_json["reranking_model"] == "fake-reranking"
+    assert as_csv["checking_model"] == as_json["checking_model"] == "fake-checking"
+    assert (as_json["from_memory"], as_csv["from_memory"]) == (False, "False")
+
+
+async def test_the_export_keeps_each_removed_sentence_with_its_reason_and_probability(client: WikiClient):
+    token, hub_id, session_id = await handbook(client)
+    client.providers.checking.table = {("handbook text", "The handbook says otherwise."): 0.2}
+    await ask(client, token, session_id, "handbook", ["The handbook says otherwise [1]. It says [9]."])
+
+    [as_json] = (await export(client, hub_id, auth_header(token), "json")).json()
+
+    assert as_json["removed"] == [
+        {"text": "The handbook says otherwise.", "quote_numbers": [1], "reason": "checking", "probability": 0.2}
+    ]
+    assert as_json["invented"] == [9]
+
+
+async def test_an_answer_given_again_from_memory_is_exported_so(client: WikiClient):
+    token, hub_id, session_id = await handbook(client)
+    await ask(client, token, session_id, "handbook", ["The handbook says so [1]."])
+    await ask(client, token, await start_session(client, token, hub_id), "handbook", ["Other words [1]."])
+
+    exported = (await export(client, hub_id, auth_header(token), "json")).json()
+
+    assert sorted(r["from_memory"] for r in exported) == [False, True]
 
 
 async def test_the_download_names_a_file_and_a_wrong_format_is_refused(client: WikiClient):

@@ -71,6 +71,15 @@ class ServedRecord:
     found: list[FoundPassage]
     named: list[int]
     invented: list[int]
+    # What an answer built from quotes was built from, as the record keeps it (`QuestionRecord`): the quotes shown, the
+    # sentences removed with why and the checking model's probability, the reranking model's scores of the sentences
+    # given, the reranking and checking models, and whether the answer was given again from memory.
+    quotes: list[dict] | None
+    removed: list[dict] | None
+    reranking_scores: list[float] | None
+    reranking_model: str | None
+    checking_model: str | None
+    from_memory: bool
 
 
 @dataclass(frozen=True)
@@ -177,6 +186,12 @@ def _served(record: QuestionRecord, pages: dict, attachments: dict) -> ServedRec
         found=[_passage(p, pages, attachments) for p in record.found],
         named=list(record.named),
         invented=list(record.invented),
+        quotes=record.quotes,
+        removed=record.removed,
+        reranking_scores=record.reranking_scores,
+        reranking_model=record.reranking_model,
+        checking_model=record.checking_model,
+        from_memory=record.from_memory,
     )
 
 

@@ -353,6 +353,12 @@ export function fakeQuestionRecord(overrides: Partial<QuestionRecordPublic> = {}
     found: [],
     named: [],
     invented: [],
+    quotes: [],
+    removed: [],
+    reranking_scores: [],
+    reranking_model: "local-reranking",
+    checking_model: "local-checking",
+    from_memory: false,
     ...overrides,
   };
 }
@@ -361,7 +367,15 @@ export function fakeQuestionRecord(overrides: Partial<QuestionRecordPublic> = {}
 function recordsAsCsv(records: QuestionRecordPublic[]): string {
   const fields = Object.keys(fakeQuestionRecord()) as (keyof QuestionRecordPublic)[];
   const cell = (value: unknown) => {
-    const raw = value === null ? "" : Array.isArray(value) ? JSON.stringify(value) : String(value);
+    // A list as JSON text; a truth value as Python writes it, as the server does.
+    const raw =
+      value === null
+        ? ""
+        : Array.isArray(value)
+          ? JSON.stringify(value)
+          : typeof value === "boolean"
+            ? (value ? "True" : "False")
+            : String(value);
     // A text a spreadsheet would run as a formula goes after an apostrophe, as the server writes it.
     const text = typeof value === "string" && /^[=+\-@\t\r]/.test(value) ? `'${raw}` : raw;
     return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;

@@ -114,6 +114,12 @@ async def test_neither_the_asker_nor_the_chat_session_nor_a_time_of_day_is_serve
         "found",
         "named",
         "invented",
+        "quotes",
+        "removed",
+        "reranking_scores",
+        "reranking_model",
+        "checking_model",
+        "from_memory",
     }
     assert "T" not in record["asked_on"] and ":" not in record["asked_on"]
     assert session_id not in str(record)

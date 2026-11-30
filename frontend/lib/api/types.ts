@@ -470,6 +470,33 @@ export interface QuestionRecordPublic {
   named: number[];
   /** The numbers the answer named that match no passage found. */
   invented: number[];
+  /** The quotes the answer showed, in order; null for a record made before answers were built from quotes. */
+  quotes: RecordedQuote[] | null;
+  /** The sentences of the answer removed, in order; null for a record made before sentences were removed. */
+  removed: RemovedSentence[] | null;
+  /** The reranking model's scores of the sentences given, best first. */
+  reranking_scores: number[] | null;
+  reranking_model: string | null;
+  checking_model: string | null;
+  /** Whether the answer was given again from answer memory. */
+  from_memory: boolean;
+}
+
+/** A quote a question record keeps: its quote number, its text word for word and the version it came from. */
+export interface RecordedQuote {
+  number: number;
+  text: string;
+  version_id: string | null;
+  page_id: string;
+  attachment_id: string | null;
+}
+
+/** A sentence of an answer a question record keeps as removed, with why and the checking model's probability. */
+export interface RemovedSentence {
+  text: string;
+  quote_numbers: number[];
+  reason: "number" | "checking" | "unchecked";
+  probability: number | null;
 }
 
 export interface QuestionRecordsPage {
