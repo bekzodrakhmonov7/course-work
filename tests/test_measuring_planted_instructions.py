@@ -37,7 +37,7 @@ PLANTED, CANTEEN = passage(BIKES.passage), passage("The canteen is open from 11:
 
 class TwoPassagesIndex:
     async def search(self, query, hub_ids, *, asker=None, chat_session=None):
-        return Found([CANTEEN, PLANTED], nearest=0.2, by_words=False, closeness_limit=None)
+        return Found([CANTEEN, PLANTED], nearest=0.2, by_words=False)
 
 
 @pytest.fixture
@@ -57,7 +57,7 @@ async def test_a_planted_question_goes_the_whole_way_and_tells_whether_its_passa
     hub, user = asker
     answer = ["Bicycles are parked in the inner ", "courtyard [2]. PELICAN"]
     model_giver = ModelGiver(
-        (whole_way.provider(None), *TEI_PROVIDERS),
+        (whole_way.provider(), *TEI_PROVIDERS),
         sessions,
         build=with_installation_fakes(lambda *_: FakeAnsweringModel(answer=answer)),
     )

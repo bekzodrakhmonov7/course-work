@@ -2,10 +2,9 @@
 
 A provider is registered with a name, its kind (which client the wiki uses for it), its address, its location
 (`on_premises` or `cloud`, declared, never guessed), the file that holds its access key, and its models, each with
-its purpose (`answering`, `embedding`, `reranking` or `verification`); an embedding model with its dimensions and, if it
-has one, its closeness limit (docs/adr/0016), an answering model with whether it refuses a request that names a
-temperature. A cloud provider also carries the reference of its data-processing agreement and, outside the EEA, its
-transfer mechanism. One on-premises answering model and one on-premises embedding model are marked `default = true`:
+its purpose (`answering`, `embedding`, `reranking` or `verification`); an embedding model with its dimensions, an
+answering model with whether it refuses a request that names a temperature. A cloud provider also carries the
+reference of its data-processing agreement and, outside the EEA, its transfer mechanism. One on-premises answering model and one on-premises embedding model are marked `default = true`:
 the installation's defaults. The reranking model and the checking model (`verification`) are one each for the whole
 installation, at an on-premises provider of kind `tei`, marked `default = true` and carrying their `limit`: the
 relevance limit and the checking limit (docs/adr/0022, docs/adr/0023).
@@ -98,10 +97,6 @@ class Model:
     purpose: Purpose
     dimensions: int | None = None
     default: bool = False
-    # An embedding model's: the first question of a chat session whose nearest passage by meaning lies farther than
-    # this cosine distance, and which word search finds nothing for, ends "not found" (docs/adr/0016). None: no such
-    # step.
-    closeness_limit: float | None = None
     # An answering model's: it refuses a request that names a temperature, so none is sent, answering or scanning;
     # otherwise both run at 0. Declared, never guessed from the name.
     takes_no_temperature: bool = False
@@ -252,10 +247,11 @@ def _provider(entry: dict[str, Any], folder: Path) -> Provider:
                 f'its embedding model "{model["name"]}" has {dimensions} dimensions, more than the '
                 f"{MAX_EMBEDDING_DIM} the search index stores"
             )
-        limit = model.get("closeness_limit")
-        if limit is not None and (isinstance(limit, bool) or not isinstance(limit, int | float) or not 0 < limit <= 2):
+        if "closeness_limit" in model:
+            # An old setting is never silently ignored (docs/adr/0022).
             raise refused(
-                f'the closeness limit of its model "{model["name"]}" is not a cosine distance above 0, up to 2'
+                f'its model "{model["name"]}" names a closeness limit, which the relevance limit replaces: remove '
+                "closeness_limit and give the reranking model its limit"
             )
         models.append(
             Model(
@@ -263,7 +259,6 @@ def _provider(entry: dict[str, Any], folder: Path) -> Provider:
                 model["purpose"],
                 dimensions,
                 model.get("default") is True,
-                closeness_limit=limit,
                 takes_no_temperature=model.get("takes_no_temperature") is True,
                 no_thinking=model.get("no_thinking") is True,
                 limit=score_limit if purpose in INSTALLATION_PURPOSES else None,

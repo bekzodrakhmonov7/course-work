@@ -26,7 +26,7 @@ import sys
 import tomllib
 from collections import defaultdict
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from uuid import UUID
 
@@ -174,9 +174,26 @@ def report(results: list[tuple[Question, dict[str, bool]]]) -> str:
     return "\n".join(lines)
 
 
+def with_relevance_limit(limit: float | None) -> tuple[Provider, ...]:
+    """`TEI_PROVIDERS`, the reranking model's relevance limit being `limit`; None for none (a limit of 0, below which
+    no score lies)."""
+
+    def limited(model: Model) -> Model:
+        return replace(model, limit=limit or 0.0) if model.purpose == "reranking" else model
+
+    return tuple(replace(p, models=tuple(map(limited, p.models))) for p in TEI_PROVIDERS)
+
+
 @asynccontextmanager
 async def indexed_corpus(
-    model, database: str, *, provider: Provider = PROVIDER, answering=None, documents=None, storage=None
+    model,
+    database: str,
+    *,
+    provider: Provider = PROVIDER,
+    answering=None,
+    documents=None,
+    storage=None,
+    relevance_limit: float | None = None,
 ):
     """The corpus as one hub, indexed with `model`, in the scratch database `database` made here and dropped after.
 
@@ -184,8 +201,9 @@ async def indexed_corpus(
     attachment the caller adds.
 
     The hub's models are the defaults of `provider`: `model` is its embedding model's client, `answering` its answering
-    model's, if any. Yields the search index, the module that gives the hub's models, the database's session factory,
-    the hub and the corpus documents as its pages (by name).
+    model's, if any. The reranking model has the relevance limit `relevance_limit`; None for none, so that no question
+    ends before the answering model. Yields the search index, the module that gives the hub's models, the database's
+    session factory, the hub and the corpus documents as its pages (by name).
     """
     # As the superuser: it makes and drops a database of its own, built from the models, not the migrations, so no
     # database account's rules hold in it. A measurement is not a test of the rules (tests/test_database_accounts.py).
@@ -207,7 +225,7 @@ async def indexed_corpus(
                 return build_client(given, name, use)
             return model if use is Use.embedding else answering
 
-        model_giver = ModelGiver((provider, *TEI_PROVIDERS), sessions, build=build)
+        model_giver = ModelGiver((provider, *with_relevance_limit(relevance_limit)), sessions, build=build)
         index = SearchIndex(
             session_factory=sessions, extractor=DoclingExtractor(), model_giver=model_giver, storage=storage
         )

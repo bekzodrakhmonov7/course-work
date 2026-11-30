@@ -11,12 +11,9 @@ from sqlalchemy import select
 
 from course_work.models import QuestionRecord
 from course_work.services.rag.ai_retrieval import datamarked
-from tests.api import WikiClient, add_first_system_administrator, auth_header, login, run_the_worker, token_of
+from tests.api import WikiClient, add_first_system_administrator, auth_header, login
 from tests.hubs import create_hub
-from tests.test_a_hubs_model_policy import CLOUD_EMBEDDING
 from tests.test_chat import add_indexed_page, sse_events, start_session
-from tests.test_every_model_is_asked_of_one_module import ask as ask_in
-from tests.test_index_status import Hub, _hub
 
 SENTENCE = 'I couldn\'t find an answer to this in the "Handbook hub" hub.'
 
@@ -139,90 +136,85 @@ async def test_a_later_request_about_an_earlier_answer_goes_to_the_model_with_th
     ]
 
 
-# ---------- the closeness limit: the first step, without the model (docs/adr/0016) ----------
-# The fake embedding gives equal texts equal vectors and others vectors far apart, so a question that is not the
-# page's own text lies farther than 0.01 from it and within 2, the largest cosine distance.
+# ---------- the relevance limit: "not found" before the model (docs/adr/0022) ----------
+# The fake reranking model scores every sentence alike, 1.0 unless a test says otherwise; the relevance limit of the
+# tests' reranking model is 0.5.
 
-FAR = 0.01
-EVERYTHING_IS_NEAR = 2.0
-
-
-def closeness_limit(client: WikiClient, limit: float | None):
-    client.providers.set_closeness_limit(limit)
+BELOW = 0.1
 
 
-async def test_a_first_question_far_from_every_passage_and_sharing_no_word_ends_unrelated_without_the_model(
-    client: WikiClient
+def below_the_relevance_limit(client: WikiClient):
+    """As a reranking model that scores every sentence of the hub below the relevance limit."""
+    client.providers.reranking.otherwise = BELOW
+
+
+async def test_a_first_question_whose_best_sentence_scores_below_the_relevance_limit_ends_unrelated_without_the_model(
+    client: WikiClient,
 ):
-    closeness_limit(client, FAR)
+    below_the_relevance_limit(client)
     token, _, session_id = await handbook(client)
 
-    events, given = await ask(client, token, session_id, "What about holidays?", ["Holidays are..."])
+    events, given = await ask(client, token, session_id, "What about holidays?", ["Holidays are [1]."])
 
     assert given == []
     assert [(e["type"], e["content"]) for e in events] == [("not_found", SENTENCE), ("done", None)]
     assert (await stored(client, token, session_id))[1] == ("assistant", SENTENCE, [])
     [record] = await records(client)
     assert (record.end, record.reason, record.model, record.answer) == ("not_found", "unrelated", None, SENTENCE)
-    [found] = record.found
-    assert found["distance"] > FAR and (found["meaning_place"], found["word_place"]) == (1, None)
+    assert (record.reranking_model, record.reranking_scores) == ("fake-reranking", [BELOW])
 
 
-@pytest.mark.parametrize(
-    ("question", "limit"),
-    [
-        ("Holidays in the handbook?", FAR),
-        ("What about holidays?", EVERYTHING_IS_NEAR),
-        ("What about holidays?", None),
-    ],
-    ids=["far, but word search found a passage", "within the limit", "no limit"],
-)
-async def test_a_first_question_the_limit_does_not_end_goes_to_the_model(
-    client: WikiClient, question: str, limit: float | None
+@pytest.mark.parametrize("score", [0.5, 0.9], ids=["at the limit", "above the limit"])
+async def test_a_first_question_whose_best_sentence_reaches_the_relevance_limit_goes_to_the_model(
+    client: WikiClient, score: float
 ):
-    closeness_limit(client, limit)
+    client.providers.reranking.otherwise = score
     token, _, session_id = await handbook(client)
 
-    events, given = await ask(client, token, session_id, question, ["The handbook is text [1]."])
+    events, given = await ask(client, token, session_id, "What about holidays?", ["The handbook is text [1]."])
 
     assert len(given) == 1
     assert [e["type"] for e in events] == ["sentence", "done"]
 
 
-async def test_a_later_question_of_the_session_is_never_ended_by_the_limit(client: WikiClient):
-    closeness_limit(client, FAR)
-    token, _, session_id = await handbook(client)
-    await ask(client, token, session_id, "handbook text", ["It is a handbook [1]."])
+async def test_only_the_best_sentence_counts_against_the_relevance_limit(client: WikiClient):
+    below_the_relevance_limit(client)
+    client.providers.reranking.table = {"Leave is 20 days.": 0.7}
+    await add_first_system_administrator(client, "asker@example.com")
+    token = await login(client, "asker@example.com")
+    hub_id, _ = await add_indexed_page(client, token, "Handbook", "The handbook is long. Leave is 20 days.")
+    session_id = await start_session(client, token, hub_id)
 
-    events, given = await ask(client, token, session_id, "What about holidays?", ["Nothing of holidays."])
+    _, given = await ask(client, token, session_id, "How long is leave?", ["Leave is 20 days [1]."])
 
     assert len(given) == 1
-    assert [(r.end, r.reason) for r in await records(client)] == [("answered", None), ("not_found", "unanswered")]
+    [record] = await records(client)
+    assert (record.end, record.reranking_model, record.reranking_scores) == ("answered", "fake-reranking", [0.7, BELOW])
 
 
-async def test_a_change_of_the_limit_holds_from_the_next_question_without_a_rebuild(client: WikiClient):
+async def test_a_later_question_of_the_session_is_never_ended_by_the_relevance_limit(client: WikiClient):
+    token, _, session_id = await handbook(client)
+    await ask(client, token, session_id, "handbook text", ["It is a handbook [1]."])
+    below_the_relevance_limit(client)
+
+    events, given = await ask(client, token, session_id, "And how many days?", ["Handbook text [1]."])
+
+    assert len(given) == 1
+    assert [e["type"] for e in events] == ["sentence", "done"]
+    assert [(r.end, r.reason, r.reranking_scores) for r in await records(client)] == [
+        ("answered", None, [1.0]),
+        ("answered", None, [BELOW]),
+    ]
+
+
+async def test_a_change_of_the_relevance_limit_holds_from_the_next_question_without_a_rebuild(client: WikiClient):
     token, hub_id, session_id = await handbook(client)
     _, given = await ask(client, token, session_id, "What about holidays?", ["Handbook text [1]."])
     assert len(given) == 1
 
-    closeness_limit(client, FAR)  # the worker does not run again: nothing is rebuilt
+    client.providers.set_relevance_limit(1.0)  # the worker does not run again: nothing is rebuilt
+    client.providers.reranking.otherwise = 0.99
     _, given = await ask(client, token, await start_session(client, token, hub_id), "What about holidays?", ["..."])
 
     assert given == []
     assert [(r.end, r.reason) for r in await records(client)] == [("answered", None), ("not_found", "unrelated")]
-
-
-async def test_a_question_takes_the_limit_of_the_embedding_model_its_hubs_passages_are_made_by(client: WikiClient):
-    closeness_limit(client, FAR)  # the default embedding model's; the cloud one has none
-    tea = await _hub(client)
-    token = token_of(tea.admin)
-    created = await create_hub(client, token, "Coffee", policy="any_configured_provider", embedding_model=CLOUD_EMBEDDING)
-    coffee = Hub(client, created["id"], tea.admin, tea.admin, tea.admin)
-    for hub in (tea, coffee):
-        await hub.create("Oolong is steeped at 90 degrees")
-    await run_the_worker(client)
-    client.providers.local.answering.answer = ["Oolong is steeped hot [1]."]
-
-    assert [e["type"] for e in await ask_in(client, tea, "What about holidays?")] == ["not_found", "done"]
-    assert [e["type"] for e in await ask_in(client, coffee, "What about holidays?")] == ["sentence", "done"]
-

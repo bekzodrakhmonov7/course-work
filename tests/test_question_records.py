@@ -82,7 +82,7 @@ async def test_an_answered_question_records_its_session_prompt_version_provider_
 REPORTED = {"input_tokens": 812, "output_tokens": 37, "total_tokens": 849}
 
 
-async def test_not_found_by_closeness_records_no_model_and_no_tokens_and_the_sentence_as_its_first_words(
+async def test_not_found_before_the_model_records_no_model_and_no_tokens_and_the_sentence_as_its_first_words(
     client: WikiClient,
 ):
     await add_first_system_administrator(client, "asker@example.com")

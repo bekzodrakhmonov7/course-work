@@ -2,7 +2,7 @@
 
 It asks 70 questions of three kinds: the 30 of the word search measurement, which
 have an answer in the corpus, and the 40 of `questions.toml`, which have none.
-Part one, `closeness_limit`, chooses the closeness limit from distances alone.
+Part one, `relevance_limit`, measures the relevance limit from the reranking model's scores alone.
 Part two, `whole_way`, asks every question the whole way, with a real answering model.
 """
 

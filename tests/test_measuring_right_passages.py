@@ -27,10 +27,11 @@ LEAVE, TRAVEL = passage("Leave is 25 days a year."), passage("Travel is booked b
 
 
 class TwoPassagesIndex:
-    """Finds the same two passages for every question, near enough for any closeness limit."""
+    """Finds the same two passages for every question; the fake reranking model scores their sentences above the
+    relevance limit."""
 
     async def search(self, query, hub_ids, *, asker=None, chat_session=None):
-        return Found([LEAVE, TRAVEL], nearest=0.2, by_words=False, closeness_limit=None)
+        return Found([LEAVE, TRAVEL], nearest=0.2, by_words=False)
 
 
 @pytest.fixture
@@ -54,7 +55,7 @@ async def test_a_question_goes_the_whole_way_and_keeps_the_passages_it_was_given
 ):
     hub, user = asker
     model_giver = ModelGiver(
-        (whole_way.provider(None), *TEI_PROVIDERS),
+        (whole_way.provider(), *TEI_PROVIDERS),
         sessions,
         build=with_installation_fakes(lambda *_: FakeAnsweringModel(answer=["Leave is 25 ", "days [1]."])),
     )
@@ -83,7 +84,7 @@ def test_the_report_gives_the_three_shares_then_every_answer_sentence_by_sentenc
     ]
 
     assert right_passages.report(results, 0.4237).splitlines() == [
-        "Closeness limit: 0.4237",
+        "Relevance limit: 0.4237",
         "Name a passage            3/5  60%",
         "Name the right passage    2/5  40%",
         'Ended "not found"         1/5  20%',

@@ -1,4 +1,4 @@
-# The questions without an answer of the "not found" measurement (`uv run python -m measurement.not_found.closeness_limit`),
+# The questions without an answer of the "not found" measurement (`uv run python -m measurement.not_found.relevance_limit`),
 # asked over the corpus of the word search measurement; its 30 questions are the ones with an answer.
 #
 # kind      unrelated: the corpus does not hold the subject of the question;

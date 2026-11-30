@@ -96,8 +96,6 @@ class GivenModel:
     provider: str
     name: str
     location: Location
-    # An embedding model's closeness limit, as registered (docs/adr/0016); None for none.
-    closeness_limit: float | None = None
     # The reranking model's relevance limit, the checking model's checking limit; None for a hub's model.
     limit: float | None = None
 
@@ -142,7 +140,6 @@ class ModelGiver:
             provider=provider.name,
             name=registered.name,
             location=provider.location,
-            closeness_limit=registered.closeness_limit,
         )
 
     def reranking_model(self) -> GivenModel:

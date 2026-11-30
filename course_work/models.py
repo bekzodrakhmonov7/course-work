@@ -795,6 +795,12 @@ class QuestionRecord(Base):
     # number rule; "checking": the checking model) and the checking model's entailment probability (None for
     # "number"). None in a record made before sentences were removed.
     removed: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    # The reranking model's scores of the sentences given, best first: of those it judged against the relevance limit
+    # when the question ended "not found" before the answering model (docs/adr/0022). None when no sentence was scored,
+    # and in a record made before the relevance limit.
+    reranking_scores: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    # The name of the reranking model that scored them; None as for the scores.
+    reranking_model: Mapped[str | None] = mapped_column(String(255), nullable=True)
     # The name of the answering model; None when no model was asked.
     model: Mapped[str | None] = mapped_column(String(255))
     # Of the model asked, as its model label names them, and the version of the prompt's wording it was sent

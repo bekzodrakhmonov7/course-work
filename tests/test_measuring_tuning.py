@@ -2,8 +2,7 @@
 
 from uuid import uuid4
 
-from course_work.services.search_index import Found
-from measurement import not_found, word_search
+from measurement import word_search
 from measurement.tuning import KS, Asked, Passages, expected_ids, report
 
 
@@ -30,20 +29,14 @@ def asked(kind: str, text: str, hits: tuple[bool, ...], cut_apart: bool = False)
     return Asked(question(kind, text), cut_apart, dict(zip(KS, hits, strict=True)))
 
 
-def test_the_report_gives_the_passages_the_hit_rate_of_each_k_the_misses_and_the_limit():
+def test_the_report_gives_the_passages_the_hit_rate_of_each_k_and_the_misses():
     results = [
         asked("code", "What does ERR-4471 mean?", (True, True, True, True)),
         asked("meaning", "How long is my paid leave?", (False, False, True, True)),
         asked("abbreviation", "Who signs the NDA?", (False, False, False, False), cut_apart=True),
     ]
-    searched = [
-        (not_found.Question("answered", "en", "What does ERR-4471 mean?"), Found([], nearest=0.31, by_words=True)),
-        (not_found.Question("answered", "en", "How long is my paid leave?"), Found([], nearest=0.42, by_words=False)),
-        (not_found.Question("unrelated", "en", "What causes the aurora?"), Found([], nearest=0.65, by_words=False)),
-        (not_found.Question("unanswered", "en", "Which travel agency?"), Found([], nearest=0.47, by_words=True)),
-    ]
 
-    assert report(Passages(300, 50, 120, 812), results, searched).splitlines() == [
+    assert report(Passages(300, 50, 120, 812), results).splitlines() == [
         "Passage size: 300 tokens, overlap 50",
         "Passages made: 120, mean length 812 characters",
         "",
@@ -62,10 +55,4 @@ def test_the_report_gives_the_passages_the_hit_rate_of_each_k_the_misses_and_the
         "",
         "Missed with k = 5:",
         "  [meaning] How long is my paid leave?",
-        "",
-        "Closeness limit for this passage size: 0.4200",
-        "Questions it ends:",
-        "  answered      0/2   0%",
-        "  unrelated     1/1 100%",
-        "  unanswered    0/1   0%",
     ]

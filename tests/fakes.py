@@ -381,9 +381,9 @@ class FakeProviders:
 
         self.model_giver = ModelGiver(load_providers(PROVIDERS_FILE), sessions, build=build)
 
-    def set_closeness_limit(self, limit: float | None) -> None:
-        """As an installation restarted with `limit` as the closeness limit of its default embedding model."""
-        self._replace_default_model("embedding", closeness_limit=limit)
+    def set_relevance_limit(self, limit: float) -> None:
+        """As an installation restarted with `limit` as the relevance limit of its reranking model."""
+        self._replace_default_model("reranking", limit=limit)
 
     def _replace_default_model(self, purpose: str, **changes) -> None:
         def replaced(model):
@@ -454,13 +454,14 @@ def make_search_index(
     )
 
 
-def with_installation_fakes(build):
+def with_installation_fakes(build, *, score: float = 1.0):
     """`build` for the models of a hub, with the installation's reranking and checking models as fakes that score
-    every sentence alike, for a module that gives models built outside `FakeProviders`."""
+    every sentence alike (the reranking model by `score`), for a module that gives models built outside
+    `FakeProviders`."""
 
     def built(provider, model, use):
         if use is InstallationUse.reranking:
-            return FakeRerankingModel()
+            return FakeRerankingModel(otherwise=score)
         if use is InstallationUse.checking:
             return FakeCheckingModel()
         return build(provider, model, use)

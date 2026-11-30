@@ -62,6 +62,7 @@ from course_work.services.rag.ai_retrieval import (
     PROMPT_VERSION,
     ModelTimedOut,
     Usage,
+    below_the_relevance_limit,
     retrieve_context,
     stream_answer,
     within_prompt_limit,
@@ -189,24 +190,29 @@ async def stream_chat_response(
         reason = None
         grounded = None
         usage = Usage()
-        # The closeness limit is the first question's only: the history holds just the question asked now. A later
-        # one is searched without the earlier exchanges and would lie far from every passage for that alone. It is the
-        # limit of the embedding model that searched, the hub's.
+        # The relevance limit is the first question's only: the history holds just the question asked now. A later
+        # one, such as "and how many days?", is scored without the earlier exchanges and would fit no sentence for
+        # that alone (docs/adr/0022).
         first_question = len(history) == 1
-        if not passages or (first_question and passages.beyond(passages.closeness_limit)):
+        if not passages:
             reason = NotFoundReason.unrelated
         else:
             try:
                 settings = get_settings()
                 # The best sentences of the passages found by the reranking model, numbered as quote numbers; judged
                 # before any answering model is asked.
+                reranking = model_giver.reranking_model()
                 given = await sentences_given(
-                    model_giver.reranking_model().model,
+                    reranking.model,
                     user_message.content,
                     passages,
                     sources,
                     settings.sentences_given,
                 )
+                record.reranking_model = reranking.name
+                record.reranking_scores = [s.score for s in given]
+                if first_question and below_the_relevance_limit(given[0].score if given else None, reranking.limit):
+                    raise _Unrelated
                 # Asked immediately before the request; a model that is not given or fails is never replaced by another.
                 answering = await model_giver.model(hub_id, Use.answering)
                 # Kept with the answer as it is now: a later change of the hub's model or of the providers leaves it.
@@ -228,6 +234,7 @@ async def stream_chat_response(
                     datamarking,
                 )
                 built = Answer(given[: len(sent)])
+                record.reranking_scores = [s.score for s in built.given]
                 # The record keeps the passages whose sentences were given, best first.
                 given_from = {s.source.chunk_id for s in built.given}
                 record.found = [r for p, r in zip(passages, record.found) if p.id in given_from]
@@ -255,6 +262,10 @@ async def stream_chat_response(
                         yield event
                 async for event in sent_parts(await built.end()):
                     yield event
+            except _Unrelated:
+                # Its best sentence fits the question less than the relevance limit: "not found" before any answering
+                # model is asked.
+                reason = NotFoundReason.unrelated
             except _Stopped as stopped:
                 yield _stopped(stopped.refusal, label)
                 return
@@ -359,6 +370,10 @@ async def stream_chat_response(
                     await _keep(session, record, started, asked_at, answer)
                 except Exception as exc:
                     logger.error("The question record could not be kept: %s", type(exc).__name__)
+
+
+class _Unrelated(Exception):
+    """The first question of a chat session whose best sentence the reranking model scores below the relevance limit."""
 
 
 class _Stopped(Exception):

@@ -33,18 +33,16 @@
 # runtime is then asked to answer at once (Ollama only), for answering and the scan alike. Its first words come sooner,
 # and a question cannot run out of the wait for them while the model is still reasoning.
 #
-# An embedding model may carry its closeness limit, as bge-m3 below does (0.3914, measured on the measurement corpus): the
-# first question of a chat session whose nearest passage by meaning lies farther than this cosine distance (above 0,
-# up to 2), and which word search finds nothing for, ends "not found" without the answering model. A question uses
-# the limit of its hub's embedding model, the one its passages are made by. It belongs to that model, since distances
-# of different models cannot be compared: enter the number the measurement prints for it (README, "Choosing the
-# closeness limit"). Left out, the answering model alone decides.
+# The relevance limit: the first question of a chat session whose best sentence the reranking model scores below it
+# ends "not found" without the answering model; later questions of a session are not held to it. Enter the number the
+# measurement prints (README, "Choosing the relevance limit"). It replaces the embedding model's closeness limit: a
+# model that still names closeness_limit is refused.
 #
 # The wiki refuses to start when a key file is named and missing, a cloud provider has no agreement, an on-premises
 # provider has no address, no on-premises default exists for answering or for embedding, an on-premises embedding
 # model other than the default is registered (another may be registered only for a cloud provider), a model's purpose or
-# dimensions are missing or its dimensions are more than the search index stores (1024), a closeness limit is no
-# cosine distance, the reranking or checking model is missing, doubled, not default, without its limit, at a cloud
+# dimensions are missing or its dimensions are more than the search index stores (1024), a model names a closeness
+# limit, the reranking or checking model is missing, doubled, not default, without its limit, at a cloud
 # provider or at a provider not of kind tei, a tei provider holds another model, or request tracing to an outside service (LANGSMITH_TRACING, LANGCHAIN_TRACING_V2) is switched on.
 
 # In the production project (compose.production.yaml) this file is mounted read-only into the API and the worker, the
@@ -58,7 +56,7 @@ address = "http://127.0.0.1:11434"
 location = "on_premises"
 models = [
     { name = "qwen3:8b", purpose = "answering", default = true },
-    { name = "bge-m3", purpose = "embedding", dimensions = 1024, default = true, closeness_limit = 0.3914 },
+    { name = "bge-m3", purpose = "embedding", dimensions = 1024, default = true },
 ]
 
 # The reranking model and the checking model, each at a TEI service of its own (compose.production.yaml, `reranking`
