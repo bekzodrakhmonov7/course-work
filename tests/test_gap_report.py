@@ -24,11 +24,11 @@ from tests.hubs import add_member, create_hub, remove_member
 from tests.test_archiving_hubs import archive
 from tests.test_chat import start_session
 from tests.test_keeping_question_records import ask_in_the_past, run_the_removal
-from tests.test_not_found import FAR, ask, closeness_limit, handbook, records
+from tests.test_not_found import ask, below_the_relevance_limit, handbook, records
 from tests.test_question_records import ask_and_leave
 
 # What a model writes that names no quote: the question ends "not found", unanswered. A question ends unrelated
-# without the model (the closeness limit, `closeness_limit`).
+# without the model (the relevance limit, `below_the_relevance_limit`).
 UNANSWERED = ["The handbook does not tell."]
 UNRELATED = UNANSWERED  # the reason does not matter where it is used
 
@@ -55,8 +55,8 @@ async def test_a_gap_shows_the_utc_day_and_reason_of_its_latest_asking_and_no_ti
     await ask(client, token, session_id, "What about holidays?", UNANSWERED)
     # From 09:30 on the 17th to 23:30 on the 19th, UTC.
     await time_passes(client, days=2, hours=14)
-    # The first question of a new session, far from every passage: unrelated.
-    closeness_limit(client, FAR)
+    # The first question of a new session, its best sentence below the relevance limit: unrelated.
+    below_the_relevance_limit(client)
     await ask(client, token, await start_session(client, token, hub_id), "What about holidays?", UNANSWERED)
 
     assert await gap_report(client, hub_id, auth_header(token)) == [

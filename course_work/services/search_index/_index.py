@@ -96,12 +96,11 @@ class SyncOutcome:
 
 class _Query(NamedTuple):
     """A question in searchable form: its vector padded to the stored width, its real length, and the embedding model
-    that made it with its closeness limit and its provider's location."""
+    that made it with its provider's location."""
 
     vector: list[float]
     dimension: int
     model: Choice
-    closeness_limit: float | None
     location: Location
 
 
@@ -264,7 +263,7 @@ class SearchIndex:
         than one, it raises ValueError. Both searches get `question` as it is; the `CANDIDATES` best of each are
         joined by place (`_ranking.joined_by_place`). The two read one snapshot of the index, so both see the same
         current versions, pages and hubs. Each passage tells its place in each list, and the result tells what the
-        two lists held before the joining and the closeness limit of the hubs' embedding model (`Found`). The caller decides which hubs the asker
+        two lists held before the joining (`Found`). The caller decides which hubs the asker
         may read. Returns nothing for an empty hub set, asking no model.
         Unlike sync, a provider error (as `QuestionNotEmbedded`) or a database error here is raised, so nothing is
         ever given from word search alone: the caller must be able to tell
@@ -307,7 +306,6 @@ class SearchIndex:
             joined_by_place(by_meaning, by_words, limit),
             nearest=by_meaning[0].distance if by_meaning else None,
             by_words=bool(by_words),
-            closeness_limit=query.closeness_limit,
             embedded_at=query.location,
         )
 
@@ -361,7 +359,6 @@ class SearchIndex:
             pad_vector(raw_vector),
             len(raw_vector),
             Choice(given[0].provider, given[0].name),
-            given[0].closeness_limit,
             given[0].location,
         )
 

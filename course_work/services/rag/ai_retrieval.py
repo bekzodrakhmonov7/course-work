@@ -70,6 +70,12 @@ WITHOUT_DATAMARKING_TEMPLATE = SYSTEM_PROMPT_TEMPLATE.replace("\n\n" + DATAMARKI
 NOT_FOUND_SENTENCE = 'I couldn\'t find an answer to this in the "{hub}" hub.'
 
 
+def below_the_relevance_limit(best: float | None, limit: float) -> bool:
+    """Whether the first question of a chat session, whose best sentence the reranking model scored `best` (None for
+    no sentence at all), ends "not found", unrelated, before any answering model is asked (docs/adr/0022)."""
+    return best is None or best < limit
+
+
 # A passage number as the prompt teaches it, `[2]`.
 # A fenced code block (to its closing fence or the end), an inline code span, or a passage number; a number in code is
 # never a passage number, as the frontend, which reads the markdown, does not link it.

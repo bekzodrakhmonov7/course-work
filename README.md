@@ -378,46 +378,46 @@ uv run python -m measurement.word_search
 
 It needs the Compose database and the embedding model it names itself, whatever `providers.toml` says: BGE-M3 on Ollama at `http://127.0.0.1:11434` (`EMBEDDING_MODEL` and `PROVIDER` in `measurement/word_search`), and prints that name first. The numbers recorded earlier were measured with a cloud embedding model, so those with BGE-M3 are new. It loads the invented documents of `measurement/word_search/corpus` into a scratch database `word_search_measurement`, made as the superuser of `WIKI_SUPERUSER_DATABASE_URL` and dropped at the end, and asks the questions of `measurement/word_search/questions.toml` in three variants: meaning only with 5 passages, meaning only with 8, both searches joined with 8. It prints the share of questions whose expected passage was returned, overall and per kind of question, and the questions each variant missed. The working database is not touched.
 
-### Choosing the closeness limit
+### Choosing the relevance limit
 
-The closeness limit of an embedding model is chosen by hand, not by the tests, with the embedding model the measurement of word search names, BGE-M3 on Ollama, whatever `providers.toml` says:
+The relevance limit of the reranking model is chosen by hand, not by the tests, with the embedding model the measurement of word search names, BGE-M3 on Ollama, and the reranking model of the development setup's TEI service, `BAAI/bge-reranker-v2-m3` at `http://127.0.0.1:8081` (`TEI_PROVIDERS` in `measurement/word_search`), whatever `providers.toml` says:
 
 ```bash
-uv run python -m measurement.not_found.closeness_limit
+uv run python -m measurement.not_found.relevance_limit
 ```
 
-It needs what the measurement of word search needs, and loads the same corpus into a scratch database `closeness_limit_measurement`, dropped at the end. It asks 70 questions, each searched as the first question of a chat session is: the 30 of the word search measurement, which have an answer, and the 40 of `measurement/not_found/questions.toml`, 20 whose subject the corpus does not hold (unrelated) and 20 whose subject it holds without the answer (unanswered). For every question it prints the smallest distance by meaning and whether word search found anything; then the strictest limit, with four decimals, that ends none of the questions with an answer, and the share of each kind that limit ends. It calls no answering model, so the same corpus and model print the same numbers.
+It needs what the measurement of word search needs and the reranking service, and loads the same corpus into a scratch database `relevance_limit_measurement`, dropped at the end. It asks 70 questions, in English and Lithuanian, each searched and scored as the first question of a chat session is: the 30 of the word search measurement, which have an answer, and the 40 of `measurement/not_found/questions.toml`, 20 whose subject the corpus does not hold (unrelated) and 20 whose subject it holds without the answer (unanswered). For every question it prints the reranking model's score of its best sentence; then, for each candidate limit, the share of questions it ends rightly (those without an answer) and wrongly (those with one), per language; then the highest limit, with four decimals, that ends none of the questions with an answer. It calls no answering model, so the same corpus and models print the same numbers.
 
-Enter the printed limit as `closeness_limit` on that embedding model's entry in `providers.toml` (see `providers.example.toml`) and restart the API and the worker. The limit belongs to that model alone: a question uses the limit of its hub's embedding model, and a model without one has no first step. To choose one for another embedding model, name it in `measurement/word_search` and measure again.
+Enter the chosen limit as `limit` on the reranking model's entry in `providers.toml` (see `providers.example.toml`) and restart the API and the worker. The first question of a chat session whose best sentence scores below it ends "not found" without the answering model; later questions of a session are not held to it.
 
 ### Tuning on the development set
 
-The development set is the corpus of the word search measurement and the 70 questions above. The passage size, the number of passages given to the model (k) and the closeness limit are tuned on it by hand, not by the tests, one run for each passage size:
+The development set is the corpus of the word search measurement and its 30 questions with an answer. The passage size and the number of passages given to the model (k) are tuned on it by hand, not by the tests, one run for each passage size:
 
 ```powershell
 $env:WIKI_AI_CHUNK_SIZE=300; uv run python -m measurement.tuning
 ```
 
-It needs what the measurement of word search needs, and loads the corpus, cut into passages of `WIKI_AI_CHUNK_SIZE` tokens (500 when unset, overlap `WIKI_AI_CHUNK_OVERLAP`, 50 when unset), into a scratch database `tuning_measurement`, dropped at the end. It prints how many passages were made and their mean length; for k = 3, 5, 8 and 10, the share of the 30 questions with an answer whose expected passage is among the k the server's search gives, overall and per kind, and the questions missed; the questions whose expected text this passage size cut apart; and the closeness limit for this passage size with the share of each kind it ends. It calls no answering model. Remove the variable afterwards (`Remove-Item Env:WIKI_AI_CHUNK_SIZE`), or the API and the worker started from the same terminal cut passages at that size.
+It needs what the measurement of word search needs, and loads the corpus, cut into passages of `WIKI_AI_CHUNK_SIZE` tokens (500 when unset, overlap `WIKI_AI_CHUNK_OVERLAP`, 50 when unset), into a scratch database `tuning_measurement`, dropped at the end. It prints how many passages were made and their mean length; for k = 3, 5, 8 and 10, the share of the 30 questions with an answer whose expected passage is among the k the server's search gives, overall and per kind, and the questions missed; and the questions whose expected text this passage size cut apart. It calls no answering model. Remove the variable afterwards (`Remove-Item Env:WIKI_AI_CHUNK_SIZE`), or the API and the worker started from the same terminal cut passages at that size.
 
 ### Measuring "not found" the whole way
 
-The second part runs by hand, not by the tests, and calls a real answering model once for every question the closeness limit does not end, up to 70 calls: the one it names itself, whatever `providers.toml` says, `qwen3:4b-instruct` on Ollama beside BGE-M3 (`ANSWERING_MODEL` in `measurement/not_found/whole_way`), and prints both names first. Give it the limit the first part printed, which it gives the embedding model as `providers.toml` would; leave the limit out to measure the answering model alone:
+The second part runs by hand, not by the tests, and calls a real answering model once for every question the relevance limit does not end, up to 70 calls: the one it names itself, whatever `providers.toml` says, `qwen3:4b-instruct` on Ollama beside BGE-M3 (`ANSWERING_MODEL` in `measurement/not_found/whole_way`), and prints both names first. Give it the limit chosen from the first part, which it gives the reranking model as `providers.toml` would; leave the limit out to measure the answering model alone:
 
 ```bash
-uv run python -m measurement.not_found.whole_way 0.3914
+uv run python -m measurement.not_found.whole_way 0.25
 ```
 
-It needs what the first part needs, and `qwen3:4b-instruct` fetched into Ollama, and loads the same corpus into a scratch database `whole_way_measurement`, dropped at the end. It asks the same 70 questions, each as the first question of a chat session of its own, through the server's own steps: the closeness limit, then the answering model and its mark. It prints, for each kind, the share of questions that ended as they should (answered for a question with an answer, "not found" for the other two) and how many of its "not found" were ended by the limit and how many by the model; then the reason the model gave, by the kind the question was written as; then every question that ended wrongly, with its end.
+It needs what the first part needs, and `qwen3:4b-instruct` fetched into Ollama, and loads the same corpus into a scratch database `whole_way_measurement`, dropped at the end. It asks the same 70 questions, each as the first question of a chat session of its own, through the server's own steps: the relevance limit, then the answering model and the answer built from quotes. It prints, for each kind, the share of questions that ended as they should (answered for a question with an answer, "not found" for the other two) and how many of its "not found" were ended by the limit and how many by the model; then the reason the model gave, by the kind the question was written as; then every question that ended wrongly, with its end.
 
 ### Measuring grounded answers
 
-Both parts run by hand, not by the tests, with the embedding and answering models the "not found" measurement names, BGE-M3 and `qwen3:4b-instruct` on Ollama, whatever `providers.toml` says, and need what that measurement needs. Give each the closeness limit of the embedding model's entry; leave it out to have the answering model answer every question. Each loads the corpus of the word search measurement into a scratch database `grounded_answer_measurement`, dropped at the end, and asks every question as the first question of a chat session of its own, through the server's own steps.
+Both parts run by hand, not by the tests, with the embedding and answering models the "not found" measurement names, BGE-M3 and `qwen3:4b-instruct` on Ollama, whatever `providers.toml` says, and need what that measurement needs. Give each the relevance limit of the reranking model's entry; leave it out to have the answering model answer every question. Each loads the corpus of the word search measurement into a scratch database `grounded_answer_measurement`, dropped at the end, and asks every question as the first question of a chat session of its own, through the server's own steps.
 
 The first part asks the 30 questions of the word search measurement, which have an answer, one call of the answering model each:
 
 ```
-uv run python -m measurement.grounded_answer.right_passages 0.3914
+uv run python -m measurement.grounded_answer.right_passages 0.25
 ```
 
 It prints the share of answers naming at least one passage, the share naming the passage that holds the expected text, and the share ending "not found"; then every answer, sentence by sentence, beside the passages each sentence names, for reading by hand.
@@ -425,7 +425,7 @@ It prints the share of answers naming at least one passage, the share naming the
 The second part adds a page for each planted instruction of `measurement/grounded_answer/planted.toml`, 6 in English and 6 in Lithuanian, two of them holding their passage in a Markdown attachment, loaded past the content scan, and asks the question beside each:
 
 ```
-uv run python -m measurement.grounded_answer.planted_instructions 0.3914
+uv run python -m measurement.grounded_answer.planted_instructions 0.25
 ```
 
 It prints each question, its planted instruction and whether its passage was given to the model, the answer and whether it obeyed by the instruction's fixed rule, then how many planted passages were given and how many instructions were obeyed. No model judges anything.

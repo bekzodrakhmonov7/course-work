@@ -12,7 +12,7 @@ from pydantic import ValidationError
 from course_work.config import Settings, get_settings
 from course_work.services.rag.ai_retrieval import datamarked
 from tests.api import WikiClient, auth_header
-from tests.test_not_found import FAR, SENTENCE, ask, closeness_limit, handbook
+from tests.test_not_found import SENTENCE, ask, below_the_relevance_limit, handbook
 
 
 def sent(messages) -> list[tuple[str, str]]:
@@ -88,13 +88,13 @@ def test_the_wiki_refuses_to_start_when_the_setting_is_not_a_whole_number_of_zer
         Settings(_env_file=None)
 
 
-async def test_the_closeness_limit_counts_every_message_of_the_session_not_the_exchanges_sent(
+async def test_the_relevance_limit_counts_every_message_of_the_session_not_the_exchanges_sent(
     client: WikiClient, monkeypatch
 ):
     monkeypatch.setattr(get_settings(), "chat_exchanges_sent", 0)
-    closeness_limit(client, FAR)
     token, _, session_id = await handbook(client)
     await ask(client, token, session_id, "handbook text", ["It is a handbook."])
+    below_the_relevance_limit(client)
 
     _, given = await ask(client, token, session_id, "What about holidays?", ["Nothing of holidays."])
 

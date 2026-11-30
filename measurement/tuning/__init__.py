@@ -1,19 +1,19 @@
-"""The tuning of the development set: passage size, the number of passages given (k) and the closeness limit.
+"""The tuning of the development set: passage size and the number of passages given (k).
 
 Run by hand, once for each passage size, with the embedding model of the word search measurement:
 
     $env:WIKI_AI_CHUNK_SIZE=300; uv run python -m measurement.tuning
 
-The development set is the corpus of the word search measurement (11 documents) and the 70 questions of the
-"not found" measurement: the 30 with an answer, each naming the text of its expected passage, and the 40 without.
+The development set is the corpus of the word search measurement (11 documents) and its 30 questions with an
+answer, each naming the text of its expected passage.
 It loads the corpus into the scratch database `tuning_measurement`, dropped at the end, cut into passages of
 `WIKI_AI_CHUNK_SIZE` tokens (500 when unset; overlap `WIKI_AI_CHUNK_OVERLAP`, 50 when unset), and prints:
 
 - the passages made: how many, and their mean length;
 - for each k of KS, the share of questions with an answer whose expected passage is among the k passages the search
-  gives (the server's search, by meaning and by words joined), overall and per kind, and the questions it missed;
-- the closeness limit to enter for that passage size, chosen as `measurement.not_found.closeness_limit` chooses it,
-  and the share of each kind of question it ends.
+  gives (the server's search, by meaning and by words joined), overall and per kind, and the questions it missed.
+
+The relevance limit is measured on its own (`measurement.not_found.relevance_limit`).
 
 A passage is expected when it is a passage of the question's document holding every word of its text; with overlap
 two may hold it. When no passage holds it, the passage size cut the text apart: the question is listed and counts as
@@ -32,9 +32,8 @@ from sqlalchemy import select
 
 from course_work.config import get_settings
 from course_work.models import PageChunk
-from course_work.services.search_index import Found, words
-from measurement import not_found, word_search
-from measurement.not_found.closeness_limit import the_limit
+from course_work.services.search_index import words
+from measurement import word_search
 from measurement.word_search import Unusable, embedding_model, indexed_corpus
 
 SCRATCH_DATABASE = "tuning_measurement"
@@ -66,8 +65,8 @@ def expected_ids(text: str, passages: dict[UUID, str]) -> set[UUID]:
     return {passage_id for passage_id, passage in passages.items() if wanted <= set(words(passage))}
 
 
-def report(passages: Passages, asked: list[Asked], searched: list[tuple[not_found.Question, Found]]) -> str:
-    """The passages made, the hit rate of each k, the misses, then the closeness limit and what it ends."""
+def report(passages: Passages, asked: list[Asked]) -> str:
+    """The passages made, the hit rate of each k and the misses."""
 
     def share(hits: int, of: int) -> str:
         return f"{hits}/{of} {round(100 * hits / of):3d}%" if of else "-"
@@ -92,12 +91,6 @@ def report(passages: Passages, asked: list[Asked], searched: list[tuple[not_foun
         if missed := [a for a in asked if not a.hit[k] and not a.cut_apart]:
             lines += ["", f"Missed with k = {k}:"]
             lines += [f"  [{a.question.kind}] {a.question.question}" for a in missed]
-
-    limit = the_limit([found for question, found in searched if question.kind == "answered"])
-    lines += ["", f"Closeness limit for this passage size: {limit:.4f}", "Questions it ends:"]
-    for kind in not_found.KINDS:
-        of_kind = [found for question, found in searched if question.kind == kind]
-        lines.append(f"  {kind:<14}{share(sum(found.beyond(limit) for found in of_kind), len(of_kind))}")
     return "\n".join(lines)
 
 
@@ -126,10 +119,7 @@ async def _measure(model) -> str:
                 given = await index.search(question.question, [hub.id], k)
                 hit[k] = bool(expected & {passage.id for passage in given})
             asked.append(Asked(question, not expected, hit))
-
-        # As the first question of a chat session is searched (`retrieve_context`); the limit does not depend on k.
-        searched = [(q, await index.search(q.question, [hub.id])) for q in not_found.load_questions()]
-    return report(passages, asked, searched)
+    return report(passages, asked)
 
 
 def main() -> int:

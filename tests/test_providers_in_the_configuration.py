@@ -125,8 +125,9 @@ def test_the_wiki_starts_with_the_example_configuration(configured):
             'Provider "local": an on-premises provider needs its address',
         ),
         (
-            LOCAL.replace('dimensions = 1024,', 'dimensions = 1024, closeness_limit = "0.4",'),
-            'Provider "local": the closeness limit of its model "bge-m3" is not a cosine distance',
+            LOCAL.replace('dimensions = 1024,', 'dimensions = 1024, closeness_limit = 0.4,'),
+            'Provider "local": its model "bge-m3" names a closeness limit, which the relevance limit replaces: '
+            "remove closeness_limit and give the reranking model its limit",
         ),
         (
             LOCAL.replace(
@@ -149,7 +150,7 @@ def test_the_wiki_starts_with_the_example_configuration(configured):
         "default in the cloud",
         "too many dimensions",
         "on premises without an address",
-        "closeness limit no distance",
+        "closeness limit named",
         "second on-premises embedding model",
         "second on-premises embedding model of another provider",
     ],
