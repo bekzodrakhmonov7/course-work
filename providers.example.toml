@@ -3,7 +3,8 @@
 #
 # For each provider:
 #   name                its name in the wiki
-#   kind                which client the wiki uses for it: ollama, openai, anthropic or google
+#   kind                which client the wiki uses for it: ollama, openai, anthropic, google, or tei (Hugging Face Text
+#                       Embeddings Inference, 1.10 or later, for the reranking model and the checking model only)
 #   address             where it answers; left out, the kind's usual address. Required on premises, where the
 #                       kind's usual address may be another company's
 #   location            on_premises or cloud. Declared, never guessed: on_premises is your statement that the
@@ -15,6 +16,12 @@
 #   models              each with its name, its purpose (answering or embedding) and, for an embedding model, its
 #                       dimensions. One answering model and one embedding model of an on-premises provider are
 #                       marked default = true: every hub uses them.
+#
+# The installation has exactly one reranking model (purpose reranking), which judges how well each sentence found fits
+# a question, and exactly one checking model (purpose verification), which judges whether a sentence of an answer
+# follows from its quotes. Each is at an on-premises provider of kind tei, one model per provider, marked
+# default = true, with its limit, a number from 0 to 1: the relevance limit and the checking limit. No hub chooses
+# them, and model policy does not apply to them, since their text never leaves the organisation.
 #
 # Answering models, and the content scan, which asks an answering model, run at temperature 0, so the same question
 # over the same sources is answered, and the same passage judged, the same way each time. Some models refuse a
@@ -37,7 +44,8 @@
 # provider has no address, no on-premises default exists for answering or for embedding, an on-premises embedding
 # model other than the default is registered (another may be registered only for a cloud provider), a model's purpose or
 # dimensions are missing or its dimensions are more than the search index stores (1024), a closeness limit is no
-# cosine distance, or request tracing to an outside service (LANGSMITH_TRACING, LANGCHAIN_TRACING_V2) is switched on.
+# cosine distance, the reranking or checking model is missing, doubled, not default, without its limit, at a cloud
+# provider or at a provider not of kind tei, a tei provider holds another model, or request tracing to an outside service (LANGSMITH_TRACING, LANGCHAIN_TRACING_V2) is switched on.
 
 # In the production project (compose.production.yaml) this file is mounted read-only into the API and the worker, the
 # local runtime answers at http://ollama:11434, its name on the internal network, and a key file put in
@@ -51,6 +59,26 @@ location = "on_premises"
 models = [
     { name = "qwen3:8b", purpose = "answering", default = true },
     { name = "bge-m3", purpose = "embedding", dimensions = 1024, default = true, closeness_limit = 0.3914 },
+]
+
+# The reranking model and the checking model, each at a TEI service of its own (compose.production.yaml, `reranking`
+# and `checking`, answering there at http://reranking:80 and http://checking:80). Their limits are placeholders until
+# measured: enter the numbers the measurements print.
+
+[[providers]]
+name = "reranking"
+kind = "tei"
+address = "http://127.0.0.1:8081"
+location = "on_premises"
+models = [{ name = "BAAI/bge-reranker-v2-m3", purpose = "reranking", default = true, limit = 0.5 }]
+
+[[providers]]
+name = "checking"
+kind = "tei"
+address = "http://127.0.0.1:8082"
+location = "on_premises"
+models = [
+    { name = "MoritzLaurer/mDeBERTa-v3-base-xnli-multilingual-nli-2mil7", purpose = "verification", default = true, limit = 0.5 },
 ]
 
 # A cloud provider beside it. No hub uses it yet: every hub uses the defaults above.

@@ -3,7 +3,7 @@
 # A first installation, in this order:
 #
 #   make secrets   write every secret file with a random value; none that exists is overwritten
-#   make models    fetch the default answering and embedding models into the local runtime's volume
+#   make models    fetch the default answering and embedding models, and the reranking and checking models
 #   make setup     make the database accounts (as the superuser) and migrate (as the owner)
 #   make admin     create the first system administrator, asked in the terminal
 #   make up        start the wiki: https://localhost, or https://$WIKI_DOMAIN
@@ -95,13 +95,14 @@ files: $(ENV_FILE)
 # The models are the two the configuration of providers marks as defaults, asked of the wiki itself, so no second
 # list of them exists. It names only those of the project's own runtime, and says which default is another
 # provider's and so not fetched. A one-off container with a way out fetches them and is removed; the runtime that
-# `make up` starts has none.
+# `make up` starts has none. The models of the two TEI services, named by RERANKING_MODEL and CHECKING_MODEL in
+# production.env, are fetched the same way.
 models: files
 	@set -eu; \
 	models=$$($(COMPOSE) run --rm -T default-models); \
-	if [ -z "$$models" ]; then echo "No default model is the local runtime's: nothing to fetch."; exit 0; fi; \
-	echo "fetching:" $$models; \
-	$(COMPOSE) run --rm models $$models
+	if [ -z "$$models" ]; then echo "No default model is the local runtime's: nothing to fetch."; \
+	else echo "fetching:" $$models; $(COMPOSE) run --rm models $$models; fi; \
+	$(COMPOSE) run --rm tei-models
 
 # One-off containers, removed when done. Starting the wiki never changes the database's structure.
 setup: files

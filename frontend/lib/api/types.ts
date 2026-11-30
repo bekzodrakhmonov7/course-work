@@ -186,7 +186,7 @@ export interface HubRead extends HubPublic {
 
 export type ModelPolicy = "local_only" | "any_configured_provider";
 /** What a registered model is for. */
-export type ModelPurpose = "answering" | "embedding";
+export type ModelPurpose = "answering" | "embedding" | "reranking" | "verification";
 /** Where a provider runs, as the configuration declares it. */
 export type ProviderLocation = "on_premises" | "cloud";
 

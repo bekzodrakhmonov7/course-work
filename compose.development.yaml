@@ -47,6 +47,26 @@ services:
     volumes:
       - ollama-models:/root/.ollama
 
+  # The reranking model and the checking model (providers.example.toml), one TEI service each, on the CPU. Each fetches
+  # its model at its first start into the volume `tei-models`. Set WIKI_RERANKING_PORT or WIKI_CHECKING_PORT if 8081
+  # or 8082 is taken, and the address in providers.toml to match.
+  reranking:
+    image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.10
+    command: ["--model-id", "BAAI/bge-reranker-v2-m3"]
+    ports:
+      - "127.0.0.1:${WIKI_RERANKING_PORT:-8081}:80"
+    volumes:
+      - tei-models:/data
+
+  checking:
+    image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.10
+    command: ["--model-id", "MoritzLaurer/mDeBERTa-v3-base-xnli-multilingual-nli-2mil7"]
+    ports:
+      - "127.0.0.1:${WIKI_CHECKING_PORT:-8082}:80"
+    volumes:
+      - tei-models:/data
+
 volumes:
   postgres-data:
   ollama-models:
+  tei-models:

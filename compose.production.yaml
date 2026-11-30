@@ -1,11 +1,12 @@
 # The whole wiki, as it is installed: the reverse proxy (Caddy), the web client, the API, the indexing worker, the
-# database (PostgreSQL 18 with pgvector) and the local model runtime (Ollama). Started through the Makefile:
+# database (PostgreSQL 18 with pgvector), the local model runtime (Ollama), and the reranking model and the checking
+# model (two TEI services). Started through the Makefile:
 #
 #   make secrets   every secret file, with random values (./secrets)
-#   make models    the default models, fetched into the local runtime's volume
+#   make models    the default models, fetched into the local runtime's volume, and the two TEI services' models
 #   make setup     the database accounts and the migrations
 #   make admin     the first system administrator
-#   make up        the six containers; the wiki is at https://localhost, or https://$WIKI_DOMAIN
+#   make up        the eight containers; the wiki is at https://localhost, or https://$WIKI_DOMAIN
 #
 # Only the reverse proxy is reached from outside, on ports 80 and 443. The network `internal` has no way out and holds
 # every container; `outside` has one and holds only the reverse proxy, the API and the worker (cloud providers, the
@@ -190,6 +191,36 @@ services:
       - ollama-models:/root/.ollama
     networks: [internal]
 
+  # The reranking model and the checking model, one TEI service each (TEI holds one model), reached as
+  # http://reranking:80 and http://checking:80 (the addresses providers.toml gives them). On `internal` only, like the
+  # runtime: each serves the model fetched by `make models` into `tei-models`, by its folder there, never fetching.
+  reranking:
+    <<: *may-not-gain-privileges
+    image: &tei-image ${TEI_IMAGE:-ghcr.io/huggingface/text-embeddings-inference:cpu-1.10}
+    restart: unless-stopped
+    command: ["--model-id", "/data/${RERANKING_MODEL:-BAAI/bge-reranker-v2-m3}"]
+    environment: &tei-environment
+      HF_HUB_OFFLINE: "1"
+    mem_limit: ${RERANKING_MEMORY:-4g}
+    cpus: ${RERANKING_CPUS:-2}
+    pids_limit: ${RERANKING_PIDS:-256}
+    volumes:
+      - tei-models:/data:ro
+    networks: [internal]
+
+  checking:
+    <<: *may-not-gain-privileges
+    image: *tei-image
+    restart: unless-stopped
+    command: ["--model-id", "/data/${CHECKING_MODEL:-MoritzLaurer/mDeBERTa-v3-base-xnli-multilingual-nli-2mil7}"]
+    environment: *tei-environment
+    mem_limit: ${CHECKING_MEMORY:-2g}
+    cpus: ${CHECKING_CPUS:-2}
+    pids_limit: ${CHECKING_PIDS:-256}
+    volumes:
+      - tei-models:/data:ro
+    networks: [internal]
+
   # `make models`, run once each and removed; `make up` starts neither. The first prints the names of the default
   # models as the configuration of providers gives them, on no network at all. The second fetches the models it is
   # named into the runtime's volume: it is the runtime's image, started for the fetching only, alone on a network
@@ -222,6 +253,29 @@ services:
       - models
     volumes:
       - ollama-models:/root/.ollama
+    networks: [fetching]
+
+  # The models of the two TEI services, fetched from Hugging Face into `tei-models`, each into the folder its service
+  # serves, by the same settings. Run once and removed, as the runtime's fetching is.
+  tei-models:
+    <<: *may-not-gain-privileges
+    image: python:3.13-slim
+    profiles: [models]
+    mem_limit: ${TEI_MODELS_MEMORY:-2g}
+    cpus: ${TEI_MODELS_CPUS:-2}
+    pids_limit: ${TEI_MODELS_PIDS:-256}
+    entrypoint:
+      - /bin/sh
+      - -euc
+      - |
+        pip install --quiet --root-user-action=ignore "huggingface_hub>=0.34"
+        for model in "$$@"; do hf download "$$model" --local-dir "/data/$$model"; done
+      - tei-models
+    command:
+      - ${RERANKING_MODEL:-BAAI/bge-reranker-v2-m3}
+      - ${CHECKING_MODEL:-MoritzLaurer/mDeBERTa-v3-base-xnli-multilingual-nli-2mil7}
+    volumes:
+      - tei-models:/data
     networks: [fetching]
 
   # The commands of an installation, run once each and removed (`make setup`, `make admin`); `make up` starts none
@@ -297,6 +351,7 @@ networks:
 volumes:
   postgres-data:
   ollama-models:
+  tei-models:
   attachments:
   caddy-data:
   caddy-config:

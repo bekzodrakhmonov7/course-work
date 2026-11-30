@@ -10,6 +10,7 @@ from typing import Any
 from course_work.config import get_settings
 
 from .providers import KINDS, Provider
+from .tei import CheckingClient, RerankingClient
 
 # The tokens left beside the longest prompt for the answer, where a provider must be told how many its model holds.
 ANSWER_ROOM_TOKENS = 4096
@@ -24,14 +25,27 @@ class Use(enum.Enum):
     embedding = "embedding"
 
 
+class InstallationUse(enum.Enum):
+    """What a model of the whole installation is asked for, by no hub's choice (`providers.INSTALLATION_PURPOSES`)."""
+
+    # Judging how well each sentence found fits a question: the reranking model.
+    reranking = "reranking"
+    # Judging whether a sentence of an answer follows from its quotes: the checking model.
+    checking = "verification"
+
+
 def _resolve_class(path: str) -> Any:
     module_name, _, attr = path.partition(":")
     return getattr(importlib.import_module(module_name), attr)
 
 
 @cache
-def build_client(provider: Provider, model: str, use: Use) -> Any:
+def build_client(provider: Provider, model: str, use: Use | InstallationUse) -> Any:
     """The client of `provider`'s `model` for `use`, built once and reused: it holds nothing of a hub."""
+    if use is InstallationUse.reranking:
+        return RerankingClient(provider.address, model)
+    if use is InstallationUse.checking:
+        return CheckingClient(provider.address, model)
     kind = KINDS[provider.kind]
     if use is Use.embedding:
         class_path, model_kwarg = kind.embedding_class_path, kind.embedding_model_kwarg

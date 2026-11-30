@@ -53,12 +53,16 @@ ALSO_WITH_A_WAY_OUT: dict[str, set[str]] = {"demonstration": {"mailpit"}, "test 
 # The container that fetches the local models (`make models`) has a way out too, and may only because it is run once
 # and removed, away from every other container: the runtime that stays is on the internal network alone.
 FETCHES_THE_MODELS = "models"
+# So does the container that fetches the models of the two TEI services, the reranking model's and the checking
+# model's, for the same reason.
+FETCHES_THE_TEI_MODELS = "tei-models"
+TEI_SERVICES = ("reranking", "checking")
 # The network the reverse proxy reaches the API on.
 BETWEEN_THE_PROXY_AND_THE_API = "proxy-api"
 
 # Containers of images the wiki does not build run as their images ship them: of the container rules only the limits
 # and "may not gain privileges" are asked of them. Every other service is the wiki's own.
-THIRD_PARTY = {"proxy", "postgres", "ollama", "models", "mailpit"}
+THIRD_PARTY = {"proxy", "postgres", "ollama", "models", "mailpit", *TEI_SERVICES, FETCHES_THE_TEI_MODELS}
 
 # Exactly the secrets each service is given; a service not named here is given none.
 SECRETS: dict[str, set[str]] = {
@@ -93,6 +97,8 @@ DEFAULT_LIMITS: dict[str, tuple[int, float]] = {
     "worker": (4 * GB, 2),
     "postgres": (2 * GB, 2),
     "ollama": (12 * GB, 8),
+    "reranking": (4 * GB, 2),
+    "checking": (2 * GB, 2),
 }
 
 
@@ -188,7 +194,8 @@ def test_only_the_services_named_for_the_project_are_on_a_network_with_a_way_out
         if with_a_way_out & set(service.get("networks", {})) or service.get("network_mode", "none") != "none"
     }
 
-    assert on_one <= WITH_A_WAY_OUT | ALSO_WITH_A_WAY_OUT.get(project, set()) | {FETCHES_THE_MODELS}
+    fetchers = {FETCHES_THE_MODELS, FETCHES_THE_TEI_MODELS}
+    assert on_one <= WITH_A_WAY_OUT | ALSO_WITH_A_WAY_OUT.get(project, set()) | fetchers
     assert on_one >= {"proxy", "api", "worker"}
 
 
@@ -207,7 +214,8 @@ def test_the_models_are_fetched_by_a_container_run_once_and_the_runtime_that_sta
     assert {volume["source"] for volume in fetching["volumes"]} == {volume["source"] for volume in runtime["volumes"]}
     (network,) = fetching["networks"]
     assert not configuration["networks"][network].get("internal")
-    assert {name for name, service in services.items() if network in service.get("networks", {})} == {FETCHES_THE_MODELS}
+    on_it = {name for name, service in services.items() if network in service.get("networks", {})}
+    assert on_it == {FETCHES_THE_MODELS, FETCHES_THE_TEI_MODELS}
     assert set(runtime["networks"]) == {"internal"}
     assert "network_mode" not in runtime
     # The container that names the models to fetch is on no network at all.
@@ -215,6 +223,35 @@ def test_the_models_are_fetched_by_a_container_run_once_and_the_runtime_that_sta
     assert not services["default-models"].get("networks")
     # It is asked for the defaults of this project's runtime only: another provider's are not fetched into it.
     assert services["default-models"]["command"][-2:] == ["--local-runtime", "http://ollama:11434"]
+
+
+def test_the_reranking_and_checking_models_run_as_two_services_on_the_internal_network_only_from_fetched_models(
+    project: str,
+) -> None:
+    configuration = render(*PROJECTS[project])
+    services = configuration["services"]
+    fetching = services[FETCHES_THE_TEI_MODELS]
+
+    # Each a long-running TEI service of 1.10 or later, alone with its model, with no way out and fetching nothing.
+    for name in TEI_SERVICES:
+        service = services[name]
+        assert name in long_running(services), name
+        assert re.search(r"text-embeddings-inference:\w+-1\.(1\d|[2-9]\d)", service["image"]), name
+        assert set(service["networks"]) == {"internal"}, name
+        assert "network_mode" not in service, name
+        assert not service.get("ports"), name
+        assert service["environment"]["HF_HUB_OFFLINE"] == "1", name
+        # It serves its model from the volume the fetching container writes, in the folder that container fetches it to.
+        (volume,) = service["volumes"]
+        assert volume["read_only"] is True, name
+        assert {volume["source"]} == {v["source"] for v in fetching["volumes"]}, name
+        model_folder = service["command"][service["command"].index("--model-id") + 1]
+        assert model_folder.removeprefix(volume["target"] + "/") in fetching["command"], name
+    # Fetched once by a container run once, never restarted, which nothing waits for.
+    assert FETCHES_THE_TEI_MODELS not in long_running(services)
+    assert fetching.get("restart", "no") == "no"
+    assert not any(FETCHES_THE_TEI_MODELS in service.get("depends_on", {}) for service in services.values())
+    assert services["reranking"]["command"] != services["checking"]["command"]
 
 
 def test_the_api_takes_the_address_a_request_came_from_only_from_the_reverse_proxy(project: str) -> None:

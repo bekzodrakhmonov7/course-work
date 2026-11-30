@@ -65,6 +65,8 @@ docker compose -f compose.development.yaml exec ollama ollama pull bge-m3
 
 Loaded together they need about 6 GB of memory: graphics memory with a GPU, main memory otherwise. Compose runs Ollama on the CPU; on a machine with an NVIDIA GPU and Docker's GPU support, add the overlay: `docker compose -f compose.development.yaml -f compose.gpu.yaml up -d --wait`. Set `WIKI_OLLAMA_PORT` if 11434 is taken, and the same port in the address in `providers.toml`.
 
+Beside them the installation has exactly one reranking model (purpose `reranking`) and one checking model (purpose `verification`), each at an on-premises provider of kind `tei` (Hugging Face Text Embeddings Inference, 1.10 or later), marked `default = true` and carrying its `limit`, a number from 0 to 1: the relevance limit and the checking limit. No hub chooses them and model policy does not apply to them. The API and the worker refuse to start when either is missing or registered twice, is not marked default, has no limit, is at a cloud provider or at a provider of another kind, or when a `tei` provider registers another model. `providers.example.toml` registers `BAAI/bge-reranker-v2-m3` and `MoritzLaurer/mDeBERTa-v3-base-xnli-multilingual-nli-2mil7` at the two TEI services that `docker compose -f compose.development.yaml up` starts on ports 8081 and 8082 (`WIKI_RERANKING_PORT`, `WIKI_CHECKING_PORT`); each fetches its model at its first start into the volume `tei-models`.
+
 A model that cannot be reached is never replaced by another provider's: a question then ends with an error, and a saved version waits until the model answers again.
 
 With each question, the answering model receives the last exchanges of its chat session, never the whole session: `WIKI_CHAT_EXCHANGES_SENT` of them, 3 when unset, 0 for none. An exchange is a question with the answer stored after it; a question that got no answer is not sent again. The wiki refuses to start when the setting is not a whole number of zero or more.
@@ -112,10 +114,12 @@ An installation is one Docker Compose project, `wiki` (`compose.production.yaml`
 | `worker` | The indexing worker. | `internal`, `outside` | no |
 | `postgres` | The database (PostgreSQL 18 with pgvector). | `internal` | no |
 | `ollama` | The local model runtime. | `internal` | no |
+| `reranking` | The reranking model (TEI). | `internal` | no |
+| `checking` | The checking model (TEI). | `internal` | no |
 
 The network `internal` has no way out of the server; `outside` has one, for cloud providers, the mail server and a publicly trusted certificate. So the runtime, the database and the web client open no connection to the outside whatever they do, and only the reverse proxy publishes ports. A third network, `proxy-api`, has no way out either and holds the reverse proxy and the API alone: the reverse proxy reaches the API on it, and the API believes what a request says about the address it came from (`X-Forwarded-For`) only when the request comes from that network. A request sent to the API by any other container counts as that container's, so no container can pass a made-up address for a client's to sign-in lockout or to the limits of requests. The network's addresses are fixed (`PROXY_SUBNET`, see [The settings](#the-settings)). Pages, the API and streamed answers are under one address, `https://` and `WIKI_DOMAIN`.
 
-No container may gain privileges and each has limits of memory, processor and processes. The wiki's own containers (`web`, `api`, `worker` and the commands run once) also run as a user other than root (1000 for the web client, 10001 for the Python image), on a read-only file system with temporary space in memory, with every capability dropped. The third-party containers (`proxy`, `postgres`, `ollama`, and the mail catcher of the demonstration) run as their images ship them: as root at start, on a writable file system, with the default capabilities. `tests/test_deployment.py` keeps these rules: it reads the configuration Docker Compose renders and starts nothing.
+No container may gain privileges and each has limits of memory, processor and processes. The wiki's own containers (`web`, `api`, `worker` and the commands run once) also run as a user other than root (1000 for the web client, 10001 for the Python image), on a read-only file system with temporary space in memory, with every capability dropped. The third-party containers (`proxy`, `postgres`, `ollama`, `reranking`, `checking`, and the mail catcher of the demonstration) run as their images ship them: as root at start, on a writable file system, with the default capabilities. `tests/test_deployment.py` keeps these rules: it reads the configuration Docker Compose renders and starts nothing.
 
 Not part of the project: encryption of the disk, a scan of the libraries and images, and written steps for replacing a secret.
 
@@ -138,13 +142,13 @@ In the folder of the repository, in this order:
    cp providers.example.toml providers.toml
    ```
 
-   In `production.env` set `WIKI_DOMAIN` to the name people will type (leave `localhost` to try the wiki on the machine itself) and the mail server; see [The settings](#the-settings). Lower `OLLAMA_CPUS` if the server has fewer than 8 processors: Docker refuses to start a container that asks for more than the machine has. In `providers.toml` change the address of the on-premises provider to `http://ollama:11434`, the runtime's name on the internal network; see [Models](#models) for the rest of that file.
+   In `production.env` set `WIKI_DOMAIN` to the name people will type (leave `localhost` to try the wiki on the machine itself) and the mail server; see [The settings](#the-settings). Lower `OLLAMA_CPUS` if the server has fewer than 8 processors: Docker refuses to start a container that asks for more than the machine has. In `providers.toml` change the address of the on-premises provider to `http://ollama:11434`, the runtime's name on the internal network, and those of the reranking and checking providers to `http://reranking:80` and `http://checking:80`; see [Models](#models) for the rest of that file.
 
 2. `make secrets` writes every secret file into `./secrets`, each with a random value.
 3. `make models` fetches the default answering and embedding models (about 6 GB for the example registry). The first command that needs an image builds it, so this one also builds the Python image (several minutes).
 4. `make setup` makes the database accounts and runs the migrations.
 5. `make admin` creates the first system administrator: it asks in the terminal for an email address, a name and a password (twice, without echo). See [The first user](#the-first-user).
-6. `make up` starts the six containers and waits until they answer.
+6. `make up` starts the eight containers and waits until they answer.
 
 Every command from step 3 on first looks for the secret files and `providers.toml`, and stops, starting nothing, with the name of the one that is missing and the command that writes it. Nothing looks whether `make setup` was run: `make up` before it starts the containers, the API cannot sign in to the database and is reported unhealthy, and `make logs` says why.
 
@@ -157,12 +161,12 @@ Run in the folder of the repository. `make` alone prints this list.
 | Command | What it does and changes | When |
 | --- | --- | --- |
 | `make secrets` | Writes the secret files of [The secrets](#the-secrets) into `./secrets` with random values (the mail server's password empty). It never overwrites a file that exists, so a second run changes nothing. | Once, first. Again after deleting a file, to get a new one; see the note under [The secrets](#the-secrets). |
-| `make models` | Asks the wiki itself which answering and embedding model `providers.toml` marks as defaults (a container on no network), then fetches them into the volume `wiki_ollama-models` with a container of the runtime's image that is run once, alone on a network with a way out, and removed. A default of a provider that is not the project's runtime (an Ollama at `http://ollama:11434`) is not fetched, and the command says which. Changes that volume only. It needs the secret files and `providers.toml`. | Once, before `make up`; again after changing a default in `providers.toml`. |
+| `make models` | Asks the wiki itself which answering and embedding model `providers.toml` marks as defaults (a container on no network), then fetches them into the volume `wiki_ollama-models` with a container of the runtime's image that is run once, alone on a network with a way out, and removed. A default of a provider that is not the project's runtime (an Ollama at `http://ollama:11434`) is not fetched, and the command says which. Then fetches the reranking model and the checking model (`RERANKING_MODEL`, `CHECKING_MODEL` in `production.env`, the names `providers.toml` gives them) from Hugging Face into the volume `wiki_tei-models` the same way, with a container run once. Changes those volumes only. It needs the secret files and `providers.toml`. | Once, before `make up`; again after changing a default in `providers.toml`. |
 | `make setup` | Starts the database if it is not running, makes the wiki's database accounts as the superuser and hands the database to `wiki_owner`, then runs the migrations as the owner. Both are containers run once and removed. | Once, before `make admin`; again after changing an account's password file. |
 | `make admin` | Creates the first system administrator and their starter hub, asked in the terminal. Refuses, changing nothing, once any user exists. It works as the API's database account, not the owner's. | Once, after `make setup`. |
-| `make up` | Starts the six containers, or recreates those whose configuration changed, and waits for them. It builds an image only when there is none. It never changes the database's structure. | To start the wiki; after changing `production.env` or `providers.toml` (for `providers.toml` also restart: `docker compose --env-file production.env -f compose.production.yaml restart api worker`). |
+| `make up` | Starts the eight containers, or recreates those whose configuration changed, and waits for them. It builds an image only when there is none. It never changes the database's structure. | To start the wiki; after changing `production.env` or `providers.toml` (for `providers.toml` also restart: `docker compose --env-file production.env -f compose.production.yaml restart api worker`). |
 | `make down` | Stops and removes the containers and networks, the mail catcher and its network too. Keeps every volume: the data stays. | To stop the wiki. |
-| `make logs` | Follows the logs of the six containers until stopped with Ctrl+C. Changes nothing. | To see why something fails. |
+| `make logs` | Follows the logs of the eight containers until stopped with Ctrl+C. Changes nothing. | To see why something fails. |
 | `make upgrade` | Rebuilds the two images, migrates, restarts, in that order, so that new code never meets an old database. When the migration fails nothing is restarted and the old version keeps running. | After fetching a new version of the repository. See [An upgrade](#an-upgrade). |
 | `make demo` | `make up` with a mail catcher beside the wiki; the wiki's mail goes to it. | For showing the wiki, never for an installation. See [The demonstration](#the-demonstration). |
 | `make test-build` | `make demo` whose API and worker are the test build, built anew, which takes the settings for tests only. | For the evaluation of the thesis, never for an installation. See [The test build](#the-test-build). |
@@ -194,6 +198,9 @@ The limits of each container, also in `production.env`:
 | `worker` | `WORKER_MEMORY=4g` | `WORKER_CPUS=2` | `WORKER_PIDS=512` |
 | `postgres` | `POSTGRES_MEMORY=2g` | `POSTGRES_CPUS=2` | `POSTGRES_PIDS=256` |
 | `ollama` and the fetching of models | `OLLAMA_MEMORY=12g` | `OLLAMA_CPUS=8` | `OLLAMA_PIDS=512` |
+| `reranking` | `RERANKING_MEMORY=4g` | `RERANKING_CPUS=2` | `RERANKING_PIDS=256` |
+| `checking` | `CHECKING_MEMORY=2g` | `CHECKING_CPUS=2` | `CHECKING_PIDS=256` |
+| the fetching of the TEI models | `TEI_MODELS_MEMORY=2g` | `TEI_MODELS_CPUS=2` | `TEI_MODELS_PIDS=256` |
 | the mail catcher of the demonstration | `MAILPIT_MEMORY=128m` | `MAILPIT_CPUS=0.25` | `MAILPIT_PIDS=64` |
 
 A `_CPUS` value above the number of processors of the server stops the container from starting; on a server with fewer than 8, lower `OLLAMA_CPUS` before `make models`. The worker's document converter takes some 130 threads, so `WORKER_PIDS` under about 150 breaks indexing. Apply a change with `make up`.
@@ -298,11 +305,12 @@ A demonstration that answers with cloud models needs, before `make demo`: each p
 
 ### Where an installation keeps its data
 
-Five volumes, all kept by `make down`:
+Six volumes, all kept by `make down`:
 
 - `wiki_postgres-data`: pages, versions, users, the search index.
 - `wiki_attachments`: attachment bytes, written by the API and read-only for the worker.
 - `wiki_ollama-models`: the local models.
+- `wiki_tei-models`: the reranking model and the checking model.
 - `wiki_caddy-data`: the reverse proxy's authority and certificates; `wiki_caddy-config`: what it keeps for itself.
 
 The names start with the project's name, so on one machine nothing is shared with the development project.

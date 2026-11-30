@@ -12,9 +12,10 @@ from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResu
 from langchain_core.utils.function_calling import convert_to_openai_tool
 from pydantic import Field
 
-from course_work.services.ai.factory import Use
+from course_work.services.ai.factory import InstallationUse, Use
 from course_work.services.ai.model_giver import ModelGiver
 from course_work.services.ai.providers import load_providers
+from course_work.services.ai.tei import ModelUnreachable
 from course_work.services.mail import Email, MailError
 from course_work.services.search_index import ExtractionError, SearchIndex
 from course_work.settings_for_tests import NONE
@@ -284,6 +285,60 @@ def fake_embedding(size: int = 16) -> FakeEmbedding:
 
 PROVIDERS_FILE = Path(__file__).parent / "providers.toml"
 
+# The reranking model and the checking model as a test's own configuration of providers registers them, without
+# which the wiki does not start.
+TEI_PROVIDERS = """
+[[providers]]
+name = "reranking"
+kind = "tei"
+address = "http://127.0.0.1:8081"
+location = "on_premises"
+models = [{ name = "fake-reranking", purpose = "reranking", default = true, limit = 0.5 }]
+
+[[providers]]
+name = "checking"
+kind = "tei"
+address = "http://127.0.0.1:8082"
+location = "on_premises"
+models = [{ name = "fake-checking", purpose = "verification", default = true, limit = 0.5 }]
+"""
+
+
+class FakeRerankingModel:
+    """The reranking model: scores each text by `scores`, a table of text to score the test gives, and `otherwise`
+    for a text the table lacks, whatever the query. Every (query, texts) asked is in `asked`. With `unreachable` set it
+    cannot be reached, as a stopped service."""
+
+    def __init__(self, scores: dict[str, float] | None = None, *, otherwise: float = 1.0):
+        self.table = dict(scores or {})
+        self.otherwise = otherwise
+        self.unreachable = False
+        self.asked: list[tuple[str, list[str]]] = []
+
+    async def scores(self, query: str, texts) -> list[float]:
+        if self.unreachable:
+            raise ModelUnreachable("the reranking model is unavailable")
+        self.asked.append((query, list(texts)))
+        return [self.table.get(text, self.otherwise) for text in texts]
+
+
+class FakeCheckingModel:
+    """The checking model: answers each (premise, hypothesis) by `entailment`, a table of pairs to probability the
+    test gives, and `otherwise` for a pair the table lacks. Every pair asked is in `asked`. With `unreachable` set it
+    cannot be reached, as a stopped service."""
+
+    def __init__(self, entailment: dict[tuple[str, str], float] | None = None, *, otherwise: float = 1.0):
+        self.table = dict(entailment or {})
+        self.otherwise = otherwise
+        self.unreachable = False
+        self.asked: list[tuple[str, str]] = []
+
+    async def entailment(self, pairs) -> list[float]:
+        if self.unreachable:
+            raise ModelUnreachable("the checking model is unavailable")
+        self.asked += pairs
+        return [self.table.get(tuple(pair), self.otherwise) for pair in pairs]
+
 
 class FakeProvider:
     """A registered provider's models as fakes: `answering` and `embedding`, and `scan`, what its answering model
@@ -307,15 +362,24 @@ class FakeProviders:
     """The fake registry: the providers of tests/providers.toml, "local" on-premises and "cloud", with fakes for their
     models (`local`, `cloud`), and the module that gives a model over them and the hubs of `sessions` (`model_giver`). A
     test may hand in the on-premises provider's embedding model and what its answering model answers the content scan
-    with (`scan_verdicts`, a `FakeScanModel`)."""
+    with (`scan_verdicts`, a `FakeScanModel`). The installation's reranking and checking models are `reranking` and
+    `checking`; a test may put others in their place."""
 
     def __init__(self, sessions, *, embedding=None, scan_verdicts=None):
         self.local = FakeProvider(embedding, scan_verdicts)
         self.cloud = FakeProvider()
+        self.reranking = FakeRerankingModel()
+        self.checking = FakeCheckingModel()
         fakes = {"local": self.local, "cloud": self.cloud}
-        self.model_giver = ModelGiver(
-            load_providers(PROVIDERS_FILE), sessions, build=lambda provider, model, use: fakes[provider.name].model(use)
-        )
+
+        def build(provider, model, use):
+            if use is InstallationUse.reranking:
+                return self.reranking
+            if use is InstallationUse.checking:
+                return self.checking
+            return fakes[provider.name].model(use)
+
+        self.model_giver = ModelGiver(load_providers(PROVIDERS_FILE), sessions, build=build)
 
     def set_closeness_limit(self, limit: float | None) -> None:
         """As an installation restarted with `limit` as the closeness limit of its default embedding model."""

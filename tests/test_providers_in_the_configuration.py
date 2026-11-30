@@ -14,7 +14,7 @@ from course_work.main import create_app
 from course_work.services.ai.factory import Use, build_client
 from course_work.services.ai.providers import ProvidersRefused
 
-LOCAL = """
+OLLAMA = """
 [[providers]]
 name = "local"
 kind = "ollama"
@@ -25,6 +25,28 @@ models = [
     { name = "bge-m3", purpose = "embedding", dimensions = 1024, default = true },
 ]
 """
+
+# The reranking model and the checking model, each at a TEI service of its own.
+RERANKING_PROVIDER = """
+[[providers]]
+name = "reranking"
+kind = "tei"
+address = "http://127.0.0.1:8081"
+location = "on_premises"
+models = [{ name = "BAAI/bge-reranker-v2-m3", purpose = "reranking", default = true, limit = 0.25 }]
+"""
+
+CHECKING_PROVIDER = """
+[[providers]]
+name = "checking"
+kind = "tei"
+address = "http://127.0.0.1:8082"
+location = "on_premises"
+models = [{ name = "mdeberta-nli", purpose = "verification", default = true, limit = 0.75 }]
+"""
+
+TEI = RERANKING_PROVIDER + CHECKING_PROVIDER
+LOCAL = OLLAMA + TEI
 
 CLOUD = """
 [[providers]]
@@ -90,7 +112,7 @@ def test_the_wiki_starts_with_the_example_configuration(configured):
             'Provider "local": its model "qwen3:4b" has no purpose',
         ),
         (
-            LOCAL.replace('location = "on_premises"', 'location = "cloud"\nagreement = "DPA-1"'),
+            OLLAMA.replace('location = "on_premises"', 'location = "cloud"\nagreement = "DPA-1"') + TEI,
             "No on-premises default answering model",
         ),
         (
@@ -114,7 +136,7 @@ def test_the_wiki_starts_with_the_example_configuration(configured):
             'Provider "local": its embedding model "nomic-embed-text" is a second on-premises embedding model',
         ),
         (
-            LOCAL + LOCAL.replace('name = "local"', 'name = "local-too"').replace(", default = true", ""),
+            LOCAL + OLLAMA.replace('name = "local"', 'name = "local-too"').replace(", default = true", ""),
             'Provider "local-too": its embedding model "bge-m3" is a second on-premises embedding model',
         ),
     ],
@@ -137,6 +159,90 @@ def test_the_wiki_refuses_to_start_naming_the_provider_and_the_reason(configured
         configured(providers)
 
     assert refusal in str(refused.value)
+
+
+RERANKING = 'models = [{ name = "BAAI/bge-reranker-v2-m3", purpose = "reranking", default = true, limit = 0.25 }]'
+CHECKING = 'models = [{ name = "mdeberta-nli", purpose = "verification", default = true, limit = 0.75 }]'
+
+
+@pytest.mark.parametrize(
+    "providers, refusal",
+    [
+        (
+            OLLAMA + TEI.replace(RERANKING, "models = []"),
+            "The installation has exactly one reranking model, at an on-premises provider, marked default = true, "
+            "with its limit; none is registered",
+        ),
+        (
+            LOCAL + CHECKING_PROVIDER.replace('name = "checking"', 'name = "checking-too"'),
+            "The installation has exactly one verification model, at an on-premises provider, marked default = true, "
+            "with its limit; 2 are registered",
+        ),
+        (
+            OLLAMA + TEI.replace(CHECKING, CHECKING.replace(" default = true,", "")),
+            'Provider "checking": its verification model "mdeberta-nli" is not marked default = true',
+        ),
+        (
+            OLLAMA + TEI.replace(CHECKING, CHECKING.replace(", limit = 0.75", "")),
+            'Provider "checking": its verification model "mdeberta-nli" has no limit, a number from 0 to 1',
+        ),
+        (
+            OLLAMA + TEI.replace(RERANKING, RERANKING.replace("0.25", "1.5")),
+            'Provider "reranking": its reranking model "BAAI/bge-reranker-v2-m3" has no limit, a number from 0 to 1',
+        ),
+        (
+            OLLAMA + TEI.replace(RERANKING, RERANKING.replace("0.25", '"0.25"')),
+            'Provider "reranking": its reranking model "BAAI/bge-reranker-v2-m3" has no limit, a number from 0 to 1',
+        ),
+        (
+            OLLAMA
+            + TEI.replace(
+                'name = "reranking"\nkind = "tei"\naddress = "http://127.0.0.1:8081"\nlocation = "on_premises"',
+                'name = "reranking"\nkind = "tei"\naddress = "https://rerank.example.test"\nlocation = "cloud"\n'
+                'agreement = "DPA-1"',
+            ),
+            'Provider "reranking": its reranking model "BAAI/bge-reranker-v2-m3" is at a cloud provider; it must be '
+            "on premises",
+        ),
+        (
+            OLLAMA + TEI.replace(CHECKING, 'models = [{ name = "qwen3:4b", purpose = "answering" }]'),
+            'Provider "checking": a provider of kind tei serves reranking and verification models only, not its '
+            'answering model "qwen3:4b"',
+        ),
+        (
+            OLLAMA.replace("default = true },\n]", f"default = true }},\n    {CHECKING[10:-1]},\n]")
+            + TEI.replace(CHECKING, "models = []"),
+            'Provider "local": its verification model "mdeberta-nli" needs a provider of kind tei',
+        ),
+    ],
+    ids=[
+        "no reranking model",
+        "two checking models",
+        "checking model not default",
+        "checking model without its limit",
+        "limit above 1",
+        "limit no number",
+        "reranking model in the cloud",
+        "answering model at tei",
+        "checking model at ollama",
+    ],
+)
+def test_the_wiki_refuses_to_start_unless_it_has_one_on_premises_reranking_and_checking_model_with_its_limit(
+    configured, providers, refusal
+):
+    with pytest.raises(ProvidersRefused) as refused:
+        configured(providers)
+
+    assert refusal in str(refused.value)
+
+
+def test_the_wiki_gives_the_reranking_and_checking_models_of_the_installation_with_their_limits(configured):
+    model_giver = configured(LOCAL + CLOUD.format(key_file="")).state.model_giver
+
+    reranking, checking = model_giver.reranking_model(), model_giver.checking_model()
+
+    assert (reranking.provider, reranking.name, reranking.limit) == ("reranking", "BAAI/bge-reranker-v2-m3", 0.25)
+    assert (checking.provider, checking.name, checking.limit) == ("checking", "mdeberta-nli", 0.75)
 
 
 @pytest.mark.parametrize("variable", ["LANGSMITH_TRACING", "LANGCHAIN_TRACING_V2"])

@@ -79,6 +79,8 @@ async def test_a_hub_whose_row_names_a_model_not_registered_for_the_use_is_refus
 LOCAL_ANSWERING = {"provider": "local", "name": "local-answering"}
 CLOUD_ANSWERING = {"provider": "cloud", "name": "cloud-answering"}
 LOCAL_EMBEDDING = {"provider": "local", "name": "fake-embedding"}
+RERANKING = {"provider": "reranking", "name": "fake-reranking"}
+CHECKING = {"provider": "checking", "name": "fake-checking"}
 # The answering model as the hub's settings read it: the installation's default, or chosen by name.
 DEFAULT_LOCAL_ANSWERING = {**LOCAL_ANSWERING, "installation_default": True}
 LOCAL_ANSWERING_BY_NAME = {**LOCAL_ANSWERING, "installation_default": False}
@@ -197,6 +199,10 @@ async def test_every_member_reads_the_hubs_policy_though_only_its_hub_administra
         (
             {"policy": "any_configured_provider", "embedding_model": {"provider": "nowhere", "name": "x"}},
             '"x" of provider "nowhere" is not a registered embedding model',
+        ),
+        (
+            {"embedding_model": RERANKING},
+            '"fake-reranking" of provider "reranking" is not a registered embedding model',
         ),
     ],
 )
@@ -336,6 +342,9 @@ async def test_a_hub_created_under_any_configured_provider_may_choose_among_ever
             '"local-answering" of provider "nowhere" is not a registered answering model',
         ),
         ({"answering_model": LOCAL_EMBEDDING}, '"fake-embedding" of provider "local" is not a registered answering model'),
+        # The reranking and checking models are the installation's: no hub chooses them.
+        ({"answering_model": RERANKING}, '"fake-reranking" of provider "reranking" is not a registered answering model'),
+        ({"answering_model": CHECKING}, '"fake-checking" of provider "checking" is not a registered answering model'),
     ],
 )
 async def test_a_model_the_policy_does_not_permit_or_not_registered_for_the_use_is_refused_and_nothing_changes(

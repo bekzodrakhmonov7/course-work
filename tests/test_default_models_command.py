@@ -7,6 +7,7 @@ import pytest
 
 from course_work import default_models as command
 from course_work.config import get_settings
+from tests.fakes import TEI_PROVIDERS
 
 PROVIDERS = """
 [[providers]]
@@ -30,7 +31,7 @@ models = [
     { name = "gpt-4o-mini", purpose = "answering" },
     { name = "text-embedding-3-small", purpose = "embedding", dimensions = 1024 },
 ]
-"""
+""" + TEI_PROVIDERS
 
 
 @pytest.fixture

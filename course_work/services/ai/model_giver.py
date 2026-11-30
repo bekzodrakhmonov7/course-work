@@ -6,7 +6,8 @@ with the model, its provider's name, its own name and its provider's location, o
 policy and models and the switched-off providers at each call and checks the rule itself: a model is permitted in a
 hub when its provider is switched on and either on-premises or the hub's policy is "any configured provider". It also
 sets a hub's policy and embedding model when the hub is created, and its answering model for the hub's settings, by
-that rule.
+that rule. The reranking model and the checking model it gives for the whole installation, asked with no hub: no hub
+chooses them and model policy does not apply to them, both being on premises.
 """
 
 from __future__ import annotations
@@ -23,7 +24,7 @@ from course_work import security_events
 from course_work.models import Hub, ModelPolicy, SwitchedOffProvider, User
 from course_work.security_events import EventType, ObjectType
 
-from .factory import Use, build_client
+from .factory import InstallationUse, Use, build_client
 from .providers import Location, Model, Provider, Purpose, default
 
 class Choice(NamedTuple):
@@ -97,6 +98,8 @@ class GivenModel:
     location: Location
     # An embedding model's closeness limit, as registered (docs/adr/0016); None for none.
     closeness_limit: float | None = None
+    # The reranking model's relevance limit, the checking model's checking limit; None for a hub's model.
+    limit: float | None = None
 
 
 def permitted(policy: ModelPolicy, provider: Provider, switched_off: frozenset[str]) -> bool:
@@ -125,7 +128,7 @@ class ModelGiver:
         providers: tuple[Provider, ...],
         sessions: async_sessionmaker,
         *,
-        build: Callable[[Provider, str, Use], Any] = build_client,
+        build: Callable[[Provider, str, Use | InstallationUse], Any] = build_client,
     ):
         self.providers = providers
         self._sessions = sessions
@@ -140,6 +143,25 @@ class ModelGiver:
             name=registered.name,
             location=provider.location,
             closeness_limit=registered.closeness_limit,
+        )
+
+    def reranking_model(self) -> GivenModel:
+        """The installation's reranking model, with its relevance limit: the same for every hub, which chooses none,
+        and outside model policy, being on premises (docs/adr/0023)."""
+        return self._installation_model(InstallationUse.reranking)
+
+    def checking_model(self) -> GivenModel:
+        """The installation's checking model, with its checking limit, as `reranking_model` is given."""
+        return self._installation_model(InstallationUse.checking)
+
+    def _installation_model(self, use: InstallationUse) -> GivenModel:
+        provider, registered = default(self.providers, use.value)
+        return GivenModel(
+            model=self._build(provider, registered.name, use),
+            provider=provider.name,
+            name=registered.name,
+            location=provider.location,
+            limit=registered.limit,
         )
 
     async def still_permits(self, hub_id: UUID, use: Use, given: GivenModel) -> bool:

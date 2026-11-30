@@ -2,11 +2,13 @@
 
 A provider is registered with a name, its kind (which client the wiki uses for it), its address, its location
 (`on_premises` or `cloud`, declared, never guessed), the file that holds its access key, and its models, each with
-its purpose (`answering` or `embedding`); an embedding model with its dimensions and, if it has one, its closeness
-limit (docs/adr/0016), an answering model with whether it refuses a request that names a temperature. A cloud
-provider also carries the reference of its data-processing agreement and, outside the EEA, its transfer mechanism.
-One on-premises answering model and one on-premises embedding model are marked `default = true`: the installation's
-defaults.
+its purpose (`answering`, `embedding`, `reranking` or `verification`); an embedding model with its dimensions and, if it
+has one, its closeness limit (docs/adr/0016), an answering model with whether it refuses a request that names a
+temperature. A cloud provider also carries the reference of its data-processing agreement and, outside the EEA, its
+transfer mechanism. One on-premises answering model and one on-premises embedding model are marked `default = true`:
+the installation's defaults. The reranking model and the checking model (`verification`) are one each for the whole
+installation, at an on-premises provider of kind `tei`, marked `default = true` and carrying their `limit`: the
+relevance limit and the checking limit (docs/adr/0022, docs/adr/0023).
 
 The wiki keeps the path of a key file, never the key (SR-10); the key is read only when a client is built.
 `providers.example.toml` shows the file.
@@ -23,9 +25,13 @@ from typing import Any, Literal
 from course_work.config import get_settings
 from course_work.models import MAX_EMBEDDING_DIM
 
-Purpose = Literal["answering", "embedding"]
+Purpose = Literal["answering", "embedding", "reranking", "verification"]
 Location = Literal["on_premises", "cloud"]
+# The purposes a hub has a model for, chosen under its model policy.
 PURPOSES: tuple[Purpose, ...] = ("answering", "embedding")
+# The purposes the installation has one model for, which no hub chooses and model policy does not touch: their text
+# never leaves the organisation.
+INSTALLATION_PURPOSES: tuple[Purpose, ...] = ("reranking", "verification")
 LOCATIONS: tuple[Location, ...] = ("on_premises", "cloud")
 
 # Switched on, each sends every prompt to a tracing service outside the wiki, past every check of the model policy.
@@ -78,6 +84,9 @@ KINDS: dict[str, Kind] = {
         default_base_url="http://localhost:11434",
         llm_context_kwarg="num_ctx",
     ),
+    # Hugging Face Text Embeddings Inference: one service holds one model, the reranking model or the checking model,
+    # and the wiki talks to it itself (`tei`).
+    "tei": Kind(),
 }
 
 
@@ -99,6 +108,8 @@ class Model:
     # An answering model of an on-premises runtime (Ollama) that reasons before it answers unless told not to, as Qwen3
     # does: with no_thinking it is asked to answer at once, answering or scanning. Declared, never guessed from the name.
     no_thinking: bool = False
+    # A reranking model's relevance limit, a checking model's checking limit: a score from 0 to 1.
+    limit: float | None = None
 
 
 @dataclass(frozen=True)
@@ -161,6 +172,19 @@ def load_providers(path: Path) -> tuple[Provider, ...]:
                 f"No on-premises default {purpose} model: mark exactly one {purpose} model of an on-premises "
                 "provider with default = true."
             )
+    for purpose in INSTALLATION_PURPOSES:
+        registered = [(p, m) for p in providers for m in p.models if m.purpose == purpose]
+        if len(registered) != 1:
+            raise ProvidersRefused(
+                f"The installation has exactly one {purpose} model, at an on-premises provider, marked default = true, "
+                f"with its limit; {len(registered) or 'none'} {'are' if len(registered) > 1 else 'is'} registered."
+            )
+        [(provider, model)] = registered
+        if not model.default:
+            raise ProvidersRefused(
+                f'Provider "{provider.name}": its {purpose} model "{model.name}" is not marked default = true; it is '
+                "the installation's only one."
+            )
     # The default embedding model is the only on-premises one (docs/adr/0017): another may be registered only for a
     # cloud provider.
     for provider in providers:
@@ -201,8 +225,25 @@ def _provider(entry: dict[str, Any], folder: Path) -> Provider:
     for model in entry.get("models", []):
         if not model.get("name"):
             raise refused("one of its models has no name")
-        if model.get("purpose") not in PURPOSES:
-            raise refused(f'its model "{model["name"]}" has no purpose, answering or embedding')
+        purpose = model.get("purpose")
+        if purpose not in PURPOSES + INSTALLATION_PURPOSES:
+            raise refused(
+                f'its model "{model["name"]}" has no purpose, answering, embedding, reranking or verification'
+            )
+        if entry["kind"] == "tei" and purpose not in INSTALLATION_PURPOSES:
+            raise refused(
+                f'a provider of kind tei serves reranking and verification models only, not its {purpose} model '
+                f'"{model["name"]}"'
+            )
+        if entry["kind"] != "tei" and purpose in INSTALLATION_PURPOSES:
+            raise refused(f'its {purpose} model "{model["name"]}" needs a provider of kind tei')
+        if purpose in INSTALLATION_PURPOSES and entry["location"] != "on_premises":
+            raise refused(f'its {purpose} model "{model["name"]}" is at a cloud provider; it must be on premises')
+        score_limit = model.get("limit")
+        if purpose in INSTALLATION_PURPOSES and (
+            isinstance(score_limit, bool) or not isinstance(score_limit, int | float) or not 0 <= score_limit <= 1
+        ):
+            raise refused(f'its {purpose} model "{model["name"]}" has no limit, a number from 0 to 1')
         dimensions = model.get("dimensions")
         if model["purpose"] == "embedding" and not (isinstance(dimensions, int) and dimensions > 0):
             raise refused(f'its embedding model "{model["name"]}" has no dimensions')
@@ -225,6 +266,7 @@ def _provider(entry: dict[str, Any], folder: Path) -> Provider:
                 closeness_limit=limit,
                 takes_no_temperature=model.get("takes_no_temperature") is True,
                 no_thinking=model.get("no_thinking") is True,
+                limit=score_limit if purpose in INSTALLATION_PURPOSES else None,
             )
         )
     return Provider(

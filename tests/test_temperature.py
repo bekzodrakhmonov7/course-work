@@ -7,6 +7,7 @@ import pytest
 
 from course_work.services.ai.factory import Use, build_client
 from course_work.services.ai.providers import load_providers
+from tests.fakes import TEI_PROVIDERS
 
 KINDS = ["openai", "anthropic", "google", "ollama"]
 
@@ -39,7 +40,8 @@ location = "cloud"
 agreement = "DPA-2026-001"
 key_file = "the.key"
 models = [{{ name = "o3-mini", purpose = "answering"{flag} }}]
-""",
+"""
+            + TEI_PROVIDERS,
             encoding="utf-8",
         )
         [provider] = [p for p in load_providers(path) if p.name == kind]
