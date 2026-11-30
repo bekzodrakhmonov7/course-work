@@ -63,16 +63,16 @@ async def test_a_model_that_stops_between_tokens_past_the_wait_ends_failed_with_
     client: WikiClient, waits
 ):
     async def stops(messages):
-        yield chunk("The hand")
+        yield chunk("Handbook [1]. The hand")
         await asyncio.sleep(5)
         yield chunk("book")
 
     events = await ask_a_model_that(client, stops)
 
-    assert [e["type"] for e in events] == ["token", "error"]
+    assert [e["type"] for e in events] == ["sentence", "error"]
     assert events[-1]["content"] == TIMED_OUT
     [record] = await records(client)
-    assert (record.end, record.answer) == ("failed", "The hand")
+    assert (record.end, record.answer) == ("failed", "Handbook [1]. The hand")
 
 
 async def test_a_slow_model_that_never_exceeds_either_wait_answers_normally(client: WikiClient, waits):
@@ -84,7 +84,7 @@ async def test_a_slow_model_that_never_exceeds_either_wait_answers_normally(clie
 
     events = await ask_a_model_that(client, slow)
 
-    assert "".join(e["content"] for e in events if e["type"] == "token") == "The handbook [1]"
+    assert [e["content"] for e in events if e["type"] == "sentence"] == ["The handbook"]
     assert events[-1]["type"] == "done"
     [record] = await records(client)
     assert record.end == "answered"
@@ -103,7 +103,7 @@ async def test_a_chunk_without_text_first_leaves_the_first_token_wait_for_the_fi
 
     events = await ask_a_model_that(client, role_first)
 
-    assert "".join(e["content"] for e in events if e["type"] == "token") == "The handbook [1]"
+    assert [e["content"] for e in events if e["type"] == "sentence"] == ["The handbook"]
     [record] = await records(client)
     assert record.end == "answered"
 

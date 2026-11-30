@@ -107,7 +107,7 @@ async def test_acknowledging_records_who_when_and_which_notice_and_the_next_ques
         365,
     )
     answered = await ask(client, token, session_id, "handbook text")
-    assert [e["type"] for e in sse_events(answered.text)] == ["token", "sources", "done"]
+    assert [e["type"] for e in sse_events(answered.text)] == ["sentence", "done"]
     assert [r.question for r in await records(client)] == ["handbook text"]
 
 
@@ -119,7 +119,7 @@ async def test_one_acknowledgment_lets_the_user_ask_in_every_hub_and_chat_sessio
 
     for hub, question in ((hub_id, "handbook text"), (other_hub_id, "benefits text"), (hub_id, "handbook again")):
         answered = await ask(client, token, await start_session(client, token, hub), question)
-        assert [e["type"] for e in sse_events(answered.text)] == ["token", "sources", "done"]
+        assert [e["type"] for e in sse_events(answered.text)] == ["sentence", "done"]
 
     assert [r.question for r in await records(client)] == ["handbook text", "benefits text", "handbook again"]
     assert len([a for a in await acknowledgments(client) if a.user_id == UUID(newcomer["id"])]) == 1
@@ -187,7 +187,7 @@ async def test_after_the_period_is_changed_a_user_who_acknowledged_before_is_ref
     client.clock.pass_(minutes=1)
     assert (await acknowledge(client, token)).status_code == 201
     answered = await ask(client, token, session_id, "handbook text")
-    assert [e["type"] for e in sse_events(answered.text)] == ["token", "sources", "done"]
+    assert [e["type"] for e in sse_events(answered.text)] == ["sentence", "done"]
     assert [r.question for r in await records(client)] == ["handbook text"]
 
 
@@ -230,7 +230,7 @@ async def test_a_user_who_acknowledged_the_former_180_days_is_shown_365_days_and
     client.clock.pass_(minutes=1)
     assert (await acknowledge(client, token)).status_code == 201
     answered = await ask(client, token, session_id, "handbook text")
-    assert [e["type"] for e in sse_events(answered.text)] == ["token", "sources", "done"]
+    assert [e["type"] for e in sse_events(answered.text)] == ["sentence", "done"]
 
 
 async def test_after_the_notice_version_is_raised_a_user_who_acknowledged_before_is_refused_until_they_acknowledge_again(
@@ -251,7 +251,7 @@ async def test_after_the_notice_version_is_raised_a_user_who_acknowledged_before
     client.clock.pass_(minutes=1)
     assert (await acknowledge(client, token)).status_code == 201
     answered = await ask(client, token, session_id, "handbook text")
-    assert [e["type"] for e in sse_events(answered.text)] == ["token", "sources", "done"]
+    assert [e["type"] for e in sse_events(answered.text)] == ["sentence", "done"]
 
 
 @pytest.mark.parametrize(
@@ -297,4 +297,4 @@ async def test_saving_a_page_or_adding_an_attachment_asks_nobody_again(client: W
 
     assert (await client.get(NOTICE, headers=auth_header(token))).json()["acknowledged"] is True
     answered = await ask(client, token, await start_session(client, token, hub_id), "handbook text")
-    assert [e["type"] for e in sse_events(answered.text)] == ["token", "sources", "done"]
+    assert [e["type"] for e in sse_events(answered.text)] == ["sentence", "done"]

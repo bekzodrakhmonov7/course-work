@@ -108,7 +108,7 @@ async def test_with_its_model_no_longer_in_the_configuration_the_hub_refuses_a_q
     client.providers.restore()
 
     assert refused == ((403, UNAVAILABLE), (403, UNAVAILABLE))
-    assert [e["type"] for e in await ask(client, hub, "Oolong?")] == ["token", "sources", "done"]
+    assert [e["type"] for e in await ask(client, hub, "Oolong?")] == ["sentence", "done"]
 
 
 async def test_every_member_reads_on_the_hub_whether_it_is_without_its_embedding_model_until_it_is_back(client):
@@ -129,20 +129,20 @@ async def test_an_answer_that_is_arriving_stops_with_the_sentence_when_the_hub_l
     async def switching_off():
         await _switch(hub, "off")
 
-    client.providers.local.answering.answer = ["First", switching_off, " second"]
+    client.providers.local.answering.answer = ["First [1]. Sec", switching_off, "ond [1]."]
     answered = await client.post(
         f"/chat/sessions/{hub.session_id}/messages", headers=hub.viewer, json={"content": "Oolong?"}
     )
 
     events = [json.loads(line[len("data: "):]) for line in answered.text.splitlines() if line.startswith("data: ")]
-    assert [(e["type"], e.get("content")) for e in events] == [("token", "First"), ("error", UNAVAILABLE)]
+    assert [(e["type"], e.get("content")) for e in events] == [("sentence", "First."), ("error", UNAVAILABLE)]
     kept = await client.get(f"/chat/sessions/{hub.session_id}", headers=hub.viewer)
     assert [m["role"] for m in kept.json()["messages"]] == ["user"]
 
 
 async def test_its_chat_sessions_are_still_read_renamed_and_deleted(client):
     hub = await _tea(client)
-    assert [e["type"] for e in await ask(client, hub, "Oolong?")] == ["token", "sources", "done"]
+    assert [e["type"] for e in await ask(client, hub, "Oolong?")] == ["sentence", "done"]
     listed = await client.get("/chat/sessions", headers=hub.viewer, params={"hub_id": hub.id})
     asked_in = next(s["id"] for s in listed.json() if s["id"] != hub.session_id)
     await _switch(hub, "off")
@@ -216,7 +216,7 @@ async def test_once_its_provider_is_switched_on_the_waiting_passages_are_indexed
     assert {"Sencha is steeped at 70 degrees", "darjeeling"} <= set(client.providers.cloud.embedding.received)
     # Scanned once, when it could be indexed: the attempts while it waited asked no scan.
     assert [text for text in client.providers.local.scan.asked if "Sencha" in text] == ["Sencha is steeped at 70 degrees"]
-    assert [e["type"] for e in events] == ["token", "sources", "done"]
+    assert [e["type"] for e in events] == ["sentence", "done"]
     prompt = unmarked("\n".join(client.providers.local.answering.received))
     assert "Sencha is steeped at 70 degrees" in prompt
     assert "Oolong" not in prompt
@@ -235,7 +235,7 @@ async def test_once_its_model_is_back_in_the_configuration_the_waiting_passages_
 
     assert "Sencha is steeped at 70 degrees" in client.providers.cloud.embedding.received
     assert "Sencha is steeped at 70 degrees" not in client.providers.local.embedding.received
-    assert [e["type"] for e in await ask(client, hub, "Sencha?")] == ["token", "sources", "done"]
+    assert [e["type"] for e in await ask(client, hub, "Sencha?")] == ["sentence", "done"]
     assert (await hub.page(hub.page_id, hub.viewer))["content"] == "Sencha is steeped at 70 degrees"
 
 

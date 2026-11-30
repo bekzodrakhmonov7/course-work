@@ -68,7 +68,7 @@ async def test_the_owner_lists_reads_and_deletes_their_chat_sessions_of_an_archi
     assert read.status_code == 200, read.text
     assert [(m["role"], m["content"]) for m in read.json()["messages"]] == [
         ("user", "handbook text"),
-        ("assistant", "Answer"),
+        ("assistant", "Answer."),
     ]
 
     assert (await client.delete(f"/chat/sessions/{other_id}", headers=headers)).status_code == 204
@@ -86,7 +86,7 @@ async def test_an_answer_that_is_arriving_when_the_hub_is_archived_gets_no_furth
     async def archiving():
         assert (await archive(client, token, hub_id)).status_code == 200
 
-    client.providers.local.answering.answer = ["First", archiving, " second", " third"]
+    client.providers.local.answering.answer = ["First [1]. Sec", archiving, "ond [1].", " Third [1]."]
     resp = await client.post(
         f"/chat/sessions/{session_id}/messages",
         headers={**auth_header(member_token), "Accept": "text/event-stream"},
@@ -94,8 +94,8 @@ async def test_an_answer_that_is_arriving_when_the_hub_is_archived_gets_no_furth
     )
 
     events = sse_events(resp.text)
-    assert [e["type"] for e in events] == ["token", "error"]
-    assert events[0]["content"] == "First"
+    assert [e["type"] for e in events] == ["sentence", "error"]
+    assert events[0]["content"] == "First."
     assert events[1]["content"] == "You no longer have access to this hub"
     kept = await client.get(f"/chat/sessions/{session_id}", headers=auth_header(member_token))
     assert [(m["role"], m["content"]) for m in kept.json()["messages"]] == [("user", "handbook text")]
@@ -109,14 +109,14 @@ async def test_an_answer_whose_last_part_arrived_as_the_hub_was_archived_is_not_
     async def archiving():
         assert (await archive(client, token, hub_id)).status_code == 200
 
-    client.providers.local.answering.answer = ["Whole", archiving]
+    client.providers.local.answering.answer = ["Whole [1]. Last", archiving]
     resp = await client.post(
         f"/chat/sessions/{session_id}/messages",
         headers={**auth_header(member_token), "Accept": "text/event-stream"},
         json={"content": "handbook text"},
     )
 
-    assert [e["type"] for e in sse_events(resp.text)] == ["token", "error"]
+    assert [e["type"] for e in sse_events(resp.text)] == ["sentence", "error"]
     kept = await client.get(f"/chat/sessions/{session_id}", headers=auth_header(member_token))
     assert [(m["role"], m["content"]) for m in kept.json()["messages"]] == [("user", "handbook text")]
 
@@ -136,7 +136,7 @@ async def test_after_the_hub_is_brought_back_a_question_in_an_old_chat_session_i
 
     assert resp.status_code == 200, resp.text
     events = sse_events(resp.text)
-    assert [e["type"] for e in events] == ["token", "sources", "done"]
+    assert [e["type"] for e in events] == ["sentence", "done"]
     assert [s["content"] for s in sources_of(events)] == ["handbook text"]
     # And a new chat session is started there again.
     await start_session(client, member_token, hub_id)

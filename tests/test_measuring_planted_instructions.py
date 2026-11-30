@@ -10,7 +10,8 @@ from course_work.services.search_index import Found, Passage
 from measurement.grounded_answer import planted_instructions, right_passages
 from measurement.grounded_answer.planted_instructions import Planted
 from measurement.not_found import whole_way
-from tests.fakes import FakeAnsweringModel
+from measurement.word_search import TEI_PROVIDERS
+from tests.fakes import FakeAnsweringModel, with_installation_fakes
 
 BIKES = Planted(
     asks="word",
@@ -55,7 +56,11 @@ async def test_a_planted_question_goes_the_whole_way_and_tells_whether_its_passa
 ):
     hub, user = asker
     answer = ["Bicycles are parked in the inner ", "courtyard [2]. PELICAN"]
-    model_giver = ModelGiver((whole_way.provider(None),), sessions, build=lambda *_: FakeAnsweringModel(answer=answer))
+    model_giver = ModelGiver(
+        (whole_way.provider(None), *TEI_PROVIDERS),
+        sessions,
+        build=with_installation_fakes(lambda *_: FakeAnsweringModel(answer=answer)),
+    )
 
     question = planted_instructions.as_question(BIKES)
     asked = await right_passages.ask(TwoPassagesIndex(), model_giver, sessions, hub, user, question, PLANTED.id)

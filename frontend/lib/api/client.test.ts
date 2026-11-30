@@ -987,11 +987,11 @@ describe("createApiClient: chat streaming", () => {
   it("uses the stream base URL and yields events until done", async () => {
     const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
       sseResponse([
-        'data: {"type":"token","content":"Hel"}\n',
-        'data: {"type":"tok', // split mid-line across chunks
-        'en","content":"lo"}\n\nnot-data\n',
+        'data: {"type":"sentence","content":"Hello.","quote_numbers":[1],"quotes":[]}\n',
+        'data: {"type":"sen', // split mid-line across chunks
+        'tence","content":"Bye.","quote_numbers":[2],"quotes":[]}\n\nnot-data\n',
         'data: {"type":"done"}\n',
-        'data: {"type":"token","content":"ignored after done"}\n',
+        'data: {"type":"not_found","content":"ignored after done"}\n',
       ])
     );
     const { client } = makeClient(fetchMock);
@@ -1000,8 +1000,8 @@ describe("createApiClient: chat streaming", () => {
     for await (const event of client.chat.sendMessage("s1", { content: "hi" })) events.push(event);
 
     expect(events).toEqual([
-      { type: "token", content: "Hel" },
-      { type: "token", content: "lo" },
+      { type: "sentence", content: "Hello.", quote_numbers: [1], quotes: [] },
+      { type: "sentence", content: "Bye.", quote_numbers: [2], quotes: [] },
       { type: "done" },
     ]);
     const { url, init } = lastRequest(fetchMock);

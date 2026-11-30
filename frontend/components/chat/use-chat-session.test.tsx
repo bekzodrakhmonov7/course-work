@@ -25,8 +25,8 @@ function message(overrides: Partial<ChatMessagePublic>): ChatMessagePublic {
 }
 
 const ANSWER: ChatStreamEvent[] = [
-  { type: "token", content: "A hub " },
-  { type: "token", content: "is a space." },
+  { type: "sentence", content: "A hub", quote_numbers: [1], quotes: [] },
+  { type: "sentence", content: "is a space.", quote_numbers: [1], quotes: [] },
   { type: "done", message_id: "msg-9" },
 ];
 
@@ -141,16 +141,16 @@ describe("useChatSession", () => {
       sessions: [session({ id: "s1" }), session({ id: "s2" })],
       messages: [message({ id: "m3", session_id: "s2", content: "Other question" })],
     });
-    // The fake yields its replies at once; this stream stalls after one token until the test releases it.
+    // The fake yields its replies at once; this stream stalls after one sentence until the test releases it.
     let release!: () => void;
     const stalled = new Promise<void>((resolve) => (release = resolve));
     let signal: AbortSignal | undefined;
     api.chat.sendMessage = (_sessionId, _payload, options) => ({
       async *[Symbol.asyncIterator]() {
         signal = options?.signal;
-        yield { type: "token", content: "Partial" };
+        yield { type: "sentence", content: "Partial", quote_numbers: [1], quotes: [] };
         await stalled;
-        yield { type: "token", content: " late" };
+        yield { type: "sentence", content: "late", quote_numbers: [1], quotes: [] };
         yield { type: "done" };
       },
     });

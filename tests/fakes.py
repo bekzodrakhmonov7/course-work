@@ -203,7 +203,7 @@ class FakeAnsweringModel(BaseChatModel):
     Asked for the content scan's verdict, in a fixed structure, it is answered by `scan`, which records the passages
     the scan asked about."""
 
-    answer: list[Any] = Field(default_factory=lambda: ["Answer"])
+    answer: list[Any] = Field(default_factory=lambda: ["Answer [1]."])
     received: list[str] = Field(default_factory=list)
     fail: bool = False
     scan: Any = None
@@ -452,3 +452,17 @@ def make_search_index(
         storage=storage or FakeStorageService(),
         settings_for_tests=settings_for_tests,
     )
+
+
+def with_installation_fakes(build):
+    """`build` for the models of a hub, with the installation's reranking and checking models as fakes that score
+    every sentence alike, for a module that gives models built outside `FakeProviders`."""
+
+    def built(provider, model, use):
+        if use is InstallationUse.reranking:
+            return FakeRerankingModel()
+        if use is InstallationUse.checking:
+            return FakeCheckingModel()
+        return build(provider, model, use)
+
+    return built

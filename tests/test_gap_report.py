@@ -24,11 +24,13 @@ from tests.hubs import add_member, create_hub, remove_member
 from tests.test_archiving_hubs import archive
 from tests.test_chat import start_session
 from tests.test_keeping_question_records import ask_in_the_past, run_the_removal
-from tests.test_not_found import ask, handbook, records
+from tests.test_not_found import FAR, ask, closeness_limit, handbook, records
 from tests.test_question_records import ask_and_leave
 
-UNRELATED = ["[[NOT FOUND: unrelated]]"]
-UNANSWERED = ["[[NOT FOUND: unanswered]]"]
+# What a model writes that names no quote: the question ends "not found", unanswered. A question ends unrelated
+# without the model (the closeness limit, `closeness_limit`).
+UNANSWERED = ["The handbook does not tell."]
+UNRELATED = UNANSWERED  # the reason does not matter where it is used
 
 
 async def gap_report(client: WikiClient, hub_id: str, headers: dict) -> list[dict]:
@@ -53,7 +55,9 @@ async def test_a_gap_shows_the_utc_day_and_reason_of_its_latest_asking_and_no_ti
     await ask(client, token, session_id, "What about holidays?", UNANSWERED)
     # From 09:30 on the 17th to 23:30 on the 19th, UTC.
     await time_passes(client, days=2, hours=14)
-    await ask(client, token, session_id, "What about holidays?", UNRELATED)
+    # The first question of a new session, far from every passage: unrelated.
+    closeness_limit(client, FAR)
+    await ask(client, token, await start_session(client, token, hub_id), "What about holidays?", UNANSWERED)
 
     assert await gap_report(client, hub_id, auth_header(token)) == [
         {"question": "What about holidays?", "times_asked": 2, "last_asked_on": "2026-11-19", "reason": "unrelated"},
@@ -107,7 +111,7 @@ async def test_case_spacing_end_punctuation_and_latin_marks_fold_into_one_gap_sh
 async def test_answered_and_failed_questions_and_another_hubs_are_not_in_the_report(client: WikiClient):
     token, hub_id, session_id = await handbook(client)
     await ask(client, token, session_id, "What about holidays?", UNANSWERED)
-    await ask(client, token, session_id, "handbook", ["The handbook says so."])
+    await ask(client, token, session_id, "handbook", ["The handbook says so [1]."])
 
     async def answer_then_fail(messages):
         yield SimpleNamespace(content="The hand")
@@ -130,7 +134,7 @@ async def test_a_question_the_asker_stops_is_not_counted(client: WikiClient):
     await ask(client, token, session_id, "What about holidays?", UNANSWERED)
 
     async def answer_slowly(messages):
-        yield SimpleNamespace(content="The hand")
+        yield SimpleNamespace(content="Handbook [1]. The hand")
         await asyncio.Event().wait()  # the rest never comes before the asker leaves
 
     client.providers.local.answering = SimpleNamespace(astream=answer_slowly)

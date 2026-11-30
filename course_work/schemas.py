@@ -811,6 +811,17 @@ class ModelLabel(BaseModel):
     location: Location
 
 
+class AnswerPart(BaseModel):
+    """One part of an answer built from quotes (docs/adr/0023): a verified sentence, its quote numbers, and those of its
+    quotes the answer had not shown before it. A quote is a source whose `content` is the quote's verbatim text and
+    whose `number` is its quote number."""
+
+    kind: Literal["verified"]
+    text: str
+    quote_numbers: list[int]
+    quotes: list[ServedSource]
+
+
 class ChatMessagePublic(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -819,6 +830,8 @@ class ChatMessagePublic(BaseModel):
     role: str
     content: str
     sources: list[ServedSource] | None = None
+    # An answer built from quotes; None for a question, the sentence of "not found" and an answer stored before.
+    parts: list[AnswerPart] | None = None
     grounded: bool | None = None
     # None for a question and an answer stored before labels.
     model: ModelLabel | None = None
@@ -831,10 +844,13 @@ class ChatSessionDetailPublic(ChatSessionPublic):
 
 
 class ChatStreamEvent(BaseModel):
-    type: str  # "token", "sources", "done", "error"
+    # "sentence": a verified sentence, its quote numbers and its quotes not shown before; "not_found": the sentence of
+    # "not found"; "done": the answer is whole; "error".
+    type: str
     content: str | None = None
     message_id: UUID | None = None
-    sources: list[ChatSource] | None = None
+    quote_numbers: list[int] | None = None
+    quotes: list[ServedSource] | None = None
     grounded: bool | None = None
     # The `done` event's: the answer's model label, None where it has none.
     model: ModelLabel | None = None

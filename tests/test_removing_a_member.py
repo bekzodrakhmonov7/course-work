@@ -144,7 +144,7 @@ async def test_a_member_removed_while_an_answer_is_arriving_gets_no_further_part
     async def removing():
         assert (await remove_member(client, token, hub_id, member["id"])).status_code == 204
 
-    client.providers.local.answering.answer = ["First", removing, " second", " third"]
+    client.providers.local.answering.answer = ["First [1]. Sec", removing, "ond [1].", " Third [1]."]
     resp = await client.post(
         f"/chat/sessions/{session_id}/messages",
         headers={**auth_header(member_token), "Accept": "text/event-stream"},
@@ -152,8 +152,8 @@ async def test_a_member_removed_while_an_answer_is_arriving_gets_no_further_part
     )
 
     events = sse_events(resp.text)
-    assert [e["type"] for e in events] == ["token", "error"]
-    assert events[0]["content"] == "First"
+    assert [e["type"] for e in events] == ["sentence", "error"]
+    assert events[0]["content"] == "First."
     assert events[1]["content"] == "You no longer have access to this hub"
 
     # Back as a member, the person finds the question without the unfinished answer.
@@ -175,14 +175,14 @@ async def test_lowering_a_hub_role_does_not_stop_an_answer_that_is_arriving(clie
     async def lowering():
         await add_member(client, token, hub_id, member["id"], "viewer")
 
-    client.providers.local.answering.answer = ["First", lowering, " second"]
+    client.providers.local.answering.answer = ["First [1]. Sec", lowering, "ond [1]."]
     resp = await client.post(
         f"/chat/sessions/{session_id}/messages",
         headers={**auth_header(member_token), "Accept": "text/event-stream"},
         json={"content": "handbook text"},
     )
 
-    assert [e["type"] for e in sse_events(resp.text)] == ["token", "token", "sources", "done"]
+    assert [e["type"] for e in sse_events(resp.text)] == ["sentence", "sentence", "done"]
 
 
 async def test_a_removed_members_chat_session_is_out_of_reach_until_they_are_a_member_again(client: AsyncClient):
@@ -204,7 +204,7 @@ async def test_a_removed_members_chat_session_is_out_of_reach_until_they_are_a_m
     kept = await client.get(f"/chat/sessions/{session_id}", headers=auth_header(member_token))
     assert [(m["role"], m["content"]) for m in kept.json()["messages"]] == [
         ("user", "handbook text"),
-        ("assistant", "Answer"),
+        ("assistant", "Answer."),
     ]
 
 

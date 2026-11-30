@@ -35,14 +35,14 @@ async def test_a_persons_export_holds_their_account_memberships_chats_records_an
     assert chat["hub_id"] == world.hub
     assert [(m["role"], m["content"]) for m in chat["messages"]] == [
         ("user", "When is tea, says alice?"),
-        ("assistant", "Answer"),
+        ("assistant", "Answer."),
     ]
     [record] = data["question_records"]
     assert (record["hub_id"], record["session_id"], record["question"], record["answer"]) == (
         world.hub,
         chat["id"],
         "When is tea, says alice?",
-        "Answer",
+        "Answer [1].",
     )
     assert [(v["page_id"], v["hub_id"], v["version_number"]) for v in data["page_versions"]] == [
         (world.page, world.hub, 1)

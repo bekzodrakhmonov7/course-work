@@ -11,8 +11,8 @@ from course_work.services.search_index import Found, Passage
 from measurement import word_search
 from measurement.grounded_answer import right_passages
 from measurement.not_found import whole_way
-from measurement.word_search import Question
-from tests.fakes import FakeAnsweringModel
+from measurement.word_search import TEI_PROVIDERS, Question
+from tests.fakes import FakeAnsweringModel, with_installation_fakes
 
 
 def passage(text: str) -> Passage:
@@ -54,7 +54,9 @@ async def test_a_question_goes_the_whole_way_and_keeps_the_passages_it_was_given
 ):
     hub, user = asker
     model_giver = ModelGiver(
-        (whole_way.provider(None),), sessions, build=lambda *_: FakeAnsweringModel(answer=["Leave is 25 ", "days [1]."])
+        (whole_way.provider(None), *TEI_PROVIDERS),
+        sessions,
+        build=with_installation_fakes(lambda *_: FakeAnsweringModel(answer=["Leave is 25 ", "days [1]."])),
     )
 
     asked = await right_passages.ask(TwoPassagesIndex(), model_giver, sessions, hub, user, question(), LEAVE.id)

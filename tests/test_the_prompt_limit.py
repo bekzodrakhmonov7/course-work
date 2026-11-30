@@ -1,7 +1,7 @@
 """The prompt sent to the answering model is at most so many tokens, estimated (SR-12): over it, the oldest earlier
-exchanges are left out first, then the worst passages; the system prompt and the question asked now always stay, and
-nothing is refused. The passages left out are neither the answer's sources nor in its question record, and a number
-past those given is invented. An Ollama model is told to hold the longest prompt and room for its answer, so it cuts
+exchanges are left out first, then the worst sentences given; the system prompt and the question asked now always
+stay, and nothing is refused. The sentences left out are never quoted, their passages are not in the question record,
+and a number past those given is invented. An Ollama model is told to hold the longest prompt and room for its answer, so it cuts
 nothing of it.
 """
 
@@ -25,15 +25,15 @@ FILLER = " ".join(["filler"] * 200)
 
 
 def numbered(prompt: str) -> list[tuple[str, str]]:
-    """The (number, text) of each passage in the system prompt, as the model was sent it."""
-    return re.findall(r'<source id="(\d+)">\n(.*?)\n</source>', prompt, flags=re.DOTALL)
+    """The (number, text) of each sentence in the system prompt, as the model was sent it."""
+    return re.findall(r'<sentence id="(\d+)">\n(.*?)\n</sentence>', prompt, flags=re.DOTALL)
 
 
 def tokens_of(received: list[str]) -> int:
     return sum(estimated_tokens(text) for text in received)
 
 
-async def test_long_passages_are_left_out_from_the_worst_and_the_sources_keep_their_numbers(
+async def test_long_sentences_are_left_out_from_the_worst_and_the_quotes_keep_their_numbers(
     client: WikiClient, monkeypatch
 ):
     await add_first_system_administrator(client, "prompt-limit@test.com")
@@ -59,16 +59,16 @@ async def test_long_passages_are_left_out_from_the_worst_and_the_sources_keep_th
     given = numbered(prompt)
     count = len(given)
     assert len(best_first) == 8 and 1 <= count < 8
-    # The best passages, numbered from 1 as the sources are.
+    # The best sentences (each passage here is one), numbered from 1 as the quotes are.
     assert given == [(str(i), datamarked(text)) for i, text in enumerate(best_first[:count], 1)]
     assert tokens_of(model.received) <= limit
-    next_passage = f'\n<source id="{count + 1}">\n{datamarked(best_first[count])}\n</source>'
+    next_passage = f'\n<sentence id="{count + 1}">\n{datamarked(best_first[count])}\n</sentence>'
     assert tokens_of(model.received) + estimated_tokens(next_passage) > limit
-    # Nothing is refused: the answer arrives, its sources the passages given, in their numbers.
+    # Nothing is refused: the answer arrives, its quotes the sentences given, in their numbers.
     events = sse_events(resp.text)
-    assert [e["type"] for e in events] == ["token", "sources", "done"]
+    assert [e["type"] for e in events] == ["sentence", "done"]
     assert [(s["number"], s["content"]) for s in sources_of(events)] == list(enumerate(best_first[:count], 1))
-    # The record keeps the passages given, as the model was sent them; a number past them names no passage.
+    # The record keeps the passages whose sentences were given; a number past them names no sentence.
     [record] = await records(client)
     assert [p["passage_id"] for p in record.found] == [str(p.id) for p in found[:count]]
     assert record.named == list(range(1, count + 1))
@@ -80,26 +80,26 @@ async def test_the_oldest_earlier_exchanges_are_left_out_before_any_passage(clie
     token, _, session_id = await handbook(client)
     q1, a1 = " ".join(["first"] * 300), " ".join(["one"] * 300)
     q2, a2 = " ".join(["second"] * 250), " ".join(["two"] * 300)
-    await ask(client, token, session_id, q1, [a1])
-    await ask(client, token, session_id, q2, [a2])
-    _, [whole] = await ask(client, token, session_id, "Q3", ["A3"])
+    await ask(client, token, session_id, q1, [a1 + " [1]"])
+    await ask(client, token, session_id, q2, [a2 + " [1]"])
+    _, [whole] = await ask(client, token, session_id, "Q3", ["A3 [1]"])
     system = whole[0].content
     assert [m.content for m in whole[1:]] == [datamarked(q1), datamarked(a1), datamarked(q2), datamarked(a2), "Q3"]
     kept = [datamarked(q2), datamarked(a2), "Q3", "A3", "Q4"]
 
     # Room for all but the oldest exchange.
     monkeypatch.setattr(get_settings(), "prompt_max_tokens", tokens_of([system, *kept]))
-    events, [messages] = await ask(client, token, session_id, "Q4", ["A4"])
+    events, [messages] = await ask(client, token, session_id, "Q4", ["A4 [1]"])
 
     assert [m.content for m in messages] == [system, *kept]
     assert numbered(messages[0].content) == [("1", datamarked("handbook text"))]
-    assert [e["type"] for e in events] == ["token", "sources", "done"]
+    assert [e["type"] for e in events] == ["sentence", "done"]
 
     # One token less: the next oldest goes too, and the passage still stays.
     kept = ["Q3", "A3", "Q4", "A4", "Q5"]
     limit = tokens_of([system, datamarked(q2), datamarked(a2), *kept]) - 1
     monkeypatch.setattr(get_settings(), "prompt_max_tokens", limit)
-    _, [messages] = await ask(client, token, session_id, "Q5", ["A5"])
+    _, [messages] = await ask(client, token, session_id, "Q5", ["A5 [1]"])
 
     assert [m.content for m in messages] == [system, *kept]
 
@@ -108,7 +108,7 @@ async def test_a_limit_below_the_system_prompt_and_the_question_still_sends_them
     client: WikiClient, monkeypatch
 ):
     token, _, session_id = await handbook(client)
-    await ask(client, token, session_id, "Q1", ["A1"])
+    await ask(client, token, session_id, "Q1", ["A1 [1]"])
     monkeypatch.setattr(get_settings(), "prompt_max_tokens", 1)
 
     events, [messages] = await ask(client, token, session_id, "handbook", ["It says [1]."])
@@ -116,10 +116,11 @@ async def test_a_limit_below_the_system_prompt_and_the_question_still_sends_them
     assert [type(m).__name__ for m in messages] == ["SystemMessage", "HumanMessage"]
     assert messages[-1].content == "handbook"
     assert numbered(messages[0].content) == []
-    assert [e["type"] for e in events] == ["token", "sources", "done"]
+    # With no sentence given, the answer names none: it shows no quote and ends "not found".
+    assert [e["type"] for e in events] == ["not_found", "done"]
     assert sources_of(events) == []
     record = (await records(client))[-1]
-    assert (record.end, record.named, record.invented, record.found) == ("unsupported", [], [1], [])
+    assert (record.end, record.named, record.invented, record.found) == ("not_found", [], [1], [])
 
 
 # A passage in English and in Russian, and how many tokens each is datamarked, as the tokenizers of bge-m3 and of

@@ -37,7 +37,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from course_work.config import get_settings
 from course_work.database import Base
 from course_work.models import Hub, Page, PageChunk, PageVersion
-from course_work.services.ai.factory import Use, build_client
+from course_work.services.ai.factory import InstallationUse, Use, build_client
 from course_work.services.ai.model_giver import ModelGiver
 from course_work.services.ai.providers import Model, Provider
 from course_work.services.search_index import DoclingExtractor, SearchIndex, words
@@ -54,6 +54,28 @@ PROVIDER = Provider(
     location="on_premises",
     key_file=None,
     models=(EMBEDDING_MODEL,),
+)
+# The installation's reranking model and checking model, at the two TEI services of the development setup, without
+# which no question is answered (docs/adr/0023).
+TEI_PROVIDERS = (
+    Provider(
+        name="reranking",
+        kind="tei",
+        address="http://127.0.0.1:8081",
+        location="on_premises",
+        key_file=None,
+        models=(Model("BAAI/bge-reranker-v2-m3", "reranking", default=True, limit=0.5),),
+    ),
+    Provider(
+        name="checking",
+        kind="tei",
+        address="http://127.0.0.1:8082",
+        location="on_premises",
+        key_file=None,
+        models=(
+            Model("MoritzLaurer/mDeBERTa-v3-base-xnli-multilingual-nli-2mil7", "verification", default=True, limit=0.5),
+        ),
+    ),
 )
 SCRATCH_DATABASE = "word_search_measurement"
 KINDS = ("code", "abbreviation", "meaning")
@@ -180,9 +202,12 @@ async def indexed_corpus(
             await connection.run_sync(Base.metadata.create_all)
         sessions = async_sessionmaker(engine, expire_on_commit=False)
         # The measurements never scan.
-        model_giver = ModelGiver(
-            (provider,), sessions, build=lambda _, __, use: model if use is Use.embedding else answering
-        )
+        def build(given: Provider, name: str, use):
+            if isinstance(use, InstallationUse):
+                return build_client(given, name, use)
+            return model if use is Use.embedding else answering
+
+        model_giver = ModelGiver((provider, *TEI_PROVIDERS), sessions, build=build)
         index = SearchIndex(
             session_factory=sessions, extractor=DoclingExtractor(), model_giver=model_giver, storage=storage
         )

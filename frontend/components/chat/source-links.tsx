@@ -36,7 +36,7 @@ function mergeUnnumbered(sources: ChatSource[]): ChatSource[] {
 }
 
 /** Where a source leads: the wiki view of its page as it is today; an attachment's, the page it belongs to. */
-function pageHref(source: ChatSource): string {
+export function pageHref(source: ChatSource): string {
   return `/hubs/${source.hub_id}/pages/${source.page_id}`;
 }
 

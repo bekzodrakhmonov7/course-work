@@ -42,21 +42,21 @@ def test_without_datamarking_the_prompt_is_the_same_but_for_the_paragraph_on_the
 async def test_without_datamarking_the_passages_and_earlier_exchanges_reach_the_model_as_written(sessions):
     async with wiki_client(sessions, settings_for_tests=DATAMARKING_OFF) as client:
         token, _, session_id = await handbook(client)
-        _, [first] = await ask(client, token, session_id, "When does it open?", ["It opens at nine."])
+        _, [first] = await ask(client, token, session_id, "When does it open?", ["It opens at nine [1]."])
 
         _, [second] = await ask(client, token, session_id, "And when does it close?", ["At five."])
 
-    assert first[0].content == WITHOUT_DATAMARKING_TEMPLATE.format(context='<source id="1">\nhandbook text\n</source>')
+    assert first[0].content == WITHOUT_DATAMARKING_TEMPLATE.format(context='<sentence id="1">\nhandbook text\n</sentence>')
     assert [m.content for m in second[1:]] == ["When does it open?", "It opens at nine.", "And when does it close?"]
 
 
 async def test_with_datamarking_as_installed_the_passages_are_marked(client: WikiClient):
     token, _, session_id = await handbook(client)
 
-    _, [messages] = await ask(client, token, session_id, "When does it open?", ["It opens at nine."])
+    _, [messages] = await ask(client, token, session_id, "When does it open?", ["It opens at nine [1]."])
 
     assert messages[0].content == SYSTEM_PROMPT_TEMPLATE.format(
-        context=f'<source id="1">\nhandbook{MARKER}text\n</source>'
+        context=f'<sentence id="1">\nhandbook{MARKER}text\n</sentence>'
     )
 
 

@@ -1,15 +1,15 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import type { ChatMessagePublic, ChatSessionPublic, ModelPolicy } from "@/lib/api";
+import type { ChatMessagePublic, ChatSessionPublic, ChatSource, ModelPolicy } from "@/lib/api";
 import {
-  answerNamingNoPassage,
   fakeChatSource,
   fakeHub,
   fakeHubModels,
   fakeMembership,
-  groundedAnswer,
+  fakeQuote,
   HUB_WITHOUT_EMBEDDING_MODEL,
   notFoundAnswer,
+  quotedAnswer,
   type FakeApi,
 } from "@/lib/api/fake";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
@@ -17,6 +17,7 @@ import { HUB_CHECK_MS, WikiProviders, WikiSidebar } from "@/components/shell";
 import HubLayout from "@/app/(wiki)/hubs/[hubId]/layout";
 import { ChatScreen } from "./chat-screen";
 import { ChatPanel } from "./chat-panel";
+import { CHECKING_PLACEHOLDER } from "./answer-parts";
 
 // The chat screen reads the hub and the chat session from the route.
 const route: { hubId?: string; session?: string } = {};
@@ -144,6 +145,27 @@ function renderChat({
 const NAMES_NO_PASSAGE =
   "This answer names no passage of the hub, so it may not come from the hub's documentation.";
 
+const HUB_ID = "hub-docs";
+
+/**
+ * An answer stored before answers were built from quotes, as the chat panel shows it read back: its text naming the
+ * passages `sources`, grounded when it names any.
+ */
+function showStoredBefore(content: string, sources: ChatSource[] = []) {
+  const { api } = signedInFakeApi();
+  const answer: ChatMessagePublic = {
+    id: "a1",
+    session_id: "s1",
+    role: "assistant",
+    content,
+    sources,
+    grounded: sources.length > 0,
+    created_at: "",
+    updated_at: "",
+  };
+  renderWithApi(<ChatPanel messages={[answer]} status="idle" streamingId={null} error={null} onSend={() => {}} />, api);
+}
+
 /** The short line under the question box once the AI notice is acknowledged. */
 const SHORT_LINE =
   "AI answers may be wrong · Your questions are recorded · " +
@@ -195,15 +217,13 @@ describe("ChatScreen", () => {
     expect(screen.queryAllByRole("link").filter((link) => link.getAttribute("href")?.includes("/pages/"))).toEqual([]);
   });
 
-  it("shows under a grounded answer each source it named with its number, two passages of one attachment as two", async () => {
-    const { api, hub } = renderChat({ archived: false, open: true });
+  it("shows under a grounded answer each source it named with its number, two passages of one attachment as two, in an answer stored before answers were built from quotes", async () => {
+    const hub = { id: HUB_ID };
     const handbook = { hub_id: hub.id, source_type: "attachment", attachment_id: "att-1", title: "handbook.pdf" };
-    api.state.chatReplies = groundedAnswer("Hubs hold pages [1] and files [3].", [
+    showStoredBefore("Hubs hold pages [1] and files [3].", [
       fakeChatSource({ ...handbook, chunk_id: "c1", number: 1 }),
       fakeChatSource({ ...handbook, chunk_id: "c3", number: 3 }),
     ]);
-
-    await ask("What does a hub hold?");
 
     await screen.findByText("Hubs hold pages", { exact: false });
     const chips = (await screen.findAllByRole("link")).filter(
@@ -213,8 +233,8 @@ describe("ChatScreen", () => {
     expect(screen.queryByText(NAMES_NO_PASSAGE)).toBeNull();
   });
 
-  it("makes each number of a complete answer that names one of its sources a link leading where that source leads", async () => {
-    const { api, hub } = renderChat({ archived: false, open: true });
+  it("makes each number of a complete answer that names one of its sources a link leading where that source leads, in an answer stored before answers were built from quotes", async () => {
+    const hub = { id: HUB_ID };
     const page = fakeChatSource({ hub_id: hub.id, page_id: "p-1", chunk_id: "c1", number: 1, title: "Hubs", content: "" });
     const handbook = fakeChatSource({
       hub_id: hub.id,
@@ -225,12 +245,10 @@ describe("ChatScreen", () => {
       number: 3,
       title: "handbook.pdf",
     });
-    api.state.chatReplies = groundedAnswer(
+    showStoredBefore(
       "Hubs hold **pages** [1][3], not [2]. See [3](manual) and `arr[1]`.",
       [page, handbook]
     );
-
-    await ask("What does a hub hold?");
 
     const answer = (await screen.findByText("pages")).closest(".chat-markdown") as HTMLElement;
     expect(answer.querySelector("strong")?.textContent).toBe("pages");
@@ -244,8 +262,8 @@ describe("ChatScreen", () => {
     expect(answer.textContent).toBe("Hubs hold pages 13, not 2. See 3(manual) and arr[1].");
   });
 
-  it("shows on pointing at a source, or on focusing it, the version its passage came from and the passage's text", async () => {
-    const { api, hub } = renderChat({ archived: false, open: true });
+  it("shows on pointing at a source, or on focusing it, the version its passage came from and the passage's text, in an answer stored before answers were built from quotes", async () => {
+    const hub = { id: HUB_ID };
     const page = fakeChatSource({
       hub_id: hub.id,
       page_id: "p-1",
@@ -255,9 +273,7 @@ describe("ChatScreen", () => {
       content: "A hub holds pages and their files.",
       version: 3,
     });
-    api.state.chatReplies = groundedAnswer("Hubs hold pages [1].", [page]);
-
-    await ask("What does a hub hold?");
+    showStoredBefore("Hubs hold pages [1].", [page]);
 
     const answer = (await screen.findByText(/Hubs hold pages/)).closest(".chat-markdown") as HTMLElement;
     const chip = screen.getAllByRole("link").find((a) => !answer.contains(a) && a.textContent?.includes("Hubs"))!;
@@ -310,8 +326,8 @@ describe("ChatScreen", () => {
     expect(screen.getByRole("tooltip").textContent).toBe("Version 2Old.");
   });
 
-  it("leads from a source and its number to the wiki view of the page as it is, an attachment's to the page it belongs to, downloading nothing", async () => {
-    const { api, hub } = renderChat({ archived: false, open: true });
+  it("leads from a source and its number to the wiki view of the page as it is, an attachment's to the page it belongs to, downloading nothing, in an answer stored before answers were built from quotes", async () => {
+    const hub = { id: HUB_ID };
     const page = fakeChatSource({
       hub_id: hub.id,
       page_id: "p-1",
@@ -330,9 +346,7 @@ describe("ChatScreen", () => {
       title: "handbook.pdf",
       content: "The handbook says a hub holds pages.",
     });
-    api.state.chatReplies = groundedAnswer("Hubs hold pages [1] and files [2].", [page, handbook]);
-
-    await ask("What does a hub hold?");
+    showStoredBefore("Hubs hold pages [1] and files [2].", [page, handbook]);
 
     await screen.findByText("Hubs hold pages", { exact: false });
     const hrefs = screen
@@ -348,8 +362,8 @@ describe("ChatScreen", () => {
     expect(screen.queryAllByRole("button").filter((b) => /handbook|^\d+$/.test(b.textContent ?? ""))).toEqual([]);
   });
 
-  it("shows a source whose page or attachment is deleted, and its number, as no link, the popover keeping the text and saying which is deleted", async () => {
-    const { api, hub } = renderChat({ archived: false, open: true });
+  it("shows a source whose page or attachment is deleted, and its number, as no link, the popover keeping the text and saying which is deleted, in an answer stored before answers were built from quotes", async () => {
+    const hub = { id: HUB_ID };
     const page = fakeChatSource({
       hub_id: hub.id,
       page_id: "p-1",
@@ -372,9 +386,7 @@ describe("ChatScreen", () => {
       gone: "attachment",
     });
     const kept = fakeChatSource({ hub_id: hub.id, page_id: "p-3", chunk_id: "c3", number: 3, title: "Rules" });
-    api.state.chatReplies = groundedAnswer("Hubs hold pages [1] and files [2], by rules [3].", [page, handbook, kept]);
-
-    await ask("What does a hub hold?");
+    showStoredBefore("Hubs hold pages [1] and files [2], by rules [3].", [page, handbook, kept]);
 
     const answer = (await screen.findByText(/Hubs hold pages/)).closest(".chat-markdown") as HTMLElement;
     const links = screen.getAllByRole("link").map((a) => a.textContent?.replace(/description|attach_file/, ""));
@@ -390,28 +402,110 @@ describe("ChatScreen", () => {
     expect(screen.getByRole("tooltip").textContent).toBe("The handbook says so.Attachment deleted");
   });
 
-  it("shows an answer that is still arriving as plain text with its numbers as written", async () => {
-    const { api } = signedInFakeApi();
-    const answer: ChatMessagePublic = {
-      id: "a1",
-      session_id: "s1",
-      role: "assistant",
-      content: "Hubs hold pages [1]",
-      sources: null,
-      created_at: "",
-      updated_at: "",
-    };
-    renderWithApi(<ChatPanel messages={[answer]} status="streaming" streamingId="a1" error={null} onSend={() => {}} />, api);
+  describe("an answer built from quotes", () => {
+    it("shows each sentence followed by its quotes, open, word for word, each leading to its page with its version", async () => {
+      const { api, hub } = renderChat({ archived: false, open: true });
+      const rule = fakeQuote(1, "A hub holds the pages of one team.", { hub_id: hub.id, page_id: "p-1", title: "Hub rules", version: 3 });
+      const handbook = fakeQuote(2, "Files are kept with their page.", {
+        hub_id: hub.id,
+        page_id: "p-2",
+        source_type: "attachment",
+        attachment_id: "att-1",
+        title: "handbook.pdf",
+      });
+      api.state.chatReplies = quotedAnswer([
+        ["A hub holds a team's pages.", [1], [rule]],
+        ["Files stay with their page.", [2], [handbook]],
+      ]);
 
-    expect((await screen.findByText(/Hubs hold pages \[1\]/)).querySelector("a, button")).toBeNull();
+      await ask("What does a hub hold?");
+
+      const first = await screen.findByText("A hub holds a team's pages.");
+      const quotes = screen.getAllByRole("blockquote");
+      expect(quotes.map((q) => q.textContent)).toEqual(["A hub holds the pages of one team.", "Files are kept with their page."]);
+      expect(first.parentElement!.contains(quotes[0])).toBe(true);
+      const sourceLinks = screen
+        .getAllByRole("link")
+        .filter((a) => /Hub rules|handbook\.pdf/.test(a.textContent ?? ""))
+        .map((a) => [a.textContent?.replace(/description|attach_file/, ""), a.getAttribute("href")]);
+      expect(sourceLinks).toEqual([
+        ["Hub rules· v3", `/hubs/${hub.id}/pages/p-1`],
+        ["handbook.pdf· v1", `/hubs/${hub.id}/pages/p-2`],
+      ]);
+    });
+
+    it("folds a quote with Hide, and opens it again", async () => {
+      const { api } = renderChat({ archived: false, open: true });
+      api.state.chatReplies = quotedAnswer([["Hubs hold pages.", [1], [fakeQuote(1, "A hub holds pages.", { title: "Hub rules" })]]]);
+
+      await ask("What does a hub hold?");
+      fireEvent.click(await screen.findByRole("button", { name: /Hide/ }));
+
+      expect(screen.queryByRole("blockquote")).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: /Quote 1 · Hub rules/ }));
+      expect(screen.getByRole("blockquote").textContent).toBe("A hub holds pages.");
+    });
+
+    it("points a later sentence to a quote shown before by its number, showing the quote once", async () => {
+      const { api } = renderChat({ archived: false, open: true });
+      api.state.chatReplies = quotedAnswer([
+        ["Hubs hold pages.", [1], [fakeQuote(1, "A hub holds pages.")]],
+        ["Pages belong to one hub.", [1], []],
+      ]);
+
+      await ask("What does a hub hold?");
+
+      const later = await screen.findByText("Pages belong to one hub.");
+      expect(screen.getAllByRole("blockquote")).toHaveLength(1);
+      expect(within(later.parentElement!).getByTitle("Quote 1, above").textContent).toBe("1");
+    });
+
+    it("shows a table row quoted as a table with its headers, and a quote whose version is no longer current marked", async () => {
+      const { api } = renderChat({ archived: false, open: true });
+      api.state.chatReplies = quotedAnswer([
+        ["Python 3.12.7 is used.", [1], [fakeQuote(1, "python, Version = 3.12.7. python, Used for = services.", { outdated: true })]],
+      ]);
+
+      await ask("Which Python?");
+
+      const table = await screen.findByRole("table");
+      expect([...table.querySelectorAll("th")].map((th) => th.textContent)).toEqual(["Version", "Used for"]);
+      expect([...table.querySelectorAll("td")].map((td) => td.textContent)).toEqual(["3.12.7", "services"]);
+      expect(screen.getByLabelText("Changed since this answer")).toBeTruthy();
+    });
+
+    it("shows the checking placeholder while the next sentence is awaited, and not once the answer is whole", async () => {
+      const { api } = signedInFakeApi();
+      const answer = (parts: ChatMessagePublic["parts"]): ChatMessagePublic => ({
+        id: "a1",
+        session_id: "s1",
+        role: "assistant",
+        content: "",
+        sources: null,
+        parts,
+        created_at: "",
+        updated_at: "",
+      });
+      const part = { kind: "verified" as const, text: "Hubs hold pages.", quote_numbers: [1], quotes: [fakeQuote(1, "A hub holds pages.")] };
+      const { rerenderWithApi: rerender } = renderWithApi(
+        <ChatPanel messages={[answer(null)]} status="streaming" streamingId="a1" error={null} onSend={() => {}} />,
+        api
+      );
+      expect(await screen.findByText(CHECKING_PLACEHOLDER)).toBeTruthy();
+
+      rerender(<ChatPanel messages={[answer([part])]} status="streaming" streamingId="a1" error={null} onSend={() => {}} />);
+      expect(screen.getByText("Hubs hold pages.")).toBeTruthy();
+      expect(screen.getByText(CHECKING_PLACEHOLDER)).toBeTruthy();
+
+      rerender(<ChatPanel messages={[answer([part])]} status="idle" streamingId={null} error={null} onSend={() => {}} />);
+      expect(screen.queryByText(CHECKING_PLACEHOLDER)).toBeNull();
+    });
   });
 
-  it("sets apart a number of a complete answer that names no source, not as a link, and says it is not in the documentation", async () => {
-    const { api, hub } = renderChat({ archived: false, open: true });
+  it("sets apart a number of a complete answer that names no source, not as a link, and says it is not in the documentation, in an answer stored before answers were built from quotes", async () => {
+    const hub = { id: HUB_ID };
     const page = fakeChatSource({ hub_id: hub.id, page_id: "p-1", chunk_id: "c1", number: 1, title: "Hubs", content: "" });
-    api.state.chatReplies = groundedAnswer("Hubs hold **pages** [1], files [7] and [9](x). Use `arr[7]`.", [page]);
-
-    await ask("What does a hub hold?");
+    showStoredBefore("Hubs hold **pages** [1], files [7] and [9](x). Use `arr[7]`.", [page]);
 
     const answer = (await screen.findByText("pages")).closest(".chat-markdown") as HTMLElement;
     const invented = screen.getAllByTitle("Not in the documentation");
@@ -426,11 +520,9 @@ describe("ChatScreen", () => {
     expect(screen.queryByText(NAMES_NO_PASSAGE)).toBeNull();
   });
 
-  it("shows under an answer naming no passage the note, and sets apart the number it invented", async () => {
-    const { api } = renderChat({ archived: false, open: true });
-    api.state.chatReplies = answerNamingNoPassage("Hubs are great [4].");
-
-    await ask("Are hubs good?");
+  it("shows under an answer naming no passage the note, and sets apart the number it invented, in an answer stored before answers were built from quotes", async () => {
+    
+    showStoredBefore("Hubs are great [4].");
 
     expect(await screen.findByText(NAMES_NO_PASSAGE)).toBeTruthy();
     expect(screen.getByTitle("Not in the documentation").textContent).toBe("4");
@@ -463,11 +555,9 @@ describe("ChatScreen", () => {
     expect(screen.queryByTitle("Not in the documentation")).toBeNull();
   });
 
-  it("says under an answer that names no passage that it names none, and shows no sources", async () => {
-    const { api } = renderChat({ archived: false, open: true });
-    api.state.chatReplies = answerNamingNoPassage("Hubs are great.");
-
-    await ask("Are hubs good?");
+  it("says under an answer that names no passage that it names none, and shows no sources, in an answer stored before answers were built from quotes", async () => {
+    
+    showStoredBefore("Hubs are great.");
 
     expect(await screen.findByText(NAMES_NO_PASSAGE)).toBeTruthy();
     expect(screen.getByText("Hubs are great.")).toBeTruthy();
@@ -513,11 +603,7 @@ describe("ChatScreen", () => {
         open: true,
         storedModel: { provider: "cloud", name: "cloud-answering", location: "cloud" },
       });
-      api.state.chatReplies = [
-        { type: "token", content: "Hubs hold pages." },
-        { type: "sources", sources: [] },
-        { type: "done", grounded: false, model: { provider: "local", name: "local-answering", location: "on_premises" } },
-      ];
+      api.state.chatReplies = quotedAnswer([["Hubs hold pages.", [1], [fakeQuote(1, "A hub holds pages.")]]]);
 
       expect(await screen.findByText(CLOUD_LABEL)).toBeTruthy();
       await ask("What does a hub hold?");
@@ -529,7 +615,7 @@ describe("ChatScreen", () => {
     it("shows no label under an answer stored without one, and under a not found sentence no model was asked for only where the question went", async () => {
       const { api } = renderChat({ archived: false, open: true });
       api.state.chatReplies = [
-        { type: "token", content: `I couldn't find an answer to this in the "Docs" hub.` },
+        { type: "not_found", content: `I couldn't find an answer to this in the "Docs" hub.` },
         { type: "done", model: { provider: null, name: null, location: "cloud" } },
       ];
 
@@ -543,13 +629,13 @@ describe("ChatScreen", () => {
     it("shows under a partial answer that failed the label its error gives", async () => {
       const { api } = renderChat({ archived: false, open: true });
       api.state.chatReplies = [
-        { type: "token", content: "Hubs hold" },
+        { type: "sentence", content: "Hubs hold pages.", quote_numbers: [1], quotes: [fakeQuote(1, "A hub holds pages.")] },
         { type: "error", content: "The AI provider returned an error. Please try again.", model: { provider: "local", name: "local-answering", location: "on_premises" } },
       ];
 
       await ask("What does a hub hold?");
 
-      await screen.findByText("Hubs hold");
+      await screen.findByText("Hubs hold pages.");
       expect(await screen.findByText(LOCAL_LABEL)).toBeTruthy();
     });
 
@@ -773,7 +859,7 @@ describe("ChatScreen", () => {
 
     it('enables the question box once "I understand" is pressed, and the question is answered', async () => {
       const { api } = renderChat({ archived: false, open: true, acknowledged: false });
-      api.state.chatReplies = answerNamingNoPassage("Hubs are teams.");
+      api.state.chatReplies = quotedAnswer([["Hubs are teams.", [1], [fakeQuote(1, "A hub is a team.")]]]);
 
       fireEvent.click(await screen.findByRole("button", { name: "I understand" }));
 
@@ -796,7 +882,7 @@ describe("ChatScreen", () => {
       expect(within(notice).getByText(/kept as a record for 30 days/)).toBeTruthy();
       expect((screen.getByPlaceholderText("Ask anything...") as HTMLTextAreaElement).disabled).toBe(true);
 
-      api.state.chatReplies = answerNamingNoPassage("Hubs are teams.");
+      api.state.chatReplies = quotedAnswer([["Hubs are teams.", [1], [fakeQuote(1, "A hub is a team.")]]]);
       fireEvent.click(within(notice).getByRole("button", { name: "I understand" }));
       await waitFor(() => expect(screen.queryByRole("region", { name: "Before you ask" })).toBeNull());
       await ask("What is a team?");

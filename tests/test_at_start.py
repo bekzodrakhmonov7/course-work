@@ -79,7 +79,7 @@ async def test_a_hub_whose_answering_model_left_the_configuration_answers_by_the
         }
     sent = list(client.providers.cloud.received)
     events = await ask(client, tea, "Oolong?")
-    assert [e["type"] for e in events] == ["token", "sources", "done"]
+    assert [e["type"] for e in events] == ["sentence", "done"]
     assert "Oolong?" in "\n".join(client.providers.local.answering.received)
     assert client.providers.cloud.received == sent
 
@@ -169,7 +169,7 @@ async def test_the_wiki_starts_with_a_warning_while_a_hub_is_indexed_by_a_model_
 
     client.providers.restore()
     await at_start(sessions_as(client.sessions, "api"), client.providers.model_giver, client.clock)
-    assert [e["type"] for e in await ask(client, hub, "Oolong?")] == ["token", "sources", "done"]
+    assert [e["type"] for e in await ask(client, hub, "Oolong?")] == ["sentence", "done"]
 
 
 async def test_a_start_with_every_embedding_model_in_the_configuration_warns_of_nothing(client, caplog):

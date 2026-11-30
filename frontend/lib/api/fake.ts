@@ -28,6 +28,7 @@ import type {
   ChatSessionPublic,
   ChatSource,
   ChatStreamEvent,
+  Quote,
   DeletedPageInTree,
   DeletedPagePublic,
   DeletedPageRead,
@@ -375,7 +376,7 @@ function recordsAsCsv(records: QuestionRecordPublic[]): string {
  */
 export function notFoundAnswer(hubName: string): ChatStreamEvent[] {
   return [
-    { type: "token", content: `I couldn't find an answer to this in the "${hubName}" hub.` },
+    { type: "not_found", content: `I couldn't find an answer to this in the "${hubName}" hub.` },
     { type: "done", model: { provider: null, name: null, location: "on_premises" } },
   ];
 }
@@ -399,21 +400,21 @@ export function fakeChatSource(overrides: Partial<ChatSource> = {}): ChatSource 
 /** The model label of the answers the fake streams: the installation's default answering model, on-premises. */
 const ANSWERED_BY: ModelLabel = { provider: "local", name: "local-answering", location: "on_premises" };
 
-/** An answer naming the passages `sources`, as the server streams it: the text, then the sources it named. */
-export function groundedAnswer(text: string, sources: ChatSource[]): ChatStreamEvent[] {
-  return [
-    { type: "token", content: text },
-    { type: "sources", sources },
-    { type: "done", grounded: true, model: ANSWERED_BY },
-  ];
+/** A quote: a sentence of a page word for word, with its quote number. */
+export function fakeQuote(number: number, content: string, overrides: Partial<Quote> = {}): Quote {
+  return { ...fakeChatSource({ chunk_id: `chunk-${number}`, content, version: 1 }), number, ...overrides };
 }
 
-/** An answer naming no passage, as the server streams it: the text, no sources, and not grounded. */
-export function answerNamingNoPassage(text: string): ChatStreamEvent[] {
+/**
+ * An answer built from quotes, as the server streams it: each sentence with its quote numbers and those of its quotes
+ * not shown before (`sentences`: text, quote numbers, quotes), then `done`.
+ */
+export function quotedAnswer(sentences: [string, number[], Quote[]][]): ChatStreamEvent[] {
   return [
-    { type: "token", content: text },
-    { type: "sources", sources: [] },
-    { type: "done", grounded: false, model: ANSWERED_BY },
+    ...sentences.map(
+      ([content, quote_numbers, quotes]): ChatStreamEvent => ({ type: "sentence", content, quote_numbers, quotes })
+    ),
+    { type: "done", grounded: true, model: ANSWERED_BY },
   ];
 }
 
@@ -525,7 +526,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     attachmentBytes: {},
     sessions: [],
     messages: [],
-    chatReplies: answerNamingNoPassage("Hello"),
+    chatReplies: quotedAnswer([["Hello.", [1], [fakeQuote(1, "Hello, newcomer.")]]]),
     refusedByAddressRateUntil: null,
     refusedByQuestionRateUntil: null,
     questionMaxChars: 2000,

@@ -137,7 +137,7 @@ describe("the fake API keeps a hub's model policy and models, as the server does
 
   it("stops an answer that is arriving when the hub loses its embedding model", async () => {
     const { api, hub } = hubWithAPage();
-    api.state.chatReplies = [{ type: "token", content: "First" }, { type: "token", content: " second" }, { type: "done" }];
+    api.state.chatReplies = [{ type: "sentence", content: "First", quote_numbers: [1], quotes: [] }, { type: "sentence", content: " second", quote_numbers: [1], quotes: [] }, { type: "done" }];
     const session = await api.chat.createSession({ hub_id: hub.id });
 
     const events: ChatStreamEvent[] = [];
@@ -147,7 +147,7 @@ describe("the fake API keeps a hub's model policy and models, as the server does
     }
 
     expect(events).toEqual([
-      { type: "token", content: "First" },
+      { type: "sentence", content: "First", quote_numbers: [1], quotes: [] },
       { type: "error", content: HUB_WITHOUT_EMBEDDING_MODEL },
     ]);
   });

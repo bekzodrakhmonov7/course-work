@@ -30,15 +30,17 @@ async def test_a_source_carries_the_version_its_passage_came_from_for_a_page_and
     by_text = {"zebra crossing again": 2, "zebra stripes": 1}
     streamed = {s["content"]: s["version"] for s in sources_of(sse_events(resp.text)) if s["content"] in by_text}
     assert streamed == by_text
-    detail = (await client.get(f"/chat/sessions/{session_id}", headers=auth_header(token))).json()
-    read_back = {s["content"]: s["version"] for s in detail["messages"][1]["sources"] if s["content"] in by_text}
-    assert read_back == by_text
+    served = await read_back(client, token, session_id)
+    assert {s["content"]: s["version"] for s in served if s["content"] in by_text} == by_text
 
 
 async def read_back(client: WikiClient, token: str, session_id: str) -> list[dict]:
-    """The sources of the session's last answer, as reading the chat session back serves them."""
-    detail = (await client.get(f"/chat/sessions/{session_id}", headers=auth_header(token))).json()
-    return detail["messages"][-1]["sources"]
+    """The quotes of the session's last answer, or the sources of one stored before answers were built from quotes, as
+    reading the chat session back serves them."""
+    answer = (await client.get(f"/chat/sessions/{session_id}", headers=auth_header(token))).json()["messages"][-1]
+    if answer["parts"] is None:
+        return answer["sources"]
+    return [quote for part in answer["parts"] for quote in part["quotes"]]
 
 
 async def test_a_page_source_is_outdated_once_a_newer_version_of_its_page_is_current(client: WikiClient):
@@ -92,9 +94,10 @@ async def test_a_source_stored_without_a_version_is_not_outdated(client: WikiCli
     await ask(client, token, session_id, "zebra")
     async with client.sessions() as db:
         answer = await db.scalar(select(ChatMessage).where(ChatMessage.role == ChatMessageRole.assistant))
-        # As an answer stored before sources kept their version.
+        # As an answer stored before sources kept their version, and before answers were built from quotes.
         before = ("version_id", "version", "number")
-        answer.sources = [{k: v for k, v in s.items() if k not in before} for s in answer.sources]
+        answer.sources = [{k: v for k, v in q.items() if k not in before} for p in answer.parts for q in p["quotes"]]
+        answer.parts = None
         await db.commit()
     edited = await client.patch(
         f"/hubs/{hub_id}/pages/{page_id}", headers=auth_header(token), json={"content": "zebra crossing closed"}

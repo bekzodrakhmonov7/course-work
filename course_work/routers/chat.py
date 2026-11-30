@@ -61,13 +61,12 @@ from course_work.services.rag.ai_retrieval import (
     NOT_FOUND_SENTENCE,
     PROMPT_VERSION,
     ModelTimedOut,
-    NotFound,
     Usage,
-    passage_numbers,
     retrieve_context,
     stream_answer,
     within_prompt_limit,
 )
+from course_work.services.rag.quotes import Answer, Part, sentences_given
 from course_work.services.rag.served_sources import mark_outdated_and_gone
 from course_work.services.search_index import QuestionNotEmbedded, SearchIndex
 from course_work.services.usage import tokens_today
@@ -151,8 +150,8 @@ async def stream_chat_response(
         end=QuestionEnd.stopped,
     )
 
-    # How many passages the answering model was given, the best found; the numbers an answer writes are read by it.
-    given = 0
+    # The answer as it is built from the sentences given; None until the answering model is asked.
+    built = None
     answer = None  # the asker's copy of the answer once it is whole, kept with the record even if the asker then leaves
     record_committed = False
     # The details of the answering model's failure, a security event kept with the record; None while it has not failed.
@@ -188,8 +187,6 @@ async def stream_chat_response(
             return
 
         reason = None
-        full_response = ""
-        sent_sources = []  # the passages the answer named, kept without their state; none if no answer came
         grounded = None
         usage = Usage()
         # The closeness limit is the first question's only: the history holds just the question asked now. A later
@@ -200,6 +197,16 @@ async def stream_chat_response(
             reason = NotFoundReason.unrelated
         else:
             try:
+                settings = get_settings()
+                # The best sentences of the passages found by the reranking model, numbered as quote numbers; judged
+                # before any answering model is asked.
+                given = await sentences_given(
+                    model_giver.reranking_model().model,
+                    user_message.content,
+                    passages,
+                    sources,
+                    settings.sentences_given,
+                )
                 # Asked immediately before the request; a model that is not given or fails is never replaced by another.
                 answering = await model_giver.model(hub_id, Use.answering)
                 # Kept with the answer as it is now: a later change of the hub's model or of the providers leaves it.
@@ -211,16 +218,29 @@ async def stream_chat_response(
                 )
                 record.provider, record.model, record.location = answering.provider, answering.name, answering.location
                 record.prompt_version = PROMPT_VERSION
-                settings = get_settings()
-                # A prompt over its limit loses earlier exchanges, then the worst passages; the sources and the record
-                # keep those given, so a passage's number is the same to the model, to the asker and in the record.
+                # A prompt over its limit loses earlier exchanges, then the worst sentences; a sentence's number is
+                # the same to the model, to the asker and in the record.
                 sent, exchanges = within_prompt_limit(
-                    passages, history, settings.chat_exchanges_sent, settings.prompt_max_tokens, datamarking
+                    [s.text for s in given],
+                    history,
+                    settings.chat_exchanges_sent,
+                    settings.prompt_max_tokens,
+                    datamarking,
                 )
-                given = len(sent)
-                sources = sources[:given]
-                record.found = record.found[:given]
-                async for token in stream_answer(
+                built = Answer(given[: len(sent)])
+                # The record keeps the passages whose sentences were given, best first.
+                given_from = {s.source.chunk_id for s in built.given}
+                record.found = [r for p, r in zip(passages, record.found) if p.id in given_from]
+
+                async def sent_parts(parts):
+                    for part in parts:
+                        if stopped := await hub_access.answer_stopped_by(hub_id):
+                            raise _Stopped(stopped)
+                        if record.first_words_ms is None:
+                            record.first_words_ms = _ms_since(started)
+                        yield await _sentence_event(session, hub_id, part)
+
+                async for text in stream_answer(
                     answering.model,
                     sent,
                     history,
@@ -230,17 +250,14 @@ async def stream_chat_response(
                     between_tokens_wait=settings.answer_between_tokens_wait_seconds,
                     datamarking=datamarking,
                 ):
-                    if stopped := await hub_access.answer_stopped_by(hub_id):
-                        yield _stopped(stopped, label)
-                        return
-                    full_response += token
-                    record.answer = full_response
-                    if record.first_words_ms is None:
-                        record.first_words_ms = _ms_since(started)
-                    event = ChatStreamEvent(type="token", content=token)
-                    yield f"data: {event.model_dump_json()}\n\n"
-            except NotFound as not_found:
-                reason = not_found.reason
+                    record.answer += text
+                    async for event in sent_parts(await built.add(text)):
+                        yield event
+                async for event in sent_parts(await built.end()):
+                    yield event
+            except _Stopped as stopped:
+                yield _stopped(stopped.refusal, label)
+                return
             except ModelRefused as refused:
                 # No provider was asked, so it is no provider's error, and asking again gets the same refusal. The
                 # refusal names the model and why, never a key. The record ends failed with no model, as no model
@@ -271,30 +288,34 @@ async def stream_chat_response(
         if stopped := await hub_access.answer_stopped_by(hub_id):
             yield _stopped(stopped, label)
             return
+        if built is not None:
+            _built_into(record, built)
+            if not built.shown:
+                # "Not found" after the model: the answer showed no quote, whatever its words.
+                reason = NotFoundReason.unanswered
         if reason is not None:
-            full_response = record.answer = NOT_FOUND_SENTENCE.format(hub=hub_name)
+            record.answer = NOT_FOUND_SENTENCE.format(hub=hub_name)
             record.end, record.reason = QuestionEnd.not_found, reason
+            content, parts = record.answer, None
         else:
-            # The numbers are read once the answer is whole: one may arrive split across tokens.
-            record.named, record.invented = passage_numbers(full_response, given)
-            named = [sources[n - 1].model_copy(update={"number": n}) for n in record.named]
-            sent_sources = [source.model_dump(mode="json") for source in named]
-            grounded = bool(record.named)
+            grounded = True
             record.end = QuestionEnd.unsupported if record.invented else QuestionEnd.answered
+            content, parts = built.content, [part.stored() for part in built.parts]
         answer = ChatMessage(
             session_id=chat_session.id,
             role=ChatMessageRole.assistant,
-            content=full_response,
-            sources=sent_sources,
+            content=content,
+            sources=None if parts is not None else [],
+            parts=parts,
             grounded=grounded,
             model_provider=label and label.provider,
             model_name=label and label.name,
             model_location=label and label.location,
         )
         if reason is not None:
-            # Sent before it is kept, as an answer's tokens are; it is whole, so the asker leaving now still keeps it.
+            # Sent before it is kept, as an answer's sentences are; it is whole, so the asker leaving now still keeps it.
             record.first_words_ms = _ms_since(started)
-            event = ChatStreamEvent(type="token", content=full_response)
+            event = ChatStreamEvent(type="not_found", content=content)
             yield f"data: {event.model_dump_json()}\n\n"
         # The answer is whole: it and its record are kept together, before anything more is sent, and the asker
         # leaving now cuts neither short. A failed commit keeps neither; the record is then written failed.
@@ -303,9 +324,6 @@ async def stream_chat_response(
             record_committed = True
             await session.refresh(answer)
 
-        if reason is None:
-            marked = [s.model_dump(mode="json") for s in await mark_outdated_and_gone(session, hub_id, named)]
-            yield f"data: {json.dumps({'type': 'sources', 'sources': marked})}\n\n"
         event = ChatStreamEvent(type="done", message_id=answer.id, grounded=grounded, model=label)
         yield f"data: {event.model_dump_json()}\n\n"
 
@@ -322,9 +340,9 @@ async def stream_chat_response(
         # yet is written here, with the answer if that was whole.
         if not record_committed:
             with anyio.CancelScope(shield=True):
-                # A stopped or failed answer, whose numbers were not read yet, is read as far as it arrived.
-                if answer is None and record.named is None:
-                    record.named, record.invented = passage_numbers(record.answer, given)
+                # A stopped or failed answer keeps what was built of it as far as it arrived.
+                if answer is None and built is not None:
+                    _built_into(record, built)
                 try:
                     await session.rollback()  # a failure may have left the transaction unusable
                     if provider_error is not None:
@@ -341,6 +359,38 @@ async def stream_chat_response(
                     await _keep(session, record, started, asked_at, answer)
                 except Exception as exc:
                     logger.error("The question record could not be kept: %s", type(exc).__name__)
+
+
+class _Stopped(Exception):
+    """The answer may not go on: its asker lost the hub, or the hub its embedding model, while it arrived."""
+
+    def __init__(self, refusal: HubAccessRefused):
+        super().__init__(str(refusal))
+        self.refusal = refusal
+
+
+async def _sentence_event(session: AsyncSession, hub_id: uuid.UUID, part: Part) -> str:
+    """The `sentence` event of a verified sentence: its text, its quote numbers and its quotes not shown before, each
+    marked outdated or gone as it is now, as a source is."""
+    quotes = await mark_outdated_and_gone(session, hub_id, part.quotes)
+    event = ChatStreamEvent(type="sentence", content=part.text, quote_numbers=part.quote_numbers, quotes=quotes)
+    return f"data: {event.model_dump_json()}\n\n"
+
+
+def _built_into(record: QuestionRecord, built: Answer) -> None:
+    """What the question record keeps of the answer built: the quotes shown and the invented quote numbers."""
+    record.named = [q.number for q in built.shown]
+    record.invented = list(built.invented)
+    record.quotes = [
+        {
+            "number": q.number,
+            "text": q.content,
+            "version_id": q.version_id and str(q.version_id),
+            "page_id": str(q.page_id),
+            "attachment_id": q.attachment_id and str(q.attachment_id),
+        }
+        for q in built.shown
+    ]
 
 
 def _ms_since(moment: float) -> int:
@@ -404,13 +454,20 @@ async def get_chat_session(
 ):
     chat_session = await _chat_session_or_404(db, session_id, user, selectinload(ChatSession.messages))
     detail = ChatSessionDetailPublic.model_validate(chat_session)
-    # The sources of every answer are marked in one go, then given back to their answers in order.
-    answers = [message for message in detail.messages if message.sources]
-    marked = await mark_outdated_and_gone(db, chat_session.hub_id, [s for answer in answers for s in answer.sources])
+    # The sources of every answer stored before, and the quotes of every answer built from quotes, are marked in one
+    # go, then given back in order.
+    holders = [message for message in detail.messages if message.sources] + [
+        part for message in detail.messages for part in message.parts or [] if part.quotes
+    ]
+    held = [list(h.sources if isinstance(h, ChatMessagePublic) else h.quotes) for h in holders]
+    marked = await mark_outdated_and_gone(db, chat_session.hub_id, [s for each in held for s in each])
     start = 0
-    for answer in answers:
-        end = start + len(answer.sources)
-        answer.sources = marked[start:end]
+    for holder, each in zip(holders, held):
+        end = start + len(each)
+        if isinstance(holder, ChatMessagePublic):
+            holder.sources = marked[start:end]
+        else:
+            holder.quotes = marked[start:end]
         start = end
     return detail
 

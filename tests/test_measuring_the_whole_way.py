@@ -10,7 +10,8 @@ from course_work.services.ai.model_giver import ModelGiver
 from course_work.services.search_index import Found, Passage
 from measurement import not_found, word_search
 from measurement.not_found import whole_way
-from tests.fakes import FakeAnsweringModel
+from measurement.word_search import TEI_PROVIDERS
+from tests.fakes import FakeAnsweringModel, with_installation_fakes
 
 
 class OnePassageIndex:
@@ -52,7 +53,9 @@ def run(sessions, asker):
 
     async def ask(question: str, *, nearest: float, writes: list[str], limit: float | None = 0.5) -> QuestionRecord:
         model_giver = ModelGiver(
-            (whole_way.provider(limit),), sessions, build=lambda *_: FakeAnsweringModel(answer=writes)
+            (whole_way.provider(limit), *TEI_PROVIDERS),
+            sessions,
+            build=with_installation_fakes(lambda *_: FakeAnsweringModel(answer=writes)),
         )
         return await whole_way.ask(OnePassageIndex(nearest, model_giver), model_giver, sessions, hub, user, question)
 
@@ -60,12 +63,12 @@ def run(sessions, asker):
 
 
 async def test_a_question_goes_the_whole_way_and_its_question_record_tells_how_it_ended(run):
-    writes = ["[[NOT FOUND: unanswered]]"]
+    writes = ["The documentation does not tell."]
 
     far = await run("How many moons has Jupiter?", nearest=0.7, writes=writes)
     near = await run("Who signs form F-17?", nearest=0.3, writes=writes)
 
-    # Beyond the limit no model is asked; within it the model's mark ends the question.
+    # Beyond the limit no model is asked; within it an answer showing no quote ends it.
     assert (far.question, far.end, far.reason, far.model) == (
         "How many moons has Jupiter?", "not_found", "unrelated", None
     )
@@ -75,7 +78,7 @@ async def test_a_question_goes_the_whole_way_and_its_question_record_tells_how_i
 
 
 async def test_every_question_is_the_first_of_its_session_so_the_limit_applies_to_each(run):
-    writes = ["Leave is ", "25 days."]
+    writes = ["Leave is ", "25 days [1]."]
 
     first = await run("How many moons has Jupiter?", nearest=0.7, writes=writes)
     second = await run("How many moons has Saturn?", nearest=0.7, writes=writes)
@@ -83,7 +86,7 @@ async def test_every_question_is_the_first_of_its_session_so_the_limit_applies_t
     alone = await run("How long is leave?", nearest=0.7, writes=writes, limit=None)
 
     assert [(r.end, r.reason) for r in (first, second)] == [("not_found", "unrelated")] * 2
-    assert (alone.end, alone.answer) == ("answered", "Leave is 25 days.")
+    assert (alone.end, alone.answer) == ("answered", "Leave is 25 days [1].")
 
 
 def ended(kind: str, question: str, end: QuestionEnd, reason: NotFoundReason | None = None, model="a-model"):

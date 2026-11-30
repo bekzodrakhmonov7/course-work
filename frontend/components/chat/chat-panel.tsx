@@ -12,6 +12,7 @@ import { WHERE_QUESTIONS_GO, modelLabel, whereTheQuestionWent } from "@/lib/mode
 import { isBusy, type ChatStatus } from "./chat-session";
 import { isAnswer, isUserMessage } from "./chat-messages";
 import { SourceLinks, sourceNumberLinks } from "./source-links";
+import { AnswerParts } from "./answer-parts";
 import { AiNoticePanel } from "./ai-notice";
 import type { AiNoticeHandle } from "./use-ai-notice";
 
@@ -59,20 +60,6 @@ function AssistantAvatar() {
   );
 }
 
-function TypingDots() {
-  return (
-    <div className="flex gap-1">
-      {[0, 150, 300].map((delay) => (
-        <div
-          key={delay}
-          className="w-2 h-2 bg-fg-subtle rounded-full animate-bounce"
-          style={{ animationDelay: `${delay}ms` }}
-        />
-      ))}
-    </div>
-  );
-}
-
 function EmptyState() {
   return (
     <div className="flex flex-col items-center justify-center h-full text-center">
@@ -101,22 +88,18 @@ function ClosedEmptyState({ icon }: { icon: string }) {
 }
 
 /**
- * An answer's bubble: typing dots until the first token, a cursor while it streams, markdown once done, with the
- * passage numbers of an answer read for them as links to its sources, its invented ones set apart.
+ * An answer's bubble. An answer built from quotes shows each sentence with its quotes, and while it arrives a
+ * "checking" placeholder where the next sentence will be. The sentence of "not found" is plain text. An answer stored
+ * before answers were built from quotes is markdown, with the passage numbers of an answer read for them as links to
+ * its sources, its invented ones set apart.
  */
 function AnswerBody({ message, streaming }: { message: ChatMessagePublic; streaming: boolean }) {
-  if (!streaming) {
-    if (message.grounded == null || !message.sources) return <MarkdownRenderer content={message.content} />;
-    const { remarkPlugin, components } = sourceNumberLinks(message.sources);
-    return <MarkdownRenderer content={message.content} remarkPlugins={[remarkPlugin]} components={components} />;
+  if (message.parts?.length || (streaming && !message.content)) {
+    return <AnswerParts parts={message.parts ?? []} streaming={streaming} />;
   }
-  if (!message.content) return <TypingDots />;
-  return (
-    <div className="whitespace-pre-wrap break-words">
-      {message.content}
-      <span className="inline-block w-[2px] h-[1em] bg-accent ml-0.5 align-middle animate-pulse" />
-    </div>
-  );
+  if (message.grounded == null || !message.sources) return <MarkdownRenderer content={message.content} />;
+  const { remarkPlugin, components } = sourceNumberLinks(message.sources);
+  return <MarkdownRenderer content={message.content} remarkPlugins={[remarkPlugin]} components={components} />;
 }
 
 /**

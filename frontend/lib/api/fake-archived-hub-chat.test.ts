@@ -81,8 +81,8 @@ describe("createFakeApi answers no question from an archived hub, as the server 
   it("ends an answer that is arriving when the hub is archived", async () => {
     const { api, hub, archive } = hubWithAMember();
     api.state.chatReplies = [
-      { type: "token", content: "First" },
-      { type: "token", content: " second" },
+      { type: "sentence", content: "First", quote_numbers: [1], quotes: [] },
+      { type: "sentence", content: " second", quote_numbers: [1], quotes: [] },
       { type: "done" },
     ];
     const session = await api.chat.createSession({ hub_id: hub.id });
@@ -94,7 +94,7 @@ describe("createFakeApi answers no question from an archived hub, as the server 
     }
 
     expect(events).toEqual([
-      { type: "token", content: "First" },
+      { type: "sentence", content: "First", quote_numbers: [1], quotes: [] },
       { type: "error", content: "You no longer have access to this hub" },
     ]);
   });
@@ -105,11 +105,8 @@ describe("createFakeApi answers no question from an archived hub, as the server 
     await archive();
     await bringBack();
 
-    expect(await eventsOf(api.chat.sendMessage(session.id, { content: "What is a hub?" }))).toEqual([
-      { type: "token", content: "Hello" },
-      { type: "sources", sources: [] },
-      { type: "done", grounded: false, model: { provider: "local", name: "local-answering", location: "on_premises" } },
-    ]);
+    const events = await eventsOf(api.chat.sendMessage(session.id, { content: "What is a hub?" }));
+    expect(events.map((e) => e.type)).toEqual(["sentence", "done"]);
     await expect(api.chat.createSession({ hub_id: hub.id })).resolves.toMatchObject({ hub_id: hub.id });
   });
 });

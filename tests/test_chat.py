@@ -139,13 +139,15 @@ def sse_events(body: str) -> list[dict]:
     return [json.loads(line[len("data: "):]) for line in body.splitlines() if line.startswith("data: ")]
 
 
-# What a fake answering model writes to name every passage it is given: the sources show what was found.
-NAMING_EVERY_PASSAGE = ["Answer [1][2][3][4][5][6][7][8]"]
+# What a fake answering model writes to name every sentence it is given: the quotes show what was found. A test
+# passage is one sentence, and the fake reranking model scores every sentence alike, so the sentences given are the
+# passages found, best first.
+NAMING_EVERY_PASSAGE = ["Answer [1][2][3][4][5][6][7][8]."]
 
 
 def sources_of(events: list[dict]) -> list[dict]:
-    """The sources of an answer's `sources` event."""
-    return next(e["sources"] for e in events if e["type"] == "sources")
+    """The quotes an answer showed, in order, from its `sentence` events."""
+    return [quote for e in events if e["type"] == "sentence" for quote in e["quotes"]]
 
 
 async def test_send_message_streams_response(client: AsyncClient):
@@ -166,9 +168,9 @@ async def test_send_message_streams_response(client: AsyncClient):
     assert resp.headers["content-type"] == "text/event-stream; charset=utf-8"
 
     events = sse_events(resp.text)
-    assert [e["type"] for e in events] == ["token", "token", "token", "sources", "done"]
-    assert "".join(e["content"] for e in events if e["type"] == "token") == "Hello world [1]"
-    # The source is the page's passage, found in the real index and titled from the page.
+    assert [e["type"] for e in events] == ["sentence", "done"]
+    assert (events[0]["content"], events[0]["quote_numbers"]) == ("Hello world", [1])
+    # The quote is the page's passage's sentence, found in the real index and titled from the page.
     (source,) = sources_of(events)
     assert (source["content"], source["title"]) == ("Test context", "Handbook")
     assert (source["page_id"], source["hub_id"], source["source_type"]) == (page_id, hub_id, "page")
@@ -241,9 +243,9 @@ async def test_a_member_of_any_hub_role_starts_a_session_and_gets_an_answer(clie
 
     assert resp.status_code == 200, resp.text
     events = sse_events(resp.text)
-    assert [e["type"] for e in events] == ["token", "sources", "done"]
+    assert [e["type"] for e in events] == ["sentence", "done"]
     assert [s["content"] for s in sources_of(events)] == ["handbook text"]
-    assert events[0]["content"] == "Answer [1]"
+    assert events[0]["content"] == "Answer"
 
 
 async def test_a_chat_session_follows_its_owners_membership_of_the_hub(client: AsyncClient):
@@ -267,7 +269,7 @@ async def test_a_chat_session_follows_its_owners_membership_of_the_hub(client: A
         assert resp.status_code == 200, resp.text
         return [(m["role"], m["content"]) for m in resp.json()["messages"]]
 
-    before = [("user", "handbook text"), ("assistant", "Answer")]
+    before = [("user", "handbook text"), ("assistant", "Answer.")]
     assert await listed() == [session_id]
     assert await messages() == before
 
@@ -283,7 +285,7 @@ async def test_a_chat_session_follows_its_owners_membership_of_the_hub(client: A
     assert await listed() == [session_id]
     assert await messages() == before
     assert (await ask(client, token, session_id, "back again")).status_code == 200
-    assert await messages() == before + [("user", "back again"), ("assistant", "Answer")]
+    assert await messages() == before + [("user", "back again"), ("assistant", "Answer.")]
 
 
 async def test_the_database_refuses_a_chat_session_without_a_hub(client: AsyncClient, sessions):
@@ -312,15 +314,15 @@ async def test_an_answer_in_a_hub_of_more_than_eight_passages_comes_from_the_eig
 
     assert len(best_first) == 8 and best_first[0] == "note 7"
     events = sse_events(resp.text)
-    assert [e["type"] for e in events] == ["token", "sources", "done"]
+    assert [e["type"] for e in events] == ["sentence", "done"]
     assert [s["content"] for s in sources_of(events)] == best_first
     # The system message first, then the question.
     prompt, asked = client.providers.local.answering.received
     assert asked == question
-    numbered = re.findall(r'<source id="(\d+)">\n(.*?)\n</source>', prompt, flags=re.DOTALL)
+    numbered = re.findall(r'<sentence id="(\d+)">\n(.*?)\n</sentence>', prompt, flags=re.DOTALL)
     assert numbered == [(str(i), datamarked(text)) for i, text in enumerate(best_first, 1)]
     kept = (await client.get(f"/chat/sessions/{session_id}", headers=auth_header(token))).json()["messages"]
-    assert [s["content"] for s in kept[-1]["sources"]] == best_first
+    assert [s["content"] for part in kept[-1]["parts"] for s in part["quotes"]] == best_first
 
 
 async def test_a_failing_embedding_model_ends_the_question_with_an_error_and_keeps_no_answer(client: AsyncClient):

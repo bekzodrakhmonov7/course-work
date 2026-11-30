@@ -627,12 +627,34 @@ export interface ChatSource {
   gone?: "page" | "attachment" | null;
 }
 
+/**
+ * A quote: a sentence of the documentation word for word, served as a source whose `content` is the sentence and
+ * whose `number` is its quote number, with its page or attachment title, version and state.
+ */
+export type Quote = ChatSource & { number: number };
+
+/**
+ * One part of an answer built from quotes, in order: a verified sentence with its quote numbers and those of its
+ * quotes the answer had not shown before it (a quote is shown once per answer).
+ */
+export interface AnswerPart {
+  kind: "verified";
+  text: string;
+  quote_numbers: number[];
+  quotes: Quote[];
+}
+
 export interface ChatMessagePublic {
   id: string;
   session_id: string;
   role: string;
   content: string;
   sources: ChatSource[] | null;
+  /**
+   * An answer built from quotes, its parts in order; its `content` is then its sentences joined. Null (or absent) for
+   * a question, a "not found" sentence and an answer stored before, which keeps `sources`.
+   */
+  parts?: AnswerPart[] | null;
   /**
    * Whether the answer names a passage of the hub. Null (or absent) is "not stated": a "not found" sentence, a
    * question, or an answer stored before answers named passages.
@@ -678,12 +700,12 @@ export interface ChatLimits {
 }
 
 /**
- * One server-sent event while an answer streams: `token`s, then `sources` (the passages the answer named) once it
- * is whole, then exactly one of `done` or `error`. A "not found" answer has no `sources`.
+ * One server-sent event while an answer streams: a `sentence` for each verified sentence as it is checked, with its
+ * quote numbers and its quotes not shown before, or the one `not_found` sentence; then exactly one of `done` or `error`.
  */
 export type ChatStreamEvent =
-  | { type: "sources"; sources?: ChatSource[] | null }
-  | { type: "token"; content?: string | null }
+  | { type: "sentence"; content: string; quote_numbers: number[]; quotes: Quote[] }
+  | { type: "not_found"; content: string }
   | { type: "done"; message_id?: string | null; grounded?: boolean | null; model?: ModelLabel | null }
   /** `model`: the label as far as the question went once it was searched (FR-19); absent before. */
   | { type: "error"; content?: string | null; model?: ModelLabel | null };

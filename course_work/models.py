@@ -696,6 +696,11 @@ class ChatMessage(TimestampMixin, Base):
     role: Mapped[ChatMessageRole] = mapped_column(Enum(ChatMessageRole, name="chat_message_role"))
     content: Mapped[str] = mapped_column(Text)
     sources: Mapped[list[dict] | None] = mapped_column(JSON, nullable=True)
+    # An answer built from quotes, its parts in order (docs/adr/0023): `{"kind": "verified", "text", "quote_numbers",
+    # "quotes"}`, the quotes being those the part showed first, each a source holding its quote's verbatim text and
+    # number. None for a question, for the sentence of "not found" and for every answer stored before, which keeps
+    # `sources`.
+    parts: Mapped[list[dict] | None] = mapped_column(JSON, nullable=True)
     # Whether an answer names a passage of the hub; None for the sentence of "not found", for a question, and for
     # every answer stored before answers named their passages.
     grounded: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
@@ -768,17 +773,23 @@ class QuestionRecord(Base):
     # before it was kept.
     session_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True))
     question: Mapped[str] = mapped_column(Text)
-    # Each passage given to the answering model, best first, as `{"passage_id", "position", "page_version_id",
+    # Each passage given to the answering model (since answers are built from quotes, each whose sentences were given),
+    # best first, as `{"passage_id", "position", "page_version_id",
     # "attachment_version_id", "distance", "meaning_place", "word_place"}`; the passage's text is not copied. A record
     # made before the passage's id and position were kept has neither.
     found: Mapped[list] = mapped_column(JSON)
     # The answer as far as it arrived: whole unless the question was stopped or failed.
     answer: Mapped[str] = mapped_column(Text)
-    # The passages the answer named, as their places in `found` counted from 1; empty for "not found".
+    # The quote numbers of the quotes the answer showed, in order; in a record made before answers were built from
+    # quotes, the passages the answer named, as their places in `found` counted from 1. Empty for "not found".
     named: Mapped[list] = mapped_column(JSON, default=list)
-    # The numbers in square brackets outside code in the answer that match no passage in `found`, in order and each
-    # once (GLOSSARY "Invented passage number"); empty for "not found".
+    # The numbers in square brackets outside code in the answer that match no sentence given, in order and each once
+    # (GLOSSARY "Invented quote number"); in a record made before, those matching no passage in `found`.
     invented: Mapped[list] = mapped_column(JSON, default=list)
+    # The quotes the answer showed, in order, each `{"number", "text", "version_id", "page_id", "attachment_id"}`: its
+    # quote number, its verbatim text and the page or attachment version it came from. None in a record made before
+    # answers were built from quotes.
+    quotes: Mapped[list | None] = mapped_column(JSON, nullable=True)
     # The name of the answering model; None when no model was asked.
     model: Mapped[str | None] = mapped_column(String(255))
     # Of the model asked, as its model label names them, and the version of the prompt's wording it was sent

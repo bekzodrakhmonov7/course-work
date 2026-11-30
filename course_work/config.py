@@ -88,6 +88,9 @@ class Settings(BaseSettings):
 
     # How many of the chat session's last exchanges the answering model receives with the question asked now.
     chat_exchanges_sent: int = Field(default=3, ge=0)
+    # How many sentences of the passages found the answering model is given, the best by the reranking model, numbered
+    # from 1 as quote numbers (docs/adr/0023).
+    sentences_given: int = Field(default=10, gt=0)
     # The most tokens the prompt sent to the answering model may be, estimated (SR-12): the oldest earlier exchanges,
     # then the worst passages, are left out until it fits; nothing is refused. An Ollama model is given room for this
     # and its answer. The default holds the system prompt and eight passages of the largest size the chunker makes

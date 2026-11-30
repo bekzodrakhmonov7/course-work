@@ -1,0 +1,127 @@
+"""Answers built from quotes (docs/adr/0023; GLOSSARY "Quote", "Quote number", "Verified sentence").
+
+The passages found are cut into sentences; the reranking model scores each against the question, and the best are
+given to the answering model, numbered from 1 in order of score: their numbers are the quote numbers. The answer the
+model writes is held back and cut into sentences as it arrives, and each whole sentence is judged in turn: one naming
+no quote given is dropped, never shown; one naming at least one becomes a part of the answer, a verified sentence with
+its quotes not shown before.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Literal, Protocol, Sequence
+
+from course_work.schemas import ChatSource
+from course_work.services.search_index import Passage
+
+from .ai_retrieval import quote_numbers, without_quote_numbers
+from .sentences import complete_sentences, sentences
+
+
+class Reranking(Protocol):
+    async def scores(self, query: str, texts: Sequence[str]) -> list[float]: ...
+
+
+@dataclass(frozen=True)
+class SentenceGiven:
+    """A sentence of a passage found, as given to the answering model: its text word for word, the source of its
+    passage, and the reranking model's score of it against the question."""
+
+    text: str
+    source: ChatSource
+    score: float
+
+
+async def sentences_given(
+    reranking: Reranking, question: str, passages: Sequence[Passage], sources: Sequence[ChatSource], count: int
+) -> list[SentenceGiven]:
+    """The `count` sentences of `passages` (each with its source in `sources`) that the reranking model scores best
+    against `question`, best first, so that the first is quote number 1. A sentence found twice, as in the overlap of
+    two passages, counts once, with the passage it was first found in. Raises what reaching the reranking model raises
+    (`tei.ModelUnreachable`)."""
+    found: dict[str, ChatSource] = {}
+    for passage, source in zip(passages, sources):
+        for text in sentences(passage.text):
+            found.setdefault(text, source)
+    if not found:
+        return []
+    texts = list(found)
+    scores = await reranking.scores(question, texts)
+    best = sorted(range(len(texts)), key=lambda i: -scores[i])[:count]
+    return [SentenceGiven(texts[i], found[texts[i]], scores[i]) for i in best]
+
+
+def quote(given: SentenceGiven, number: int) -> ChatSource:
+    """The quote of quote number `number`: the source of its passage holding its own verbatim text."""
+    return given.source.model_copy(update={"number": number, "content": given.text})
+
+
+@dataclass
+class Part:
+    """A part of the answer as the asker gets it: a verified sentence, its quote numbers, and its quotes the answer had
+    not shown before it. (The removed sentence of the number rule and the checking model, which shows its quotes alone,
+    is the other kind, from docs/adr/0023's later steps.)"""
+
+    kind: Literal["verified"]
+    text: str
+    quote_numbers: list[int]
+    quotes: list[ChatSource]
+
+    def stored(self) -> dict:
+        """The part as the answer keeps it."""
+        return {
+            "kind": self.kind,
+            "text": self.text,
+            "quote_numbers": self.quote_numbers,
+            "quotes": [q.model_dump(mode="json") for q in self.quotes],
+        }
+
+
+@dataclass
+class Answer:
+    """The answer the answering model writes, built part by part from the `given` sentences as its text arrives
+    (`add`, then `end`). What came of it: `parts`, the quotes `shown` in order, and the `invented` quote numbers, those
+    matching no sentence given, in order and each once."""
+
+    given: list[SentenceGiven]
+    parts: list[Part] = field(default_factory=list)
+    shown: list[ChatSource] = field(default_factory=list)
+    invented: list[int] = field(default_factory=list)
+    _held: str = ""
+
+    async def add(self, text: str) -> list[Part]:
+        """The parts whose sentences `text`, the next of the answer, completed."""
+        self._held += text
+        whole, self._held = complete_sentences(self._held)
+        return await self._judged(whole)
+
+    async def end(self) -> list[Part]:
+        """The parts of what was held back once the answer has ended."""
+        whole, self._held = complete_sentences(self._held, final=True)
+        return await self._judged(whole)
+
+    @property
+    def content(self) -> str:
+        """The answer as the chat session keeps it to read and to give again: its verified sentences joined."""
+        return " ".join(part.text for part in self.parts)
+
+    async def _judged(self, whole: list[str]) -> list[Part]:
+        parts = []
+        for sentence in whole:
+            if part := await self._part(sentence):
+                self.parts.append(part)
+                parts.append(part)
+        return parts
+
+    async def _part(self, sentence: str) -> Part | None:
+        named, invented = quote_numbers(sentence, len(self.given))
+        self.invented += [n for n in invented if n not in self.invented]
+        if not named:
+            return None  # names no quote: dropped, and not a removed sentence
+        # The number rule and the checking model judge the sentence against its quotes here (docs/adr/0023, steps 2
+        # and 3); until then every sentence naming a quote is verified.
+        shown = {q.number for q in self.shown}
+        new = [quote(self.given[n - 1], n) for n in named if n not in shown]
+        self.shown += new
+        return Part("verified", without_quote_numbers(sentence), named, new)

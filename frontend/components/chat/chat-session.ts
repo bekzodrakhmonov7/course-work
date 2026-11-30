@@ -61,10 +61,14 @@ export function applyChatEvent(state: ChatSessionState, event: ChatEvent): ChatS
       const answer: ChatMessagePublic = { ...base, id: answerIdFor(event.id), role: "assistant", content: "" };
       return { messages: [...state.messages, user, answer], streamingId: answer.id, status: "streaming", error: null, errorLocation: null };
     }
-    case "token":
-      return patchAnswer(state, (answer) => ({ ...answer, content: answer.content + (event.content ?? "") }));
-    case "sources":
-      return patchAnswer(state, (answer) => ({ ...answer, sources: event.sources ?? null }));
+    case "sentence":
+      return patchAnswer(state, (answer) => {
+        const part = { kind: "verified", text: event.content, quote_numbers: event.quote_numbers, quotes: event.quotes } as const;
+        const parts = [...(answer.parts ?? []), part];
+        return { ...answer, parts, content: parts.map((p) => p.text).join(" ") };
+      });
+    case "not_found":
+      return patchAnswer(state, (answer) => ({ ...answer, content: event.content }));
     case "done": {
       if (!state.streamingId) return state;
       const named = patchAnswer(state, (answer) => ({

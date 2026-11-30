@@ -142,7 +142,7 @@ async def test_a_hub_created_under_any_configured_provider_with_a_cloud_embeddin
         CLOUD_EMBEDDING,
         DEFAULT_LOCAL_ANSWERING,
     )
-    assert [e["type"] for e in events] == ["token", "sources", "done"]
+    assert [e["type"] for e in events] == ["sentence", "done"]
     assert {"Oolong is steeped at 90 degrees", "How hot is oolong steeped?"} <= set(
         client.providers.cloud.embedding.received
     )
@@ -163,7 +163,7 @@ async def test_a_hub_created_with_no_policy_named_is_local_only_with_the_default
 
     events = await ask(client, hub, "How hot is sencha steeped?")
 
-    assert [e["type"] for e in events] == ["token", "sources", "done"]
+    assert [e["type"] for e in events] == ["sentence", "done"]
     assert "Sencha is steeped at 70 degrees" in client.providers.local.scan.asked
     assert client.providers.cloud.received == []
     entry = (await _directory(hub))["Tea"]
@@ -304,7 +304,7 @@ async def test_under_any_configured_provider_with_a_cloud_answering_model_the_ne
         "any_configured_provider",
         CLOUD_ANSWERING_BY_NAME,
     )
-    assert [e["type"] for e in events] == ["token", "sources", "done"]
+    assert [e["type"] for e in events] == ["sentence", "done"]
     assert client.providers.local.answering.received[-1] == "Before?"
     assert client.providers.cloud.answering.received[-1] == "After?"
     assert "Before?" not in client.providers.cloud.received

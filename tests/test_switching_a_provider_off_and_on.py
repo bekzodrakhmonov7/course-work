@@ -109,6 +109,21 @@ async def test_the_list_of_providers_shows_their_models_whether_switched_on_and_
             # "Starter Hub"; "Starter Hub", "Coffee".
             "hubs": {"answering": 1, "embedding": 2},
         },
+        # The installation's reranking and checking models, which no hub chooses.
+        {
+            "name": "reranking",
+            "location": "on_premises",
+            "models": [{"name": "fake-reranking", "purpose": "reranking"}],
+            "switched_on": True,
+            "hubs": {"answering": 0, "embedding": 0},
+        },
+        {
+            "name": "checking",
+            "location": "on_premises",
+            "models": [{"name": "fake-checking", "purpose": "verification"}],
+            "switched_on": True,
+            "hubs": {"answering": 0, "embedding": 0},
+        },
         {
             "name": "cloud",
             "location": "cloud",
@@ -320,7 +335,7 @@ async def test_switching_off_while_a_large_attachment_is_indexed_sends_no_furthe
     events = await ask(client, hub, texts[-1])
 
     assert {"Sencha is steeped at 70 degrees", *texts} <= set(embedding.received[before + len(in_flight) :])
-    assert [e["type"] for e in events] == ["token", "sources", "done"]
+    assert [e["type"] for e in events] == ["sentence", "done"]
     assert texts[-1] in "\n".join(client.providers.local.answering.received)
 
 

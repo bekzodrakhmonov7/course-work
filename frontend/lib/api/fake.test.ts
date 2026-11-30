@@ -123,14 +123,14 @@ describe("createFakeApi", () => {
     const api = createFakeApi({
       users: [user],
       currentUser: user,
-      chatReplies: [{ type: "token", content: "42" }, { type: "done" }],
+      chatReplies: [{ type: "sentence", content: "42", quote_numbers: [1], quotes: [] }, { type: "done" }],
     });
     const session = await api.chat.createSession({ title: null, hub_id: "hub-1" });
 
     const events = [];
     for await (const e of api.chat.sendMessage(session.id, { content: "answer?" })) events.push(e);
 
-    expect(events.map((e) => e.type)).toEqual(["token", "done"]);
+    expect(events.map((e) => e.type)).toEqual(["sentence", "done"]);
     expect((await api.chat.getSession(session.id)).messages).toHaveLength(1);
   });
 
