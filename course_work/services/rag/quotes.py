@@ -15,6 +15,7 @@ import logging
 from dataclasses import dataclass, field
 from typing import Literal, Protocol, Sequence
 
+from course_work.models import QuestionRecord
 from course_work.schemas import ChatSource
 from course_work.services.ai.tei import ModelUnreachable
 from course_work.services.search_index import Passage, words
@@ -139,6 +140,31 @@ class Answer:
     def content(self) -> str:
         """The answer as the chat session keeps it to read and to give again: its verified sentences joined."""
         return " ".join(part.text for part in self.parts if part.kind == "verified")
+
+    def kept_in(self, record: QuestionRecord) -> None:
+        """What the question `record` keeps of the answer: the quotes shown, the invented quote numbers and the
+        removed sentences."""
+        record.named = [q.number for q in self.shown]
+        record.invented = list(self.invented)
+        record.removed = [
+            {
+                "text": part.text,
+                "quote_numbers": part.quote_numbers,
+                "reason": removal.reason,
+                "probability": removal.probability,
+            }
+            for part, removal in self.removed
+        ]
+        record.quotes = [
+            {
+                "number": q.number,
+                "text": q.content,
+                "version_id": q.version_id and str(q.version_id),
+                "page_id": str(q.page_id),
+                "attachment_id": q.attachment_id and str(q.attachment_id),
+            }
+            for q in self.shown
+        ]
 
     async def _judged(self, whole: list[str]) -> list[Part]:
         parts = []

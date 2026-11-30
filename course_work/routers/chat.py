@@ -68,7 +68,7 @@ from course_work.services.rag.ai_retrieval import (
     stream_answer,
     within_prompt_limit,
 )
-from course_work.services.rag.answer_memory import memory_key, remember, remembered, replayed_into, stored_parts
+from course_work.services.rag import answer_memory
 from course_work.services.rag.quotes import Answer, Part, sentences_given
 from course_work.services.rag.served_sources import mark_outdated_and_gone
 from course_work.services.search_index import QuestionNotEmbedded, SearchIndex
@@ -161,7 +161,7 @@ async def stream_chat_response(
     # The answer as it is built from the sentences given; None until the answering model is asked.
     built = None
     # The key of answer memory, of a first question once its passages are given; the answer remembered under it if any.
-    memory = None
+    memory_key = None
     replayed = None
     answer = None  # the asker's copy of the answer once it is whole, kept with the record even if the asker then leaves
     record_committed = False
@@ -252,14 +252,14 @@ async def stream_chat_response(
                 record.found = [r for p, r in zip(passages, record.found) if p.id in given_from]
                 if first_question:
                     # Only a first question is remembered: a later one is asked with the exchanges before it.
-                    memory = memory_key(
+                    memory_key = answer_memory.memory_key(
                         user_message.content,
                         hub_id,
                         (answering.provider, answering.name, reranking.name, checking.name),
                         PROMPT_VERSION,
                         record.found,
                     )
-                    replayed = await remembered(session, memory)
+                    replayed = await answer_memory.remembered(session, memory_key)
 
                 async def sent_parts(parts):
                     for part in parts:
@@ -271,8 +271,8 @@ async def stream_chat_response(
 
                 if replayed is not None:
                     # The answer remembered, sent again in the same events without the answering or checking model.
-                    replayed_into(record, replayed)
-                    async for event in sent_parts(stored_parts(replayed.parts)):
+                    answer_memory.replayed_into(record, replayed)
+                    async for event in sent_parts(answer_memory.stored_parts(replayed.parts)):
                         yield event
                 else:
                     built = Answer(given, checking=checking.model, checking_limit=checking.limit)
@@ -335,7 +335,7 @@ async def stream_chat_response(
             yield _stopped(stopped, label)
             return
         if built is not None:
-            _built_into(record, built)
+            built.kept_in(record)
             if not built.shown:
                 # "Not found" after the model: the answer showed no quote, whatever its words.
                 reason = NotFoundReason.unanswered
@@ -352,7 +352,7 @@ async def stream_chat_response(
                 content, parts = built.content, [part.stored() for part in built.parts]
         # Remembered: a first question that ended answered with its sentences checked, not one given as quotes alone.
         to_remember = (
-            memory if replayed is None and record.end is QuestionEnd.answered and not built.unchecked else None
+            memory_key if replayed is None and record.end is QuestionEnd.answered and not built.unchecked else None
         )
         answer = ChatMessage(
             session_id=chat_session.id,
@@ -395,7 +395,7 @@ async def stream_chat_response(
             with anyio.CancelScope(shield=True):
                 # A stopped or failed answer keeps what was built of it as far as it arrived.
                 if answer is None and built is not None:
-                    _built_into(record, built)
+                    built.kept_in(record)
                 try:
                     await session.rollback()  # a failure may have left the transaction unusable
                     if provider_error is not None:
@@ -438,32 +438,6 @@ async def _sentence_event(session: AsyncSession, hub_id: uuid.UUID, part: Part) 
     return f"data: {event.model_dump_json()}\n\n"
 
 
-def _built_into(record: QuestionRecord, built: Answer) -> None:
-    """What the question record keeps of the answer built: the quotes shown, the invented quote numbers and the removed
-    sentences."""
-    record.named = [q.number for q in built.shown]
-    record.invented = list(built.invented)
-    record.removed = [
-        {
-            "text": part.text,
-            "quote_numbers": part.quote_numbers,
-            "reason": removal.reason,
-            "probability": removal.probability,
-        }
-        for part, removal in built.removed
-    ]
-    record.quotes = [
-        {
-            "number": q.number,
-            "text": q.content,
-            "version_id": q.version_id and str(q.version_id),
-            "page_id": str(q.page_id),
-            "attachment_id": q.attachment_id and str(q.attachment_id),
-        }
-        for q in built.shown
-    ]
-
-
 def _ms_since(moment: float) -> int:
     return round((time.monotonic() - moment) * 1000)
 
@@ -474,16 +448,16 @@ async def _keep(
     started: float,
     asked_at: datetime,
     answer: ChatMessage | None = None,
-    memory: str | None = None,
+    memory_key: str | None = None,
 ) -> None:
     """Commit the question record, and the answer kept with it if any, in one transaction; a failure rolls back both.
-    The answer is remembered under the key `memory` if given, in the same transaction."""
+    The answer is remembered under the key `memory_key` if given, in the same transaction."""
     record.total_ms = _ms_since(started)
     record.kept_until = asked_at + timedelta(days=await kept_days(session))
     session.add_all([record] if answer is None else [answer, record])
     try:
-        if memory is not None:
-            await remember(session, memory, record, answer.content, answer.parts)
+        if memory_key is not None:
+            await answer_memory.remember(session, memory_key, record, answer.content, answer.parts)
         await session.commit()
     except Exception:
         await session.rollback()
