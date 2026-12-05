@@ -1,4 +1,3 @@
-
 """The one way the backend tests create a hub, give a hub role and read a hub's members over HTTP."""
 
 from httpx import AsyncClient, Response

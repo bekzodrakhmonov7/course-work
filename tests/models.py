@@ -1,4 +1,3 @@
-
 from tests.api import run_the_worker, security_events
 from tests.hubs import HubOverHttp, hub_with_editor
 
