@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import enum
 import logging
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -23,7 +24,6 @@ from course_work.models import (
     ATTACHMENT,
     PAGE,
     VERSION_KINDS,
-    Attachment,
     AttachmentVersion,
     IndexingWork,
     Page,
@@ -33,6 +33,7 @@ from course_work.models import (
     joined_to_page,
     kind_of,
     newest_version_number,
+    version_of,
 )
 from course_work.services.attachments import is_searchable
 from course_work.services.content_scan import Fragment, ScannedVersion, record_flag
@@ -203,7 +204,7 @@ class IndexingWorker:
             if work is None:
                 return None
             # The versions of the same page or attachment, the one of this work among them.
-            kind, version_id = kind_of(work), work.page_version_id or work.attachment_version_id
+            kind, version_id = kind_of(work), version_of(work)
             version, waiting = kind.version, kind.work_column
             this = (
                 await session.execute(select(kind.owner_column, version.version_number).where(version.id == version_id))
@@ -347,19 +348,26 @@ async def write_rebuild_work(session: AsyncSession, now: datetime, hub_id: UUID 
     The worker makes each version's passages again, by its hub's embedding model, and the version stays current
     throughout: its old passages answer until the last step of its work replaces them.
     """
-    of_hub = Page.hub_id == hub_id if hub_id is not None else true()
-    current = [
-        (kind, version_id)
+    current = await _current_to_rebuild(session, Page.hub_id == hub_id if hub_id is not None else true())
+    session.add_all(_work_for(kind, version_id, rebuild=True, due_at=now) for kind, _, version_id in current)
+    return len(current)
+
+
+async def _current_to_rebuild(
+    session: AsyncSession, pages: ColumnElement[bool]
+) -> list[tuple[VersionKind, UUID, UUID]]:
+    """Every current version of a searchable type of the pages `pages` selects, deleted ones too, which a rebuild
+    makes again: its kind, its hub id and its id."""
+    return [
+        (kind, hub_id, version_id)
         for kind in VERSION_KINDS
-        for version_id, searchable in await session.execute(
-            joined_to_page(select(kind.version.id, kind.searchable), kind).where(
-                kind.owner.current_version_id == kind.version.id, of_hub
+        for hub_id, version_id, searchable in await session.execute(
+            joined_to_page(select(Page.hub_id, kind.version.id, kind.searchable), kind).where(
+                kind.owner.current_version_id == kind.version.id, pages
             )
         )
         if is_searchable_value(searchable)
     ]
-    session.add_all(_work_for(kind, version_id, rebuild=True, due_at=now) for kind, version_id in current)
-    return len(current)
 
 
 def _work_for(kind: VersionKind, version_id: UUID, **values) -> IndexingWork:
@@ -602,7 +610,7 @@ async def indexing_by_hub(session: AsyncSession) -> dict[UUID, HubIndexing]:
         waiting_work = await session.execute(query.where(IndexingWork.state.in_(_WAITING)))
         for hub_id, work, saved_at, is_current in waiting_work:
             # A version is counted once, whatever rows of work wait for it.
-            version = (work.rebuild, work.page_version_id or work.attachment_version_id)
+            version = (work.rebuild, version_of(work))
             if version in seen:
                 continue
             seen.add(version)
@@ -621,22 +629,7 @@ async def indexing_by_hub(session: AsyncSession) -> dict[UUID, HubIndexing]:
     if rebuilding:
         # Every current version of a searchable type is rebuilt; the ones no rebuild waits for are done, but for those
         # whose rebuild failed.
-        current: dict[UUID, int] = dict(
-            (
-                await session.execute(
-                    select(Page.hub_id, func.count())
-                    .where(Page.hub_id.in_(rebuilding), Page.current_version_id.is_not(None))
-                    .group_by(Page.hub_id)
-                )
-            ).all()
-        )
-        for hub_id, content_type in await session.execute(
-            select(Page.hub_id, AttachmentVersion.content_type)
-            .join(Attachment, Attachment.current_version_id == AttachmentVersion.id)
-            .join(Page, Page.id == Attachment.page_id)
-            .where(Page.hub_id.in_(rebuilding))
-        ):
-            current[hub_id] = current.get(hub_id, 0) + is_searchable(content_type)
+        current = Counter(hub_id for _, hub_id, _ in await _current_to_rebuild(session, Page.hub_id.in_(rebuilding)))
         # Nor is one whose last rebuild failed, and which no rebuild waits for: it answers from its old passages. The
         # last is the one taken last, which is due last.
         last_rebuilt: dict[UUID, tuple[datetime, UUID, bool]] = {}
@@ -648,7 +641,7 @@ async def indexing_by_hub(session: AsyncSession) -> dict[UUID, HubIndexing]:
                     IndexingWork.state.in_((WorkState.done, WorkState.failed)),
                 )
             ):
-                version_id = work.page_version_id or work.attachment_version_id
+                version_id = version_of(work)
                 if not is_current or (True, version_id) in seen:
                     continue
                 if version_id not in last_rebuilt or work.due_at > last_rebuilt[version_id][0]:

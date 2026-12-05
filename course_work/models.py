@@ -716,6 +716,11 @@ def kind_of(version_or_work: "PageVersion | AttachmentVersion | IndexingWork") -
     return PAGE if isinstance(version_or_work, PageVersion) else ATTACHMENT
 
 
+def version_of(work: IndexingWork) -> Any:
+    """The id of the version, of a page or of an attachment, indexing work is for."""
+    return work.page_version_id or work.attachment_version_id
+
+
 def joined_to_page(query: Select, kind: VersionKind) -> Select:
     """`query`, which selects from versions of `kind`, joined to their pages."""
     for target, condition in kind.to_page:
@@ -723,11 +728,10 @@ def joined_to_page(query: Select, kind: VersionKind) -> Select:
     return query
 
 
-def newest_version_number(kind: "VersionKind | type[PageVersion | AttachmentVersion]", owner_id: Any) -> ScalarSelect:
-    """The number of the newest version of a page or an attachment, `kind` the kind of its versions or their model and
-    `owner_id` its id, a column or a value: the last version not rejected, since a rejected one never becomes current;
-    None while it has none. Read in the same SELECT as whatever `owner_id` is a column of."""
-    kind = {PageVersion: PAGE, AttachmentVersion: ATTACHMENT}.get(kind, kind)
+def newest_version_number(kind: VersionKind, owner_id: Any) -> ScalarSelect:
+    """The number of the newest version of a page or an attachment, `kind` the kind of its versions and `owner_id`
+    its id, a column or a value: the last version not rejected, since a rejected one never becomes current; None while
+    it has none. Read in the same SELECT as whatever `owner_id` is a column of."""
     rejected = select(kind.work_column).where(IndexingWork.state == WorkState.rejected, kind.work_column.is_not(None))
     return (
         select(func.max(kind.version.version_number))
