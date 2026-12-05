@@ -8,7 +8,6 @@ answerable questions, as their question records time them (`first_words_ms`)."""
 
 from __future__ import annotations
 
-import getpass
 import html
 import json
 import os
@@ -22,7 +21,8 @@ from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 
-from evaluation.harness.api import Wiki
+from evaluation.harness.api import Wiki, events_of
+from evaluation.harness.cli import add_connection, wiki_of
 from evaluation.harness.fixture import Fixture
 
 BOUND_MS = 4000
@@ -69,8 +69,7 @@ def add_command(commands, *, root: Path, evaluation: Path, commit, run_folder) -
     sessions.add_argument("--run", required=True)
     sessions.add_argument("--load", required=True, help="the run folder of the volume's load (volume --run D7)")
     sessions.add_argument("--seed", type=int, required=True, help="the seed the questions are drawn with")
-    sessions.add_argument("--url", default="https://localhost/api")
-    sessions.add_argument("--ca-file", default=str(root / "wiki-root.crt"))
+    add_connection(sessions, root)
     sessions.add_argument("--runs", default=str(evaluation / "runs"))
     sessions.set_defaults(command_function=partial(_sessions_command, commit=commit, run_folder=run_folder))
 
@@ -78,21 +77,17 @@ def add_command(commands, *, root: Path, evaluation: Path, commit, run_folder) -
 def _ask(wiki: Wiki, email: str, password: str, hub_id: str, questions: list[dict], lines: list[dict],
          gate: threading.Barrier) -> None:
     person = wiki.sign_in(email, password)
-    notice = person.get("/ai-notice")
-    if not notice["acknowledged"]:
-        person.post("/ai-notice/acknowledgments", json={"version": notice["version"], "kept_days": notice["kept_days"]})
+    person.acknowledge_notice()
     chat = person.post("/chat/sessions", json={"hub_id": hub_id})["id"]
     gate.wait()
     for question in questions:
         line = {**question, "session_id": chat, "asked_at": f"{datetime.now(UTC):%Y-%m-%dT%H:%M:%S.%fZ}"}
         sent = time.monotonic()
         try:
-            with person.stream("POST", f"/chat/sessions/{chat}/messages", json={"content": question["question"]}) as streamed:
+            with person.ask(chat, question["question"]) as streamed:
                 line["status"] = streamed.status_code
-                for text in streamed.iter_lines():
-                    if not text.startswith("data: "):
-                        continue
-                    kind = json.loads(text.removeprefix("data: "))["type"]
+                for event in events_of(streamed):
+                    kind = event["type"]
                     if kind == "token" and "client_first_token_ms" not in line:
                         line["client_first_token_ms"] = round((time.monotonic() - sent) * 1000)
                     line["end_event"] = kind
@@ -120,12 +115,11 @@ def _sessions_command(args, *, commit, run_folder) -> int:
             questions = questions_of(volume.fixture, random.Random(args.seed))
         # Written before anything is asked.
         (folder / "questions.json").write_text(json.dumps(questions, indent=2), encoding="utf-8")
-        ca = Path(args.ca_file)
         accounts = {a.login: a for a in volume.fixture.accounts}
 
         def wiki() -> Wiki:
             # Each account its own client, paced as one person.
-            return Wiki(args.url, verify=str(ca) if ca.is_file() else True)
+            return wiki_of(args)
 
         by_account: dict[str, list[dict]] = {}
         for question in questions:

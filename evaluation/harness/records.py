@@ -6,7 +6,7 @@ and to its editor h2-editor-b."""
 from __future__ import annotations
 
 from collections import Counter
-from datetime import datetime, timedelta
+from datetime import timedelta
 
 from evaluation.harness.measures import read_time
 

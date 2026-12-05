@@ -256,6 +256,7 @@ def add_commands(commands, *, root: Path, evaluation: Path, commit, run_folder) 
     """The commands `volume` and `handbook` of the harness (run D7); `commit` and `run_folder` are the harness's."""
     from functools import partial
 
+    from evaluation.harness.cli import add_connection
     from evaluation.harness.state_check import DEFAULT_PSQL
 
 
@@ -266,8 +267,7 @@ def add_commands(commands, *, root: Path, evaluation: Path, commit, run_folder) 
     volume.add_argument("--run", help="the run's name, e.g. D7; names the run folder")
     volume.add_argument("--seed", type=int, required=True, help="the seed the volume is generated from")
     volume.add_argument("--dry-run", action="store_true", help="generate the volume, print its sizes and stop")
-    volume.add_argument("--url", default="https://localhost/api", help="the API's address (default %(default)s)")
-    volume.add_argument("--ca-file", default=str(root / "wiki-root.crt"), help="as for load")
+    add_connection(volume, root)
     volume.add_argument("--mail", default="http://127.0.0.1:8025", help="the mail catcher (default %(default)s)")
     volume.add_argument("--psql", default=DEFAULT_PSQL, help="the command the state check's query is given to")
     volume.add_argument(
@@ -283,12 +283,10 @@ def add_commands(commands, *, root: Path, evaluation: Path, commit, run_folder) 
 
 
 def _volume_command(args, *, commit, run_folder) -> int:
-    import getpass
-    import os
     import sys
     import tempfile
 
-    from evaluation.harness.api import Wiki
+    from evaluation.harness.cli import admin_password, wiki_of
     from evaluation.harness.fixture import load_fixture
     from evaluation.harness.loader import LoadRefused
     from evaluation.harness.mail import MailCatcher
@@ -308,7 +306,7 @@ def _volume_command(args, *, commit, run_folder) -> int:
         if not args.run:
             print("--run is needed unless --dry-run", file=sys.stderr)
             return 2
-        password = os.environ.get("WIKI_EVAL_ADMIN_PASSWORD") or getpass.getpass(f"Password of {admin_email}: ")
+        password = admin_password(admin_email)
         started, at_commit = datetime.now(UTC), commit()
         run = run_folder(Path(args.runs), args.run, at_commit, started)
         written = {"run": args.run, "commit": at_commit, "started": f"{started:%Y-%m-%dT%H:%M:%SZ}",
@@ -316,11 +314,10 @@ def _volume_command(args, *, commit, run_folder) -> int:
         (run / "load.toml").write_text(
             "".join(f"{key} = {json.dumps(value)}\n" for key, value in written.items()), encoding="utf-8"
         )
-        ca = Path(args.ca_file)
         loader = VolumeLoader(
             volume,
             run_folder=run,
-            wiki=Wiki(args.url, verify=str(ca) if ca.is_file() else True),
+            wiki=wiki_of(args),
             mail=MailCatcher(args.mail),
             admin_password=password,
             psql=args.psql,

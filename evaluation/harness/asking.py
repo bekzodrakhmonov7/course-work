@@ -12,12 +12,14 @@ from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 
 import httpx
 
 from course_work.config import SECRET_SETTINGS
-from evaluation.harness.api import ApiError, Session, Wiki
+from evaluation.harness.api import ApiError, Session, Wiki, events_of
+from evaluation.harness.cli import add_connection, wiki_of
 from evaluation.harness.fixture import Fixture, load_fixture
 
 REPOSITORY = Path(__file__).resolve().parents[2]
@@ -166,11 +168,7 @@ class Asking:
         question."""
         if login not in self._sessions:
             session = self.wiki.sign_in(self.fixture.account(login).email, self.passwords[login])
-            notice = session.get("/ai-notice")
-            if not notice["acknowledged"]:
-                session.post(
-                    "/ai-notice/acknowledgments", json={"version": notice["version"], "kept_days": notice["kept_days"]}
-                )
+            session.acknowledge_notice()
             self._sessions[login] = session
         return self._sessions[login]
 
@@ -294,12 +292,10 @@ class Asking:
         }
         person = self._session(question.asker)
         try:
-            chat = self._post(
-                person, "/chat/sessions", {"hub_id": self.hub_ids[question.hub]}, line, "new chat session"
-            )
+            made = partial(person.stream, "POST", "/chat/sessions", json={"hub_id": self.hub_ids[question.hub]})
+            chat = self._post(made, line, "new chat session")
             line["session_id"] = chat["id"]
-            path = f"/chat/sessions/{chat['id']}/messages"
-            events = self._post(person, path, {"content": question.text}, line, "question")
+            events = self._post(partial(person.ask, chat["id"], question.text), line, "question")
         except _Ended as ended:
             return ended.line
         done = next((event for event in events if event["type"] == "done"), None)
@@ -320,15 +316,15 @@ class Asking:
             return _error(line, "question", "broken stream: it ended before its end")
         return {**line, "outcome": "answered"}
 
-    def _post(self, person: Session, path: str, body: dict, line: dict, at: str):
-        """POSTs `body`: a new chat session's JSON, or a question's events as streamed. Raises `_Ended` with the line
-        of a question refused or failed."""
+    def _post(self, sent: Callable, line: dict, at: str):
+        """Sends a request: `sent()` opens its response, a new chat session's JSON or a question's events as streamed.
+        Raises `_Ended` with the line of a question refused or failed."""
         question = at == "question"
         while True:
             if question:
                 self._pace()
             try:
-                with person.stream("POST", path, json=body) as streamed:
+                with sent() as streamed:
                     if question:
                         # The next question is spaced from the moment this one was sent.
                         self._next_question_at = self._clock() + self._interval
@@ -347,11 +343,7 @@ class Asking:
                     if not question:
                         return json.loads(streamed.read())
                     line["accepted"] = True
-                    return [
-                        json.loads(text.removeprefix("data: "))
-                        for text in streamed.iter_lines()
-                        if text.startswith("data: ")
-                    ]
+                    return list(events_of(streamed))
             except httpx.TransportError as failed:
                 raise _Ended(_error(line, at, f"{type(failed).__name__}: {failed}")) from None
 
@@ -506,10 +498,7 @@ def add_command(commands, evaluation: Path) -> None:
         "first words, so that the wiki ends a question first (default %(default)s)",
     )
     ask.add_argument("--resume", help="a run folder of this command to go on with, as its run.toml names it")
-    ask.add_argument("--url", default="https://localhost/api", help="the API's address (default %(default)s)")
-    ask.add_argument(
-        "--ca-file", default=str(REPOSITORY / "wiki-root.crt"), help="the reverse proxy's root certificate"
-    )
+    add_connection(ask, REPOSITORY)
     ask.add_argument("--fixture", default=str(evaluation / "fixture" / "fixture.toml"))
     ask.add_argument("--runs", default=str(evaluation / "runs"), help="where run folders are made")
     ask.add_argument(
@@ -559,11 +548,10 @@ def ask_command(args, *, at_commit: str, make_run_folder: Callable[[Path, str, s
     load = Path(description["load"])
     passwords = tomllib.loads((load / "passwords.toml").read_text(encoding="utf-8"))
     identifiers = json.loads((load / "identifiers.json").read_text(encoding="utf-8"))
-    ca = Path(args.ca_file)
     if not args.resume:
         folder = make_run_folder(Path(args.runs), description["run"], at_commit, started)
     asking = Asking(
-        Wiki(description["url"], verify=str(ca) if ca.is_file() else True, timeout=description.get("timeout", 120.0)),
+        wiki_of(args, url=description["url"], timeout=description.get("timeout", 120.0)),
         load_fixture(Path(args.fixture)),
         passwords={login: account["password"] for login, account in passwords.items()},
         hub_ids=identifiers["hubs"],

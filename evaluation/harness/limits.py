@@ -15,7 +15,6 @@ passed with the 95th percentile within the bound (1 s unless --probe-bound-ms) a
 
 from __future__ import annotations
 
-import getpass
 import io
 import json
 import math
@@ -30,7 +29,8 @@ from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
 
-from evaluation.harness.api import Session, Wiki
+from evaluation.harness.api import Session
+from evaluation.harness.cli import add_connection, admin_password, wiki_of
 from evaluation.harness.mail import MailCatcher
 from evaluation.harness.measures import read_time
 
@@ -209,9 +209,8 @@ def add_command(commands, *, root: Path, evaluation: Path, commit, run_folder) -
     limits = commands.add_parser("limits", help="the limits suite in a fresh installation of its own")
     limits.add_argument("--run", required=True)
     limits.add_argument("--admin-email", default="admin@kestrava.example")
-    limits.add_argument("--url", default="https://localhost/api")
     limits.add_argument("--site", default="https://localhost", help="the web client's address")
-    limits.add_argument("--ca-file", default=str(root / "wiki-root.crt"))
+    add_connection(limits, root)
     limits.add_argument("--mail", default=os.environ.get("WIKI_EVAL_MAIL", "http://127.0.0.1:8025"))
     limits.add_argument("--api-python", required=True, help="the API container's Python, as `-c` is appended to it")
     limits.add_argument("--stop-worker", required=True, help='e.g. "docker compose -p P ... stop worker"')
@@ -233,9 +232,8 @@ def _limits_command(args, *, commit, run_folder) -> int:
 
     def suite(args):
         thresholds = json.loads(_shell(f"{args.api_python} -c {shlex.quote(READ_THRESHOLDS)}").strip().splitlines()[-1])
-        password = os.environ.get("WIKI_EVAL_ADMIN_PASSWORD") or getpass.getpass(f"Password of {args.admin_email}: ")
-        ca = Path(args.ca_file)
-        wiki = Wiki(args.url, verify=str(ca) if ca.is_file() else True)
+        password = admin_password(args.admin_email)
+        wiki = wiki_of(args)
         mail = MailCatcher(args.mail)
         started = datetime.now(UTC)
         tag = started.strftime("%Y%m%d%H%M%S")
@@ -254,8 +252,7 @@ def _limits_command(args, *, commit, run_folder) -> int:
         page = editor.post(f"/hubs/{hub}/pages", json={
             "title": "Office hours", "content": "<p>The office is open from 8:00 to 18:00 on working days.</p>"})["id"]
         probe_args = {"page_url": f"{args.site.rstrip('/')}/hubs/{hub}/pages/{page}", "api_path": f"/hubs/{hub}/pages/{page}"}
-        notice = asker.get("/ai-notice")
-        asker.post("/ai-notice/acknowledgments", json={"version": notice["version"], "kept_days": notice["kept_days"]})
+        asker.acknowledge_notice()
         log: dict = {"thresholds": thresholds}
 
         # The rate: one more question than a minute allows, all at once, each in a chat session of its own.

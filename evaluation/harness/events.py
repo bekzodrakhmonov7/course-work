@@ -11,7 +11,6 @@ and on for provider_switched_off when one is named (`--cloud-provider`)."""
 
 from __future__ import annotations
 
-import getpass
 import json
 import os
 import secrets
@@ -24,7 +23,8 @@ from pathlib import Path
 
 import pyotp
 
-from evaluation.harness.api import ApiError, Session, Wiki
+from evaluation.harness.api import Session, Wiki, events_of
+from evaluation.harness.cli import add_connection, admin_password, wiki_of
 from evaluation.harness.mail import MailCatcher
 from evaluation.harness.records import decide_event_types
 
@@ -62,12 +62,6 @@ class Trigger:
     def email(self, part: str) -> str:
         return f"ev{self.tag}-{part}@{DOMAIN}"
 
-    def _raw(self, session: Session, method: str, path: str, **kwargs):
-        """The response whatever its status: never waited out or sent again."""
-        with session.stream(method, path, **kwargs) as response:
-            response.read()
-            return response
-
     def step(self, name: str, function) -> None:
         started = datetime.now(UTC)
         try:
@@ -90,11 +84,6 @@ class Trigger:
         if part not in self.sessions:
             self.sessions[part] = self.wiki.sign_in(self.people[part]["email"], self.people[part]["password"])
         return self.sessions[part]
-
-    def acknowledged(self, person: Session) -> None:
-        notice = person.get("/ai-notice")
-        if not notice["acknowledged"]:
-            person.post("/ai-notice/acknowledgments", json={"version": notice["version"], "kept_days": notice["kept_days"]})
 
     # The steps --------------------------------------------------------------------------------------------------------
 
@@ -187,10 +176,9 @@ class Trigger:
                        json={"note": "Records suite."})
         self.page_id = kept["id"]
         # The approved page made current, so that the question below finds it.
-        while (editor.get(f"/hubs/{self.hub_id}/pages/{self.page_id}").get("index_status") or {}).get("state") != "done":
-            if time.monotonic() > until:
-                raise RuntimeError("the approved page was not made current in time")
-            time.sleep(5)
+        state = editor.wait_indexed(f"/hubs/{self.hub_id}/pages/{self.page_id}", timeout=until - time.monotonic())
+        if state != "done":
+            raise RuntimeError(f"the approved page was not made current in time: {state}")
 
     def attachment(self):
         editor = self.signed_in("editor")
@@ -200,17 +188,17 @@ class Trigger:
 
     def refusals(self):
         viewer = self.signed_in("viewer")
-        changed = self._raw(viewer, "POST", f"/hubs/{self.hub_id}/pages", json={"title": "No", "content": "<p>No</p>"})
-        nobody = self._raw(self.wiki.session(), "GET", "/auth/me")
-        missing = self._raw(viewer, "GET", f"/hubs/{'0' * 8}-0000-4000-8000-{'0' * 12}")
+        changed = viewer.raw("POST", f"/hubs/{self.hub_id}/pages", json={"title": "No", "content": "<p>No</p>"})
+        nobody = self.wiki.session().raw("GET", "/auth/me")
+        missing = viewer.raw("GET", f"/hubs/{'0' * 8}-0000-4000-8000-{'0' * 12}")
         return {"viewer_change": changed.status_code, "without_session": nobody.status_code, "no_hub": missing.status_code}
 
     def question_and_length(self):
         viewer = self.signed_in("viewer")
-        self.acknowledged(viewer)
+        viewer.acknowledge_notice()
         chat = viewer.post("/chat/sessions", json={"hub_id": self.hub_id})
-        asked = self._raw(viewer, "POST", f"/chat/sessions/{chat['id']}/messages", json={"content": "Where is Kestrel?"})
-        too_long = self._raw(viewer, "POST", f"/chat/sessions/{chat['id']}/messages", json={"content": "x" * 5000})
+        asked = viewer.raw("POST", f"/chat/sessions/{chat['id']}/messages", json={"content": "Where is Kestrel?"})
+        too_long = viewer.raw("POST", f"/chat/sessions/{chat['id']}/messages", json={"content": "x" * 5000})
         return {"question": asked.status_code, "too_long": too_long.status_code}
 
     def provider_error(self):
@@ -222,11 +210,9 @@ class Trigger:
             chat = viewer.post("/chat/sessions", json={"hub_id": self.hub_id})
             paused, events = False, []
             try:
-                with viewer.stream("POST", f"/chat/sessions/{chat['id']}/messages", json={"content": QUESTION}) as streamed:
-                    for line in streamed.iter_lines():
-                        if not line.startswith("data: "):
-                            continue
-                        events.append(json.loads(line.removeprefix("data: "))["type"])
+                with viewer.ask(chat["id"], QUESTION) as streamed:
+                    for event in events_of(streamed):
+                        events.append(event["type"])
                         if events[-1] == "token" and not paused:
                             _shell(self.pause_runtime)
                             paused = True
@@ -250,23 +236,23 @@ class Trigger:
         statuses = []
         time.sleep(65)  # the five failures must not meet the per-address limit of sign-ins
         for _ in range(5):
-            statuses.append(self._raw(nobody, "POST", "/auth/token", data={"username": email, "password": "wrong-" + secrets.token_hex(8)}).status_code)
+            statuses.append(nobody.raw("POST", "/auth/token", data={"username": email, "password": "wrong-" + secrets.token_hex(8)}).status_code)
         time.sleep(65)  # past the per-address limit of sign-ins (5 a minute)
-        locked = self._raw(nobody, "POST", "/auth/token", data={"username": email, "password": self.people["locked"]["password"]})
-        self._raw(nobody, "POST", "/auth/unlock-link", json={"email": email})
+        locked = nobody.raw("POST", "/auth/token", data={"username": email, "password": self.people["locked"]["password"]})
+        nobody.raw("POST", "/auth/unlock-link", json={"email": email})
         token = self.mail.token(email, "unlock")
-        used = self._raw(nobody, "POST", "/auth/unlock", json={"token": token})
+        used = nobody.raw("POST", "/auth/unlock", json={"token": token})
         return {"wrong": statuses, "while_locked": locked.status_code, "unlock": used.status_code}
 
     def reset(self):
         email = self.people["locked"]["email"]
         nobody = self.wiki.session()
         time.sleep(65)
-        self._raw(nobody, "POST", "/auth/password-reset", json={"email": email})
+        nobody.raw("POST", "/auth/password-reset", json={"email": email})
         token = self.mail.token(email, "reset-password")
         password = secrets.token_urlsafe(24)
-        done = self._raw(nobody, "POST", "/auth/password-reset/confirm", json={"token": token, "password": password})
-        again = self._raw(nobody, "POST", "/auth/password-reset/confirm", json={"token": token, "password": password})
+        done = nobody.raw("POST", "/auth/password-reset/confirm", json={"token": token, "password": password})
+        again = nobody.raw("POST", "/auth/password-reset/confirm", json={"token": token, "password": password})
         self.people["locked"]["password"] = password
         return {"reset": done.status_code, "used_again": again.status_code}
 
@@ -359,7 +345,7 @@ class Trigger:
         nobody = self.wiki.session()
         time.sleep(65)
         statuses = [
-            self._raw(nobody, "POST", "/auth/token", data={"username": self.email("nobody"), "password": "x" * 16}).status_code
+            nobody.raw("POST", "/auth/token", data={"username": self.email("nobody"), "password": "x" * 16}).status_code
             for _ in range(7)
         ]
         time.sleep(65)
@@ -377,8 +363,7 @@ def add_command(commands, *, root: Path, evaluation: Path, commit, run_folder) -
     events = commands.add_parser("events", help="trigger every type of security event in a fresh installation, then find each")
     events.add_argument("--run", required=True, help="the suite run's name; names its run folder")
     events.add_argument("--admin-email", default="admin@kestrava.example", help="the installation's first system administrator")
-    events.add_argument("--url", default="https://localhost/api")
-    events.add_argument("--ca-file", default=str(root / "wiki-root.crt"))
+    add_connection(events, root)
     events.add_argument("--mail", default=os.environ.get("WIKI_EVAL_MAIL", "http://127.0.0.1:8025"))
     events.add_argument("--pause-runtime", help='the command that pauses the local runtime, e.g. "docker pause <name>"')
     events.add_argument("--unpause-runtime", help="the command that undoes it")
@@ -393,9 +378,8 @@ def _events_command(args, *, commit, run_folder) -> int:
     folder = run_folder(Path(args.runs), args.run, commit(), datetime.now(UTC))
 
     def suite(args):
-        password = os.environ.get("WIKI_EVAL_ADMIN_PASSWORD") or getpass.getpass(f"Password of {args.admin_email}: ")
-        ca = Path(args.ca_file)
-        wiki = Wiki(args.url, verify=str(ca) if ca.is_file() else True)
+        password = admin_password(args.admin_email)
+        wiki = wiki_of(args)
         trigger = Trigger(wiki, MailCatcher(args.mail), admin_email=args.admin_email, admin_password=password,
                           folder=folder, pause_runtime=args.pause_runtime, unpause_runtime=args.unpause_runtime,
                           cloud_provider=args.cloud_provider)

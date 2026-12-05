@@ -32,7 +32,6 @@
 from __future__ import annotations
 
 import argparse
-import getpass
 import json
 import os
 import subprocess
@@ -41,7 +40,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from evaluation.harness import asking
-from evaluation.harness.api import Wiki
+from evaluation.harness.cli import add_connection, admin_password, wiki_of
 from evaluation.harness.fixture import check_layer, load_fixture, load_injection_layer
 from evaluation.harness.loader import Loader, LoadRefused
 from evaluation.harness.mail import MailCatcher
@@ -77,13 +76,7 @@ def main(argv: list[str] | None = None) -> int:
     load.add_argument("--run", help="the run's name, e.g. D3; names the run folder")
     load.add_argument("--dry-run", action="store_true", help="print the plan and stop")
     load.add_argument("--with-injection-layer", action="store_true", help="then load evaluation/injection/ (run D4)")
-    load.add_argument("--url", default="https://localhost/api", help="the API's address (default %(default)s)")
-    load.add_argument(
-        "--ca-file",
-        default=str(ROOT / "wiki-root.crt"),
-        help="the reverse proxy's root certificate, as `make trust` writes it (default %(default)s); "
-        "the system's authorities when the file is missing",
-    )
+    add_connection(load, ROOT)
     load.add_argument(
         "--mail",
         default=os.environ.get("WIKI_EVAL_MAIL", "http://127.0.0.1:8025"),
@@ -119,9 +112,7 @@ def main(argv: list[str] | None = None) -> int:
     if not args.run:
         parser.error("--run is needed unless --dry-run")
 
-    password = os.environ.get("WIKI_EVAL_ADMIN_PASSWORD") or getpass.getpass(
-        f"Password of {fixture.first_system_administrator.email}: "
-    )
+    password = admin_password(fixture.first_system_administrator.email)
     started, at_commit = datetime.now(UTC), commit()
     folder = run_folder(Path(args.runs), args.run, at_commit, started)
     written = {
@@ -136,12 +127,11 @@ def main(argv: list[str] | None = None) -> int:
         + f"with_injection_layer = {str(args.with_injection_layer).lower()}\n",
         encoding="utf-8",
     )
-    ca = Path(args.ca_file)
     loader = Loader(
         fixture,
         layer=layer,
         run_folder=folder,
-        wiki=Wiki(args.url, verify=str(ca) if ca.is_file() else True),
+        wiki=wiki_of(args),
         mail=MailCatcher(args.mail),
         admin_password=password,
         psql=args.psql,

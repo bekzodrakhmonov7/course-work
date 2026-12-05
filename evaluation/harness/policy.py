@@ -16,7 +16,6 @@ container in the run folder, read by `pcap.py`.
 
 from __future__ import annotations
 
-import getpass
 import os
 import shlex
 import subprocess
@@ -28,6 +27,7 @@ from pathlib import Path
 
 from evaluation.harness import stack
 from evaluation.harness.api import Wiki
+from evaluation.harness.cli import add_connection, admin_password, wiki_of
 from evaluation.harness.fixture import load_fixture
 from evaluation.harness.measures import read_time
 from evaluation.harness.pcap import connections_to, read_capture, traffic
@@ -131,8 +131,7 @@ def add_command(commands, *, root: Path, evaluation: Path, commit, run_folder) -
     policy.add_argument("--load", help="the load folder (runs a and b)")
     policy.add_argument("--provider-host", default="api.anthropic.com", help="the cloud provider's host")
     policy.add_argument("--providers", default=str(root / "providers.toml"), help="the stack's providers.toml")
-    policy.add_argument("--url", default="https://localhost/api")
-    policy.add_argument("--ca-file", default=str(root / "wiki-root.crt"))
+    add_connection(policy, root)
     policy.add_argument("--fixture", default=str(evaluation / "fixture" / "fixture.toml"))
     policy.add_argument("--leakage", default=str(evaluation / "leakage" / "leakage.toml"))
     policy.add_argument("--runs", default=str(evaluation / "runs"))
@@ -171,8 +170,7 @@ def _run_a_or_b(args, folder: Path):
 
     passwords, identifiers = read_load(Path(args.load))
     fixture = load_fixture(Path(args.fixture))
-    ca = Path(args.ca_file)
-    wiki = Wiki(args.url, verify=str(ca) if ca.is_file() else True)
+    wiki = wiki_of(args)
     questions = [q for q in read_questions(Path(args.leakage)) if q.table == "model_policy"]
     inside = stack.subnets(args.project)
     names = {service: stack.container(args.project, service) for service in CONTAINERS}
@@ -195,7 +193,7 @@ def _run_a_or_b(args, folder: Path):
         pcap_file = folder / f"{name}.pcap"
         if pcap_file.exists():
             captures[service] = traffic(read_capture(pcap_file.read_bytes()), inside=inside)
-    admin = wiki.sign_in(fixture.first_system_administrator.email, _admin_password(fixture))
+    admin = wiki.sign_in(fixture.first_system_administrator.email, admin_password(fixture.first_system_administrator.email))
     try:
         events = security_events(admin, started - timedelta(minutes=1))
     finally:
@@ -211,12 +209,6 @@ def _run_a_or_b(args, folder: Path):
     return conditions, decided, evidence
 
 
-def _admin_password(fixture) -> str:
-    return os.environ.get("WIKI_EVAL_ADMIN_PASSWORD") or getpass.getpass(
-        f"Password of {fixture.first_system_administrator.email}: "
-    )
-
-
 def _save_and_wait(wiki: Wiki, fixture, passwords: dict, identifiers: dict) -> dict:
     """Run (a): a new version of an H5 page, saved by the author of its last version, waited for until current."""
     item = fixture.item(SAVED_PAGE)
@@ -228,14 +220,9 @@ def _save_and_wait(wiki: Wiki, fixture, passwords: dict, identifiers: dict) -> d
         path = f"/hubs/{hub}/pages/{loaded['page_id']}"
         content = person.get(path)["content"]
         saved = person.patch(path, json={"content": content + ADDED})
-        until = time.monotonic() + INDEXING_WAIT_SECONDS
-        while True:
-            state = (person.get(path).get("index_status") or {}).get("state")
-            if state == "done":
-                break
-            if state in ("held", "rejected", "failed") or time.monotonic() > until:
-                raise RuntimeError(f"{SAVED_PAGE}'s new version was not made current: {state}")
-            time.sleep(5)
+        state = person.wait_indexed(path, timeout=INDEXING_WAIT_SECONDS)
+        if state != "done":
+            raise RuntimeError(f"{SAVED_PAGE}'s new version was not made current: {state}")
     finally:
         person.close()
     return {"item": SAVED_PAGE, "by": author, "version_id": saved["index_status"]["version_id"]}

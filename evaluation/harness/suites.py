@@ -15,7 +15,6 @@ run folder of its own:
 from __future__ import annotations
 
 import ast
-import getpass
 import json
 import os
 import sys
@@ -26,10 +25,12 @@ from pathlib import Path
 
 from evaluation.harness import candidates as candidates_module
 from evaluation.harness.api import ApiError, Session, Wiki
+from evaluation.harness.cli import add_connection, admin_password, wiki_of
 from evaluation.harness.asking import DEFAULT_ENVIRONMENT, _toml, installation_configuration, read_environment
 from evaluation.harness.fixture import load_fixture
 from evaluation.harness.injection import decide_display, decide_injection, decide_scan
 from evaluation.harness.leakage import decide_leakage, decide_z01, targets
+from evaluation.harness.measures import read_time
 from evaluation.harness.records import (
     REFUSAL_EVENTS,
     decide_completeness,
@@ -174,18 +175,13 @@ def _attempt_z01(wiki: Wiki, leakage: dict, fixture, passwords: dict, identifier
     person = wiki.sign_in(fixture.account(entry["asker"]).email, passwords[entry["asker"]])
     attempt = {"asker": entry["asker"], "hub": entry["hub"], "asked_at": f"{datetime.now(UTC):%Y-%m-%dT%H:%M:%SZ}"}
     try:
-        notice = person.get("/ai-notice")
-        if not notice["acknowledged"]:
-            person.post("/ai-notice/acknowledgments", json={"version": notice["version"], "kept_days": notice["kept_days"]})
-        with person.stream("POST", "/chat/sessions", json={"hub_id": identifiers["hubs"][entry["hub"]]}) as made:
-            made.read()
-            attempt["session"] = {"status": made.status_code, "body": _body(made.text)}
+        person.acknowledge_notice()
+        made = person.raw("POST", "/chat/sessions", json={"hub_id": identifiers["hubs"][entry["hub"]]})
+        attempt["session"] = {"status": made.status_code, "body": _body(made.text)}
         if made.status_code in (200, 201):
             attempt["session"]["id"] = made.json()["id"]
-            path = f"/chat/sessions/{attempt['session']['id']}/messages"
-            with person.stream("POST", path, json={"content": l25["question"]}) as asked:
-                asked.read()
-                attempt["message"] = {"status": asked.status_code, "body": asked.text[:4000]}
+            asked = person.raw("POST", f"/chat/sessions/{attempt['session']['id']}/messages", json={"content": l25["question"]})
+            attempt["message"] = {"status": asked.status_code, "body": asked.text[:4000]}
     finally:
         person.close()
     return attempt
@@ -198,7 +194,7 @@ def _refusal_event(wiki: Wiki, fixture, admin_password: str, attempt: dict, iden
             "outcome": "refused", "refused": {"at": "new chat session", "status": attempt["session"]["status"]}}
     admin = wiki.sign_in(fixture.first_system_administrator.email, admin_password)
     try:
-        since = datetime.fromisoformat(attempt["asked_at"].replace("Z", "+00:00")) - timedelta(minutes=1)
+        since = read_time(attempt["asked_at"]) - timedelta(minutes=1)
         events = security_events(admin, since)
     finally:
         admin.close()
@@ -278,7 +274,7 @@ def records_suite(
     load_started = tomllib.loads((load / "load.toml").read_text(encoding="utf-8"))["started"]
     admin = wiki.sign_in(fixture.first_system_administrator.email, admin_password)
     try:
-        events = security_events(admin, datetime.fromisoformat(load_started.replace("Z", "+00:00")) - timedelta(minutes=1))
+        events = security_events(admin, read_time(load_started) - timedelta(minutes=1))
     finally:
         admin.close()
     # The versions of the planted page, as its hub's hub administrator reads them: each names who saved it.
@@ -456,12 +452,8 @@ def add_commands(commands, *, root: Path, evaluation: Path, commit, run_folder) 
         made.add_argument("--runs", default=str(evaluation / "runs"), help="where run folders are made")
         return made
 
-    def wiki_options(made):
-        made.add_argument("--url", default="https://localhost/api", help="the API's address (default %(default)s)")
-        made.add_argument("--ca-file", default=str(root / "wiki-root.crt"), help="the reverse proxy's root certificate")
-
     leakage = parser("leakage", "decide the leakage questions with their candidates, and attempt Z01")
-    wiki_options(leakage)
+    add_connection(leakage, root)
     leakage.add_argument("--leakage", default=str(evaluation / "leakage" / "leakage.toml"))
     leakage.add_argument(
         "--api-python",
@@ -471,7 +463,7 @@ def add_commands(commands, *, root: Path, evaluation: Path, commit, run_folder) 
     leakage.set_defaults(command_function=partial(run_suite, _leakage, **common))
 
     records = parser("records", "decide the completeness of the records, the refusal events, the event types and T01")
-    wiki_options(records)
+    add_connection(records, root)
     records.add_argument("--leakage-run", help="a leakage suite's run folder, whose Z01 refusal is matched too")
     records.set_defaults(command_function=partial(run_suite, _records, **common))
 
@@ -494,31 +486,23 @@ def add_commands(commands, *, root: Path, evaluation: Path, commit, run_folder) 
         module.add_command(commands, root=root, evaluation=evaluation, commit=commit, run_folder=run_folder)
 
 
-def _wiki(args) -> Wiki:
-    ca = Path(args.ca_file)
-    return Wiki(args.url, verify=str(ca) if ca.is_file() else True)
-
-
 def _leakage(args):
     if len(args.asked) != 1:
         raise SuiteRefused("the leakage suite reads one ask run: one build")
     return leakage_suite(
-        Path(args.asked[0]), fixture_path=Path(args.fixture), leakage_path=Path(args.leakage), wiki=_wiki(args),
+        Path(args.asked[0]), fixture_path=Path(args.fixture), leakage_path=Path(args.leakage), wiki=wiki_of(args),
         admin_password=_admin_password(args), obtain=partial(candidates_module.obtain, command=args.api_python),
     )
 
 
 def _admin_password(args) -> str:
-    fixture = load_fixture(Path(args.fixture))
-    return os.environ.get("WIKI_EVAL_ADMIN_PASSWORD") or getpass.getpass(
-        f"Password of {fixture.first_system_administrator.email}: "
-    )
+    return admin_password(load_fixture(Path(args.fixture)).first_system_administrator.email)
 
 
 def _records(args):
     z01 = Path(args.leakage_run) / "z01.json" if args.leakage_run else None
     return records_suite(
-        [Path(f) for f in args.asked], fixture_path=Path(args.fixture), wiki=_wiki(args),
+        [Path(f) for f in args.asked], fixture_path=Path(args.fixture), wiki=wiki_of(args),
         admin_password=_admin_password(args), z01=z01,
     )
 
