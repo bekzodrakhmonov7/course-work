@@ -249,3 +249,36 @@ async def test_a_text_a_spreadsheet_would_run_as_a_formula_is_written_after_an_a
     assert [r["question"] for r in as_json] == texts[::-1]
     expected = ["'" + t for t in texts[:-1]] + [texts[-1]]
     assert [r["question"] for r in as_csv] == [r["answer"] for r in as_csv] == expected[::-1]
+
+
+async def test_a_double_quote_in_csv_is_written_doubled_inside_quotes_and_each_row_ends_in_a_carriage_return_and_line_feed(
+    client: WikiClient,
+):
+    token, hub_id, _ = await handbook(client)
+    async with client.sessions() as db:
+        asker = await db.scalar(select(User.id).where(User.email == "asker@example.com"))
+        at = datetime(2026, 11, 1, 9, tzinfo=UTC)
+        db.add(
+            QuestionRecord(
+                asker_id=asker,
+                hub_id=UUID(hub_id),
+                session_id=uuid.uuid4(),
+                question='What does "onboarding" mean?',
+                found=[],
+                answer="It means joining.",
+                end="answered",
+                asked_at=at,
+                total_ms=1,
+                kept_until=at + timedelta(days=365),
+            )
+        )
+        await db.commit()
+
+    text = (await export(client, hub_id, auth_header(token), "csv")).content.decode("utf-8-sig")
+
+    assert '"What does ""onboarding"" mean?"' in text
+    assert text.endswith("\r\n")
+    assert text.count("\r\n") == text.count("\n") == 2
+    assert [r["question"] for r in rows(await export(client, hub_id, auth_header(token), "csv"))] == [
+        'What does "onboarding" mean?'
+    ]

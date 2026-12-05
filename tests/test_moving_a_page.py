@@ -141,3 +141,30 @@ async def test_a_move_out_of_a_page_and_the_deletion_of_that_page_sent_at_once_d
             assert moved.status_code == 404, moved.text
             assert book not in parents
             assert entries[0]["pages_under"] == 1
+
+
+async def test_a_refused_move_sent_with_a_new_title_and_content_saves_neither_under_its_own_child_or_another_hubs_page(
+    client: AsyncClient,
+):
+    hub_id, token = await _hub(client)
+    other_hub_id = (await create_hub(client, token, "Other"))["id"]
+    shelf = await _create(client, token, hub_id, "Shelf", "<p>The shelf as it was.</p>")
+    book = await _create(client, token, hub_id, "Book")
+    assert (await _move(client, token, hub_id, book, shelf)).status_code == 200
+    elsewhere = await _create(client, token, other_hub_id, "Elsewhere")
+
+    for parent_id, refusal in [
+        (book, (400, "Cannot set a descendant page as parent")),
+        (elsewhere, (404, "Parent page not found in this hub")),
+    ]:
+        resp = await client.patch(
+            f"/hubs/{hub_id}/pages/{shelf}",
+            headers=auth_header(token),
+            json={"title": "Renamed", "content": "<p>New words.</p>", "parent_id": parent_id},
+        )
+
+        assert (resp.status_code, resp.json()["detail"]) == refusal
+        page = (await client.get(f"/hubs/{hub_id}/pages/{shelf}", headers=auth_header(token))).json()
+        assert (page["title"], page["content"], page["parent_id"]) == ("Shelf", "<p>The shelf as it was.</p>", None)
+        versions = await client.get(f"/hubs/{hub_id}/pages/{shelf}/versions", headers=auth_header(token))
+        assert [version["version_number"] for version in versions.json()] == [1]
