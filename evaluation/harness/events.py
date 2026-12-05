@@ -388,7 +388,7 @@ def add_command(commands, *, root: Path, evaluation: Path, commit, run_folder) -
 
 
 def _events_command(args, *, commit, run_folder) -> int:
-    from evaluation.harness.suites import _run, event_types, security_events
+    from evaluation.harness.suites import event_types, run_suite, security_events
 
     folder = run_folder(Path(args.runs), args.run, commit(), datetime.now(UTC))
 
@@ -415,4 +415,4 @@ def _events_command(args, *, commit, run_folder) -> int:
                       "failed_steps": failed_steps, "events": len(events)}
         return conditions, [criterion], {"event_types.json": decided, "events.jsonl": events}
 
-    return _run(suite, args, commit=commit, run_folder=lambda *_: folder)
+    return run_suite(suite, args, commit=commit, folder=folder)

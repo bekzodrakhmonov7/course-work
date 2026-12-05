@@ -8,6 +8,8 @@ from __future__ import annotations
 from collections import Counter
 from datetime import datetime, timedelta
 
+from evaluation.harness.measures import read_time
+
 # The fields of a question record as FR-20 lists them, in the order of the export of one's own data (the asker is the
 # person exported).
 FR20_FIELDS = (
@@ -64,10 +66,6 @@ def decide_completeness(lines: list[dict], records: dict[str, dict]) -> dict:
     }
 
 
-def _time(text: str) -> datetime:
-    return datetime.fromisoformat(text.replace("Z", "+00:00"))
-
-
 def decide_refusal_events(lines: list[dict], events: list[dict], *, user_ids: dict, hub_ids: dict) -> dict:
     """Every question refused (at its chat session or its message) has its own refusal event: of its asker, about its
     hub or its chat session, written within `EVENT_AFTER` of its asking. One event answers one refusal."""
@@ -75,18 +73,18 @@ def decide_refusal_events(lines: list[dict], events: list[dict], *, user_ids: di
     # Oldest first: each refusal takes the first event after it (the API lists them newest first).
     unused = sorted(
         (e for e in events if e["type"] in REFUSAL_EVENTS and e.get("outcome") == "refused"),
-        key=lambda e: _time(e["occurred_at"]),
+        key=lambda e: read_time(e["occurred_at"]),
     )
     without = []
     for line in refusals:
-        asker, asked = user_ids.get(line["asker"]), _time(line["asked_at"])
+        asker, asked = user_ids.get(line["asker"]), read_time(line["asked_at"])
         about = {hub_ids.get(line["hub"]), line.get("session_id")} - {None}
         match = next(
             (
                 e
                 for e in unused
                 if (e.get("actor") or {}).get("id") == asker
-                and asked - EVENT_BEFORE <= _time(e["occurred_at"]) <= asked + EVENT_AFTER
+                and asked - EVENT_BEFORE <= read_time(e["occurred_at"]) <= asked + EVENT_AFTER
                 and ({e.get("object_id"), (e.get("hub") or {}).get("id")} & about)
             ),
             None,

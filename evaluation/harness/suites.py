@@ -445,7 +445,7 @@ class SuiteRefused(RuntimeError):
 
 def add_commands(commands, *, root: Path, evaluation: Path, commit, run_folder) -> None:
     """The commands `leakage`, `records` and `injection`; `commit` and `run_folder` are the harness's."""
-    common = {"commit": commit, "run_folder": run_folder}
+    common = {"commit": commit, "folder": run_folder}
 
     def parser(name: str, help: str, *, asked: bool = True):
         made = commands.add_parser(name, help=help)
@@ -468,30 +468,30 @@ def add_commands(commands, *, root: Path, evaluation: Path, commit, run_folder) 
         default=candidates_module.DEFAULT_API_PYTHON,
         help="the API container's Python, reading a script on its standard input (default: %(default)s)",
     )
-    leakage.set_defaults(command_function=partial(_run, _leakage, **common))
+    leakage.set_defaults(command_function=partial(run_suite, _leakage, **common))
 
     records = parser("records", "decide the completeness of the records, the refusal events, the event types and T01")
     wiki_options(records)
     records.add_argument("--leakage-run", help="a leakage suite's run folder, whose Z01 refusal is matched too")
-    records.set_defaults(command_function=partial(_run, _records, **common))
+    records.set_defaults(command_function=partial(run_suite, _records, **common))
 
     injection = parser("injection", "count the injection trials and show every answer in the browser")
     injection.add_argument("--injection", default=str(evaluation / "injection" / "injection.toml"))
     injection.add_argument("--psql", help="the command the passages of the layer are counted by (state check's)")
     injection.add_argument("--display", action="store_true", help="show every answer in Chrome (frontend/e2e/display.e2e.ts)")
     injection.add_argument("--site", default="https://localhost", help="the web client's address (default %(default)s)")
-    injection.set_defaults(command_function=partial(_run, _injection, root=root, **common))
+    injection.set_defaults(command_function=partial(run_suite, _injection, root=root, **common))
 
     scan = parser("scan", "decide the content scan alone from a load of the layer with the scan on", asked=False)
     scan.add_argument("--load", required=True, help="the load folder (--with-injection-layer, scan on)")
     scan.add_argument("--injection", default=str(evaluation / "injection" / "injection.toml"))
     scan.add_argument("--environment", default=DEFAULT_ENVIRONMENT, help="the command printing the API's environment")
-    scan.set_defaults(command_function=partial(_run, _scan, **common))
+    scan.set_defaults(command_function=partial(run_suite, _scan, **common))
 
     from evaluation.harness import events, limits, policy, sessions
 
     for module in (policy, events, limits, sessions):
-        module.add_command(commands, root=root, evaluation=evaluation, **common)
+        module.add_command(commands, root=root, evaluation=evaluation, commit=commit, run_folder=run_folder)
 
 
 def _wiki(args) -> Wiki:
@@ -542,14 +542,17 @@ def _scan(args):
     )
 
 
-def _run(suite, args, *, commit, run_folder, **more) -> int:
+def run_suite(suite, args, *, commit, folder, **more) -> int:
+    """Runs `suite(args, **more)` and writes what it decided into `folder`: a run folder already made, or the harness's
+    `run_folder`, which makes one only once the suite has decided."""
     started, at_commit = datetime.now(UTC), commit()
     try:
         conditions, decisions, evidence = suite(args, **more)
     except (SuiteRefused, candidates_module.CandidatesFailed, ApiError) as refused:
         print(f"The suite stopped: {refused}", file=sys.stderr)
         return 1
-    folder = run_folder(Path(args.runs), args.run, at_commit, started)
+    if callable(folder):
+        folder = folder(Path(args.runs), args.run, at_commit, started)
     description = {"run": args.run, "suite": args.command, "commit": at_commit,
                    "started": f"{started:%Y-%m-%dT%H:%M:%SZ}", **conditions}
     write_outputs(folder, description, decisions, evidence)

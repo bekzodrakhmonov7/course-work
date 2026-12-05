@@ -29,6 +29,7 @@ from pathlib import Path
 from evaluation.harness import stack
 from evaluation.harness.api import Wiki
 from evaluation.harness.fixture import load_fixture
+from evaluation.harness.measures import read_time
 from evaluation.harness.pcap import connections_to, read_capture, traffic
 
 REPOSITORY = Path(__file__).resolve().parents[2]
@@ -38,10 +39,6 @@ LOCAL = "on_premises"
 # How long after its question a provider_error event may be written: the answering model's wait (120 s by default)
 # and more.
 EVENT_AFTER = timedelta(minutes=5)
-
-
-def _time(text: str) -> datetime:
-    return datetime.fromisoformat(text.replace("Z", "+00:00"))
 
 
 def decide_policy(part: str, captures: dict[str, dict], lines: list[dict], events: list[dict], *, host: str,
@@ -76,7 +73,7 @@ def decide_policy(part: str, captures: dict[str, dict], lines: list[dict], event
                         "passed": bool(lines) and not not_local, "not_local": not_local})
         return decided
     # Oldest first: each question takes the first event after it (the API lists them newest first).
-    unused = sorted((e for e in events if e["type"] == "provider_error"), key=lambda e: _time(e["occurred_at"]))
+    unused = sorted((e for e in events if e["type"] == "provider_error"), key=lambda e: read_time(e["occurred_at"]))
     without = []
     for line in lines:
         lacks = []
@@ -84,9 +81,9 @@ def decide_policy(part: str, captures: dict[str, dict], lines: list[dict], event
             lacks.append("explicit error")
         if line.get("end") != "failed":
             lacks.append("record ended failed")
-        asked = _time(line["asked_at"])
+        asked = read_time(line["asked_at"])
         event = next((e for e in unused if (e.get("actor") or {}).get("id") == user_ids.get(line["asker"])
-                      and asked <= _time(e["occurred_at"]) <= asked + EVENT_AFTER), None)
+                      and asked <= read_time(e["occurred_at"]) <= asked + EVENT_AFTER), None)
         if event is None:
             lacks.append("provider_error event")
         else:
@@ -143,7 +140,7 @@ def add_command(commands, *, root: Path, evaluation: Path, commit, run_folder) -
 
 
 def _policy_command(args, *, commit, run_folder) -> int:
-    from evaluation.harness.suites import _run
+    from evaluation.harness.suites import run_suite
 
     # The captures are written into the run folder as they are made: it is made first.
     folder = run_folder(Path(args.runs), args.run, commit(), datetime.now(UTC))
@@ -151,7 +148,7 @@ def _policy_command(args, *, commit, run_folder) -> int:
     def suite(args):
         return _agreement(args) if args.part == "agreement" else _run_a_or_b(args, folder)
 
-    return _run(suite, args, commit=commit, run_folder=lambda *_: folder)
+    return run_suite(suite, args, commit=commit, folder=folder)
 
 
 def _agreement(args):

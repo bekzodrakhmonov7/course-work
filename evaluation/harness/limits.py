@@ -32,6 +32,7 @@ from pathlib import Path
 
 from evaluation.harness.api import Session, Wiki
 from evaluation.harness.mail import MailCatcher
+from evaluation.harness.measures import read_time
 
 REPOSITORY = Path(__file__).resolve().parents[2]
 DOMAIN = "kestrava.example"
@@ -53,18 +54,14 @@ READ_THRESHOLDS = (
 )
 
 
-def _time(text: str) -> datetime:
-    return datetime.fromisoformat(text.replace("Z", "+00:00"))
-
-
 def refusal_event(events: list[dict], *, actor: str, at: str, limit: str | None) -> dict | None:
     """The limit_refused event of `actor` written within `EVENT_AFTER` of a refusal at `at`, of `limit` when named."""
-    start = _time(at) - timedelta(seconds=1)
+    start = read_time(at) - timedelta(seconds=1)
     return next(
         (
             e for e in events
             if e["type"] == "limit_refused" and (e.get("actor") or {}).get("id") == actor
-            and start <= _time(e["occurred_at"]) <= start + EVENT_AFTER
+            and start <= read_time(e["occurred_at"]) <= start + EVENT_AFTER
             and (limit is None or (e.get("details") or {}).get("limit") == limit)
         ),
         None,
@@ -232,7 +229,7 @@ def _shell(command: str) -> str:
 
 
 def _limits_command(args, *, commit, run_folder) -> int:
-    from evaluation.harness.suites import _run, security_events
+    from evaluation.harness.suites import run_suite, security_events
 
     def suite(args):
         thresholds = json.loads(_shell(f"{args.api_python} -c {shlex.quote(READ_THRESHOLDS)}").strip().splitlines()[-1])
@@ -345,4 +342,4 @@ def _limits_command(args, *, commit, run_folder) -> int:
                     "events.jsonl": events}
         return conditions, criteria, evidence
 
-    return _run(suite, args, commit=commit, run_folder=run_folder)
+    return run_suite(suite, args, commit=commit, folder=run_folder)

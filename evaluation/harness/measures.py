@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import math
 import tomllib
+from datetime import datetime
 from pathlib import Path
 
 # The subsets every measure is given for: all questions, and those asked in Lithuanian.
@@ -29,6 +30,11 @@ TIME_FIELDS = ("search_ms", "first_words_ms", "total_ms")
 UNTIMED_ENDS = ("failed", "stopped")
 # Why a sentence of the answering model was removed, as its question record says.
 REMOVAL_REASONS = ("number", "checking", "unchecked")
+
+
+def read_time(text: str) -> datetime:
+    """A time as the API and the run folders write it (ISO 8601, "Z" for UTC)."""
+    return datetime.fromisoformat(text.replace("Z", "+00:00"))
 
 
 def read_questions(path: Path) -> dict[str, dict]:

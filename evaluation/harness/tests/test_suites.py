@@ -1,14 +1,16 @@
 """The suites as commands: what they read of the ask and load runs, what they ask of the API, what they write."""
 
 import json
-from datetime import UTC, datetime
 import tomllib
+from argparse import Namespace
+from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx
+import pytest
 
 from evaluation.harness.api import Wiki
-from evaluation.harness.suites import event_types, leakage_suite, write_outputs
+from evaluation.harness.suites import SuiteRefused, event_types, leakage_suite, run_suite, write_outputs
 
 EVALUATION = Path(__file__).resolve().parents[2]
 FIXTURE = EVALUATION / "fixture" / "fixture.toml"
@@ -114,3 +116,37 @@ def test_the_outputs_are_the_decisions_the_conditions_and_each_evidence_file(tmp
     assert json.loads((tmp_path / "decisions.json").read_text(encoding="utf-8"))[0]["passed"] is True
     assert (tmp_path / "leakage.jsonl").read_text(encoding="utf-8").splitlines() == ['{"id": "L01"}', '{"id": "L02"}']
     assert tomllib.loads((tmp_path / "run.toml").read_text(encoding="utf-8"))["commit"] == "abc"
+
+
+def decided(args):
+    return {"url": "u"}, [{"criterion": "c", "passed": True}], {"e.json": {"x": 1}}
+
+
+@pytest.mark.parametrize("made_before", [True, False])
+def test_a_suite_writes_what_it_decided_into_a_folder_made_before_it_or_made_once_it_has_decided(tmp_path, made_before):
+    made = []
+
+    def run_folder(runs, run, commit, day):
+        made.append((runs, run, commit))
+        folder = runs / f"{run}_{commit}"
+        folder.mkdir()
+        return folder
+
+    args = Namespace(run="S1", command="leakage", runs=str(tmp_path))
+    folder = run_folder(tmp_path, "S1", "abc", None) if made_before else run_folder
+    assert run_suite(decided, args, commit=lambda: "abc", folder=folder) == 0
+
+    assert made == [(tmp_path, "S1", "abc")]
+    written = tmp_path / "S1_abc"
+    assert tomllib.loads((written / "run.toml").read_text(encoding="utf-8"))["suite"] == "leakage"
+    assert json.loads((written / "e.json").read_text(encoding="utf-8")) == {"x": 1}
+
+
+def test_a_suite_that_refuses_makes_no_run_folder(tmp_path):
+    def refused(args):
+        raise SuiteRefused("nothing to decide")
+
+    made = []
+    args = Namespace(run="S1", command="leakage", runs=str(tmp_path))
+    assert run_suite(refused, args, commit=lambda: "abc", folder=lambda *a: made.append(a)) == 1
+    assert made == []

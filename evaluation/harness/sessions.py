@@ -104,7 +104,7 @@ def _ask(wiki: Wiki, email: str, password: str, hub_id: str, questions: list[dic
 
 
 def _sessions_command(args, *, commit, run_folder) -> int:
-    from evaluation.harness.suites import _run, read_load
+    from evaluation.harness.suites import read_load, run_suite
     from evaluation.harness.volume import Sizes, generate
 
     folder = run_folder(Path(args.runs), args.run, commit(), datetime.now(UTC))
@@ -167,4 +167,4 @@ def _sessions_command(args, *, commit, run_folder) -> int:
                       "accounts": sorted(by_account)}
         return conditions, [criterion], {"answers.jsonl": lines, "warm_up.json": warm}
 
-    return _run(suite, args, commit=commit, run_folder=lambda *_: folder)
+    return run_suite(suite, args, commit=commit, folder=folder)
