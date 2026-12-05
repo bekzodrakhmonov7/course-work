@@ -16,16 +16,22 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from uuid import UUID
 
-from sqlalchemy import ColumnElement, Select, Update, and_, func, null, or_, select, true, update
+from sqlalchemy import ColumnElement, Update, and_, func, or_, select, true, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from course_work.models import (
+    ATTACHMENT,
+    PAGE,
+    VERSION_KINDS,
     Attachment,
     AttachmentVersion,
     IndexingWork,
     Page,
     PageVersion,
+    VersionKind,
     WorkState,
+    joined_to_page,
+    kind_of,
     newest_version_number,
 )
 from course_work.services.attachments import is_searchable
@@ -130,7 +136,7 @@ class IndexingWorker:
             return None
         if isinstance(taken, Attempt):
             return taken
-        work_id, attempts, page_version_id, attachment_version_id, rebuild, approved = taken
+        work_id, attempts, kind, version_id, rebuild, approved = taken
         scanned = not rebuild and not approved
         done = Attempt(WorkState.done)
 
@@ -142,14 +148,8 @@ class IndexingWorker:
         try:
             # The version becomes current, or a rebuilt one gets its new passages, in the transaction that ends
             # the work as done.
-            if page_version_id is not None:
-                outcome = await self._search_index.make_current(
-                    page_version_id, finish=end_as_done, rebuild=rebuild, scanned=scanned
-                )
-            else:
-                outcome = await self._search_index.make_attachment_current(
-                    attachment_version_id, finish=end_as_done, rebuild=rebuild, scanned=scanned
-                )
+            make = self._search_index.make_current if kind is PAGE else self._search_index.make_attachment_current
+            outcome = await make(version_id, finish=end_as_done, rebuild=rebuild, scanned=scanned)
         except _Abandoned:
             return Attempt(WorkState.cancelled)
         except Exception as error:
@@ -163,7 +163,7 @@ class IndexingWorker:
             attempt = Attempt(WorkState.skipped)
         elif outcome.status == "held":
             attempt = Attempt(WorkState.held, fragments=outcome.fragments)
-            await self._record_flag(page_version_id, attachment_version_id)
+            await self._record_flag(kind, version_id)
         elif outcome.permanent:
             attempt = Attempt(WorkState.failed, outcome.reason)
         else:
@@ -182,9 +182,9 @@ class IndexingWorker:
             if attempt is None:
                 await asyncio.sleep(IDLE_SECONDS)
 
-    async def _take(self) -> tuple[UUID, int, UUID | None, UUID | None, bool, bool] | Attempt | None:
-        """Mark the due row that has waited longest as taken; its id, its attempts with this one, its
-        page version or attachment version, whether it is a rebuild, and whether its version was approved.
+    async def _take(self) -> tuple[UUID, int, VersionKind, UUID, bool, bool] | Attempt | None:
+        """Mark the due row that has waited longest as taken; its id, its attempts with this one, the kind and the id
+        of its page version or attachment version, whether it is a rebuild, and whether its version was approved.
 
         Work for a version that a newer version of its page or attachment has overtaken, by
         waiting for indexing too or by having been current, ends as skipped at once; a rebuild only
@@ -203,24 +203,22 @@ class IndexingWorker:
             if work is None:
                 return None
             # The versions of the same page or attachment, the one of this work among them.
-            if work.page_version_id is not None:
-                kind, version_id, owner = PageVersion, work.page_version_id, PageVersion.page_id
-                waiting = IndexingWork.page_version_id
-            else:
-                kind, version_id, owner = AttachmentVersion, work.attachment_version_id, AttachmentVersion.attachment_id
-                waiting = IndexingWork.attachment_version_id
-            this = (await session.execute(select(owner, kind.version_number).where(kind.id == version_id))).one()
+            kind, version_id = kind_of(work), work.page_version_id or work.attachment_version_id
+            version, waiting = kind.version, kind.work_column
+            this = (
+                await session.execute(select(kind.owner_column, version.version_number).where(version.id == version_id))
+            ).one()
             newer_waiting = select(waiting).where(
                 IndexingWork.state.in_(_WAITING), IndexingWork.rebuild.is_(False), waiting.is_not(None)
             )
             overtaken = await session.scalar(
-                select(kind.id)
+                select(version.id)
                 .where(
-                    owner == this[0],
-                    kind.version_number > this[1],
-                    kind.has_been_current.is_(True)
+                    kind.owner_column == this[0],
+                    version.version_number > this[1],
+                    version.has_been_current.is_(True)
                     if work.rebuild
-                    else or_(kind.has_been_current.is_(True), kind.id.in_(newer_waiting)),
+                    else or_(version.has_been_current.is_(True), version.id.in_(newer_waiting)),
                 )
                 .limit(1)
             )
@@ -232,39 +230,23 @@ class IndexingWorker:
             work.state = WorkState.indexing
             work.due_at = now + TAKEN_FOR
             await session.commit()
-            return (
-                work.id, work.attempts, work.page_version_id, work.attachment_version_id, work.rebuild, work.approved
-            )
+            return work.id, work.attempts, kind, version_id, work.rebuild, work.approved
 
-    async def _record_flag(self, page_version_id: UUID | None, attachment_version_id: UUID | None) -> None:
+    async def _record_flag(self, kind: VersionKind, version_id: UUID) -> None:
         """Record as a security event that the scan flagged the version: who saved it, and in which hub."""
         async with self._sessions() as session:
-            if page_version_id is not None:
-                found = (
-                    await session.execute(
-                        select(PageVersion.version_number, Page.id, null(), Page.hub_id, PageVersion.created_by_id)
-                        .join(Page, Page.id == PageVersion.page_id)
-                        .where(PageVersion.id == page_version_id)
-                    )
-                ).first()
-            else:
-                found = (
-                    await session.execute(
-                        select(
-                            AttachmentVersion.version_number,
-                            Page.id,
-                            Attachment.id,
-                            Page.hub_id,
-                            AttachmentVersion.created_by_id,
-                        )
-                        .join(Attachment, Attachment.id == AttachmentVersion.attachment_id)
-                        .join(Page, Page.id == Attachment.page_id)
-                        .where(AttachmentVersion.id == attachment_version_id)
-                    )
-                ).first()
+            of_kind = kind.version
+            found = (
+                await session.execute(
+                    joined_to_page(
+                        select(of_kind.version_number, Page.id, kind.attachment_id, Page.hub_id, of_kind.created_by_id),
+                        kind,
+                    ).where(of_kind.id == version_id)
+                )
+            ).first()
             if found is not None:
                 number, page_id, attachment_id, hub_id, saved_by = found
-                version = ScannedVersion(page_version_id or attachment_version_id, number, page_id, attachment_id, hub_id)
+                version = ScannedVersion(version_id, number, page_id, attachment_id, hub_id)
                 await record_flag(session, version, saved_by)
                 await session.commit()
 
@@ -308,19 +290,17 @@ async def cancel_waiting_work(session: AsyncSession, pages: ColumnElement[bool])
 
     A rebuild is not cancelled: it makes nothing current, only the passages of a version that already is again, and
     is done for a deleted page and in an archived hub too (`write_rebuild_work`)."""
-    of_pages = select(PageVersion.id).join(Page, Page.id == PageVersion.page_id).where(pages)
-    of_attachments = (
-        select(AttachmentVersion.id)
-        .join(Attachment, Attachment.id == AttachmentVersion.attachment_id)
-        .join(Page, Page.id == Attachment.page_id)
-        .where(pages)
-    )
     await session.execute(
         update(IndexingWork)
         .where(
             IndexingWork.state.in_(_WAITING),
             IndexingWork.rebuild.is_(False),
-            or_(IndexingWork.page_version_id.in_(of_pages), IndexingWork.attachment_version_id.in_(of_attachments)),
+            or_(
+                *(
+                    kind.work_column.in_(joined_to_page(select(kind.version.id), kind).where(pages))
+                    for kind in VERSION_KINDS
+                )
+            ),
         )
         .values(state=WorkState.cancelled)
     )
@@ -341,44 +321,23 @@ async def queue_the_newest(
     For restoring pages and bringing a hub back, after `cancel_waiting_work`, and for a rejection. A held version stays
     held as it was, on the "needs attention" list, without being scanned again."""
     not_to_queue = select(IndexingWork).where(IndexingWork.state.in_((WorkState.held, *_WAITING)))
-    if pages is not None:
-        page_versions = await session.scalars(
-            select(PageVersion.id)
-            .join(Page, Page.id == PageVersion.page_id)
-            .where(
-                pages,
-                PageVersion.version_number == newest_version_number(PageVersion, Page.id),
-                Page.current_version_id.is_distinct_from(PageVersion.id),
-                PageVersion.id.not_in(
-                    not_to_queue.with_only_columns(IndexingWork.page_version_id).where(
-                        IndexingWork.page_version_id.is_not(None)
-                    )
+    # Of attachments, a version of a type that gives no passages is current as soon as it is stored, so every one
+    # left is searchable.
+    for kind, owners in ((PAGE, pages), (ATTACHMENT, attachments)):
+        if owners is None:
+            continue
+        version = kind.version
+        versions = await session.scalars(
+            joined_to_page(select(version.id), kind).where(
+                owners,
+                version.version_number == newest_version_number(kind, kind.owner.id),
+                kind.owner.current_version_id.is_distinct_from(version.id),
+                version.id.not_in(
+                    not_to_queue.with_only_columns(kind.work_column).where(kind.work_column.is_not(None))
                 ),
             )
         )
-        session.add_all(IndexingWork(page_version_id=version_id, due_at=at) for version_id in page_versions)
-    if attachments is not None:
-        # A version of a type that gives no passages is current as soon as it is stored, so every one left is
-        # searchable.
-        attachment_versions = await session.scalars(
-            select(AttachmentVersion.id)
-            .join(Attachment, Attachment.id == AttachmentVersion.attachment_id)
-            .join(Page, Page.id == Attachment.page_id)
-            .where(
-                attachments,
-                AttachmentVersion.version_number == newest_version_number(AttachmentVersion, Attachment.id),
-                Attachment.current_version_id.is_distinct_from(AttachmentVersion.id),
-                AttachmentVersion.id.not_in(
-                    not_to_queue.with_only_columns(IndexingWork.attachment_version_id).where(
-                        IndexingWork.attachment_version_id.is_not(None)
-                    )
-                ),
-            )
-        )
-        session.add_all(
-            IndexingWork(attachment_version_id=version_id, due_at=at) for version_id in attachment_versions
-        )
-
+        session.add_all(_work_for(kind, version_id, due_at=at) for version_id in versions)
 
 
 async def write_rebuild_work(session: AsyncSession, now: datetime, hub_id: UUID | None = None) -> int:
@@ -389,24 +348,28 @@ async def write_rebuild_work(session: AsyncSession, now: datetime, hub_id: UUID 
     throughout: its old passages answer until the last step of its work replaces them.
     """
     of_hub = Page.hub_id == hub_id if hub_id is not None else true()
-    page_versions = list(
-        await session.scalars(select(Page.current_version_id).where(Page.current_version_id.is_not(None), of_hub))
-    )
-    attachment_versions = [
-        version_id
-        for version_id, content_type in await session.execute(
-            select(AttachmentVersion.id, AttachmentVersion.content_type)
-            .join(Attachment, Attachment.current_version_id == AttachmentVersion.id)
-            .join(Page, Page.id == Attachment.page_id)
-            .where(of_hub)
+    current = [
+        (kind, version_id)
+        for kind in VERSION_KINDS
+        for version_id, searchable in await session.execute(
+            joined_to_page(select(kind.version.id, kind.searchable), kind).where(
+                kind.owner.current_version_id == kind.version.id, of_hub
+            )
         )
-        if is_searchable(content_type)
+        if is_searchable_value(searchable)
     ]
-    session.add_all(IndexingWork(page_version_id=version_id, rebuild=True, due_at=now) for version_id in page_versions)
-    session.add_all(
-        IndexingWork(attachment_version_id=version_id, rebuild=True, due_at=now) for version_id in attachment_versions
-    )
-    return len(page_versions) + len(attachment_versions)
+    session.add_all(_work_for(kind, version_id, rebuild=True, due_at=now) for kind, version_id in current)
+    return len(current)
+
+
+def _work_for(kind: VersionKind, version_id: UUID, **values) -> IndexingWork:
+    """New indexing work, with `values`, for the version of `kind`."""
+    return IndexingWork(**{kind.work_column.key: version_id}, **values)
+
+
+def is_searchable_value(searchable: bool | str) -> bool:
+    """Whether a version gives passages, from the `searchable` of its kind as read: true, or its content type."""
+    return is_searchable(searchable) if isinstance(searchable, str) else searchable
 
 
 # ---------- index status ----------
@@ -460,40 +423,14 @@ async def index_statuses_of_pages(
     session: AsyncSession, page_ids: list[UUID]
 ) -> dict[UUID, dict[int, VersionIndexStatus]]:
     """The index status of every version of these pages, by page and version number."""
-    return await _statuses(
-        session,
-        select(
-            PageVersion.page_id,
-            PageVersion.id,
-            PageVersion.version_number,
-            PageVersion.created_at,
-            PageVersion.has_been_current,
-            true(),
-        )
-        .outerjoin(IndexingWork, and_(IndexingWork.page_version_id == PageVersion.id, IndexingWork.rebuild.is_(False)))
-        .where(PageVersion.page_id.in_(page_ids)),
-    )
+    return await _statuses(session, PAGE, page_ids)
 
 
 async def index_statuses_of_attachments(
     session: AsyncSession, attachment_ids: list[UUID]
 ) -> dict[UUID, dict[int, VersionIndexStatus]]:
     """The index status of every version of these attachments, by attachment and version number."""
-    rows = select(
-        AttachmentVersion.attachment_id,
-        AttachmentVersion.id,
-        AttachmentVersion.version_number,
-        AttachmentVersion.created_at,
-        AttachmentVersion.has_been_current,
-        AttachmentVersion.content_type,
-    )
-    return await _statuses(
-        session,
-        rows.outerjoin(
-            IndexingWork,
-            and_(IndexingWork.attachment_version_id == AttachmentVersion.id, IndexingWork.rebuild.is_(False)),
-        ).where(AttachmentVersion.attachment_id.in_(attachment_ids)),
-    )
+    return await _statuses(session, ATTACHMENT, attachment_ids)
 
 
 def newest_number(statuses: dict[int, VersionIndexStatus]) -> int:
@@ -518,27 +455,25 @@ async def try_again(
 ) -> VersionIndexStatus:
     """Write fresh work for a failed version that is still the newest of its page or attachment, due `now`, and
     commit; its index status after that. `TryAgainRefused` for any other version."""
-    if isinstance(version, PageVersion):
-        of_owner = (await index_statuses_of_pages(session, [version.page_id]))[version.page_id]
-        work = IndexingWork(page_version_id=version.id, due_at=now)
-    else:
-        of_owner = (await index_statuses_of_attachments(session, [version.attachment_id]))[version.attachment_id]
-        work = IndexingWork(attachment_version_id=version.id, due_at=now)
+    kind = kind_of(version)
+    owner_id = getattr(version, kind.owner_column.key)
+    of_owner = (await _statuses(session, kind, [owner_id]))[owner_id]
     status = of_owner[version.version_number]
     if status.state != IndexStatus.failed:
         raise TryAgainRefused("Only a version whose indexing failed can be tried again.")
     if newest_number(of_owner) != version.version_number:
         raise TryAgainRefused("A newer version has been saved since. Only the newest version can be tried again.")
-    session.add(work)
+    session.add(_work_for(kind, version.id, due_at=now))
     await session.commit()
     return VersionIndexStatus(IndexStatus.queued, version.id, status.saved_at)
 
 
-async def _statuses(session: AsyncSession, versions: Select) -> dict[UUID, dict[int, VersionIndexStatus]]:
-    """The index status of each version `versions` selects (owner, id, number, saved at, has been current, whether its
-    type is searchable or its content type), each joined to its work, by
-    owner and number. Rebuild work is not joined: a version under rebuild is current, and so done, and its rebuild
-    never lets it be tried again.
+async def _statuses(
+    session: AsyncSession, kind: VersionKind, owner_ids: list[UUID]
+) -> dict[UUID, dict[int, VersionIndexStatus]]:
+    """The index status of each version of `kind` of the owners `owner_ids`, each joined to its work, by owner and
+    number. Rebuild work is not joined: a version under rebuild is current, and so done, and its rebuild never lets it
+    be tried again.
 
     A version that has been current is done, whatever later work it has. One of a type that gives no passages is not
     searchable. Of the others, the work waiting, or else the last ended, tells. Work cancelled, because the page or
@@ -547,6 +482,19 @@ async def _statuses(session: AsyncSession, versions: Select) -> dict[UUID, dict[
     overtook it. A held version reads held only while it is the newest (`newest_number`), and skipped once a newer
     save overtook it.
     """
+    version = kind.version
+    versions = (
+        select(
+            kind.owner_column,
+            version.id,
+            version.version_number,
+            version.created_at,
+            version.has_been_current,
+            kind.searchable,
+        )
+        .outerjoin(IndexingWork, and_(kind.work_column == version.id, IndexingWork.rebuild.is_(False)))
+        .where(kind.owner_column.in_(owner_ids))
+    )
     waiting_first = func.coalesce(IndexingWork.state.in_(_WAITING), False).desc()
     cancelled_last = func.coalesce(IndexingWork.state == WorkState.cancelled, False)
     rows = await session.execute(
@@ -561,9 +509,7 @@ async def _statuses(session: AsyncSession, versions: Select) -> dict[UUID, dict[
         of_owner = found.setdefault(owner_id, {})
         if number in of_owner:
             continue
-        if isinstance(searchable, str):
-            searchable = is_searchable(searchable)
-        if not searchable:
+        if not is_searchable_value(searchable):
             of_owner[number] = VersionIndexStatus(IndexStatus.not_searchable, version_id, saved_at)
         elif been_current or work is None:
             of_owner[number] = VersionIndexStatus(IndexStatus.done, version_id, saved_at)
@@ -640,28 +586,19 @@ async def indexing_by_hub(session: AsyncSession) -> dict[UUID, HubIndexing]:
     """
     found: dict[UUID, HubIndexing] = {}
     seen: set[tuple[bool, UUID]] = set()
-    page_work = (
-        select(
-            Page.hub_id,
-            IndexingWork,
-            PageVersion.created_at,
-            Page.current_version_id == PageVersion.id,
+    work_of_kinds = [
+        joined_to_page(
+            select(
+                Page.hub_id,
+                IndexingWork,
+                kind.version.created_at,
+                kind.owner.current_version_id == kind.version.id,
+            ).join(kind.version, kind.version.id == kind.work_column),
+            kind,
         )
-        .join(PageVersion, PageVersion.id == IndexingWork.page_version_id)
-        .join(Page, Page.id == PageVersion.page_id)
-    )
-    attachment_work = (
-        select(
-            Page.hub_id,
-            IndexingWork,
-            AttachmentVersion.created_at,
-            Attachment.current_version_id == AttachmentVersion.id,
-        )
-        .join(AttachmentVersion, AttachmentVersion.id == IndexingWork.attachment_version_id)
-        .join(Attachment, Attachment.id == AttachmentVersion.attachment_id)
-        .join(Page, Page.id == Attachment.page_id)
-    )
-    for query in (page_work, attachment_work):
+        for kind in VERSION_KINDS
+    ]
+    for query in work_of_kinds:
         waiting_work = await session.execute(query.where(IndexingWork.state.in_(_WAITING)))
         for hub_id, work, saved_at, is_current in waiting_work:
             # A version is counted once, whatever rows of work wait for it.
@@ -703,7 +640,7 @@ async def indexing_by_hub(session: AsyncSession) -> dict[UUID, HubIndexing]:
         # Nor is one whose last rebuild failed, and which no rebuild waits for: it answers from its old passages. The
         # last is the one taken last, which is due last.
         last_rebuilt: dict[UUID, tuple[datetime, UUID, bool]] = {}
-        for query in (page_work, attachment_work):
+        for query in work_of_kinds:
             for hub_id, work, _, is_current in await session.execute(
                 query.where(
                     Page.hub_id.in_(rebuilding),
