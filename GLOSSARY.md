@@ -280,6 +280,10 @@ _Avoid_: trusted device, trusted browser, remembered device
 
 ### Oversight and limits
 
+**Wiki-wide setting**:
+A value for the whole wiki, not for a hub, that a system administrator sets while the wiki runs: the period of restoring, the period question records are kept, the link lifetimes, the two-step sign-in requirement and the time a browser is remembered. Until one is set it has its default, and a change of one is a security event. Unlike a setting of the installation, it is not read from the installation's configuration.
+_Avoid_: installation setting, configuration, preference
+
 **Security event**:
 The wiki's record of one act that matters to its security: a sign-in or a failed one, a lockout, an unlock or reset link sent or used, a change of two-step sign-in, an invitation, a change of an account, a role, a hub, a membership, a provider, a model, a period or a link lifetime, a flag or a decision of the content scan, a refusal of access in a hub, a request refused for want of a session, of the role of a system administrator or of being the person asked about, or for what it names not being found where its address looks (whether it exists elsewhere or nowhere), a refusal by a limit, an error of a provider, the reading or export of a hub's question records, an export of a person's own data, a pseudonymisation of an account, and a download of an attachment (an image shown in a page is not one). It names the kind of act, who acted (the email given, for someone without an account), what it was about, the hub, how it ended (succeeded, failed or refused), the network address and the time, with a few short values of its kind; never a question, an answer or any text a user wrote. Kept with the act it records, or on its own when the act was refused; never changed or removed. System administrators read them; reading them is not itself one.
 _Avoid_: audit log, log entry, audit event, activity
