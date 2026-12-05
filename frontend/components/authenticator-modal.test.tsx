@@ -5,6 +5,7 @@ import { useAuth } from "@/components/auth-provider";
 import { fakeUser } from "@/lib/api/fake";
 import { ApiError } from "@/lib/api/errors";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
+import { wrongCode } from "@/test/refusals";
 import { AuthenticatorModal } from "./authenticator-modal";
 
 afterEach(() => {
@@ -18,12 +19,13 @@ const SET_UP = "An authenticator is set up. Signing in asks for a code from it a
 
 const onClose = vi.fn();
 
+/** The password typed; the fake checks none. */
+const PASSWORD = "the-password";
 /** A code from the authenticator. */
 const CODE = "123456";
-/** The server's answers to a wrong current password and to a wrong code, inside a session. */
+/** The server's answer to a wrong current password. */
 const wrongPassword = () =>
   new ApiError("The current password is not correct", 400, undefined, { code: "wrong_current_password" });
-const wrongCode = () => new ApiError("That code is not correct.", 400, undefined, { code: "wrong_code" });
 
 /** The dialog once the session is restored. */
 function Harness() {
@@ -69,7 +71,7 @@ describe("AuthenticatorModal", () => {
     const { api } = await openDialog();
     expect(screen.getByText(NOT_SET_UP)).toBeTruthy();
 
-    await beginWith(api.state.signInPassword);
+    await beginWith(PASSWORD);
 
     const qrCode = await screen.findByRole("img", { name: "QR code for your authenticator app" });
     expect(qrCode.tagName.toLowerCase()).toBe("svg");
@@ -89,7 +91,7 @@ describe("AuthenticatorModal", () => {
 
   it("sets nothing up on a wrong first code, and says so", async () => {
     const { api, user } = await openDialog();
-    await beginWith(api.state.signInPassword);
+    await beginWith(PASSWORD);
     api.refuse("auth.completeAuthenticatorSetUp", wrongCode());
 
     await confirmWith("000000");
@@ -102,7 +104,7 @@ describe("AuthenticatorModal", () => {
 
   it("sets the authenticator up on a right first code, then shows the recovery codes once and goes on only after the box is ticked", async () => {
     const { api, user } = await openDialog();
-    await beginWith(api.state.signInPassword);
+    await beginWith(PASSWORD);
 
     await confirmWith(CODE);
 
@@ -134,8 +136,8 @@ describe("AuthenticatorModal", () => {
   it("offers the recovery codes to copy and to download", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
-    const { api } = await openDialog();
-    await beginWith(api.state.signInPassword);
+    await openDialog();
+    await beginWith(PASSWORD);
     await confirmWith(CODE);
     const codes = await shownCodes();
 
@@ -166,7 +168,7 @@ describe("AuthenticatorModal", () => {
     it("is given for the password and a code, shown once, and gone after the box is ticked", async () => {
       const { api, user } = await openDialog(true);
 
-      await askWith(api.state.signInPassword, CODE);
+      await askWith(PASSWORD, CODE);
 
       const codes = await shownCodes();
       expect(codes).toHaveLength(10);
@@ -186,7 +188,7 @@ describe("AuthenticatorModal", () => {
       api.state.recoveryCodes[user.id] = ["AAAA-BBBB-CCCC-DDDD"];
       api.refuse("auth.newRecoveryCodes", wrongCode());
 
-      await askWith(api.state.signInPassword, "000000");
+      await askWith(PASSWORD, "000000");
 
       expect(await screen.findByText("That code is not correct.")).toBeTruthy();
       expect(screen.queryByRole("list", { name: "Recovery codes", hidden: true })).toBeNull();
@@ -245,7 +247,7 @@ describe("AuthenticatorModal", () => {
       const { api, user } = await openDialog(true);
       api.state.recoveryCodes[user.id] = ["AAAA-BBBB-CCCC-DDDD"];
 
-      await prove("Move to another device", "Continue", api.state.signInPassword, CODE);
+      await prove("Move to another device", "Continue", PASSWORD, CODE);
 
       expect(await screen.findByRole("img", { name: "QR code for your authenticator app" })).toBeTruthy();
       expect(screen.getByText(api.state.authenticatorSecret)).toBeTruthy();
@@ -267,7 +269,7 @@ describe("AuthenticatorModal", () => {
       const { api } = await openDialog(true);
       api.refuse("auth.beginAuthenticatorMove", wrongCode());
 
-      await prove("Move to another device", "Continue", api.state.signInPassword, "000000");
+      await prove("Move to another device", "Continue", PASSWORD, "000000");
 
       expect(await screen.findByText("That code is not correct.")).toBeTruthy();
       expect(screen.queryByText(api.state.authenticatorSecret)).toBeNull();
@@ -276,9 +278,9 @@ describe("AuthenticatorModal", () => {
 
   describe("turning off", () => {
     it("asks for the password and a code, then says that none is set up and offers set-up", async () => {
-      const { api, user } = await openDialog(true);
+      const { user } = await openDialog(true);
 
-      await prove("Turn off", "Turn off the authenticator", api.state.signInPassword, CODE);
+      await prove("Turn off", "Turn off the authenticator", PASSWORD, CODE);
 
       expect(await screen.findByText(NOT_SET_UP)).toBeTruthy();
       expect(user.has_authenticator).toBe(false);

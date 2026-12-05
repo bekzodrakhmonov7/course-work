@@ -5,6 +5,7 @@ import { useAuth } from "@/components/auth-provider";
 import { fakeUser } from "@/lib/api/fake";
 import { ApiError, LOCKOUT } from "@/lib/api/errors";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
+import { passwordRefused } from "@/test/refusals";
 import { ChangePasswordModal } from "./change-password-modal";
 
 afterEach(() => {
@@ -53,7 +54,7 @@ describe("ChangePasswordModal", () => {
     submit();
 
     await waitFor(() => expect(onClose).toHaveBeenCalled());
-    expect(api.state.signInPassword).toBe(NEW_PASSWORD);
+    expect(api.state.password).toBe(NEW_PASSWORD);
     expect(screen.getByText("Signed in as maria.petrova@example.com")).toBeTruthy();
   });
 
@@ -89,7 +90,7 @@ describe("ChangePasswordModal", () => {
     expect(await screen.findByText(lockedOut)).toBeTruthy();
     expect(screen.queryByText("The current password is not correct")).toBeNull();
     expect(screen.queryByRole("button", { name: /Email me a link/ })).toBeNull();
-    expect(api.state.signInPassword).toBe("password");
+    expect(api.state.password).toBeNull();
     expect(onClose).not.toHaveBeenCalled();
     expect(screen.getByText("Signed in as maria.petrova@example.com")).toBeTruthy();
   });
@@ -98,10 +99,7 @@ describe("ChangePasswordModal", () => {
     const { api, onClose } = await openDialog();
     api.refuse(
       "auth.changePassword",
-      new ApiError("The password is on the list of unsafe passwords", 422, undefined, {
-        code: "password_refused",
-        requirement: "unsafe",
-      })
+      passwordRefused("unsafe", "The password is on the list of unsafe passwords")
     );
 
     fill("password", "QwertyUiop123");
@@ -109,7 +107,7 @@ describe("ChangePasswordModal", () => {
 
     expect(await screen.findByText("The password is on the list of unsafe passwords")).toBeTruthy();
     expect(stateOf("Is on the list of unsafe passwords, choose another one")).toBe("unmet");
-    expect(api.state.signInPassword).toBe("password");
+    expect(api.state.password).toBeNull();
     expect(onClose).not.toHaveBeenCalled();
 
     fireEvent.change(screen.getByLabelText("New password"), { target: { value: "QwertyUiop1234" } });

@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, waitFor } from "@testing-library/react";
 import { useEffect, useState } from "react";
-import { ApiError, type AttachmentPublic } from "@/lib/api";
+import type { AttachmentPublic } from "@/lib/api";
 import { fakeHub, fakeMembership, fakePage, fakeUser, type FakeApi } from "@/lib/api/fake";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
+import { hubAccessRequired } from "@/test/refusals";
 import { useAttachments } from "./use-attachments";
 
 const HUB = "hub-1";
@@ -121,7 +122,7 @@ describe("useAttachments", () => {
   it("shows no image to someone who is no longer a member of the hub", async () => {
     const api = setup();
     api.state.members = [];
-    api.refuse("attachments.download", new ApiError("Hub access required", 403));
+    api.refuse("attachments.download", hubAccessRequired());
     const { container } = renderWithApi(
       <Content html='<img src="attachment:img-1">' attachments={[IMAGE, DOC]} />,
       api

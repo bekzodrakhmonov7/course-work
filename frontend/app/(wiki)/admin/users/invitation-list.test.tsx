@@ -87,21 +87,13 @@ describe("the invitation list on the users page", () => {
     }
   });
 
-  it("leaves out accepted and revoked invitations, and is absent when nothing is waiting", async () => {
-    const { api } = signedInFakeApi({
-      currentUser: systemAdministrator(),
-      invitations: [
-        fakeInvitation({ email: "joined@example.com", status: "accepted" }),
-        fakeInvitation({ email: "withdrawn@example.com", status: "revoked" }),
-      ],
-    });
+  it("is absent when the server lists no invitation waiting", async () => {
+    const { api } = signedInFakeApi({ currentUser: systemAdministrator(), invitations: [] });
 
     renderWithApi(<AdminUsersPage />, api);
     await screen.findByText("root@example.com");
 
     await waitFor(() => expect(screen.queryByRole("region", { name: "Invitations" })).toBeNull());
-    expect(screen.queryByText("joined@example.com")).toBeNull();
-    expect(screen.queryByText("withdrawn@example.com")).toBeNull();
   });
 
   it("an invited address is not among the users", async () => {
@@ -114,9 +106,16 @@ describe("the invitation list on the users page", () => {
   });
 
   it("sending again asks the API for a new link and says the earlier one no longer works", async () => {
-    const { api } = withInvitations();
-    const resend = vi.spyOn(api.invitations, "resend");
+    const { api, user } = withInvitations();
     const late = api.state.invitations[0];
+    // The server starts the link's lifetime anew and answers with the invitation, sent last by the one who resent it.
+    const resend = vi.spyOn(api.invitations, "resend").mockImplementation(async () =>
+      Object.assign(late, {
+        expires_at: fromNow(72),
+        expired: false,
+        invited_by: { id: user.id, email: user.email, full_name: user.full_name },
+      })
+    );
 
     renderWithApi(<AdminUsersPage />, api);
     fireEvent.click(within(await invitationRow("late@example.com")).getByRole("button", { name: "Send again" }));

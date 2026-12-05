@@ -40,6 +40,18 @@ async def test_a_system_administrator_gets_every_hub_the_ones_they_are_not_a_mem
     )
 
 
+async def test_the_hubs_are_listed_by_name(client: AsyncClient):
+    _, token = await signed_in_first_system_administrator(client)
+    for name in ("Research", "Archive", "Marketing"):
+        await create_hub(client, token, name)
+
+    resp = await client.get("/admin/hubs", headers=auth_header(token))
+
+    assert resp.status_code == 200, resp.text
+    named = [entry["name"] for entry in resp.json() if entry["name"] != STARTER_HUB]
+    assert named == ["Archive", "Marketing", "Research"]
+
+
 async def test_a_hub_whose_only_hub_administrator_is_deactivated_has_none_until_they_are_reactivated(
     client: AsyncClient,
 ):

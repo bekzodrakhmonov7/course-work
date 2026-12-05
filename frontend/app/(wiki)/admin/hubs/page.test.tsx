@@ -2,7 +2,7 @@ import "@/test/dialog-polyfills";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { ApiError, type HubRole, type UserPublic } from "@/lib/api";
-import { fakeHub, fakeHubModels, fakeMembership, fakeUser, type FakeApi } from "@/lib/api/fake";
+import { fakeHub, fakeHubModels, fakeMembership, fakeUser, type FakeApi, type FakeHub } from "@/lib/api/fake";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
 import { HubListProvider } from "@/components/shell/hub-list-provider";
 import HubDirectoryPage from "./page";
@@ -22,6 +22,15 @@ const NO_ADMINISTRATOR = "No active hub administrator";
 
 function addMember(api: FakeApi, hubId: string, user: UserPublic, role: HubRole) {
   api.state.members.push(fakeMembership(hubId, user.id, role));
+}
+
+/** Naming a hub administrator of `hub` is answered, and the directory then says the hub has an active one. */
+function namingGivesAnAdministrator(api: FakeApi, hub: FakeHub) {
+  const name = api.hubs.nameHubAdministrator;
+  vi.spyOn(api.hubs, "nameHubAdministrator").mockImplementation(async (hubId, userId) => {
+    hub.has_active_hub_administrator = true;
+    return name(hubId, userId);
+  });
 }
 
 /** The page inside the list of the signed-in user's hubs, which the sidebar and the dashboard read. */
@@ -153,6 +162,7 @@ describe("HubDirectoryPage", () => {
     const ann = fakeUser({ email: "ann@example.com", full_name: "Ann" });
     const gone = fakeUser({ email: "gone@example.com", full_name: "Gone", is_active: false });
     const { api } = signedInFakeApi({ currentUser: systemAdministrator(), users: [ann, gone], hubs: [abandoned] });
+    namingGivesAnAdministrator(api, abandoned);
     addMember(api, abandoned.id, gone, "admin");
     // Ann is already a member with a lower hub role; it is raised.
     addMember(api, abandoned.id, ann, "viewer");
@@ -195,6 +205,7 @@ describe("HubDirectoryPage", () => {
     const abandoned = fakeHub({ name: "Legacy", has_active_hub_administrator: false });
     const ann = fakeUser({ email: "ann@example.com", full_name: "Ann" });
     const { api, user } = signedInFakeApi({ currentUser: systemAdministrator(), users: [ann], hubs: [abandoned] });
+    namingGivesAnAdministrator(api, abandoned);
     const myHubs = vi.spyOn(api.hubs, "list");
     renderPage(api);
     await rowOf("Legacy");
@@ -211,6 +222,7 @@ describe("HubDirectoryPage", () => {
     const abandoned = fakeHub({ name: "Legacy", has_active_hub_administrator: false });
     const ann = fakeUser({ email: "ann@example.com", full_name: "Ann" });
     const { api } = signedInFakeApi({ currentUser: systemAdministrator(), users: [ann], hubs: [abandoned] });
+    namingGivesAnAdministrator(api, abandoned);
     const myHubs = vi.spyOn(api.hubs, "list");
     renderPage(api);
 
