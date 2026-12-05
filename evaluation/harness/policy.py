@@ -220,7 +220,7 @@ def _save_and_wait(wiki: Wiki, fixture, passwords: dict, identifiers: dict) -> d
         path = f"/hubs/{hub}/pages/{loaded['page_id']}"
         content = person.get(path)["content"]
         saved = person.patch(path, json={"content": content + ADDED})
-        state = person.wait_indexed(path, timeout=INDEXING_WAIT_SECONDS)
+        [state] = person.wait_indexed(path, timeout=INDEXING_WAIT_SECONDS)
         if state != "done":
             raise RuntimeError(f"{SAVED_PAGE}'s new version was not made current: {state}")
     finally:

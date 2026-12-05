@@ -133,8 +133,8 @@ def test_a_suite_writes_what_it_decided_into_a_folder_made_before_it_or_made_onc
         return folder
 
     args = Namespace(run="S1", command="leakage", runs=str(tmp_path))
-    folder = run_folder(tmp_path, "S1", "abc", None) if made_before else run_folder
-    assert run_suite(decided, args, commit=lambda: "abc", folder=folder) == 0
+    where = {"folder": run_folder(tmp_path, "S1", "abc", None)} if made_before else {"make_folder": run_folder}
+    assert run_suite(decided, args, commit=lambda: "abc", **where) == 0
 
     assert made == [(tmp_path, "S1", "abc")]
     written = tmp_path / "S1_abc"
@@ -148,5 +148,5 @@ def test_a_suite_that_refuses_makes_no_run_folder(tmp_path):
 
     made = []
     args = Namespace(run="S1", command="leakage", runs=str(tmp_path))
-    assert run_suite(refused, args, commit=lambda: "abc", folder=lambda *a: made.append(a)) == 1
+    assert run_suite(refused, args, commit=lambda: "abc", make_folder=lambda *a: made.append(a)) == 1
     assert made == []

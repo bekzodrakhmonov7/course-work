@@ -131,6 +131,22 @@ def test_a_raw_request_gives_back_any_status_read_whole_and_never_waits_it_out()
     assert len(calls) == 1 and 7 not in clock.slept
 
 
+def test_an_attempt_gives_back_its_status_and_body_and_leaves_a_taken_questions_answer_unread():
+    answers = iter([
+        httpx.Response(429, json={"code": "question_rate", "detail": "Too many."}, headers={"retry-after": "7"}),
+        httpx.Response(413, text="Too large."),
+        httpx.Response(200, headers={"content-type": "text/event-stream"}, content=iter([b"data: {}\n\n"])),
+    ])
+    wiki, clock = wiki_answering(lambda request: next(answers))
+    session = wiki.session()
+
+    refused, too_large, taken = (session.attempt("POST", "/chat/sessions/c/messages", json={}) for _ in range(3))
+    assert (refused["status"], refused["body"]) == (429, {"code": "question_rate", "detail": "Too many."})
+    assert (too_large["status"], too_large["body"]) == (413, "Too large.")
+    assert (taken["status"], taken["body"]) == (200, None)
+    assert taken["at"].endswith("Z") and 7 not in clock.slept
+
+
 @pytest.mark.parametrize("acknowledged, posted", [(False, 1), (True, 0)])
 def test_the_ai_notice_is_acknowledged_with_its_version_and_period_only_when_it_is_not_yet(acknowledged, posted):
     seen = []
@@ -155,15 +171,25 @@ def test_waiting_for_indexing_reads_the_page_until_its_version_ends(end):
     states = iter([None, "queued", "running", end])
     wiki, clock = wiki_answering(lambda request: httpx.Response(200, json={"index_status": {"state": next(states)}}))
 
-    assert wiki.session().wait_indexed("/hubs/h/pages/p", every=5) == end
+    assert wiki.session().wait_indexed("/hubs/h/pages/p", timeout=60, every=5) == [end]
     assert clock.slept.count(5) == 3
 
 
 def test_waiting_for_indexing_gives_up_after_its_timeout_with_the_state_it_last_read():
     wiki, clock = wiki_answering(lambda request: httpx.Response(200, json={"index_status": {"state": "queued"}}))
 
-    assert wiki.session().wait_indexed("/hubs/h/pages/p", timeout=12, every=5) == "queued"
+    assert wiki.session().wait_indexed("/hubs/h/pages/p", timeout=12, every=5) == ["queued"]
     assert clock.now == pytest.approx(15, abs=0.1)
+
+
+@pytest.mark.parametrize("second, reads", [(["queued", "done"], 2), (["queued", "held"], 2), (["failed"], 1)])
+def test_waiting_for_several_pages_ends_once_all_are_made_current_or_any_ends_otherwise(second, reads):
+    states = {"/api/hubs/h/pages/a": iter(["running", "done"]), "/api/hubs/h/pages/b": iter(second)}
+    wiki, clock = wiki_answering(
+        lambda request: httpx.Response(200, json={"index_status": {"state": next(states[request.url.path])}}))
+
+    got = wiki.session().wait_indexed("/hubs/h/pages/a", "/hubs/h/pages/b", timeout=60, every=15)
+    assert got == [["running", "done"][reads - 1], second[-1]] and clock.slept.count(15) == reads - 1
 
 
 def test_the_invitation_token_is_read_from_the_newest_message_to_the_address():

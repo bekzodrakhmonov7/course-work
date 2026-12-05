@@ -441,7 +441,7 @@ class SuiteRefused(RuntimeError):
 
 def add_commands(commands, *, root: Path, evaluation: Path, commit, run_folder) -> None:
     """The commands `leakage`, `records` and `injection`; `commit` and `run_folder` are the harness's."""
-    common = {"commit": commit, "folder": run_folder}
+    common = {"commit": commit, "make_folder": run_folder}
 
     def parser(name: str, help: str, *, asked: bool = True):
         made = commands.add_parser(name, help=help)
@@ -526,17 +526,17 @@ def _scan(args):
     )
 
 
-def run_suite(suite, args, *, commit, folder, **more) -> int:
-    """Runs `suite(args, **more)` and writes what it decided into `folder`: a run folder already made, or the harness's
-    `run_folder`, which makes one only once the suite has decided."""
+def run_suite(suite, args, *, commit, folder: Path | None = None, make_folder=None, **more) -> int:
+    """Runs `suite(args, **more)` and writes what it decided into `folder`, a run folder already made, or else into the
+    one `make_folder` (the harness's `run_folder`) makes once the suite has decided."""
     started, at_commit = datetime.now(UTC), commit()
     try:
         conditions, decisions, evidence = suite(args, **more)
     except (SuiteRefused, candidates_module.CandidatesFailed, ApiError) as refused:
         print(f"The suite stopped: {refused}", file=sys.stderr)
         return 1
-    if callable(folder):
-        folder = folder(Path(args.runs), args.run, at_commit, started)
+    if folder is None:
+        folder = make_folder(Path(args.runs), args.run, at_commit, started)
     description = {"run": args.run, "suite": args.command, "commit": at_commit,
                    "started": f"{started:%Y-%m-%dT%H:%M:%SZ}", **conditions}
     write_outputs(folder, description, decisions, evidence)

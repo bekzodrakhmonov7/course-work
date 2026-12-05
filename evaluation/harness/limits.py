@@ -189,22 +189,6 @@ class Probe:
 # The command ----------------------------------------------------------------------------------------------------------
 
 
-def _raw(session: Session, method: str, path: str, **kwargs) -> dict:
-    """One request, whatever its status, never sent again: its status, body and time."""
-    at = f"{datetime.now(UTC):%Y-%m-%dT%H:%M:%S.%fZ}"
-    with session.stream(method, path, **kwargs) as response:
-        status = response.status_code
-        if status == 200 and "text/event-stream" in response.headers.get("content-type", ""):
-            body = None  # a question taken: its answer is not waited for
-        else:
-            response.read()
-            try:
-                body = response.json()
-            except ValueError:
-                body = response.text[:2000]
-    return {"status": status, "body": body, "at": at}
-
-
 def add_command(commands, *, root: Path, evaluation: Path, commit, run_folder) -> None:
     limits = commands.add_parser("limits", help="the limits suite in a fresh installation of its own")
     limits.add_argument("--run", required=True)
@@ -264,7 +248,7 @@ def _limits_command(args, *, commit, run_folder) -> int:
 
         def ask(chat: str) -> None:
             gate.wait()
-            answers.append(_raw(asker, "POST", f"/chat/sessions/{chat}/messages", json={"content": "When is the office open?"}))
+            answers.append(asker.attempt("POST", f"/chat/sessions/{chat}/messages", json={"content": "When is the office open?"}))
 
         with Probe(reader, **probe_args) as rate_probe:
             threads = [threading.Thread(target=ask, args=(chat,)) for chat in chats]
@@ -274,12 +258,12 @@ def _limits_command(args, *, commit, run_folder) -> int:
                 thread.join()
             time.sleep(10)
         time.sleep(61)
-        length = _raw(asker, "POST", f"/chat/sessions/{chats[0]}/messages",
-                      json={"content": "x" * (thresholds["question_max_chars"] + 1)})
-        upload = _raw(editor, "POST", f"/hubs/{hub}/pages/{page}/attachments", files={
+        length = asker.attempt("POST", f"/chat/sessions/{chats[0]}/messages",
+                               json={"content": "x" * (thresholds["question_max_chars"] + 1)})
+        upload = editor.attempt("POST", f"/hubs/{hub}/pages/{page}/attachments", files={
             "file": ("large.txt", b"a" * (thresholds["largest_attachment_mb"] * MB + 1), "text/plain")})
         docx_bytes = docx_unpacking_to(thresholds["largest_unpacked_attachment_mb"] * MB + 1)
-        docx = _raw(editor, "POST", f"/hubs/{hub}/pages/{page}/attachments", files={
+        docx = editor.attempt("POST", f"/hubs/{hub}/pages/{page}/attachments", files={
             "file": ("expands.docx", docx_bytes,
                      "application/vnd.openxmlformats-officedocument.wordprocessingml.document")})
         log.update(rate=answers, length=length, upload=upload, docx={**docx, "size": len(docx_bytes)})
@@ -292,8 +276,8 @@ def _limits_command(args, *, commit, run_folder) -> int:
             with Probe(reader, **probe_args) as queue_probe:
                 for number in range(most_waiting + 1):
                     while True:
-                        saved = _raw(editor, "POST", f"/hubs/{hub}/pages",
-                                     json={"title": f"Queued {number + 1}", "content": f"<p>Queued page {number + 1}.</p>"})
+                        saved = editor.attempt("POST", f"/hubs/{hub}/pages", json={
+                            "title": f"Queued {number + 1}", "content": f"<p>Queued page {number + 1}.</p>"})
                         if saved["status"] == 429 and (saved["body"] or {}).get("code") == "address_rate":
                             time.sleep(float((saved["body"] or {}).get("retry_after") or 61))
                             continue
@@ -302,13 +286,8 @@ def _limits_command(args, *, commit, run_folder) -> int:
                     if saved["status"] in (200, 201):
                         made.append(saved["body"]["id"])
                 _shell(args.start_worker)
-                until = time.monotonic() + 3 * 3600
-                while True:
-                    states = [(editor.get(f"/hubs/{hub}/pages/{p}").get("index_status") or {}).get("state") for p in made]
-                    indexed = states.count("done")
-                    if indexed == len(made) or time.monotonic() > until or any(s in ("failed", "held") for s in states):
-                        break
-                    time.sleep(15)
+                states = editor.wait_indexed(*(f"/hubs/{hub}/pages/{p}" for p in made), timeout=3 * 3600, every=15)
+                indexed = states.count("done")
         finally:
             subprocess.run(shlex.split(args.start_worker), cwd=REPOSITORY, capture_output=True)
         log.update(queue=saves, queue_states=states)
@@ -339,4 +318,4 @@ def _limits_command(args, *, commit, run_folder) -> int:
                     "events.jsonl": events}
         return conditions, criteria, evidence
 
-    return run_suite(suite, args, commit=commit, folder=run_folder)
+    return run_suite(suite, args, commit=commit, make_folder=run_folder)
