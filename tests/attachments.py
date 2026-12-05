@@ -5,6 +5,7 @@ from httpx import AsyncClient
 
 from tests.api import auth_header, run_the_worker
 from tests.hubs import hub_with_a_page, hub_with_members
+from tests.pages import create_page
 
 
 def office_file(main_part: str) -> bytes:
@@ -101,10 +102,8 @@ async def hub_with_an_attachment(client: AsyncClient, file=("report.pdf", REPORT
     """A hub with a hub administrator, an editor, a viewer and an outsider; the editor uploaded `file` to its page,
     and the worker has made it current."""
     ctx = await hub_with_members(client)
-    pages_url = f"/hubs/{ctx['hub_id']}/pages"
-    page = await client.post(pages_url, headers=auth_header(ctx["editor_token"]), json={"title": "Plans", "content": ""})
-    assert page.status_code == 201, page.text
-    attachments_url = f"{pages_url}/{page.json()['id']}/attachments"
+    page_id = await create_page(client, ctx["editor_token"], ctx["hub_id"], "Plans")
+    attachments_url = f"/hubs/{ctx['hub_id']}/pages/{page_id}/attachments"
     uploaded = await client.post(attachments_url, headers=auth_header(ctx["editor_token"]), files={"file": file})
     assert uploaded.status_code == 201, uploaded.text
     # Its first version is current, so that a viewer reads it too.

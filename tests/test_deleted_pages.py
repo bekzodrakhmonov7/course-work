@@ -16,16 +16,8 @@ from sqlalchemy import func, select
 from course_work.models import Attachment, Page, PageChunk, PageVersion
 from tests.api import WikiClient, as_json, auth_header, run_the_worker, time_passes
 from tests.chat import NAMING_EVERY_PASSAGE, ask, sources_of, sse_events, start_session
-from tests.hubs import archive, bring_back, create_hub
-from tests.pages import (
-    attach,
-    create_page,
-    delete_page,
-    deleted_pages,
-    hub_with_two_editors,
-    page_titles,
-    restore_page,
-)
+from tests.hubs import archive, bring_back, create_hub, hub_with_two_editors
+from tests.pages import attach, create_page, delete_page, deleted_pages, page_titles, restore_page
 
 RESTORABLE_FOR = timedelta(days=30)
 

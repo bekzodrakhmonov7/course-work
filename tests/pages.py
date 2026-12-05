@@ -1,25 +1,10 @@
 from httpx import AsyncClient, Response
 
-from tests.api import add_first_system_administrator, add_user, auth_header, login, run_the_worker
-from tests.hubs import add_member, create_hub
-
-
-async def hub_with_two_editors(client: AsyncClient) -> dict:
-    """A hub whose hub administrator is "admin", with the editors Ann and Boris, the viewer Vic and the outsider Otto."""
-    await add_first_system_administrator(client, "admin@example.com")
-    admin = await login(client, "admin@example.com")
-    hub_id = (await create_hub(client, admin, "Handbook"))["id"]
-    tokens, ids = {"admin": admin}, {}
-    for name, role in [("ann", "editor"), ("boris", "editor"), ("vic", "viewer"), ("otto", None)]:
-        user = await add_user(client, f"{name}@example.com", full_name=name.capitalize())
-        if role:
-            await add_member(client, admin, hub_id, user["id"], role)
-        tokens[name] = await login(client, f"{name}@example.com")
-        ids[name] = user["id"]
-    return {"hub_id": hub_id, "tokens": tokens, "ids": ids}
+from tests.api import auth_header, run_the_worker, token_of
 
 
 async def create_page(client: AsyncClient, token: str, hub_id: str, title: str, parent_id: str | None = None, content: str = "") -> str:
+    """`token`'s user creates a page in the hub; its id."""
     resp = await client.post(
         f"/hubs/{hub_id}/pages",
         headers=auth_header(token),
@@ -45,7 +30,8 @@ async def attach(
 
 
 async def delete_page(client: AsyncClient, token: str, hub_id: str, page_id: str) -> None:
-    resp = await client.delete(f"/hubs/{hub_id}/pages/{page_id}", headers=auth_header(token))
+    """`try_to_delete_page` that must be accepted."""
+    resp = await try_to_delete_page(client, token, hub_id, page_id)
     assert resp.status_code == 204, resp.text
 
 
@@ -64,11 +50,10 @@ async def page_titles(client: AsyncClient, token: str, hub_id: str) -> set[str]:
 
 
 async def delete_and_restore(hub, page_id: str, while_deleted=None) -> None:
-    deleted = await hub.client.delete(f"/hubs/{hub.id}/pages/{page_id}", headers=hub.editor)
-    assert deleted.status_code == 204, deleted.text
+    await delete_page(hub.client, token_of(hub.editor), hub.id, page_id)
     if while_deleted is not None:
         await while_deleted()
-    restored = await hub.client.post(f"/hubs/{hub.id}/deleted-pages/{page_id}/restore", headers=hub.editor)
+    restored = await restore_page(hub.client, token_of(hub.editor), hub.id, page_id)
     assert restored.status_code == 200, restored.text
 
 
@@ -77,4 +62,5 @@ async def move_page(client: AsyncClient, token: str, hub_id: str, page_id: str, 
 
 
 async def try_to_delete_page(client: AsyncClient, token: str, hub_id: str, page_id: str) -> Response:
+    """`token`'s user deletes the page; returns the response, accepted or refused."""
     return await client.delete(f"/hubs/{hub_id}/pages/{page_id}", headers=auth_header(token))

@@ -2,9 +2,10 @@ import asyncio
 import uuid
 
 from course_work.models import WorkState
-from tests.api import WikiClient, add_first_system_administrator, auth_header, login
+from tests.api import WikiClient, add_first_system_administrator, auth_header, login, token_of
 from tests.fakes import fake_embedding
 from tests.hubs import create_hub
+from tests.pages import create_page
 
 
 async def empty_hub(client: WikiClient) -> tuple[dict, str]:
@@ -15,9 +16,7 @@ async def empty_hub(client: WikiClient) -> tuple[dict, str]:
 
 
 async def create_notes(client: WikiClient, headers: dict, hub_id: str, content: str) -> str:
-    created = await client.post(f"/hubs/{hub_id}/pages", headers=headers, json={"title": "Notes", "content": content})
-    assert created.status_code == 201, created.text
-    return created.json()["id"]
+    return await create_page(client, token_of(headers), hub_id, "Notes", content=content)
 
 
 async def save_notes(client: WikiClient, headers: dict, hub_id: str, page_id: str, content: str) -> None:

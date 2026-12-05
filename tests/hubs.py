@@ -11,7 +11,9 @@ from tests.api import (
     set_active,
     signed_in_first_system_administrator,
     signed_in_system_administrator,
+    token_of,
 )
+from tests.pages import create_page
 
 
 async def assign_member(client: AsyncClient, token: str, hub_id: str, user_id: str, role: str) -> Response:
@@ -90,14 +92,7 @@ async def hub_with_a_page(client: AsyncClient) -> tuple[str, str, str]:
     await add_first_system_administrator(client, "owner@example.com")
     token = await login(client, "owner@example.com")
     hub_id = (await create_hub(client, token, "Upload Hub"))["id"]
-    page_resp = await client.post(
-        f"/hubs/{hub_id}/pages",
-        headers=auth_header(token),
-        json={"title": "Upload Page", "content": "initial"},
-    )
-    assert page_resp.status_code == 201, page_resp.text
-    page_id = page_resp.json()["id"]
-    return hub_id, page_id, token
+    return hub_id, await create_page(client, token, hub_id, "Upload Page", content="initial"), token
 
 
 async def hub_with_members(client: AsyncClient) -> dict:
@@ -111,12 +106,7 @@ async def hub_with_members(client: AsyncClient) -> dict:
     hub_id = (await create_hub(client, admin_token, "Member Hub"))["id"]
 
     for user, role in [(editor, "editor"), (viewer, "viewer")]:
-        assign = await client.post(
-            f"/hubs/{hub_id}/members",
-            headers=auth_header(admin_token),
-            json={"user_id": user["id"], "role": role},
-        )
-        assert assign.status_code == 200, assign.text
+        await add_member(client, admin_token, hub_id, user["id"], role)
 
     return {
         "hub_id": hub_id,
@@ -125,6 +115,21 @@ async def hub_with_members(client: AsyncClient) -> dict:
         "viewer_token": await login(client, "viewer@example.com"),
         "outsider_token": await login(client, "outsider@example.com"),
     }
+
+
+async def hub_with_two_editors(client: AsyncClient) -> dict:
+    """A hub whose hub administrator is "admin", with the editors Ann and Boris, the viewer Vic and the outsider Otto."""
+    await add_first_system_administrator(client, "admin@example.com")
+    admin = await login(client, "admin@example.com")
+    hub_id = (await create_hub(client, admin, "Handbook"))["id"]
+    tokens, ids = {"admin": admin}, {}
+    for name, role in [("ann", "editor"), ("boris", "editor"), ("vic", "viewer"), ("otto", None)]:
+        user = await add_user(client, f"{name}@example.com", full_name=name.capitalize())
+        if role:
+            await add_member(client, admin, hub_id, user["id"], role)
+        tokens[name] = await login(client, f"{name}@example.com")
+        ids[name] = user["id"]
+    return {"hub_id": hub_id, "tokens": tokens, "ids": ids}
 
 
 async def hub_without_an_active_hub_administrator(client: AsyncClient) -> dict:
@@ -170,11 +175,7 @@ class HubOverHttp:
         self.admin, self.editor, self.viewer = admin, editor, viewer
 
     async def create(self, content: str) -> str:
-        created = await self.client.post(
-            f"/hubs/{self.id}/pages", headers=self.editor, json={"title": "Notes", "content": content}
-        )
-        assert created.status_code == 201, created.text
-        return created.json()["id"]
+        return await create_page(self.client, token_of(self.editor), self.id, "Notes", content=content)
 
     async def save(self, page_id: str, content: str) -> None:
         saved = await self.client.patch(
@@ -238,9 +239,9 @@ async def hub_with_editor(client: WikiClient, **models) -> HubOverHttp:
 
 
 async def archive_and_bring_back(hub: HubOverHttp, between=None) -> None:
-    archived = await hub.client.post(f"/admin/hubs/{hub.id}/archive", headers=hub.admin)
+    archived = await archive(hub.client, token_of(hub.admin), hub.id)
     assert archived.status_code == 200, archived.text
     if between is not None:
         await between()
-    brought_back = await hub.client.post(f"/admin/hubs/{hub.id}/bring-back", headers=hub.admin)
+    brought_back = await bring_back(hub.client, token_of(hub.admin), hub.id)
     assert brought_back.status_code == 200, brought_back.text

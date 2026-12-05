@@ -16,7 +16,7 @@ from course_work.services.indexing import IndexingWorker
 from tests.api import WikiClient, auth_header, run_the_worker, wiki_client
 from tests.attachments import PNG
 from tests.fakes import fake_embedding, make_search_index
-from tests.hubs import create_hub, hub_with_members
+from tests.hubs import HubOverHttp, create_hub, hub_with_members
 from tests.indexing import worker_attempts
 
 PDF = b"%PDF-1.4\n|darjeeling"
@@ -47,39 +47,13 @@ class Embedding:
         return await self._inner.aembed_query(query)
 
 
-class Hub:
+class Hub(HubOverHttp):
     """A hub with an editor and a viewer, created by the first system administrator."""
 
     def __init__(self, client: WikiClient, ctx: dict):
-        self.client, self.id, self.admin_token = client, ctx["hub_id"], ctx["admin_token"]
-        self.admin = auth_header(ctx["admin_token"])
-        self.editor = auth_header(ctx["editor_token"])
-        self.viewer = auth_header(ctx["viewer_token"])
-
-    async def create(self, content: str) -> str:
-        created = await self.client.post(
-            f"/hubs/{self.id}/pages", headers=self.editor, json={"title": "Notes", "content": content}
-        )
-        assert created.status_code == 201, created.text
-        return created.json()["id"]
-
-    async def save(self, page_id: str, content: str) -> None:
-        saved = await self.client.patch(
-            f"/hubs/{self.id}/pages/{page_id}", headers=self.editor, json={"content": content}
-        )
-        assert saved.status_code == 200, saved.text
-
-    async def read(self, page_id: str, headers: dict) -> dict:
-        read = await self.client.get(f"/hubs/{self.id}/pages/{page_id}", headers=headers)
-        assert read.status_code == 200, read.text
-        return read.json()
-
-    async def upload(self, page_id: str, name: str, data: bytes) -> dict:
-        uploaded = await self.client.post(
-            f"/hubs/{self.id}/pages/{page_id}/attachments", headers=self.editor, files={"file": (name, data)}
-        )
-        assert uploaded.status_code == 201, uploaded.text
-        return uploaded.json()
+        tokens = (ctx["admin_token"], ctx["editor_token"], ctx["viewer_token"])
+        super().__init__(client, ctx["hub_id"], *map(auth_header, tokens))
+        self.admin_token = ctx["admin_token"]
 
     async def answered_from(self, *, ids: bool = False):
         """The passages a question in the hub can be answered from: their texts, or the set of their ids."""
@@ -150,7 +124,7 @@ async def test_during_a_rebuild_the_version_stays_current_and_answers_come_from_
         await asyncio.wait_for(embedding.asked.wait(), 10)
 
         # The rebuild has read and embedded the text, and written nothing yet.
-        assert (await hub.read(page_id, hub.viewer))["content"] == "oolong|assam"
+        assert (await hub.page(page_id, hub.viewer))["content"] == "oolong|assam"
         assert await hub.answered_from() == ["assam", "oolong"]
         assert await hub.answered_from(ids=True) == old
         embedding.answer.set()
@@ -160,7 +134,7 @@ async def test_during_a_rebuild_the_version_stays_current_and_answers_come_from_
         assert await _passages(client, hub.id) == [("assam", "fake-embedding"), ("oolong", "fake-embedding")]
         assert await hub.answered_from() == ["assam", "oolong"]
         assert not (await hub.answered_from(ids=True)) & old
-        read = await hub.read(page_id, hub.editor)
+        read = await hub.page(page_id, hub.editor)
         assert (read["latest_version_number"], read["current_version_number"]) == (1, 1)
 
 
@@ -191,7 +165,7 @@ async def test_a_save_during_a_rebuild_becomes_current_and_the_rebuild_of_the_ov
         assert WorkState.skipped in await rebuilding
         assert await _passages(client, hub.id) == [("sencha", "fake-embedding")]
         assert await hub.answered_from() == ["sencha"]
-        assert (await hub.read(page_id, hub.viewer))["content"] == "sencha"
+        assert (await hub.page(page_id, hub.viewer))["content"] == "sencha"
 
 
 async def test_a_newer_version_waiting_does_not_stop_the_rebuild_of_the_current_one(sessions):

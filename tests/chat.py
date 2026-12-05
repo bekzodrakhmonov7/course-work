@@ -3,8 +3,9 @@ import uuid
 
 from httpx import AsyncClient, Response
 
-from tests.api import WikiClient, auth_header, run_the_worker
+from tests.api import WikiClient, auth_header, from_elsewhere, run_the_worker
 from tests.hubs import create_hub
+from tests.pages import create_page
 
 
 async def start_session(client: AsyncClient, token: str, hub_id: str, title: str | None = None) -> str:
@@ -18,12 +19,9 @@ async def start_session(client: AsyncClient, token: str, hub_id: str, title: str
 async def add_indexed_page(client: AsyncClient, token: str, title: str, text: str) -> tuple[str, str]:
     """Create a hub with one page; the page is in the search index when this returns."""
     hub_id = (await create_hub(client, token, f"{title} hub"))["id"]
-    page_resp = await client.post(
-        f"/hubs/{hub_id}/pages", headers=auth_header(token), json={"title": title, "content": text}
-    )
-    assert page_resp.status_code == 201, page_resp.text
+    page_id = await create_page(client, token, hub_id, title, content=text)
     await run_the_worker(client)
-    return hub_id, page_resp.json()["id"]
+    return hub_id, page_id
 
 
 def sse_events(body: str) -> list[dict]:
@@ -50,6 +48,15 @@ async def ask(client: AsyncClient, token: str, session_id: str, question: str):
     )
 
 
+async def limit_refused_events(client: WikiClient, token: str) -> list[dict]:
+    """The security events of questions refused by a limit (`limit_refused`), read by the system administrator of
+    `token` from an address of its own."""
+    async with from_elsewhere(client) as reader:
+        read = await reader.get("/admin/security-events", params={"type": "limit_refused"}, headers=auth_header(token))
+    assert read.status_code == 200, read.text
+    return read.json()["events"]
+
+
 async def rename_session(client: AsyncClient, token: str, session_id: str, title: object) -> Response:
     return await client.patch(f"/chat/sessions/{session_id}", headers=auth_header(token), json={"title": title})
 
@@ -62,11 +69,7 @@ class HubWithChatSession:
         self.headers = auth_header(token)
 
     async def create(self, content: str, title: str = "Notes") -> str:
-        created = await self.client.post(
-            f"/hubs/{self.id}/pages", headers=self.headers, json={"title": title, "content": content}
-        )
-        assert created.status_code == 201, created.text
-        return created.json()["id"]
+        return await create_page(self.client, self.token, self.id, title, content=content)
 
     async def save(self, page_id: str, **changes) -> dict:
         saved = await self.client.patch(f"/hubs/{self.id}/pages/{page_id}", headers=self.headers, json=changes)

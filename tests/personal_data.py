@@ -14,6 +14,7 @@ from tests.api import (
 )
 from tests.chat import ask, start_session
 from tests.hubs import add_member, create_hub
+from tests.pages import create_page
 
 NAME = "Alice Liddell"
 EMAIL = "alice@example.com"
@@ -37,9 +38,7 @@ async def a_person_with_data(client: WikiClient) -> World:
     hub = (await create_hub(client, token_of(headers["root"]), "Handbook"))["id"]
     for person in (alice, bob):
         await add_member(client, token_of(headers["root"]), hub, person["id"], "editor")
-    created = await client.post(f"/hubs/{hub}/pages", headers=headers["alice"], json={"title": "Tea", "content": "At ten."})
-    assert created.status_code == 201, created.text
-    page = created.json()["id"]
+    page = await create_page(client, token_of(headers["alice"]), hub, "Tea", content="At ten.")
     changed = await client.patch(f"/hubs/{hub}/pages/{page}", headers=headers["bob"], json={"content": "At eleven."})
     assert changed.is_success, changed.text
     # Found by the questions below, which are answered.

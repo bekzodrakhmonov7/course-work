@@ -48,7 +48,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine  # no
 from course_work.database import ENGINE_OPTIONS  # noqa: E402
 from course_work.database_accounts import create_accounts, hand_over  # noqa: E402
 from course_work.deps import attachment_limits  # noqa: E402
-from course_work.models import Hub, User  # noqa: E402
+from course_work.models import Hub, HubMembership, HubRole, User  # noqa: E402
 from course_work.services.attachments import Attachments  # noqa: E402
 from course_work.services.indexing import IndexingWorker  # noqa: E402
 from course_work.services.pages import Pages  # noqa: E402
@@ -218,6 +218,18 @@ async def sessions():
             await connection.execute(f'DROP DATABASE IF EXISTS "{database}" WITH (FORCE)')
         finally:
             await connection.close()
+
+
+@pytest.fixture
+async def asker(sessions):
+    """A member of the hub "Handbook"; returns (the hub, the member)."""
+    async with sessions() as session:
+        hub, user = Hub(name="Handbook"), User(email="asker@example.com", password_hash="x")
+        session.add_all([hub, user])
+        await session.flush()
+        session.add(HubMembership(hub_id=hub.id, user_id=user.id, role=HubRole.viewer))
+        await session.commit()
+    return hub, user
 
 
 @pytest.fixture
