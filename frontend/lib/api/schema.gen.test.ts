@@ -16,7 +16,8 @@ describe("schema.gen.ts", () => {
     });
 
     expect(
-      generated === readFileSync(path.join(here, "schema.gen.ts"), "utf-8"),
+      // A checkout may have turned its line ends into CRLF.
+      generated === readFileSync(path.join(here, "schema.gen.ts"), "utf-8").replaceAll("\r\n", "\n"),
       "openapi.json has changed since schema.gen.ts was generated: run `npm run api:types`.",
     ).toBe(true);
   }, 30_000);
