@@ -366,3 +366,7 @@ async def signed_in_system_administrator(client: AsyncClient, email: str) -> tup
 async def set_active(client: AsyncClient, token: str, user_id: str, is_active: bool) -> None:
     resp = await client.patch(f"/users/{user_id}", headers=auth_header(token), json={"is_active": is_active})
     assert resp.status_code == 200, resp.text
+
+
+def as_json(moment: datetime) -> str:
+    return moment.isoformat().replace("+00:00", "Z")
