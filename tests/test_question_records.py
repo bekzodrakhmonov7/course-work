@@ -14,7 +14,7 @@ from sqlalchemy import delete, select
 
 from course_work.deps import get_search_index
 from course_work.models import ChatMessage, ChatSession, QuestionRecord
-from course_work.routers import chat
+from course_work.services.rag import answering
 from course_work.services.rag.ai_retrieval import PROMPT_VERSION
 from tests.api import WikiClient, add_first_system_administrator, add_user, auth_header, login, run_the_worker
 from tests.chat import NAMING_EVERY_PASSAGE, add_indexed_page, ask, sources_of, sse_events, start_session
@@ -366,7 +366,7 @@ async def test_the_sentence_of_not_found_reaches_the_asker_before_it_and_its_rec
     client.providers.local.answering.answer = ["The handbook does not tell."]
     sent = []
     arrived_while_keeping = []
-    kept_days = chat.kept_days
+    kept_days = answering.kept_days
 
     async def slow_kept_days(session):
         # Keeping waits up to a second for the sentence to reach the asker.
@@ -378,7 +378,7 @@ async def test_the_sentence_of_not_found_reaches_the_asker_before_it_and_its_rec
         await asyncio.sleep(0.3)
         return await kept_days(session)
 
-    monkeypatch.setattr(chat, "kept_days", slow_kept_days)
+    monkeypatch.setattr(answering, "kept_days", slow_kept_days)
 
     await asyncio.wait_for(ask_and_leave(client, token, session_id, "handbook text", at="done", sent=sent), timeout=10)
 

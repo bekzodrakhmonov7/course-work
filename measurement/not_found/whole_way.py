@@ -19,7 +19,7 @@ It calls the answering model once for every question the limit does not end.
 It loads the corpus of the word search measurement into the scratch database
 `whole_way_measurement` on the Postgres of WIKI_DATABASE_URL and asks
 every question as the first question of a chat session of its own, through the
-server's own steps (`stream_chat_response`): the relevance limit, then the
+server's own steps (`answer_question`): the relevance limit, then the
 answering model and the answer built from quotes. How each question ended is read from its question
 record. The scratch database is dropped at the end; the working database is
 never touched.
@@ -49,7 +49,7 @@ from course_work.models import (
     QuestionRecord,
     User,
 )
-from course_work.routers.chat import stream_chat_response
+from course_work.services.rag.answering import answer_question
 from course_work.services.ai.factory import Use, build_client
 from course_work.services.ai.model_giver import ModelGiver
 from course_work.services.ai.providers import Model, Provider
@@ -137,7 +137,10 @@ async def ask(index, model_giver: ModelGiver, sessions, hub: Hub, asker: User, q
         # The pages are not needed: whether an answer may go on asks only for the membership, the archive and the
         # embedding model.
         access = HubAccess(session, None, asker, model_giver)
-        async for _ in stream_chat_response(index, model_giver, session, access, chat_session, message, asked_at):
+        answered = answer_question(
+            session, chat_session, message, search_index=index, model_giver=model_giver, hub_access=access, asked_at=asked_at
+        )
+        async for _ in answered:
             pass
         return await session.scalar(
             select(QuestionRecord).where(QuestionRecord.asked_at == asked_at, QuestionRecord.question == question)

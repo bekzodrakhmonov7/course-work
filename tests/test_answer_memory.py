@@ -12,7 +12,7 @@ from datetime import timedelta
 from sqlalchemy import func, select
 
 from course_work.models import AnswerMemoryEntry
-from course_work.routers import chat
+from course_work.services.rag import answering
 from course_work.services.question_records import remove_past_their_time
 from tests.answers import ask_writing_keeping_the_model, handbook_with_page, ranked, session_of, shown
 from tests.api import WikiClient, auth_header, run_the_worker
@@ -139,7 +139,7 @@ async def test_another_checking_model_is_not_served_from_memory(client: WikiClie
 
 async def test_another_prompt_version_is_not_served_from_memory(client: WikiClient, monkeypatch):
     token, hub_id, _, _ = await asked_once(client)
-    monkeypatch.setattr(chat, "PROMPT_VERSION", chat.PROMPT_VERSION + 1)
+    monkeypatch.setattr(answering, "PROMPT_VERSION", answering.PROMPT_VERSION + 1)
 
     _, given, _ = await ask_first(client, token, hub_id)
 
