@@ -14,7 +14,7 @@ from course_work.deps import attachment_limits, get_attachments, get_db
 from course_work.services.attachments import Attachments
 from tests.api import WikiClient, auth_header, run_the_worker
 from tests.fakes import Deferred
-from tests.test_auth_hubs_pages import _setup_hub_with_members
+from tests.hubs import hub_with_members
 
 
 async def _page_with_notes(client: WikiClient) -> dict:
@@ -22,7 +22,7 @@ async def _page_with_notes(client: WikiClient) -> dict:
 
     notes.txt has two versions, each made current in turn, the second current and in the search index.
     """
-    ctx = await _setup_hub_with_members(client)
+    ctx = await hub_with_members(client)
     editor = auth_header(ctx["editor_token"])
     pages_url = f"/hubs/{ctx['hub_id']}/pages"
     page = await client.post(pages_url, headers=editor, json={"title": "Plans", "content": ""})

@@ -8,8 +8,8 @@ from sqlalchemy import select
 
 from course_work.models import ChatMessage, ChatMessageRole
 from tests.api import WikiClient, add_first_system_administrator, auth_header, login, run_the_worker
-from tests.test_chat import NAMING_EVERY_PASSAGE, add_indexed_page, ask, sse_events, sources_of, start_session
-from tests.test_question_records import PDF
+from tests.chat import NAMING_EVERY_PASSAGE, add_indexed_page, ask, sources_of, sse_events, start_session
+from tests.question_records import ZEBRA_PDF
 
 
 async def test_a_source_carries_the_version_its_passage_came_from_for_a_page_and_an_attachment(client: WikiClient):
@@ -19,7 +19,7 @@ async def test_a_source_carries_the_version_its_passage_came_from_for_a_page_and
     page_url = f"/hubs/{hub_id}/pages/{page_id}"
     edited = await client.patch(page_url, headers=auth_header(token), json={"content": "zebra crossing again"})
     assert edited.status_code == 200, edited.text
-    uploaded = await client.post(f"{page_url}/attachments", headers=auth_header(token), files={"file": ("z.pdf", PDF)})
+    uploaded = await client.post(f"{page_url}/attachments", headers=auth_header(token), files={"file": ("z.pdf", ZEBRA_PDF)})
     assert uploaded.status_code == 201, uploaded.text
     await run_the_worker(client)
     session_id = await start_session(client, token, hub_id)
@@ -68,7 +68,7 @@ async def test_an_attachment_source_is_outdated_once_a_newer_version_of_its_atta
     token = await login(client, "asker@example.com")
     hub_id, page_id = await add_indexed_page(client, token, "Zoo", "lions")
     attachments = f"/hubs/{hub_id}/pages/{page_id}/attachments"
-    uploaded = await client.post(attachments, headers=auth_header(token), files={"file": ("z.pdf", PDF)})
+    uploaded = await client.post(attachments, headers=auth_header(token), files={"file": ("z.pdf", ZEBRA_PDF)})
     assert uploaded.status_code == 201, uploaded.text
     await run_the_worker(client)
     session_id = await start_session(client, token, hub_id)
@@ -132,7 +132,7 @@ async def test_an_attachment_source_is_gone_as_attachment_once_deleted_and_as_pa
     token = await login(client, "asker@example.com")
     hub_id, page_id = await add_indexed_page(client, token, "Zoo", "lions")
     attachments = f"/hubs/{hub_id}/pages/{page_id}/attachments"
-    first = await client.post(attachments, headers=auth_header(token), files={"file": ("z.pdf", PDF)})
+    first = await client.post(attachments, headers=auth_header(token), files={"file": ("z.pdf", ZEBRA_PDF)})
     assert first.status_code == 201, first.text
     whale = b"%PDF-1.4\n|whale song"
     second = await client.post(attachments, headers=auth_header(token), files={"file": ("w.pdf", whale)})
@@ -161,7 +161,7 @@ async def test_the_streamed_sources_are_outdated_and_gone_as_they_are_once_the_a
     token = await login(client, "asker@example.com")
     hub_id, page_id = await add_indexed_page(client, token, "Zoo", "zebra crossing")
     page_url = f"/hubs/{hub_id}/pages/{page_id}"
-    uploaded = await client.post(f"{page_url}/attachments", headers=auth_header(token), files={"file": ("z.pdf", PDF)})
+    uploaded = await client.post(f"{page_url}/attachments", headers=auth_header(token), files={"file": ("z.pdf", ZEBRA_PDF)})
     assert uploaded.status_code == 201, uploaded.text
     await run_the_worker(client)
     session_id = await start_session(client, token, hub_id)

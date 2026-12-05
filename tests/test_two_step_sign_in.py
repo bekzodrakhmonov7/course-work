@@ -9,43 +9,30 @@ times a minute.
 import asyncio
 from urllib.parse import parse_qs, unquote, urlsplit
 
-import pyotp
 from cryptography.fernet import Fernet
 from sqlalchemy import text
 
-from tests.api import LOCKED_OUT, PASSWORD, WRONG_PASSWORD, WikiClient, add_user, auth_header, from_elsewhere, security_events, session_cookie_in, session_token_in, signed_in
-
-CODE_NEEDED = {"detail": "Enter the code from your authenticator.", "code": "code_needed", "remembered_browser_days": 7}
-WRONG_CODE = {"detail": "That code is not correct.", "code": "wrong_code"}
-
-
-def code_of(client: WikiClient, secret: str, *, steps_ago: int = 0) -> str:
-    """The code an authenticator holding `secret` shows now, or showed that many 30-second steps ago."""
-    return pyotp.TOTP(secret).at(client.clock(), counter_offset=-steps_ago)
-
-
-def a_wrong_code(client: WikiClient, secret: str) -> str:
-    """Six digits that no step near now gives."""
-    near = {pyotp.TOTP(secret).at(client.clock(), counter_offset=offset) for offset in (-1, 0, 1)}
-    return next(code for code in ("000000", "111111", "222222", "333333") if code not in near)
-
-
-async def sign_in(client: WikiClient, email: str, password: str = PASSWORD, code: str | None = None):
-    form = {"username": email, "password": password}
-    if code is not None:
-        form["code"] = code
-    async with from_elsewhere(client) as someone:
-        return await someone.post("/auth/token", data=form)
-
-
-async def begin_set_up(client: WikiClient, header: dict, password: str = PASSWORD):
-    async with from_elsewhere(client) as someone:
-        return await someone.post("/auth/authenticator/set-up", json={"password": password}, headers=header)
-
-
-async def complete_set_up(client: WikiClient, header: dict, code: str):
-    async with from_elsewhere(client) as someone:
-        return await someone.post("/auth/authenticator/confirm", json={"code": code}, headers=header)
+from tests.api import (
+    LOCKED_OUT,
+    PASSWORD,
+    WRONG_PASSWORD,
+    WikiClient,
+    add_user,
+    auth_header,
+    security_events,
+    session_cookie_in,
+    session_token_in,
+    signed_in,
+)
+from tests.two_step import (
+    CODE_NEEDED,
+    WRONG_CODE,
+    a_wrong_code,
+    begin_set_up,
+    code_of,
+    complete_set_up,
+    sign_in,
+)
 
 
 async def add_user_with_authenticator(client: WikiClient, email: str) -> str:

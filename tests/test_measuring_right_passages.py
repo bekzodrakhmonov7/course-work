@@ -1,26 +1,18 @@
 """The script of part one of the grounded answer measurement; it never calls a real model here."""
 
-import uuid
 
 import pytest
 
 from course_work.models import Hub, HubMembership, HubRole, NotFoundReason, QuestionEnd, QuestionRecord, User
 from course_work.services.ai.factory import Use
 from course_work.services.ai.model_giver import ModelGiver
-from course_work.services.search_index import Found, Passage
+from course_work.services.search_index import Found
 from measurement import word_search
 from measurement.grounded_answer import right_passages
 from measurement.not_found import whole_way
 from measurement.word_search import TEI_PROVIDERS, Question
 from tests.fakes import FakeAnsweringModel, with_installation_fakes
-
-
-def passage(text: str) -> Passage:
-    return Passage(
-        id=uuid.uuid4(), page_id=uuid.uuid4(), hub_id=uuid.uuid4(), attachment_id=None,
-        page_version_id=None, attachment_version_id=None, source_type="page", position=0,
-        text=text, distance=0.2, meaning_place=1, word_place=None,
-    )  # fmt: skip
+from tests.measuring import passage
 
 
 LEAVE, TRAVEL = passage("Leave is 25 days a year."), passage("Travel is booked by the office.")

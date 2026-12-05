@@ -1,13 +1,12 @@
 """Chat router — Chatbot Interaction process."""
 
 import json
-import logging
-import time
 import uuid
-from datetime import UTC, datetime, timedelta
-from typing import AsyncGenerator, Callable
+from collections.abc import AsyncIterator
+from contextlib import aclosing
+from datetime import UTC, datetime
+from typing import Callable
 
-import anyio
 from fastapi import APIRouter, Depends, status
 from fastapi.responses import JSONResponse, StreamingResponse
 from limits import parse as parse_limit
@@ -25,19 +24,9 @@ from course_work.deps import (
     get_search_index,
     get_settings_for_tests,
 )
-from course_work.hub_access import HubAccess, HubAccessRefused, HubWithoutEmbeddingModel
+from course_work.hub_access import HubAccess
 from course_work.limits import Limit, refusal, utc_day
-from course_work.models import (
-    ChatMessage,
-    ChatMessageRole,
-    ChatSession,
-    Hub,
-    HubMembership,
-    NotFoundReason,
-    QuestionEnd,
-    QuestionRecord,
-    User,
-)
+from course_work.models import ChatMessage, ChatMessageRole, ChatSession, HubMembership, User
 from course_work.rate_limit import questions_limiter
 from course_work.refused_access import AccessRefusal, Refused
 from course_work.schemas import (
@@ -49,62 +38,49 @@ from course_work.schemas import (
     ChatSessionPublic,
     ChatSessionRename,
     ChatStreamEvent,
-    ModelLabel,
 )
-from course_work.security_events import EventType, ObjectType, Outcome
+from course_work.security_events import EventType, Outcome
 from course_work.security_events import record as record_event
-from course_work.services.ai.factory import Use
-from course_work.services.ai.model_giver import ModelGiver, ModelRefused
-from course_work.services.ai.tei import ModelUnreachable
+from course_work.services.ai.model_giver import ModelGiver
 from course_work.services.ai_notice import ensure_acknowledged
-from course_work.services.question_records import kept_days
-from course_work.services.rag.ai_retrieval import (
-    NOT_FOUND_SENTENCE,
-    PROMPT_VERSION,
-    ModelTimedOut,
-    Usage,
-    below_the_relevance_limit,
-    retrieve_context,
-    stream_answer,
-    within_prompt_limit,
-)
-from course_work.services.rag import answer_memory
-from course_work.services.rag.quotes import Answer, Part, sentences_given
+from course_work.services.rag import answering
 from course_work.services.rag.served_sources import mark_outdated_and_gone
-from course_work.services.search_index import QuestionNotEmbedded, SearchIndex
+from course_work.services.search_index import SearchIndex
 from course_work.services.usage import tokens_today
 from course_work.settings_for_tests import SettingsForTests
 
-logger = logging.getLogger(__name__)
-
 router = APIRouter(prefix="/chat", tags=["chat"])
-
-_ANSWERING_MODEL_UNAVAILABLE = "The hub's answering model is unavailable. Please tell a hub administrator."
-# Without the reranking model no sentence can be judged to fit the question, and none is given unjudged (docs/adr/0023).
-_RERANKING_MODEL_UNAVAILABLE = (
-    "The wiki cannot judge now which parts of the documentation fit your question. Please try again later, or tell a "
-    "system administrator if this goes on."
-)
 
 # An answer arrives part by part: no cache keeps it, and no proxy in front (nginx) holds it back until it is whole.
 _STREAM_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
 
 
-def _stopped(refusal: HubAccessRefused, label: ModelLabel | None = None) -> str:
-    """The note that ends an answer stopped while it was arriving: its asker was removed from the hub or the hub
-    archived, or the hub lost its embedding model."""
-    note = str(refusal) if isinstance(refusal, HubWithoutEmbeddingModel) else "You no longer have access to this hub"
-    return _error(note, label)
+async def _sse(events: AsyncIterator[answering.Event]) -> AsyncIterator[str]:
+    """The answer's events as server-sent events. Closing it closes the answer, which then keeps its record."""
+    async with aclosing(events):
+        async for event in events:
+            yield _sse_event(event)
 
 
-def _error(content: str, label: ModelLabel | None = None) -> str:
-    """The event that ends an answer the asker gets no more of, telling them why. Once the question was searched it
-    carries the model label as far as the question went (FR-19): the answering model once asked, and whether the
-    embedding model or the answering model sent it to the cloud."""
-    event = {"type": "error", "content": content}
-    if label is not None:
-        event["model"] = label.model_dump(mode="json")
-    return f"data: {json.dumps(event)}\n\n"
+def _sse_event(event: answering.Event) -> str:
+    match event:
+        case answering.Failed(note, label):
+            # The note the asker gets no more of the answer with, and the model label as far as the question went.
+            failed = {"type": "error", "content": note}
+            if label is not None:
+                failed["model"] = label.model_dump(mode="json")
+            return f"data: {json.dumps(failed)}\n\n"
+        case answering.Sentence(content, quote_numbers, quotes):
+            sent = ChatStreamEvent(type="sentence", content=content, quote_numbers=quote_numbers, quotes=quotes)
+        case answering.Removed(quotes):
+            sent = ChatStreamEvent(type="removed", quotes=quotes)
+        case answering.Unchecked(quotes):
+            sent = ChatStreamEvent(type="unchecked", quotes=quotes)
+        case answering.NotFound(content):
+            sent = ChatStreamEvent(type="not_found", content=content)
+        case answering.Done(message_id, grounded, label):
+            sent = ChatStreamEvent(type="done", message_id=message_id, grounded=grounded, model=label)
+    return f"data: {sent.model_dump_json()}\n\n"
 
 
 def _chat_sessions_of(user: User):
@@ -128,342 +104,6 @@ async def _chat_session_or_404(db: AsyncSession, session_id: uuid.UUID, user: Us
     if session is None:
         raise Refused(AccessRefusal.not_found, status.HTTP_404_NOT_FOUND, "Session not found")
     return session
-
-
-async def stream_chat_response(
-    search_index: SearchIndex,
-    model_giver: ModelGiver,
-    session: AsyncSession,
-    hub_access: HubAccess,
-    chat_session: ChatSession,
-    user_message: ChatMessage,
-    asked_at: datetime,
-    *,
-    datamarking: bool = True,
-) -> AsyncGenerator[str, None]:
-    # Flow: load history → retrieve context → stream LLM answer, or the sentence of "not found"
-    # Whether the answer may go on is asked before each part of it is sent or kept.
-    hub_id = chat_session.hub_id
-    started = time.monotonic()
-    # The question record, filled in as the question goes. A question that reaches no end of its own was cut short:
-    # the asker left, or lost the hub while the answer arrived.
-    record = QuestionRecord(
-        asker_id=chat_session.user_id,
-        hub_id=hub_id,
-        session_id=chat_session.id,
-        question=user_message.content,
-        found=[],
-        answer="",
-        asked_at=asked_at,
-        end=QuestionEnd.stopped,
-    )
-
-    # The answer as it is built from the sentences given; None until the answering model is asked.
-    built = None
-    # The key of answer memory, of a first question once its passages are given; the answer remembered under it if any.
-    memory_key = None
-    replayed = None
-    answer = None  # the asker's copy of the answer once it is whole, kept with the record even if the asker then leaves
-    record_committed = False
-    # The details of the answering model's failure, a security event kept with the record; None while it has not failed.
-    provider_error = None
-    # The model label as far as the question went, sent with an error too (FR-19); None until it was searched.
-    label = None
-
-    try:
-        result = await session.scalars(
-            select(ChatMessage)
-            .where(ChatMessage.session_id == chat_session.id)
-            .order_by(ChatMessage.created_at.asc())
-        )
-        history = list(result)
-        # The sentence of "not found" names the hub as it is when the question is asked.
-        hub_name = await session.scalar(select(Hub.name).where(Hub.id == hub_id))
-
-        searching = time.monotonic()
-        passages, sources = await retrieve_context(
-            search_index=search_index,
-            session=session,
-            query=user_message.content,
-            chat_session=chat_session,
-        )
-        record.search_ms = _ms_since(searching)
-        record.found = [passage.recorded() for passage in passages]
-        # Where the question went, once searched: the hub's embedding model turned it into searchable form. The
-        # answering model, once asked, is added to it.
-        label = ModelLabel(location=passages.embedded_at) if passages.embedded_at else None
-
-        if stopped := await hub_access.answer_stopped_by(hub_id):
-            yield _stopped(stopped, label)
-            return
-
-        reason = None
-        grounded = None
-        usage = Usage()
-        # The relevance limit is the first question's only: the history holds just the question asked now. A later
-        # one, such as "and how many days?", is scored without the earlier exchanges and would fit no sentence for
-        # that alone (docs/adr/0022).
-        first_question = len(history) == 1
-        if not passages:
-            reason = NotFoundReason.unrelated
-        else:
-            try:
-                settings = get_settings()
-                # The best sentences of the passages found by the reranking model, numbered as quote numbers; judged
-                # before any answering model is asked.
-                reranking = model_giver.reranking_model()
-                given = await sentences_given(
-                    reranking.model,
-                    user_message.content,
-                    passages,
-                    sources,
-                    settings.sentences_given,
-                )
-                record.reranking_model = reranking.name
-                record.reranking_scores = [s.score for s in given]
-                if first_question and below_the_relevance_limit(given[0].score if given else None, reranking.limit):
-                    raise _Unrelated
-                # Asked immediately before the request; a model that is not given or fails is never replaced by another.
-                answering = await model_giver.model(hub_id, Use.answering)
-                # Kept with the answer as it is now: a later change of the hub's model or of the providers leaves it.
-                went_to_cloud = "cloud" in (answering.location, label and label.location)
-                label = ModelLabel(
-                    provider=answering.provider,
-                    name=answering.name,
-                    location="cloud" if went_to_cloud else "on_premises",
-                )
-                record.provider, record.model, record.location = answering.provider, answering.name, answering.location
-                record.prompt_version = PROMPT_VERSION
-                # A prompt over its limit loses earlier exchanges, then the worst sentences; a sentence's number is
-                # the same to the model, to the asker and in the record.
-                sent, exchanges = within_prompt_limit(
-                    [s.text for s in given],
-                    history,
-                    settings.chat_exchanges_sent,
-                    settings.prompt_max_tokens,
-                    datamarking,
-                )
-                checking = model_giver.checking_model()
-                record.checking_model = checking.name
-                given = given[: len(sent)]
-                record.reranking_scores = [s.score for s in given]
-                # The record keeps the passages whose sentences were given, best first.
-                given_from = {s.source.chunk_id for s in given}
-                record.found = [r for p, r in zip(passages, record.found) if p.id in given_from]
-                if first_question:
-                    # Only a first question is remembered: a later one is asked with the exchanges before it.
-                    memory_key = answer_memory.memory_key(
-                        user_message.content,
-                        hub_id,
-                        (answering.provider, answering.name, reranking.name, checking.name),
-                        PROMPT_VERSION,
-                        record.found,
-                    )
-                    replayed = await answer_memory.remembered(session, memory_key)
-
-                async def sent_parts(parts):
-                    for part in parts:
-                        if stopped := await hub_access.answer_stopped_by(hub_id):
-                            raise _Stopped(stopped)
-                        if record.first_words_ms is None:
-                            record.first_words_ms = _ms_since(started)
-                        yield await _sentence_event(session, hub_id, part)
-
-                if replayed is not None:
-                    # The answer remembered, sent again in the same events without the answering or checking model.
-                    answer_memory.replayed_into(record, replayed)
-                    async for event in sent_parts(answer_memory.stored_parts(replayed.parts)):
-                        yield event
-                else:
-                    built = Answer(given, checking=checking.model, checking_limit=checking.limit)
-                    async for text in stream_answer(
-                        answering.model,
-                        sent,
-                        history,
-                        exchanges,
-                        usage,
-                        first_token_wait=settings.answer_first_token_wait_seconds,
-                        between_tokens_wait=settings.answer_between_tokens_wait_seconds,
-                        datamarking=datamarking,
-                    ):
-                        record.answer += text
-                        async for event in sent_parts(await built.add(text)):
-                            yield event
-                    async for event in sent_parts(await built.end()):
-                        yield event
-            except _Unrelated:
-                # Its best sentence fits the question less than the relevance limit: "not found" before any answering
-                # model is asked.
-                reason = NotFoundReason.unrelated
-            except _Stopped as stopped:
-                yield _stopped(stopped.refusal, label)
-                return
-            except ModelRefused as refused:
-                # No provider was asked, so it is no provider's error, and asking again gets the same refusal. The
-                # refusal names the model and why, never a key. The record ends failed with no model, as no model
-                # was asked.
-                logger.warning("The hub's answering model is not given: %s", refused)
-                record.end = QuestionEnd.failed
-                yield _error(_ANSWERING_MODEL_UNAVAILABLE, label)
-                return
-            except ModelUnreachable:
-                # Only the reranking model's is raised here: the checking model's leaves the answer quotes alone.
-                logger.warning("The reranking model cannot be reached")
-                record.end = QuestionEnd.failed
-                yield _error(_RERANKING_MODEL_UNAVAILABLE, label)
-                return
-            except ModelTimedOut:
-                logger.warning("The answering model did not respond in time")
-                record.end, provider_error = QuestionEnd.failed, {"model": record.model, "timed_out": True}
-                yield _error("The AI model did not respond in time. Please try again.", label)
-                return
-            except Exception as exc:
-                # The type only: a provider's message may quote what it was sent.
-                logger.warning("The answering model failed: %s", type(exc).__name__)
-                record.end = QuestionEnd.failed
-                if record.model is not None:
-                    provider_error = {"model": record.model}
-                yield _error("The AI provider returned an error. Please try again.", label)
-                return
-            finally:
-                # As the provider reported them once the model finished; none when it was cut short.
-                record.tokens_in, record.tokens_out = usage.tokens_in, usage.tokens_out
-
-        # The unfinished answer of someone removed meanwhile, or of a hub archived or without its embedding model
-        # meanwhile, is not kept.
-        if stopped := await hub_access.answer_stopped_by(hub_id):
-            yield _stopped(stopped, label)
-            return
-        if built is not None:
-            built.kept_in(record)
-            if not built.shown:
-                # "Not found" after the model: the answer showed no quote, whatever its words.
-                reason = NotFoundReason.unanswered
-        if reason is not None:
-            if reason is NotFoundReason.unanswered:
-                record.model_answer = record.answer
-            record.answer = NOT_FOUND_SENTENCE.format(hub=hub_name)
-            record.end, record.reason = QuestionEnd.not_found, reason
-            content, parts = record.answer, None
-        else:
-            grounded = True
-            record.end = QuestionEnd.unsupported if record.invented else QuestionEnd.answered
-            if replayed is not None:
-                content, parts = replayed.content, replayed.parts
-            else:
-                content, parts = built.content, [part.stored() for part in built.parts]
-        # Remembered: a first question that ended answered with its sentences checked, not one given as quotes alone.
-        to_remember = (
-            memory_key if replayed is None and record.end is QuestionEnd.answered and not built.unchecked else None
-        )
-        answer = ChatMessage(
-            session_id=chat_session.id,
-            role=ChatMessageRole.assistant,
-            content=content,
-            sources=None if parts is not None else [],
-            parts=parts,
-            grounded=grounded,
-            model_provider=label and label.provider,
-            model_name=label and label.name,
-            model_location=label and label.location,
-        )
-        if reason is not None:
-            # Sent before it is kept, as an answer's sentences are; it is whole, so the asker leaving now still keeps it.
-            record.first_words_ms = _ms_since(started)
-            event = ChatStreamEvent(type="not_found", content=content)
-            yield f"data: {event.model_dump_json()}\n\n"
-        # The answer is whole: it and its record are kept together, before anything more is sent, and the asker
-        # leaving now cuts neither short. A failed commit keeps neither; the record is then written failed.
-        with anyio.CancelScope(shield=True):
-            await _keep(session, record, started, asked_at, answer, to_remember)
-            record_committed = True
-            await session.refresh(answer)
-
-        event = ChatStreamEvent(type="done", message_id=answer.id, grounded=grounded, model=label)
-        yield f"data: {event.model_dump_json()}\n\n"
-
-    except Exception as exc:
-        # The type only, as for the answering model: a message or traceback may quote the question or the answer.
-        logger.error("Chat streaming error: %s", type(exc).__name__)
-        if not record_committed:
-            record.end, answer = QuestionEnd.failed, None
-        if isinstance(exc, QuestionNotEmbedded):
-            label = ModelLabel(location=exc.location)
-        yield _error("An internal error occurred. Please try again.", label)
-    finally:
-        # Also when the asker leaves: the stream is then cancelled, or closed where it stood. A record not committed
-        # yet is written here, with the answer if that was whole.
-        if not record_committed:
-            with anyio.CancelScope(shield=True):
-                # A stopped or failed answer keeps what was built of it as far as it arrived.
-                if answer is None and built is not None:
-                    built.kept_in(record)
-                try:
-                    await session.rollback()  # a failure may have left the transaction unusable
-                    if provider_error is not None:
-                        # Its provider and model, never the provider's message, which may quote the question.
-                        await record_event(
-                            session,
-                            EventType.provider_error,
-                            actor=await session.get(User, record.asker_id),
-                            target=(ObjectType.provider, record.provider),
-                            hub=hub_id,
-                            outcome=Outcome.failure,
-                            details=provider_error,
-                        )
-                    await _keep(session, record, started, asked_at, answer)
-                except Exception as exc:
-                    logger.error("The question record could not be kept: %s", type(exc).__name__)
-
-
-class _Unrelated(Exception):
-    """The first question of a chat session whose best sentence the reranking model scores below the relevance limit."""
-
-
-class _Stopped(Exception):
-    """The answer may not go on: its asker lost the hub, or the hub its embedding model, while it arrived."""
-
-    def __init__(self, refusal: HubAccessRefused):
-        super().__init__(str(refusal))
-        self.refusal = refusal
-
-
-async def _sentence_event(session: AsyncSession, hub_id: uuid.UUID, part: Part) -> str:
-    """The `sentence` event of a verified sentence: its text, its quote numbers and its quotes not shown before, each
-    marked outdated or gone as it is now, as a source is. A removed sentence's `removed` event, and an unchecked one's
-    `unchecked` event, has its quotes only."""
-    quotes = await mark_outdated_and_gone(session, hub_id, part.quotes)
-    if part.kind != "verified":
-        event = ChatStreamEvent(type=part.kind, quotes=quotes)
-    else:
-        event = ChatStreamEvent(type="sentence", content=part.text, quote_numbers=part.quote_numbers, quotes=quotes)
-    return f"data: {event.model_dump_json()}\n\n"
-
-
-def _ms_since(moment: float) -> int:
-    return round((time.monotonic() - moment) * 1000)
-
-
-async def _keep(
-    session: AsyncSession,
-    record: QuestionRecord,
-    started: float,
-    asked_at: datetime,
-    answer: ChatMessage | None = None,
-    memory_key: str | None = None,
-) -> None:
-    """Commit the question record, and the answer kept with it if any, in one transaction; a failure rolls back both.
-    The answer is remembered under the key `memory_key` if given, in the same transaction."""
-    record.total_ms = _ms_since(started)
-    record.kept_until = asked_at + timedelta(days=await kept_days(session))
-    session.add_all([record] if answer is None else [answer, record])
-    try:
-        if memory_key is not None:
-            await answer_memory.remember(session, memory_key, record, answer.content, answer.parts)
-        await session.commit()
-    except Exception:
-        await session.rollback()
-        raise
 
 
 @router.get("/sessions", response_model=list[ChatSessionPublic])
@@ -633,17 +273,18 @@ async def create_chat_message(
         chat_session.title = payload.content[:100]
         await db.commit()
 
-    # Return SSE stream
     return StreamingResponse(
-        stream_chat_response(
-            search_index,
-            model_giver,
-            db,
-            hub_access,
-            chat_session,
-            user_msg,
-            now(),
-            datamarking=not settings_for_tests.datamarking_off,
+        _sse(
+            answering.answer_question(
+                db,
+                chat_session,
+                user_msg,
+                search_index=search_index,
+                model_giver=model_giver,
+                hub_access=hub_access,
+                asked_at=now(),
+                datamarking=not settings_for_tests.datamarking_off,
+            )
         ),
         media_type="text/event-stream",
         headers=_STREAM_HEADERS,

@@ -6,11 +6,7 @@ Over the HTTP API, as tests/test_remembered_browsers.py, whose helpers these tes
 import pytest
 
 from tests.api import WikiClient, add_system_administrator, add_user, security_events, signed_in, time_passes
-from tests.test_recovery_codes import add_user_with_recovery_codes
-from tests.test_remembered_browsers import add_user_with_remembered_browser, sign_in
-from tests.test_two_step_sign_in import code_of
-
-SETTINGS = "/admin/two-step-sign-in"
+from tests.two_step import SETTINGS, add_user_with_remembered_browser, code_of, sign_in_from_browser
 
 
 def code_needed(days: int | None) -> dict:
@@ -77,25 +73,25 @@ async def test_with_the_period_at_1_day_a_token_two_days_old_is_refused_and_one_
     _, _, fresh = await add_user_with_remembered_browser(client, "omar@example.com")
     await time_passes(client, hours=1)
     # Under the seven days both count.
-    assert (await sign_in(client, "nina@example.com", browser=old)).status_code == 200
+    assert (await sign_in_from_browser(client, "nina@example.com", browser=old)).status_code == 200
 
     assert (await set_period(client, root, 1)).status_code == 200
 
-    assert (await sign_in(client, "nina@example.com", browser=old)).json() == code_needed(1)
-    assert (await sign_in(client, "omar@example.com", browser=fresh)).status_code == 200
+    assert (await sign_in_from_browser(client, "nina@example.com", browser=old)).json() == code_needed(1)
+    assert (await sign_in_from_browser(client, "omar@example.com", browser=fresh)).status_code == 200
 
 
 async def test_lengthening_the_period_to_30_days_makes_a_token_from_day_10_work(client):
     root = await system_administrator(client)
     _, _, token = await add_user_with_remembered_browser(client, "nina@example.com")
     await time_passes(client, days=10)
-    assert (await sign_in(client, "nina@example.com", browser=token)).json() == code_needed(7)
+    assert (await sign_in_from_browser(client, "nina@example.com", browser=token)).json() == code_needed(7)
 
     assert (await set_period(client, root, 30)).status_code == 200
 
-    assert (await sign_in(client, "nina@example.com", browser=token)).status_code == 200
+    assert (await sign_in_from_browser(client, "nina@example.com", browser=token)).status_code == 200
     client.clock.pass_(days=21)
-    assert (await sign_in(client, "nina@example.com", browser=token)).json() == code_needed(30)
+    assert (await sign_in_from_browser(client, "nina@example.com", browser=token)).json() == code_needed(30)
 
 
 async def test_with_remembering_off_every_token_is_refused_and_a_right_code_with_the_request_to_remember_returns_none(
@@ -108,8 +104,8 @@ async def test_with_remembering_off_every_token_is_refused_and_a_right_code_with
 
     recorded = (await security_events(client, type="remembered_browsers_period_set"))[0]
     assert (recorded["actor"]["email"], recorded["details"]) == ("root@example.com", {"switched_off": True})
-    assert (await sign_in(client, "nina@example.com", browser=token)).json() == code_needed(None)
-    with_code = await sign_in(client, "nina@example.com", code=code_of(client, secret), remember=True, browser=token)
+    assert (await sign_in_from_browser(client, "nina@example.com", browser=token)).json() == code_needed(None)
+    with_code = await sign_in_from_browser(client, "nina@example.com", code=code_of(client, secret), remember=True, browser=token)
     assert with_code.status_code == 200, with_code.text
     assert with_code.json()["remembered_browser_token"] is None
 
@@ -124,5 +120,5 @@ async def test_switching_remembering_on_again_does_not_bring_back_a_browser_whos
 
     assert (await set_period(client, root, 7)).status_code == 200
 
-    assert (await sign_in(client, "nina@example.com", browser=old)).json() == code_needed(7)
-    assert (await sign_in(client, "omar@example.com", browser=fresh)).status_code == 200
+    assert (await sign_in_from_browser(client, "nina@example.com", browser=old)).json() == code_needed(7)
+    assert (await sign_in_from_browser(client, "omar@example.com", browser=fresh)).status_code == 200

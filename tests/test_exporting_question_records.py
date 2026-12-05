@@ -13,12 +13,11 @@ from uuid import UUID
 from sqlalchemy import select
 
 from course_work.models import QuestionRecord, User
+from tests.answers import ask_writing, handbook
 from tests.api import WikiClient, add_system_administrator, add_user, auth_header, security_events, signed_in
-from tests.hubs import add_member, create_hub
-from tests.test_archiving_hubs import archive
-from tests.test_chat import start_session
-from tests.test_not_found import ask, handbook
-from tests.test_reading_question_records import seed
+from tests.chat import start_session
+from tests.hubs import add_member, archive, create_hub
+from tests.question_records import seed
 
 EXPORT = "/hubs/{}/question-records/export"
 FIELDS = [
@@ -93,7 +92,7 @@ async def test_a_record_past_its_period_is_neither_exported_nor_listed_before_th
 
 async def test_the_export_has_the_fields_of_the_screen_and_no_asker_session_nor_time_of_day(client: WikiClient):
     token, hub_id, session_id = await handbook(client)
-    await ask(client, token, session_id, "Ką sako handbook?", ["The handbook says so [1]."])
+    await ask_writing(client, token, session_id, "Ką sako handbook?", ["The handbook says so [1]."])
 
     [as_json] = (await export(client, hub_id, auth_header(token), "json")).json()
     [as_csv] = rows(await export(client, hub_id, auth_header(token), "csv"))
@@ -123,7 +122,7 @@ async def test_the_export_has_the_fields_of_the_screen_and_no_asker_session_nor_
 async def test_the_export_keeps_each_removed_sentence_with_its_reason_and_probability(client: WikiClient):
     token, hub_id, session_id = await handbook(client)
     client.providers.checking.table = {("handbook text", "The handbook says otherwise."): 0.2}
-    await ask(client, token, session_id, "handbook", ["The handbook says otherwise [1]. It says [9]."])
+    await ask_writing(client, token, session_id, "handbook", ["The handbook says otherwise [1]. It says [9]."])
 
     [as_json] = (await export(client, hub_id, auth_header(token), "json")).json()
 
@@ -135,8 +134,8 @@ async def test_the_export_keeps_each_removed_sentence_with_its_reason_and_probab
 
 async def test_an_answer_given_again_from_memory_is_exported_so(client: WikiClient):
     token, hub_id, session_id = await handbook(client)
-    await ask(client, token, session_id, "handbook", ["The handbook says so [1]."])
-    await ask(client, token, await start_session(client, token, hub_id), "handbook", ["Other words [1]."])
+    await ask_writing(client, token, session_id, "handbook", ["The handbook says so [1]."])
+    await ask_writing(client, token, await start_session(client, token, hub_id), "handbook", ["Other words [1]."])
 
     exported = (await export(client, hub_id, auth_header(token), "json")).json()
 
@@ -192,7 +191,7 @@ async def test_the_records_are_exported_in_a_hub_without_its_embedding_model_and
     client: WikiClient,
 ):
     token, hub_id, session_id = await handbook(client)
-    await ask(client, token, session_id, "handbook", ["The handbook says so [1]."])
+    await ask_writing(client, token, session_id, "handbook", ["The handbook says so [1]."])
 
     client.providers.unregister("local", "fake-embedding")
     assert len((await export(client, hub_id, auth_header(token), "json")).json()) == 1
@@ -206,7 +205,7 @@ async def test_each_export_is_one_question_records_exported_event_with_the_actor
     client: WikiClient,
 ):
     token, hub_id, session_id = await handbook(client)
-    await ask(client, token, session_id, "handbook", ["The handbook says so [1]."])
+    await ask_writing(client, token, session_id, "handbook", ["The handbook says so [1]."])
 
     await export(client, hub_id, auth_header(token), "csv")
     await export(client, hub_id, auth_header(token), "json")
@@ -217,7 +216,6 @@ async def test_each_export_is_one_question_records_exported_event_with_the_actor
         ("asker@example.com", hub_id, "success", {"format": "csv"}),
     ]
     assert "handbook" not in str(events)
-
 
 
 async def test_a_text_a_spreadsheet_would_run_as_a_formula_is_written_after_an_apostrophe_in_csv(client: WikiClient):

@@ -8,7 +8,9 @@ else gets "not found", and the page's ordinary address answers "not found" to al
 from httpx import AsyncClient, Response
 
 from tests.api import WikiClient, auth_header
-from tests.test_deleted_pages import _archive, _attach, _create, _delete, _hub
+from tests.attachments import PNG
+from tests.hubs import archive
+from tests.pages import attach, create_page, delete_page, hub_with_two_editors
 
 
 async def _read(client: AsyncClient, token: str, hub_id: str, page_id: str) -> Response:
@@ -16,15 +18,15 @@ async def _read(client: AsyncClient, token: str, hub_id: str, page_id: str) -> R
 
 
 async def test_a_hub_administrator_reads_a_deleted_page_as_it_was_when_it_was_deleted(client: WikiClient):
-    ctx = await _hub(client)
+    ctx = await hub_with_two_editors(client)
     hub_id, admin, ann = ctx["hub_id"], ctx["tokens"]["admin"], ctx["tokens"]["ann"]
-    page = await _create(client, ann, hub_id, "Draft", content="<p>First</p>")
+    page = await create_page(client, ann, hub_id, "Draft", content="<p>First</p>")
     saved = await client.patch(
         f"/hubs/{hub_id}/pages/{page}", headers=auth_header(ann), json={"title": "Plan", "content": "<p>Second</p>"}
     )
     assert saved.status_code == 200, saved.text
-    await _attach(client, ann, hub_id, page, "notes.txt")
-    await _delete(client, ann, hub_id, page)
+    await attach(client, ann, hub_id, page, "notes.txt")
+    await delete_page(client, ann, hub_id, page)
 
     read = await _read(client, admin, hub_id, page)
 
@@ -37,14 +39,14 @@ async def test_a_hub_administrator_reads_a_deleted_page_as_it_was_when_it_was_de
 
 
 async def test_reading_is_open_to_exactly_those_who_may_restore_the_page(client: WikiClient):
-    ctx = await _hub(client)
+    ctx = await hub_with_two_editors(client)
     hub_id, tokens = ctx["hub_id"], ctx["tokens"]
-    by_ann = await _create(client, tokens["ann"], hub_id, "Ann's")
-    by_boris = await _create(client, tokens["boris"], hub_id, "Boris's")
-    deleted_by_admin = await _create(client, tokens["ann"], hub_id, "Ann's, deleted by the hub administrator")
-    await _delete(client, tokens["ann"], hub_id, by_ann)
-    await _delete(client, tokens["boris"], hub_id, by_boris)
-    await _delete(client, tokens["admin"], hub_id, deleted_by_admin)
+    by_ann = await create_page(client, tokens["ann"], hub_id, "Ann's")
+    by_boris = await create_page(client, tokens["boris"], hub_id, "Boris's")
+    deleted_by_admin = await create_page(client, tokens["ann"], hub_id, "Ann's, deleted by the hub administrator")
+    await delete_page(client, tokens["ann"], hub_id, by_ann)
+    await delete_page(client, tokens["boris"], hub_id, by_boris)
+    await delete_page(client, tokens["admin"], hub_id, deleted_by_admin)
 
     answers = {
         name: [(await _read(client, tokens[name], hub_id, page)).status_code for page in (by_ann, by_boris, deleted_by_admin)]
@@ -61,15 +63,15 @@ async def test_reading_is_open_to_exactly_those_who_may_restore_the_page(client:
 
 
 async def test_the_pages_under_it_that_would_come_back_are_a_tree_and_each_is_read_the_same_way(client: WikiClient):
-    ctx = await _hub(client)
+    ctx = await hub_with_two_editors(client)
     hub_id, admin, ann, boris = ctx["hub_id"], ctx["tokens"]["admin"], ctx["tokens"]["ann"], ctx["tokens"]["boris"]
-    handbook = await _create(client, ann, hub_id, "Handbook")
-    chapter = await _create(client, boris, hub_id, "Chapter", parent_id=handbook)
-    section = await _create(client, ann, hub_id, "Section", parent_id=chapter)
-    await _create(client, ann, hub_id, "Appendix", parent_id=handbook)
-    deleted_earlier = await _create(client, ann, hub_id, "Deleted earlier", parent_id=handbook)
-    await _delete(client, ann, hub_id, deleted_earlier)
-    await _delete(client, ann, hub_id, handbook)
+    handbook = await create_page(client, ann, hub_id, "Handbook")
+    chapter = await create_page(client, boris, hub_id, "Chapter", parent_id=handbook)
+    section = await create_page(client, ann, hub_id, "Section", parent_id=chapter)
+    await create_page(client, ann, hub_id, "Appendix", parent_id=handbook)
+    deleted_earlier = await create_page(client, ann, hub_id, "Deleted earlier", parent_id=handbook)
+    await delete_page(client, ann, hub_id, deleted_earlier)
+    await delete_page(client, ann, hub_id, handbook)
 
     def titles(nodes: list[dict]) -> list:
         return [(node["title"], node["may_restore"], titles(node["child_pages"])) for node in nodes]
@@ -97,23 +99,20 @@ async def test_the_pages_under_it_that_would_come_back_are_a_tree_and_each_is_re
     assert (await _read(client, ann, hub_id, chapter)).status_code == 404
 
 
-PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
-
-
 async def test_an_image_of_a_deleted_page_is_served_to_those_who_may_restore_it_and_a_document_to_nobody(
     client: WikiClient,
 ):
-    ctx = await _hub(client)
+    ctx = await hub_with_two_editors(client)
     hub_id, tokens = ctx["hub_id"], ctx["tokens"]
-    page = await _create(client, tokens["ann"], hub_id, "Ann's")
+    page = await create_page(client, tokens["ann"], hub_id, "Ann's")
     image = await client.post(
         f"/hubs/{hub_id}/pages/{page}/attachments",
         headers=auth_header(tokens["ann"]),
         files={"file": ("pic.png", PNG, "image/png")},
     )
     assert image.status_code == 201, image.text
-    document = await _attach(client, tokens["ann"], hub_id, page, "notes.txt")
-    await _delete(client, tokens["ann"], hub_id, page)
+    document = await attach(client, tokens["ann"], hub_id, page, "notes.txt")
+    await delete_page(client, tokens["ann"], hub_id, page)
 
     async def download(name: str, attachment_id: str) -> Response:
         return await client.get(
@@ -131,11 +130,11 @@ async def test_an_image_of_a_deleted_page_is_served_to_those_who_may_restore_it_
 
 
 async def test_in_an_archived_hub_a_deleted_page_is_still_read(client: WikiClient):
-    ctx = await _hub(client)
+    ctx = await hub_with_two_editors(client)
     hub_id, admin, ann = ctx["hub_id"], ctx["tokens"]["admin"], ctx["tokens"]["ann"]
-    page = await _create(client, ann, hub_id, "Ann's")
-    await _delete(client, ann, hub_id, page)
-    await _archive(client, admin, hub_id)
+    page = await create_page(client, ann, hub_id, "Ann's")
+    await delete_page(client, ann, hub_id, page)
+    assert (await archive(client, admin, hub_id)).status_code == 200
 
     for token in (admin, ann):
         assert (await _read(client, token, hub_id, page)).json()["title"] == "Ann's"

@@ -9,7 +9,7 @@ model's entry in providers.toml (leave it out to have the answering model answer
 It calls the answering model once for each of the 30 questions with an answer of the word search measurement. It
 loads that measurement's corpus into the scratch database `grounded_answer_measurement` on the Postgres of
 WIKI_DATABASE_URL and asks every question as the first question of a chat session of its own, through the server's
-own steps (`stream_chat_response`). The answer and the passages it named are read from the question record. It
+own steps (`answer_question`). The answer and the passages it named are read from the question record. It
 prints the share of answers naming at least one passage, the share naming the passage that holds the question's
 expected `text`, and the share that ended "not found"; then every answer, sentence by sentence, beside the text of the
 passages each sentence names, for reading by hand. The scratch database is dropped at the end; the working database

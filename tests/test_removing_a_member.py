@@ -4,8 +4,8 @@ import pytest
 from httpx import AsyncClient
 
 from tests.api import add_first_system_administrator, add_user, auth_header, login, run_the_worker, security_events
+from tests.chat import add_indexed_page, ask, sse_events, start_session
 from tests.hubs import add_member, create_hub, hub_roles, remove_member
-from tests.test_chat import add_indexed_page, ask, sse_events, start_session
 
 
 async def _hub_with_a_member(client: AsyncClient, hub_role: str = "viewer") -> dict:

@@ -6,31 +6,21 @@ from the database.
 """
 
 import asyncio
-import json
 from types import SimpleNamespace
 from uuid import UUID
 
 import pytest
 from sqlalchemy import delete, select
 
-from course_work.config import get_settings
 from course_work.deps import get_search_index
 from course_work.models import ChatMessage, ChatSession, QuestionRecord
-from course_work.routers import chat
+from course_work.services.rag import answering
 from course_work.services.rag.ai_retrieval import PROMPT_VERSION
-from course_work.services.sessions import COOKIE_NAME
 from tests.api import WikiClient, add_first_system_administrator, add_user, auth_header, login, run_the_worker
+from tests.chat import NAMING_EVERY_PASSAGE, add_indexed_page, ask, sources_of, sse_events, start_session
 from tests.fakes import make_search_index
 from tests.hubs import add_member, create_hub, remove_member
-from tests.test_chat import NAMING_EVERY_PASSAGE, add_indexed_page, ask, sse_events, sources_of, start_session
-
-# A file the fake extractor reads as two passages: "%PDF-1.4" and "zebra stripes".
-PDF = b"%PDF-1.4\n|zebra stripes"
-
-
-async def records(client: WikiClient) -> list[QuestionRecord]:
-    async with client.sessions() as db:
-        return list(await db.scalars(select(QuestionRecord).order_by(QuestionRecord.asked_at)))
+from tests.question_records import REPORTED, ZEBRA_PDF, ask_and_leave, records
 
 
 async def test_an_answered_question_leaves_one_record_of_who_asked_where_what_and_how_it_ended(client: WikiClient):
@@ -77,9 +67,6 @@ async def test_an_answered_question_records_its_session_prompt_version_provider_
     # The search comes first, the first words after a while, and the whole answer after another.
     assert 0 <= record.search_ms < record.first_words_ms
     assert record.first_words_ms >= 50 and record.total_ms >= record.first_words_ms + 50
-
-
-REPORTED = {"input_tokens": 812, "output_tokens": 37, "total_tokens": 849}
 
 
 async def test_not_found_before_the_model_records_no_model_and_no_tokens_and_the_sentence_as_its_first_words(
@@ -171,7 +158,7 @@ async def test_what_was_found_is_kept_as_the_version_each_passage_came_from_with
     notes = "|".join(f"note {i}" for i in range(300))
     hub_id, page_id = await add_indexed_page(client, token, "Handbook", f"zebra crossing|{notes}")
     attachments_url = f"/hubs/{hub_id}/pages/{page_id}/attachments"
-    uploaded = await client.post(attachments_url, headers=auth_header(token), files={"file": ("z.pdf", PDF)})
+    uploaded = await client.post(attachments_url, headers=auth_header(token), files={"file": ("z.pdf", ZEBRA_PDF)})
     assert uploaded.status_code == 201, uploaded.text
     await run_the_worker(client)
     [page_version] = (await client.get(f"/hubs/{hub_id}/pages/{page_id}/versions", headers=auth_header(token))).json()
@@ -269,57 +256,6 @@ async def test_a_question_whose_model_fails_ends_failed_with_what_had_arrived(cl
         "local-answering",
         1,
     )
-
-
-async def ask_and_leave(
-    client: WikiClient, token: str, session_id: str, question: str, at: str = "sentence", sent: list | None = None
-) -> list[dict]:
-    """Ask, and leave as soon as an event of the type `at` arrives (by default the first part of the answer), as the
-    browser does when the asker stops it or closes the page. Each part of the body that arrives is added to `sent`.
-
-    Goes to the application itself: the test client reads every answer to its end. Returns the events that came.
-    """
-    arrived = asyncio.Event()
-    requests = [{"type": "http.request", "body": json.dumps({"content": question}).encode(), "more_body": False}]
-
-    async def receive():
-        if requests:
-            return requests.pop()
-        await arrived.wait()
-        return {"type": "http.disconnect"}
-
-    body = b""
-
-    async def send(message):
-        nonlocal body
-        body += message.get("body", b"")
-        if sent is not None and message.get("body"):
-            sent.append(message["body"].decode())
-        if f'"type": "{at}"'.encode() in body or f'"type":"{at}"'.encode() in body:
-            arrived.set()
-
-    path = f"/chat/sessions/{session_id}/messages"
-    scope = {
-        "type": "http",
-        "asgi": {"version": "3.0", "spec_version": "2.3"},
-        "http_version": "1.1",
-        "method": "POST",
-        "scheme": "http",
-        "path": path,
-        "raw_path": path.encode(),
-        "root_path": "",
-        "query_string": b"",
-        "headers": [
-            (b"host", b"test"),
-            (b"cookie", f"{COOKIE_NAME}={token}".encode()),
-            (b"origin", get_settings().public_url.encode()),
-            (b"content-type", b"application/json"),
-        ],
-        "client": ("127.0.0.1", 50000),
-        "server": ("test", 80),
-    }
-    await client.app(scope, receive, send)
-    return sse_events(body.decode())
 
 
 async def test_a_question_the_asker_stops_ends_stopped_with_the_part_of_the_answer_that_had_arrived(
@@ -430,7 +366,7 @@ async def test_the_sentence_of_not_found_reaches_the_asker_before_it_and_its_rec
     client.providers.local.answering.answer = ["The handbook does not tell."]
     sent = []
     arrived_while_keeping = []
-    kept_days = chat.kept_days
+    kept_days = answering.kept_days
 
     async def slow_kept_days(session):
         # Keeping waits up to a second for the sentence to reach the asker.
@@ -442,7 +378,7 @@ async def test_the_sentence_of_not_found_reaches_the_asker_before_it_and_its_rec
         await asyncio.sleep(0.3)
         return await kept_days(session)
 
-    monkeypatch.setattr(chat, "kept_days", slow_kept_days)
+    monkeypatch.setattr(answering, "kept_days", slow_kept_days)
 
     await asyncio.wait_for(ask_and_leave(client, token, session_id, "handbook text", at="done", sent=sent), timeout=10)
 

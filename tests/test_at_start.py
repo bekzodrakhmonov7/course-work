@@ -15,26 +15,30 @@ from contextlib import asynccontextmanager
 from course_work.main import create_app
 from course_work.services.at_start import at_start
 from tests.accounts import sessions_as
+from tests.answers import ask_in_hub
 from tests.api import run_the_worker, token_of
 from tests.fakes import FakeProviders
-from tests.hubs import create_hub
-from tests.test_a_hub_without_its_embedding_model import UNAVAILABLE, _refusals, _tea
-from tests.test_a_hubs_model_policy import _change, _models, _records
-from tests.test_every_model_is_asked_of_one_module import ask
-from tests.test_index_status import Hub as HubOverHttp, _hub
-
-CLOUD_ANSWERING = {"provider": "cloud", "name": "cloud-answering"}
-CLOUD_EMBEDDING = {"provider": "cloud", "name": "cloud-embedding"}
+from tests.hubs import HubOverHttp, create_hub, hub_with_editor
+from tests.models import (
+    CLOUD_ANSWERING,
+    CLOUD_EMBEDDING,
+    UNAVAILABLE,
+    change_models,
+    model_change_records,
+    models_of,
+    refusals_of_a_viewer,
+    tea_indexed_by_the_cloud,
+)
 
 
 async def _hubs_answering_by_the_cloud(client) -> tuple[HubOverHttp, HubOverHttp]:
     """"Tea" and "Coffee" answer by the cloud's answering model, which they chose by name."""
-    tea = await _hub(client, policy="any_configured_provider")
+    tea = await hub_with_editor(client, policy="any_configured_provider")
     token = token_of(tea.admin)
     created = await create_hub(client, token, "Coffee", policy="any_configured_provider")
     coffee = HubOverHttp(client, created["id"], tea.admin, tea.editor, tea.viewer)
     for hub in (tea, coffee):
-        changed = await _change(hub, answering_model=CLOUD_ANSWERING)
+        changed = await change_models(hub, answering_model=CLOUD_ANSWERING)
         assert changed.status_code == 200, changed.text
     tea.page_id = await tea.create("Oolong is steeped at 90 degrees")
     await run_the_worker(client)
@@ -43,7 +47,7 @@ async def _hubs_answering_by_the_cloud(client) -> tuple[HubOverHttp, HubOverHttp
 
 async def _by_the_system(client) -> list[dict]:
     """The security events of model changes done by the system."""
-    return [record for record in await _records(client) if record["by"] == "system"]
+    return [record for record in await model_change_records(client) if record["by"] == "system"]
 
 
 def _system_records(client, hubs) -> list[dict]:
@@ -72,13 +76,13 @@ async def test_a_hub_whose_answering_model_left_the_configuration_answers_by_the
 
     assert sorted(await _by_the_system(client), key=lambda record: record["hub_id"]) == _system_records(client, (tea, coffee))
     for hub in (tea, coffee):
-        assert (await _models(hub)).json()["answering_model"] == {
+        assert (await models_of(hub)).json()["answering_model"] == {
             "provider": "local",
             "name": "local-answering",
             "installation_default": True,
         }
     sent = list(client.providers.cloud.received)
-    events = await ask(client, tea, "Oolong?")
+    events = await ask_in_hub(client, tea, "Oolong?")
     assert [e["type"] for e in events] == ["sentence", "done"]
     assert "Oolong?" in "\n".join(client.providers.local.answering.received)
     assert client.providers.cloud.received == sent
@@ -91,7 +95,7 @@ async def test_a_start_with_every_answering_model_in_the_configuration_changes_a
 
     assert await _by_the_system(client) == []
     for hub in (tea, coffee):
-        assert (await _models(hub)).json()["answering_model"] == {**CLOUD_ANSWERING, "installation_default": False}
+        assert (await models_of(hub)).json()["answering_model"] == {**CLOUD_ANSWERING, "installation_default": False}
 
 
 async def test_the_api_and_the_worker_starting_together_replace_each_hubs_answering_model_once(client):
@@ -144,7 +148,7 @@ async def test_the_api_starts_by_replacing_the_answering_models_that_left_the_co
 async def test_the_wiki_starts_with_a_warning_while_a_hub_is_indexed_by_a_model_no_longer_in_the_configuration(
     client, caplog
 ):
-    hub = await _tea(client)
+    hub = await tea_indexed_by_the_cloud(client)
     token = token_of(hub.admin)
     coffee = await create_hub(client, token, "Coffee", policy="any_configured_provider", embedding_model=CLOUD_EMBEDDING)
     # An archived hub counts: it is brought back with the passages it has.
@@ -164,16 +168,16 @@ async def test_the_wiki_starts_with_a_warning_while_a_hub_is_indexed_by_a_model_
         )
     ]
     assert await _by_the_system(client) == []
-    assert (await _models(hub)).json()["embedding_model"] == CLOUD_EMBEDDING
-    assert await _refusals(hub) == ((403, UNAVAILABLE), (403, UNAVAILABLE))
+    assert (await models_of(hub)).json()["embedding_model"] == CLOUD_EMBEDDING
+    assert await refusals_of_a_viewer(hub) == ((403, UNAVAILABLE), (403, UNAVAILABLE))
 
     client.providers.restore()
     await at_start(sessions_as(client.sessions, "api"), client.providers.model_giver, client.clock)
-    assert [e["type"] for e in await ask(client, hub, "Oolong?")] == ["sentence", "done"]
+    assert [e["type"] for e in await ask_in_hub(client, hub, "Oolong?")] == ["sentence", "done"]
 
 
 async def test_a_start_with_every_embedding_model_in_the_configuration_warns_of_nothing(client, caplog):
-    await _tea(client)
+    await tea_indexed_by_the_cloud(client)
 
     with caplog.at_level(logging.WARNING, logger="course_work.services.at_start"):
         await at_start(sessions_as(client.sessions, "api"), client.providers.model_giver, client.clock)
@@ -184,7 +188,7 @@ async def test_a_start_with_every_embedding_model_in_the_configuration_warns_of_
 async def test_the_api_starts_with_a_warning_when_the_default_embedding_model_is_changed_under_hubs_it_indexes(
     client, caplog
 ):
-    hub = await _hub(client)
+    hub = await hub_with_editor(client)
     app = create_app()
     app.state.sessions = sessions_as(client.sessions, "api")
     app.state.model_giver = client.providers.model_giver
@@ -201,7 +205,7 @@ async def test_the_api_starts_with_a_warning_when_the_default_embedding_model_is
         for r in caplog.records
         if r.name == "course_work.services.at_start" and r.levelno == logging.WARNING
     )
-    assert (await _models(hub)).json()["embedding_model"]["name"] == "fake-embedding"
+    assert (await models_of(hub)).json()["embedding_model"]["name"] == "fake-embedding"
     read = await client.get(f"/hubs/{hub.id}", headers=hub.viewer)
     assert read.json()["without_embedding_model"] is True
 
@@ -212,7 +216,7 @@ async def test_the_api_starts_with_a_warning_when_the_default_embedding_model_is
 
 
 async def test_a_version_that_waited_for_its_embedding_model_is_indexed_at_once_after_a_restart_with_it_back(client):
-    hub = await _tea(client)
+    hub = await tea_indexed_by_the_cloud(client)
     client.providers.unregister("cloud", "cloud-embedding")
     await at_start(sessions_as(client.sessions, "api"), client.providers.model_giver, client.clock)
     await hub.save(hub.page_id, "Sencha is steeped at 70 degrees")

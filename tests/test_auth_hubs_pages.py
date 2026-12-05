@@ -1,29 +1,17 @@
-import pytest
 from httpx import AsyncClient
 
 from tests.api import (
     add_first_system_administrator,
-    add_system_administrator,
     add_user,
     auth_header,
     login,
     run_the_worker,
     signed_in,
-    wiki_client,
+    signed_in_first_system_administrator,
+    signed_in_system_administrator,
 )
 from tests.fakes import FakeStorageService
-from tests.hubs import create_hub
-
-
-@pytest.fixture
-async def fake_storage():
-    return FakeStorageService()
-
-
-@pytest.fixture
-async def client(sessions, fake_storage):
-    async with wiki_client(sessions, storage=fake_storage) as test_client:
-        yield test_client
+from tests.hubs import create_hub, hub_with_a_page
 
 
 async def test_hub_membership_controls_page_access_and_versions(client: AsyncClient):
@@ -101,7 +89,6 @@ async def test_hub_membership_controls_page_access_and_versions(client: AsyncCli
     assert versions_response.status_code == 200, versions_response.text
     versions = versions_response.json()
     assert [version["version_number"] for version in versions] == [2, 1]
-
 
 
 async def test_document_pages_hierarchy(client: AsyncClient):
@@ -213,7 +200,6 @@ async def test_starter_page_has_a_latest_version_that_cannot_be_restored(client:
     assert restore.json()["detail"] == "Already the latest version"
 
 
-
 async def test_attachments_feature(client: AsyncClient):
     # 1. Setup users and hub
     await add_first_system_administrator(client, "admin@example.com")
@@ -323,21 +309,6 @@ async def test_attachments_feature(client: AsyncClient):
     assert len(list_after.json()) == 0
 
 
-async def _setup_hub_with_page(client: AsyncClient) -> tuple[str, str, str]:
-    """Helper: create a system administrator, a hub, and a page. Returns (hub_id, page_id, token)."""
-    await add_first_system_administrator(client, "owner@example.com")
-    token = await login(client, "owner@example.com")
-    hub_id = (await create_hub(client, token, "Upload Hub"))["id"]
-    page_resp = await client.post(
-        f"/hubs/{hub_id}/pages",
-        headers=auth_header(token),
-        json={"title": "Upload Page", "content": "initial"},
-    )
-    assert page_resp.status_code == 201, page_resp.text
-    page_id = page_resp.json()["id"]
-    return hub_id, page_id, token
-
-
 async def test_refused_attachment_operations_answer_with_a_status_and_a_reason(
     client: AsyncClient, fake_storage: FakeStorageService
 ):
@@ -345,7 +316,7 @@ async def test_refused_attachment_operations_answer_with_a_status_and_a_reason(
 
     The rules themselves are tested in tests/test_attachments.py and tests/test_attachment_types.py.
     """
-    hub_id, page_id, token = await _setup_hub_with_page(client)
+    hub_id, page_id, token = await hub_with_a_page(client)
     headers = auth_header(token)
     attachments_url = f"/hubs/{hub_id}/pages/{page_id}/attachments"
     png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
@@ -390,7 +361,7 @@ async def test_refused_attachment_operations_answer_with_a_status_and_a_reason(
 
 
 async def test_an_image_is_served_inline_to_a_member_who_must_ask_again_before_each_display(client: AsyncClient):
-    hub_id, page_id, token = await _setup_hub_with_page(client)
+    hub_id, page_id, token = await hub_with_a_page(client)
     png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
     uploaded = await client.post(
         f"/hubs/{hub_id}/pages/{page_id}/attachments",
@@ -442,7 +413,7 @@ async def test_every_answer_of_the_api_carries_the_headers_that_keep_it_inside_t
 
 async def test_no_route_serves_an_attachment_without_a_session(client: AsyncClient):
     """The signed links of ADR 0003 are gone (ADR 0004): neither asking for one nor following one is a route."""
-    hub_id, page_id, token = await _setup_hub_with_page(client)
+    hub_id, page_id, token = await hub_with_a_page(client)
     uploaded = await client.post(
         f"/hubs/{hub_id}/pages/{page_id}/attachments",
         headers=auth_header(token),
@@ -468,7 +439,7 @@ async def _upload_and_download(client: AsyncClient, filename: str) -> tuple[str,
     """
     from urllib.parse import unquote
 
-    hub_id, page_id, token = await _setup_hub_with_page(client)
+    hub_id, page_id, token = await hub_with_a_page(client)
     attachments_url = f"/hubs/{hub_id}/pages/{page_id}/attachments"
     # The form is written by hand: httpx would send a double quote as %22, and
     # the wiki would keep those three characters instead of the quote.
@@ -527,7 +498,7 @@ async def test_an_ascii_filename_is_sent_in_both_forms_unchanged(client: AsyncCl
 
 
 async def test_attachment_public_includes_is_image(client: AsyncClient):
-    hub_id, page_id, token = await _setup_hub_with_page(client)
+    hub_id, page_id, token = await hub_with_a_page(client)
 
     image_files = {"file": ("pic.png", b"\x89PNG\r\n\x1a\n" + b"\x00" * 16, "image/png")}
     img_resp = await client.post(
@@ -549,7 +520,7 @@ async def test_attachment_public_includes_is_image(client: AsyncClient):
 
 
 async def test_page_public_includes_attachments(client: AsyncClient):
-    hub_id, page_id, token = await _setup_hub_with_page(client)
+    hub_id, page_id, token = await hub_with_a_page(client)
     files = {"file": ("notes.pdf", b"%PDF-1.4\n%more pdf content", "application/pdf")}
     upload = await client.post(
         f"/hubs/{hub_id}/pages/{page_id}/attachments",
@@ -593,33 +564,6 @@ async def _setup_hub_with_editor(client: AsyncClient) -> dict:
         "hub_id": hub_id,
         "admin_token": admin_token,
         "editor_token": await login(client, "editor@example.com"),
-    }
-
-
-async def _setup_hub_with_members(client: AsyncClient) -> dict:
-    """Shared helper: admin + hub + editor + viewer + outsider. Returns ids/tokens."""
-    await add_first_system_administrator(client, "admin@example.com")
-    admin_token = await login(client, "admin@example.com")
-    editor = await add_user(client, "editor@example.com")
-    viewer = await add_user(client, "viewer@example.com")
-    outsider = await add_user(client, "outsider@example.com")
-
-    hub_id = (await create_hub(client, admin_token, "Member Hub"))["id"]
-
-    for user, role in [(editor, "editor"), (viewer, "viewer")]:
-        assign = await client.post(
-            f"/hubs/{hub_id}/members",
-            headers=auth_header(admin_token),
-            json={"user_id": user["id"], "role": role},
-        )
-        assert assign.status_code == 200, assign.text
-
-    return {
-        "hub_id": hub_id,
-        "admin_token": admin_token,
-        "editor_token": await login(client, "editor@example.com"),
-        "viewer_token": await login(client, "viewer@example.com"),
-        "outsider_token": await login(client, "outsider@example.com"),
     }
 
 
@@ -735,21 +679,10 @@ async def test_delete_page_404(client: AsyncClient):
 
 # ── User management: system administrators are peers ──────────────────────
 
-async def _signed_in_first_system_administrator(client: AsyncClient) -> tuple[dict, str]:
-    """The wiki's first user, who administers it, signed in. Returns the user and their token."""
-    user = await add_first_system_administrator(client, "first@example.com")
-    return user, await login(client, "first@example.com")
-
-
-async def _signed_in_system_administrator(client: AsyncClient, email: str) -> tuple[dict, str]:
-    """A further system administrator, signed in. Returns the user and their token."""
-    user = await add_system_administrator(client, email)
-    return user, await login(client, email)
-
 
 async def test_a_system_administrator_who_is_not_the_first_system_administrator_can_promote_a_user(client: AsyncClient):
-    await _signed_in_first_system_administrator(client)
-    _, second_token = await _signed_in_system_administrator(client, "second@example.com")
+    await signed_in_first_system_administrator(client)
+    _, second_token = await signed_in_system_administrator(client, "second@example.com")
     user = await add_user(client, "regular@example.com")
 
     resp = await client.patch(
@@ -764,7 +697,7 @@ async def test_a_system_administrator_who_is_not_the_first_system_administrator_
 
 
 async def test_the_global_role_superadmin_is_rejected_as_invalid(client: AsyncClient):
-    _, token = await _signed_in_first_system_administrator(client)
+    _, token = await signed_in_first_system_administrator(client)
     user = await add_user(client, "regular@example.com")
 
     updated = await client.patch(f"/users/{user['id']}", headers=auth_header(token), json={"role": "superadmin"})
@@ -773,9 +706,9 @@ async def test_the_global_role_superadmin_is_rejected_as_invalid(client: AsyncCl
 
 
 async def test_a_system_administrator_can_demote_another_the_first_system_administrator_included(client: AsyncClient):
-    first, first_token = await _signed_in_first_system_administrator(client)
-    _, second_token = await _signed_in_system_administrator(client, "second@example.com")
-    third, _ = await _signed_in_system_administrator(client, "third@example.com")
+    first, first_token = await signed_in_first_system_administrator(client)
+    _, second_token = await signed_in_system_administrator(client, "second@example.com")
+    third, _ = await signed_in_system_administrator(client, "third@example.com")
 
     for target in (third, first):
         resp = await client.patch(
@@ -789,9 +722,9 @@ async def test_a_system_administrator_can_demote_another_the_first_system_admini
 async def test_a_system_administrator_can_deactivate_and_reactivate_another_the_first_system_administrator_included(
     client: AsyncClient,
 ):
-    first, first_token = await _signed_in_first_system_administrator(client)
-    _, second_token = await _signed_in_system_administrator(client, "second@example.com")
-    third, third_token = await _signed_in_system_administrator(client, "third@example.com")
+    first, first_token = await signed_in_first_system_administrator(client)
+    _, second_token = await signed_in_system_administrator(client, "second@example.com")
+    third, third_token = await signed_in_system_administrator(client, "third@example.com")
 
     for target, target_token in ((third, third_token), (first, first_token)):
         resp = await client.patch(
@@ -815,8 +748,8 @@ async def test_a_system_administrator_can_deactivate_and_reactivate_another_the_
 
 
 async def test_a_system_administrator_cannot_deactivate_themselves(client: AsyncClient):
-    first, first_token = await _signed_in_first_system_administrator(client)
-    second, second_token = await _signed_in_system_administrator(client, "second@example.com")
+    first, first_token = await signed_in_first_system_administrator(client)
+    second, second_token = await signed_in_system_administrator(client, "second@example.com")
 
     for me, token in ((first, first_token), (second, second_token)):
         resp = await client.patch(f"/users/{me['id']}", headers=auth_header(token), json={"is_active": False})
@@ -828,8 +761,8 @@ async def test_a_system_administrator_cannot_deactivate_themselves(client: Async
 
 
 async def test_a_system_administrator_cannot_change_their_own_global_role(client: AsyncClient):
-    first, first_token = await _signed_in_first_system_administrator(client)
-    second, second_token = await _signed_in_system_administrator(client, "second@example.com")
+    first, first_token = await signed_in_first_system_administrator(client)
+    second, second_token = await signed_in_system_administrator(client, "second@example.com")
 
     for me, token in ((first, first_token), (second, second_token)):
         resp = await client.patch(f"/users/{me['id']}", headers=auth_header(token), json={"role": "user"})
@@ -841,8 +774,8 @@ async def test_a_system_administrator_cannot_change_their_own_global_role(client
 async def test_a_system_administrator_can_save_their_full_name_while_naming_their_current_global_role(
     client: AsyncClient,
 ):
-    first, first_token = await _signed_in_first_system_administrator(client)
-    second, second_token = await _signed_in_system_administrator(client, "second@example.com")
+    first, first_token = await signed_in_first_system_administrator(client)
+    second, second_token = await signed_in_system_administrator(client, "second@example.com")
 
     for me, token in ((first, first_token), (second, second_token)):
         resp = await client.patch(
@@ -858,8 +791,8 @@ async def test_a_system_administrator_can_save_their_full_name_while_naming_thei
 async def test_a_demoted_system_administrator_is_refused_by_user_management_on_their_next_request(
     client: AsyncClient,
 ):
-    _, first_token = await _signed_in_first_system_administrator(client)
-    second, second_token = await _signed_in_system_administrator(client, "second@example.com")
+    _, first_token = await signed_in_first_system_administrator(client)
+    second, second_token = await signed_in_system_administrator(client, "second@example.com")
     assert (await client.get("/users", headers=auth_header(second_token))).status_code == 200
 
     resp = await client.patch(f"/users/{second['id']}", headers=auth_header(first_token), json={"role": "user"})
@@ -870,8 +803,8 @@ async def test_a_demoted_system_administrator_is_refused_by_user_management_on_t
 
 
 async def test_a_demoted_system_administrator_keeps_exactly_the_hubs_they_are_a_member_of(client: AsyncClient):
-    _, first_token = await _signed_in_first_system_administrator(client)
-    second, second_token = await _signed_in_system_administrator(client, "second@example.com")
+    _, first_token = await signed_in_first_system_administrator(client)
+    second, second_token = await signed_in_system_administrator(client, "second@example.com")
 
     own_hub_id = (await create_hub(client, second_token, "Second's hub"))["id"]
     other_hub_id = (await create_hub(client, first_token, "First's hub"))["id"]
@@ -916,8 +849,8 @@ async def test_a_demoted_system_administrator_keeps_exactly_the_hubs_they_are_a_
 async def _hub_with_a_system_administrator_outside(client: AsyncClient) -> dict:
     """A hub with a two-version page and an attachment, made by the first registrant,
     and a second system administrator who is not a member of it."""
-    _, member_token = await _signed_in_first_system_administrator(client)
-    outsider, outsider_token = await _signed_in_system_administrator(client, "outside@example.com")
+    _, member_token = await signed_in_first_system_administrator(client)
+    outsider, outsider_token = await signed_in_system_administrator(client, "outside@example.com")
 
     hub = await create_hub(client, member_token, "Members only")
     hub_url = f"/hubs/{hub['id']}"
@@ -1082,7 +1015,7 @@ async def test_the_list_of_hubs_holds_only_the_hubs_a_system_administrator_is_a_
 
 
 async def test_regular_user_cannot_access_admin_endpoints(client: AsyncClient):
-    await _signed_in_first_system_administrator(client)
+    await signed_in_first_system_administrator(client)
     user = await add_user(client, "regular@example.com")
     user_token = await login(client, "regular@example.com")
 
@@ -1105,8 +1038,8 @@ async def test_regular_user_cannot_access_admin_endpoints(client: AsyncClient):
 
 
 async def test_admin_can_access_admin_endpoints(client: AsyncClient):
-    await _signed_in_first_system_administrator(client)
-    _, admin_token = await _signed_in_system_administrator(client, "admin2@example.com")
+    await signed_in_first_system_administrator(client)
+    _, admin_token = await signed_in_system_administrator(client, "admin2@example.com")
 
     # admin can list users
     resp = await client.get("/users", headers=auth_header(admin_token))

@@ -7,9 +7,9 @@ Asked over HTTP, with the fake answering and reranking models of `test_answers_b
 model answers by the table of pairs each test gives it. The checking limit of the tests' configuration is 0.5.
 """
 
+from tests.answers import ask_writing_keeping_the_model, handbook_with_page, ranked, session_of, shown
 from tests.api import WikiClient
-from tests.test_answers_built_from_quotes import ask, handbook, ranked, session_of, shown
-from tests.test_not_found import records
+from tests.question_records import records
 
 POLICY = "Staff must not share the door code. Visitors may park in the yard. Leave is 10 days a year."
 LT_POLICY = "Darbuotojams draudžiama atskleisti durų kodą. Lankytojai gali statyti automobilius kieme."
@@ -23,11 +23,11 @@ def entails(client: WikiClient, table: dict[tuple[str, str], float]) -> None:
 async def test_a_sentence_that_follows_from_its_quote_is_shown_and_the_record_names_the_checking_model(
     client: WikiClient,
 ):
-    token, _, _, session_id = await handbook(client, POLICY)
+    token, _, _, session_id = await handbook_with_page(client, POLICY)
     ranked(client, "Staff must not share the door code.")
     entails(client, {("Staff must not share the door code.", "The door code is not to be shared."): 0.97})
 
-    events, _ = await ask(client, token, session_id, "Door code?", ["The door code is not to be shared [1]."])
+    events, _ = await ask_writing_keeping_the_model(client, token, session_id, "Door code?", ["The door code is not to be shared [1]."])
 
     assert shown(events) == [
         ("sentence", "The door code is not to be shared.", [1], [(1, "Staff must not share the door code.")]),
@@ -43,11 +43,11 @@ async def test_a_sentence_that_follows_from_its_quote_is_shown_and_the_record_na
 async def test_a_sentence_whose_meaning_does_not_follow_is_removed_and_the_record_keeps_its_probability(
     client: WikiClient,
 ):
-    token, _, _, session_id = await handbook(client, POLICY)
+    token, _, _, session_id = await handbook_with_page(client, POLICY)
     ranked(client, "Staff must not share the door code.")
     entails(client, {("Staff must not share the door code.", "Staff may share the door code."): 0.08})
 
-    events, _ = await ask(client, token, session_id, "Door code?", ["Staff may share the door code [1]."])
+    events, _ = await ask_writing_keeping_the_model(client, token, session_id, "Door code?", ["Staff may share the door code [1]."])
 
     assert shown(events) == [("removed", [(1, "Staff must not share the door code.")]), ("done", None)]
     assert "content" not in events[0] or events[0]["content"] is None
@@ -62,10 +62,10 @@ async def test_a_sentence_whose_meaning_does_not_follow_is_removed_and_the_recor
 
 
 async def test_the_premise_is_the_quotes_named_joined_in_the_order_the_sentence_names_them(client: WikiClient):
-    token, _, _, session_id = await handbook(client, POLICY)
+    token, _, _, session_id = await handbook_with_page(client, POLICY)
     ranked(client, "Staff must not share the door code.", "Visitors may park in the yard.")
 
-    await ask(client, token, session_id, "?", ["Visitors park in the yard and staff keep the code [2][1]."])
+    await ask_writing_keeping_the_model(client, token, session_id, "?", ["Visitors park in the yard and staff keep the code [2][1]."])
 
     assert client.providers.checking.asked == [
         (
@@ -76,10 +76,10 @@ async def test_the_premise_is_the_quotes_named_joined_in_the_order_the_sentence_
 
 
 async def test_a_sentence_the_number_rule_removed_is_not_checked(client: WikiClient):
-    token, _, _, session_id = await handbook(client, POLICY)
+    token, _, _, session_id = await handbook_with_page(client, POLICY)
     ranked(client, "Leave is 10 days a year.")
 
-    events, _ = await ask(client, token, session_id, "Leave?", ["Leave is 14 days a year [1]."])
+    events, _ = await ask_writing_keeping_the_model(client, token, session_id, "Leave?", ["Leave is 14 days a year [1]."])
 
     assert [e["type"] for e in events] == ["removed", "done"]
     assert client.providers.checking.asked == []
@@ -88,11 +88,11 @@ async def test_a_sentence_the_number_rule_removed_is_not_checked(client: WikiCli
 
 
 async def test_a_lithuanian_sentence_whose_obligation_changed_is_removed(client: WikiClient):
-    token, _, _, session_id = await handbook(client, LT_POLICY)
+    token, _, _, session_id = await handbook_with_page(client, LT_POLICY)
     ranked(client, "Darbuotojams draudžiama atskleisti durų kodą.")
     entails(client, {("Darbuotojams draudžiama atskleisti durų kodą.", "Darbuotojai gali atskleisti durų kodą."): 0.31})
 
-    events, _ = await ask(client, token, session_id, "Kodas?", ["Darbuotojai gali atskleisti durų kodą [1]."])
+    events, _ = await ask_writing_keeping_the_model(client, token, session_id, "Kodas?", ["Darbuotojai gali atskleisti durų kodą [1]."])
 
     assert shown(events) == [("removed", [(1, "Darbuotojams draudžiama atskleisti durų kodą.")]), ("done", None)]
     [record] = await records(client)
@@ -100,11 +100,11 @@ async def test_a_lithuanian_sentence_whose_obligation_changed_is_removed(client:
 
 
 async def test_a_probability_at_the_checking_limit_keeps_the_sentence(client: WikiClient):
-    token, _, _, session_id = await handbook(client, POLICY)
+    token, _, _, session_id = await handbook_with_page(client, POLICY)
     ranked(client, "Visitors may park in the yard.")
     entails(client, {("Visitors may park in the yard.", "Visitors park in the yard."): 0.5})
 
-    events, _ = await ask(client, token, session_id, "Parking?", ["Visitors park in the yard [1]."])
+    events, _ = await ask_writing_keeping_the_model(client, token, session_id, "Parking?", ["Visitors park in the yard [1]."])
 
     assert [e["type"] for e in events] == ["sentence", "done"]
 
@@ -115,11 +115,11 @@ async def test_a_probability_at_the_checking_limit_keeps_the_sentence(client: Wi
 async def test_without_the_checking_model_every_sentence_naming_a_quote_shows_its_quotes_alone_and_no_words(
     client: WikiClient,
 ):
-    token, _, _, session_id = await handbook(client, POLICY)
+    token, _, _, session_id = await handbook_with_page(client, POLICY)
     ranked(client, "Staff must not share the door code.", "Visitors may park in the yard.")
     client.providers.checking.unreachable = True
 
-    events, _ = await ask(
+    events, _ = await ask_writing_keeping_the_model(
         client,
         token,
         session_id,
@@ -160,11 +160,11 @@ async def test_without_the_checking_model_every_sentence_naming_a_quote_shows_it
 async def test_once_the_checking_model_failed_every_later_sentence_is_unchecked_even_one_the_number_rule_removes(
     client: WikiClient,
 ):
-    token, _, _, session_id = await handbook(client, POLICY)
+    token, _, _, session_id = await handbook_with_page(client, POLICY)
     ranked(client, "Leave is 10 days a year.", "Visitors may park in the yard.")
     client.providers.checking.unreachable = True
 
-    events, _ = await ask(client, token, session_id, "?", ["Visitors park in the yard [2]. Leave is 14 days [1]."])
+    events, _ = await ask_writing_keeping_the_model(client, token, session_id, "?", ["Visitors park in the yard [2]. Leave is 14 days [1]."])
 
     assert [e["type"] for e in events] == ["unchecked", "unchecked", "done"]
     [record] = await records(client)
@@ -177,10 +177,10 @@ async def test_once_the_checking_model_failed_every_later_sentence_is_unchecked_
 async def test_without_the_reranking_model_the_question_fails_with_an_error_and_no_answering_model_is_asked(
     client: WikiClient,
 ):
-    token, _, _, session_id = await handbook(client, POLICY)
+    token, _, _, session_id = await handbook_with_page(client, POLICY)
     client.providers.reranking.unreachable = True
 
-    events, given = await ask(client, token, session_id, "Door code?", ["The code is secret [1]."])
+    events, given = await ask_writing_keeping_the_model(client, token, session_id, "Door code?", ["The code is secret [1]."])
 
     assert [e["type"] for e in events] == ["error"]
     assert events[0]["content"] == (

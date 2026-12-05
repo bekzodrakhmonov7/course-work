@@ -7,13 +7,12 @@ no model and is one `limit_refused` security event. The time to ask again is the
 
 from datetime import UTC, datetime
 
-from sqlalchemy import func, select
 
 from course_work.config import get_settings
-from course_work.models import QuestionRecord
 from tests.api import WikiClient, add_first_system_administrator, add_user, auth_header, from_elsewhere, login, time_passes
+from tests.chat import add_indexed_page, ask, sse_events, start_session
 from tests.hubs import add_member
-from tests.test_chat import add_indexed_page, ask, sse_events, start_session
+from tests.question_records import record_count
 
 QUESTION = "handbook text"
 
@@ -32,11 +31,6 @@ def _reports(client: WikiClient, tokens_in: int, tokens_out: int) -> None:
         "output_tokens": tokens_out,
         "total_tokens": tokens_in + tokens_out,
     }
-
-
-async def _record_count(client: WikiClient) -> int:
-    async with client.sessions() as db:
-        return await db.scalar(select(func.count()).select_from(QuestionRecord))
 
 
 async def _limit_events(client: WikiClient, token: str) -> list[dict]:
@@ -76,11 +70,11 @@ async def test_a_question_past_the_quota_makes_no_record_asks_no_model_and_is_on
     token, _, session_id = await _asker(client)
     _reports(client, 80, 20)
     await ask(client, token, session_id, QUESTION)
-    records, asked = await _record_count(client), list(client.providers.local.answering.received)
+    records, asked = await record_count(client), list(client.providers.local.answering.received)
 
     await ask(client, token, session_id, QUESTION)
 
-    assert await _record_count(client) == records
+    assert await record_count(client) == records
     assert client.providers.local.answering.received == asked
     [event] = await _limit_events(client, token)
     assert (event["outcome"], event["details"], event["actor"]["name"], event["hub"]["name"]) == (
@@ -102,7 +96,7 @@ async def test_a_hub_past_its_budget_refuses_every_member_and_other_hubs_still_a
     colleague_session = await start_session(client, colleague_token, hub_id)
     _reports(client, 60, 40)
     await ask(client, token, session_id, QUESTION)
-    records = await _record_count(client)
+    records = await record_count(client)
 
     refused = await ask(client, colleague_token, colleague_session, QUESTION)
 
@@ -113,7 +107,7 @@ async def test_a_hub_past_its_budget_refuses_every_member_and_other_hubs_still_a
         "retry_at": "2026-11-18T00:00:00Z",
     }
     assert (await ask(client, token, session_id, QUESTION)).json()["code"] == "hub_daily_tokens"
-    assert await _record_count(client) == records
+    assert await record_count(client) == records
     assert (await ask(client, token, other_session, QUESTION)).status_code == 200
     events = await _limit_events(client, token)
     assert sorted((e["actor"]["name"], e["details"]["limit"], e["hub"]["id"]) for e in events) == [

@@ -6,20 +6,16 @@ the passages found and named and the invented passage numbers, never who asked n
 The questions are asked over HTTP with the fake answering model of `tests.test_not_found` and the test clock.
 """
 
-import uuid
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
-from sqlalchemy import select
 
-from course_work.models import QuestionRecord, User
 from course_work.services.rag.ai_retrieval import PROMPT_VERSION
+from tests.answers import ask_writing, handbook
 from tests.api import WikiClient, add_system_administrator, add_user, auth_header, security_events, signed_in
-from tests.hubs import add_member, create_hub
-from tests.test_archiving_hubs import archive
-from tests.test_chat import ask as ask_in_chat
-from tests.test_not_found import ask, handbook
-from tests.test_question_records import REPORTED
+from tests.chat import ask
+from tests.hubs import add_member, archive, create_hub
+from tests.question_records import REPORTED, seed
 
 RECORDS = "/hubs/{}/question-records"
 
@@ -30,29 +26,6 @@ async def read(client: WikiClient, hub_id: str, headers: dict, **query) -> dict:
     return response.json()
 
 
-async def seed(client: WikiClient, hub_id: str, asked_at: list[datetime], end: str = "answered") -> None:
-    """Records of `hub_id` asked at the given times, made directly: many questions over HTTP meet the rate limit."""
-    async with client.sessions() as db:
-        asker = await db.scalar(select(User.id).where(User.email == "asker@example.com"))
-        for at in asked_at:
-            db.add(
-                QuestionRecord(
-                    asker_id=asker,
-                    hub_id=UUID(hub_id),
-                    session_id=uuid.uuid4(),
-                    question=f"Seeded at {at.isoformat()}",
-                    found=[],
-                    answer="Seeded.",
-                    end=end,
-                    reason="unrelated" if end == "not_found" else None,
-                    asked_at=at,
-                    total_ms=1,
-                    kept_until=at + timedelta(days=365),
-                )
-            )
-        await db.commit()
-
-
 async def test_a_record_shows_its_day_what_was_asked_and_answered_its_model_times_tokens_and_passages(
     client: WikiClient,
 ):
@@ -60,7 +33,7 @@ async def test_a_record_shows_its_day_what_was_asked_and_answered_its_model_time
     answering = client.providers.local.answering
     answering.answer = ["The handbook says so [1].", " See [9]."]
     answering.usage = REPORTED
-    answered = await ask_in_chat(client, token, session_id, "handbook")
+    answered = await ask(client, token, session_id, "handbook")
     assert answered.status_code == 200, answered.text
     [page] = (await client.get(f"/hubs/{hub_id}/pages", headers=auth_header(token))).json()
     page_id = page["id"]
@@ -91,7 +64,7 @@ async def test_a_record_shows_its_day_what_was_asked_and_answered_its_model_time
 
 async def test_neither_the_asker_nor_the_chat_session_nor_a_time_of_day_is_served(client: WikiClient):
     token, hub_id, session_id = await handbook(client)
-    await ask(client, token, session_id, "handbook", ["The handbook says so [1]."])
+    await ask_writing(client, token, session_id, "handbook", ["The handbook says so [1]."])
 
     [record] = (await read(client, hub_id, auth_header(token)))["records"]
 
@@ -160,7 +133,7 @@ async def test_the_records_are_filtered_by_end_and_by_period_both_days_included(
 
 async def test_only_a_hub_administrator_of_the_hub_reads_its_records(client: WikiClient):
     token, hub_id, session_id = await handbook(client)
-    await ask(client, token, session_id, "handbook", ["The handbook says so [1]."])
+    await ask_writing(client, token, session_id, "handbook", ["The handbook says so [1]."])
     other_hub = await create_hub(client, token, "Other")
     other_admin = await add_user(client, "other-admin@example.com")
     await add_member(client, token, other_hub["id"], other_admin["id"], "admin")
@@ -190,7 +163,7 @@ async def test_only_a_hub_administrator_of_the_hub_reads_its_records(client: Wik
 
 async def test_the_records_are_read_in_a_hub_without_its_embedding_model_and_in_an_archived_hub(client: WikiClient):
     token, hub_id, session_id = await handbook(client)
-    await ask(client, token, session_id, "handbook", ["The handbook says so [1]."])
+    await ask_writing(client, token, session_id, "handbook", ["The handbook says so [1]."])
 
     client.providers.unregister("local", "fake-embedding")
     assert (await client.get(f"/hubs/{hub_id}", headers=auth_header(token))).json()["without_embedding_model"] is True
@@ -203,7 +176,7 @@ async def test_the_records_are_read_in_a_hub_without_its_embedding_model_and_in_
 
 async def test_each_page_read_is_one_question_records_viewed_event_with_the_actor_and_the_hub(client: WikiClient):
     token, hub_id, session_id = await handbook(client)
-    await ask(client, token, session_id, "handbook", ["The handbook says so [1]."])
+    await ask_writing(client, token, session_id, "handbook", ["The handbook says so [1]."])
 
     await read(client, hub_id, auth_header(token))
     await read(client, hub_id, auth_header(token), end="answered", page=2, **{"from": "2026-11-01", "to": "2026-11-30"})

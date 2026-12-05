@@ -8,7 +8,8 @@ test moves.
 
 from tests.api import WikiClient, add_user, auth_header, login, run_the_worker, time_passes, wiki_client
 from tests.fakes import FakeExtractor
-from tests.test_index_status import PDF, Hub, _archive_and_bring_back, _hub
+from tests.hubs import HubOverHttp, archive_and_bring_back, hub_with_editor
+from tests.indexing import OOLONG_PDF
 
 READS_UNREADABLE_FILE = (
     "The file could not be read. It may be damaged or protected by a password: "
@@ -20,13 +21,13 @@ READS_UNREADABLE_TEXT = (
 )
 
 
-async def _list(hub: Hub, headers: dict | None = None) -> list[dict]:
+async def _list(hub: HubOverHttp, headers: dict | None = None) -> list[dict]:
     listed = await hub.client.get(f"/hubs/{hub.id}/needs-attention", headers=headers or hub.admin)
     assert listed.status_code == 200, listed.text
     return listed.json()
 
 
-async def _take_off(hub: Hub, version_id: str, headers: dict | None = None):
+async def _take_off(hub: HubOverHttp, version_id: str, headers: dict | None = None):
     return await hub.client.delete(f"/hubs/{hub.id}/needs-attention/{version_id}", headers=headers or hub.admin)
 
 
@@ -35,13 +36,13 @@ def _on_the_list(entries: list[dict]) -> list[tuple[str | None, int]]:
     return [(entry["attachment_name"], entry["version_number"]) for entry in entries]
 
 
-async def _a_page_with_a_failed_save_and_a_failed_upload(client: WikiClient, hub: Hub, extractor: FakeExtractor):
+async def _a_page_with_a_failed_save_and_a_failed_upload(client: WikiClient, hub: HubOverHttp, extractor: FakeExtractor):
     """A page whose second version and the first version of whose attachment `report.pdf` failed."""
     page_id = await hub.create("oolong")
     await run_the_worker(client)
     extractor.fail = True
     await hub.save(page_id, "sencha")
-    report = await hub.upload(page_id, "report.pdf", PDF)
+    report = await hub.upload(page_id, "report.pdf", OOLONG_PDF)
     await run_the_worker(client)
     extractor.fail = False
     return page_id, report
@@ -50,7 +51,7 @@ async def _a_page_with_a_failed_save_and_a_failed_upload(client: WikiClient, hub
 async def test_a_failed_page_save_and_a_failed_upload_are_on_the_list_with_their_facts(sessions):
     extractor = FakeExtractor()
     async with wiki_client(sessions, extractor=extractor) as client:
-        hub = await _hub(client)
+        hub = await hub_with_editor(client)
         page_id = await hub.create("oolong")
         await run_the_worker(client)
         # A version that waits and one that is done are not on the list.
@@ -60,7 +61,7 @@ async def test_a_failed_page_save_and_a_failed_upload_are_on_the_list_with_their
 
         extractor.fail = True
         await hub.save(page_id, "sencha")
-        report = await hub.upload(page_id, "report.pdf", PDF)
+        report = await hub.upload(page_id, "report.pdf", OOLONG_PDF)
         await run_the_worker(client)
 
         [failed_page_version, *_] = await hub.versions(page_id, hub.editor)
@@ -102,13 +103,13 @@ async def test_a_failed_page_save_and_a_failed_upload_are_on_the_list_with_their
 async def test_a_failed_version_overtaken_by_a_newer_save_leaves_the_list(sessions):
     extractor = FakeExtractor()
     async with wiki_client(sessions, extractor=extractor) as client:
-        hub = await _hub(client)
+        hub = await hub_with_editor(client)
         page_id, report = await _a_page_with_a_failed_save_and_a_failed_upload(client, hub, extractor)
         assert set(_on_the_list(await _list(hub))) == {(None, 2), ("report.pdf", 1)}
 
         # Newer versions, still waiting, overtake both.
         await hub.save(page_id, "assam")
-        await hub.upload(page_id, "report.pdf", PDF + b"|assam")
+        await hub.upload(page_id, "report.pdf", OOLONG_PDF + b"|assam")
         assert await _list(hub) == []
         await run_the_worker(client)
         assert await _list(hub) == []
@@ -119,7 +120,7 @@ async def test_a_version_tried_again_leaves_the_list_when_it_becomes_current_and
 ):
     extractor = FakeExtractor()
     async with wiki_client(sessions, extractor=extractor) as client:
-        hub = await _hub(client)
+        hub = await hub_with_editor(client)
         page_id, report = await _a_page_with_a_failed_save_and_a_failed_upload(client, hub, extractor)
         failed_page_version = (await hub.versions(page_id, hub.editor))[0]
         page_try_again = f"/hubs/{hub.id}/pages/{page_id}/versions/{failed_page_version['id']}/try-again"
@@ -146,7 +147,7 @@ async def test_a_version_tried_again_leaves_the_list_when_it_becomes_current_and
 async def test_a_version_taken_off_the_list_stays_failed_and_does_not_return_on_its_own(sessions):
     extractor = FakeExtractor()
     async with wiki_client(sessions, extractor=extractor) as client:
-        hub = await _hub(client)
+        hub = await hub_with_editor(client)
         page_id, report = await _a_page_with_a_failed_save_and_a_failed_upload(client, hub, extractor)
 
         for entry in await _list(hub):
@@ -179,7 +180,7 @@ async def test_a_version_taken_off_the_list_is_failed_not_delayed_so_the_indexin
 ):
     extractor = FakeExtractor()
     async with wiki_client(sessions, extractor=extractor) as client:
-        hub = await _hub(client)
+        hub = await hub_with_editor(client)
         page_id, _ = await _a_page_with_a_failed_save_and_a_failed_upload(client, hub, extractor)
         for entry in await _list(hub):
             assert (await _take_off(hub, entry["version_id"])).status_code == 204
@@ -202,7 +203,7 @@ async def test_a_version_taken_off_the_list_is_failed_not_delayed_so_the_indexin
 async def test_only_a_version_on_the_list_is_taken_off_it(sessions):
     extractor = FakeExtractor()
     async with wiki_client(sessions, extractor=extractor) as client:
-        hub = await _hub(client)
+        hub = await hub_with_editor(client)
         page_id, _ = await _a_page_with_a_failed_save_and_a_failed_upload(client, hub, extractor)
         [failed, done] = await hub.versions(page_id, hub.editor)
         assert (await _take_off(hub, failed["id"])).status_code == 204
@@ -216,7 +217,7 @@ async def test_only_a_version_on_the_list_is_taken_off_it(sessions):
 async def test_the_list_and_taking_off_it_are_refused_to_editors_viewers_and_non_members(sessions):
     extractor = FakeExtractor()
     async with wiki_client(sessions, extractor=extractor) as client:
-        hub = await _hub(client)
+        hub = await hub_with_editor(client)
         await _a_page_with_a_failed_save_and_a_failed_upload(client, hub, extractor)
         [entry, *_] = await _list(hub)
         await add_user(client, "stranger@example.com")
@@ -233,7 +234,7 @@ async def test_the_list_and_taking_off_it_are_refused_to_editors_viewers_and_non
 async def test_the_list_stays_readable_in_an_archived_hub_where_nothing_is_taken_off_it(sessions):
     extractor = FakeExtractor()
     async with wiki_client(sessions, extractor=extractor) as client:
-        hub = await _hub(client)
+        hub = await hub_with_editor(client)
         await _a_page_with_a_failed_save_and_a_failed_upload(client, hub, extractor)
 
         async def while_archived() -> None:
@@ -242,13 +243,13 @@ async def test_the_list_stays_readable_in_an_archived_hub_where_nothing_is_taken
             refused = await _take_off(hub, entries[0]["version_id"])
             assert refused.status_code == 403, refused.text
 
-        await _archive_and_bring_back(hub, while_archived)
+        await archive_and_bring_back(hub, while_archived)
 
 
 async def test_a_failed_version_of_a_deleted_page_is_not_on_the_list(sessions):
     extractor = FakeExtractor()
     async with wiki_client(sessions, extractor=extractor) as client:
-        hub = await _hub(client)
+        hub = await hub_with_editor(client)
         page_id, _ = await _a_page_with_a_failed_save_and_a_failed_upload(client, hub, extractor)
 
         deleted = await client.delete(f"/hubs/{hub.id}/pages/{page_id}", headers=hub.editor)
@@ -260,11 +261,10 @@ async def test_a_failed_version_of_a_deleted_page_is_not_on_the_list(sessions):
 async def test_nobody_is_sent_email_of_a_failed_version(sessions):
     extractor = FakeExtractor()
     async with wiki_client(sessions, extractor=extractor) as client:
-        hub = await _hub(client)
+        hub = await hub_with_editor(client)
         sent_before = len(client.mailer.sent)
         await _a_page_with_a_failed_save_and_a_failed_upload(client, hub, extractor)
         [entry, *_] = await _list(hub)
         assert (await _take_off(hub, entry["version_id"])).status_code == 204
 
         assert len(client.mailer.sent) == sent_before
-

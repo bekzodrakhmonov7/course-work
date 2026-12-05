@@ -9,44 +9,17 @@ from datetime import timedelta
 from uuid import UUID
 
 import pytest
-from sqlalchemy import select
 
 from course_work.models import AiNoticeAcknowledgment
 from course_work.services import ai_notice
-from tests.api import WikiClient, add_first_system_administrator, add_user, auth_header, login, run_the_worker, time_passes
+from tests.ai_notice import ACKNOWLEDGE, NOTICE, acknowledge, acknowledgments, viewer_in_a_hub
+from tests.api import WikiClient, auth_header, run_the_worker, time_passes
+from tests.chat import add_indexed_page, ask, sse_events, start_session
 from tests.hubs import add_member
-from tests.test_chat import add_indexed_page, ask, sse_events, start_session
-from tests.test_question_records import records
+from tests.question_records import PERIOD, records
 
-NOTICE = "/ai-notice"
 # A version past the notice's, as if its wording were changed.
 NEXT = ai_notice.VERSION + 1
-ACKNOWLEDGE = "/ai-notice/acknowledgments"
-PERIOD = "/admin/question-records-period"
-
-
-async def acknowledge(client: WikiClient, token: str):
-    """Press "I understand" on the notice as the caller is shown it now."""
-    shown = (await client.get(NOTICE, headers=auth_header(token))).json()
-    return await client.post(
-        ACKNOWLEDGE, json={"version": shown["version"], "kept_days": shown["kept_days"]}, headers=auth_header(token)
-    )
-
-
-async def acknowledgments(client: WikiClient) -> list[AiNoticeAcknowledgment]:
-    async with client.sessions() as db:
-        return list(await db.scalars(select(AiNoticeAcknowledgment).order_by(AiNoticeAcknowledgment.acknowledged_at)))
-
-
-async def viewer_in_a_hub(client: WikiClient, *, acknowledged: bool) -> tuple[str, str, dict, str]:
-    """A hub with a page, and a viewer of it who acknowledged the notice when added or never did: the hub, the root's
-    token, the viewer and their token."""
-    await add_first_system_administrator(client, "root@example.com")
-    root = await login(client, "root@example.com")
-    hub_id, _ = await add_indexed_page(client, root, "Handbook", "handbook text")
-    viewer = await add_user(client, "viewer@example.com", acknowledged=acknowledged)
-    await add_member(client, root, hub_id, viewer["id"], "viewer")
-    return hub_id, root, viewer, await login(client, "viewer@example.com")
 
 
 async def test_a_question_of_a_user_who_never_acknowledged_the_notice_is_refused_and_leaves_no_record(

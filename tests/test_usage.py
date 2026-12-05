@@ -16,8 +16,8 @@ from tests.api import (
     signed_in,
     time_passes,
 )
+from tests.chat import add_indexed_page, ask, start_session
 from tests.hubs import add_member, create_hub, remove_member
-from tests.test_chat import add_indexed_page, ask, start_session
 
 # The test clock starts at 09:30 UTC on 2026-11-17.
 NOVEMBER_17 = {"from": "2026-11-17T00:00:00Z", "to": "2026-11-18T00:00:00Z"}

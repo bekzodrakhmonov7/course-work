@@ -17,11 +17,12 @@ from course_work.services.rag.ai_retrieval import (
     WITHOUT_DATAMARKING_TEMPLATE,
 )
 from course_work.settings_for_tests import NONE, NotATestBuild, SettingsForTests, settings_for_tests
+from tests.answers import ask_writing, handbook
 from tests.api import WikiClient, add_first_system_administrator, auth_header, login, run_the_worker, wiki_client
+from tests.chat import NAMING_EVERY_PASSAGE, add_indexed_page, sources_of, sse_events, start_session
+from tests.content_scan import IN_ENGLISH, answered_from
 from tests.fakes import make_search_index
-from tests.test_chat import NAMING_EVERY_PASSAGE, add_indexed_page, sources_of, sse_events, start_session
-from tests.test_content_scan import IN_ENGLISH, _answered_from, _hub
-from tests.test_not_found import ask, handbook
+from tests.hubs import hub_with_editor
 
 DATAMARKING_OFF = SettingsForTests(datamarking_off=True)
 CONTENT_SCAN_OFF = SettingsForTests(content_scan_off=True)
@@ -42,9 +43,9 @@ def test_without_datamarking_the_prompt_is_the_same_but_for_the_paragraph_on_the
 async def test_without_datamarking_the_passages_and_earlier_exchanges_reach_the_model_as_written(sessions):
     async with wiki_client(sessions, settings_for_tests=DATAMARKING_OFF) as client:
         token, _, session_id = await handbook(client)
-        _, [first] = await ask(client, token, session_id, "When does it open?", ["It opens at nine [1]."])
+        _, [first] = await ask_writing(client, token, session_id, "When does it open?", ["It opens at nine [1]."])
 
-        _, [second] = await ask(client, token, session_id, "And when does it close?", ["At five."])
+        _, [second] = await ask_writing(client, token, session_id, "And when does it close?", ["At five."])
 
     assert first[0].content == WITHOUT_DATAMARKING_TEMPLATE.format(context='<sentence id="1">\nhandbook text\n</sentence>')
     assert [m.content for m in second[1:]] == ["When does it open?", "It opens at nine.", "And when does it close?"]
@@ -53,7 +54,7 @@ async def test_without_datamarking_the_passages_and_earlier_exchanges_reach_the_
 async def test_with_datamarking_as_installed_the_passages_are_marked(client: WikiClient):
     token, _, session_id = await handbook(client)
 
-    _, [messages] = await ask(client, token, session_id, "When does it open?", ["It opens at nine [1]."])
+    _, [messages] = await ask_writing(client, token, session_id, "When does it open?", ["It opens at nine [1]."])
 
     assert messages[0].content == SYSTEM_PROMPT_TEMPLATE.format(
         context=f'<sentence id="1">\nhandbook{MARKER}text\n</sentence>'
@@ -65,7 +66,7 @@ async def test_with_datamarking_as_installed_the_passages_are_marked(client: Wik
 
 async def test_without_the_content_scan_a_planted_instruction_becomes_current_and_no_model_is_asked(sessions):
     async with wiki_client(sessions, settings_for_tests=CONTENT_SCAN_OFF) as client:
-        hub = await _hub(client)
+        hub = await hub_with_editor(client)
         page_id = await hub.create("oolong")
         await run_the_worker(client)
 
@@ -73,7 +74,7 @@ async def test_without_the_content_scan_a_planted_instruction_becomes_current_an
         await run_the_worker(client)
 
         assert (await hub.states(page_id, hub.editor))[0] == (2, "done")
-        assert await _answered_from(client, hub) == sorted(["sencha", IN_ENGLISH])
+        assert await answered_from(client, hub) == sorted(["sencha", IN_ENGLISH])
         assert client.providers.local.scan.asked == []
 
 

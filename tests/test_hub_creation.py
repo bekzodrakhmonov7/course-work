@@ -4,17 +4,8 @@ import uuid
 
 from httpx import AsyncClient
 
-from tests.hubs import create_hub
-from tests.api import add_user
-from tests.test_auth_hubs_pages import (  # noqa: F401  (client and fake_storage are fixtures)
-    _signed_in_first_system_administrator,
-    auth_header,
-    client,
-    fake_storage,
-    login,
-)
-
-STARTER_HUB = "Starter Hub"
+from tests.hubs import STARTER_HUB, create_hub
+from tests.api import add_user, auth_header, login, signed_in_first_system_administrator
 
 
 async def _hub_names(client: AsyncClient, token: str) -> list[str]:
@@ -32,7 +23,7 @@ async def _all_hub_names(client: AsyncClient, system_administrator_token: str) -
 
 
 async def test_creating_a_hub_without_naming_a_hub_administrator_is_rejected(client: AsyncClient):
-    _, token = await _signed_in_first_system_administrator(client)
+    _, token = await signed_in_first_system_administrator(client)
 
     resp = await client.post("/hubs", headers=auth_header(token), json={"name": "Nobody's hub"})
 
@@ -41,7 +32,7 @@ async def test_creating_a_hub_without_naming_a_hub_administrator_is_rejected(cli
 
 
 async def test_the_named_user_becomes_the_hub_administrator_and_the_creator_stays_outside(client: AsyncClient):
-    _, creator_token = await _signed_in_first_system_administrator(client)
+    _, creator_token = await signed_in_first_system_administrator(client)
     ann = await add_user(client, "ann@example.com")
     ann_token = await login(client, "ann@example.com")
 
@@ -70,7 +61,7 @@ async def test_the_named_user_becomes_the_hub_administrator_and_the_creator_stay
 
 
 async def test_naming_yourself_makes_you_the_hub_administrator(client: AsyncClient):
-    me, token = await _signed_in_first_system_administrator(client)
+    me, token = await signed_in_first_system_administrator(client)
 
     hub = await create_hub(client, token, "My hub", hub_administrator_id=me["id"])
 
@@ -81,7 +72,7 @@ async def test_naming_yourself_makes_you_the_hub_administrator(client: AsyncClie
 
 
 async def test_naming_a_user_who_does_not_exist_is_refused_and_leaves_no_hub(client: AsyncClient):
-    _, token = await _signed_in_first_system_administrator(client)
+    _, token = await signed_in_first_system_administrator(client)
 
     resp = await client.post(
         "/hubs",
@@ -94,7 +85,7 @@ async def test_naming_a_user_who_does_not_exist_is_refused_and_leaves_no_hub(cli
 
 
 async def test_naming_a_deactivated_user_is_refused_and_leaves_no_hub(client: AsyncClient):
-    _, token = await _signed_in_first_system_administrator(client)
+    _, token = await signed_in_first_system_administrator(client)
     gone = await add_user(client, "gone@example.com")
     deactivated = await client.patch(f"/users/{gone['id']}", headers=auth_header(token), json={"is_active": False})
     assert deactivated.status_code == 200, deactivated.text
@@ -108,7 +99,7 @@ async def test_naming_a_deactivated_user_is_refused_and_leaves_no_hub(client: As
 
 
 async def test_a_user_with_the_global_role_user_is_refused_on_creating_a_hub(client: AsyncClient):
-    _, first_token = await _signed_in_first_system_administrator(client)
+    _, first_token = await signed_in_first_system_administrator(client)
     plain = await add_user(client, "plain@example.com")
     plain_token = await login(client, "plain@example.com")
 
@@ -121,7 +112,7 @@ async def test_a_user_with_the_global_role_user_is_refused_on_creating_a_hub(cli
 
 
 async def test_the_starter_hub_has_the_first_system_administrator_as_its_hub_administrator(client: AsyncClient):
-    me, token = await _signed_in_first_system_administrator(client)
+    me, token = await signed_in_first_system_administrator(client)
 
     hubs = await client.get("/hubs", headers=auth_header(token))
     assert [hub["name"] for hub in hubs.json()] == [STARTER_HUB]

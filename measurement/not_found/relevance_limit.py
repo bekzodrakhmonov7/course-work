@@ -78,7 +78,7 @@ def report(results: list[tuple[Question, float | None]], candidates: tuple[float
 
 async def _measure(model, questions: list[Question]) -> list[tuple[Question, float | None]]:
     """Each of `questions` with the best score of the sentences found for it, as for the first question of a chat
-    session (`stream_chat_response`); None when none was found."""
+    session (`answer_question`); None when none was found."""
     count = get_settings().sentences_given
     async with indexed_corpus(model, SCRATCH_DATABASE) as (index, model_giver, _, hub, _):
         reranking = model_giver.reranking_model().model

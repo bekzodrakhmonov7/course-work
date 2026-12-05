@@ -8,32 +8,20 @@ import re
 
 from sqlalchemy import text
 
-from tests.api import LOCKED_OUT, PASSWORD, WRONG_PASSWORD, WikiClient, add_user, auth_header, from_elsewhere, security_events, session_token_in, signed_in
-from tests.test_two_step_sign_in import (
+from tests.api import LOCKED_OUT, PASSWORD, WRONG_PASSWORD, add_user, auth_header, security_events, session_token_in, signed_in
+from tests.two_step import (
     CODE_NEEDED,
     WRONG_CODE,
     a_wrong_code,
-    begin_set_up,
+    add_user_with_recovery_codes,
     code_of,
     complete_set_up,
+    new_recovery_codes,
     sign_in,
 )
 
 # Well-formed, and nobody's.
 NOT_A_RECOVERY_CODE = "AAAA-AAAA-AAAA-AAAA"
-
-
-async def add_user_with_recovery_codes(client: WikiClient, email: str) -> tuple[dict, str, list[str]]:
-    """Store a user and set up their authenticator over HTTP: their session's header, the secret, the recovery codes.
-
-    The clock then moves one step on, past the code set-up spent.
-    """
-    header = await signed_in(client, await add_user(client, email))
-    secret = (await begin_set_up(client, header)).json()["secret"]
-    completed = await complete_set_up(client, header, code_of(client, secret))
-    assert completed.status_code == 200, completed.text
-    client.clock.pass_(seconds=30)
-    return header, secret, completed.json()["recovery_codes"]
 
 
 async def test_completing_set_up_returns_ten_recovery_codes_and_no_later_request_returns_them_again(client):
@@ -172,13 +160,6 @@ async def test_a_recovery_code_is_its_own_users_only(client):
 
 
 # A new set
-
-
-async def new_recovery_codes(client: WikiClient, header: dict, code: str, password: str = PASSWORD):
-    async with from_elsewhere(client) as someone:
-        return await someone.post(
-            "/auth/authenticator/recovery-codes", json={"password": password, "code": code}, headers=header
-        )
 
 
 async def test_a_new_set_takes_the_password_and_a_code_and_then_the_old_codes_fail_and_the_new_ones_work(client, mailer):

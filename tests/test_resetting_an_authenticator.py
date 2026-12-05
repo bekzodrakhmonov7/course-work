@@ -6,14 +6,19 @@ Over the HTTP API, as tests/test_two_step_sign_in.py, whose helpers these tests 
 from uuid import uuid4
 
 from tests.api import WikiClient, add_system_administrator, add_user, auth_header, security_events, session_token_in, signed_in
-from tests.test_recovery_codes import add_user_with_recovery_codes
-from tests.test_remembered_browsers import sign_in as sign_in_from_browser
-from tests.test_two_step_sign_in import CODE_NEEDED, WRONG_CODE, begin_set_up, code_of, complete_set_up, sign_in
-from tests.test_two_step_sign_in_requirement import (
+from tests.two_step import (
+    CODE_NEEDED,
     SET_UP_DUE,
+    WRONG_CODE,
     add_system_administrator_with_authenticator,
+    add_user_with_recovery_codes,
+    begin_set_up,
+    code_of,
+    complete_set_up,
     me,
     require_of_everyone,
+    sign_in,
+    sign_in_from_browser,
 )
 
 

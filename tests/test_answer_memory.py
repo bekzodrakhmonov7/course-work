@@ -4,20 +4,23 @@ key is the question as a gap normalises it, the hub, the answering, reranking an
 and the passage versions given; search runs on every question, so a changed page gives a new key and nothing needs
 clearing. Only an answer that ended answered is remembered, and no longer than question records are kept.
 
-Asked over HTTP, with the fake models of `test_answers_built_from_quotes`.
+Asked of the module that answers a question (`tests/answers.answered`), with the fake models of
+`test_answers_built_from_quotes`.
 """
 
+from dataclasses import replace
 from datetime import timedelta
 
 from sqlalchemy import func, select
 
 from course_work.models import AnswerMemoryEntry
-from course_work.routers import chat
+from course_work.services.rag import answering
 from course_work.services.question_records import remove_past_their_time
+from course_work.services.rag.answering import Done, Event
+from tests.answers import answered_writing, handbook_with_page, ranked, session_of, told
 from tests.api import WikiClient, auth_header, run_the_worker
-from tests.test_answers_built_from_quotes import ask, handbook, ranked, session_of, shown
-from tests.test_chat import add_indexed_page, start_session
-from tests.test_not_found import records
+from tests.chat import add_indexed_page, start_session
+from tests.question_records import records
 
 POLICY = "Staff must not share the door code. Visitors may park in the yard. Leave is 10 days a year."
 WRITTEN = ["The door code is not to be shared [1]. Leave is 14 days [3]."]
@@ -26,22 +29,22 @@ WRITTEN = ["The door code is not to be shared [1]. Leave is 14 days [3]."]
 async def asked_once(client: WikiClient):
     """A hub of `POLICY` whose first question "Door code?" was answered, its second sentence removed by the number
     rule; (token, hub, page, the events of that answer)."""
-    token, hub_id, page_id, session_id = await handbook(client, POLICY)
+    token, hub_id, page_id, session_id = await handbook_with_page(client, POLICY)
     ranked(client, "Staff must not share the door code.", "Visitors may park in the yard.", "Leave is 10 days a year.")
-    events, _ = await ask(client, token, session_id, "Door code?", WRITTEN)
-    assert [e["type"] for e in events] == ["sentence", "removed", "done"]
+    events, _ = await answered_writing(client, session_id, "Door code?", WRITTEN)
+    assert [kind for kind, _ in told(events)] == ["sentence", "removed", "done"]
     return token, hub_id, page_id, events
 
 
 async def ask_first(client: WikiClient, token: str, hub_id: str, question: str = "Door code?"):
     """`question` as the first of a new chat session; its events, what the answering model was given and the session."""
     session_id = await start_session(client, token, hub_id)
-    events, given = await ask(client, token, session_id, question, ["Something else entirely [1]."])
+    events, given = await answered_writing(client, session_id, question, ["Something else entirely [1]."])
     return events, given, session_id
 
 
-def without_ids(events: list[dict]) -> list[dict]:
-    return [{k: v for k, v in e.items() if k != "message_id"} for e in events]
+def without_ids(events: list[Event]) -> list[Event]:
+    return [replace(e, message_id=None) if isinstance(e, Done) else e for e in events]
 
 
 async def entries(client: WikiClient) -> int:
@@ -139,7 +142,7 @@ async def test_another_checking_model_is_not_served_from_memory(client: WikiClie
 
 async def test_another_prompt_version_is_not_served_from_memory(client: WikiClient, monkeypatch):
     token, hub_id, _, _ = await asked_once(client)
-    monkeypatch.setattr(chat, "PROMPT_VERSION", chat.PROMPT_VERSION + 1)
+    monkeypatch.setattr(answering, "PROMPT_VERSION", answering.PROMPT_VERSION + 1)
 
     _, given, _ = await ask_first(client, token, hub_id)
 
@@ -157,7 +160,9 @@ async def test_once_the_page_is_edited_the_answer_is_made_anew(client: WikiClien
     events, given, _ = await ask_first(client, token, hub_id)
 
     assert len(given) == 1
-    assert shown(events)[0] == ("sentence", "Something else entirely.", [1], [(1, "Staff must not share the door code.")])
+    [sentence, *_] = events
+    assert (sentence.content, sentence.quote_numbers) == ("Something else entirely.", [1])
+    assert [(q.number, q.content) for q in sentence.quotes] == [(1, "Staff must not share the door code.")]
     # The new answer is remembered in turn.
     _, given, _ = await ask_first(client, token, hub_id)
     assert given == []
@@ -169,9 +174,9 @@ async def test_once_the_page_is_edited_the_answer_is_made_anew(client: WikiClien
 async def test_a_follow_up_question_is_neither_served_from_memory_nor_remembered(client: WikiClient):
     token, hub_id, _, _ = await asked_once(client)
     session_id = await start_session(client, token, hub_id)
-    await ask(client, token, session_id, "Parking?", ["Visitors may park [2]."])
+    await answered_writing(client, session_id, "Parking?", ["Visitors may park [2]."])
 
-    _, given = await ask(client, token, session_id, "Door code?", ["Something else [1]."])
+    _, given = await answered_writing(client, session_id, "Door code?", ["Something else [1]."])
 
     assert len(given) == 1
     assert (await records(client))[-1].from_memory is False
@@ -179,9 +184,9 @@ async def test_a_follow_up_question_is_neither_served_from_memory_nor_remembered
 
 
 async def test_an_answer_not_found_is_not_remembered(client: WikiClient):
-    token, hub_id, _, session_id = await handbook(client, POLICY)
+    token, hub_id, _, session_id = await handbook_with_page(client, POLICY)
     ranked(client, "Staff must not share the door code.")
-    await ask(client, token, session_id, "Door code?", ["The documentation does not say."])
+    await answered_writing(client, session_id, "Door code?", ["The documentation does not say."])
 
     _, given, _ = await ask_first(client, token, hub_id)
 
@@ -190,11 +195,11 @@ async def test_an_answer_not_found_is_not_remembered(client: WikiClient):
 
 
 async def test_an_answer_given_as_quotes_alone_without_the_checking_model_is_not_remembered(client: WikiClient):
-    token, hub_id, _, session_id = await handbook(client, POLICY)
+    token, hub_id, _, session_id = await handbook_with_page(client, POLICY)
     ranked(client, "Staff must not share the door code.")
     client.providers.checking.unreachable = True
-    events, _ = await ask(client, token, session_id, "Door code?", ["Keep the code [1]."])
-    assert [e["type"] for e in events] == ["unchecked", "done"]
+    events, _ = await answered_writing(client, session_id, "Door code?", ["Keep the code [1]."])
+    assert [kind for kind, _ in told(events)] == ["unchecked", "done"]
     client.providers.checking.unreachable = False
 
     _, given, _ = await ask_first(client, token, hub_id)
@@ -203,7 +208,7 @@ async def test_an_answer_given_as_quotes_alone_without_the_checking_model_is_not
 
 
 async def test_a_failed_answer_is_not_remembered(client: WikiClient):
-    token, hub_id, _, session_id = await handbook(client, POLICY)
+    token, hub_id, _, session_id = await handbook_with_page(client, POLICY)
     ranked(client, "Staff must not share the door code.")
     client.providers.local.answering.fail = True
     resp = await client.post(

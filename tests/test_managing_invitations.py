@@ -8,14 +8,10 @@ from httpx import AsyncClient
 from course_work.models import Hub, HubMembership, HubRole
 from tests.api import PASSWORD, add_system_administrator, add_user, auth_header, session_token_in, signed_in, time_passes, token_in
 from tests.fakes import RecordingMailer
+from tests.invitations import NOT_VALID
 
 # START in the comments below is where the shared client's clock stands at first: 17 November 2026, 09:30 UTC.
 
-# What every refused link is answered with, whatever made it unusable.
-NOT_VALID = {
-    "detail": "This invitation is no longer valid. Ask a system administrator for a new one",
-    "code": "invitation_not_valid",
-}
 
 ALREADY_INVITED = "This email address already has an invitation. Send it again instead of inviting anew"
 
@@ -315,4 +311,3 @@ async def test_inviting_an_address_with_a_pending_or_expired_invitation_points_t
     assert [answer.status_code for answer in answers] == [409, 409]
     assert [answer.json() for answer in answers] == [{"detail": ALREADY_INVITED}, {"detail": ALREADY_INVITED}]
     assert len(mailer.sent) == 2
-

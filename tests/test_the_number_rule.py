@@ -6,9 +6,9 @@ Asked over HTTP, with the fake answering and reranking models of `test_answers_b
 
 import pytest
 
+from tests.answers import ask_writing_keeping_the_model, handbook_with_page, ranked, session_of, shown
 from tests.api import WikiClient
-from tests.test_answers_built_from_quotes import ask, handbook, ranked, session_of, shown
-from tests.test_not_found import records
+from tests.question_records import records
 
 POLICY = "Leave is 10 days a year. Invoices are coded INV-2024. The bonus is 5% from 2026-03-01."
 LT_POLICY = "Atostogos – 20 darbo dienų per metus. Sąskaitos žymimos SF-2024. Premija – 7 % nuo 2026 m. kovo 1 d."
@@ -17,10 +17,10 @@ LT_POLICY = "Atostogos – 20 darbo dienų per metus. Sąskaitos žymimos SF-202
 async def test_a_sentence_with_a_number_its_quotes_do_not_hold_is_removed_and_its_quotes_stand_alone(
     client: WikiClient,
 ):
-    token, _, _, session_id = await handbook(client, POLICY)
+    token, _, _, session_id = await handbook_with_page(client, POLICY)
     ranked(client, "Leave is 10 days a year.")
 
-    events, _ = await ask(client, token, session_id, "Leave?", ["You get 14 days of leave [1]."])
+    events, _ = await ask_writing_keeping_the_model(client, token, session_id, "Leave?", ["You get 14 days of leave [1]."])
 
     assert shown(events)[:-1] == [("removed", [(1, "Leave is 10 days a year.")])]
     assert events[0].get("content") is None and "reason" not in events[0]
@@ -53,10 +53,10 @@ async def test_a_sentence_with_a_number_its_quotes_do_not_hold_is_removed_and_it
 async def test_codes_dates_and_percentages_must_stand_spelled_the_same_in_the_quotes(
     client: WikiClient, text: str, quote: str, sentence: str, kept: bool
 ):
-    token, _, _, session_id = await handbook(client, text)
+    token, _, _, session_id = await handbook_with_page(client, text)
     ranked(client, quote)
 
-    events, _ = await ask(client, token, session_id, "?", [sentence])
+    events, _ = await ask_writing_keeping_the_model(client, token, session_id, "?", [sentence])
 
     assert [e["type"] for e in events] == ["sentence" if kept else "removed", "done"]
 
@@ -64,10 +64,10 @@ async def test_codes_dates_and_percentages_must_stand_spelled_the_same_in_the_qu
 async def test_the_numbers_of_every_quote_named_count_and_quote_numbers_are_not_numbers_of_the_sentence(
     client: WikiClient,
 ):
-    token, _, _, session_id = await handbook(client, POLICY)
+    token, _, _, session_id = await handbook_with_page(client, POLICY)
     ranked(client, "Leave is 10 days a year.", "Invoices are coded INV-2024.")
 
-    events, _ = await ask(client, token, session_id, "?", ["Take 10 days and code it INV-2024 [1][2]."])
+    events, _ = await ask_writing_keeping_the_model(client, token, session_id, "?", ["Take 10 days and code it INV-2024 [1][2]."])
 
     assert shown(events)[:-1] == [
         (
@@ -80,10 +80,10 @@ async def test_the_numbers_of_every_quote_named_count_and_quote_numbers_are_not_
 
 
 async def test_a_quote_is_shown_once_whether_its_sentence_was_kept_or_removed(client: WikiClient):
-    token, _, _, session_id = await handbook(client, POLICY)
+    token, _, _, session_id = await handbook_with_page(client, POLICY)
     ranked(client, "Leave is 10 days a year.", "Invoices are coded INV-2024.")
 
-    events, _ = await ask(
+    events, _ = await ask_writing_keeping_the_model(
         client,
         token,
         session_id,
@@ -107,10 +107,10 @@ async def test_a_quote_is_shown_once_whether_its_sentence_was_kept_or_removed(cl
 
 
 async def test_an_answer_whose_every_sentence_was_removed_is_answered_by_its_quotes(client: WikiClient):
-    token, _, _, session_id = await handbook(client, POLICY)
+    token, _, _, session_id = await handbook_with_page(client, POLICY)
     ranked(client, "Leave is 10 days a year.", "Invoices are coded INV-2024.")
 
-    events, _ = await ask(client, token, session_id, "?", ["Leave is 12 days [1]. Code INV-2023 [2]."])
+    events, _ = await ask_writing_keeping_the_model(client, token, session_id, "?", ["Leave is 12 days [1]. Code INV-2023 [2]."])
 
     assert [e["type"] for e in events] == ["removed", "removed", "done"]
     assert events[-1]["grounded"] is True
@@ -130,10 +130,10 @@ async def test_an_answer_whose_every_sentence_was_removed_is_answered_by_its_quo
 
 
 async def test_a_removed_sentence_keeps_its_place_among_the_answers_parts_without_its_text(client: WikiClient):
-    token, _, _, session_id = await handbook(client, POLICY)
+    token, _, _, session_id = await handbook_with_page(client, POLICY)
     ranked(client, "Leave is 10 days a year.", "Invoices are coded INV-2024.")
 
-    await ask(client, token, session_id, "?", ["Code INV-2024 [2]. Leave is 14 days [1]."])
+    await ask_writing_keeping_the_model(client, token, session_id, "?", ["Code INV-2024 [2]. Leave is 14 days [1]."])
 
     [_, answer] = (await session_of(client, token, session_id))["messages"]
     assert answer["content"] == "Code INV-2024."
