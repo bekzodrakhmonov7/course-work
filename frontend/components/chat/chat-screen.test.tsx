@@ -12,6 +12,14 @@ import {
   quotedAnswer,
   type FakeApi,
 } from "@/lib/api/fake";
+import {
+  AI_NOTICE_CHANGED,
+  AI_NOTICE_NOT_ACKNOWLEDGED,
+  ADDRESS_RATE,
+  ApiError,
+  limitRefusal,
+  QUESTION_RATE,
+} from "@/lib/api/errors";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
 import { HUB_CHECK_MS, WikiProviders, WikiSidebar } from "@/components/shell";
 import HubLayout from "@/app/(wiki)/hubs/[hubId]/layout";
@@ -61,7 +69,7 @@ function renderChat({
 }: {
   archived: boolean;
   open: boolean;
-  /** Whether the hub is without its embedding model: the cloud provider that indexes it is switched off. */
+  /** Whether the server serves the hub as without its embedding model. */
   withoutEmbeddingModel?: boolean;
   storedSources?: ChatMessagePublic["sources"];
   /** The model label stored with the answer. */
@@ -79,7 +87,11 @@ function renderChat({
   /** The hub's model policy; under "local only" it is indexed by the default embedding model. */
   policy?: ModelPolicy;
 }) {
-  const hub = fakeHub({ name: "Docs", archived_at: archived ? ARCHIVED_AT : null });
+  const hub = fakeHub({
+    name: "Docs",
+    archived_at: archived ? ARCHIVED_AT : null,
+    without_embedding_model: withoutEmbeddingModel,
+  });
   const { api, user } = signedInFakeApi({ hubs: [hub], questionRecordsKeptDays: keptDays });
   if (!acknowledged) api.state.aiNoticeNotAcknowledgedBy.push(user.id);
   if (questionMaxChars !== undefined) api.state.questionMaxChars = questionMaxChars;
@@ -97,9 +109,6 @@ function renderChat({
       throw new Error("network down");
     };
   }
-  api.state.providers = [
-    { name: "cloud", location: "cloud", models: [], switched_on: !withoutEmbeddingModel, hubs: { answering: 0, embedding: 1 } },
-  ];
   api.state.hubModels[hub.id] =
     policy === "local_only"
       ? fakeHubModels({ policy })
@@ -192,10 +201,15 @@ async function ask(question: string) {
 const WITHOUT_EMBEDDING_MODEL_NOTE =
   "This hub's search is unavailable, so no question can be asked in it now. A system administrator can restore it.";
 
-/** The cloud provider that indexes the hub switched on or off, as a system administrator does. */
-const switchCloud = (api: FakeApi, on: boolean) => {
-  api.state.providers[0].switched_on = on;
+/** The hub served from now on as without its embedding model or with it again, as after a provider is switched. */
+const serveWithoutEmbeddingModel = (api: FakeApi, without: boolean) => {
+  api.state.hubs[0].without_embedding_model = without;
 };
+
+/** The server's refusal of a question from a user whose acknowledgment does not cover the AI notice as it is now. */
+const NOT_ACKNOWLEDGED = new ApiError('Read the AI notice and press "I understand" before you ask.', 403, undefined, {
+  code: AI_NOTICE_NOT_ACKNOWLEDGED,
+});
 
 describe("ChatScreen", () => {
   it("takes a question in a hub that is not archived", async () => {
@@ -770,7 +784,7 @@ describe("ChatScreen", () => {
       const { api } = renderChat({ archived: false, open: true, withoutEmbeddingModel: true });
       await screen.findByText(WITHOUT_EMBEDDING_MODEL_NOTE);
 
-      switchCloud(api, true);
+      serveWithoutEmbeddingModel(api, false);
       act(() => vi.advanceTimersByTime(HUB_CHECK_MS));
 
       expect(await screen.findByPlaceholderText("Ask anything...")).toBeTruthy();
@@ -784,7 +798,8 @@ describe("ChatScreen", () => {
     const { api } = renderChat({ archived: false, open: true });
     const box = await questionBox();
     fireEvent.change(box, { target: { value: "And a page?" } });
-    switchCloud(api, false);
+    serveWithoutEmbeddingModel(api, true);
+    api.refuse("chat.sendMessage", new ApiError(HUB_WITHOUT_EMBEDDING_MODEL, 403));
 
     fireEvent.keyDown(box, { key: "Enter" });
 
@@ -812,7 +827,7 @@ describe("ChatScreen", () => {
 
     it("says in the error banner why and until when, in the person's own time, and leaves the question in the box", async () => {
       const { api } = renderChat({ archived: false, open: true });
-      api.state.refusedByAddressRateUntil = "2026-11-22T12:05:00Z";
+      api.refuse("chat.sendMessage", limitRefusal(ADDRESS_RATE, "2026-11-22T12:05:00Z"));
 
       await ask("How do I join a hub?");
 
@@ -822,7 +837,7 @@ describe("ChatScreen", () => {
 
     it("by questions per minute says how many were asked and when to ask again, in the person's own time", async () => {
       const { api } = renderChat({ archived: false, open: true });
-      api.state.refusedByQuestionRateUntil = "2026-11-22T12:05:00Z";
+      api.refuse("chat.sendMessage", limitRefusal(QUESTION_RATE, "2026-11-22T12:05:00Z", "", { questions: 20 }));
 
       await ask("How do I join a hub?");
 
@@ -837,7 +852,7 @@ describe("ChatScreen", () => {
       ["hub_daily_tokens", "This hub has used today's allowance of the assistant. You can ask again at 02:00 tomorrow."],
     ] as const)("by %s says the allowance is used and that one may ask again tomorrow, in the person's own time", async (code, sentence) => {
       const { api } = renderChat({ archived: false, open: true });
-      api.state.refusedByDailyTokens = { code, until: "2026-11-23T00:00:00Z" };
+      api.refuse("chat.sendMessage", limitRefusal(code, "2026-11-23T00:00:00Z"));
 
       await ask("How do I join a hub?");
 
@@ -950,6 +965,7 @@ describe("ChatScreen", () => {
       // A system administrator changes the period: the acknowledgment made before no longer covers the notice.
       api.state.questionRecordsKeptDays = 30;
       api.state.aiNoticeNotAcknowledgedBy.push(user.id);
+      api.refuse("chat.sendMessage", NOT_ACKNOWLEDGED);
 
       await ask("What is a team?");
 
@@ -957,6 +973,7 @@ describe("ChatScreen", () => {
       expect(within(notice).getByText(/kept as a record for 30 days/)).toBeTruthy();
       expect((screen.getByPlaceholderText("Ask anything...") as HTMLTextAreaElement).disabled).toBe(true);
 
+      api.allow("chat.sendMessage");
       api.state.chatReplies = quotedAnswer([["Hubs are teams.", [1], [fakeQuote(1, "A hub is a team.")]]]);
       fireEvent.click(within(notice).getByRole("button", { name: "I understand" }));
       await waitFor(() => expect(screen.queryByRole("region", { name: "Before you ask" })).toBeNull());
@@ -969,11 +986,16 @@ describe("ChatScreen", () => {
       const shown = await screen.findByRole("region", { name: "Before you ask" });
       expect(within(shown).getByText(/kept as a record for 365 days/)).toBeTruthy();
       api.state.questionRecordsKeptDays = 30;
+      const changed = new ApiError("The AI notice has changed since it was shown. Read it again.", 409, undefined, {
+        code: AI_NOTICE_CHANGED,
+      });
+      api.refuse("aiNotice.acknowledge", changed);
 
       fireEvent.click(within(shown).getByRole("button", { name: "I understand" }));
 
       expect(await screen.findByText(/kept as a record for 30 days/)).toBeTruthy();
       expect((screen.getByPlaceholderText("Ask anything...") as HTMLTextAreaElement).disabled).toBe(true);
+      api.allow("aiNotice.acknowledge");
       fireEvent.click(screen.getByRole("button", { name: "I understand" }));
       await waitFor(() => expect(screen.queryByRole("region", { name: "Before you ask" })).toBeNull());
       await questionBox();
@@ -1056,6 +1078,7 @@ describe("ChatScreen", () => {
       const { api, user } = renderChat({ archived: false, open: true });
       await questionBox();
       api.state.aiNoticeNotAcknowledgedBy.push(user.id);
+      api.refuse("chat.sendMessage", NOT_ACKNOWLEDGED);
       const read = api.aiNotice.read;
       let finishReading!: () => void;
       const held = new Promise<void>((resolve) => (finishReading = resolve));

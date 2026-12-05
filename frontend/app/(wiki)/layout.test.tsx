@@ -2,6 +2,7 @@ import "@/test/dialog-polyfills";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen } from "@testing-library/react";
 import { createFakeApi, fakeHub, fakeUser } from "@/lib/api/fake";
+import { ApiError } from "@/lib/api/errors";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
 import WikiShellLayout from "./layout";
 
@@ -55,7 +56,7 @@ describe("the shell", () => {
     fireEvent.click(await screen.findByRole("button", { name: BEGIN }));
     expect(await screen.findByRole("img", { name: "QR code for your authenticator app" })).toBeTruthy();
     expect(screen.getByText(api.state.authenticatorSecret)).toBeTruthy();
-    fireEvent.change(screen.getByLabelText("Code"), { target: { value: api.state.authenticatorCode } });
+    fireEvent.change(screen.getByLabelText("Code"), { target: { value: "123456" } });
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
 
     const codes = await screen.findByRole("list", { name: "Recovery codes" });
@@ -80,7 +81,7 @@ describe("the shell", () => {
     const { api, nina } = renderWithSetUpSession();
 
     fireEvent.click(await screen.findByRole("button", { name: BEGIN }));
-    fireEvent.change(await screen.findByLabelText("Code"), { target: { value: api.state.authenticatorCode } });
+    fireEvent.change(await screen.findByLabelText("Code"), { target: { value: "123456" } });
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
     await screen.findByRole("list", { name: "Recovery codes" });
     expect(screen.queryByText("the page")).toBeNull();
@@ -96,7 +97,11 @@ describe("the shell", () => {
   });
 
   it("says that a first code is wrong and stays in set-up", async () => {
-    const { nina } = renderWithSetUpSession();
+    const { api, nina } = renderWithSetUpSession();
+    api.refuse(
+      "auth.completeAuthenticatorSetUp",
+      new ApiError("That code is not correct.", 400, undefined, { code: "wrong_code" })
+    );
 
     fireEvent.click(await screen.findByRole("button", { name: BEGIN }));
     fireEvent.change(await screen.findByLabelText("Code"), { target: { value: "000000" } });
@@ -109,48 +114,30 @@ describe("the shell", () => {
 
   describe("the notice of delayed indexing", () => {
     const NOTICE = "Indexing has been delayed for longer than 15 minutes.";
-    const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
-    /** The shell as a user with global role `role` sees it, in a wiki whose hub Tea was delayed `minutes` ago. */
-    function renderDelayedFor(minutes: number | null, role: "admin" | "user" = "admin") {
+    /** The shell as a user with global role `role` sees it, the indexing overview saying whether the notice is due. */
+    function renderDelayedTooLong(delayedTooLong: boolean, role: "admin" | "user" = "admin") {
       const tea = fakeHub({ name: "Tea" });
-      const delayed = {
-        waiting: 1,
-        delayed: 1,
-        delay_reasons: [{ reason: "embedding provider failed (ConnectionError)", versions: 1 }],
-        oldest_delayed_saved_at: minutes === null ? null : minutesAgo(minutes),
-        rebuild: null,
-      };
-      const { api } = signedInFakeApi({
-        currentUser: fakeUser({ role }),
-        hubs: [tea],
-        indexing: minutes === null ? {} : { [tea.id]: delayed },
-      });
+      const { api } = signedInFakeApi({ currentUser: fakeUser({ role }), hubs: [tea], delayedTooLong });
       renderWithApi(<WikiShellLayout>the page</WikiShellLayout>, api);
     }
 
-    it("is shown to a system administrator once a delay is older than the threshold, and leads to the overview", async () => {
-      renderDelayedFor(16);
+    it("is shown to a system administrator once the overview says a delay is older than the threshold, and leads to the overview", async () => {
+      renderDelayedTooLong(true);
 
       const notice = await screen.findByRole("link", { name: new RegExp(NOTICE) });
       expect(notice.getAttribute("href")).toBe("/admin/indexing");
       expect(screen.getByText("the page")).toBeTruthy();
     });
 
-    it("is not shown while the delay is younger than the threshold, nor while nothing is delayed", async () => {
-      renderDelayedFor(14);
-      expect(await screen.findByText("the page")).toBeTruthy();
-      await new Promise((resolve) => setTimeout(resolve, 20));
-      expect(screen.queryByText(NOTICE)).toBeNull();
-
-      cleanup();
-      renderDelayedFor(null);
+    it("is not shown while the overview says no delay is older than the threshold", async () => {
+      renderDelayedTooLong(false);
       expect(await screen.findByText("the page")).toBeTruthy();
       await new Promise((resolve) => setTimeout(resolve, 20));
       expect(screen.queryByText(NOTICE)).toBeNull();
     });
 
     it("is never shown to a user who is not a system administrator", async () => {
-      renderDelayedFor(60, "user");
+      renderDelayedTooLong(true, "user");
 
       expect(await screen.findByText("the page")).toBeTruthy();
       await new Promise((resolve) => setTimeout(resolve, 20));

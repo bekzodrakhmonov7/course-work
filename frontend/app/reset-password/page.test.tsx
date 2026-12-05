@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { createFakeApi, fakeUser, type FakeApi } from "@/lib/api/fake";
+import { ApiError } from "@/lib/api/errors";
 import { renderWithApi } from "@/test/render-with-api";
 import ResetPasswordPage from "./page";
 
@@ -24,14 +25,14 @@ afterEach(() => {
 const NOT_VALID = "This reset link is no longer valid.";
 const PASSWORD = "a-long-enough-password";
 
+/** The server's refusal of a password by the requirement of the password rule that failed. */
+const passwordRefused = (requirement: string, sentence: string) =>
+  new ApiError(sentence, 422, undefined, { code: "password_refused", requirement });
+
 /** A wiki where the user nina@example.com was emailed a reset link that carries `good-token`. */
 function ninaForgot(seed: Parameters<typeof createFakeApi>[0] = {}): FakeApi {
   const nina = fakeUser({ email: "nina@example.com", full_name: "Nina Novak" });
-  return createFakeApi({
-    ...seed,
-    users: [nina, ...(seed.users ?? [])],
-    resetTokens: { "good-token": nina.id },
-  });
+  return createFakeApi({ ...seed, users: [nina, ...(seed.users ?? [])] });
 }
 
 const passwordField = () => screen.getByLabelText("New password") as HTMLInputElement;
@@ -84,7 +85,8 @@ describe("ResetPasswordPage", () => {
   });
 
   it("tells the person after submitting that the password is on the list of unsafe passwords, and the link still works", async () => {
-    const api = ninaForgot({ unsafePasswords: ["password1234"] });
+    const api = ninaForgot();
+    api.refuse("auth.resetPassword", passwordRefused("unsafe", "The password is on the list of unsafe passwords"));
     renderWithApi(<ResetPasswordPage />, api);
 
     type("password1234");
@@ -94,6 +96,7 @@ describe("ResetPasswordPage", () => {
     expect(requirement(/^Is on the list of unsafe passwords/)).toBe("unmet");
     expect(navigation.replace).not.toHaveBeenCalled();
 
+    api.allow("auth.resetPassword");
     type(PASSWORD);
     expect(requirement(/not on the list of unsafe passwords/i)).toBe("pending");
     submit();
@@ -101,7 +104,12 @@ describe("ResetPasswordPage", () => {
   });
 
   it("marks the requirement about the email address once the server, which knows whose link it is, refuses", async () => {
-    renderWithApi(<ResetPasswordPage />, ninaForgot());
+    const api = ninaForgot();
+    api.refuse(
+      "auth.resetPassword",
+      passwordRefused("contains_email", "The password must not contain your email address")
+    );
+    renderWithApi(<ResetPasswordPage />, api);
 
     type("nina-is-my-secret");
     submit();
@@ -110,12 +118,14 @@ describe("ResetPasswordPage", () => {
     expect(requirement("Does not contain your email address")).toBe("unmet");
   });
 
-  it.each([
-    ["unknown, used, expired or replaced", (api: FakeApi) => void (api.state.resetTokens = {})],
-    ["of a user deactivated since", (api: FakeApi) => void (api.state.users[0].is_active = false)],
-  ])("shows the one 'no longer valid' message for a link that is %s, with the way back to asking", async (_why, spoil) => {
+  it("shows the one 'no longer valid' message once the server refuses the link, with the way back to asking", async () => {
     const api = ninaForgot();
-    spoil(api);
+    api.refuse(
+      "auth.resetPassword",
+      new ApiError("This reset link is no longer valid. Ask for a new one", 410, undefined, {
+        code: "reset_link_not_valid",
+      })
+    );
     renderWithApi(<ResetPasswordPage />, api);
 
     type(PASSWORD);

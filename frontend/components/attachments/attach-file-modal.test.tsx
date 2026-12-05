@@ -36,8 +36,6 @@ async function openDialog(attached: [name: string, bytes: BlobPart][] = [], befo
     members: [fakeMembership(hub.id, editor.id, "editor")],
   });
   for (const [name, bytes] of attached) await api.attachments.upload(hub.id, page.id, new File([bytes], name));
-  // The worker has indexed what the page had.
-  api.makeCurrent();
   beforeOpening?.(api);
   const onUploaded = vi.fn();
   const onClose = vi.fn();
@@ -75,22 +73,25 @@ describe("AttachFileModal", () => {
   });
 
   it.each([
-    ["letter.doc", new Uint8Array([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]), "application/msword"],
-    ["config.YML", "tea: oolong\n", "application/x-yaml"],
-    ["notes.md", "# Tea", "text/markdown"],
-    ["photo.jpg", new Uint8Array([0xff, 0xd8, 0xff, 0xe0]), "image/jpeg"],
-  ])("sends %s as it is, though the browser gives it no type, and the type is told by its name", async (name, bytes, told) => {
-    const { onUploaded } = await openDialog();
+    ["letter.doc", new Uint8Array([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1])],
+    ["config.YML", "tea: oolong\n"],
+    ["notes.md", "# Tea"],
+    ["photo.jpg", new Uint8Array([0xff, 0xd8, 0xff, 0xe0])],
+  ])("sends %s as it is, though the browser gives it no type: the server tells the type by its name", async (name, bytes) => {
+    const { api, onUploaded } = await openDialog();
+    const send = vi.spyOn(api.attachments, "upload");
 
     pick(name, bytes);
     upload();
 
     await waitFor(() => expect(onUploaded).toHaveBeenCalledTimes(1));
-    expect(onUploaded.mock.calls[0][0]).toMatchObject({ filename: name, content_type: told });
+    const [sent] = send.mock.calls.map(([, , file]) => file);
+    expect([sent.name, sent.type, sent.size]).toEqual([name, "", new Blob([bytes]).size]);
   });
 
   it("shows the server's refusal in the server's own words", async () => {
     const { api, onUploaded } = await openDialog();
+    api.refuse("attachments.upload", new ApiError("The content of this file does not match its name.", 415));
 
     pick("pic.png", "<html><script>alert(1)</script></html>", "image/png");
     upload();
@@ -115,6 +116,7 @@ describe("AttachFileModal", () => {
 
   it("leaves the size to the server and shows its refusal of a file above the limit", async () => {
     const { api, onUploaded } = await openDialog();
+    api.refuse("attachments.upload", new ApiError("This file is too large. The limit is 25 MB.", 413));
 
     pick("scan.pdf", new Uint8Array(25 * 1024 * 1024 + 1));
     upload();
@@ -198,20 +200,27 @@ describe("AttachFileModal", () => {
   it("says afterwards which version the upload created, and closes when told", async () => {
     const { onUploaded, onClose } = await openDialog([["report.pdf", PDF]]);
 
-    pick("Report.PDF", PDF);
+    pick("report.pdf", PDF);
     await screen.findByText("This file will become version 2 of report.pdf.");
     upload();
 
-    expect(await screen.findByText("Uploaded as version 2 of Report.PDF.")).toBeTruthy();
-    expect(onUploaded.mock.calls[0][0]).toMatchObject({ filename: "Report.PDF", version_count: 2 });
+    expect(await screen.findByText("Uploaded as version 2 of report.pdf.")).toBeTruthy();
+    expect(onUploaded.mock.calls[0][0]).toMatchObject({ filename: "report.pdf", version_count: 2 });
     expect(onClose).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it("says which version the upload created while answers still come from an earlier one", async () => {
-    // The new version waits for the indexing worker: the attachment's current version is still the first.
-    const { onUploaded } = await openDialog([["report.pdf", PDF]]);
+    // The new version waits for the indexing worker: the server answers that the current version is still the first.
+    const { api, onUploaded } = await openDialog([["report.pdf", PDF]]);
+    const [report] = api.state.attachments;
+    vi.spyOn(api.attachments, "upload").mockResolvedValue({
+      ...report,
+      filename: "Report.PDF",
+      version_count: 2,
+      current_version_number: 1,
+    });
 
     pick("Report.PDF", PDF);
     await screen.findByText("This file will become version 2 of report.pdf.");
@@ -227,7 +236,7 @@ describe("AttachFileModal", () => {
     });
 
     expect(await screen.findByText("Service unavailable")).toBeTruthy();
-    pick("Report.PDF", PDF);
+    pick("report.pdf", PDF);
     upload();
 
     await waitFor(() => expect(onUploaded).toHaveBeenCalledTimes(1));

@@ -101,11 +101,11 @@ async function openTheEditor(content: string) {
   return { api, page, editor };
 }
 
-/** Upload `name` through the Attach dialog with the button it offers, `button`, and close the dialog. */
-async function attach(name: string, bytes: BlobPart, button: "Upload" | "Upload & Insert") {
+/** Upload `name`, of the type the browser gives it, through the Attach dialog with the button it offers, `button`, and close the dialog. */
+async function attach(name: string, bytes: BlobPart, button: "Upload" | "Upload & Insert", type = "") {
   fireEvent.click(screen.getByTitle("Attach file"));
   await screen.findByText("Choose a file to upload");
-  fireEvent.change(screen.getByLabelText("File to attach"), { target: { files: [new File([bytes], name)] } });
+  fireEvent.change(screen.getByLabelText("File to attach"), { target: { files: [new File([bytes], name, { type })] } });
   await screen.findByText(/will become version/);
   fireEvent.click(screen.getByRole("button", { name: new RegExp(`${button.replace("&", "\\&")}$`) }));
   fireEvent.click(await screen.findByRole("button", { name: "Done" }));
@@ -133,7 +133,7 @@ describe("a new version uploaded in the editor of a page", () => {
     const [img] = Array.from(editor().querySelectorAll("img"));
     await waitFor(async () => expect(await shownBytes(img)).toEqual(Array.from(CHART_1)));
 
-    await attach("Chart.PNG", CHART_2, "Upload");
+    await attach("chart.png", CHART_2, "Upload", "image/png");
 
     await waitFor(async () => {
       const shown = editor().querySelectorAll("img");
@@ -146,7 +146,7 @@ describe("a new version uploaded in the editor of a page", () => {
     const { api, editor } = await openTheEditor('<p>See <a href="attachment:att-report">report.pdf</a>.</p>');
     const save = vi.spyOn(api.pages, "update");
 
-    await attach("Report.pdf", "%PDF-1.4\n%corrected", "Upload");
+    await attach("report.pdf", "%PDF-1.4\n%corrected", "Upload");
     fireEvent.click(screen.getByRole("button", { name: /save/i }));
 
     expect(editor().querySelectorAll('a[href="attachment:att-report"]')).toHaveLength(1);

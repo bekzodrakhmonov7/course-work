@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { createFakeApi, fakeInvitation, fakeUser, type FakeApi } from "@/lib/api/fake";
+import { ApiError } from "@/lib/api/errors";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
 import AcceptInvitationPage from "./page";
 
@@ -23,6 +24,10 @@ afterEach(() => {
 
 const NOT_VALID = "This invitation is no longer valid. Ask a system administrator for a new one.";
 const PASSWORD = "a-long-enough-password";
+
+/** The server's refusal of a password by the requirement of the password rule that failed. */
+const passwordRefused = (requirement: string, sentence: string) =>
+  new ApiError(sentence, 422, undefined, { code: "password_refused", requirement });
 
 /** A wiki with one pending invitation, for nina@example.com, whose link carries `good-token`. */
 function invitedNina(seed: Parameters<typeof createFakeApi>[0] = {}): FakeApi {
@@ -110,7 +115,8 @@ describe("AcceptInvitationPage", () => {
   });
 
   it("tells the person after submitting that the password is on the list of unsafe passwords, and lets them try again", async () => {
-    const api = invitedNina({ unsafePasswords: ["password1234"] });
+    const api = invitedNina();
+    api.refuse("invitations.accept", passwordRefused("unsafe", "The password is on the list of unsafe passwords"));
     renderWithApi(<AcceptInvitationPage />, api);
 
     type(nameField(), "Nina Novak");
@@ -123,6 +129,7 @@ describe("AcceptInvitationPage", () => {
     expect(navigation.replace).not.toHaveBeenCalled();
     expect(api.state.invitations[0].status).toBe("pending");
 
+    api.allow("invitations.accept");
     type(passwordField(), PASSWORD);
     expect(requirement(/not on the list of unsafe passwords/i)).toBe("pending");
     submit();
@@ -130,7 +137,12 @@ describe("AcceptInvitationPage", () => {
   });
 
   it("marks the requirement about the email address once the server, which knows the invited address, refuses", async () => {
-    renderWithApi(<AcceptInvitationPage />, invitedNina());
+    const api = invitedNina();
+    api.refuse(
+      "invitations.accept",
+      passwordRefused("contains_email", "The password must not contain your email address")
+    );
+    renderWithApi(<AcceptInvitationPage />, api);
 
     type(nameField(), "N. Novak");
     type(passwordField(), "nina-is-my-secret");
@@ -140,13 +152,14 @@ describe("AcceptInvitationPage", () => {
     expect(requirement("Does not contain your email address")).toBe("unmet");
   });
 
-  it.each([
-    ["unknown", (api: FakeApi) => void (api.state.invitationTokens = {})],
-    ["used", (api: FakeApi) => void (api.state.invitations[0].status = "accepted")],
-    ["expired", (api: FakeApi) => void (api.state.invitations[0].expires_at = new Date(Date.now() - 1000).toISOString())],
-  ])("shows the one 'no longer valid' message for a link that is %s", async (_why, spoil) => {
+  it("shows the one 'no longer valid' message once the server refuses the link as no longer valid", async () => {
     const api = invitedNina();
-    spoil(api);
+    api.refuse(
+      "invitations.accept",
+      new ApiError("This invitation is no longer valid. Ask a system administrator for a new one", 410, undefined, {
+        code: "invitation_not_valid",
+      })
+    );
     renderWithApi(<AcceptInvitationPage />, api);
 
     type(nameField(), "Nina Novak");

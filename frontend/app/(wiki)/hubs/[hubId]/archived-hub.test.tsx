@@ -3,7 +3,7 @@ import "@/test/tiptap-polyfills";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
-import type { HubRole } from "@/lib/api";
+import { ApiError, type HubRole } from "@/lib/api";
 import { fakeHub, fakeMembership, fakePage, fakeVersion } from "@/lib/api/fake";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
 import { WikiProviders, WikiSidebar } from "@/components/shell";
@@ -175,6 +175,7 @@ describe("an archived hub", () => {
     const { api, hub, page } = renderInHub("editor", onThePage(<PageEditorPage />), { archived: false });
     fireEvent.change(await screen.findByPlaceholderText("Page title"), { target: { value: "Renamed" } });
     api.state.hubs.find((h) => h.id === hub.id)!.archived_at = ARCHIVED_AT;
+    api.refuse("pages.update", new ApiError("Hub is read-only", 403));
 
     fireEvent.click(screen.getByRole("button", { name: /save/i }));
 

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { useAuth } from "@/components/auth-provider";
 import { createFakeApi, fakeUser } from "@/lib/api/fake";
+import { ApiError, LOCKOUT } from "@/lib/api/errors";
 import { renderWithApi } from "@/test/render-with-api";
 import LoginPage from "./page";
 
@@ -21,6 +22,12 @@ afterEach(() => {
 
 const LOCKED_OUT =
   "Too many sign-in attempts. Please try again in 15 minutes, or get an email with a link to sign in sooner.";
+/** The server's answer to a sign-in while the address is locked out. */
+const lockout = () => new ApiError(LOCKED_OUT, 429, undefined, { code: LOCKOUT });
+/** The server's answer to a sign-in with a wrong code from the authenticator or a wrong recovery code. */
+const wrongCode = () => new ApiError("That code is not correct.", 401, undefined, { code: "wrong_code" });
+/** A code from the authenticator. */
+const CODE = "123456";
 
 async function signIn(email: string, password: string) {
   fireEvent.change(screen.getByLabelText("Email"), { target: { value: email } });
@@ -60,13 +67,11 @@ describe("LoginPage", () => {
     const api = createFakeApi({ users: [fakeUser({ email: "nina@example.com" })] });
     renderWithApi(<LoginPage />, api);
 
-    for (let attempt = 1; attempt <= 5; attempt++) {
-      await signIn("nina@example.com", "a wrong password");
-      expect(screen.getByText("Incorrect email or password")).toBeTruthy();
-      expect(screen.queryByText(LOCKED_OUT)).toBeNull();
-    }
+    await signIn("nina@example.com", "a wrong password");
+    expect(screen.getByText("Incorrect email or password")).toBeTruthy();
+    expect(screen.queryByText(LOCKED_OUT)).toBeNull();
 
-    // The right password, too late.
+    api.refuse("auth.signIn", lockout());
     await signIn("nina@example.com", api.state.signInPassword);
 
     expect(screen.getByText(LOCKED_OUT)).toBeTruthy();
@@ -90,12 +95,12 @@ describe("LoginPage", () => {
     });
 
     it("is shown on the lockout answer and not on an ordinary failed sign-in", async () => {
-      renderWithApi(<LoginPage />, wiki());
+      const api = wiki();
+      renderWithApi(<LoginPage />, api);
 
-      for (let attempt = 1; attempt <= 5; attempt++) {
-        await signIn("active@example.com", "a wrong password");
-        expect(screen.queryByRole("button", { name: "Email me a link" })).toBeNull();
-      }
+      await signIn("active@example.com", "a wrong password");
+      expect(screen.queryByRole("button", { name: "Email me a link" })).toBeNull();
+      api.refuse("auth.signIn", lockout());
       await signIn("active@example.com", "a wrong password");
 
       expect(screen.getByText(LOCKED_OUT)).toBeTruthy();
@@ -110,7 +115,8 @@ describe("LoginPage", () => {
         vi.useFakeTimers({ shouldAdvanceTime: true });
         const api = wiki();
         renderWithApi(<LoginPage />, api);
-        for (let attempt = 1; attempt <= 6; attempt++) await signIn(address, "a wrong password");
+        api.refuse("auth.signIn", lockout());
+        await signIn(address, "a wrong password");
 
         fireEvent.click(emailMeALink());
 
@@ -136,8 +142,10 @@ describe("LoginPage", () => {
     it("goes away once a sign-in is answered otherwise", async () => {
       const api = wiki();
       renderWithApi(<LoginPage />, api);
-      for (let attempt = 1; attempt <= 6; attempt++) await signIn("active@example.com", "a wrong password");
+      api.refuse("auth.signIn", lockout());
+      await signIn("active@example.com", "a wrong password");
       expect(emailMeALink()).toBeTruthy();
+      api.allow("auth.signIn");
 
       await signIn("someone-else@example.com", "a wrong password");
 
@@ -183,13 +191,13 @@ describe("LoginPage", () => {
       expect(screen.queryByRole("alert")).toBeNull();
       expect(api.state.currentUser).toBeNull();
 
-      await enterCode(api.state.authenticatorCode);
+      await enterCode(CODE);
 
       expect(sent.mock.calls.at(-1)).toEqual([
         {
           email: "nina@example.com",
           password: api.state.signInPassword,
-          code: api.state.authenticatorCode,
+          code: CODE,
           remember_browser: false,
         },
       ]);
@@ -200,6 +208,7 @@ describe("LoginPage", () => {
       const api = wiki();
       renderWithApi(<LoginPage />, api);
       await signIn("nina@example.com", api.state.signInPassword);
+      api.refuse("auth.signIn", wrongCode());
 
       await enterCode("000000");
 
@@ -212,9 +221,9 @@ describe("LoginPage", () => {
       const api = wiki();
       renderWithApi(<LoginPage />, api);
       await signIn("nina@example.com", api.state.signInPassword);
-      for (let attempt = 1; attempt <= 5; attempt++) await enterCode("000000");
+      api.refuse("auth.signIn", lockout());
 
-      await enterCode(api.state.authenticatorCode);
+      await enterCode(CODE);
 
       expect(screen.getByText(LOCKED_OUT)).toBeTruthy();
       expect(screen.queryByText(WRONG_CODE)).toBeNull();
@@ -263,14 +272,14 @@ describe("LoginPage", () => {
         const sent = vi.spyOn(api.auth, "signIn");
         fireEvent.click(screen.getByRole("button", { name: USE_A_RECOVERY_CODE }));
 
-        await enterRecoveryCode("aaaa bbbb cccc dddd");
+        await enterRecoveryCode(RECOVERY_CODES[0]);
 
         expect(await screen.findByText("You signed in with a recovery code. 1 recovery code is left.")).toBeTruthy();
         expect(sent.mock.calls.at(-1)).toEqual([
           {
             email: "nina@example.com",
             password: api.state.signInPassword,
-            code: "aaaa bbbb cccc dddd",
+            code: RECOVERY_CODES[0],
             remember_browser: false,
           },
         ]);
@@ -295,6 +304,7 @@ describe("LoginPage", () => {
       it("shows 'That code is not correct.' on a wrong recovery code and stays on the recovery-code field", async () => {
         const api = await onTheCodeStep();
         fireEvent.click(screen.getByRole("button", { name: USE_A_RECOVERY_CODE }));
+        api.refuse("auth.signIn", wrongCode());
 
         await enterRecoveryCode("ZZZZ-ZZZZ-ZZZZ-ZZZZ");
 
@@ -358,7 +368,7 @@ describe("LoginPage", () => {
         expect(screen.getByLabelText("Code")).toBeTruthy();
         expect(screen.queryByLabelText(/Don't ask for a code/)).toBeNull();
 
-        await enterCode(api.state.authenticatorCode);
+        await enterCode(CODE);
 
         await waitFor(() => expect(api.state.currentUser?.email).toBe("nina@example.com"));
         expect(sent.mock.calls.at(-1)?.[0]).toMatchObject({ remember_browser: false, remembered_browser_token: undefined });
@@ -370,7 +380,7 @@ describe("LoginPage", () => {
         renderWithApi(<LoginPage />, api);
         await signIn("nina@example.com", api.state.signInPassword);
 
-        await enterCode(api.state.authenticatorCode);
+        await enterCode(CODE);
 
         await waitFor(() => expect(api.state.currentUser?.email).toBe("nina@example.com"));
         expect(localStorage.getItem(KEY)).toBeNull();
@@ -392,7 +402,7 @@ describe("LoginPage", () => {
         expect(sent.mock.calls.at(-1)?.[0]).toMatchObject({ remember_browser: false, remembered_browser_token: undefined });
 
         fireEvent.click(box());
-        await enterCode(api.state.authenticatorCode);
+        await enterCode(CODE);
 
         await waitFor(() => expect(api.state.currentUser?.email).toBe("nina@example.com"));
         const token = localStorage.getItem(KEY);

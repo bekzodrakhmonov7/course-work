@@ -114,6 +114,5 @@ describe("the Gap report screen", () => {
     await waitFor(() => expect(replace).toHaveBeenCalledWith(`/hubs/${hubId}`));
     expect(sidebarLink()).toBeNull();
     expect(screen.queryByRole("list", { name: "Gap report" })).toBeNull();
-    await expect(api.gapReport.read(hubId)).rejects.toMatchObject({ status: 403 });
   });
 });

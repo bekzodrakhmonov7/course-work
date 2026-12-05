@@ -28,7 +28,13 @@ function withInvitations() {
   return signedInFakeApi({
     currentUser: systemAdministrator(),
     invitations: [
-      fakeInvitation({ email: "late@example.com", role: "user", expires_at: fromNow(-5), invited_by: colleague }),
+      fakeInvitation({
+        email: "late@example.com",
+        role: "user",
+        expires_at: fromNow(-5),
+        expired: true,
+        invited_by: colleague,
+      }),
       fakeInvitation({ email: "waiting@example.com", role: "admin", expires_at: fromNow(40), invited_by: colleague }),
     ],
   });
@@ -197,6 +203,10 @@ describe("the invitation list on the users page", () => {
 
   it("inviting an address that already has an invitation says to send it again, and after a revoke it can be invited", async () => {
     const { api } = withInvitations();
+    api.refuse(
+      "invitations.create",
+      new ApiError("This email address already has an invitation. Send it again instead of inviting anew", 409)
+    );
 
     renderWithApi(<AdminUsersPage />, api);
     await invitationRow("late@example.com");
@@ -210,6 +220,7 @@ describe("the invitation list on the users page", () => {
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     fireEvent.click(within(await invitationRow("late@example.com")).getByRole("button", { name: "Revoke" }));
     await screen.findByText(/late@example\.com revoked/);
+    api.allow("invitations.create");
     fireEvent.click(screen.getByRole("button", { name: /invite$/i }));
     fireEvent.change(screen.getByLabelText("Email"), { target: { value: "late@example.com" } });
     fireEvent.click(screen.getByRole("button", { name: "Send invitation" }));

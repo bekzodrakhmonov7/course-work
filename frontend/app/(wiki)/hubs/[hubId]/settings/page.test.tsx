@@ -1,7 +1,7 @@
 import "@/test/dialog-polyfills";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import type { GlobalRole, HubRole } from "@/lib/api";
+import { ApiError, type GlobalRole, type HubRole } from "@/lib/api";
 import { fakeHub, fakeMembership, fakeUser } from "@/lib/api/fake";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
 import { WikiProviders } from "@/components/shell";
@@ -81,8 +81,9 @@ const memberRow = (email: string) => within(screen.getByRole("table")).getByText
 
 describe("HubSettingsPage", () => {
   it("shows the refusal to the last hub administrator who tries to give up the role", async () => {
-    const { user } = renderAsHubAdministrator("user");
+    const { api, user } = renderAsHubAdministrator("user");
     await screen.findByText("me@example.com");
+    api.refuse("hubs.assignMember", new ApiError(LAST_HUB_ADMINISTRATOR, 400));
 
     changeRole(user.id, "editor");
 
@@ -161,6 +162,7 @@ describe("HubSettingsPage", () => {
   it("shows the refusal to the last hub administrator who tries to remove themselves", async () => {
     const { api } = renderAsHubAdministrator("user");
     await screen.findByText("me@example.com");
+    api.refuse("hubs.removeMember", new ApiError(LAST_HUB_ADMINISTRATOR, 400));
 
     removeMember("Me");
 

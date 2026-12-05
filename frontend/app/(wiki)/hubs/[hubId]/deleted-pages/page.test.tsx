@@ -2,7 +2,7 @@ import "@/test/dialog-polyfills";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import type { HubRole } from "@/lib/api";
-import { fakeHub, fakeMembership, fakePage, fakeUser } from "@/lib/api/fake";
+import { fakeHub, fakeMembership, fakePage, fakeUser, type FakeApi } from "@/lib/api/fake";
 import { formatDate } from "@/lib/utils";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
 import { WikiProviders } from "@/components/shell";
@@ -29,13 +29,26 @@ afterEach(() => {
 
 const ann = fakeUser({ email: "ann@example.com", full_name: "Ann" });
 
+/** Ann's deletion of `pageIds` at `at`, restorable for 30 days, as the server keeps it. */
+function deletedByAnn(api: FakeApi, hubId: string, pageIds: string[], at: string) {
+  const id = `deletion-of-${pageIds[0]}`;
+  const until = new Date(Date.parse(at) + 30 * 24 * 60 * 60 * 1000).toISOString();
+  api.state.deletions.push({
+    id,
+    hub_id: hubId,
+    deleted_by: { id: ann.id, email: ann.email, full_name: ann.full_name },
+    deleted_at: at,
+    restorable_until: until,
+  });
+  for (const pageId of pageIds) api.state.deletedPages[pageId] = id;
+}
+
 /**
  * The hub "Docs" with "Dept" over "Budget" over "Estimate", and "Notes"; Ann, an editor, deleted "Budget" on
  * 18 November 2026 and then "Dept" a day later. The screen is opened ten days after that, by a member with `role`.
  */
-async function deletedPagesAs(role: HubRole, { archived = false } = {}) {
+function deletedPagesAs(role: HubRole, { archived = false } = {}) {
   vi.useFakeTimers({ toFake: ["Date"] });
-  vi.setSystemTime(new Date("2026-11-18T10:00:00Z"));
   const hub = fakeHub({ name: "Docs" });
   const dept = fakePage({ hub_id: hub.id, title: "Dept", created_by_id: ann.id });
   const budget = fakePage({ hub_id: hub.id, title: "Budget", parent_id: dept.id, created_by_id: ann.id });
@@ -44,11 +57,8 @@ async function deletedPagesAs(role: HubRole, { archived = false } = {}) {
   params.hubId = hub.id;
   const { api, user } = signedInFakeApi({ hubs: [hub], pages: [dept, budget, estimate, notes], users: [ann] });
   api.state.members.push(fakeMembership(hub.id, user.id, role), fakeMembership(hub.id, ann.id, "editor"));
-  api.state.currentUser = ann;
-  await api.pages.remove(hub.id, budget.id);
-  vi.setSystemTime(new Date("2026-11-19T10:00:00Z"));
-  await api.pages.remove(hub.id, dept.id);
-  api.state.currentUser = user;
+  deletedByAnn(api, hub.id, [budget.id, estimate.id], "2026-11-18T10:00:00Z");
+  deletedByAnn(api, hub.id, [dept.id], "2026-11-19T10:00:00Z");
   if (archived) hub.archived_at = "2026-11-20T10:00:00Z";
   vi.setSystemTime(new Date("2026-11-29T10:00:00Z"));
   renderWithApi(
@@ -66,7 +76,7 @@ const entryOf = (title: string) => screen.getByRole("listitem", { name: title })
 
 describe("the Deleted pages screen", () => {
   it("lists every deletion to a hub administrator with who deleted it, when, the pages under it and the days left", async () => {
-    await deletedPagesAs("admin");
+    deletedPagesAs("admin");
 
     await screen.findByRole("listitem", { name: "Dept" });
     expect(screen.getAllByRole("listitem").map((item) => item.getAttribute("aria-label"))).toEqual(["Dept", "Budget"]);
@@ -80,7 +90,7 @@ describe("the Deleted pages screen", () => {
   });
 
   it("opens each entry's deleted page to be read", async () => {
-    const { hub, dept } = await deletedPagesAs("admin");
+    const { hub, dept } = deletedPagesAs("admin");
 
     const link = within(await screen.findByRole("listitem", { name: "Dept" })).getByRole("link", { name: "Dept" });
 
@@ -88,7 +98,7 @@ describe("the Deleted pages screen", () => {
   });
 
   it("warns that a page whose parent is still deleted will stand at the top of the hub, and lands on it once restored", async () => {
-    const { api, hub, budget } = await deletedPagesAs("admin");
+    const { api, hub, budget } = deletedPagesAs("admin");
 
     fireEvent.click(within(await screen.findByRole("listitem", { name: "Budget" })).getByRole("button", { name: "Restore" }));
     const dialog = await screen.findByRole("dialog");
@@ -106,7 +116,7 @@ describe("the Deleted pages screen", () => {
   });
 
   it("says nothing of the top of the hub for a page whose parent is there", async () => {
-    await deletedPagesAs("admin");
+    deletedPagesAs("admin");
 
     fireEvent.click(within(await screen.findByRole("listitem", { name: "Dept" })).getByRole("button", { name: "Restore" }));
 
@@ -115,7 +125,7 @@ describe("the Deleted pages screen", () => {
   });
 
   it("offers no Restore in an archived hub, and says why", async () => {
-    await deletedPagesAs("admin", { archived: true });
+    deletedPagesAs("admin", { archived: true });
 
     await screen.findByRole("listitem", { name: "Dept" });
     expect(screen.queryByRole("button", { name: "Restore" })).toBeNull();
@@ -123,7 +133,7 @@ describe("the Deleted pages screen", () => {
   });
 
   it("sends a viewer back to the hub", async () => {
-    const { hub } = await deletedPagesAs("viewer");
+    const { hub } = deletedPagesAs("viewer");
 
     await waitFor(() => expect(replace).toHaveBeenCalledWith(`/hubs/${hub.id}`));
     expect(screen.queryByRole("listitem")).toBeNull();
@@ -137,9 +147,12 @@ describe("the Deleted pages screen", () => {
     const { api, user } = signedInFakeApi({ hubs: [hub], pages: [dept, budget], users: [ann] });
     budget.created_by_id = user.id;
     api.state.members.push(fakeMembership(hub.id, user.id, "editor"), fakeMembership(hub.id, ann.id, "editor"));
-    api.state.currentUser = ann;
-    await api.pages.remove(hub.id, dept.id);
-    api.state.currentUser = user;
+    deletedByAnn(api, hub.id, [dept.id, budget.id], "2026-11-19T10:00:00Z");
+    // The server lists to the editor the page they may restore, not Ann's page it went with.
+    const [listed] = await api.deletedPages.list(hub.id);
+    vi.spyOn(api.deletedPages, "list").mockResolvedValue([
+      { ...listed, id: budget.id, title: "Budget", pages_under: 0, parent_is_deleted: true, deleted_with: "Dept" },
+    ]);
     renderWithApi(
       <WikiProviders>
         <HubLayout>

@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { useAuth } from "@/components/auth-provider";
 import { fakeUser } from "@/lib/api/fake";
+import { ApiError, LOCKOUT } from "@/lib/api/errors";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
 import { ChangePasswordModal } from "./change-password-modal";
 
@@ -71,17 +72,17 @@ describe("ChangePasswordModal", () => {
     const lockedOut =
       "Too many sign-in attempts. Please try again in 15 minutes, or get an email with a link to sign in sooner.";
     const { api, onClose } = await openDialog();
-    const changePassword = vi.spyOn(api.auth, "changePassword");
+    api.refuse(
+      "auth.changePassword",
+      new ApiError("The current password is not correct", 400, undefined, { code: "wrong_current_password" })
+    );
 
-    for (let attempt = 1; attempt <= 5; attempt++) {
-      fill("not-the-current-one", NEW_PASSWORD);
-      submit();
-      await waitFor(() => expect(changePassword).toHaveBeenCalledTimes(attempt));
-      expect(await screen.findByText("The current password is not correct")).toBeTruthy();
-      expect(screen.queryByText(lockedOut)).toBeNull();
-    }
+    fill("not-the-current-one", NEW_PASSWORD);
+    submit();
+    expect(await screen.findByText("The current password is not correct")).toBeTruthy();
+    expect(screen.queryByText(lockedOut)).toBeNull();
 
-    // The right current password, too late.
+    api.refuse("auth.changePassword", new ApiError(lockedOut, 429, undefined, { code: LOCKOUT }));
     fill("password", NEW_PASSWORD);
     submit();
 
@@ -94,7 +95,14 @@ describe("ChangePasswordModal", () => {
   });
 
   it("tells after submitting that the new password is on the list of unsafe passwords, until it is edited", async () => {
-    const { api, onClose } = await openDialog({ unsafePasswords: ["QwertyUiop123"] });
+    const { api, onClose } = await openDialog();
+    api.refuse(
+      "auth.changePassword",
+      new ApiError("The password is on the list of unsafe passwords", 422, undefined, {
+        code: "password_refused",
+        requirement: "unsafe",
+      })
+    );
 
     fill("password", "QwertyUiop123");
     submit();

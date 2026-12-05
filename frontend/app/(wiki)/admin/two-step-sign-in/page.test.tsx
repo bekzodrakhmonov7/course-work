@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen } from "@testing-library/react";
 import { fakeUser } from "@/lib/api/fake";
+import { ApiError } from "@/lib/api/errors";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
 import TwoStepSignInSettingsPage from "./page";
 
@@ -52,6 +53,12 @@ describe("TwoStepSignInSettingsPage", () => {
 
   it("shows the refusal to a system administrator without an authenticator, and changes nothing", async () => {
     const { api } = signedInFakeApi({ currentUser: systemAdministrator(false) });
+    api.refuse(
+      "twoStepSignIn.changeSettings",
+      new ApiError("Set up your own authenticator before requiring two-step sign-in of everyone.", 409, undefined, {
+        code: "no_authenticator",
+      })
+    );
     renderWithApi(<TwoStepSignInSettingsPage />, api);
 
     fireEvent.change(await requirement(), { target: { value: "required" } });

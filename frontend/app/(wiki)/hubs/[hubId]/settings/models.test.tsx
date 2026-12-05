@@ -1,7 +1,7 @@
 import "@/test/dialog-polyfills";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import type { HubRole } from "@/lib/api";
+import type { HubRole, RegisteredModel } from "@/lib/api";
 import { fakeHub, fakeHubModels, fakeMembership, fakePage, type FakeHubModels } from "@/lib/api/fake";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
 import { WikiProviders } from "@/components/shell";
@@ -55,6 +55,8 @@ function renderSettings(
   return { api, hub, changeModels };
 }
 
+const onPremises = (models: RegisteredModel[]) => models.filter((m) => m.location === "on_premises");
+
 /** The section, once the hub's models are loaded. */
 const section = async () => within((await screen.findByLabelText("Model policy")).closest("section")!);
 const offered = (label: string, within_: ReturnType<typeof within>) =>
@@ -74,8 +76,10 @@ const choose = (label: string, text: string, within_: ReturnType<typeof within>)
 };
 
 describe("the Models section of the hub's settings", () => {
-  it("shows a new hub local only with the on-premises defaults, offering only on-premises answering models", async () => {
-    renderSettings();
+  it("shows a new hub local only with the on-premises defaults, offering the answering models the server permits", async () => {
+    const { api } = renderSettings();
+    // The server offers a "local only" hub its on-premises answering models alone.
+    api.state.registeredModels = onPremises(api.state.registeredModels);
     const models = await section();
 
     expect(shown("Model policy", models)).toBe("Local only");
@@ -136,11 +140,13 @@ describe("the Models section of the hub's settings", () => {
     expect(models.queryByLabelText("Scan's model")).toBeNull();
   });
 
-  it("never offers a switched-off provider's models, and marks no model as replaced", async () => {
+  it("offers what the server permits while a provider is switched off, and marks no model as replaced", async () => {
     const { api } = renderSettings({ models: fakeHubModels({ policy: "any_configured_provider" }) });
     api.state.providers = [
       { name: "cloud", location: "cloud", models: [], switched_on: false, hubs: { answering: 0, embedding: 0 } },
     ];
+    // The server offers no model of a switched-off provider.
+    api.state.registeredModels = onPremises(api.state.registeredModels);
     const models = await section();
 
     expect(offered("Answering model", models)).toEqual([DEFAULT_ENTRY, "local-answering (local, on-premises)"]);

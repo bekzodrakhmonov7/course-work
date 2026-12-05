@@ -54,8 +54,8 @@ async function rowOf(name: string) {
 describe("HubDirectoryPage", () => {
   it("lists every hub with its name, description and hub administrator, and marks the hubs without an active one", async () => {
     const led = fakeHub({ name: "Research", description: "Lab notes" });
-    const abandoned = fakeHub({ name: "Legacy", description: "Old projects" });
-    const empty = fakeHub({ name: "Sandbox", description: null });
+    const abandoned = fakeHub({ name: "Legacy", description: "Old projects", has_active_hub_administrator: false });
+    const empty = fakeHub({ name: "Sandbox", description: null, has_active_hub_administrator: false });
     const ann = fakeUser({ email: "ann@example.com", full_name: "Ann" });
     const gone = fakeUser({ email: "gone@example.com", full_name: "Gone", is_active: false });
     const { api } = signedInFakeApi({
@@ -144,7 +144,7 @@ describe("HubDirectoryPage", () => {
 
   it("offers naming a hub administrator only for a hub without an active one", async () => {
     const led = fakeHub({ name: "Research" });
-    const abandoned = fakeHub({ name: "Legacy" });
+    const abandoned = fakeHub({ name: "Legacy", has_active_hub_administrator: false });
     const ann = fakeUser({ email: "ann@example.com", full_name: "Ann" });
     const gone = fakeUser({ email: "gone@example.com", full_name: "Gone", is_active: false });
     const { api } = signedInFakeApi({
@@ -163,7 +163,7 @@ describe("HubDirectoryPage", () => {
   });
 
   it("names the chosen user hub administrator; the hub then has one and the action is gone", async () => {
-    const abandoned = fakeHub({ name: "Legacy" });
+    const abandoned = fakeHub({ name: "Legacy", has_active_hub_administrator: false });
     const ann = fakeUser({ email: "ann@example.com", full_name: "Ann" });
     const gone = fakeUser({ email: "gone@example.com", full_name: "Gone", is_active: false });
     const { api } = signedInFakeApi({ currentUser: systemAdministrator(), users: [ann, gone], hubs: [abandoned] });
@@ -185,7 +185,7 @@ describe("HubDirectoryPage", () => {
   });
 
   it("offers every active user, the system administrator included, and no deactivated one", async () => {
-    const abandoned = fakeHub({ name: "Legacy" });
+    const abandoned = fakeHub({ name: "Legacy", has_active_hub_administrator: false });
     const ann = fakeUser({ email: "ann@example.com", full_name: "Ann" });
     const gone = fakeUser({ email: "gone@example.com", full_name: "Gone", is_active: false });
     const { api } = signedInFakeApi({ currentUser: systemAdministrator(), users: [ann, gone], hubs: [abandoned] });
@@ -206,7 +206,7 @@ describe("HubDirectoryPage", () => {
   });
 
   it("reloads the system administrator's own list of hubs when they name themselves", async () => {
-    const abandoned = fakeHub({ name: "Legacy" });
+    const abandoned = fakeHub({ name: "Legacy", has_active_hub_administrator: false });
     const ann = fakeUser({ email: "ann@example.com", full_name: "Ann" });
     const { api, user } = signedInFakeApi({ currentUser: systemAdministrator(), users: [ann], hubs: [abandoned] });
     const myHubs = vi.spyOn(api.hubs, "list");
@@ -222,7 +222,7 @@ describe("HubDirectoryPage", () => {
   });
 
   it("leaves the list of the system administrator's hubs alone when they name someone else", async () => {
-    const abandoned = fakeHub({ name: "Legacy" });
+    const abandoned = fakeHub({ name: "Legacy", has_active_hub_administrator: false });
     const ann = fakeUser({ email: "ann@example.com", full_name: "Ann" });
     const { api } = signedInFakeApi({ currentUser: systemAdministrator(), users: [ann], hubs: [abandoned] });
     const myHubs = vi.spyOn(api.hubs, "list");
@@ -235,7 +235,7 @@ describe("HubDirectoryPage", () => {
   });
 
   it("shows the refusal in the dialog when the hub got a hub administrator in the meantime, and then the hub as it is", async () => {
-    const abandoned = fakeHub({ name: "Legacy" });
+    const abandoned = fakeHub({ name: "Legacy", has_active_hub_administrator: false });
     const ann = fakeUser({ email: "ann@example.com", full_name: "Ann" });
     const bob = fakeUser({ email: "bob@example.com", full_name: "Bob" });
     const { api } = signedInFakeApi({ currentUser: systemAdministrator(), users: [ann, bob], hubs: [abandoned] });
@@ -243,6 +243,14 @@ describe("HubDirectoryPage", () => {
     await rowOf("Legacy");
     // Another system administrator names Bob after this page was loaded.
     addMember(api, abandoned.id, bob, "admin");
+    abandoned.has_active_hub_administrator = true;
+    api.refuse(
+      "hubs.nameHubAdministrator",
+      new ApiError(
+        "This hub already has an active hub administrator. Hub roles in it are given by its hub administrators.",
+        409
+      )
+    );
 
     await nameHubAdministrator("Legacy", ann);
 
@@ -259,12 +267,14 @@ describe("HubDirectoryPage: archiving a hub and bringing it back", () => {
 
   /** The hub "Research", which Ann administers and the signed-in system administrator is not a member of. */
   function seeded({ archived = false } = {}) {
-    const hub = fakeHub({ name: "Research", archived_at: archived ? "2026-11-17T09:30:00Z" : null });
+    const hub = fakeHub({
+      name: "Research",
+      archived_at: archived ? "2026-11-17T09:30:00Z" : null,
+      archived_by_name: archived ? "Olga" : null,
+    });
     const ann = fakeUser({ email: "ann@example.com", full_name: "Ann" });
-    const other = fakeUser({ email: "other@example.com", full_name: "Olga", role: "admin" });
-    const { api } = signedInFakeApi({ currentUser: systemAdministrator(), users: [ann, other], hubs: [hub] });
+    const { api } = signedInFakeApi({ currentUser: systemAdministrator(), users: [ann], hubs: [hub] });
     addMember(api, hub.id, ann, "admin");
-    if (archived) api.state.archivedBy[hub.id] = other.id;
     return { api, hub };
   }
 
@@ -295,7 +305,7 @@ describe("HubDirectoryPage: archiving a hub and bringing it back", () => {
 
   it("says when a hub was archived even if who archived it is no longer known", async () => {
     const { api, hub } = seeded({ archived: true });
-    delete api.state.archivedBy[hub.id];
+    hub.archived_by_name = null;
 
     renderPage(api);
 
@@ -359,6 +369,7 @@ describe("HubDirectoryPage: archiving a hub and bringing it back", () => {
     const dialog = await press(ARCHIVE, "Research");
     // Another system administrator archives the hub after this page was loaded.
     hub.archived_at = "2026-11-17T09:30:00Z";
+    api.refuse("hubs.archive", new ApiError("This hub is already archived.", 409));
 
     fireEvent.click(within(dialog).getByRole("button", { name: ARCHIVE }));
 

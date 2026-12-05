@@ -21,8 +21,8 @@ afterEach(() => {
 });
 
 describe("HubListProvider", () => {
-  it("loads the hubs the user is a member of once the session exists", async () => {
-    const hubs = [fakeHub({ name: "Alpha" }), fakeHub({ name: "Beta" }), fakeHub({ name: "Not mine" })];
+  it("loads the hubs the server lists to the user once the session exists", async () => {
+    const hubs = [fakeHub({ name: "Alpha" }), fakeHub({ name: "Beta" })];
     const { api, user } = signedInFakeApi({ hubs });
     api.state.members.push(fakeMembership(hubs[0].id, user.id), fakeMembership(hubs[1].id, user.id));
     renderWithApi(

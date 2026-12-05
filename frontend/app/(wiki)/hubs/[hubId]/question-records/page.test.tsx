@@ -138,7 +138,7 @@ describe("the Question records screen", () => {
     expect(screen.getByRole("button", { name: "Kas yra atostogos?" })).toBeTruthy();
   });
 
-  it.each(["CSV", "JSON"] as const)("downloads every record as %s, one question_records_exported event", async (format) => {
+  it.each(["CSV", "JSON"] as const)("downloads every record as %s under the file name the server gives", async (format) => {
     const { api, hubId } = hubWithRecords("admin");
     const saved: { blob: Blob; name: string }[] = [];
     // jsdom makes no object URLs and saves nothing; a download is a click on a link with a file name.
@@ -167,8 +167,6 @@ describe("the Question records screen", () => {
     expect(text).toContain("How do I book leave?");
     expect(text).toContain("Kas yra atostogos?");
     expect(text.indexOf("How do I book leave?")).toBeLessThan(text.indexOf("Kas yra atostogos?"));
-    const exported = api.state.securityEvents.filter((e) => e.type === "question_records_exported");
-    expect(exported.map((e) => [e.hub?.id, e.details])).toEqual([[hubId, { format: extension }]]);
     click.mockRestore();
   });
 
@@ -180,7 +178,5 @@ describe("the Question records screen", () => {
     await waitFor(() => expect(replace).toHaveBeenCalledWith(`/hubs/${hubId}`));
     expect(sidebarLink()).toBeNull();
     expect(screen.queryByRole("table", { name: "Question records" })).toBeNull();
-    await expect(api.questionRecords.list(hubId)).rejects.toMatchObject({ status: 403 });
-    await expect(api.questionRecords.export(hubId, "json")).rejects.toMatchObject({ status: 403 });
   });
 });

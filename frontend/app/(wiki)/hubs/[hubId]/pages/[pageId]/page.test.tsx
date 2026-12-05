@@ -2,7 +2,7 @@ import "@/test/dialog-polyfills";
 import "@/test/tiptap-polyfills";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import type { HubRole, UserPublic } from "@/lib/api";
+import { ApiError, type HubRole, type UserPublic } from "@/lib/api";
 import { fakeHub, fakeMembership, fakePage, fakeUser } from "@/lib/api/fake";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
 import { WikiProviders, WikiSidebar } from "@/components/shell";
@@ -294,6 +294,7 @@ describe("moving a page", () => {
     const dialog = await openMove();
     // Meanwhile a colleague deleted Roadmap: it is a deleted page, which no page goes under.
     await deleteAs(api, colleague, "roadmap");
+    api.refuse("pages.update", new ApiError("Parent page not found in this hub", 404));
     fireEvent.click(within(dialog).getByRole("radio", { name: "Roadmap" }));
     fireEvent.click(within(dialog).getByRole("button", { name: "Move" }));
 
@@ -304,7 +305,7 @@ describe("moving a page", () => {
     expect(pathShown()).toEqual(["Guides"]);
   });
 
-  it.each<[string, { role: HubRole; mine: boolean }, (api: Api) => void | Promise<void>, string, string[]]>([
+  it.each<[string, { role: HubRole; mine: boolean }, (api: Api) => void | Promise<void>, string, number, string[]]>([
     [
       "the person lost the right to move it",
       { role: "admin", mine: false },
@@ -312,6 +313,7 @@ describe("moving a page", () => {
         api.state.members.find((m) => m.role === "admin")!.role = "editor";
       },
       "Only the page's creator or a hub administrator may move or delete it",
+      403,
       ["Guides", "Backend", "Roadmap"],
     ],
     [
@@ -320,6 +322,7 @@ describe("moving a page", () => {
       // In another tab, by the person themselves: a deleted page is not moved.
       (api) => deleteAs(api, api.state.currentUser!, "backend"),
       "Page not found",
+      404,
       ["Guides", "Roadmap"],
     ],
     [
@@ -329,14 +332,16 @@ describe("moving a page", () => {
         api.state.pages.find((p) => p.id === "roadmap")!.parent_id = "migrations";
       },
       "Cannot set a descendant page as parent",
+      400,
       ["Guides", "Backend"],
     ],
-  ])("shows the server's refusal in the window when meanwhile %s, and loads the tree again", async (_, as, meanwhile, reason, tree) => {
+  ])("shows the server's refusal in the window when meanwhile %s, and loads the tree again", async (_, as, meanwhile, reason, status, tree) => {
     const { api, parentOf } = readBackend(as.role, { mine: as.mine });
     const list = vi.spyOn(api.pages, "list");
 
     const dialog = await openMove();
     await meanwhile(api);
+    api.refuse("pages.update", new ApiError(reason, status));
     const listedBefore = list.mock.calls.length;
     fireEvent.click(within(dialog).getByRole("radio", { name: "Roadmap" }));
     fireEvent.click(within(dialog).getByRole("button", { name: "Move" }));

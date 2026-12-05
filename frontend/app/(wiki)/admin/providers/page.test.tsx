@@ -97,6 +97,8 @@ describe("ProvidersPage", () => {
     expect(dialog.getByText(/nothing more is sent to acme, not even by indexing already under way/)).toBeTruthy();
     expect(dialog.queryByText(/Tea|Secret recipes/)).toBeNull();
     expect(switchOff).not.toHaveBeenCalled();
+    // The server gives its answering hubs the default; it answers with the counts as they are then.
+    api.state.providers[1].hubs.answering = 0;
 
     fireEvent.click(dialog.getByRole("button", { name: "Switch off" }));
 
@@ -122,7 +124,8 @@ describe("ProvidersPage", () => {
 
   it("switches a provider on again, saying that no hub changes, and leaves the counts as they were", async () => {
     const api = wikiWithProviders();
-    await api.providers.switchOff("acme");
+    // Switched off before: its answering hubs were given the default.
+    Object.assign(api.state.providers[1], { switched_on: false, hubs: { answering: 0, embedding: 1 } });
     renderWithApi(<ProvidersPage />, api);
 
     fireEvent.click(within(await rowOf("acme")).getByRole("button", { name: "Switch on" }));
