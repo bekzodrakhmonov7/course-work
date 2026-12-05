@@ -5,7 +5,7 @@ import json
 import httpx
 import pytest
 
-from evaluation.harness.api import ApiError, Wiki
+from evaluation.harness.api import ApiError, Wiki, events_of
 from evaluation.harness.mail import MailCatcher
 
 
@@ -87,6 +87,83 @@ def test_requests_are_spaced_to_stay_under_the_limit_per_address():
     for _ in range(3):
         session.get("/auth/me")
     assert sum(clock.slept) == pytest.approx(2.0)
+
+
+def test_a_question_is_sent_to_its_chat_session_and_its_events_are_read_as_they_arrive():
+    seen = []
+    body = "event: x\n" + "".join(f"data: {json.dumps(e)}\n\n" for e in ({"type": "token"}, {"type": "done"}))
+
+    def handler(request):
+        seen.append(request)
+        return httpx.Response(200, content=body, headers={"content-type": "text/event-stream"})
+
+    wiki, _ = wiki_answering(handler)
+    with wiki.session().ask("c1", "Where?") as answer:
+        assert answer.status_code == 200
+        assert [e["type"] for e in events_of(answer)] == ["token", "done"]
+    assert seen[0].url.path == "/api/chat/sessions/c1/messages"
+    assert json.loads(seen[0].content) == {"content": "Where?"}
+
+
+def test_a_question_refused_by_a_limit_is_given_back_not_sent_again():
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        return httpx.Response(429, json={"code": "question_rate"}, headers={"retry-after": "7"})
+
+    wiki, clock = wiki_answering(handler)
+    with wiki.session().ask("c1", "Where?") as answer:
+        assert answer.status_code == 429
+    assert len(calls) == 1 and 7 not in clock.slept
+
+
+def test_a_raw_request_gives_back_any_status_read_whole_and_never_waits_it_out():
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        return httpx.Response(429, json={"code": "address_rate"}, headers={"retry-after": "7"})
+
+    wiki, clock = wiki_answering(handler)
+    response = wiki.session().raw("POST", "/auth/token", data={})
+    assert (response.status_code, response.json()) == (429, {"code": "address_rate"})
+    assert len(calls) == 1 and 7 not in clock.slept
+
+
+@pytest.mark.parametrize("acknowledged, posted", [(False, 1), (True, 0)])
+def test_the_ai_notice_is_acknowledged_with_its_version_and_period_only_when_it_is_not_yet(acknowledged, posted):
+    seen = []
+
+    def handler(request):
+        seen.append(request)
+        if request.method == "GET":
+            return httpx.Response(200, json={"acknowledged": acknowledged, "version": 3, "kept_days": 30})
+        return httpx.Response(204)
+
+    wiki, _ = wiki_answering(handler)
+    wiki.session().acknowledge_notice()
+    acknowledgments = [r for r in seen if r.method == "POST"]
+    assert len(acknowledgments) == posted
+    if posted:
+        assert acknowledgments[0].url.path == "/api/ai-notice/acknowledgments"
+        assert json.loads(acknowledgments[0].content) == {"version": 3, "kept_days": 30}
+
+
+@pytest.mark.parametrize("end", ["done", "held", "rejected", "failed"])
+def test_waiting_for_indexing_reads_the_page_until_its_version_ends(end):
+    states = iter([None, "queued", "running", end])
+    wiki, clock = wiki_answering(lambda request: httpx.Response(200, json={"index_status": {"state": next(states)}}))
+
+    assert wiki.session().wait_indexed("/hubs/h/pages/p", every=5) == end
+    assert clock.slept.count(5) == 3
+
+
+def test_waiting_for_indexing_gives_up_after_its_timeout_with_the_state_it_last_read():
+    wiki, clock = wiki_answering(lambda request: httpx.Response(200, json={"index_status": {"state": "queued"}}))
+
+    assert wiki.session().wait_indexed("/hubs/h/pages/p", timeout=12, every=5) == "queued"
+    assert clock.now == pytest.approx(15, abs=0.1)
 
 
 def test_the_invitation_token_is_read_from_the_newest_message_to_the_address():

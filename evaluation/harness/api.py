@@ -5,13 +5,16 @@ decision 12 of the thesis), nothing else. Reused by every command of the harness
     admin = wiki.sign_in("admin@kestrava.example", password)
     hubs = admin.get("/admin/hubs")
 
-Each `Session` holds one person's session cookie. Every request of every session of one `Wiki` is spaced so that
+Each `Session` holds one person's session cookie, and speaks for that person as the web client does: it asks a question
+and reads its answer's events as they arrive, acknowledges the AI notice, waits for a page's version to be indexed.
+Every request of every session of one `Wiki` is spaced so that
 together they stay under the API's limit per client address (100 a minute); a refusal by that limit, or by a route's
 own (sign-in, accepting an invitation: 5 a minute), is waited out and sent again. A sign-in lockout is not.
 """
 
 from __future__ import annotations
 
+import json
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -23,6 +26,8 @@ import httpx
 PER_MINUTE = 80
 # How often a request refused by a limit is sent again before the harness gives up.
 TRIES = 20
+# The ends of a version's indexing: made current, held for review, rejected, failed.
+INDEXING_ENDS = ("done", "held", "rejected", "failed")
 
 
 class ApiError(RuntimeError):
@@ -115,6 +120,35 @@ class Session:
         with self._client.stream(method, path, **kwargs) as response:
             yield response
 
+    def raw(self, method: str, path: str, **kwargs) -> httpx.Response:
+        """The response read whole, whatever its status: never waited out or sent again."""
+        with self.stream(method, path, **kwargs) as response:
+            response.read()
+            return response
+
+    @contextmanager
+    def ask(self, chat_id: str, content: str) -> Iterator[httpx.Response]:
+        """A question in a chat session: its response as it arrives, whatever its status, never sent again. Its events
+        are read with `events_of`."""
+        with self.stream("POST", f"/chat/sessions/{chat_id}/messages", json={"content": content}) as response:
+            yield response
+
+    def acknowledge_notice(self) -> None:
+        """The AI notice acknowledged, as the web client asks before the first question; nothing when it already is."""
+        notice = self.get("/ai-notice")
+        if not notice["acknowledged"]:
+            self.post("/ai-notice/acknowledgments", json={"version": notice["version"], "kept_days": notice["kept_days"]})
+
+    def wait_indexed(self, path: str, *, timeout: float | None = None, every: float = 5.0) -> str | None:
+        """The indexing state of the page at `path` once it ends (`INDEXING_ENDS`) or `timeout` seconds have passed,
+        read every `every` seconds."""
+        until = None if timeout is None else self._wiki._clock() + timeout
+        while True:
+            state = (self.get(path).get("index_status") or {}).get("state")
+            if state in INDEXING_ENDS or (until is not None and self._wiki._clock() > until):
+                return state
+            self._wiki.sleep(every)
+
     def _json(self, response: httpx.Response):
         return response.json() if response.content else None
 
@@ -132,6 +166,13 @@ class Session:
 
     def close(self) -> None:
         self._client.close()
+
+
+def events_of(response: httpx.Response) -> Iterator[dict]:
+    """The events of an answer as they arrive: each `data:` line of its stream, parsed."""
+    for line in response.iter_lines():
+        if line.startswith("data: "):
+            yield json.loads(line.removeprefix("data: "))
 
 
 def _code(response: httpx.Response) -> str | None:
