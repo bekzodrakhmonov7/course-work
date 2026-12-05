@@ -10,7 +10,7 @@ from sqlalchemy import select
 
 from course_work.models import PasswordReset, User
 from tests.api import PASSWORD as OLD_PASSWORD, sign_in_with_password
-from tests.api import add_user, auth_header, session_token_in, sign_in_from_elsewhere
+from tests.api import add_user, auth_header, session_token_in, sign_in_from_elsewhere, token_in
 from tests.api import fail_to_sign_in as fail
 from course_work.services.lockouts import Lockouts
 from course_work.services.password_resets import PasswordResets
@@ -181,11 +181,11 @@ async def test_asking_again_within_a_minute_sends_nothing_and_the_link_already_s
 async def test_of_many_requests_sent_at_the_same_moment_one_emails_a_link_and_that_link_works(client, sessions, mailer):
     await add_user(client, "nina@example.com")
 
-    answers = await asyncio.gather(*(ask(client, "nina@example.com") for _ in range(5)))
+    answers = await asyncio.gather(*(request_reset(client, "nina@example.com") for _ in range(5)))
 
     assert [answer.status_code for answer in answers] == [204] * 5
     [email] = mailer.sent
-    assert (await reset(client, token_in(email))).status_code == 204
+    assert (await reset_password(client, token_in(email))).status_code == 204
 
 
 async def test_an_unknown_a_used_and_an_expired_link_get_the_same_answer(client, sessions, mailer, clock):

@@ -62,16 +62,16 @@ async def test_one_limit_of_25_mb_holds_for_an_image_and_a_document_alike(
     assert [a["file_size"] for a in await listed()] == [25 * MB]
 
 
-@pytest.mark.parametrize("limit, accepted, refused", [(1, 1 * MB, 1 * MB + 1), (30, 26 * MB, 30 * MB + 1)])
+@pytest.mark.parametrize("limit, accepted, too_big", [(1, 1 * MB, 1 * MB + 1), (30, 26 * MB, 30 * MB + 1)])
 async def test_the_limit_is_a_setting_and_the_sentence_names_it(
-    client: AsyncClient, monkeypatch: pytest.MonkeyPatch, limit: int, accepted: int, refused: int
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch, limit: int, accepted: int, too_big: int
 ):
     monkeypatch.setattr(get_settings(), "largest_attachment_mb", limit)
     upload, listed = await upload_place(client)
 
     at_most = await upload("scan.pdf", _of_size(PDF, accepted))
     assert at_most.status_code == 201, at_most.text
-    refused(await upload("pic.png", _of_size(PNG, refused)), 413, too_large(limit))
+    refused(await upload("pic.png", _of_size(PNG, too_big)), 413, too_large(limit))
 
     assert [a["file_size"] for a in await listed()] == [accepted]
 

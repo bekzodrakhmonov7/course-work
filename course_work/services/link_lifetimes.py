@@ -6,14 +6,12 @@ A link is given its expiry when it is sent, so a change holds for links sent aft
 from dataclasses import dataclass
 from datetime import timedelta
 
-from sqlalchemy import select
-from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from course_work import security_events
 from course_work.models import LinkLifetimes as LinkLifetimesRow
 from course_work.models import User
 from course_work.security_events import EventType
+from course_work.services.wiki_wide_settings import WikiWideSetting
 
 # The lifetimes in force until a system administrator sets others.
 INVITATION_HOURS = 72
@@ -23,7 +21,12 @@ INVITATION_HOURS_AT_LEAST = 1
 INVITATION_HOURS_AT_MOST = 720
 RESET_LINK_HOURS_AT_LEAST = 1
 RESET_LINK_HOURS_AT_MOST = 24
-_ID = 1
+
+LINK_LIFETIMES = WikiWideSetting(
+    LinkLifetimesRow,
+    {"invitation_hours": INVITATION_HOURS, "reset_link_hours": RESET_LINK_HOURS},
+    EventType.link_lifetimes_set,
+)
 
 
 @dataclass(frozen=True)
@@ -43,10 +46,7 @@ class LinkLifetimes:
 async def link_lifetimes(session: AsyncSession) -> LinkLifetimes:
     """The lifetimes in force: what a system administrator set, or `INVITATION_HOURS` and `RESET_LINK_HOURS` until one
     does."""
-    row = await session.scalar(select(LinkLifetimesRow).where(LinkLifetimesRow.id == _ID))
-    if row is None:
-        return LinkLifetimes(INVITATION_HOURS, RESET_LINK_HOURS)
-    return LinkLifetimes(row.invitation_hours, row.reset_link_hours)
+    return LinkLifetimes(**await LINK_LIFETIMES.get(session))
 
 
 async def set_link_lifetimes(session: AsyncSession, lifetimes: LinkLifetimes, *, by: User) -> None:
@@ -55,11 +55,8 @@ async def set_link_lifetimes(session: AsyncSession, lifetimes: LinkLifetimes, *,
     A link already sent keeps the expiry it was given. The caller has checked
     that `by` is a system administrator and that both are within their bounds.
     """
-    hours = {"invitation_hours": lifetimes.invitation_hours, "reset_link_hours": lifetimes.reset_link_hours}
-    await session.execute(
-        insert(LinkLifetimesRow)
-        .values(id=_ID, **hours)
-        .on_conflict_do_update(index_elements=[LinkLifetimesRow.id], set_=hours)
+    await LINK_LIFETIMES.set(
+        session,
+        {"invitation_hours": lifetimes.invitation_hours, "reset_link_hours": lifetimes.reset_link_hours},
+        by=by,
     )
-    await security_events.record(session, EventType.link_lifetimes_set, actor=by, details=hours)
-    await session.commit()
