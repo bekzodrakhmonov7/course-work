@@ -20,9 +20,9 @@ from course_work.routers import chat
 from course_work.services.rag.ai_retrieval import PROMPT_VERSION
 from course_work.services.sessions import COOKIE_NAME
 from tests.api import WikiClient, add_first_system_administrator, add_user, auth_header, login, run_the_worker
+from tests.chat import NAMING_EVERY_PASSAGE, add_indexed_page, ask, sources_of, sse_events, start_session
 from tests.fakes import make_search_index
 from tests.hubs import add_member, create_hub, remove_member
-from tests.test_chat import NAMING_EVERY_PASSAGE, add_indexed_page, ask, sse_events, sources_of, start_session
 
 # A file the fake extractor reads as two passages: "%PDF-1.4" and "zebra stripes".
 PDF = b"%PDF-1.4\n|zebra stripes"

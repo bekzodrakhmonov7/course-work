@@ -20,9 +20,9 @@ from tests.api import (
     signed_in,
     time_passes,
 )
+from tests.chat import start_session
 from tests.hubs import add_member, create_hub, remove_member
 from tests.test_archiving_hubs import archive
-from tests.test_chat import start_session
 from tests.test_keeping_question_records import ask_in_the_past, run_the_removal
 from tests.test_not_found import ask, below_the_relevance_limit, handbook, records
 from tests.test_question_records import ask_and_leave

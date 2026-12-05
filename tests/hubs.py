@@ -1,3 +1,4 @@
+
 """The one way the backend tests create a hub, give a hub role and read a hub's members over HTTP."""
 
 from httpx import AsyncClient, Response
@@ -69,3 +70,8 @@ async def create_hub(
     )
     assert response.status_code == 201, response.text
     return response.json()
+
+
+async def starter_hub_id(client: AsyncClient, token: str) -> str:
+    """The hub the first registered user is a member of from the start."""
+    return (await client.get("/hubs", headers=auth_header(token))).json()[0]["id"]

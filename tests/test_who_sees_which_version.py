@@ -5,8 +5,8 @@ which the test steps itself (`run_the_worker`).
 """
 
 from tests.api import WikiClient, add_first_system_administrator, add_user, auth_header, login, run_the_worker
+from tests.chat import start_session
 from tests.hubs import add_member, create_hub
-from tests.test_chat import start_session
 from tests.test_current_version import Hub
 
 

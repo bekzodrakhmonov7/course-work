@@ -10,7 +10,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
 from tests.api import WikiClient, add_first_system_administrator, login
-from tests.test_chat import add_indexed_page, ask, start_session
+from tests.chat import add_indexed_page, ask, start_session
 from tests.test_question_records import records
 
 
@@ -56,4 +56,3 @@ async def test_a_record_past_its_time_by_the_database_clock_is_deleted_but_still
     await _run(client, "DELETE FROM question_records")
 
     assert await records(client) == []
-

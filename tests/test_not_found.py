@@ -12,8 +12,8 @@ from sqlalchemy import select
 from course_work.models import QuestionRecord
 from course_work.services.rag.ai_retrieval import datamarked
 from tests.api import WikiClient, add_first_system_administrator, auth_header, login
+from tests.chat import add_indexed_page, sse_events, start_session
 from tests.hubs import create_hub
-from tests.test_chat import add_indexed_page, sse_events, start_session
 
 SENTENCE = 'I couldn\'t find an answer to this in the "Handbook hub" hub.'
 

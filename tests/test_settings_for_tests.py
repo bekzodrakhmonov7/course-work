@@ -18,8 +18,8 @@ from course_work.services.rag.ai_retrieval import (
 )
 from course_work.settings_for_tests import NONE, NotATestBuild, SettingsForTests, settings_for_tests
 from tests.api import WikiClient, add_first_system_administrator, auth_header, login, run_the_worker, wiki_client
+from tests.chat import NAMING_EVERY_PASSAGE, add_indexed_page, sources_of, sse_events, start_session
 from tests.fakes import make_search_index
-from tests.test_chat import NAMING_EVERY_PASSAGE, add_indexed_page, sources_of, sse_events, start_session
 from tests.test_content_scan import IN_ENGLISH, _answered_from, _hub
 from tests.test_not_found import ask, handbook
 

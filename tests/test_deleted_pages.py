@@ -15,8 +15,8 @@ from sqlalchemy import func, select
 
 from course_work.models import Attachment, Page, PageChunk, PageVersion
 from tests.api import WikiClient, add_first_system_administrator, add_user, auth_header, login, run_the_worker, time_passes
+from tests.chat import NAMING_EVERY_PASSAGE, ask, sources_of, sse_events, start_session
 from tests.hubs import add_member, create_hub
-from tests.test_chat import NAMING_EVERY_PASSAGE, ask, sources_of, sse_events, start_session
 
 RESTORABLE_FOR = timedelta(days=30)
 

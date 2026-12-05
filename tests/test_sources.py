@@ -8,7 +8,7 @@ from sqlalchemy import select
 
 from course_work.models import ChatMessage, ChatMessageRole
 from tests.api import WikiClient, add_first_system_administrator, auth_header, login, run_the_worker
-from tests.test_chat import NAMING_EVERY_PASSAGE, add_indexed_page, ask, sse_events, sources_of, start_session
+from tests.chat import NAMING_EVERY_PASSAGE, add_indexed_page, ask, sources_of, sse_events, start_session
 from tests.test_question_records import PDF
 
 

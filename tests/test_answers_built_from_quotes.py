@@ -11,7 +11,7 @@ from uuid import UUID
 from course_work.models import ChatMessage, ChatMessageRole
 from course_work.services.rag.ai_retrieval import PROMPT_VERSION, datamarked
 from tests.api import WikiClient, add_first_system_administrator, auth_header, login, run_the_worker
-from tests.test_chat import add_indexed_page, start_session
+from tests.chat import add_indexed_page, start_session
 from tests.test_not_found import SENTENCE, records
 from tests.test_not_found import ask as ask_writing
 
@@ -255,4 +255,3 @@ async def test_an_answer_stored_before_answers_were_built_from_quotes_reads_as_b
     # Given to the model again without its passage numbers, as before.
     _, [given] = await ask(client, token, session_id, "And parking?", ["Parking is free [1]."])
     assert [m.content for m in given[1:3]] == [datamarked("Hours?"), datamarked("It opens at nine.")]
-

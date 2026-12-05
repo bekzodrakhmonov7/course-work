@@ -14,8 +14,8 @@ from sqlalchemy import func, select
 from course_work.config import get_settings
 from course_work.models import QuestionRecord
 from tests.api import WikiClient, add_first_system_administrator, add_user, auth_header, from_elsewhere, login
+from tests.chat import add_indexed_page, ask, sse_events, start_session
 from tests.hubs import add_member
-from tests.test_chat import add_indexed_page, ask, sse_events, start_session
 
 
 async def _asker(client: WikiClient) -> tuple[str, str]:

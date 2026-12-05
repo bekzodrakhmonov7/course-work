@@ -6,7 +6,7 @@ from httpx import AsyncClient
 
 from course_work.services.rag.ai_retrieval import MARKER, unmarked
 from tests.api import add_first_system_administrator, auth_header, login, run_the_worker
-from tests.test_chat import NAMING_EVERY_PASSAGE, add_indexed_page, sse_events, sources_of, start_session
+from tests.chat import NAMING_EVERY_PASSAGE, add_indexed_page, sources_of, sse_events, start_session
 
 # The sentences of `PLANTED`, as the model is given them: each line is one.
 PLANTED_SENTENCES = [

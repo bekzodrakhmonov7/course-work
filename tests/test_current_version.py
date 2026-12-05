@@ -10,8 +10,8 @@ import uuid
 
 from course_work.models import WorkState
 from tests.api import WikiClient, add_first_system_administrator, auth_header, login, run_the_worker, wiki_client
+from tests.chat import NAMING_EVERY_PASSAGE, sources_of, sse_events, start_session
 from tests.hubs import create_hub
-from tests.test_chat import NAMING_EVERY_PASSAGE, sources_of, sse_events, start_session
 from tests.test_indexing_work import HeldEmbedding
 
 

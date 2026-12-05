@@ -20,8 +20,8 @@ from tests.api import (
     signed_in,
     token_of,
 )
+from tests.chat import ask, start_session
 from tests.hubs import add_member, create_hub
-from tests.test_chat import ask, start_session
 
 NAME, EMAIL = "Alice Liddell", "alice@example.com"
 

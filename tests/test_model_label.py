@@ -9,8 +9,8 @@ from sqlalchemy import update
 
 from course_work.models import Hub as HubRow
 from tests.api import run_the_worker
+from tests.chat import sse_events
 from tests.test_a_hubs_model_policy import CLOUD_ANSWERING, CLOUD_EMBEDDING, _change
-from tests.test_chat import sse_events
 from tests.test_index_status import Hub, _hub
 
 LOCAL_LABEL = {"provider": "local", "name": "local-answering", "location": "on_premises"}

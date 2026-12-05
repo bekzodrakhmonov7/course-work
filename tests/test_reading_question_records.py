@@ -15,9 +15,9 @@ from sqlalchemy import select
 from course_work.models import QuestionRecord, User
 from course_work.services.rag.ai_retrieval import PROMPT_VERSION
 from tests.api import WikiClient, add_system_administrator, add_user, auth_header, security_events, signed_in
+from tests.chat import ask as ask_in_chat
 from tests.hubs import add_member, create_hub
 from tests.test_archiving_hubs import archive
-from tests.test_chat import ask as ask_in_chat
 from tests.test_not_found import ask, handbook
 from tests.test_question_records import REPORTED
 

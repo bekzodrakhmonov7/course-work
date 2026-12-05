@@ -14,9 +14,9 @@ from sqlalchemy import select
 
 from course_work.models import QuestionRecord, User
 from tests.api import WikiClient, add_system_administrator, add_user, auth_header, security_events, signed_in
+from tests.chat import start_session
 from tests.hubs import add_member, create_hub
 from tests.test_archiving_hubs import archive
-from tests.test_chat import start_session
 from tests.test_not_found import ask, handbook
 from tests.test_reading_question_records import seed
 
@@ -217,7 +217,6 @@ async def test_each_export_is_one_question_records_exported_event_with_the_actor
         ("asker@example.com", hub_id, "success", {"format": "csv"}),
     ]
     assert "handbook" not in str(events)
-
 
 
 async def test_a_text_a_spreadsheet_would_run_as_a_formula_is_written_after_an_apostrophe_in_csv(client: WikiClient):

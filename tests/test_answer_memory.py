@@ -15,8 +15,8 @@ from course_work.models import AnswerMemoryEntry
 from course_work.routers import chat
 from course_work.services.question_records import remove_past_their_time
 from tests.api import WikiClient, auth_header, run_the_worker
+from tests.chat import add_indexed_page, start_session
 from tests.test_answers_built_from_quotes import ask, handbook, ranked, session_of, shown
-from tests.test_chat import add_indexed_page, start_session
 from tests.test_not_found import records
 
 POLICY = "Staff must not share the door code. Visitors may park in the yard. Leave is 10 days a year."

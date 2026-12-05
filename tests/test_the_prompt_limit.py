@@ -16,8 +16,8 @@ from course_work.services.ai.factory import ANSWER_ROOM_TOKENS, Use, build_clien
 from course_work.services.ai.providers import load_providers
 from course_work.services.rag.ai_retrieval import SYSTEM_PROMPT_TEMPLATE, datamarked, estimated_tokens
 from tests.api import WikiClient, add_first_system_administrator, auth_header, login
+from tests.chat import NAMING_EVERY_PASSAGE, add_indexed_page, sources_of, sse_events, start_session
 from tests.fakes import PROVIDERS_FILE
-from tests.test_chat import NAMING_EVERY_PASSAGE, add_indexed_page, sources_of, sse_events, start_session
 from tests.test_not_found import ask, handbook, records
 
 # A passage of about 800 tokens by the estimate.
