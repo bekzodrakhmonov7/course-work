@@ -9,6 +9,7 @@ import pytest
 from openapi_spec_validator import validate
 
 from course_work.config import get_settings
+from course_work.openapi_document import SNAPSHOT, as_text, document
 from tests.api import add_user, signed_in, wiki_client
 
 
@@ -42,3 +43,11 @@ async def test_a_production_installation_serves_a_valid_openapi_3_document_with_
 
 async def test_a_client_that_is_not_signed_in_is_refused_the_document(production):
     assert (await production.get("/openapi.json")).status_code == 401
+
+
+def test_the_frontends_copy_of_the_document_is_the_document_now():
+    """The frontend's types are generated from a copy of the document kept in the repository (docs/adr/0025): a change
+    of the API that would leave them behind fails here until the copy is written again."""
+    assert SNAPSHOT.read_text(encoding="utf-8") == as_text(document()), (
+        "The API has changed since frontend/lib/api/openapi.json was written: run `npm run api:types` in frontend/."
+    )
