@@ -4,11 +4,9 @@ The failures are counted by the address typed, whether or not a user stands
 behind it, so that a lockout tells nobody who has an account (ADR-0009).
 """
 
-import logging
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import Any
-from uuid import UUID
 
 from sqlalchemy import case, delete, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
@@ -17,19 +15,23 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from course_work import security_events
 from course_work.models import FailedSignIns, UnlockLink, User
 from course_work.security_events import EventType, ObjectType, Outcome, SignInFailure
-from course_work.security import hash_link_token, new_link_token
-from course_work.services.mail import Mailer, MailError, link_email
-
-logger = logging.getLogger(__name__)
+from course_work.services.email_links import (
+    LinkNotValid,
+    active_user_to_email,
+    redeem,
+    send_or_log,
+    sent_recently,
+    store_link,
+)
+from course_work.services.mail import Mailer, link_email
 
 # This many failed sign-ins in a row, the first no longer ago than the window, start a lockout.
 FAILED_SIGN_INS_FOR_A_LOCKOUT = 5
 FAILED_SIGN_IN_WINDOW = timedelta(minutes=15)
 LOCKOUT_LENGTH = timedelta(minutes=15)
 
-# A user is emailed at most one unlock link in this time, and at most this many in one lockout:
+# A user is emailed at most this many unlock links in one lockout, and one a minute (an email link):
 # whoever presses the button for somebody's address can neither void each link nor fill the inbox.
-UNLOCK_LINK_INTERVAL = timedelta(minutes=1)
 UNLOCK_LINKS_PER_LOCKOUT = 3
 
 # The page of the frontend an unlock link opens.
@@ -49,13 +51,8 @@ class LockedOut(Exception):
         )
 
 
-class UnlockLinkNotValid(Exception):
-    """The link cannot be used. One refusal for every reason, so the answer does not say which. `user_id` is the user
-    it was emailed to, when it names one, for its security event."""
-
-    def __init__(self, user_id: UUID | None = None) -> None:
-        super().__init__("This link is no longer valid.")
-        self.user_id = user_id
+class UnlockLinkNotValid(LinkNotValid):
+    message = "This link is no longer valid."
 
 
 class Lockouts:
@@ -200,17 +197,7 @@ class Lockouts:
         Raises `UnlockLinkNotValid` unless the token is that of the user's
         current link, the lockout it belongs to has not ended, and the user is active.
         """
-        # The row is locked so that the same link used twice at once is used once.
-        link = await self._session.scalar(
-            select(UnlockLink).where(UnlockLink.token_hash == hash_link_token(token)).with_for_update()
-        )
-        if link is None:
-            raise UnlockLinkNotValid()
-        if link.expires_at <= self._now():
-            raise UnlockLinkNotValid(link.user_id)
-        user = await self._session.get(User, link.user_id)
-        if user is None or not user.is_active:
-            raise UnlockLinkNotValid(link.user_id)
+        _, user = await redeem(self._session, UnlockLink, token, self._now(), UnlockLinkNotValid)
         await self.end_lockout_of(user)
         await security_events.record(self._session, EventType.unlock_link_used, actor=user, target=(ObjectType.user, user.id))
         await self._session.commit()
@@ -236,33 +223,25 @@ class Lockouts:
             )
             if locked_until is None or locked_until <= now:
                 return
-            # The row is locked so that requests arriving at once send one email.
-            user = await self._session.scalar(select(User).where(User.email == email).with_for_update())
-            if user is None or not user.is_active:
+            user = await active_user_to_email(self._session, email)
+            if user is None:
                 return
             last = await self._session.get(UnlockLink, user.id)
+            if sent_recently(last, now):
+                return
+            # A link that ends when this lockout does was sent in this lockout.
             emails_in_lockout = 1
-            if last is not None:
-                if last.sent_at > now - UNLOCK_LINK_INTERVAL:
-                    # They were emailed a link a moment ago, and it stays the one that works.
-                    return
-                # A link that ends when this lockout does was sent in this lockout.
-                if last.expires_at == locked_until:
-                    emails_in_lockout = last.emails_in_lockout + 1
+            if last is not None and last.expires_at == locked_until:
+                emails_in_lockout = last.emails_in_lockout + 1
             if emails_in_lockout > UNLOCK_LINKS_PER_LOCKOUT:
                 return
-            token = new_link_token()
-            current_link = {
-                "token_hash": hash_link_token(token),
-                "expires_at": locked_until,
-                "sent_at": now,
-                "emails_in_lockout": emails_in_lockout,
-            }
-            # A user has one unlock link at a time: a new email replaces it.
-            await self._session.execute(
-                insert(UnlockLink)
-                .values(user_id=user.id, **current_link)
-                .on_conflict_do_update(index_elements=[UnlockLink.user_id], set_=current_link)
+            token = await store_link(
+                self._session,
+                UnlockLink,
+                user.id,
+                expires_at=locked_until,
+                sent_at=now,
+                emails_in_lockout=emails_in_lockout,
             )
             await security_events.record(
                 self._session, EventType.unlock_link_sent, actor=user, target=(ObjectType.user, user.id)
@@ -290,9 +269,4 @@ class Lockouts:
             token=token,
             expires_at=locked_until,
         )
-        try:
-            await self._mailer.send(message)
-        except MailError:
-            # The person was already answered, and the answer never says whether
-            # an email went out. They can ask again.
-            logger.exception("An unlock email could not be sent")
+        await send_or_log(self._mailer, message, "An unlock email")
