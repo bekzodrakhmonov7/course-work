@@ -9,17 +9,11 @@ import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tests.api import add_system_administrator, run_the_worker, security_events
+from tests.api import add_system_administrator, auth_header, login, run_the_worker, security_events
 from tests.fakes import FakeStorageService
 from tests.hubs import hub_roles, remove_member
 from tests.test_archiving_hubs import archive
-from tests.test_auth_hubs_pages import (  # noqa: F401  (client and fake_storage are fixtures)
-    _setup_hub_with_members,
-    auth_header,
-    client,
-    fake_storage,
-    login,
-)
+from tests.test_auth_hubs_pages import _setup_hub_with_members
 
 PDF = b"%PDF-1.4\n%quarterly report"
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16

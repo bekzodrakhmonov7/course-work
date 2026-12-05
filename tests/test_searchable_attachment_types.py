@@ -9,13 +9,9 @@ as a signed-in member; the search index's side is in tests/test_search_index.py.
 import pytest
 from httpx import AsyncClient
 
+from tests.api import auth_header
 from tests.test_attachment_types import ACCEPTED, RTF, _upload_place
 from tests.test_attachment_versions import _hub_with_an_attachment
-from tests.test_auth_hubs_pages import (  # noqa: F401  (client and fake_storage are fixtures)
-    auth_header,
-    client,
-    fake_storage,
-)
 
 # FR-07: documents, spreadsheets, presentations and text are searchable; legacy Word, RTF and images are not.
 SEARCHABLE = {"pdf", "docx", "xlsx", "pptx", "csv", "md", "txt", "json", "yaml", "yml"}

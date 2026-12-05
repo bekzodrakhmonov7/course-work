@@ -5,16 +5,9 @@ No membership of the hub is needed: archiving acts on the hub as a whole, as cre
 
 from httpx import AsyncClient, Response
 
-from tests.api import add_user, time_passes
+from tests.api import add_user, auth_header, login, time_passes
 from tests.hubs import add_member, create_hub
-from tests.test_auth_hubs_pages import (  # noqa: F401  (client and fake_storage are fixtures)
-    _signed_in_first_system_administrator,
-    _signed_in_system_administrator,
-    auth_header,
-    client,
-    fake_storage,
-    login,
-)
+from tests.test_auth_hubs_pages import _signed_in_first_system_administrator, _signed_in_system_administrator
 from tests.test_hub_directory import hub_directory
 
 UNKNOWN = "00000000-0000-0000-0000-000000000000"

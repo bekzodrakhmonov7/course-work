@@ -5,14 +5,8 @@ import uuid
 from httpx import AsyncClient
 
 from tests.hubs import create_hub
-from tests.api import add_user
-from tests.test_auth_hubs_pages import (  # noqa: F401  (client and fake_storage are fixtures)
-    _signed_in_first_system_administrator,
-    auth_header,
-    client,
-    fake_storage,
-    login,
-)
+from tests.api import add_user, auth_header, login
+from tests.test_auth_hubs_pages import _signed_in_first_system_administrator
 
 STARTER_HUB = "Starter Hub"
 

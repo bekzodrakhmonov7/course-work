@@ -1,4 +1,3 @@
-import pytest
 from httpx import AsyncClient
 
 from tests.api import (
@@ -9,21 +8,9 @@ from tests.api import (
     login,
     run_the_worker,
     signed_in,
-    wiki_client,
 )
 from tests.fakes import FakeStorageService
 from tests.hubs import create_hub
-
-
-@pytest.fixture
-async def fake_storage():
-    return FakeStorageService()
-
-
-@pytest.fixture
-async def client(sessions, fake_storage):
-    async with wiki_client(sessions, storage=fake_storage) as test_client:
-        yield test_client
 
 
 async def test_hub_membership_controls_page_access_and_versions(client: AsyncClient):
@@ -101,7 +88,6 @@ async def test_hub_membership_controls_page_access_and_versions(client: AsyncCli
     assert versions_response.status_code == 200, versions_response.text
     versions = versions_response.json()
     assert [version["version_number"] for version in versions] == [2, 1]
-
 
 
 async def test_document_pages_hierarchy(client: AsyncClient):
@@ -211,7 +197,6 @@ async def test_starter_page_has_a_latest_version_that_cannot_be_restored(client:
     )
     assert restore.status_code == 400
     assert restore.json()["detail"] == "Already the latest version"
-
 
 
 async def test_attachments_feature(client: AsyncClient):

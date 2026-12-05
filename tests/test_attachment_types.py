@@ -11,12 +11,8 @@ import zipfile
 import pytest
 from httpx import AsyncClient
 
-from tests.test_auth_hubs_pages import (  # noqa: F401  (client and fake_storage are fixtures)
-    _setup_hub_with_page,
-    auth_header,
-    client,
-    fake_storage,
-)
+from tests.api import auth_header
+from tests.test_auth_hubs_pages import _setup_hub_with_page
 
 
 def _office(main_part: str) -> bytes:

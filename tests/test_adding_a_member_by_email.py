@@ -3,13 +3,7 @@
 from httpx import AsyncClient
 
 from tests.hubs import assign_member, assign_member_by_email, create_hub, hub_roles
-from tests.api import add_first_system_administrator, add_user
-from tests.test_auth_hubs_pages import (  # noqa: F401  (client and fake_storage are fixtures)
-    auth_header,
-    client,
-    fake_storage,
-    login,
-)
+from tests.api import add_first_system_administrator, add_user, auth_header, login
 
 
 async def _hub_led_by_a_user(client: AsyncClient) -> dict:

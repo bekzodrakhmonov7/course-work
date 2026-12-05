@@ -13,7 +13,8 @@ import pytest
 from httpx import AsyncClient
 
 from course_work.config import get_settings
-from tests.test_attachment_types import (  # noqa: F401  (client and fake_storage are fixtures)
+from tests.api import auth_header
+from tests.test_attachment_types import (
     DOES_NOT_MATCH,
     NAME_NOT_VALID,
     NOT_ACCEPTED,
@@ -21,10 +22,8 @@ from tests.test_attachment_types import (  # noqa: F401  (client and fake_storag
     PNG,
     _refused,
     _upload_place,
-    client,
-    fake_storage,
 )
-from tests.test_auth_hubs_pages import _setup_hub_with_page, auth_header
+from tests.test_auth_hubs_pages import _setup_hub_with_page
 
 MB = 1024 * 1024
 

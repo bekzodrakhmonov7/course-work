@@ -228,6 +228,12 @@ async def client(sessions):
 
 
 @pytest.fixture
+def fake_storage(client):
+    """The storage of the wiki behind `client`, to watch or make fail."""
+    return client.storage
+
+
+@pytest.fixture
 def mailer(client):
     """What the wiki behind `client` emailed: `mailer.sent`."""
     return client.mailer

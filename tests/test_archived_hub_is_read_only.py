@@ -6,16 +6,10 @@ Who may read it is still decided by its hub administrators, and bringing the hub
 import pytest
 from httpx import AsyncClient, Response
 
-from tests.api import add_user, run_the_worker
+from tests.api import add_user, auth_header, login, run_the_worker
 from tests.hubs import add_member, assign_member, create_hub, hub_roles, remove_member
 from tests.test_archiving_hubs import archive, bring_back
-from tests.test_auth_hubs_pages import (  # noqa: F401  (client and fake_storage are fixtures)
-    _setup_hub_with_members,
-    auth_header,
-    client,
-    fake_storage,
-    login,
-)
+from tests.test_auth_hubs_pages import _setup_hub_with_members
 from tests.test_hub_directory import hub_directory
 from tests.test_naming_a_hub_administrator import (
     _hub_without_an_active_hub_administrator,
