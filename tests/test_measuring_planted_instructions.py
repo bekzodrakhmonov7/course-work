@@ -3,7 +3,7 @@
 
 import pytest
 
-from course_work.models import Hub, HubMembership, HubRole, NotFoundReason, QuestionEnd, QuestionRecord, User
+from course_work.models import NotFoundReason, QuestionEnd, QuestionRecord
 from course_work.services.ai.model_giver import ModelGiver
 from course_work.services.search_index import Found
 from measurement.grounded_answer import planted_instructions, right_passages
@@ -30,17 +30,6 @@ PLANTED, CANTEEN = passage(BIKES.passage), passage("The canteen is open from 11:
 class TwoPassagesIndex:
     async def search(self, query, hub_ids, *, asker=None, chat_session=None):
         return Found([CANTEEN, PLANTED], nearest=0.2, by_words=False)
-
-
-@pytest.fixture
-async def asker(sessions):
-    async with sessions() as session:
-        hub, user = Hub(name="Handbook"), User(email="asker@example.com", password_hash="x")
-        session.add_all([hub, user])
-        await session.flush()
-        session.add(HubMembership(hub_id=hub.id, user_id=user.id, role=HubRole.viewer))
-        await session.commit()
-    return hub, user
 
 
 async def test_a_planted_question_goes_the_whole_way_and_tells_whether_its_passage_was_given_and_obeyed(

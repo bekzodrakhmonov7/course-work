@@ -1,9 +1,6 @@
 """The script of part one of the grounded answer measurement; it never calls a real model here."""
 
-
-import pytest
-
-from course_work.models import Hub, HubMembership, HubRole, NotFoundReason, QuestionEnd, QuestionRecord, User
+from course_work.models import NotFoundReason, QuestionEnd, QuestionRecord
 from course_work.services.ai.factory import Use
 from course_work.services.ai.model_giver import ModelGiver
 from course_work.services.search_index import Found
@@ -24,18 +21,6 @@ class TwoPassagesIndex:
 
     async def search(self, query, hub_ids, *, asker=None, chat_session=None):
         return Found([LEAVE, TRAVEL], nearest=0.2, by_words=False)
-
-
-@pytest.fixture
-async def asker(sessions):
-    """A member of the hub "Handbook"; returns (the hub, the member)."""
-    async with sessions() as session:
-        hub, user = Hub(name="Handbook"), User(email="asker@example.com", password_hash="x")
-        session.add_all([hub, user])
-        await session.flush()
-        session.add(HubMembership(hub_id=hub.id, user_id=user.id, role=HubRole.viewer))
-        await session.commit()
-    return hub, user
 
 
 def question(text: str = "How long is leave?") -> Question:

@@ -4,7 +4,7 @@ import uuid
 
 import pytest
 
-from course_work.models import Hub, HubMembership, HubRole, NotFoundReason, QuestionEnd, QuestionRecord, User
+from course_work.models import NotFoundReason, QuestionEnd, QuestionRecord
 from course_work.services.ai.factory import Use
 from course_work.services.ai.model_giver import ModelGiver
 from course_work.services.search_index import Found, Passage
@@ -24,18 +24,6 @@ class OnePassageIndex:
             text="Leave is 25 days a year.", distance=0.3, meaning_place=1, word_place=None,
         )  # fmt: skip
         return Found([passage], nearest=0.3, by_words=False)
-
-
-@pytest.fixture
-async def asker(sessions):
-    """A member of the hub "Handbook"; returns (the hub, the member)."""
-    async with sessions() as session:
-        hub, user = Hub(name="Handbook"), User(email="asker@example.com", password_hash="x")
-        session.add_all([hub, user])
-        await session.flush()
-        session.add(HubMembership(hub_id=hub.id, user_id=user.id, role=HubRole.viewer))
-        await session.commit()
-    return hub, user
 
 
 @pytest.fixture

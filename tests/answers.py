@@ -1,6 +1,5 @@
-import json
 import uuid
-from contextlib import aclosing
+from contextlib import aclosing, contextmanager
 from types import SimpleNamespace
 
 from httpx import AsyncClient
@@ -31,14 +30,7 @@ NOT_FOUND_SENTENCE = 'I couldn\'t find an answer to this in the "Handbook hub" h
 async def ask_writing(client: WikiClient, token: str, session_id: str, question: str, chunks: list[str]):
     """Ask with an answering model, the hub's default, that writes `chunks`; return the events and what the model was
     given."""
-    given = []
-
-    async def write(messages):
-        given.append(messages)
-        for chunk in chunks:
-            yield SimpleNamespace(content=chunk)
-
-    client.providers.local.answering = SimpleNamespace(astream=write)
+    given = writes(client, *chunks)
     resp = await client.post(
         f"/chat/sessions/{session_id}/messages", headers=auth_header(token), json={"content": question}
     )
@@ -94,15 +86,22 @@ def writes(client: WikiClient, *chunks) -> list:
     return given
 
 
-async def answered_writing(client: WikiClient, session_id: str, question: str, chunks: list[str]):
-    """`answered`, with an answering model that writes `chunks`; the events and what the model was given. The hub's
-    answering model is back in place afterwards, for the content scan of a page edited later."""
+@contextmanager
+def answering_model_kept(client: WikiClient):
+    """The hub's answering model is back in place afterwards, for the content scan of a page edited later."""
     model = client.providers.local.answering
-    given = writes(client, *chunks)
     try:
-        return await answered(client, session_id, question), given
+        yield
     finally:
         client.providers.local.answering = model
+
+
+async def answered_writing(client: WikiClient, session_id: str, question: str, chunks: list[str]):
+    """`answered`, with an answering model that writes `chunks`; the events and what the model was given. The hub's
+    answering model is back in place afterwards."""
+    with answering_model_kept(client):
+        given = writes(client, *chunks)
+        return await answered(client, session_id, question), given
 
 
 _KINDS = {Sentence: "sentence", Removed: "removed", Unchecked: "unchecked", NotFound: "not_found", Done: "done"}
@@ -118,10 +117,8 @@ def told(events: list[Event]) -> list[tuple[str, str | None]]:
 
 async def handbook(client: WikiClient) -> tuple[str, str, str]:
     """A hub "Handbook" with one indexed page, and a chat session in it; returns (token, hub id, session id)."""
-    await add_first_system_administrator(client, "asker@example.com")
-    token = await login(client, "asker@example.com")
-    hub_id, _ = await add_indexed_page(client, token, "Handbook", "handbook text")
-    return token, hub_id, await start_session(client, token, hub_id)
+    token, hub_id, _, session_id = await handbook_with_page(client, "handbook text")
+    return token, hub_id, session_id
 
 
 async def stored_messages(client: WikiClient, token: str, session_id: str) -> list[tuple[str, str, list | None]]:
@@ -139,12 +136,9 @@ def below_the_relevance_limit(client: WikiClient):
 
 async def ask_writing_keeping_the_model(client: WikiClient, token: str, session_id: str, question: str, chunks: list[str]):
     """Ask with an answering model that writes `chunks`; the events and what the model was given. The hub's answering
-    model is back in place afterwards, for the content scan of a page edited later."""
-    answering = client.providers.local.answering
-    try:
+    model is back in place afterwards."""
+    with answering_model_kept(client):
         return await ask_writing(client, token, session_id, question, chunks)
-    finally:
-        client.providers.local.answering = answering
 
 
 HANDBOOK = "The office opens at nine. Parking is free for staff. Lunch is at noon."
@@ -237,4 +231,4 @@ async def ask_in_hub(client: WikiClient, hub: HubOverHttp, question: str) -> lis
         f"/chat/sessions/{started.json()['id']}/messages", headers=hub.viewer, json={"content": question}
     )
     assert answered.status_code == 200, answered.text
-    return [json.loads(line[len("data: "):]) for line in answered.text.splitlines() if line.startswith("data: ")]
+    return sse_events(answered.text)
