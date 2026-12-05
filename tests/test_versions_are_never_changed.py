@@ -11,13 +11,13 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
 from tests.api import WikiClient, auth_header, run_the_worker
-from tests.test_auth_hubs_pages import _setup_hub_with_members
+from tests.hubs import hub_with_members
 
 
 async def _versions(client: WikiClient) -> tuple[str, dict]:
     """A page of two versions with an attachment of two versions, all made current in turn; the page's address and
     its editor's header."""
-    ctx = await _setup_hub_with_members(client)
+    ctx = await hub_with_members(client)
     editor = auth_header(ctx["editor_token"])
     pages_url = f"/hubs/{ctx['hub_id']}/pages"
     page = await client.post(pages_url, headers=editor, json={"title": "Plans", "content": "kiwi"})

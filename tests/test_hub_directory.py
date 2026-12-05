@@ -2,25 +2,21 @@
 
 from httpx import AsyncClient
 
-from tests.hubs import create_hub
-from tests.api import add_user, auth_header, login
-from tests.test_auth_hubs_pages import _signed_in_first_system_administrator, _signed_in_system_administrator
-
-STARTER_HUB = "Starter Hub"
-
-
-async def hub_directory(client: AsyncClient, token: str) -> dict[str, dict]:
-    """The hub directory as `token`'s user gets it, by hub name."""
-    resp = await client.get("/admin/hubs", headers=auth_header(token))
-    assert resp.status_code == 200, resp.text
-    return {entry["name"]: entry for entry in resp.json()}
+from tests.hubs import STARTER_HUB, create_hub, hub_directory
+from tests.api import (
+    add_user,
+    auth_header,
+    login,
+    signed_in_first_system_administrator,
+    signed_in_system_administrator,
+)
 
 
 async def test_a_system_administrator_gets_every_hub_the_ones_they_are_not_a_member_of_included(
     client: AsyncClient,
 ):
-    _, first_token = await _signed_in_first_system_administrator(client)
-    _, second_token = await _signed_in_system_administrator(client, "second@example.com")
+    _, first_token = await signed_in_first_system_administrator(client)
+    _, second_token = await signed_in_system_administrator(client, "second@example.com")
     created = await create_hub(client, first_token, "Research", description="Lab notes")
 
     # The second system administrator was never made a member of either hub.
@@ -48,8 +44,8 @@ async def test_a_hub_whose_only_hub_administrator_is_deactivated_has_none_until_
     client: AsyncClient,
 ):
     # The first registrant is the starter hub's only hub administrator.
-    first, first_token = await _signed_in_first_system_administrator(client)
-    _, second_token = await _signed_in_system_administrator(client, "second@example.com")
+    first, first_token = await signed_in_first_system_administrator(client)
+    _, second_token = await signed_in_system_administrator(client, "second@example.com")
     viewer = await add_user(client, "viewer@example.com")
     starter_hub_id = (await hub_directory(client, second_token))[STARTER_HUB]["id"]
     added = await client.post(
@@ -76,7 +72,7 @@ async def test_a_hub_whose_only_hub_administrator_is_deactivated_has_none_until_
 async def test_a_user_with_the_global_role_user_is_refused_the_hub_directory_a_hub_administrator_included(
     client: AsyncClient,
 ):
-    _, first_token = await _signed_in_first_system_administrator(client)
+    _, first_token = await signed_in_first_system_administrator(client)
     hub_administrator = await add_user(client, "hubadmin@example.com")
     starter_hub_id = (await hub_directory(client, first_token))[STARTER_HUB]["id"]
     added = await client.post(

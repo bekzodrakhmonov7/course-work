@@ -13,7 +13,7 @@ from course_work.models import WorkState
 from course_work.services.search_index import NO_TEXT_IN_FILE, UNREADABLE_FILE
 from tests.api import WikiClient, auth_header, login, run_the_worker, time_passes, wiki_client
 from tests.fakes import FakeExtractor, FakeStorageService, UnreliableEmbedding
-from tests.test_auth_hubs_pages import _setup_hub_with_members
+from tests.hubs import hub_with_members
 
 FIRST = b"%PDF-1.4\n|oolong"
 SECOND = b"%PDF-1.4\n|sencha"
@@ -61,7 +61,7 @@ class Hub:
 
 
 async def _hub(client: WikiClient) -> Hub:
-    ctx = await _setup_hub_with_members(client)
+    ctx = await hub_with_members(client)
     page = await client.post(
         f"/hubs/{ctx['hub_id']}/pages", headers=auth_header(ctx["editor_token"]), json={"title": "Tea", "content": ""}
     )

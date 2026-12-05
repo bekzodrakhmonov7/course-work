@@ -25,6 +25,7 @@ from sqlalchemy import update
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from course_work.bootstrap import bootstrap_starter_hub
+from course_work.config import get_settings
 from course_work.deps import (
     attachment_limits,
     get_db,
@@ -37,7 +38,6 @@ from course_work.deps import (
 from course_work.main import create_app
 from course_work.models import AiNoticeAcknowledgment, GlobalRole, SignInSession, User
 from course_work.schemas import UserPublic
-from course_work.config import get_settings
 from course_work.security import hash_password
 from course_work.services import ai_notice
 from course_work.services.attachments import Attachments
@@ -349,3 +349,20 @@ async def ask_for_unlock_link(client: WikiClient, email: str):
     """Ask for an unlock link from a client address nobody asked from before."""
     async with from_elsewhere(client) as someone:
         return await someone.post("/auth/unlock-link", json={"email": email})
+
+
+async def signed_in_first_system_administrator(client: AsyncClient) -> tuple[dict, str]:
+    """The wiki's first user, who administers it, signed in. Returns the user and their token."""
+    user = await add_first_system_administrator(client, "first@example.com")
+    return user, await login(client, "first@example.com")
+
+
+async def signed_in_system_administrator(client: AsyncClient, email: str) -> tuple[dict, str]:
+    """A further system administrator, signed in. Returns the user and their token."""
+    user = await add_system_administrator(client, email)
+    return user, await login(client, email)
+
+
+async def set_active(client: AsyncClient, token: str, user_id: str, is_active: bool) -> None:
+    resp = await client.patch(f"/users/{user_id}", headers=auth_header(token), json={"is_active": is_active})
+    assert resp.status_code == 200, resp.text

@@ -15,8 +15,7 @@ from course_work.models import PageChunk, WorkState
 from course_work.services.indexing import IndexingWorker
 from tests.api import WikiClient, auth_header, run_the_worker, wiki_client
 from tests.fakes import fake_embedding, make_search_index
-from tests.hubs import create_hub
-from tests.test_auth_hubs_pages import _setup_hub_with_members
+from tests.hubs import create_hub, hub_with_members
 
 PDF = b"%PDF-1.4\n|darjeeling"
 
@@ -93,7 +92,7 @@ class Hub:
 
 
 async def _hub(client: WikiClient) -> Hub:
-    hub = Hub(client, await _setup_hub_with_members(client))
+    hub = Hub(client, await hub_with_members(client))
     await run_the_worker(client)
     return hub
 

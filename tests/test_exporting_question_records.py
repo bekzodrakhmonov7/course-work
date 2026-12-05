@@ -15,8 +15,7 @@ from sqlalchemy import select
 from course_work.models import QuestionRecord, User
 from tests.api import WikiClient, add_system_administrator, add_user, auth_header, security_events, signed_in
 from tests.chat import start_session
-from tests.hubs import add_member, create_hub
-from tests.test_archiving_hubs import archive
+from tests.hubs import add_member, archive, create_hub
 from tests.test_not_found import ask, handbook
 from tests.test_reading_question_records import seed
 

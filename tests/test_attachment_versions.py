@@ -11,9 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from tests.api import add_system_administrator, auth_header, login, run_the_worker, security_events
 from tests.fakes import FakeStorageService
-from tests.hubs import hub_roles, remove_member
-from tests.test_archiving_hubs import archive
-from tests.test_auth_hubs_pages import _setup_hub_with_members
+from tests.hubs import archive, hub_roles, hub_with_members, remove_member
 
 PDF = b"%PDF-1.4\n%quarterly report"
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
@@ -22,7 +20,7 @@ PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
 async def _hub_with_an_attachment(client: AsyncClient, file=("report.pdf", PDF, "application/pdf")) -> dict:
     """A hub with a hub administrator, an editor, a viewer and an outsider; the editor uploaded `file` to its page,
     and the worker has made it current."""
-    ctx = await _setup_hub_with_members(client)
+    ctx = await hub_with_members(client)
     pages_url = f"/hubs/{ctx['hub_id']}/pages"
     page = await client.post(pages_url, headers=auth_header(ctx["editor_token"]), json={"title": "Plans", "content": ""})
     assert page.status_code == 201, page.text

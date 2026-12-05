@@ -14,6 +14,7 @@ from httpx import AsyncClient
 
 from course_work.config import get_settings
 from tests.api import auth_header
+from tests.hubs import hub_with_a_page
 from tests.test_attachment_types import (
     DOES_NOT_MATCH,
     NAME_NOT_VALID,
@@ -23,7 +24,6 @@ from tests.test_attachment_types import (
     _refused,
     _upload_place,
 )
-from tests.test_auth_hubs_pages import _setup_hub_with_page
 
 MB = 1024 * 1024
 
@@ -91,7 +91,7 @@ async def test_a_request_declaring_more_than_the_limit_allows_is_refused_before_
     """The limit, and 1 MB for the form around the file: a request that declares more is not looked into."""
     if limit is not None:
         monkeypatch.setattr(get_settings(), "largest_attachment_mb", limit)
-    hub_id, page_id, token = await _setup_hub_with_page(client)
+    hub_id, page_id, token = await hub_with_a_page(client)
     url = f"/hubs/{hub_id}/pages/{page_id}/attachments"
     declared = {"Content-Length": str(declared_mb * MB)}
 
@@ -108,7 +108,7 @@ async def test_a_request_that_understates_its_length_gets_no_further_than_an_hon
     client: AsyncClient, monkeypatch: pytest.MonkeyPatch
 ):
     monkeypatch.setattr(get_settings(), "largest_attachment_mb", 1)
-    hub_id, page_id, token = await _setup_hub_with_page(client)
+    hub_id, page_id, token = await hub_with_a_page(client)
     url = f"/hubs/{hub_id}/pages/{page_id}/attachments"
 
     understated = await client.post(

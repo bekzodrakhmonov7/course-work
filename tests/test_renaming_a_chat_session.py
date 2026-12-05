@@ -4,8 +4,7 @@ from httpx import AsyncClient
 
 from tests.api import add_first_system_administrator, add_user, auth_header, login
 from tests.chat import rename_session, start_session
-from tests.hubs import add_member, remove_member, starter_hub_id
-from tests.test_archiving_hubs import archive
+from tests.hubs import add_member, archive, remove_member, starter_hub_id
 
 
 async def titles(client: AsyncClient, token: str, hub_id: str) -> list[str]:

@@ -3,24 +3,19 @@
 No membership of the hub is needed: archiving acts on the hub as a whole, as creating does (ADR 0008).
 """
 
-from httpx import AsyncClient, Response
+from httpx import AsyncClient
 
-from tests.api import add_user, auth_header, login, time_passes
-from tests.hubs import add_member, create_hub
-from tests.test_auth_hubs_pages import _signed_in_first_system_administrator, _signed_in_system_administrator
-from tests.test_hub_directory import hub_directory
+from tests.api import (
+    add_user,
+    auth_header,
+    login,
+    signed_in_first_system_administrator,
+    signed_in_system_administrator,
+    time_passes,
+)
+from tests.hubs import add_member, archive, bring_back, create_hub, hub_directory
 
 UNKNOWN = "00000000-0000-0000-0000-000000000000"
-
-
-async def archive(client: AsyncClient, token: str, hub_id: str) -> Response:
-    """`token`'s user archives the hub; returns the response, accepted or refused."""
-    return await client.post(f"/admin/hubs/{hub_id}/archive", headers=auth_header(token))
-
-
-async def bring_back(client: AsyncClient, token: str, hub_id: str) -> Response:
-    """`token`'s user brings the archived hub back; returns the response, accepted or refused."""
-    return await client.post(f"/admin/hubs/{hub_id}/bring-back", headers=auth_header(token))
 
 
 # The moment the wiki's clock shows in tests, as the API writes it.
@@ -29,8 +24,8 @@ NOW = "2026-11-17T09:30:00Z"
 
 async def _hub_of_another_system_administrator(client: AsyncClient) -> dict:
     """The hub "Research" of a second system administrator, and the first one, who is not a member of it."""
-    _, first_token = await _signed_in_first_system_administrator(client)
-    owner, owner_token = await _signed_in_system_administrator(client, "owner@example.com")
+    _, first_token = await signed_in_first_system_administrator(client)
+    owner, owner_token = await signed_in_system_administrator(client, "owner@example.com")
     hub = await create_hub(client, owner_token, "Research", description="Lab notes")
     return {"hub_id": hub["id"], "first_token": first_token, "owner": owner, "owner_token": owner_token}
 
@@ -126,7 +121,7 @@ async def test_bringing_back_a_hub_that_is_not_archived_is_refused(client: Async
 
 
 async def test_an_unknown_hub_is_neither_archived_nor_brought_back(client: AsyncClient):
-    _, first_token = await _signed_in_first_system_administrator(client)
+    _, first_token = await signed_in_first_system_administrator(client)
 
     for act in (archive, bring_back):
         resp = await act(client, first_token, UNKNOWN)
@@ -137,7 +132,7 @@ async def test_an_unknown_hub_is_neither_archived_nor_brought_back(client: Async
 async def test_a_system_administrator_other_than_the_one_who_archived_a_hub_brings_it_back(client: AsyncClient):
     ctx = await _hub_of_another_system_administrator(client)
     hub_id, first_token = ctx["hub_id"], ctx["first_token"]
-    _, third_token = await _signed_in_system_administrator(client, "third@example.com")
+    _, third_token = await signed_in_system_administrator(client, "third@example.com")
     assert (await archive(client, first_token, hub_id)).status_code == 200
 
     brought_back = await bring_back(client, third_token, hub_id)

@@ -12,7 +12,7 @@ import pytest
 from httpx import AsyncClient
 
 from tests.api import auth_header
-from tests.test_auth_hubs_pages import _setup_hub_with_page
+from tests.hubs import hub_with_a_page
 
 
 def _office(main_part: str) -> bytes:
@@ -66,7 +66,7 @@ async def _upload_place(client: AsyncClient):
     `declared` as its Content-Type, or none when it is "". The form is written
     by hand, since httpx would percent-encode some characters of a name.
     """
-    hub_id, page_id, token = await _setup_hub_with_page(client)
+    hub_id, page_id, token = await hub_with_a_page(client)
     url = f"/hubs/{hub_id}/pages/{page_id}/attachments"
 
     async def upload(name: str, data: bytes, declared: str = "application/octet-stream"):

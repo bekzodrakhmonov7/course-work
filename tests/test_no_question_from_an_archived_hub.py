@@ -9,8 +9,7 @@ from course_work.models import QuestionRecord
 
 from tests.api import add_first_system_administrator, add_user, auth_header, login
 from tests.chat import NAMING_EVERY_PASSAGE, add_indexed_page, ask, sources_of, sse_events, start_session
-from tests.hubs import add_member
-from tests.test_archiving_hubs import archive, bring_back
+from tests.hubs import add_member, archive, bring_back
 
 
 async def _hub_with_a_handbook_and_a_viewer(client: AsyncClient) -> dict:

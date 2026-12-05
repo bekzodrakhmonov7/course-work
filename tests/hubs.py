@@ -3,7 +3,15 @@
 
 from httpx import AsyncClient, Response
 
-from tests.api import auth_header
+from tests.api import (
+    add_first_system_administrator,
+    add_user,
+    auth_header,
+    login,
+    set_active,
+    signed_in_first_system_administrator,
+    signed_in_system_administrator,
+)
 
 
 async def assign_member(client: AsyncClient, token: str, hub_id: str, user_id: str, role: str) -> Response:
@@ -75,3 +83,80 @@ async def create_hub(
 async def starter_hub_id(client: AsyncClient, token: str) -> str:
     """The hub the first registered user is a member of from the start."""
     return (await client.get("/hubs", headers=auth_header(token))).json()[0]["id"]
+
+
+async def hub_with_a_page(client: AsyncClient) -> tuple[str, str, str]:
+    """Helper: create a system administrator, a hub, and a page. Returns (hub_id, page_id, token)."""
+    await add_first_system_administrator(client, "owner@example.com")
+    token = await login(client, "owner@example.com")
+    hub_id = (await create_hub(client, token, "Upload Hub"))["id"]
+    page_resp = await client.post(
+        f"/hubs/{hub_id}/pages",
+        headers=auth_header(token),
+        json={"title": "Upload Page", "content": "initial"},
+    )
+    assert page_resp.status_code == 201, page_resp.text
+    page_id = page_resp.json()["id"]
+    return hub_id, page_id, token
+
+
+async def hub_with_members(client: AsyncClient) -> dict:
+    """Shared helper: admin + hub + editor + viewer + outsider. Returns ids/tokens."""
+    await add_first_system_administrator(client, "admin@example.com")
+    admin_token = await login(client, "admin@example.com")
+    editor = await add_user(client, "editor@example.com")
+    viewer = await add_user(client, "viewer@example.com")
+    outsider = await add_user(client, "outsider@example.com")
+
+    hub_id = (await create_hub(client, admin_token, "Member Hub"))["id"]
+
+    for user, role in [(editor, "editor"), (viewer, "viewer")]:
+        assign = await client.post(
+            f"/hubs/{hub_id}/members",
+            headers=auth_header(admin_token),
+            json={"user_id": user["id"], "role": role},
+        )
+        assert assign.status_code == 200, assign.text
+
+    return {
+        "hub_id": hub_id,
+        "admin_token": admin_token,
+        "editor_token": await login(client, "editor@example.com"),
+        "viewer_token": await login(client, "viewer@example.com"),
+        "outsider_token": await login(client, "outsider@example.com"),
+    }
+
+
+async def hub_without_an_active_hub_administrator(client: AsyncClient) -> dict:
+    """A hub whose only hub administrator was deactivated, and a system administrator who is not a member of it."""
+    first, first_token = await signed_in_first_system_administrator(client)
+    former, former_token = await signed_in_system_administrator(client, "former@example.com")
+    hub = await create_hub(client, former_token, "Abandoned")
+    await set_active(client, first_token, former["id"], False)
+    return {"hub_id": hub["id"], "first": first, "first_token": first_token, "former": former}
+
+
+async def name_hub_administrator(client: AsyncClient, token: str, hub_id: str, user_id: str):
+    return await client.post(
+        f"/admin/hubs/{hub_id}/hub-administrator", headers=auth_header(token), json={"user_id": user_id}
+    )
+
+
+async def archive(client: AsyncClient, token: str, hub_id: str) -> Response:
+    """`token`'s user archives the hub; returns the response, accepted or refused."""
+    return await client.post(f"/admin/hubs/{hub_id}/archive", headers=auth_header(token))
+
+
+async def bring_back(client: AsyncClient, token: str, hub_id: str) -> Response:
+    """`token`'s user brings the archived hub back; returns the response, accepted or refused."""
+    return await client.post(f"/admin/hubs/{hub_id}/bring-back", headers=auth_header(token))
+
+
+STARTER_HUB = "Starter Hub"
+
+
+async def hub_directory(client: AsyncClient, token: str) -> dict[str, dict]:
+    """The hub directory as `token`'s user gets it, by hub name."""
+    resp = await client.get("/admin/hubs", headers=auth_header(token))
+    assert resp.status_code == 200, resp.text
+    return {entry["name"]: entry for entry in resp.json()}

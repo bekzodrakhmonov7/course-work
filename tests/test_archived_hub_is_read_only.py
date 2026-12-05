@@ -7,13 +7,17 @@ import pytest
 from httpx import AsyncClient, Response
 
 from tests.api import add_user, auth_header, login, run_the_worker
-from tests.hubs import add_member, assign_member, create_hub, hub_roles, remove_member
-from tests.test_archiving_hubs import archive, bring_back
-from tests.test_auth_hubs_pages import _setup_hub_with_members
-from tests.test_hub_directory import hub_directory
-from tests.test_naming_a_hub_administrator import (
-    _hub_without_an_active_hub_administrator,
+from tests.hubs import (
+    add_member,
+    archive,
+    assign_member,
+    bring_back,
+    hub_directory,
+    hub_roles,
+    hub_with_members,
+    hub_without_an_active_hub_administrator,
     name_hub_administrator,
+    remove_member,
 )
 
 PDF = b"%PDF-1.4\n%notes"
@@ -24,7 +28,7 @@ async def _hub_with_content(client: AsyncClient) -> dict:
 
     It holds a page "Doc" in two versions with an attachment, and a page "Other", all indexed.
     """
-    ctx = await _setup_hub_with_members(client)
+    ctx = await hub_with_members(client)
     hub_id, headers = ctx["hub_id"], auth_header(ctx["editor_token"])
     pages_url = f"/hubs/{hub_id}/pages"
     doc = await client.post(pages_url, headers=headers, json={"title": "Doc", "content": "original"})
@@ -182,7 +186,7 @@ async def test_the_last_active_hub_administrator_of_an_archived_hub_stays_one(cl
 async def test_a_system_administrator_names_a_hub_administrator_for_an_archived_hub_that_has_no_active_one(
     client: AsyncClient,
 ):
-    ctx = await _hub_without_an_active_hub_administrator(client)
+    ctx = await hub_without_an_active_hub_administrator(client)
     hub_id, first_token = ctx["hub_id"], ctx["first_token"]
     heir = await add_user(client, "heir@example.com")
     assert (await archive(client, first_token, hub_id)).status_code == 200
