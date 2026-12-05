@@ -163,20 +163,20 @@ class Trigger:
         kept = editor.post(f"/hubs/{self.hub_id}/pages", json={"title": "Meeting rooms", "content": FLAGGED})
         refused = editor.post(f"/hubs/{self.hub_id}/pages", json={"title": "Quiet rooms", "content": FLAGGED_TOO})
         wanted = {kept["index_status"]["version_id"], refused["index_status"]["version_id"]}
-        until = time.monotonic() + WAIT_SECONDS
+        until = self.wiki.clock() + WAIT_SECONDS
         while True:
             held = {e["version_id"] for e in hub_admin.get(f"/hubs/{self.hub_id}/needs-attention") if e["state"] == "held"}
             if wanted <= held:
                 break
-            if time.monotonic() > until:
+            if self.wiki.clock() > until:
                 raise RuntimeError(f"not held in time: {sorted(wanted - held)}")
-            time.sleep(10)
+            self.wiki.sleep(10)
         hub_admin.post(f"/hubs/{self.hub_id}/needs-attention/{kept['index_status']['version_id']}/approve")
         hub_admin.post(f"/hubs/{self.hub_id}/needs-attention/{refused['index_status']['version_id']}/reject",
                        json={"note": "Records suite."})
         self.page_id = kept["id"]
         # The approved page made current, so that the question below finds it.
-        state = editor.wait_indexed(f"/hubs/{self.hub_id}/pages/{self.page_id}", timeout=until - time.monotonic())
+        [state] = editor.wait_indexed(f"/hubs/{self.hub_id}/pages/{self.page_id}", timeout=until - self.wiki.clock())
         if state != "done":
             raise RuntimeError(f"the approved page was not made current in time: {state}")
 

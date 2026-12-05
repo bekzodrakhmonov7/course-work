@@ -18,6 +18,7 @@ import json
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from urllib.parse import urlsplit
 
 import httpx
@@ -61,7 +62,7 @@ class Wiki:
         self._transport = transport
         self._timeout = timeout
         self._interval = 60.0 / per_minute
-        self._clock = clock
+        self.clock = clock
         self.sleep = sleep
         self._next_at: float | None = None
 
@@ -87,7 +88,7 @@ class Wiki:
         return session
 
     def _wait_for_turn(self) -> None:
-        now = self._clock()
+        now = self.clock()
         if self._next_at is not None and now < self._next_at:
             self.sleep(self._next_at - now)
             now = self._next_at
@@ -139,14 +140,31 @@ class Session:
         if not notice["acknowledged"]:
             self.post("/ai-notice/acknowledgments", json={"version": notice["version"], "kept_days": notice["kept_days"]})
 
-    def wait_indexed(self, path: str, *, timeout: float | None = None, every: float = 5.0) -> str | None:
-        """The indexing state of the page at `path` once it ends (`INDEXING_ENDS`) or `timeout` seconds have passed,
-        read every `every` seconds."""
-        until = None if timeout is None else self._wiki._clock() + timeout
+    def attempt(self, method: str, path: str, **kwargs) -> dict:
+        """One request, whatever its status, never waited out or sent again: its status, its body (none for a question
+        taken, whose answer is not waited for) and when it was sent."""
+        at = f"{datetime.now(UTC):%Y-%m-%dT%H:%M:%S.%fZ}"
+        with self.stream(method, path, **kwargs) as response:
+            status = response.status_code
+            if status == 200 and "text/event-stream" in response.headers.get("content-type", ""):
+                body = None
+            else:
+                response.read()
+                try:
+                    body = response.json()
+                except ValueError:
+                    body = response.text[:2000]
+        return {"status": status, "body": body, "at": at}
+
+    def wait_indexed(self, *paths: str, timeout: float, every: float = 5.0) -> list[str | None]:
+        """The index status of each page at `paths` once every one has ended (`INDEXING_ENDS`), any one has ended
+        other than made current, or `timeout` seconds have passed; read every `every` seconds."""
+        until = self._wiki.clock() + timeout
         while True:
-            state = (self.get(path).get("index_status") or {}).get("state")
-            if state in INDEXING_ENDS or (until is not None and self._wiki._clock() > until):
-                return state
+            states = [(self.get(path).get("index_status") or {}).get("state") for path in paths]
+            ended = [state for state in states if state in INDEXING_ENDS]
+            if len(ended) == len(states) or any(state != "done" for state in ended) or self._wiki.clock() > until:
+                return states
             self._wiki.sleep(every)
 
     def _json(self, response: httpx.Response):
