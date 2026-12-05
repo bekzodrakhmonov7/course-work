@@ -2,16 +2,18 @@
 
 import asyncio
 import hashlib
+from datetime import timedelta
 
 import pytest
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, select, text
 
 from course_work.models import PasswordReset, User
 from tests.api import PASSWORD as OLD_PASSWORD, sign_in_with_password
 from tests.api import add_user, auth_header, session_token_in, sign_in_from_elsewhere, token_in
 from tests.api import fail_to_sign_in as fail
+from course_work.services.email_links import active_user_to_email, store_link
 from course_work.services.lockouts import Lockouts
 from course_work.services.password_resets import PasswordResets
 from tests.fakes import Clock, Deferred, RecordingMailer
@@ -186,6 +188,33 @@ async def test_of_many_requests_sent_at_the_same_moment_one_emails_a_link_and_th
     assert [answer.status_code for answer in answers] == [204] * 5
     [email] = mailer.sent
     assert (await reset_password(client, token_in(email))).status_code == 204
+
+
+async def test_a_link_used_while_a_new_one_is_being_emailed_waits_for_it_and_is_then_refused(
+    client, sessions, mailer, clock
+):
+    # Both hold the user's row before the link's, so neither waits for the other and nobody is answered with an error.
+    await add_user(client, "nina@example.com")
+    token = await ask_for_reset_link(client, mailer, "nina@example.com")
+    clock.pass_(minutes=1)
+
+    async with sessions() as emailing:
+        user = await active_user_to_email(emailing, "nina@example.com")
+        using = asyncio.create_task(reset_password(client, token))
+        # Wait until the use of the link waits for a lock; in the opposite order it would be holding the link by then.
+        waiting = select(func.count()).select_from(text("pg_locks")).where(text("NOT granted"))
+        async with sessions() as watching:
+            while not await watching.scalar(waiting):
+                await asyncio.sleep(0.01)
+        new_token = await store_link(
+            emailing, PasswordReset, user.id, sent_at=clock(), expires_at=clock() + timedelta(hours=1)
+        )
+        await emailing.commit()
+
+    refused = await using
+    assert refused.status_code == 410
+    assert refused.json() == NOT_VALID
+    assert (await reset_password(client, new_token)).status_code == 204
 
 
 async def test_an_unknown_a_used_and_an_expired_link_get_the_same_answer(client, sessions, mailer, clock):

@@ -5,9 +5,14 @@ clock stands at 17 November 2026, 09:30 UTC, so a lockout started at once
 ends at 09:45.
 """
 
+import asyncio
+from datetime import timedelta
 from uuid import UUID
 
-from course_work.models import User
+from sqlalchemy import func, select, text
+
+from course_work.models import UnlockLink, User
+from course_work.services.email_links import active_user_to_email, store_link
 from tests.api import LOCKED_OUT, PASSWORD, WikiClient, add_user, from_elsewhere, security_events, signed_in, token_in
 from tests.api import ask_for_unlock_link as ask
 from tests.api import fail_to_sign_in as fail
@@ -130,6 +135,36 @@ async def test_a_user_deactivated_after_the_email_was_sent_cannot_use_the_link(c
     assert refused.json() == NOT_VALID
     # The lockout is as it was.
     assert (await sign_in(client, "nina@example.com", PASSWORD)).json() == LOCKED_OUT
+
+
+async def test_a_link_used_while_a_new_one_is_being_emailed_waits_for_it_and_is_then_refused(client, sessions, clock):
+    # Both hold the user's row before the link's, so neither waits for the other and nobody is answered with an error.
+    await add_user(client, "nina@example.com")
+    token = await locked_out_with_a_link(client)
+    clock.pass_(minutes=1)
+
+    async with sessions() as emailing:
+        user = await active_user_to_email(emailing, "nina@example.com")
+        using = asyncio.create_task(use(client, token))
+        # Wait until the use of the link waits for a lock; in the opposite order it would be holding the link by then.
+        waiting = select(func.count()).select_from(text("pg_locks")).where(text("NOT granted"))
+        async with sessions() as watching:
+            while not await watching.scalar(waiting):
+                await asyncio.sleep(0.01)
+        new_token = await store_link(
+            emailing,
+            UnlockLink,
+            user.id,
+            sent_at=clock(),
+            expires_at=clock() + timedelta(minutes=14),
+            emails_in_lockout=2,
+        )
+        await emailing.commit()
+
+    refused = await using
+    assert refused.status_code == 410
+    assert refused.json() == NOT_VALID
+    assert (await use(client, new_token)).status_code == 204
 
 
 async def test_an_unknown_a_used_a_replaced_and_an_expired_link_get_the_same_answer(client, mailer, clock):

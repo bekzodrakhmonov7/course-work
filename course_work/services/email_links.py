@@ -33,7 +33,7 @@ class LinkNotValid(Exception):
     """The link cannot be used. One refusal for every reason, so the answer does not say which. `user_id` is the user
     it was emailed to, when it names one, for its security event."""
 
-    message: str
+    message = "This link is no longer valid."
 
     def __init__(self, user_id: UUID | None = None) -> None:
         super().__init__(self.message)
@@ -78,15 +78,18 @@ async def redeem(
 ) -> tuple[Link, User]:
     """The link with this token and the user it was emailed to.
 
-    The link's row is held, so that the same link used twice at once is used
+    The user's row is held first, then the link's, in the order a new link is
+    emailed in: a link used while another is being emailed waits for it rather
+    than deadlocking with it. The same link used twice at once is then used
     once. Raises `not_valid` unless the link exists, has not expired and its user is active.
     """
-    link = await session.scalar(select(kind).where(kind.token_hash == hash_link_token(token)).with_for_update())
-    if link is None:
+    token_hash = hash_link_token(token)
+    user_id = await session.scalar(select(kind.user_id).where(kind.token_hash == token_hash))
+    if user_id is None:
         raise not_valid()
-    if link.expires_at <= now:
-        raise not_valid(link.user_id)
-    user = await session.get(User, link.user_id)
-    if user is None or not user.is_active:
-        raise not_valid(link.user_id)
+    user = await session.scalar(select(User).where(User.id == user_id).with_for_update())
+    # Emailing a new link or using this one may have replaced or removed it while we waited for its user.
+    link = await session.scalar(select(kind).where(kind.token_hash == token_hash).with_for_update())
+    if link is None or link.expires_at <= now or user is None or not user.is_active:
+        raise not_valid(user_id)
     return link, user

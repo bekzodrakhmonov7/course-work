@@ -66,11 +66,11 @@ _INVITATION_REFUSALS = (
 )
 
 # The security event and the `code` of each email link that cannot be used. Both are answered 410,
-# as an invitation link that cannot be accepted is.
-_LINK_REFUSALS = (
-    (ResetLinkNotValid, EventType.password_reset, "reset_link_not_valid"),
-    (UnlockLinkNotValid, EventType.unlock_link_used, "unlock_link_not_valid"),
-)
+# as an invitation link that cannot be accepted is. A kind of link missing here fails loudly, naming it.
+_LINK_REFUSALS = {
+    ResetLinkNotValid: (EventType.password_reset, "reset_link_not_valid"),
+    UnlockLinkNotValid: (EventType.unlock_link_used, "unlock_link_not_valid"),
+}
 
 
 # The methods of a request that changes data.
@@ -265,7 +265,7 @@ def create_app() -> FastAPI:
 
     @app.exception_handler(LinkNotValid)
     async def link_not_valid_handler(request: Request, exc: LinkNotValid):
-        event_type, code = next((event, code) for refusal, event, code in _LINK_REFUSALS if isinstance(exc, refusal))
+        event_type, code = _LINK_REFUSALS[type(exc)]
         # A link that cannot be used changed nothing, and its transaction rolls back: a failure of the user it was
         # emailed to, if it names one, kept in a session of its own.
         await record_alone(
