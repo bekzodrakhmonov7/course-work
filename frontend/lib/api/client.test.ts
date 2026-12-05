@@ -72,41 +72,6 @@ describe("createApiClient: requests", () => {
     expect(blob.size).toBe("png bytes".length);
   });
 
-  it("lists a page's attachments with the session", async () => {
-    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(jsonResponse([]));
-    const { client } = makeClient(fetchMock);
-
-    expect(await client.attachments.list("h1", "p1")).toEqual([]);
-
-    const { url, init } = lastRequest(fetchMock);
-    expect(url).toBe("/api/hubs/h1/pages/p1/attachments");
-    expect(init.credentials).toBe("include");
-  });
-
-  it("lists an attachment's versions with the session", async () => {
-    const versions = [{ version_number: 1, file_size: 3, uploaded_by_name: "Ed", created_at: "", is_current: true }];
-    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(jsonResponse(versions));
-    const { client } = makeClient(fetchMock);
-
-    expect(await client.attachments.versions("h1", "p1", "a1")).toEqual(versions);
-
-    const { url, init } = lastRequest(fetchMock);
-    expect(url).toBe("/api/hubs/h1/pages/p1/attachments/a1/versions");
-    expect(init.credentials).toBe("include");
-  });
-
-  it("deletes an attachment with the session", async () => {
-    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 204 }));
-    const { client } = makeClient(fetchMock);
-
-    await client.attachments.remove("h1", "p1", "a1");
-
-    const { url, init } = lastRequest(fetchMock);
-    expect(url).toBe("/api/hubs/h1/pages/p1/attachments/a1");
-    expect(init.method).toBe("DELETE");
-    expect(init.credentials).toBe("include");
-  });
-
   it("fetches the bytes of one attachment version with the session, as a blob", async () => {
     const fetchMock = vi
       .fn<typeof fetch>()
@@ -119,58 +84,6 @@ describe("createApiClient: requests", () => {
     expect(url).toBe("/api/hubs/h1/pages/p1/attachments/a1/versions/2/download");
     expect(init.credentials).toBe("include");
     expect(blob.type).toBe("application/pdf");
-  });
-
-  it("tries a failed version of a page and of an attachment again with the session, each on its own path", async () => {
-    const queued = { state: "queued", saved_at: "2026-11-19T10:00:00Z", reason: null, delayed: false, next_attempt_at: null };
-    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => Response.json(queued));
-    const { client } = makeClient(fetchMock);
-
-    expect(await client.pages.tryAgain("h1", "p1", "v2")).toEqual(queued);
-    expect(lastRequest(fetchMock)).toMatchObject({ url: "/api/hubs/h1/pages/p1/versions/v2/try-again", init: { method: "POST" } });
-    expect(await client.attachments.tryAgain("h1", "p1", "a1", "av3")).toEqual(queued);
-    const { url, init } = lastRequest(fetchMock);
-    expect(url).toBe("/api/hubs/h1/pages/p1/attachments/a1/versions/av3/try-again");
-    expect(init.method).toBe("POST");
-    expect(init.credentials).toBe("include");
-  });
-
-  it("reads the hub's needs attention list and takes a version off it with the session", async () => {
-    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => Response.json([]));
-    const { client } = makeClient(fetchMock);
-
-    expect(await client.needsAttention.list("h1")).toEqual([]);
-    expect(lastRequest(fetchMock).url).toBe("/api/hubs/h1/needs-attention");
-    fetchMock.mockResolvedValue(new Response(null, { status: 204 }));
-    await expect(client.needsAttention.takeOff("h1", "v2")).resolves.toBeUndefined();
-    const { url, init } = lastRequest(fetchMock);
-    expect(url).toBe("/api/hubs/h1/needs-attention/v2");
-    expect(init.method).toBe("DELETE");
-    expect(init.credentials).toBe("include");
-  });
-
-  it("reads the hub's gap report with the session", async () => {
-    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => Response.json([]));
-    const { client } = makeClient(fetchMock);
-
-    expect(await client.gapReport.read("h1")).toEqual([]);
-    const { url, init } = lastRequest(fetchMock);
-    expect(url).toBe("/api/hubs/h1/gap-report");
-    expect(init.credentials).toBe("include");
-  });
-
-  it("reads the hub's question records with the session and only the filters given", async () => {
-    const page = { records: [], page: 1, pages: 0, total: 0 };
-    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => jsonResponse(page));
-    const { client } = makeClient(fetchMock);
-
-    expect(await client.questionRecords.list("h1")).toEqual(page);
-    const { url, init } = lastRequest(fetchMock);
-    expect(url).toBe("/api/hubs/h1/question-records");
-    expect(init.credentials).toBe("include");
-
-    await client.questionRecords.list("h1", { end: "not_found", from: "2026-11-01", to: undefined, page: 2 });
-    expect(lastRequest(fetchMock).url).toBe("/api/hubs/h1/question-records?end=not_found&from=2026-11-01&page=2");
   });
 
   it("exports the hub's question records with the session, as a file named by the server", async () => {
@@ -194,66 +107,6 @@ describe("createApiClient: requests", () => {
     expect(init.credentials).toBe("include");
   });
 
-  it("approves a held version and rejects one with a note, with the session", async () => {
-    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => new Response(null, { status: 204 }));
-    const { client } = makeClient(fetchMock);
-
-    await expect(client.needsAttention.approve("h1", "v2")).resolves.toBeUndefined();
-    expect(lastRequest(fetchMock)).toMatchObject({
-      url: "/api/hubs/h1/needs-attention/v2/approve",
-      init: { method: "POST", credentials: "include" },
-    });
-    await expect(client.needsAttention.reject("h1", "v3", "Quote it instead.")).resolves.toBeUndefined();
-    const { url, init } = lastRequest(fetchMock);
-    expect(url).toBe("/api/hubs/h1/needs-attention/v3/reject");
-    expect(init.method).toBe("POST");
-    expect(JSON.parse(init.body as string)).toEqual({ note: "Quote it instead." });
-  });
-
-  it("reads the indexing overview and hurries delayed work with the session", async () => {
-    const overview = { hubs: [], delayed_too_long: false, delay_notice_minutes: 15 };
-    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => Response.json(overview));
-    const { client } = makeClient(fetchMock);
-
-    expect(await client.indexing.overview()).toEqual(overview);
-    expect(lastRequest(fetchMock).url).toBe("/api/admin/indexing");
-
-    fetchMock.mockImplementation(async () => Response.json({ hurried: 2 }));
-    expect(await client.indexing.hurry()).toEqual({ hurried: 2 });
-    const { url, init } = lastRequest(fetchMock);
-    expect(url).toBe("/api/admin/indexing/hurry");
-    expect(init.method).toBe("POST");
-    expect(init.credentials).toBe("include");
-  });
-
-  it("returns undefined for 204 responses", async () => {
-    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 204 }));
-    const { client } = makeClient(fetchMock);
-
-    await expect(client.pages.remove("h1", "p1")).resolves.toBeUndefined();
-    expect(lastRequest(fetchMock).init.method).toBe("DELETE");
-  });
-
-  it("lists, resends and revokes invitations with the session, each on its own path", async () => {
-    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async (_url, init) =>
-      init?.method === "DELETE" ? new Response(null, { status: 204 }) : jsonResponse([])
-    );
-    const { client } = makeClient(fetchMock);
-
-    await client.invitations.list();
-    await client.invitations.resend("i1");
-    await client.invitations.revoke("i1");
-
-    expect(fetchMock.mock.calls.map(([url, init]) => [String(url), init?.method ?? "GET"])).toEqual([
-      ["/api/invitations", "GET"],
-      ["/api/invitations/i1/resend", "POST"],
-      ["/api/invitations/i1", "DELETE"],
-    ]);
-    for (const [, init] of fetchMock.mock.calls) {
-      expect(init?.credentials).toBe("include");
-    }
-  });
-
   it("asks the server whether there is a session: a 401 from who-am-I is unauthorized and ends the session here", async () => {
     const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(jsonResponse({ detail: "Not signed in" }, { status: 401 }));
     const { client, onUnauthorized } = makeClient(fetchMock);
@@ -264,16 +117,117 @@ describe("createApiClient: requests", () => {
     expect(init.credentials).toBe("include");
     expect(onUnauthorized).toHaveBeenCalledTimes(1);
   });
+});
 
-  it("signs out with the session cookie, and resolves on the empty answer", async () => {
+describe("createApiClient: each call's request", () => {
+  type Call = [name: string, call: (client: ReturnType<typeof makeClient>["client"]) => Promise<unknown>, method: string, url: string, body?: unknown];
+
+  // Each call is sent once, with the session and no Authorization header, to its path, with its JSON body if any; an
+  // empty answer resolves to nothing.
+  const CALLS: Call[] = [
+    ["lists a page's attachments", (c) => c.attachments.list("h1", "p1"), "GET", "/api/hubs/h1/pages/p1/attachments"],
+    ["lists an attachment's versions", (c) => c.attachments.versions("h1", "p1", "a1"), "GET", "/api/hubs/h1/pages/p1/attachments/a1/versions"],
+    ["deletes an attachment", (c) => c.attachments.remove("h1", "p1", "a1"), "DELETE", "/api/hubs/h1/pages/p1/attachments/a1"],
+    ["deletes a page", (c) => c.pages.remove("h1", "p1"), "DELETE", "/api/hubs/h1/pages/p1"],
+    ["tries a page version again", (c) => c.pages.tryAgain("h1", "p1", "v2"), "POST", "/api/hubs/h1/pages/p1/versions/v2/try-again"],
+    ["tries an attachment version again", (c) => c.attachments.tryAgain("h1", "p1", "a1", "av3"), "POST", "/api/hubs/h1/pages/p1/attachments/a1/versions/av3/try-again"],
+    ["reads the needs attention list", (c) => c.needsAttention.list("h1"), "GET", "/api/hubs/h1/needs-attention"],
+    ["takes a version off it", (c) => c.needsAttention.takeOff("h1", "v2"), "DELETE", "/api/hubs/h1/needs-attention/v2"],
+    ["approves a held version", (c) => c.needsAttention.approve("h1", "v2"), "POST", "/api/hubs/h1/needs-attention/v2/approve"],
+    ["rejects one with a note", (c) => c.needsAttention.reject("h1", "v3", "Quote it instead."), "POST", "/api/hubs/h1/needs-attention/v3/reject", { note: "Quote it instead." }],
+    ["reads the gap report", (c) => c.gapReport.read("h1"), "GET", "/api/hubs/h1/gap-report"],
+    ["reads the question records", (c) => c.questionRecords.list("h1"), "GET", "/api/hubs/h1/question-records"],
+    [
+      "reads them with only the filters given",
+      (c) => c.questionRecords.list("h1", { end: "not_found", from: "2026-11-01", to: undefined, page: 2 }),
+      "GET",
+      "/api/hubs/h1/question-records?end=not_found&from=2026-11-01&page=2",
+    ],
+    ["reads the indexing overview", (c) => c.indexing.overview(), "GET", "/api/admin/indexing"],
+    ["hurries delayed work", (c) => c.indexing.hurry(), "POST", "/api/admin/indexing/hurry"],
+    ["lists invitations", (c) => c.invitations.list(), "GET", "/api/invitations"],
+    ["resends one", (c) => c.invitations.resend("i1"), "POST", "/api/invitations/i1/resend"],
+    ["revokes one", (c) => c.invitations.revoke("i1"), "DELETE", "/api/invitations/i1"],
+    ["signs out", (c) => c.auth.signOut(), "POST", "/api/auth/sign-out"],
+    ["reads the two-step sign-in settings", (c) => c.twoStepSignIn.settings(), "GET", "/api/admin/two-step-sign-in"],
+    ["changes them", (c) => c.twoStepSignIn.changeSettings({ requirement: "required" }), "PUT", "/api/admin/two-step-sign-in", { requirement: "required" }],
+    // Remembering is switched off with null, which is sent and not left out.
+    [
+      "switches remembering off",
+      (c) => c.twoStepSignIn.changeSettings({ remembered_browser_days: null }),
+      "PUT",
+      "/api/admin/two-step-sign-in",
+      { remembered_browser_days: null },
+    ],
+    ["reads the period of restoring", (c) => c.periodOfRestoring.get(), "GET", "/api/admin/period-of-restoring"],
+    ["sets it", (c) => c.periodOfRestoring.set(90), "PUT", "/api/admin/period-of-restoring", { restorable_days: 90 }],
+    ["reads for how long question records are kept", (c) => c.questionRecordsPeriod.get(), "GET", "/api/admin/question-records-period"],
+    ["sets it", (c) => c.questionRecordsPeriod.set(90), "PUT", "/api/admin/question-records-period", { kept_days: 90 }],
+    ["reads the link lifetimes", (c) => c.linkLifetimes.get(), "GET", "/api/admin/link-lifetimes"],
+    [
+      "sets them",
+      (c) => c.linkLifetimes.set({ invitation_hours: 24, reset_link_hours: 2 }),
+      "PUT",
+      "/api/admin/link-lifetimes",
+      { invitation_hours: 24, reset_link_hours: 2 },
+    ],
+    ["reads the security events", (c) => c.securityEvents.list(), "GET", "/api/admin/security-events"],
+    [
+      "reads them with only the filters given",
+      (c) => c.securityEvents.list({ type: "provider_switched_off", outcome: undefined, hub_id: "h1", page: 2 }),
+      "GET",
+      "/api/admin/security-events?type=provider_switched_off&hub_id=h1&page=2",
+    ],
+    ["reads the usage", (c) => c.usage.read(), "GET", "/api/admin/usage"],
+    [
+      "reads it with only the period given",
+      (c) => c.usage.read({ from: "2026-11-01T00:00:00.000Z", to: undefined }),
+      "GET",
+      "/api/admin/usage?from=2026-11-01T00%3A00%3A00.000Z",
+    ],
+    [
+      "begins a move of the authenticator",
+      (c) => c.auth.beginAuthenticatorMove({ password: "the-password", code: "123456" }),
+      "POST",
+      "/api/auth/authenticator/move",
+      { password: "the-password", code: "123456" },
+    ],
+    [
+      "turns the authenticator off",
+      (c) => c.auth.turnOffAuthenticator({ password: "the-password", code: "654321" }),
+      "POST",
+      "/api/auth/authenticator/turn-off",
+      { password: "the-password", code: "654321" },
+    ],
+    ["resets another user's authenticator", (c) => c.users.resetAuthenticator("u2"), "POST", "/api/users/u2/authenticator/reset"],
+    ["forgets the remembered browsers", (c) => c.auth.forgetRememberedBrowsers(), "DELETE", "/api/auth/remembered-browsers"],
+    ["asks for a reset link", (c) => c.auth.requestPasswordReset("nina@example.com"), "POST", "/api/auth/password-reset", { email: "nina@example.com" }],
+    // The address goes as typed.
+    ["asks for an unlock link", (c) => c.auth.requestUnlockLink("Nina@example.com"), "POST", "/api/auth/unlock-link", { email: "Nina@example.com" }],
+    ["uses an unlock link", (c) => c.auth.unlock("link-token"), "POST", "/api/auth/unlock", { token: "link-token" }],
+    // The link gives no session, so no user is loaded after it.
+    [
+      "uses a reset link",
+      (c) => c.auth.resetPassword({ token: "link-token", password: "a-long-enough-password" }),
+      "POST",
+      "/api/auth/password-reset/confirm",
+      { token: "link-token", password: "a-long-enough-password" },
+    ],
+    ["renames a chat session", (c) => c.chat.renameSession("s1", "Holiday rules"), "PATCH", "/api/chat/sessions/s1", { title: "Holiday rules" }],
+  ];
+
+  it.each(CALLS)("%s", async (_name, call, method, url, body) => {
     const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 204 }));
     const { client, onUnauthorized } = makeClient(fetchMock);
 
-    await expect(client.auth.signOut()).resolves.toBeUndefined();
-    const { url, init } = lastRequest(fetchMock);
-    expect(url).toBe("/api/auth/sign-out");
-    expect(init.method).toBe("POST");
+    await expect(call(client)).resolves.toBeUndefined();
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const { url: sent, init } = lastRequest(fetchMock);
+    expect([sent, init.method ?? "GET"]).toEqual([url, method]);
     expect(init.credentials).toBe("include");
+    expect((init.headers as Record<string, string> | undefined)?.Authorization).toBeUndefined();
+    expect(init.body === undefined ? undefined : JSON.parse(init.body as string)).toEqual(body);
     expect(onUnauthorized).not.toHaveBeenCalled();
   });
 });
@@ -620,88 +574,6 @@ describe("createApiClient: auth", () => {
     expect(onUnauthorized).not.toHaveBeenCalled();
   });
 
-  it("reads and changes the two-step sign-in settings", async () => {
-    const settings = { requirement: "required", remembered_browser_days: 7 };
-    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => jsonResponse(settings));
-    const { client } = makeClient(fetchMock);
-
-    expect(await client.twoStepSignIn.settings()).toEqual(settings);
-    expect(lastRequest(fetchMock)).toMatchObject({ url: "/api/admin/two-step-sign-in", init: { method: "GET" } });
-
-    expect(await client.twoStepSignIn.changeSettings({ requirement: "required" })).toEqual(settings);
-    const { url, init } = lastRequest(fetchMock);
-    expect([url, init.method]).toEqual(["/api/admin/two-step-sign-in", "PUT"]);
-    expect(JSON.parse(init.body as string)).toEqual({ requirement: "required" });
-
-    // Remembering is switched off with null, which is sent and not left out.
-    await client.twoStepSignIn.changeSettings({ remembered_browser_days: null });
-    expect(JSON.parse(lastRequest(fetchMock).init.body as string)).toEqual({ remembered_browser_days: null });
-  });
-
-  it("reads and sets the period of restoring", async () => {
-    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => jsonResponse({ restorable_days: 90 }));
-    const { client } = makeClient(fetchMock);
-
-    expect(await client.periodOfRestoring.get()).toEqual({ restorable_days: 90 });
-    expect(lastRequest(fetchMock)).toMatchObject({ url: "/api/admin/period-of-restoring", init: { method: "GET" } });
-
-    expect(await client.periodOfRestoring.set(90)).toEqual({ restorable_days: 90 });
-    const { url, init } = lastRequest(fetchMock);
-    expect([url, init.method]).toEqual(["/api/admin/period-of-restoring", "PUT"]);
-    expect(JSON.parse(init.body as string)).toEqual({ restorable_days: 90 });
-  });
-
-  it("reads and sets for how many days a question record is kept", async () => {
-    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => jsonResponse({ kept_days: 90 }));
-    const { client } = makeClient(fetchMock);
-
-    expect(await client.questionRecordsPeriod.get()).toEqual({ kept_days: 90 });
-    expect(lastRequest(fetchMock)).toMatchObject({ url: "/api/admin/question-records-period", init: { method: "GET" } });
-
-    expect(await client.questionRecordsPeriod.set(90)).toEqual({ kept_days: 90 });
-    const { url, init } = lastRequest(fetchMock);
-    expect([url, init.method]).toEqual(["/api/admin/question-records-period", "PUT"]);
-    expect(JSON.parse(init.body as string)).toEqual({ kept_days: 90 });
-  });
-
-  it("reads and sets how long an invitation link and a reset link work", async () => {
-    const lifetimes = { invitation_hours: 24, reset_link_hours: 2 };
-    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => jsonResponse(lifetimes));
-    const { client } = makeClient(fetchMock);
-
-    expect(await client.linkLifetimes.get()).toEqual(lifetimes);
-    expect(lastRequest(fetchMock)).toMatchObject({ url: "/api/admin/link-lifetimes", init: { method: "GET" } });
-
-    expect(await client.linkLifetimes.set(lifetimes)).toEqual(lifetimes);
-    const { url, init } = lastRequest(fetchMock);
-    expect([url, init.method]).toEqual(["/api/admin/link-lifetimes", "PUT"]);
-    expect(JSON.parse(init.body as string)).toEqual(lifetimes);
-  });
-
-  it("reads the security events with only the filters given", async () => {
-    const page = { events: [], page: 2, pages: 2, total: 51 };
-    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => jsonResponse(page));
-    const { client } = makeClient(fetchMock);
-
-    expect(await client.securityEvents.list()).toEqual(page);
-    expect(lastRequest(fetchMock)).toMatchObject({ url: "/api/admin/security-events", init: { method: "GET" } });
-
-    await client.securityEvents.list({ type: "provider_switched_off", outcome: undefined, hub_id: "h1", page: 2 });
-    expect(lastRequest(fetchMock).url).toBe("/api/admin/security-events?type=provider_switched_off&hub_id=h1&page=2");
-  });
-
-  it("reads the usage with only the period given", async () => {
-    const usage = { hubs: [], people: [] };
-    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => jsonResponse(usage));
-    const { client } = makeClient(fetchMock);
-
-    expect(await client.usage.read()).toEqual(usage);
-    expect(lastRequest(fetchMock)).toMatchObject({ url: "/api/admin/usage", init: { method: "GET" } });
-
-    await client.usage.read({ from: "2026-11-01T00:00:00.000Z", to: undefined });
-    expect(lastRequest(fetchMock).url).toBe("/api/admin/usage?from=2026-11-01T00%3A00%3A00.000Z");
-  });
-
   it("reads the AI notice and acknowledges it, and tells a question refused for want of an acknowledgment by its code", async () => {
     const notice = { version: 1, kept_days: 30, title: "Before you ask", points: ["One."], acknowledged: false };
     const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => jsonResponse(notice));
@@ -795,41 +667,6 @@ describe("createApiClient: auth", () => {
     expect(init?.credentials).toBe("include");
   });
 
-  it("begins a move of the authenticator and turns it off with the password, a code and the session's token", async () => {
-    const setUp = { secret: "JBSWY3DP", otpauth_uri: "otpauth://totp/Wiki:a%40b.c?secret=JBSWY3DP&issuer=Wiki" };
-    const fetchMock = vi
-      .fn<typeof fetch>()
-      .mockResolvedValueOnce(jsonResponse(setUp))
-      .mockResolvedValueOnce(new Response(null, { status: 204 }));
-    const { client } = makeClient(fetchMock);
-
-    expect(await client.auth.beginAuthenticatorMove({ password: "the-password", code: "123456" })).toEqual(setUp);
-    expect(await client.auth.turnOffAuthenticator({ password: "the-password", code: "654321" })).toBeUndefined();
-
-    const [move, turnOff] = fetchMock.mock.calls;
-    expect(String(move[0])).toBe("/api/auth/authenticator/move");
-    expect(JSON.parse(move[1]?.body as string)).toEqual({ password: "the-password", code: "123456" });
-    expect(String(turnOff[0])).toBe("/api/auth/authenticator/turn-off");
-    expect(JSON.parse(turnOff[1]?.body as string)).toEqual({ password: "the-password", code: "654321" });
-    for (const [, init] of [move, turnOff]) {
-      expect(init?.method).toBe("POST");
-      expect(init?.credentials).toBe("include");
-    }
-  });
-
-  it("resets another user's authenticator with the session and no body", async () => {
-    const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(new Response(null, { status: 204 }));
-    const { client } = makeClient(fetchMock);
-
-    expect(await client.users.resetAuthenticator("u2")).toBeUndefined();
-
-    const [url, init] = fetchMock.mock.calls[0];
-    expect(String(url)).toBe("/api/users/u2/authenticator/reset");
-    expect(init?.method).toBe("POST");
-    expect(init?.body).toBeUndefined();
-    expect(init?.credentials).toBe("include");
-  });
-
   it("signIn asks to remember the browser and sends the browser's token, and returns the token the server gives", async () => {
     const fetchMock = vi
       .fn<typeof fetch>()
@@ -854,19 +691,6 @@ describe("createApiClient: auth", () => {
       "username=a%40b.c&password=secret&remembered_browser_token=new-browser"
     );
     expect(later.rememberedBrowserToken).toBeUndefined();
-  });
-
-  it("forgets the signed-in user's remembered browsers with the session and nothing else", async () => {
-    const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(new Response(null, { status: 204 }));
-    const { client } = makeClient(fetchMock);
-
-    expect(await client.auth.forgetRememberedBrowsers()).toBeUndefined();
-
-    const [url, init] = fetchMock.mock.calls[0];
-    expect(String(url)).toBe("/api/auth/remembered-browsers");
-    expect(init?.method).toBe("DELETE");
-    expect(init?.body).toBeUndefined();
-    expect(init?.credentials).toBe("include");
   });
 
   it("accepting an invitation, whose answer sets the session cookie, then loads the new user with that cookie", async () => {
@@ -900,75 +724,6 @@ describe("createApiClient: auth", () => {
 
     expect(err).toMatchObject({ status: 410, kind: "gone", message: detail });
     expect(onUnauthorized).not.toHaveBeenCalled();
-  });
-
-  it("asking for a reset link sends the address, and resolves on the empty answer", async () => {
-    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 204 }));
-    const { client } = makeClient(fetchMock);
-
-    await expect(client.auth.requestPasswordReset("nina@example.com")).resolves.toBeUndefined();
-
-    const [call] = fetchMock.mock.calls;
-    expect(String(call[0])).toBe("/api/auth/password-reset");
-    expect(call[1]?.method).toBe("POST");
-    expect(call[1]?.body).toBe(JSON.stringify({ email: "nina@example.com" }));
-    expect((call[1]?.headers as Record<string, string>).Authorization).toBeUndefined();
-  });
-
-  it("asking for an unlock link sends the address as typed, and resolves on the empty answer", async () => {
-    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 204 }));
-    const { client } = makeClient(fetchMock);
-
-    await expect(client.auth.requestUnlockLink("Nina@example.com")).resolves.toBeUndefined();
-
-    const [call] = fetchMock.mock.calls;
-    expect(String(call[0])).toBe("/api/auth/unlock-link");
-    expect(call[1]?.method).toBe("POST");
-    expect(call[1]?.body).toBe(JSON.stringify({ email: "Nina@example.com" }));
-    expect((call[1]?.headers as Record<string, string>).Authorization).toBeUndefined();
-  });
-
-  it("using an unlock link sends its token, and resolves on the empty answer", async () => {
-    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 204 }));
-    const { client } = makeClient(fetchMock);
-
-    await expect(client.auth.unlock("link-token")).resolves.toBeUndefined();
-
-    const [call] = fetchMock.mock.calls;
-    expect(String(call[0])).toBe("/api/auth/unlock");
-    expect(call[1]?.method).toBe("POST");
-    expect(call[1]?.body).toBe(JSON.stringify({ token: "link-token" }));
-    expect((call[1]?.headers as Record<string, string>).Authorization).toBeUndefined();
-  });
-
-  it("using a reset link loads no user", async () => {
-    const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(new Response(null, { status: 204 }));
-    const { client } = makeClient(fetchMock);
-    const payload = { token: "link-token", password: "a-long-enough-password" };
-
-    await expect(client.auth.resetPassword(payload)).resolves.toBeUndefined();
-
-    // One call: no user is loaded, as the link gives no session.
-    const [resetCall] = fetchMock.mock.calls;
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(String(resetCall[0])).toBe("/api/auth/password-reset/confirm");
-    expect(resetCall[1]?.body).toBe(JSON.stringify(payload));
-    expect((resetCall[1]?.headers as Record<string, string>).Authorization).toBeUndefined();
-  });
-});
-
-describe("createApiClient: renaming a chat session", () => {
-  it("sends the new title to the session and returns the session as renamed", async () => {
-    const renamed = { id: "s1", title: "Holiday rules" };
-    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(jsonResponse(renamed));
-    const { client } = makeClient(fetchMock);
-
-    expect(await client.chat.renameSession("s1", "Holiday rules")).toEqual(renamed);
-
-    const { url, init } = lastRequest(fetchMock);
-    expect(url).toBe("/api/chat/sessions/s1");
-    expect(init.method).toBe("PATCH");
-    expect(JSON.parse(String(init.body))).toEqual({ title: "Holiday rules" });
   });
 });
 
