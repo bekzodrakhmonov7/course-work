@@ -11,9 +11,8 @@ from course_work.models import Hub as HubRow
 from tests.api import run_the_worker
 from tests.chat import sse_events
 from tests.hubs import HubOverHttp, hub_with_editor
-from tests.test_a_hubs_model_policy import CLOUD_ANSWERING, CLOUD_EMBEDDING, _change
+from tests.models import CLOUD_ANSWERING, CLOUD_EMBEDDING, LOCAL_LABEL, change_models
 
-LOCAL_LABEL = {"provider": "local", "name": "local-answering", "location": "on_premises"}
 CLOUD_LABEL = {"provider": "cloud", "name": "cloud-answering", "location": "cloud"}
 
 
@@ -42,7 +41,7 @@ async def test_answers_before_and_after_a_change_of_model_keep_the_labels_of_the
     await run_the_worker(client)
 
     before, done_before = await _ask(hub, "Oolong?")
-    await _change(hub, answering_model=CLOUD_ANSWERING)
+    await change_models(hub, answering_model=CLOUD_ANSWERING)
     after, done_after = await _ask(hub, "Oolong again?")
     switched = await client.post("/admin/providers/cloud/switch-off", headers=hub.admin)
     assert switched.status_code == 200, switched.text

@@ -6,57 +6,19 @@ question is answered from is read from the quotes the answer shows.
 """
 
 import asyncio
-import uuid
 
 from course_work.models import WorkState
-from tests.api import WikiClient, add_first_system_administrator, auth_header, login, run_the_worker, wiki_client
-from tests.chat import NAMING_EVERY_PASSAGE, sources_of, sse_events, start_session
+from tests.api import WikiClient, add_first_system_administrator, login, run_the_worker, wiki_client
+from tests.chat import HubWithChatSession, start_session
 from tests.hubs import create_hub
 from tests.indexing import HeldEmbedding, worker_attempts
 
 
-class Hub:
-    """A hub of the first system administrator, with a chat session of theirs to ask in."""
-
-    def __init__(self, client: WikiClient, token: str, hub_id: str, chat_session_id: str):
-        self.client, self.token, self.id, self.chat_session_id = client, token, hub_id, chat_session_id
-        self.headers = auth_header(token)
-
-    async def create(self, content: str, title: str = "Notes") -> str:
-        created = await self.client.post(
-            f"/hubs/{self.id}/pages", headers=self.headers, json={"title": title, "content": content}
-        )
-        assert created.status_code == 201, created.text
-        return created.json()["id"]
-
-    async def save(self, page_id: str, **changes) -> dict:
-        saved = await self.client.patch(f"/hubs/{self.id}/pages/{page_id}", headers=self.headers, json=changes)
-        assert saved.status_code == 200, saved.text
-        return saved.json()
-
-    async def answered_from(self, question: str = "anything") -> list[str]:
-        """The texts of the passages a question in the hub is answered from, sorted."""
-        self.client.providers.local.answering.answer = NAMING_EVERY_PASSAGE
-        response = await self.client.post(
-            f"/chat/sessions/{self.chat_session_id}/messages",
-            headers={**self.headers, "Accept": "text/event-stream"},
-            json={"content": question},
-        )
-        assert response.status_code == 200, response.text
-        # No quote when the question ends "not found".
-        return sorted(quote["content"] for quote in sources_of(sse_events(response.text)))
-
-    async def found_by_words(self, question: str) -> list[str]:
-        """The texts of the passages of the hub word search finds for `question`, sorted."""
-        found = await self.client.search_index.word_search(question, [uuid.UUID(self.id)], limit=50)
-        return sorted(passage.text for passage in found)
-
-
-async def _hub(client: WikiClient) -> Hub:
+async def _hub(client: WikiClient) -> HubWithChatSession:
     await add_first_system_administrator(client, "admin@example.com")
     token = await login(client, "admin@example.com")
     hub_id = (await create_hub(client, token, "Tea"))["id"]
-    return Hub(client, token, hub_id, await start_session(client, token, hub_id))
+    return HubWithChatSession(client, token, hub_id, await start_session(client, token, hub_id))
 
 
 # ---------- answers come from the current version ----------

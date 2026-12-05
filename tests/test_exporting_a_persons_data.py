@@ -9,7 +9,7 @@ import json
 
 from tests.api import WikiClient, security_events, token_of
 from tests.hubs import remove_member
-from tests.test_pseudonymising_an_account import EMAIL, NAME, a_person_with_data
+from tests.personal_data import EMAIL, NAME, a_person_with_data
 
 
 async def export(client: WikiClient, headers: dict, user_id: str):

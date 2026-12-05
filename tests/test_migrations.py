@@ -22,7 +22,7 @@ from course_work.database import Base
 from course_work.models import VERSIONS_ARE_NEVER_CHANGED, PageChunk
 from course_work.services.indexing import IndexingWorker
 from tests.fakes import FakeProviders, FakeStorageService, fake_embedding, make_search_index
-from tests.test_search_index import add_hub, add_page, index_page
+from tests.search_index import add_hub, add_page, index_page
 
 
 def _stored_before_0048(vector: list[float]) -> str:

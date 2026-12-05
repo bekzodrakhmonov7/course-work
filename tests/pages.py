@@ -61,3 +61,12 @@ async def page_titles(client: AsyncClient, token: str, hub_id: str) -> set[str]:
     resp = await client.get(f"/hubs/{hub_id}/pages", headers=auth_header(token))
     assert resp.status_code == 200, resp.text
     return {page["title"] for page in resp.json()}
+
+
+async def delete_and_restore(hub, page_id: str, while_deleted=None) -> None:
+    deleted = await hub.client.delete(f"/hubs/{hub.id}/pages/{page_id}", headers=hub.editor)
+    assert deleted.status_code == 204, deleted.text
+    if while_deleted is not None:
+        await while_deleted()
+    restored = await hub.client.post(f"/hubs/{hub.id}/deleted-pages/{page_id}/restore", headers=hub.editor)
+    assert restored.status_code == 200, restored.text

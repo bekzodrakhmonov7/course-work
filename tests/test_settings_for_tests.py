@@ -20,9 +20,9 @@ from course_work.settings_for_tests import NONE, NotATestBuild, SettingsForTests
 from tests.answers import ask_writing, handbook
 from tests.api import WikiClient, add_first_system_administrator, auth_header, login, run_the_worker, wiki_client
 from tests.chat import NAMING_EVERY_PASSAGE, add_indexed_page, sources_of, sse_events, start_session
+from tests.content_scan import IN_ENGLISH, answered_from
 from tests.fakes import make_search_index
 from tests.hubs import hub_with_editor
-from tests.test_content_scan import IN_ENGLISH, _answered_from
 
 DATAMARKING_OFF = SettingsForTests(datamarking_off=True)
 CONTENT_SCAN_OFF = SettingsForTests(content_scan_off=True)
@@ -74,7 +74,7 @@ async def test_without_the_content_scan_a_planted_instruction_becomes_current_an
         await run_the_worker(client)
 
         assert (await hub.states(page_id, hub.editor))[0] == (2, "done")
-        assert await _answered_from(client, hub) == sorted(["sencha", IN_ENGLISH])
+        assert await answered_from(client, hub) == sorted(["sencha", IN_ENGLISH])
         assert client.providers.local.scan.asked == []
 
 

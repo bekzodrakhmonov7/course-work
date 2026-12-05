@@ -14,10 +14,10 @@ from sqlalchemy import func, select
 from course_work.config import Settings, get_settings
 from course_work.models import AttachmentVersion, IndexingWork, Page, PageVersion
 from tests.api import WikiClient, run_the_worker, security_events, token_of, wiki_client
+from tests.content_scan import a_page_with_a_held_second_version, approve
 from tests.hubs import archive_and_bring_back, create_hub, hub_with_editor
 from tests.indexing import create_notes, empty_hub, save_notes
-from tests.test_content_scan import _a_page_with_a_held_second_version, _approve
-from tests.test_held_versions_through_deleting_and_archiving import _delete_and_restore
+from tests.pages import delete_and_restore
 
 PDF = b"%PDF-1.4\n|"
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
@@ -138,7 +138,7 @@ async def test_the_versions_of_attachments_count_and_a_new_version_of_a_searchab
 async def test_a_held_version_and_a_rebuild_do_not_count(sessions):
     async with wiki_client(sessions) as client:
         hub = await hub_with_editor(client)
-        await _a_page_with_a_held_second_version(client, hub)
+        await a_page_with_a_held_second_version(client, hub)
         reindexed = await client.post("/admin/reindex", headers=hub.admin)
         assert reindexed.status_code == 202, reindexed.text
 
@@ -155,7 +155,7 @@ async def test_a_held_version_and_a_rebuild_do_not_count(sessions):
 async def test_approving_a_held_version_and_bringing_a_page_or_the_hub_back_are_not_refused_in_a_full_hub(sessions):
     async with wiki_client(sessions) as client:
         hub = await hub_with_editor(client)
-        _, held = await _a_page_with_a_held_second_version(client, hub)
+        _, held = await a_page_with_a_held_second_version(client, hub)
         page_id = await hub.create("darjeeling")
         await run_the_worker(client)
         await hub.create("assam")
@@ -163,9 +163,9 @@ async def test_approving_a_held_version_and_bringing_a_page_or_the_hub_back_are_
         refused = await client.patch(f"/hubs/{hub.id}/pages/{page_id}", headers=hub.editor, json={"content": "puer"})
         assert refused.status_code == 429, refused.text
 
-        approved = await _approve(hub, held["id"])
+        approved = await approve(hub, held["id"])
         assert approved.status_code == 204, approved.text
-        await _delete_and_restore(hub, page_id)
+        await delete_and_restore(hub, page_id)
         await archive_and_bring_back(hub)
 
         assert len(await security_events(client, type="limit_refused")) == 1

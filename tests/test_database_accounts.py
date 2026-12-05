@@ -38,7 +38,7 @@ from course_work.models import (
 from course_work.security_events import EventType, record
 from tests.accounts import ACCOUNTS, sessions_as
 from tests.fakes import make_search_index
-from tests.test_search_index import add_hub, add_page, index_page
+from tests.search_index import add_hub, add_page, index_page
 
 COURSE_WORK = Path(__file__).parent.parent / "course_work"
 

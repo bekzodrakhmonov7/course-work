@@ -21,6 +21,7 @@ from tests.answers import ask_in_hub
 from tests.api import add_system_administrator, add_user, auth_header, run_the_worker, security_events, signed_in, time_passes, token_of
 from tests.fakes import FakeProviders
 from tests.hubs import HubOverHttp, archive_and_bring_back, create_hub, hub_with_editor
+from tests.models import CLOUD_ANSWERING, CLOUD_EMBEDDING, change_models, model_change_records, models_of
 
 # ---------- the module ----------
 
@@ -76,7 +77,6 @@ async def test_a_hub_whose_row_names_a_model_not_registered_for_the_use_is_refus
 # ---------- the hub's settings, over HTTP ----------
 
 LOCAL_ANSWERING = {"provider": "local", "name": "local-answering"}
-CLOUD_ANSWERING = {"provider": "cloud", "name": "cloud-answering"}
 LOCAL_EMBEDDING = {"provider": "local", "name": "fake-embedding"}
 RERANKING = {"provider": "reranking", "name": "fake-reranking"}
 CHECKING = {"provider": "checking", "name": "fake-checking"}
@@ -86,17 +86,7 @@ LOCAL_ANSWERING_BY_NAME = {**LOCAL_ANSWERING, "installation_default": False}
 CLOUD_ANSWERING_BY_NAME = {**CLOUD_ANSWERING, "installation_default": False}
 
 
-async def _models(hub: HubOverHttp, headers: dict | None = None):
-    return await hub.client.get(f"/hubs/{hub.id}/models", headers=headers or hub.admin)
-
-
-async def _change(hub: HubOverHttp, headers: dict | None = None, **change):
-    return await hub.client.patch(f"/hubs/{hub.id}/models", headers=headers or hub.admin, json=change)
-
-
 # ---------- creating a hub ----------
-
-CLOUD_EMBEDDING = {"provider": "cloud", "name": "cloud-embedding"}
 
 
 async def _create(client, token: str, name: str = "Coffee", **models):
@@ -135,7 +125,7 @@ async def test_a_hub_created_under_any_configured_provider_with_a_cloud_embeddin
 
     events = await ask_in_hub(client, hub, "How hot is oolong steeped?")
 
-    read = (await _models(hub)).json()
+    read = (await models_of(hub)).json()
     assert (read["policy"], read["embedding_model"], read["answering_model"]) == (
         "any_configured_provider",
         CLOUD_EMBEDDING,
@@ -177,7 +167,7 @@ async def test_every_member_reads_the_hubs_policy_though_only_its_hub_administra
         read = await hub.client.get(f"/hubs/{hub.id}", headers=member)
         assert read.status_code == 200, read.text
         assert read.json()["policy"] == policy
-    assert (await _models(hub, hub.viewer)).status_code == 403
+    assert (await models_of(hub, hub.viewer)).status_code == 403
 
 
 @pytest.mark.parametrize(
@@ -263,13 +253,13 @@ async def test_nobody_changes_a_hubs_policy_or_embedding_model_afterwards_its_sy
 ):
     # Tea's hub administrator is the first system administrator.
     hub = await hub_with_editor(client, policy="any_configured_provider", embedding_model=CLOUD_EMBEDDING)
-    before = (await _models(hub)).json()
+    before = (await models_of(hub)).json()
 
-    refused = await _change(hub, **change)
+    refused = await change_models(hub, **change)
 
     assert refused.status_code == 422, refused.text
-    assert (await _models(hub)).json() == before
-    assert await _records(client) == []
+    assert (await models_of(hub)).json() == before
+    assert await model_change_records(client) == []
 
 
 async def test_a_new_hub_is_local_only_with_the_installations_defaults_and_may_choose_among_local_answering_models(
@@ -277,7 +267,7 @@ async def test_a_new_hub_is_local_only_with_the_installations_defaults_and_may_c
 ):
     hub = await hub_with_editor(client)
 
-    read = await _models(hub)
+    read = await models_of(hub)
 
     assert read.status_code == 200, read.text
     assert read.json() == {
@@ -295,7 +285,7 @@ async def test_under_any_configured_provider_with_a_cloud_answering_model_the_ne
     await run_the_worker(client)
     await ask_in_hub(client, hub, "Before?")
 
-    changed = await _change(hub, answering_model=CLOUD_ANSWERING)
+    changed = await change_models(hub, answering_model=CLOUD_ANSWERING)
     events = await ask_in_hub(client, hub, "After?")
 
     assert changed.status_code == 200, changed.text
@@ -312,7 +302,7 @@ async def test_under_any_configured_provider_with_a_cloud_answering_model_the_ne
 async def test_a_hub_created_under_any_configured_provider_may_choose_among_every_answering_model(client):
     hub = await hub_with_editor(client, policy="any_configured_provider")
 
-    read = (await _models(hub)).json()
+    read = (await models_of(hub)).json()
 
     assert (read["policy"], read["answering_model"], read["embedding_model"]) == (
         "any_configured_provider",
@@ -350,12 +340,12 @@ async def test_a_model_the_policy_does_not_permit_or_not_registered_for_the_use_
     client, change, detail
 ):
     hub = await hub_with_editor(client)
-    before = (await _models(hub)).json()
+    before = (await models_of(hub)).json()
 
-    refused = await _change(hub, **change)
+    refused = await change_models(hub, **change)
 
     assert (refused.status_code, refused.json()["detail"]) == (400, detail)
-    assert (await _models(hub)).json() == before
+    assert (await models_of(hub)).json() == before
 
 
 async def test_a_hub_following_the_default_answers_by_a_new_default_and_one_that_chose_the_default_by_name_keeps_it(
@@ -369,15 +359,15 @@ async def test_a_hub_following_the_default_answers_by_a_new_default_and_one_that
     for hub in (following, by_name):
         await hub.create("Oolong is steeped at 90 degrees")
     await run_the_worker(client)
-    chosen = await _change(by_name, answering_model=LOCAL_ANSWERING)
+    chosen = await change_models(by_name, answering_model=LOCAL_ANSWERING)
     assert (chosen.status_code, chosen.json()["answering_model"]) == (200, LOCAL_ANSWERING_BY_NAME)
 
     client.providers.make_default_answering_model("cloud", "cloud-answering")
     await ask_in_hub(client, following, "Following?")
     await ask_in_hub(client, by_name, "By name?")
 
-    assert (await _models(following)).json()["answering_model"] == {**CLOUD_ANSWERING, "installation_default": True}
-    read = (await _models(by_name)).json()
+    assert (await models_of(following)).json()["answering_model"] == {**CLOUD_ANSWERING, "installation_default": True}
+    read = (await models_of(by_name)).json()
     assert (read["answering_model"], read["default_answering_model"]) == (LOCAL_ANSWERING_BY_NAME, CLOUD_ANSWERING)
     assert client.providers.cloud.answering.received[-1] == "Following?"
     assert client.providers.local.answering.received[-1] == "By name?"
@@ -388,20 +378,20 @@ async def test_choosing_the_installations_default_after_a_model_by_name_returns_
     client,
 ):
     hub = await hub_with_editor(client, policy="any_configured_provider")
-    await _change(hub, answering_model=CLOUD_ANSWERING)
+    await change_models(hub, answering_model=CLOUD_ANSWERING)
 
-    returned = await _change(hub, answering_model="installation_default")
+    returned = await change_models(hub, answering_model="installation_default")
 
     assert (returned.status_code, returned.json()["answering_model"]) == (200, DEFAULT_LOCAL_ANSWERING)
     client.providers.make_default_answering_model("cloud", "cloud-answering")
-    assert (await _models(hub)).json()["answering_model"] == {**CLOUD_ANSWERING, "installation_default": True}
+    assert (await models_of(hub)).json()["answering_model"] == {**CLOUD_ANSWERING, "installation_default": True}
 
 
 async def test_leaving_the_answering_model_out_leaves_it_as_it_is(client):
     hub = await hub_with_editor(client)
-    await _change(hub, answering_model=LOCAL_ANSWERING)
+    await change_models(hub, answering_model=LOCAL_ANSWERING)
 
-    changed = await _change(hub)
+    changed = await change_models(hub)
 
     assert (changed.status_code, changed.json()["answering_model"]) == (200, LOCAL_ANSWERING_BY_NAME)
 
@@ -452,7 +442,7 @@ async def test_the_scan_is_made_by_the_answering_model_and_reaches_only_its_prov
     assert "Oolong is steeped at 90 degrees" in client.providers.local.scan.asked
     assert client.providers.cloud.received == []
 
-    await _change(hub, answering_model=CLOUD_ANSWERING)
+    await change_models(hub, answering_model=CLOUD_ANSWERING)
     await hub.save(page_id, "Sencha is steeped at 70 degrees")
     await run_the_worker(client)
 
@@ -464,10 +454,10 @@ async def test_the_scan_is_made_by_the_answering_model_and_reaches_only_its_prov
 async def test_the_settings_offer_no_scans_model_and_refuse_one(client):
     hub = await hub_with_editor(client)
 
-    refused = await _change(hub, scan_model=LOCAL_ANSWERING)
+    refused = await change_models(hub, scan_model=LOCAL_ANSWERING)
 
     assert refused.status_code == 422, refused.text
-    assert "scan_model" not in (await _models(hub)).json()
+    assert "scan_model" not in (await models_of(hub)).json()
 
 
 async def _a_save_after_the_default_answering_model_is_replaced_becomes_current(client, hub: HubOverHttp) -> None:
@@ -480,13 +470,13 @@ async def _a_save_after_the_default_answering_model_is_replaced_becomes_current(
     assert (await hub.states(hub.page_id, hub.editor))[0] == (3, "done")
     assert client.providers.local.scan.asked[-1] == "Assam is steeped at 100 degrees"
     answering = {"provider": "local", "name": "qwen3", "installation_default": True}
-    assert (await _models(hub)).json()["answering_model"] == answering
+    assert (await models_of(hub)).json()["answering_model"] == answering
 
 
 async def _a_hub_that_answered_by_the_cloud(client) -> HubOverHttp:
     hub = await hub_with_editor(client, policy="any_configured_provider")
     hub.page_id = await hub.create("Oolong is steeped at 90 degrees")
-    await _change(hub, answering_model=CLOUD_ANSWERING)
+    await change_models(hub, answering_model=CLOUD_ANSWERING)
     await hub.save(hub.page_id, "Sencha is steeped at 70 degrees")
     await run_the_worker(client)
     return hub
@@ -520,9 +510,9 @@ async def test_the_settings_are_refused_to_editors_and_viewers_non_members_and_a
     ]:
         for method in ("read", "change"):
             response = await (
-                _models(hub, headers)
+                models_of(hub, headers)
                 if method == "read"
-                else _change(hub, headers, answering_model="installation_default")
+                else change_models(hub, headers, answering_model="installation_default")
             )
             answers[who, method] = (response.status_code, response.json()["detail"])
 
@@ -542,10 +532,10 @@ async def test_in_an_archived_hub_the_settings_are_read_and_not_changed(client):
     hub = await hub_with_editor(client)
 
     async def while_archived() -> None:
-        read = await _models(hub)
-        refused = await _change(hub, answering_model=LOCAL_ANSWERING)
-        default_refused = await _change(hub, answering_model="installation_default")
-        editor_refused = await _change(hub, hub.editor, answering_model=LOCAL_ANSWERING)
+        read = await models_of(hub)
+        refused = await change_models(hub, answering_model=LOCAL_ANSWERING)
+        default_refused = await change_models(hub, answering_model="installation_default")
+        editor_refused = await change_models(hub, hub.editor, answering_model=LOCAL_ANSWERING)
         assert read.status_code == 200, read.text
         assert (refused.status_code, refused.json()["detail"]) == (403, "Hub is read-only")
         assert (default_refused.status_code, default_refused.json()["detail"]) == (403, "Hub is read-only")
@@ -553,52 +543,40 @@ async def test_in_an_archived_hub_the_settings_are_read_and_not_changed(client):
         assert (editor_refused.status_code, editor_refused.json()["detail"]) == (403, "Insufficient hub role")
 
     await archive_and_bring_back(hub, while_archived)
-    assert (await _models(hub)).json()["answering_model"] == DEFAULT_LOCAL_ANSWERING
+    assert (await models_of(hub)).json()["answering_model"] == DEFAULT_LOCAL_ANSWERING
 
 
 # ---------- the record ----------
-
-
-async def _records(client) -> list[dict]:
-    """The security events of model changes, oldest first, each as its fields: by the system where no one acted."""
-    return [
-        {
-            "hub_id": event["object_id"],
-            **{name: event["details"][name] for name in ("setting", "before", "after")},
-            "by": "system" if event["details"].get("by_system") else event["actor"]["email"],
-        }
-        for event in reversed(await security_events(client, type="hub_model_changed"))
-    ]
 
 
 async def test_a_save_that_changes_nothing_writes_no_record(client):
     hub = await hub_with_editor(client)
 
     saves = [
-        await _change(hub),
-        await _change(hub, answering_model="installation_default"),
+        await change_models(hub),
+        await change_models(hub, answering_model="installation_default"),
     ]
 
     assert [s.status_code for s in saves] == [200] * 2
-    assert await _records(client) == []
+    assert await model_change_records(client) == []
 
 
 async def test_a_real_change_of_the_answering_model_writes_one_record_with_before_after_and_who(client):
     hub = await hub_with_editor(client, policy="any_configured_provider")
 
     await time_passes(client, hours=1)
-    await _change(hub, answering_model=CLOUD_ANSWERING)
+    await change_models(hub, answering_model=CLOUD_ANSWERING)
 
-    await _change(hub, answering_model=CLOUD_ANSWERING)
+    await change_models(hub, answering_model=CLOUD_ANSWERING)
     await time_passes(client, hours=1)
-    await _change(hub, answering_model=LOCAL_ANSWERING)
+    await change_models(hub, answering_model=LOCAL_ANSWERING)
 
     await time_passes(client, hours=1)
-    await _change(hub, answering_model="installation_default")
+    await change_models(hub, answering_model="installation_default")
 
 
     by = {"hub_id": str(hub.id), "setting": "answering_model", "by": "admin@example.com"}
-    assert await _records(client) == [
+    assert await model_change_records(client) == [
         {**by, "before": "installation_default", "after": "cloud/cloud-answering"},
         # The installation's default, chosen by name, is a change of its own.
         {**by, "before": "cloud/cloud-answering", "after": "local/local-answering"},
@@ -611,32 +589,32 @@ async def test_a_change_refused_by_the_policy_or_the_permission_check_writes_no_
     outsider = await signed_in(client, await add_user(client, "outsider@example.com"))
 
     refused = [
-        await _change(hub, answering_model=CLOUD_ANSWERING),
-        await _change(hub, answering_model={"provider": "local", "name": "no"}),
-        await _change(hub, hub.editor, answering_model=LOCAL_ANSWERING),
-        await _change(hub, hub.viewer, answering_model=LOCAL_ANSWERING),
-        await _change(hub, outsider, answering_model=LOCAL_ANSWERING),
+        await change_models(hub, answering_model=CLOUD_ANSWERING),
+        await change_models(hub, answering_model={"provider": "local", "name": "no"}),
+        await change_models(hub, hub.editor, answering_model=LOCAL_ANSWERING),
+        await change_models(hub, hub.viewer, answering_model=LOCAL_ANSWERING),
+        await change_models(hub, outsider, answering_model=LOCAL_ANSWERING),
     ]
 
     async def while_archived() -> None:
-        refused.append(await _change(hub, answering_model=LOCAL_ANSWERING))
+        refused.append(await change_models(hub, answering_model=LOCAL_ANSWERING))
 
     await archive_and_bring_back(hub, while_archived)
     assert [r.status_code for r in refused] == [400, 400, 403, 403, 403, 403]
-    assert await _records(client) == []
+    assert await model_change_records(client) == []
 
 
 async def test_a_change_whose_transaction_fails_writes_no_record_and_changes_nothing(client, monkeypatch):
     hub = await hub_with_editor(client)
-    before = (await _models(hub)).json()
+    before = (await models_of(hub)).json()
 
     async def failing(self) -> None:
         raise ConnectionError("the database went away")
 
     monkeypatch.setattr(AsyncSession, "commit", failing)
     with pytest.raises(ConnectionError):
-        await _change(hub, answering_model=LOCAL_ANSWERING)
+        await change_models(hub, answering_model=LOCAL_ANSWERING)
     monkeypatch.undo()
 
-    assert await _records(client) == []
-    assert (await _models(hub)).json() == before
+    assert await model_change_records(client) == []
+    assert (await models_of(hub)).json() == before

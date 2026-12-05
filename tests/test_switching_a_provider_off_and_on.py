@@ -19,8 +19,15 @@ from tests.answers import ask_in_hub
 from tests.api import run_the_worker, time_passes, token_of
 from tests.fakes import FakeProviders
 from tests.hubs import HubOverHttp, create_hub, hub_with_editor
-from tests.test_a_hub_without_its_embedding_model import UNAVAILABLE, _refusals, _switch, _tea
-from tests.test_a_hubs_model_policy import _change, _models, _records
+from tests.models import (
+    UNAVAILABLE,
+    change_models,
+    model_change_records,
+    models_of,
+    refusals_of_a_viewer,
+    switch_cloud_provider,
+    tea_indexed_by_the_cloud,
+)
 
 # ---------- the module ----------
 
@@ -77,7 +84,7 @@ async def _hubs_of_the_cloud(client) -> tuple[HubOverHttp, HubOverHttp]:
     created = await create_hub(client, token, "Coffee", policy="any_configured_provider")
     coffee = HubOverHttp(client, created["id"], tea.admin, tea.editor, tea.viewer)
     for hub in (tea, coffee):
-        changed = await _change(hub, answering_model=CLOUD_ANSWERING)
+        changed = await change_models(hub, answering_model=CLOUD_ANSWERING)
         assert changed.status_code == 200, changed.text
     tea.page_id = await tea.create("Oolong is steeped at 90 degrees")
     await run_the_worker(client)
@@ -176,7 +183,7 @@ async def test_switching_a_cloud_provider_off_gives_its_answering_hubs_the_defau
     assert shown.json() == {"answering": 2, "embedding": 1}
     assert switched.status_code == 200, switched.text
     assert (switched.json()["switched_on"], switched.json()["hubs"]) == (False, {"answering": 0, "embedding": 1})
-    after = {hub.id: _in_use((await _models(hub)).json()) for hub in (tea, coffee)}
+    after = {hub.id: _in_use((await models_of(hub)).json()) for hub in (tea, coffee)}
     assert after == {
         tea.id: {"answering": LOCAL_ANSWERING, "embedding": CLOUD_EMBEDDING},
         coffee.id: {"answering": LOCAL_ANSWERING, "embedding": LOCAL_EMBEDDING},
@@ -200,8 +207,8 @@ async def test_a_hub_administrator_cannot_choose_a_model_of_a_switched_off_provi
     tea, _ = await _hubs_of_the_cloud(client)
     await client.post("/admin/providers/cloud/switch-off", headers=tea.admin)
 
-    read = await _models(tea)
-    refused = await _change(tea, answering_model=CLOUD_ANSWERING)
+    read = await models_of(tea)
+    refused = await change_models(tea, answering_model=CLOUD_ANSWERING)
 
     assert {(m["provider"], m["name"]) for m in read.json()["models"]} == {("local", "local-answering")}
     assert (refused.status_code, refused.json()["detail"]) == (
@@ -213,14 +220,14 @@ async def test_a_hub_administrator_cannot_choose_a_model_of_a_switched_off_provi
 
     assert switched.status_code == 200, switched.text
     assert switched.json()["switched_on"] is True
-    assert (await _models(tea)).json() == {
+    assert (await models_of(tea)).json() == {
         **read.json(),
         "models": [
             *read.json()["models"],
             {**CLOUD_ANSWERING, "purpose": "answering", "location": "cloud"},
         ],
     }
-    chosen = await _change(tea, answering_model=CLOUD_ANSWERING)
+    chosen = await change_models(tea, answering_model=CLOUD_ANSWERING)
     assert (chosen.status_code, chosen.json()["answering_model"]) == (
         200,
         {**CLOUD_ANSWERING, "installation_default": False},
@@ -269,10 +276,10 @@ async def test_switching_off_gives_each_hub_that_answered_by_it_the_default_with
     client,
 ):
     tea, coffee = await _hubs_of_the_cloud(client)
-    before = len(await _records(client))
+    before = len(await model_change_records(client))
 
     await client.post("/admin/providers/cloud/switch-off", headers=tea.admin)
-    switched_off = (await _records(client))[before:]
+    switched_off = (await model_change_records(client))[before:]
     await client.post("/admin/providers/cloud/switch-off", headers=tea.admin)
     await client.post("/admin/providers/cloud/switch-on", headers=tea.admin)
 
@@ -289,9 +296,9 @@ async def test_switching_off_gives_each_hub_that_answered_by_it_the_default_with
         ),
         key=lambda record: record["hub_id"],
     )
-    assert len(await _records(client)) == before + 2
+    assert len(await model_change_records(client)) == before + 2
     for hub in (tea, coffee):
-        assert _in_use((await _models(hub)).json())["answering"] == LOCAL_ANSWERING
+        assert _in_use((await models_of(hub)).json())["answering"] == LOCAL_ANSWERING
 
 
 # ---------- work already begun ----------
@@ -306,14 +313,14 @@ def _large_file(texts: list[str]) -> bytes:
 async def test_switching_off_while_a_large_attachment_is_indexed_sends_no_further_batch_and_the_hub_recovers_unaided(
     client, batches
 ):
-    hub = await _tea(client)
+    hub = await tea_indexed_by_the_cloud(client)
     embedding = client.providers.cloud.embedding
     texts = [f"Darjeeling note {i}" for i in range(EMBEDDING_BATCH * (batches - 1) + EMBEDDING_BATCH // 2)]
     uploaded = await hub.upload(hub.page_id, "notes.pdf", _large_file(texts))
     before = len(embedding.received)
 
     async def switching_off():
-        await _switch(hub, "off")
+        await switch_cloud_provider(hub, "off")
         await hub.save(hub.page_id, "Sencha is steeped at 70 degrees")
 
     embedding.while_embedding = switching_off
@@ -324,11 +331,11 @@ async def test_switching_off_while_a_large_attachment_is_indexed_sends_no_furthe
     # The batch in flight when the provider was switched off, and nothing after it.
     in_flight = ["%PDF-1.4", *texts][:EMBEDDING_BATCH]
     assert embedding.received[before:] == in_flight
-    assert await _refusals(hub) == ((403, UNAVAILABLE), (403, UNAVAILABLE))
+    assert await refusals_of_a_viewer(hub) == ((403, UNAVAILABLE), (403, UNAVAILABLE))
     assert await hub.attachment_states(hub.page_id, uploaded["id"], hub.editor) == [(1, "queued")]
     assert (await hub.page(hub.page_id, hub.viewer))["content"] == "Oolong is steeped at 90 degrees"
 
-    await _switch(hub, "on")
+    await switch_cloud_provider(hub, "on")
     await time_passes(client, hours=2)
     await run_the_worker(client)
     events = await ask_in_hub(client, hub, texts[-1])
@@ -342,7 +349,7 @@ async def test_switching_off_while_a_large_attachment_is_scanned_sends_no_furthe
     client,
 ):
     hub = await hub_with_editor(client, policy="any_configured_provider")
-    assert (await _change(hub, answering_model=CLOUD_ANSWERING)).status_code == 200
+    assert (await change_models(hub, answering_model=CLOUD_ANSWERING)).status_code == 200
     page_id = await hub.create("Assam is steeped at 95 degrees")
     await run_the_worker(client)
     scan = client.providers.cloud.scan
@@ -351,7 +358,7 @@ async def test_switching_off_while_a_large_attachment_is_scanned_sends_no_furthe
     before = len(scan.asked)
 
     async def switching_off():
-        await _switch(hub, "off")
+        await switch_cloud_provider(hub, "off")
 
     scan.while_asked = switching_off
     for _ in range(5):
