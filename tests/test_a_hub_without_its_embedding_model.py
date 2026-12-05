@@ -19,8 +19,8 @@ from course_work.models import Hub as HubRow, ModelPolicy
 from course_work.services.rag.ai_retrieval import unmarked
 from tests.api import run_the_worker, time_passes
 from tests.fakes import FakeProviders
+from tests.hubs import archive_and_bring_back, hub_with_editor
 from tests.test_every_model_is_asked_of_one_module import ask
-from tests.test_index_status import _archive_and_bring_back, _hub
 
 CLOUD_EMBEDDING = {"provider": "cloud", "name": "cloud-embedding"}
 UNAVAILABLE = "The hub's search is unavailable: a system administrator can restore it"
@@ -59,7 +59,7 @@ async def test_the_module_says_whether_a_hub_is_without_its_embedding_model(
 
 async def _tea(client):
     """"Tea", indexed by the cloud, with a page indexed and a chat session its viewer started: `hub.session_id`."""
-    hub = await _hub(client, policy="any_configured_provider", embedding_model=CLOUD_EMBEDDING)
+    hub = await hub_with_editor(client, policy="any_configured_provider", embedding_model=CLOUD_EMBEDDING)
     hub.page_id = await hub.create("Oolong is steeped at 90 degrees")
     await run_the_worker(client)
     started = await client.post("/chat/sessions", headers=hub.viewer, json={"hub_id": hub.id})
@@ -166,7 +166,7 @@ async def test_in_an_archived_hub_without_its_embedding_model_the_refusal_is_tha
     async def while_archived():
         assert await _refusals(hub) == ((403, "Hub is archived"), (403, "Hub is archived"))
 
-    await _archive_and_bring_back(hub, while_archived)
+    await archive_and_bring_back(hub, while_archived)
 
 
 PDF = b"%PDF-1.4\n|darjeeling"

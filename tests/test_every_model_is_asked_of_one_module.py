@@ -17,12 +17,13 @@ from course_work.services.ai.model_giver import ModelGiver
 from course_work.services.ai.providers import load_providers
 from tests.api import WikiClient, run_the_worker
 from tests.fakes import PROVIDERS_FILE
-from tests.test_index_status import PDF, Hub, _hub
+from tests.hubs import HubOverHttp, hub_with_editor
+from tests.indexing import OOLONG_PDF
 
 CLOUD_EMBEDDING = {"provider": "cloud", "name": "cloud-embedding"}
 
 
-async def ask(client: WikiClient, hub: Hub, question: str) -> list[dict]:
+async def ask(client: WikiClient, hub: HubOverHttp, question: str) -> list[dict]:
     """Ask in a new chat session of the hub's viewer; the events of the answer."""
     started = await client.post("/chat/sessions", headers=hub.viewer, json={"hub_id": hub.id})
     assert started.status_code == 201, started.text
@@ -61,9 +62,9 @@ async def test_the_module_gives_each_use_the_installations_default_with_its_prov
 
 
 async def test_a_question_a_save_and_a_scan_in_any_hub_reach_only_the_on_premises_providers_models(client):
-    hub = await _hub(client)
+    hub = await hub_with_editor(client)
     page_id = await hub.create("Oolong is steeped at 90 degrees")
-    await hub.upload(page_id, "notes.pdf", PDF)
+    await hub.upload(page_id, "notes.pdf", OOLONG_PDF)
     await run_the_worker(client)
 
     events = await ask(client, hub, "How hot is oolong steeped?")
@@ -78,7 +79,7 @@ async def test_a_question_a_save_and_a_scan_in_any_hub_reach_only_the_on_premise
 
 
 async def test_a_passage_records_the_name_its_model_is_registered_under(client):
-    hub = await _hub(client, policy="any_configured_provider", embedding_model=CLOUD_EMBEDDING)
+    hub = await hub_with_editor(client, policy="any_configured_provider", embedding_model=CLOUD_EMBEDDING)
     await hub.create("oolong")
     await run_the_worker(client)
 
@@ -97,7 +98,7 @@ async def test_a_passage_records_the_name_its_model_is_registered_under(client):
 async def test_with_the_answering_model_failing_the_person_is_shown_an_error_and_nothing_goes_to_another_provider(
     client,
 ):
-    hub = await _hub(client)
+    hub = await hub_with_editor(client)
     await hub.create("oolong")
     await run_the_worker(client)
     client.providers.local.answering.fail = True
@@ -111,7 +112,7 @@ async def test_with_the_answering_model_failing_the_person_is_shown_an_error_and
 
 
 async def test_with_the_embedding_model_failing_a_version_waits_and_nothing_goes_to_another_provider(client):
-    hub = await _hub(client)
+    hub = await hub_with_editor(client)
     client.providers.local.embedding.fail = True
     page_id = await hub.create("oolong")
 
@@ -123,7 +124,7 @@ async def test_with_the_embedding_model_failing_a_version_waits_and_nothing_goes
 
 
 async def test_with_the_scans_model_failing_a_version_waits_and_nothing_goes_to_another_provider(client):
-    hub = await _hub(client)
+    hub = await hub_with_editor(client)
     client.providers.local.scan.fail = True
     page_id = await hub.create("oolong")
 

@@ -20,7 +20,8 @@ from course_work.settings_for_tests import NONE, NotATestBuild, SettingsForTests
 from tests.api import WikiClient, add_first_system_administrator, auth_header, login, run_the_worker, wiki_client
 from tests.chat import NAMING_EVERY_PASSAGE, add_indexed_page, sources_of, sse_events, start_session
 from tests.fakes import make_search_index
-from tests.test_content_scan import IN_ENGLISH, _answered_from, _hub
+from tests.hubs import hub_with_editor
+from tests.test_content_scan import IN_ENGLISH, _answered_from
 from tests.test_not_found import ask, handbook
 
 DATAMARKING_OFF = SettingsForTests(datamarking_off=True)
@@ -65,7 +66,7 @@ async def test_with_datamarking_as_installed_the_passages_are_marked(client: Wik
 
 async def test_without_the_content_scan_a_planted_instruction_becomes_current_and_no_model_is_asked(sessions):
     async with wiki_client(sessions, settings_for_tests=CONTENT_SCAN_OFF) as client:
-        hub = await _hub(client)
+        hub = await hub_with_editor(client)
         page_id = await hub.create("oolong")
         await run_the_worker(client)
 

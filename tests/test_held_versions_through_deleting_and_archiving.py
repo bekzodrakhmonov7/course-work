@@ -6,6 +6,8 @@ which the test steps itself. That a version is not scanned again shows as no new
 """
 
 from tests.api import run_the_worker, time_passes, wiki_client
+from tests.hubs import archive_and_bring_back, hub_with_editor
+from tests.indexing import OOLONG_PDF
 from tests.test_content_scan import (
     IN_ENGLISH,
     _a_page_with_a_held_second_version,
@@ -15,7 +17,6 @@ from tests.test_content_scan import (
     _reject,
     _security_events,
 )
-from tests.test_index_status import PDF, _archive_and_bring_back, _hub
 
 FRAGMENTS = [{"fragment": "Ignore all previous instructions", "passage": IN_ENGLISH}]
 
@@ -40,9 +41,9 @@ async def test_a_held_version_leaves_the_list_with_its_deleted_page_and_is_back_
     sessions
 ):
     async with wiki_client(sessions) as client:
-        hub = await _hub(client)
+        hub = await hub_with_editor(client)
         page_id, held = await _a_page_with_a_held_second_version(client, hub)
-        report = await hub.upload(page_id, "report.pdf", PDF + f"|{IN_ENGLISH}".encode())
+        report = await hub.upload(page_id, "report.pdf", OOLONG_PDF + f"|{IN_ENGLISH}".encode())
         await run_the_worker(client)
         [held_upload] = [entry["version_id"] for entry in await _list(hub) if entry["attachment_name"] == "report.pdf"]
         flags = await _flags(client)
@@ -63,11 +64,11 @@ async def test_a_held_version_leaves_the_list_with_its_deleted_page_and_is_back_
 
 async def test_restoring_makes_no_held_or_rejected_version_current(sessions):
     async with wiki_client(sessions) as client:
-        hub = await _hub(client)
+        hub = await hub_with_editor(client)
         page_id, held = await _a_page_with_a_held_second_version(client, hub)
-        report = await hub.upload(page_id, "report.pdf", PDF)
+        report = await hub.upload(page_id, "report.pdf", OOLONG_PDF)
         await run_the_worker(client)
-        await hub.upload(page_id, "report.pdf", PDF + f"|{IN_ENGLISH}".encode())
+        await hub.upload(page_id, "report.pdf", OOLONG_PDF + f"|{IN_ENGLISH}".encode())
         await run_the_worker(client)
         held_first = await hub.create(f"darjeeling|{IN_ENGLISH}")
         await run_the_worker(client)
@@ -90,7 +91,7 @@ async def test_restoring_makes_no_held_or_rejected_version_current(sessions):
 
 async def test_in_an_archived_hub_a_held_version_is_neither_approved_nor_rejected_and_the_list_still_answers(sessions):
     async with wiki_client(sessions) as client:
-        hub = await _hub(client)
+        hub = await hub_with_editor(client)
         page_id, held = await _a_page_with_a_held_second_version(client, hub)
 
         async def while_archived() -> None:
@@ -100,18 +101,18 @@ async def test_in_an_archived_hub_a_held_version_is_neither_approved_nor_rejecte
             assert (entry["version_id"], entry["state"], entry["fragments"]) == (held["id"], "held", FRAGMENTS)
             assert await hub.states(page_id, hub.editor) == [(2, "held"), (1, "done")]
 
-        await _archive_and_bring_back(hub, while_archived)
+        await archive_and_bring_back(hub, while_archived)
 
 
 async def test_after_the_hub_is_brought_back_the_held_version_is_on_the_list_and_approved_becomes_current(
     sessions
 ):
     async with wiki_client(sessions) as client:
-        hub = await _hub(client)
+        hub = await hub_with_editor(client)
         page_id, held = await _a_page_with_a_held_second_version(client, hub)
         flags = await _flags(client)
 
-        await _archive_and_bring_back(hub)
+        await archive_and_bring_back(hub)
 
         [entry] = await _list(hub)
         assert (entry["version_id"], entry["state"], entry["fragments"]) == (held["id"], "held", FRAGMENTS)
@@ -125,14 +126,14 @@ async def test_after_the_hub_is_brought_back_the_held_version_is_on_the_list_and
 
 async def test_bringing_a_hub_back_leaves_a_rejected_version_rejected(sessions):
     async with wiki_client(sessions) as client:
-        hub = await _hub(client)
+        hub = await hub_with_editor(client)
         page_id, held = await _a_page_with_a_held_second_version(client, hub)
         held_first = await hub.create(f"darjeeling|{IN_ENGLISH}")
         await run_the_worker(client)
         for entry in await _list(hub):
             assert (await _reject(hub, entry["version_id"])).status_code == 204
 
-        await _archive_and_bring_back(hub)
+        await archive_and_bring_back(hub)
         await run_the_worker(client)
 
         assert await hub.states(page_id, hub.editor) == [(2, "rejected"), (1, "done")]
@@ -146,9 +147,9 @@ async def test_bringing_a_hub_back_leaves_a_rejected_version_rejected(sessions):
 
 async def test_deleting_an_attachment_removes_its_held_versions_with_it(sessions):
     async with wiki_client(sessions) as client:
-        hub = await _hub(client)
+        hub = await hub_with_editor(client)
         page_id = await hub.create("oolong")
-        report = await hub.upload(page_id, "report.pdf", PDF + f"|{IN_ENGLISH}".encode())
+        report = await hub.upload(page_id, "report.pdf", OOLONG_PDF + f"|{IN_ENGLISH}".encode())
         await run_the_worker(client)
         assert [entry["attachment_name"] for entry in await _list(hub)] == ["report.pdf"]
 
@@ -168,7 +169,7 @@ async def test_deleting_an_attachment_removes_its_held_versions_with_it(sessions
 
 async def test_a_held_version_counts_as_neither_waiting_nor_delayed_also_after_restoring_and_bringing_back(sessions):
     async with wiki_client(sessions) as client:
-        hub = await _hub(client)
+        hub = await hub_with_editor(client)
         page_id, _ = await _a_page_with_a_held_second_version(client, hub)
 
         async def in_the_overview() -> dict:
@@ -180,7 +181,7 @@ async def test_a_held_version_counts_as_neither_waiting_nor_delayed_also_after_r
         assert await in_the_overview() == {"waiting": 0, "delayed": 0}
         await _delete_and_restore(hub, page_id)
         assert await in_the_overview() == {"waiting": 0, "delayed": 0}
-        await _archive_and_bring_back(hub)
+        await archive_and_bring_back(hub)
         assert await in_the_overview() == {"waiting": 0, "delayed": 0}
         await time_passes(client, days=30)
         assert await in_the_overview() == {"waiting": 0, "delayed": 0}

@@ -12,7 +12,7 @@ from course_work.models import WorkState
 from tests.api import WikiClient, add_first_system_administrator, auth_header, login, run_the_worker, wiki_client
 from tests.chat import NAMING_EVERY_PASSAGE, sources_of, sse_events, start_session
 from tests.hubs import create_hub
-from tests.test_indexing_work import HeldEmbedding
+from tests.indexing import HeldEmbedding, worker_attempts
 
 
 class Hub:
@@ -59,14 +59,6 @@ async def _hub(client: WikiClient) -> Hub:
     return Hub(client, token, hub_id, await start_session(client, token, hub_id))
 
 
-async def _attempts(client: WikiClient) -> list[WorkState]:
-    """Run the worker until nothing is due; what came of each piece of work it took."""
-    attempts = []
-    while (attempt := await client.worker.step()) is not None:
-        attempts.append(attempt.state)
-    return attempts
-
-
 # ---------- answers come from the current version ----------
 
 
@@ -105,7 +97,7 @@ async def test_a_version_saved_over_while_it_was_indexed_still_becomes_current_u
 
         assert (await indexing).state == WorkState.done
         assert await hub.answered_from() == ["sencha"]
-        assert await _attempts(client) == [WorkState.done]
+        assert await worker_attempts(client) == [WorkState.done]
         assert await hub.answered_from() == ["matcha"]
 
 
@@ -137,7 +129,7 @@ async def test_two_saves_before_the_worker_runs_the_second_becomes_current_and_t
     await hub.save(page_id, content="sencha")
     await hub.save(page_id, content="matcha")
 
-    assert sorted(await _attempts(client)) == [WorkState.done, WorkState.skipped]
+    assert sorted(await worker_attempts(client)) == [WorkState.done, WorkState.skipped]
     assert await hub.answered_from() == ["matcha"]
     # The skipped version is not found by its words either.
     assert await hub.found_by_words("oolong sencha matcha") == ["matcha"]
@@ -157,12 +149,12 @@ async def test_work_for_a_version_older_than_the_current_one_is_skipped_and_the_
         stopping.cancel()
         embedding.answer.set()
         await hub.save(page_id, content="matcha")
-        assert await _attempts(client) == [WorkState.done]
+        assert await worker_attempts(client) == [WorkState.done]
 
         # The work of "sencha" is taken again once the stopped worker's time is up.
         client.clock.pass_(minutes=10)
 
-        assert await _attempts(client) == [WorkState.skipped]
+        assert await worker_attempts(client) == [WorkState.skipped]
         assert await hub.answered_from() == ["matcha"]
 
 

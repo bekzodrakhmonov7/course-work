@@ -4,6 +4,7 @@
 from httpx import AsyncClient, Response
 
 from tests.api import (
+    WikiClient,
     add_first_system_administrator,
     add_user,
     auth_header,
@@ -160,3 +161,87 @@ async def hub_directory(client: AsyncClient, token: str) -> dict[str, dict]:
     resp = await client.get("/admin/hubs", headers=auth_header(token))
     assert resp.status_code == 200, resp.text
     return {entry["name"]: entry for entry in resp.json()}
+
+
+class HubOverHttp:
+    """A hub of the first system administrator, its hub administrator, with an editor and a viewer."""
+
+    def __init__(self, client: WikiClient, hub_id: str, admin: dict, editor: dict, viewer: dict):
+        self.client, self.id = client, hub_id
+        self.admin, self.editor, self.viewer = admin, editor, viewer
+
+    async def create(self, content: str) -> str:
+        created = await self.client.post(
+            f"/hubs/{self.id}/pages", headers=self.editor, json={"title": "Notes", "content": content}
+        )
+        assert created.status_code == 201, created.text
+        return created.json()["id"]
+
+    async def save(self, page_id: str, content: str) -> None:
+        saved = await self.client.patch(
+            f"/hubs/{self.id}/pages/{page_id}", headers=self.editor, json={"content": content}
+        )
+        assert saved.status_code == 200, saved.text
+
+    async def page(self, page_id: str, headers: dict) -> dict:
+        read = await self.client.get(f"/hubs/{self.id}/pages/{page_id}", headers=headers)
+        assert read.status_code == 200, read.text
+        return read.json()
+
+    async def versions(self, page_id: str, headers: dict) -> list[dict]:
+        listed = await self.client.get(f"/hubs/{self.id}/pages/{page_id}/versions", headers=headers)
+        assert listed.status_code == 200, listed.text
+        return listed.json()
+
+    async def states(self, page_id: str, headers: dict) -> list[tuple[int, str]]:
+        """Each version of the page, newest first, with the state of its index status."""
+        return [(v["version_number"], v["index_status"]["state"]) for v in await self.versions(page_id, headers)]
+
+    def attachments_url(self, page_id: str) -> str:
+        return f"/hubs/{self.id}/pages/{page_id}/attachments"
+
+    async def upload(self, page_id: str, name: str, data: bytes) -> dict:
+        uploaded = await self.client.post(
+            self.attachments_url(page_id), headers=self.editor, files={"file": (name, data)}
+        )
+        assert uploaded.status_code == 201, uploaded.text
+        return uploaded.json()
+
+    async def attachments(self, page_id: str, headers: dict) -> list[dict]:
+        listed = await self.client.get(self.attachments_url(page_id), headers=headers)
+        assert listed.status_code == 200, listed.text
+        return listed.json()
+
+    async def attachment_versions(self, page_id: str, attachment_id: str, headers: dict) -> list[dict]:
+        listed = await self.client.get(f"{self.attachments_url(page_id)}/{attachment_id}/versions", headers=headers)
+        assert listed.status_code == 200, listed.text
+        return listed.json()
+
+    async def attachment_states(self, page_id: str, attachment_id: str, headers: dict) -> list[tuple[int, str]]:
+        return [
+            (v["version_number"], v["index_status"]["state"])
+            for v in await self.attachment_versions(page_id, attachment_id, headers)
+        ]
+
+
+async def hub_with_editor(client: WikiClient, **models) -> HubOverHttp:
+    """"Tea", created with `models` (`policy`, `embedding_model`) by the first system administrator, its hub
+    administrator, with an editor and a viewer."""
+    await add_first_system_administrator(client, "admin@example.com")
+    token = await login(client, "admin@example.com")
+    hub_id = (await create_hub(client, token, "Tea", **models))["id"]
+    headers = {}
+    for role in ("editor", "viewer"):
+        user = await add_user(client, f"{role}@example.com")
+        await add_member(client, token, hub_id, user["id"], role)
+        headers[role] = auth_header(await login(client, f"{role}@example.com"))
+    return HubOverHttp(client, hub_id, auth_header(token), headers["editor"], headers["viewer"])
+
+
+async def archive_and_bring_back(hub: HubOverHttp, between=None) -> None:
+    archived = await hub.client.post(f"/admin/hubs/{hub.id}/archive", headers=hub.admin)
+    assert archived.status_code == 200, archived.text
+    if between is not None:
+        await between()
+    brought_back = await hub.client.post(f"/admin/hubs/{hub.id}/bring-back", headers=hub.admin)
+    assert brought_back.status_code == 200, brought_back.text

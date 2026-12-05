@@ -10,14 +10,14 @@ from sqlalchemy import update
 from course_work.models import Hub as HubRow
 from tests.api import run_the_worker
 from tests.chat import sse_events
+from tests.hubs import HubOverHttp, hub_with_editor
 from tests.test_a_hubs_model_policy import CLOUD_ANSWERING, CLOUD_EMBEDDING, _change
-from tests.test_index_status import Hub, _hub
 
 LOCAL_LABEL = {"provider": "local", "name": "local-answering", "location": "on_premises"}
 CLOUD_LABEL = {"provider": "cloud", "name": "cloud-answering", "location": "cloud"}
 
 
-async def _ask(hub: Hub, question: str) -> tuple[str, dict]:
+async def _ask(hub: HubOverHttp, question: str) -> tuple[str, dict]:
     """The viewer asks in a new chat session; its id and the answer's `done` event."""
     started = await hub.client.post("/chat/sessions", headers=hub.viewer, json={"hub_id": hub.id})
     assert started.status_code == 201, started.text
@@ -28,7 +28,7 @@ async def _ask(hub: Hub, question: str) -> tuple[str, dict]:
     return started.json()["id"], sse_events(answered.text)[-1]
 
 
-async def _answer(hub: Hub, session_id: str) -> dict:
+async def _answer(hub: HubOverHttp, session_id: str) -> dict:
     read = await hub.client.get(f"/chat/sessions/{session_id}", headers=hub.viewer)
     assert read.status_code == 200, read.text
     [question, answer] = read.json()["messages"]
@@ -37,7 +37,7 @@ async def _answer(hub: Hub, session_id: str) -> dict:
 
 
 async def test_answers_before_and_after_a_change_of_model_keep_the_labels_of_the_models_that_wrote_them(client):
-    hub = await _hub(client, policy="any_configured_provider")
+    hub = await hub_with_editor(client, policy="any_configured_provider")
     await hub.create("Oolong is steeped at 90 degrees")
     await run_the_worker(client)
 
@@ -54,7 +54,7 @@ async def test_answers_before_and_after_a_change_of_model_keep_the_labels_of_the
 
 
 async def test_a_not_found_sentence_no_model_was_asked_for_names_no_model_but_where_the_question_went(client):
-    hub = await _hub(client)
+    hub = await hub_with_editor(client)
 
     session_id, done = await _ask(hub, "Anything?")
 
@@ -64,7 +64,7 @@ async def test_a_not_found_sentence_no_model_was_asked_for_names_no_model_but_wh
 
 
 async def test_a_question_searched_by_a_cloud_embedding_model_was_sent_to_the_cloud_whatever_model_answered(client):
-    hub = await _hub(client, policy="any_configured_provider", embedding_model=CLOUD_EMBEDDING)
+    hub = await hub_with_editor(client, policy="any_configured_provider", embedding_model=CLOUD_EMBEDDING)
     empty, done_empty = await _ask(hub, "Anything?")
     await hub.create("Oolong is steeped at 90 degrees")
     await run_the_worker(client)
@@ -84,7 +84,7 @@ async def _fails() -> None:
 
 
 async def test_an_answer_that_fails_part_way_names_its_model_and_where_the_question_went(client):
-    hub = await _hub(client, policy="any_configured_provider", embedding_model=CLOUD_EMBEDDING)
+    hub = await hub_with_editor(client, policy="any_configured_provider", embedding_model=CLOUD_EMBEDDING)
     await hub.create("Oolong is steeped at 90 degrees")
     await run_the_worker(client)
     client.providers.local.answering.answer = ["Half an", _fails]
@@ -95,7 +95,7 @@ async def test_an_answer_that_fails_part_way_names_its_model_and_where_the_quest
 
 
 async def test_an_answering_model_that_fails_before_its_first_word_still_names_the_model_asked(client):
-    hub = await _hub(client)
+    hub = await hub_with_editor(client)
     await hub.create("Oolong is steeped at 90 degrees")
     await run_the_worker(client)
     client.providers.local.answering.fail = True
@@ -106,7 +106,7 @@ async def test_an_answering_model_that_fails_before_its_first_word_still_names_t
 
 
 async def test_a_question_whose_answering_model_is_not_given_names_no_model_but_where_the_question_went(client):
-    hub = await _hub(client, policy="any_configured_provider", embedding_model=CLOUD_EMBEDDING)
+    hub = await hub_with_editor(client, policy="any_configured_provider", embedding_model=CLOUD_EMBEDDING)
     await hub.create("Oolong is steeped at 90 degrees")
     await run_the_worker(client)
     # A model the hub chose and the configuration no longer registers.
@@ -122,7 +122,7 @@ async def test_a_question_whose_answering_model_is_not_given_names_no_model_but_
 
 
 async def test_a_question_a_cloud_embedding_model_failed_to_search_still_says_it_was_sent_to_the_cloud(client):
-    hub = await _hub(client, policy="any_configured_provider", embedding_model=CLOUD_EMBEDDING)
+    hub = await hub_with_editor(client, policy="any_configured_provider", embedding_model=CLOUD_EMBEDDING)
     await hub.create("Oolong is steeped at 90 degrees")
     await run_the_worker(client)
     client.providers.cloud.embedding.fail = True

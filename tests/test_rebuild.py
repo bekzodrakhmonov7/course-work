@@ -16,6 +16,7 @@ from course_work.services.indexing import IndexingWorker
 from tests.api import WikiClient, auth_header, run_the_worker, wiki_client
 from tests.fakes import fake_embedding, make_search_index
 from tests.hubs import create_hub, hub_with_members
+from tests.indexing import worker_attempts
 
 PDF = b"%PDF-1.4\n|darjeeling"
 
@@ -115,14 +116,6 @@ async def _ids(client: WikiClient, hub_id: str | None = None) -> set[uuid.UUID]:
         return set(await session.scalars(query))
 
 
-async def _attempts(client: WikiClient) -> list[WorkState]:
-    """Run the worker until nothing is due; what came of each piece of work it took."""
-    attempts = []
-    while (attempt := await client.worker.step()) is not None:
-        attempts.append(attempt.state)
-    return attempts
-
-
 # ---------- the model that made a passage ----------
 
 
@@ -155,7 +148,7 @@ async def test_during_a_rebuild_the_version_stays_current_and_answers_come_from_
 
         assert (await hub.reindex()).status_code == 202
         embedding.hold("oolong")
-        rebuilding = asyncio.create_task(_attempts(client))
+        rebuilding = asyncio.create_task(worker_attempts(client))
         await asyncio.wait_for(embedding.asked.wait(), 10)
 
         # The rebuild has read and embedded the text, and written nothing yet.
@@ -183,7 +176,7 @@ async def test_a_save_during_a_rebuild_becomes_current_and_the_rebuild_of_the_ov
         await run_the_worker(client)
         await hub.reindex()
         embedding.hold("oolong")
-        rebuilding = asyncio.create_task(_attempts(client))
+        rebuilding = asyncio.create_task(worker_attempts(client))
         await asyncio.wait_for(embedding.asked.wait(), 10)
 
         # The save is indexed by a second worker while the rebuild is in the first one's hands.
@@ -218,7 +211,7 @@ async def test_a_newer_version_waiting_does_not_stop_the_rebuild_of_the_current_
         assert [(await client.worker.step()).state for _ in range(rebuilds)] == [WorkState.done] * rebuilds
         assert await _passages(client, hub.id) == [("oolong", "fake-embedding")]
         assert not (await _ids(client, hub.id)) & old
-        assert await _attempts(client) == [WorkState.done]
+        assert await worker_attempts(client) == [WorkState.done]
         assert await _passages(client, hub.id) == [("sencha", "fake-embedding")]
 
 
@@ -250,7 +243,7 @@ async def test_the_reindex_endpoint_answers_before_any_work_is_done_and_every_cu
         # The starter page, the page, its PDF, the deleted page and the archived hub's page; not the image.
         assert reindexed.json() == {"versions": 5}
         assert await _passages(client) == before
-        assert set(await _attempts(client)) == {WorkState.done}
+        assert set(await worker_attempts(client)) == {WorkState.done}
         assert await _passages(client) == before
         assert not (await _ids(client)) & old
 
@@ -279,17 +272,17 @@ async def test_a_rebuild_waiting_when_its_page_is_deleted_or_its_hub_archived_is
         assert archived.status_code == 200, archived.text
 
         # Every rebuild is done, of the deleted page and its file in the archived hub too; the new versions are not.
-        assert await _attempts(client) == [WorkState.done] * rebuilds
+        assert await worker_attempts(client) == [WorkState.done] * rebuilds
         assert await _passages(client, hub.id) == before
         assert not (await _ids(client, hub.id)) & old
 
         # What was left is queued by bringing the hub back and restoring the page, as without a rebuild.
         brought_back = await client.post(f"/admin/hubs/{hub.id}/bring-back", headers=hub.admin)
         assert brought_back.status_code == 200, brought_back.text
-        assert await _attempts(client) == [WorkState.done]
+        assert await worker_attempts(client) == [WorkState.done]
         restored = await client.post(f"/hubs/{hub.id}/deleted-pages/{deleted_id}/restore", headers=hub.editor)
         assert restored.status_code == 200, restored.text
-        assert await _attempts(client) == [WorkState.done]
+        assert await worker_attempts(client) == [WorkState.done]
         assert {"sencha", "pu-erh"} <= set(await hub.answered_from())
 
 
@@ -302,7 +295,7 @@ async def test_a_rebuild_in_a_workers_hands_when_its_page_is_deleted_and_its_hub
         old = await _ids(client, hub.id)
         await hub.reindex()
         embedding.hold("oolong")
-        rebuilding = asyncio.create_task(_attempts(client))
+        rebuilding = asyncio.create_task(worker_attempts(client))
         await asyncio.wait_for(embedding.asked.wait(), 10)
 
         deleted = await client.delete(f"/hubs/{hub.id}/pages/{page_id}", headers=hub.editor)

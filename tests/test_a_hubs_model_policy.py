@@ -19,9 +19,8 @@ from course_work.services.ai.factory import Use
 from course_work.services.ai.model_giver import ModelRefused
 from tests.api import add_system_administrator, add_user, auth_header, run_the_worker, security_events, signed_in, time_passes, token_of
 from tests.fakes import FakeProviders
-from tests.hubs import create_hub
+from tests.hubs import HubOverHttp, archive_and_bring_back, create_hub, hub_with_editor
 from tests.test_every_model_is_asked_of_one_module import ask
-from tests.test_index_status import Hub as HubOverHttp, _archive_and_bring_back, _hub
 
 # ---------- the module ----------
 
@@ -130,7 +129,7 @@ async def _directory(hub: HubOverHttp) -> dict[str, dict]:
 
 
 async def test_a_hub_created_under_any_configured_provider_with_a_cloud_embedding_model_is_indexed_by_it(client):
-    hub = await _hub(client, policy="any_configured_provider", embedding_model=CLOUD_EMBEDDING)
+    hub = await hub_with_editor(client, policy="any_configured_provider", embedding_model=CLOUD_EMBEDDING)
     await hub.create("Oolong is steeped at 90 degrees")
     await run_the_worker(client)
 
@@ -154,7 +153,7 @@ async def test_a_hub_created_under_any_configured_provider_with_a_cloud_embeddin
 async def test_a_hub_created_with_no_policy_named_is_local_only_with_the_default_embedding_model_and_sends_nothing_out(
     client,
 ):
-    hub = await _hub(client)
+    hub = await hub_with_editor(client)
     page_id = await hub.create("Oolong is steeped at 90 degrees")
     await hub.upload(page_id, "notes.pdf", b"%PDF-1.4\n|darjeeling")
     await run_the_worker(client)
@@ -172,7 +171,7 @@ async def test_a_hub_created_with_no_policy_named_is_local_only_with_the_default
 
 @pytest.mark.parametrize("policy", ["local_only", "any_configured_provider"])
 async def test_every_member_reads_the_hubs_policy_though_only_its_hub_administrator_reads_its_models(client, policy):
-    hub = await _hub(client, policy=policy)
+    hub = await hub_with_editor(client, policy=policy)
 
     for member in (hub.admin, hub.editor, hub.viewer):
         read = await hub.client.get(f"/hubs/{hub.id}", headers=member)
@@ -209,7 +208,7 @@ async def test_every_member_reads_the_hubs_policy_though_only_its_hub_administra
 async def test_an_embedding_model_the_policy_does_not_permit_or_not_registered_for_embedding_is_refused_and_no_hub_is_left(
     client, models, detail
 ):
-    hub = await _hub(client)
+    hub = await hub_with_editor(client)
     before = await _creations(client)
 
     refused = await _create(client, token_of(hub.admin), **models)
@@ -222,7 +221,7 @@ async def test_an_embedding_model_the_policy_does_not_permit_or_not_registered_f
 async def test_only_a_system_administrator_creates_a_hub_and_the_creation_records_its_policy_and_embedding_model(
     client,
 ):
-    hub = await _hub(client)
+    hub = await hub_with_editor(client)
     before = len(await _creations(client))
     editor = token_of(hub.editor)
     admin = token_of(hub.admin)
@@ -263,7 +262,7 @@ async def test_nobody_changes_a_hubs_policy_or_embedding_model_afterwards_its_sy
     client, change
 ):
     # Tea's hub administrator is the first system administrator.
-    hub = await _hub(client, policy="any_configured_provider", embedding_model=CLOUD_EMBEDDING)
+    hub = await hub_with_editor(client, policy="any_configured_provider", embedding_model=CLOUD_EMBEDDING)
     before = (await _models(hub)).json()
 
     refused = await _change(hub, **change)
@@ -276,7 +275,7 @@ async def test_nobody_changes_a_hubs_policy_or_embedding_model_afterwards_its_sy
 async def test_a_new_hub_is_local_only_with_the_installations_defaults_and_may_choose_among_local_answering_models(
     client,
 ):
-    hub = await _hub(client)
+    hub = await hub_with_editor(client)
 
     read = await _models(hub)
 
@@ -291,7 +290,7 @@ async def test_a_new_hub_is_local_only_with_the_installations_defaults_and_may_c
 
 
 async def test_under_any_configured_provider_with_a_cloud_answering_model_the_next_question_reaches_the_cloud(client):
-    hub = await _hub(client, policy="any_configured_provider")
+    hub = await hub_with_editor(client, policy="any_configured_provider")
     await hub.create("Oolong is steeped at 90 degrees")
     await run_the_worker(client)
     await ask(client, hub, "Before?")
@@ -311,7 +310,7 @@ async def test_under_any_configured_provider_with_a_cloud_answering_model_the_ne
 
 
 async def test_a_hub_created_under_any_configured_provider_may_choose_among_every_answering_model(client):
-    hub = await _hub(client, policy="any_configured_provider")
+    hub = await hub_with_editor(client, policy="any_configured_provider")
 
     read = (await _models(hub)).json()
 
@@ -350,7 +349,7 @@ async def test_a_hub_created_under_any_configured_provider_may_choose_among_ever
 async def test_a_model_the_policy_does_not_permit_or_not_registered_for_the_use_is_refused_and_nothing_changes(
     client, change, detail
 ):
-    hub = await _hub(client)
+    hub = await hub_with_editor(client)
     before = (await _models(hub)).json()
 
     refused = await _change(hub, **change)
@@ -362,7 +361,7 @@ async def test_a_model_the_policy_does_not_permit_or_not_registered_for_the_use_
 async def test_a_hub_following_the_default_answers_by_a_new_default_and_one_that_chose_the_default_by_name_keeps_it(
     client,
 ):
-    following = await _hub(client, policy="any_configured_provider")
+    following = await hub_with_editor(client, policy="any_configured_provider")
     token = token_of(following.admin)
     # Its hub administrator writes in it and asks.
     coffee = await create_hub(client, token, "Coffee", policy="any_configured_provider")
@@ -388,7 +387,7 @@ async def test_a_hub_following_the_default_answers_by_a_new_default_and_one_that
 async def test_choosing_the_installations_default_after_a_model_by_name_returns_the_hub_to_following_the_default(
     client,
 ):
-    hub = await _hub(client, policy="any_configured_provider")
+    hub = await hub_with_editor(client, policy="any_configured_provider")
     await _change(hub, answering_model=CLOUD_ANSWERING)
 
     returned = await _change(hub, answering_model="installation_default")
@@ -399,7 +398,7 @@ async def test_choosing_the_installations_default_after_a_model_by_name_returns_
 
 
 async def test_leaving_the_answering_model_out_leaves_it_as_it_is(client):
-    hub = await _hub(client)
+    hub = await hub_with_editor(client)
     await _change(hub, answering_model=LOCAL_ANSWERING)
 
     changed = await _change(hub)
@@ -414,7 +413,7 @@ async def _write_past_the_routes(client, hub: HubOverHttp, **row) -> None:
 
 
 async def test_a_local_only_hub_whose_row_names_a_cloud_model_is_refused_by_the_module_and_sends_nothing(client):
-    hub = await _hub(client)
+    hub = await hub_with_editor(client)
     page_id = await hub.create("Oolong is steeped at 90 degrees")
     await run_the_worker(client)
     await _write_past_the_routes(client, hub, answering_provider="cloud", answering_model="cloud-answering")
@@ -447,7 +446,7 @@ async def test_a_local_only_hub_whose_row_names_a_cloud_model_is_refused_by_the_
 
 
 async def test_the_scan_is_made_by_the_answering_model_and_reaches_only_its_provider(client):
-    hub = await _hub(client, policy="any_configured_provider")
+    hub = await hub_with_editor(client, policy="any_configured_provider")
     page_id = await hub.create("Oolong is steeped at 90 degrees")
     await run_the_worker(client)
     assert "Oolong is steeped at 90 degrees" in client.providers.local.scan.asked
@@ -463,7 +462,7 @@ async def test_the_scan_is_made_by_the_answering_model_and_reaches_only_its_prov
 
 
 async def test_the_settings_offer_no_scans_model_and_refuse_one(client):
-    hub = await _hub(client)
+    hub = await hub_with_editor(client)
 
     refused = await _change(hub, scan_model=LOCAL_ANSWERING)
 
@@ -485,7 +484,7 @@ async def _a_save_after_the_default_answering_model_is_replaced_becomes_current(
 
 
 async def _a_hub_that_answered_by_the_cloud(client) -> HubOverHttp:
-    hub = await _hub(client, policy="any_configured_provider")
+    hub = await hub_with_editor(client, policy="any_configured_provider")
     hub.page_id = await hub.create("Oolong is steeped at 90 degrees")
     await _change(hub, answering_model=CLOUD_ANSWERING)
     await hub.save(hub.page_id, "Sencha is steeped at 70 degrees")
@@ -508,7 +507,7 @@ async def test_after_a_provider_is_switched_off_the_scan_follows_a_new_default_a
 async def test_the_settings_are_refused_to_editors_and_viewers_non_members_and_a_system_administrator_not_a_member(
     client,
 ):
-    hub = await _hub(client)
+    hub = await hub_with_editor(client)
     outsider = await signed_in(client, await add_user(client, "outsider@example.com"))
     system_administrator = await signed_in(client, await add_system_administrator(client, "other-admin@example.com"))
 
@@ -540,7 +539,7 @@ async def test_the_settings_are_refused_to_editors_and_viewers_non_members_and_a
 
 
 async def test_in_an_archived_hub_the_settings_are_read_and_not_changed(client):
-    hub = await _hub(client)
+    hub = await hub_with_editor(client)
 
     async def while_archived() -> None:
         read = await _models(hub)
@@ -553,7 +552,7 @@ async def test_in_an_archived_hub_the_settings_are_read_and_not_changed(client):
         # The hub role is checked before the archive.
         assert (editor_refused.status_code, editor_refused.json()["detail"]) == (403, "Insufficient hub role")
 
-    await _archive_and_bring_back(hub, while_archived)
+    await archive_and_bring_back(hub, while_archived)
     assert (await _models(hub)).json()["answering_model"] == DEFAULT_LOCAL_ANSWERING
 
 
@@ -573,7 +572,7 @@ async def _records(client) -> list[dict]:
 
 
 async def test_a_save_that_changes_nothing_writes_no_record(client):
-    hub = await _hub(client)
+    hub = await hub_with_editor(client)
 
     saves = [
         await _change(hub),
@@ -585,7 +584,7 @@ async def test_a_save_that_changes_nothing_writes_no_record(client):
 
 
 async def test_a_real_change_of_the_answering_model_writes_one_record_with_before_after_and_who(client):
-    hub = await _hub(client, policy="any_configured_provider")
+    hub = await hub_with_editor(client, policy="any_configured_provider")
 
     await time_passes(client, hours=1)
     await _change(hub, answering_model=CLOUD_ANSWERING)
@@ -608,7 +607,7 @@ async def test_a_real_change_of_the_answering_model_writes_one_record_with_befor
 
 
 async def test_a_change_refused_by_the_policy_or_the_permission_check_writes_no_record(client):
-    hub = await _hub(client)
+    hub = await hub_with_editor(client)
     outsider = await signed_in(client, await add_user(client, "outsider@example.com"))
 
     refused = [
@@ -622,13 +621,13 @@ async def test_a_change_refused_by_the_policy_or_the_permission_check_writes_no_
     async def while_archived() -> None:
         refused.append(await _change(hub, answering_model=LOCAL_ANSWERING))
 
-    await _archive_and_bring_back(hub, while_archived)
+    await archive_and_bring_back(hub, while_archived)
     assert [r.status_code for r in refused] == [400, 400, 403, 403, 403, 403]
     assert await _records(client) == []
 
 
 async def test_a_change_whose_transaction_fails_writes_no_record_and_changes_nothing(client, monkeypatch):
-    hub = await _hub(client)
+    hub = await hub_with_editor(client)
     before = (await _models(hub)).json()
 
     async def failing(self) -> None:

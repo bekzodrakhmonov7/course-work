@@ -9,13 +9,13 @@ from sqlalchemy import update
 
 from course_work.models import Hub as HubRow
 from tests.api import run_the_worker
+from tests.hubs import hub_with_editor
 from tests.test_every_model_is_asked_of_one_module import ask
-from tests.test_index_status import _hub
 from tests.test_question_records import records
 
 
 async def test_the_answer_stream_is_sent_uncached_and_unbuffered(client):
-    hub = await _hub(client)
+    hub = await hub_with_editor(client)
     await hub.create("Oolong is steeped at 90 degrees")
     await run_the_worker(client)
     started = await client.post("/chat/sessions", headers=hub.viewer, json={"hub_id": hub.id})
@@ -31,7 +31,7 @@ async def test_the_answer_stream_is_sent_uncached_and_unbuffered(client):
 
 
 async def test_a_hub_whose_answering_model_is_not_given_says_so_and_asks_no_model(client):
-    hub = await _hub(client)
+    hub = await hub_with_editor(client)
     await hub.create("oolong")
     await run_the_worker(client)
     # A model the hub chose and the configuration no longer registers.

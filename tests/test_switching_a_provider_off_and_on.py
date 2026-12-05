@@ -17,11 +17,10 @@ from course_work.services.ai.model_giver import ModelRefused
 from course_work.services.search_index import EMBEDDING_BATCH, SCAN_BATCH
 from tests.api import run_the_worker, time_passes, token_of
 from tests.fakes import FakeProviders
-from tests.hubs import create_hub
+from tests.hubs import HubOverHttp, create_hub, hub_with_editor
 from tests.test_a_hub_without_its_embedding_model import UNAVAILABLE, _refusals, _switch, _tea
 from tests.test_a_hubs_model_policy import _change, _models, _records
 from tests.test_every_model_is_asked_of_one_module import ask
-from tests.test_index_status import Hub as HubOverHttp, _hub
 
 # ---------- the module ----------
 
@@ -73,7 +72,7 @@ CLOUD_EMBEDDING = {"provider": "cloud", "name": "cloud-embedding"}
 async def _hubs_of_the_cloud(client) -> tuple[HubOverHttp, HubOverHttp]:
     """"Tea" answers by the cloud, and so scans by it, and is indexed by it, a page of it indexed; "Coffee" answers by
     the cloud and is indexed on-premises."""
-    tea = await _hub(client, policy="any_configured_provider", embedding_model=CLOUD_EMBEDDING)
+    tea = await hub_with_editor(client, policy="any_configured_provider", embedding_model=CLOUD_EMBEDDING)
     token = token_of(tea.admin)
     created = await create_hub(client, token, "Coffee", policy="any_configured_provider")
     coffee = HubOverHttp(client, created["id"], tea.admin, tea.editor, tea.viewer)
@@ -342,7 +341,7 @@ async def test_switching_off_while_a_large_attachment_is_indexed_sends_no_furthe
 async def test_switching_off_while_a_large_attachment_is_scanned_sends_no_further_batch_and_it_is_scanned_locally(
     client,
 ):
-    hub = await _hub(client, policy="any_configured_provider")
+    hub = await hub_with_editor(client, policy="any_configured_provider")
     assert (await _change(hub, answering_model=CLOUD_ANSWERING)).status_code == 200
     page_id = await hub.create("Assam is steeped at 95 degrees")
     await run_the_worker(client)

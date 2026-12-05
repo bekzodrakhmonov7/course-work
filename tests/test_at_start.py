@@ -17,11 +17,10 @@ from course_work.services.at_start import at_start
 from tests.accounts import sessions_as
 from tests.api import run_the_worker, token_of
 from tests.fakes import FakeProviders
-from tests.hubs import create_hub
+from tests.hubs import HubOverHttp, create_hub, hub_with_editor
 from tests.test_a_hub_without_its_embedding_model import UNAVAILABLE, _refusals, _tea
 from tests.test_a_hubs_model_policy import _change, _models, _records
 from tests.test_every_model_is_asked_of_one_module import ask
-from tests.test_index_status import Hub as HubOverHttp, _hub
 
 CLOUD_ANSWERING = {"provider": "cloud", "name": "cloud-answering"}
 CLOUD_EMBEDDING = {"provider": "cloud", "name": "cloud-embedding"}
@@ -29,7 +28,7 @@ CLOUD_EMBEDDING = {"provider": "cloud", "name": "cloud-embedding"}
 
 async def _hubs_answering_by_the_cloud(client) -> tuple[HubOverHttp, HubOverHttp]:
     """"Tea" and "Coffee" answer by the cloud's answering model, which they chose by name."""
-    tea = await _hub(client, policy="any_configured_provider")
+    tea = await hub_with_editor(client, policy="any_configured_provider")
     token = token_of(tea.admin)
     created = await create_hub(client, token, "Coffee", policy="any_configured_provider")
     coffee = HubOverHttp(client, created["id"], tea.admin, tea.editor, tea.viewer)
@@ -184,7 +183,7 @@ async def test_a_start_with_every_embedding_model_in_the_configuration_warns_of_
 async def test_the_api_starts_with_a_warning_when_the_default_embedding_model_is_changed_under_hubs_it_indexes(
     client, caplog
 ):
-    hub = await _hub(client)
+    hub = await hub_with_editor(client)
     app = create_app()
     app.state.sessions = sessions_as(client.sessions, "api")
     app.state.model_giver = client.providers.model_giver
