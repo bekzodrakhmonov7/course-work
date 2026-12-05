@@ -6,7 +6,7 @@ import { fakeHub, fakeMembership, fakePage, fakeUser } from "@/lib/api/fake";
 import { formatDate } from "@/lib/utils";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
 import { WikiProviders } from "@/components/shell";
-import HubLayout from "../../layout";
+import HubLayout from "../../../layout";
 import DeletedPageReader from "./page";
 
 const params: { hubId?: string; pageId?: string } = {};

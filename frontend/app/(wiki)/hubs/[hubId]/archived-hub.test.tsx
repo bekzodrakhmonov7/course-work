@@ -10,7 +10,7 @@ import { WikiProviders, WikiSidebar } from "@/components/shell";
 import { formatDate } from "@/lib/utils";
 import HubLayout from "./layout";
 import HubDashboardPage from "./page";
-import HubSettingsPage from "./settings/page";
+import HubSettingsPage from "./(screens)/settings/page";
 import NewPagePage from "./pages/new/page";
 import PageLayout from "./pages/[pageId]/layout";
 import PageReaderPage from "./pages/[pageId]/page";

@@ -5,7 +5,7 @@ import { ApiError, type GlobalRole, type HubRole } from "@/lib/api";
 import { fakeHub, fakeMembership, fakeUser } from "@/lib/api/fake";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
 import { WikiProviders } from "@/components/shell";
-import HubLayout from "../layout";
+import HubLayout from "../../layout";
 import HubSettingsPage from "./page";
 
 // WikiProviders and the page read the hub id from the route; nothing here navigates.

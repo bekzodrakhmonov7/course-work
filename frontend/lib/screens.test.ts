@@ -1,7 +1,7 @@
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { ADMIN_GROUPS, ADMIN_SCREENS } from "./screens";
+import { ADMIN_GROUPS, ADMIN_SCREENS, HUB_SCREENS } from "./screens";
 
 const APP = join(__dirname, "..", "app", "(wiki)");
 
@@ -18,6 +18,12 @@ describe("the table of screens", () => {
     const named = ADMIN_SCREENS.map((s) => s.segment);
     expect(new Set(named).size).toBe(named.length);
     expect([...named].sort()).toEqual(screensIn(join(APP, "admin")));
+  });
+
+  it("names every screen of a hub behind its gate once, and no other", () => {
+    const named = HUB_SCREENS.map((s) => s.segment);
+    expect(new Set(named).size).toBe(named.length);
+    expect([...named].sort()).toEqual(screensIn(join(APP, "hubs", "[hubId]", "(screens)")));
   });
 
   it("puts each screen of the administration in a group the sidebar has", () => {

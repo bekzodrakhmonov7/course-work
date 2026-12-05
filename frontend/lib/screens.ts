@@ -1,6 +1,15 @@
-// The screens of the administration, each named once: where it is, its title, its icon and its group in the
-// sidebar. The sidebar lists them from here and each screen takes its breadcrumb and heading from here; the
-// administration's layout lets in system administrators only (docs/adr/0001).
+// The screens of the administration and of a hub, each named once: where it is, its title, its icon and, in a hub,
+// who has it. The sidebar lists them from here, each screen takes its breadcrumb and heading from here, and the
+// layout above the screens lets in only those who have them (docs/adr/0001).
+
+import type { MyHubRole } from "@/lib/api";
+import {
+  canManageHub,
+  canSeeDeletedPages,
+  canSeeGapReport,
+  canSeeNeedsAttention,
+  canSeeQuestionRecords,
+} from "@/lib/permissions";
 
 /** The groups of the administration's sidebar, in their order. */
 export const ADMIN_GROUPS = ["People", "Security", "Content & AI"] as const;
@@ -38,3 +47,37 @@ export function adminHref(screen: Pick<AdminScreen, "segment">): string {
 
 /** Where "Administration" leads: its first screen. */
 export const ADMIN_HOME = adminHref(ADMIN_SCREENS[0]);
+
+// ---- The screens of a hub ----
+
+export interface HubScreen {
+  /** Its path below `/hubs/<hub id>/`. */
+  segment: string;
+  title: string;
+  icon: string;
+  /** Who of the hub's members has it. */
+  canSee: (myRole: MyHubRole) => boolean;
+}
+
+/**
+ * The screens of a hub beside its pages and its chat, in the order of the sidebar. The layout of `(screens)` lets in
+ * only those `canSee` lets in; the sidebar shows them only their links.
+ */
+export const HUB_SCREENS = [
+  { segment: "needs-attention", title: "Needs attention", icon: "flag", canSee: canSeeNeedsAttention },
+  { segment: "gap-report", title: "Gap report", icon: "help", canSee: canSeeGapReport },
+  { segment: "question-records", title: "Question records", icon: "forum", canSee: canSeeQuestionRecords },
+  { segment: "deleted-pages", title: "Deleted pages", icon: "restore_from_trash", canSee: canSeeDeletedPages },
+  { segment: "settings", title: "Hub settings", icon: "settings", canSee: canManageHub },
+] as const satisfies readonly HubScreen[];
+
+export type HubSegment = (typeof HUB_SCREENS)[number]["segment"];
+
+/** The screen at `segment`, if it is one. */
+export function hubScreen(segment: string | null): HubScreen | undefined {
+  return HUB_SCREENS.find((s) => s.segment === segment);
+}
+
+export function hubHref(hubId: string, screen: Pick<HubScreen, "segment">): string {
+  return `/hubs/${hubId}/${screen.segment}`;
+}

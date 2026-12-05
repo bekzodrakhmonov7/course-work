@@ -6,16 +6,15 @@ import { fakeHub, fakeMembership, fakePage, fakeUser, type FakeApi } from "@/lib
 import { formatDate } from "@/lib/utils";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
 import { WikiProviders } from "@/components/shell";
-import HubLayout from "../layout";
+import HubLayout from "../../layout";
 import DeletedPagesPage from "./page";
 
 const params: { hubId?: string } = {};
 const push = vi.fn();
-const replace = vi.fn();
 vi.mock("next/navigation", () => ({
   useParams: () => params,
   usePathname: () => `/hubs/${params.hubId}/deleted-pages`,
-  useRouter: () => ({ push, replace, back: vi.fn() }),
+  useRouter: () => ({ push, replace: vi.fn(), back: vi.fn() }),
   useSearchParams: () => new URLSearchParams(),
 }));
 
@@ -23,7 +22,6 @@ afterEach(() => {
   cleanup();
   localStorage.clear();
   push.mockClear();
-  replace.mockClear();
   vi.useRealTimers();
 });
 
@@ -130,13 +128,6 @@ describe("the Deleted pages screen", () => {
     await screen.findByRole("listitem", { name: "Dept" });
     expect(screen.queryByRole("button", { name: "Restore" })).toBeNull();
     expect(screen.getByText("Pages are not restored while the hub is archived.")).toBeTruthy();
-  });
-
-  it("sends a viewer back to the hub", async () => {
-    const { hub } = deletedPagesAs("viewer");
-
-    await waitFor(() => expect(replace).toHaveBeenCalledWith(`/hubs/${hub.id}`));
-    expect(screen.queryByRole("listitem")).toBeNull();
   });
 
   it("shows an editor their page that went with another's page, with the page it was deleted with, and restores it", async () => {

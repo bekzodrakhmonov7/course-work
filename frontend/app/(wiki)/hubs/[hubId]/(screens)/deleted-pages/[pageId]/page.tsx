@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useActiveHub, useRequireAccess, WikiTopbar } from "@/components/shell";
+import { useActiveHub, WikiTopbar } from "@/components/shell";
 import { PageContent } from "@/components/page-content";
 import { Button } from "@/components/ui/button";
 import { ErrorBanner } from "@/components/ui/error-banner";
@@ -11,9 +11,13 @@ import { Spinner } from "@/components/ui/spinner";
 import { useResource } from "@/components/ui/use-resource";
 import type { DeletedPageInTree, DeletedPageRead } from "@/lib/api";
 import { daysLeft, daysLeftSays, NOT_RESTORED_WHILE_ARCHIVED } from "@/lib/deleted-pages";
-import { canRestoreDeletedPages, canSeeDeletedPages } from "@/lib/permissions";
+import { canRestoreDeletedPages } from "@/lib/permissions";
+import { hubHref, hubScreen } from "@/lib/screens";
 import { displayName, formatDate } from "@/lib/utils";
 import { RestoreDeletedPageModal } from "../restore-deleted-page";
+
+/** The list this page is read from, whose gate it is behind. */
+const DELETED_PAGES = hubScreen("deleted-pages")!;
 
 /**
  * A deleted page read before restoring it, as it was when it was deleted: the bar saying it is deleted, with the
@@ -23,21 +27,17 @@ import { RestoreDeletedPageModal } from "../restore-deleted-page";
 export default function DeletedPageReader() {
   const { hubId, pageId } = useParams<{ hubId: string; pageId: string }>();
   const { hub, myRole } = useActiveHub();
-  const allowed = useRequireAccess(canSeeDeletedPages(myRole), `/hubs/${hubId}`);
   const deleted = useResource((client) => client.deletedPages.get(hubId, pageId), [hubId, pageId], {
     fallback: "Failed to load the deleted page",
-    enabled: allowed,
   });
   const [restoring, setRestoring] = useState(false);
-
-  if (!allowed) return null;
 
   return (
     <>
       <WikiTopbar
         breadcrumbs={[
           { label: hub.name, href: `/hubs/${hubId}` },
-          { label: "Deleted pages", href: `/hubs/${hubId}/deleted-pages` },
+          { label: DELETED_PAGES.title, href: hubHref(hubId, DELETED_PAGES) },
           ...(deleted.status === "ready" ? [{ label: deleted.data.title }] : []),
         ]}
       />

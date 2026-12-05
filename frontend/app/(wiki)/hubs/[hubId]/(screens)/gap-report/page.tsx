@@ -1,0 +1,48 @@
+"use client";
+
+import { useParams } from "next/navigation";
+import { HubScreenFrame } from "@/components/shell";
+import { Loaded } from "@/components/ui/loaded";
+import { useResource } from "@/components/ui/use-resource";
+import { howMany } from "@/lib/deleted-pages";
+import { formatDay } from "@/lib/utils";
+
+/**
+ * The hub's gap report, for its editors and hub administrators: one line per question that ended "not found", as last
+ * asked, with how many times it was asked, the reason and the day; never who asked nor the time of day. Read only,
+ * archived hub or not.
+ */
+export default function GapReportPage() {
+  const { hubId } = useParams<{ hubId: string }>();
+  const gaps = useResource((client) => client.gapReport.read(hubId), [hubId], {
+    fallback: "Failed to load the gap report",
+  });
+
+  return (
+    <HubScreenFrame
+      segment="gap-report"
+      intro="Questions asked here that the hub's content did not answer, the most asked first. Unrelated: nothing found relates to the question. Unanswered: what was found relates to it but does not answer it."
+    >
+      <Loaded resource={gaps}>
+        {(lines) =>
+          lines.length === 0 ? (
+            <p className="text-sm text-fg-muted">No question asked here has ended “not found”.</p>
+          ) : (
+            <ul aria-label="Gap report" className="divide-y divide-line rounded-lg border border-line bg-white">
+              {lines.map((gap, i) => (
+                <li key={i} className="px-5 py-3">
+                  <p className="whitespace-pre-wrap break-words text-sm text-fg">{gap.question}</p>
+                  <p className="text-[12px] text-fg-muted">
+                    <span>{`Asked ${howMany(gap.times_asked, "time")}`}</span>{" "}
+                    <span className="rounded-full bg-surface-muted px-2 py-0.5 font-medium text-fg-muted">{gap.reason}</span>{" "}
+                    <time dateTime={gap.last_asked_on}>{formatDay(gap.last_asked_on)}</time>
+                  </p>
+                </li>
+              ))}
+            </ul>
+          )
+        }
+      </Loaded>
+    </HubScreenFrame>
+  );
+}

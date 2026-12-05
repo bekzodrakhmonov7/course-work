@@ -5,21 +5,19 @@ import type { HubRole, RegisteredModel } from "@/lib/api";
 import { fakeHub, fakeHubModels, fakeMembership, fakePage, type FakeHubModels } from "@/lib/api/fake";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
 import { WikiProviders } from "@/components/shell";
-import HubLayout from "../layout";
+import HubLayout from "../../layout";
 import HubSettingsPage from "./page";
 
 const params: { hubId?: string } = {};
-const replace = vi.fn();
 vi.mock("next/navigation", () => ({
   useParams: () => params,
   usePathname: () => `/hubs/${params.hubId}/settings`,
-  useRouter: () => ({ push: vi.fn(), replace, back: vi.fn() }),
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn() }),
   useSearchParams: () => new URLSearchParams(),
 }));
 
 afterEach(() => {
   cleanup();
-  replace.mockClear();
   localStorage.clear();
 });
 
@@ -98,13 +96,6 @@ describe("the Models section of the hub's settings", () => {
     expect(shown("Embedding model", models)).toBe("cloud-embedding (cloud)");
     expect(models.getByText(/set when the hub was created, and nobody changes them/)).toBeTruthy();
     expect(models.getAllByRole("combobox").filter((c) => !(c as HTMLSelectElement).disabled)).toHaveLength(1);
-  });
-
-  it.each<HubRole>(["editor", "viewer"])("is not shown to a member with hub role %s", async (role) => {
-    const { hub } = renderSettings({ role });
-
-    await waitFor(() => expect(replace).toHaveBeenCalledWith(`/hubs/${hub.id}`));
-    expect(screen.queryByRole("heading", { name: "Models" })).toBeNull();
   });
 
   it("keeps the default chosen by name by name, and returns to following the default on its entry", async () => {

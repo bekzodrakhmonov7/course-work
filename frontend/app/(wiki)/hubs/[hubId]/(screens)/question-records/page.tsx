@@ -5,7 +5,7 @@ import { useParams } from "next/navigation";
 import { triggerBlobDownload } from "@/components/attachments/download";
 import { signedIn } from "@/components/attachments/signed-in";
 import { useApi } from "@/components/auth-provider";
-import { useActiveHub, useRequireAccess, WikiTopbar } from "@/components/shell";
+import { HubScreenFrame } from "@/components/shell";
 import { Button } from "@/components/ui/button";
 import { ErrorBanner } from "@/components/ui/error-banner";
 import { Input } from "@/components/ui/input";
@@ -16,7 +16,6 @@ import { Loaded } from "@/components/ui/loaded";
 import { useResource } from "@/components/ui/use-resource";
 import type { QuestionEnd, QuestionRecordPublic, QuestionRecordsFormat } from "@/lib/api";
 import { howMany } from "@/lib/deleted-pages";
-import { canSeeQuestionRecords } from "@/lib/permissions";
 import { formatDay } from "@/lib/utils";
 
 const ENDS: Record<QuestionEnd, string> = {
@@ -38,8 +37,6 @@ const ms = (value: number | null) => (value === null ? "—" : `${value} ms`);
  */
 export default function QuestionRecordsPage() {
   const { hubId } = useParams<{ hubId: string }>();
-  const { hub, myRole } = useActiveHub();
-  const allowed = useRequireAccess(canSeeQuestionRecords(myRole), `/hubs/${hubId}`);
   const [end, setEnd] = useState("");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
@@ -64,10 +61,8 @@ export default function QuestionRecordsPage() {
         page,
       }),
     [hubId, end, from, to, page],
-    { fallback: "Failed to load the question records", enabled: allowed }
+    { fallback: "Failed to load the question records" }
   );
-
-  if (!allowed) return null;
 
   /** A filter's setter that also goes back to the first page. */
   const filter = (set: (value: string) => void) => (value: string) => {
@@ -76,94 +71,82 @@ export default function QuestionRecordsPage() {
   };
 
   return (
-    <>
-      <WikiTopbar
-        breadcrumbs={[
-          { label: hub.name, href: `/hubs/${hubId}` },
-          { label: "Question records" },
-        ]}
-      />
-      <main className="flex-1 overflow-y-auto px-6 py-6">
-        <div className="mx-auto max-w-6xl space-y-4">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <h1 className="text-xl font-semibold text-fg">Question records</h1>
-              <p className="mt-1 text-sm text-fg-muted">
-                Every question asked here and what the assistant answered, newest first. Who asked is never shown.
-              </p>
-            </div>
-            <div className="flex gap-2">
-              {(["csv", "json"] as const).map((format) => (
-                <Button
-                  key={format}
-                  variant="secondary"
-                  disabled={exporting.pending}
-                  onClick={() => void exporting.run(format)}
-                >
-                  {`Export ${format.toUpperCase()}`}
-                </Button>
-              ))}
-            </div>
-          </div>
-          {exporting.error && <ErrorBanner message={exporting.error} />}
-
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-            <Select
-              label="End"
-              options={[{ value: "", label: "All ends" }, ...Object.entries(ENDS).map(([value, label]) => ({ value, label }))]}
-              value={end}
-              onChange={(e) => filter(setEnd)(e.target.value)}
-            />
-            <Input label="From" type="date" value={from} onChange={(e) => filter(setFrom)(e.target.value)} />
-            <Input label="To" type="date" value={to} onChange={(e) => filter(setTo)(e.target.value)} />
-          </div>
-
-          <Loaded resource={records}>
-            {(found) =>
-              found.total === 0 ? (
-                <p className="text-sm text-fg-muted">No question records.</p>
-              ) : (
-                <>
-                  <Table label="Question records">
-                    <Thead>
-                      <Tr>
-                        <Th>Day</Th>
-                        <Th>Question</Th>
-                        <Th>End</Th>
-                        <Th>Model</Th>
-                      </Tr>
-                    </Thead>
-                    <Tbody>
-                      {found.records.map((record) => (
-                        <RecordRows
-                          key={record.id}
-                          record={record}
-                          open={open === record.id}
-                          onToggle={() => setOpen(open === record.id ? null : record.id)}
-                        />
-                      ))}
-                    </Tbody>
-                  </Table>
-                  <div className="flex items-center justify-between">
-                    <p className="text-sm text-fg-muted">
-                      {`Page ${found.page} of ${found.pages}, ${howMany(found.total, "record")}`}
-                    </p>
-                    <div className="flex gap-2">
-                      <Button variant="secondary" disabled={page <= 1} onClick={() => setPage(page - 1)}>
-                        Previous
-                      </Button>
-                      <Button variant="secondary" disabled={page >= found.pages} onClick={() => setPage(page + 1)}>
-                        Next
-                      </Button>
-                    </div>
-                  </div>
-                </>
-              )
-            }
-          </Loaded>
+    <HubScreenFrame
+      segment="question-records"
+      wide
+      intro="Every question asked here and what the assistant answered, newest first. Who asked is never shown."
+      headerAction={
+        <div className="flex gap-2">
+          {(["csv", "json"] as const).map((format) => (
+            <Button
+              key={format}
+              variant="secondary"
+              disabled={exporting.pending}
+              onClick={() => void exporting.run(format)}
+            >
+              {`Export ${format.toUpperCase()}`}
+            </Button>
+          ))}
         </div>
-      </main>
-    </>
+      }
+    >
+      {exporting.error && <ErrorBanner message={exporting.error} />}
+
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+        <Select
+          label="End"
+          options={[{ value: "", label: "All ends" }, ...Object.entries(ENDS).map(([value, label]) => ({ value, label }))]}
+          value={end}
+          onChange={(e) => filter(setEnd)(e.target.value)}
+        />
+        <Input label="From" type="date" value={from} onChange={(e) => filter(setFrom)(e.target.value)} />
+        <Input label="To" type="date" value={to} onChange={(e) => filter(setTo)(e.target.value)} />
+      </div>
+
+      <Loaded resource={records}>
+        {(found) =>
+          found.total === 0 ? (
+            <p className="text-sm text-fg-muted">No question records.</p>
+          ) : (
+            <>
+              <Table label="Question records">
+                <Thead>
+                  <Tr>
+                    <Th>Day</Th>
+                    <Th>Question</Th>
+                    <Th>End</Th>
+                    <Th>Model</Th>
+                  </Tr>
+                </Thead>
+                <Tbody>
+                  {found.records.map((record) => (
+                    <RecordRows
+                      key={record.id}
+                      record={record}
+                      open={open === record.id}
+                      onToggle={() => setOpen(open === record.id ? null : record.id)}
+                    />
+                  ))}
+                </Tbody>
+              </Table>
+              <div className="flex items-center justify-between">
+                <p className="text-sm text-fg-muted">
+                  {`Page ${found.page} of ${found.pages}, ${howMany(found.total, "record")}`}
+                </p>
+                <div className="flex gap-2">
+                  <Button variant="secondary" disabled={page <= 1} onClick={() => setPage(page - 1)}>
+                    Previous
+                  </Button>
+                  <Button variant="secondary" disabled={page >= found.pages} onClick={() => setPage(page + 1)}>
+                    Next
+                  </Button>
+                </div>
+              </div>
+            </>
+          )
+        }
+      </Loaded>
+    </HubScreenFrame>
   );
 }
 

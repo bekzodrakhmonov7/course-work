@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
-import { ADMIN_HOME, adminScreen, type AdminSegment } from "@/lib/screens";
+import { ADMIN_HOME, adminScreen, hubScreen, type AdminSegment, type HubSegment } from "@/lib/screens";
+import { useActiveHub } from "./hub-provider";
 import { WikiTopbar } from "./topbar";
 
 interface ScreenFrameProps {
@@ -27,11 +28,34 @@ export function AdminScreenFrame({ segment, ...props }: ScreenFrameProps & { seg
   );
 }
 
+/**
+ * A screen of the active hub: its breadcrumb is the hub and its title in `HUB_SCREENS`, under its heading. `wide`
+ * for a screen of many columns.
+ */
+export function HubScreenFrame({
+  segment,
+  wide = false,
+  ...props
+}: ScreenFrameProps & { segment: HubSegment; wide?: boolean }) {
+  const { hub } = useActiveHub();
+  const { title } = hubScreen(segment)!;
+  return (
+    <Frame
+      breadcrumbs={[{ label: hub.name, href: `/hubs/${hub.id}` }, { label: title }]}
+      title={title}
+      column={cn(wide ? "max-w-6xl" : "max-w-5xl", "space-y-4")}
+      gap="gap-3"
+      {...props}
+    />
+  );
+}
+
 function Frame({
   breadcrumbs,
   title,
   column,
   header,
+  gap = "gap-4",
   intro,
   headerAction,
   topbarActions,
@@ -41,6 +65,8 @@ function Frame({
   title: string;
   column: string;
   header?: string;
+  /** Between the heading and `headerAction` when they wrap. */
+  gap?: string;
 }) {
   const heading = (
     <div className={cn(!headerAction && header)}>
@@ -54,7 +80,7 @@ function Frame({
       <main className="flex-1 overflow-y-auto px-6 py-6">
         <div className={cn("mx-auto", column)}>
           {headerAction ? (
-            <div className={cn(header, "flex flex-wrap items-start justify-between gap-4")}>
+            <div className={cn(header, "flex flex-wrap items-start justify-between", gap)}>
               {heading}
               {headerAction}
             </div>

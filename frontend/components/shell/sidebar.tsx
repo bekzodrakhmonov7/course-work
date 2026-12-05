@@ -9,17 +9,9 @@ import { AuthenticatorModal } from "@/components/authenticator-modal";
 import { ChangePasswordModal } from "@/components/change-password-modal";
 import { Icon } from "@/components/ui/icon";
 import { cn } from "@/lib/utils";
-import {
-  canEditPages,
-  canManageHub,
-  canSeeAdminArea,
-  canSeeDeletedPages,
-  canSeeGapReport,
-  canSeeNeedsAttention,
-  canSeeQuestionRecords,
-} from "@/lib/permissions";
+import { canEditPages, canSeeAdminArea } from "@/lib/permissions";
 import { pagePath, pageTree } from "@/lib/page-tree";
-import { ADMIN_GROUPS, ADMIN_HOME, ADMIN_SCREENS, adminHref } from "@/lib/screens";
+import { ADMIN_GROUPS, ADMIN_HOME, ADMIN_SCREENS, adminHref, HUB_SCREENS, hubHref } from "@/lib/screens";
 import { PageTree, useOpenBranches } from "@/components/page-tree";
 import { useHubs } from "./hub-list-provider";
 import { useHub } from "./hub-provider";
@@ -63,6 +55,13 @@ export function WikiSidebar() {
   const on = (suffix: string) => (hubId ? pathname.startsWith(`/hubs/${hubId}${suffix}`) : false);
   const onChat = on("/chat");
   const needsAttention = useNeedsAttention();
+  // How many entries "Needs attention" has, beside its link.
+  const needsAttentionCount =
+    needsAttention.status === "ready" && needsAttention.data.length > 0 ? (
+      <span className="ml-auto min-w-[18px] rounded-full bg-surface-muted px-1.5 text-center text-[11px] font-medium leading-[18px] text-fg-muted">
+        {needsAttention.data.length}
+      </span>
+    ) : undefined;
   const {
     sessions: chatSessions,
     remove: removeChatSession,
@@ -311,56 +310,20 @@ export function WikiSidebar() {
               </button>
             )}
 
-            {myRole && canSeeNeedsAttention(myRole) && (
-              <NavLink
-                href={`/hubs/${hubId}/needs-attention`}
-                title="Needs attention"
-                icon="flag"
-                active={on("/needs-attention")}
-                collapsed={collapsed}
-                trailing={
-                  needsAttention.status === "ready" && needsAttention.data.length > 0 ? (
-                    <span className="ml-auto min-w-[18px] rounded-full bg-surface-muted px-1.5 text-center text-[11px] font-medium leading-[18px] text-fg-muted">
-                      {needsAttention.data.length}
-                    </span>
-                  ) : undefined
-                }
-              >
-                Needs attention
-              </NavLink>
-            )}
-            {myRole && canSeeGapReport(myRole) && (
-              <NavLink href={`/hubs/${hubId}/gap-report`} title="Gap report" icon="help" active={on("/gap-report")} collapsed={collapsed}>
-                Gap report
-              </NavLink>
-            )}
-            {myRole && canSeeQuestionRecords(myRole) && (
-              <NavLink
-                href={`/hubs/${hubId}/question-records`}
-                title="Question records"
-                icon="forum"
-                active={on("/question-records")}
-                collapsed={collapsed}
-              >
-                Question records
-              </NavLink>
-            )}
-            {myRole && canSeeDeletedPages(myRole) && (
-              <NavLink
-                href={`/hubs/${hubId}/deleted-pages`}
-                title="Deleted pages"
-                icon="restore_from_trash"
-                active={on("/deleted-pages")}
-                collapsed={collapsed}
-              >
-                Deleted pages
-              </NavLink>
-            )}
-            {myRole && canManageHub(myRole) && (
-              <NavLink href={`/hubs/${hubId}/settings`} title="Hub settings" icon="settings" active={on("/settings")} collapsed={collapsed}>
-                Hub settings
-              </NavLink>
-            )}
+            {myRole &&
+              HUB_SCREENS.filter((screen) => screen.canSee(myRole)).map((screen) => (
+                <NavLink
+                  key={screen.segment}
+                  href={hubHref(hubId, screen)}
+                  title={screen.title}
+                  icon={screen.icon}
+                  active={on(`/${screen.segment}`)}
+                  collapsed={collapsed}
+                  trailing={screen.segment === "needs-attention" ? needsAttentionCount : undefined}
+                >
+                  {screen.title}
+                </NavLink>
+              ))}
 
             {/* The hub's pages */}
             {!collapsed && hubReady && (

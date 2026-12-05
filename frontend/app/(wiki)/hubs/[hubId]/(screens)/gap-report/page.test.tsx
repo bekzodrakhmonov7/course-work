@@ -4,25 +4,23 @@ import type { HubRole } from "@/lib/api";
 import { fakeHub, fakeMembership, fakePage, type FakeApi } from "@/lib/api/fake";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
 import { WikiProviders, WikiSidebar } from "@/components/shell";
-import HubLayout from "../layout";
+import HubLayout from "../../layout";
 import GapReportPage from "./page";
 
 // A hub's editors and hub administrators read its gap report: one line per gap, with the question as last asked, how
 // many times it was asked, the reason and the day, never who asked nor the time of day. It is read only.
 
 const params: { hubId?: string } = {};
-const replace = vi.fn();
 vi.mock("next/navigation", () => ({
   useParams: () => params,
   usePathname: () => `/hubs/${params.hubId}/gap-report`,
-  useRouter: () => ({ push: vi.fn(), replace, back: vi.fn() }),
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn() }),
   useSearchParams: () => new URLSearchParams(),
 }));
 
 afterEach(() => {
   cleanup();
   localStorage.clear();
-  replace.mockClear();
 });
 
 /** The hub "Docs" with the page "Tea" and two gaps, as the server serves them; the signed-in user has hub role `role`. */
@@ -106,13 +104,4 @@ describe("the Gap report screen", () => {
     expect(await screen.findByText("No question asked here has ended “not found”.")).toBeTruthy();
   });
 
-  it("sends a viewer back to the hub, with no link in the sidebar", async () => {
-    const { api, hubId } = hubWithGaps("viewer");
-
-    render(api);
-
-    await waitFor(() => expect(replace).toHaveBeenCalledWith(`/hubs/${hubId}`));
-    expect(sidebarLink()).toBeNull();
-    expect(screen.queryByRole("list", { name: "Gap report" })).toBeNull();
-  });
 });

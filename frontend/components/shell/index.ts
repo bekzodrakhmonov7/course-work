@@ -17,5 +17,5 @@ export { useHubPermissions } from "./use-hub-permissions";
 export { useApiClient } from "./use-api-client";
 export { PageProvider, usePage, useActivePage, type PageState, type ActivePage } from "./page-provider";
 export { useRequireAccess } from "./use-require-access";
-export { AdminScreenFrame } from "./screen-frame";
+export { AdminScreenFrame, HubScreenFrame } from "./screen-frame";
 export { IndexingDelayNotice } from "./indexing-delay-notice";

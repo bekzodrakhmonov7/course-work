@@ -8,9 +8,7 @@ import { canSeeAdminArea } from "@/lib/permissions";
 import {
   useActiveHub,
   useApiClient,
-  useHubPermissions,
   useHubs,
-  useRequireAccess,
   WikiTopbar,
 } from "@/components/shell";
 import { Button } from "@/components/ui/button";
@@ -41,16 +39,13 @@ export default function HubSettingsPage() {
   const { hub } = useActiveHub();
   const { user } = useAuth();
   const { refresh: refreshHubs } = useHubs();
-  const { canManageHub } = useHubPermissions();
-  const allowed = useRequireAccess(canManageHub, `/hubs/${hubId}`);
 
   // Membership is decided inside the hub: the list of members carries each member's name and
   // email address, and the list of users is never asked for, whatever the caller's global role.
   const members = useResource(
     (client) => client.hubs.listMembers(hubId),
     [hubId],
-    // Load nothing while the redirect is pending; a denied caller would only get 403s.
-    { fallback: "Failed to load hub settings", enabled: allowed }
+    { fallback: "Failed to load hub settings" }
   );
   const [dialog, setDialog] = useState<"add" | "change" | null>(null);
   const [removing, setRemoving] = useState<HubMemberPublic | null>(null);
@@ -71,8 +66,6 @@ export default function HubSettingsPage() {
     }
     members.setData((current) => current.filter((m) => m.user_id !== member.user_id));
   }
-
-  if (!allowed) return null;
 
   return (
     <>
