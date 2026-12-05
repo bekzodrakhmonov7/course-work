@@ -3,9 +3,8 @@
 import { useState, type ReactNode } from "react";
 import { useApi } from "@/components/auth-provider";
 import { IndexStatusPill, isMoving, useFollowIndexing } from "@/components/index-status";
-import { ErrorBanner } from "@/components/ui/error-banner";
 import { Icon } from "@/components/ui/icon";
-import { Spinner } from "@/components/ui/spinner";
+import { Loaded } from "@/components/ui/loaded";
 import { useAsyncAction } from "@/components/ui/use-async-action";
 import { useResource } from "@/components/ui/use-resource";
 import type { AttachmentPublic, AttachmentVersionPublic } from "@/lib/api";
@@ -48,33 +47,33 @@ export function AttachmentList({ hubId, pageId, mark, action }: AttachmentListPr
       <h2 id="page-attachments" className="mb-2 text-[12px] font-semibold text-fg-muted">
         Attachments
       </h2>
-      {list.status === "loading" ? (
-        <Spinner />
-      ) : list.status === "error" ? (
-        <ErrorBanner message={list.error.message} />
-      ) : list.data.length === 0 ? (
-        <p className="text-sm text-fg-muted">This page has no attachments.</p>
-      ) : (
-        <ul
-          aria-label="Attachments"
-          className="divide-y divide-accent-subtle rounded-lg border border-line bg-white"
-        >
-          {list.data.map((attachment) => (
-            <AttachmentEntry
-              key={attachment.id}
-              hubId={hubId}
-              pageId={pageId}
-              attachment={attachment}
-              mark={mark?.(attachment, (changed) =>
-                list.setData((listed) => listed.map((a) => (a.id === changed.id ? changed : a)))
-              )}
-              action={action?.(attachment, () =>
-                list.setData((listed) => listed.filter((a) => a.id !== attachment.id))
-              )}
-            />
-          ))}
-        </ul>
-      )}
+      <Loaded resource={list} compact>
+        {(attachments) =>
+          attachments.length === 0 ? (
+            <p className="text-sm text-fg-muted">This page has no attachments.</p>
+          ) : (
+            <ul
+              aria-label="Attachments"
+              className="divide-y divide-accent-subtle rounded-lg border border-line bg-white"
+            >
+              {attachments.map((attachment) => (
+                <AttachmentEntry
+                  key={attachment.id}
+                  hubId={hubId}
+                  pageId={pageId}
+                  attachment={attachment}
+                  mark={mark?.(attachment, (changed) =>
+                    list.setData((listed) => listed.map((a) => (a.id === changed.id ? changed : a)))
+                  )}
+                  action={action?.(attachment, () =>
+                    list.setData((listed) => listed.filter((a) => a.id !== attachment.id))
+                  )}
+                />
+              ))}
+            </ul>
+          )
+        }
+      </Loaded>
     </section>
   );
 }
@@ -127,23 +126,21 @@ function VersionList({ hubId, pageId, attachment }: EntryProps) {
 
   return (
     <div className="border-t border-accent-subtle bg-surface-subtle px-3 py-2">
-      {versions.status === "loading" ? (
-        <Spinner />
-      ) : versions.status === "error" ? (
-        <ErrorBanner message={versions.error.message} />
-      ) : (
-        <ol aria-label={`Versions of ${attachment.filename}`} className="space-y-1">
-          {versions.data.map((version) => (
-            <VersionEntry
-              key={version.version_number}
-              hubId={hubId}
-              pageId={pageId}
-              attachment={attachment}
-              version={version}
-            />
-          ))}
-        </ol>
-      )}
+      <Loaded resource={versions} compact>
+        {(listed) => (
+          <ol aria-label={`Versions of ${attachment.filename}`} className="space-y-1">
+            {listed.map((version) => (
+              <VersionEntry
+                key={version.version_number}
+                hubId={hubId}
+                pageId={pageId}
+                attachment={attachment}
+                version={version}
+              />
+            ))}
+          </ol>
+        )}
+      </Loaded>
     </div>
   );
 }

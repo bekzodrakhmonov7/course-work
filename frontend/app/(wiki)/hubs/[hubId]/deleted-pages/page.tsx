@@ -5,8 +5,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useActiveHub, useRequireAccess, WikiTopbar } from "@/components/shell";
 import { Button } from "@/components/ui/button";
-import { ErrorBanner } from "@/components/ui/error-banner";
-import { Spinner } from "@/components/ui/spinner";
+import { Loaded } from "@/components/ui/loaded";
 import { useResource } from "@/components/ui/use-resource";
 import type { DeletedPagePublic } from "@/lib/api";
 import { daysLeft, daysLeftSays, NOT_RESTORED_WHILE_ARCHIVED, pagesUnderSays } from "@/lib/deleted-pages";
@@ -47,41 +46,39 @@ export default function DeletedPagesPage() {
               {mayRestore ? "A deleted page comes back with the pages that went with it." : NOT_RESTORED_WHILE_ARCHIVED}
             </p>
           </div>
-          {deleted.status === "error" ? (
-            <ErrorBanner message={deleted.error.message} />
-          ) : deleted.status === "loading" ? (
-            <div className="flex justify-center py-12">
-              <Spinner className="h-8 w-8" />
-            </div>
-          ) : deleted.data.length === 0 ? (
-            <p className="text-sm text-fg-muted">No deleted pages.</p>
-          ) : (
-            <ul className="divide-y divide-line rounded-lg border border-line bg-white">
-              {deleted.data.map((entry) => (
-                <li key={entry.id} aria-label={entry.title} className="flex items-center gap-4 px-5 py-3">
-                  <div className="min-w-0 flex-1">
-                    <Link
-                      href={`/hubs/${hubId}/deleted-pages/${entry.id}`}
-                      className="block truncate text-sm font-medium text-fg hover:text-accent hover:underline"
-                    >
-                      {entry.title}
-                    </Link>
-                    <p className="text-[12px] text-fg-muted">
-                      Deleted {entry.deleted_with !== null && `with “${entry.deleted_with}” `}by{" "}
-                      {displayName(entry.deleted_by)} on {formatDate(entry.deleted_at)} ·{" "}
-                      {pagesUnderSays(entry.pages_under)} ·{daysLeftSays(daysLeft(entry.restorable_until))}, until{" "}
-                      {formatDate(entry.restorable_until)}
-                    </p>
-                  </div>
-                  {mayRestore && (
-                    <Button variant="secondary" size="sm" onClick={() => setRestoring(entry)}>
-                      Restore
-                    </Button>
-                  )}
-                </li>
-              ))}
-            </ul>
-          )}
+          <Loaded resource={deleted}>
+            {(entries) =>
+              entries.length === 0 ? (
+                <p className="text-sm text-fg-muted">No deleted pages.</p>
+              ) : (
+                <ul className="divide-y divide-line rounded-lg border border-line bg-white">
+                  {entries.map((entry) => (
+                    <li key={entry.id} aria-label={entry.title} className="flex items-center gap-4 px-5 py-3">
+                      <div className="min-w-0 flex-1">
+                        <Link
+                          href={`/hubs/${hubId}/deleted-pages/${entry.id}`}
+                          className="block truncate text-sm font-medium text-fg hover:text-accent hover:underline"
+                        >
+                          {entry.title}
+                        </Link>
+                        <p className="text-[12px] text-fg-muted">
+                          Deleted {entry.deleted_with !== null && `with “${entry.deleted_with}” `}by{" "}
+                          {displayName(entry.deleted_by)} on {formatDate(entry.deleted_at)} ·{" "}
+                          {pagesUnderSays(entry.pages_under)} ·{daysLeftSays(daysLeft(entry.restorable_until))}, until{" "}
+                          {formatDate(entry.restorable_until)}
+                        </p>
+                      </div>
+                      {mayRestore && (
+                        <Button variant="secondary" size="sm" onClick={() => setRestoring(entry)}>
+                          Restore
+                        </Button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )
+            }
+          </Loaded>
         </div>
       </main>
 

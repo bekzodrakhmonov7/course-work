@@ -4,11 +4,10 @@ import { useState } from "react";
 import { useAuth } from "@/components/auth-provider";
 import { useRequireAccess, WikiTopbar } from "@/components/shell";
 import { Button } from "@/components/ui/button";
-import { ErrorBanner } from "@/components/ui/error-banner";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
-import { Spinner } from "@/components/ui/spinner";
 import { Table, Tbody, Td, Th, Thead, Tr } from "@/components/ui/table";
+import { Loaded } from "@/components/ui/loaded";
 import { useResource } from "@/components/ui/use-resource";
 import type {
   SecurityEventFilters,
@@ -176,52 +175,50 @@ export default function SecurityEventsPage() {
             <Input label="To" type="date" value={to} onChange={(e) => filter(setTo)(e.target.value)} />
           </div>
 
-          {eventsRes.status === "loading" ? (
-            <div className="flex justify-center py-12">
-              <Spinner className="h-8 w-8" />
-            </div>
-          ) : eventsRes.status === "error" ? (
-            <ErrorBanner message={eventsRes.error.message} />
-          ) : eventsRes.data.total === 0 ? (
-            <div className="rounded-lg border border-line bg-white py-12 text-center">
-              <p className="text-sm text-fg-muted">No security events.</p>
-            </div>
-          ) : (
-            <>
-              <Table>
-                <Thead>
-                  <Tr>
-                    <Th>When</Th>
-                    <Th>Type</Th>
-                    <Th>Who</Th>
-                    <Th>Object</Th>
-                    <Th>Hub</Th>
-                    <Th>Outcome</Th>
-                    <Th>Address</Th>
-                    <Th>Details</Th>
-                  </Tr>
-                </Thead>
-                <Tbody>
-                  {eventsRes.data.events.map((event, i) => (
-                    <EventRow key={`${event.occurred_at}-${i}`} event={event} />
-                  ))}
-                </Tbody>
-              </Table>
-              <div className="mt-4 flex items-center justify-between">
-                <p className="text-sm text-fg-muted">
-                  {`Page ${eventsRes.data.page} of ${eventsRes.data.pages}, ${howMany(eventsRes.data.total, "event")}`}
-                </p>
-                <div className="flex gap-2">
-                  <Button variant="secondary" disabled={page <= 1} onClick={() => setPage(page - 1)}>
-                    Previous
-                  </Button>
-                  <Button variant="secondary" disabled={page >= eventsRes.data.pages} onClick={() => setPage(page + 1)}>
-                    Next
-                  </Button>
+          <Loaded resource={eventsRes}>
+            {(events) =>
+              events.total === 0 ? (
+                <div className="rounded-lg border border-line bg-white py-12 text-center">
+                  <p className="text-sm text-fg-muted">No security events.</p>
                 </div>
-              </div>
-            </>
-          )}
+              ) : (
+                <>
+                  <Table>
+                    <Thead>
+                      <Tr>
+                        <Th>When</Th>
+                        <Th>Type</Th>
+                        <Th>Who</Th>
+                        <Th>Object</Th>
+                        <Th>Hub</Th>
+                        <Th>Outcome</Th>
+                        <Th>Address</Th>
+                        <Th>Details</Th>
+                      </Tr>
+                    </Thead>
+                    <Tbody>
+                      {events.events.map((event, i) => (
+                        <EventRow key={`${event.occurred_at}-${i}`} event={event} />
+                      ))}
+                    </Tbody>
+                  </Table>
+                  <div className="mt-4 flex items-center justify-between">
+                    <p className="text-sm text-fg-muted">
+                      {`Page ${events.page} of ${events.pages}, ${howMany(events.total, "event")}`}
+                    </p>
+                    <div className="flex gap-2">
+                      <Button variant="secondary" disabled={page <= 1} onClick={() => setPage(page - 1)}>
+                        Previous
+                      </Button>
+                      <Button variant="secondary" disabled={page >= events.pages} onClick={() => setPage(page + 1)}>
+                        Next
+                      </Button>
+                    </div>
+                  </div>
+                </>
+              )
+            }
+          </Loaded>
         </div>
       </main>
     </>

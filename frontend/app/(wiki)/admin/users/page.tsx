@@ -8,10 +8,9 @@ import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Select, type SelectOption } from "@/components/ui/select";
 import { FormModal } from "@/components/ui/form-modal";
-import { Spinner } from "@/components/ui/spinner";
 import { Icon } from "@/components/ui/icon";
-import { ErrorBanner } from "@/components/ui/error-banner";
 import { Table, Thead, Tbody, Tr, Th, Td } from "@/components/ui/table";
+import { Loaded } from "@/components/ui/loaded";
 import { useResource } from "@/components/ui/use-resource";
 import {
   deactivatedUserIn,
@@ -87,73 +86,71 @@ export default function AdminUsersPage() {
             </p>
           )}
 
-          {usersRes.status === "loading" ? (
-            <div className="flex justify-center py-12">
-              <Spinner className="h-8 w-8" />
-            </div>
-          ) : usersRes.status === "error" ? (
-            <ErrorBanner message={usersRes.error.message} />
-          ) : usersRes.data.length === 0 ? (
-            <EmptyState />
-          ) : (
-            <Table>
-              <Thead>
-                <Tr>
-                  <Th>Name</Th>
-                  <Th>Email</Th>
-                  <Th>Role</Th>
-                  <Th>Status</Th>
-                  <Th>Authenticator</Th>
-                  <Th>Created</Th>
-                  <Th className="w-24 text-right">Action</Th>
-                </Tr>
-              </Thead>
-              <Tbody>
-                {usersRes.data.map((u) => (
-                  <Tr key={u.id}>
-                    <Td>
-                      <span className="text-sm font-medium text-fg">
-                        {u.full_name || "(no name)"}
-                      </span>
-                    </Td>
-                    <Td className="text-fg-muted">{u.email}</Td>
-                    <Td>
-                      <Badge variant={u.role}>{GLOBAL_ROLE_LABELS[u.role]}</Badge>
-                    </Td>
-                    <Td>
-                      {u.is_active ? (
-                        <Badge variant="active">Active</Badge>
-                      ) : (
-                        <Badge variant="inactive">Inactive</Badge>
-                      )}
-                    </Td>
-                    <Td className="text-fg-muted">{u.has_authenticator ? "Set up" : "Not set up"}</Td>
-                    <Td className="text-fg-muted">
-                      {formatDate(u.created_at)}
-                    </Td>
-                    <Td className="text-right">
-                      {canResetAuthenticator(user, u) && (
-                        <button
-                          onClick={() => setResetting(u)}
-                          className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-fg-muted transition-colors hover:bg-surface-muted hover:text-danger"
-                          title="Reset authenticator"
-                        >
-                          <Icon name="phonelink_erase" className="text-[18px]" />
-                        </button>
-                      )}
-                      <button
-                        onClick={() => setEditingUser(u)}
-                        className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-fg-muted transition-colors hover:bg-surface-muted hover:text-accent"
-                        title="Edit user"
-                      >
-                        <Icon name="edit" className="text-[18px]" />
-                      </button>
-                    </Td>
-                  </Tr>
-                ))}
-              </Tbody>
-            </Table>
-          )}
+          <Loaded resource={usersRes}>
+            {(users) =>
+              users.length === 0 ? (
+                <EmptyState />
+              ) : (
+                <Table>
+                  <Thead>
+                    <Tr>
+                      <Th>Name</Th>
+                      <Th>Email</Th>
+                      <Th>Role</Th>
+                      <Th>Status</Th>
+                      <Th>Authenticator</Th>
+                      <Th>Created</Th>
+                      <Th className="w-24 text-right">Action</Th>
+                    </Tr>
+                  </Thead>
+                  <Tbody>
+                    {users.map((u) => (
+                      <Tr key={u.id}>
+                        <Td>
+                          <span className="text-sm font-medium text-fg">
+                            {u.full_name || "(no name)"}
+                          </span>
+                        </Td>
+                        <Td className="text-fg-muted">{u.email}</Td>
+                        <Td>
+                          <Badge variant={u.role}>{GLOBAL_ROLE_LABELS[u.role]}</Badge>
+                        </Td>
+                        <Td>
+                          {u.is_active ? (
+                            <Badge variant="active">Active</Badge>
+                          ) : (
+                            <Badge variant="inactive">Inactive</Badge>
+                          )}
+                        </Td>
+                        <Td className="text-fg-muted">{u.has_authenticator ? "Set up" : "Not set up"}</Td>
+                        <Td className="text-fg-muted">
+                          {formatDate(u.created_at)}
+                        </Td>
+                        <Td className="text-right">
+                          {canResetAuthenticator(user, u) && (
+                            <button
+                              onClick={() => setResetting(u)}
+                              className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-fg-muted transition-colors hover:bg-surface-muted hover:text-danger"
+                              title="Reset authenticator"
+                            >
+                              <Icon name="phonelink_erase" className="text-[18px]" />
+                            </button>
+                          )}
+                          <button
+                            onClick={() => setEditingUser(u)}
+                            className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-fg-muted transition-colors hover:bg-surface-muted hover:text-accent"
+                            title="Edit user"
+                          >
+                            <Icon name="edit" className="text-[18px]" />
+                          </button>
+                        </Td>
+                      </Tr>
+                    ))}
+                  </Tbody>
+                </Table>
+              )
+            }
+          </Loaded>
 
           <InvitationList version={invitationsSent} />
         </div>

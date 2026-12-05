@@ -9,8 +9,8 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { ErrorBanner } from "@/components/ui/error-banner";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
-import { Spinner } from "@/components/ui/spinner";
 import { useAsyncAction } from "@/components/ui/use-async-action";
+import { Loaded } from "@/components/ui/loaded";
 import { useResource } from "@/components/ui/use-resource";
 import type { TwoStepSignInSettings } from "@/lib/api";
 import { canSeeAdminArea } from "@/lib/permissions";
@@ -55,15 +55,9 @@ export default function TwoStepSignInSettingsPage() {
             </p>
           </div>
 
-          {settingsRes.status === "loading" ? (
-            <div className="flex justify-center py-12">
-              <Spinner className="h-8 w-8" />
-            </div>
-          ) : settingsRes.status === "error" ? (
-            <ErrorBanner message={settingsRes.error.message} />
-          ) : (
-            <SettingsForm settings={settingsRes.data} />
-          )}
+          <Loaded resource={settingsRes}>
+            {(settings) => <SettingsForm settings={settings} />}
+          </Loaded>
         </div>
       </main>
     </>

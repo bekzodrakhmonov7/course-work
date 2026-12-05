@@ -8,6 +8,7 @@ import { ErrorBanner } from "@/components/ui/error-banner";
 import { FormModal } from "@/components/ui/form-modal";
 import { Spinner } from "@/components/ui/spinner";
 import { Table, Tbody, Td, Th, Thead, Tr } from "@/components/ui/table";
+import { Loaded } from "@/components/ui/loaded";
 import { useResource } from "@/components/ui/use-resource";
 import type { ProviderPublic } from "@/lib/api";
 import { howMany } from "@/lib/deleted-pages";
@@ -51,72 +52,68 @@ export default function ProvidersPage() {
             </p>
           </div>
 
-          {providersRes.status === "loading" ? (
-            <div className="flex justify-center py-12">
-              <Spinner className="h-8 w-8" />
-            </div>
-          ) : providersRes.status === "error" ? (
-            <ErrorBanner message={providersRes.error.message} />
-          ) : (
-            <Table>
-              <Thead>
-                <Tr>
-                  <Th>Provider</Th>
-                  <Th>Location</Th>
-                  <Th>Models</Th>
-                  <Th>Hubs answering by it</Th>
-                  <Th>Hubs indexed by it</Th>
-                  <Th>Switched on</Th>
-                </Tr>
-              </Thead>
-              <Tbody>
-                {providersRes.data.map((provider) => (
-                  <Tr key={provider.name}>
-                    <Td>
-                      <span className="text-sm font-medium text-fg">{provider.name}</span>
-                    </Td>
-                    <Td className="text-fg-muted">{provider.location === "cloud" ? "Cloud" : "On-premises"}</Td>
-                    <Td className="text-sm text-fg-muted">
-                      <ul>
-                        {provider.models.map((model) => (
-                          <li key={`${model.purpose}/${model.name}`}>{`${model.name} (${model.purpose})`}</li>
-                        ))}
-                      </ul>
-                    </Td>
-                    <Td aria-label="Hubs answering by it" className="text-fg-muted">
-                      {provider.hubs.answering}
-                    </Td>
-                    <Td aria-label="Hubs indexed by it" className="text-fg-muted">
-                      {provider.hubs.embedding}
-                    </Td>
-                    <Td>
-                      <div className="flex flex-wrap items-center gap-3">
-                        {provider.switched_on ? (
-                          <span className="inline-flex items-center rounded-sm bg-accent-subtle px-1.5 py-0.5 text-xs font-medium text-accent">
-                            Switched on
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center rounded-sm bg-danger-subtle px-1.5 py-0.5 text-xs font-medium text-danger">
-                            Switched off
-                          </span>
-                        )}
-                        {provider.location === "cloud" &&
-                          (provider.switched_on ? (
-                            <Button variant="secondary" size="sm" onClick={() => setSwitchingOff(provider)}>
-                              Switch off
-                            </Button>
-                          ) : (
-                            <Button variant="secondary" size="sm" onClick={() => setSwitchingOn(provider)}>
-                              Switch on
-                            </Button>
-                          ))}
-                      </div>
-                    </Td>
+          <Loaded resource={providersRes}>
+            {(providers) => (
+              <Table>
+                <Thead>
+                  <Tr>
+                    <Th>Provider</Th>
+                    <Th>Location</Th>
+                    <Th>Models</Th>
+                    <Th>Hubs answering by it</Th>
+                    <Th>Hubs indexed by it</Th>
+                    <Th>Switched on</Th>
                   </Tr>
-                ))}
-              </Tbody>
-            </Table>
-          )}
+                </Thead>
+                <Tbody>
+                  {providers.map((provider) => (
+                    <Tr key={provider.name}>
+                      <Td>
+                        <span className="text-sm font-medium text-fg">{provider.name}</span>
+                      </Td>
+                      <Td className="text-fg-muted">{provider.location === "cloud" ? "Cloud" : "On-premises"}</Td>
+                      <Td className="text-sm text-fg-muted">
+                        <ul>
+                          {provider.models.map((model) => (
+                            <li key={`${model.purpose}/${model.name}`}>{`${model.name} (${model.purpose})`}</li>
+                          ))}
+                        </ul>
+                      </Td>
+                      <Td aria-label="Hubs answering by it" className="text-fg-muted">
+                        {provider.hubs.answering}
+                      </Td>
+                      <Td aria-label="Hubs indexed by it" className="text-fg-muted">
+                        {provider.hubs.embedding}
+                      </Td>
+                      <Td>
+                        <div className="flex flex-wrap items-center gap-3">
+                          {provider.switched_on ? (
+                            <span className="inline-flex items-center rounded-sm bg-accent-subtle px-1.5 py-0.5 text-xs font-medium text-accent">
+                              Switched on
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center rounded-sm bg-danger-subtle px-1.5 py-0.5 text-xs font-medium text-danger">
+                              Switched off
+                            </span>
+                          )}
+                          {provider.location === "cloud" &&
+                            (provider.switched_on ? (
+                              <Button variant="secondary" size="sm" onClick={() => setSwitchingOff(provider)}>
+                                Switch off
+                              </Button>
+                            ) : (
+                              <Button variant="secondary" size="sm" onClick={() => setSwitchingOn(provider)}>
+                                Switch on
+                              </Button>
+                            ))}
+                        </div>
+                      </Td>
+                    </Tr>
+                  ))}
+                </Tbody>
+              </Table>
+            )}
+          </Loaded>
         </div>
       </main>
 

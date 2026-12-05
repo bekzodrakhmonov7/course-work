@@ -4,12 +4,12 @@ import { useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useActiveHub, useApiClient, useNeedsAttention, useRequireAccess, WikiTopbar } from "@/components/shell";
+import { Loaded } from "@/components/ui/loaded";
 import { IndexStatusPill, ScanFragmentInContext } from "@/components/index-status";
 import { Button } from "@/components/ui/button";
 import { ErrorBanner } from "@/components/ui/error-banner";
 import { FormModal } from "@/components/ui/form-modal";
 import { Input } from "@/components/ui/input";
-import { Spinner } from "@/components/ui/spinner";
 import { useAsyncAction } from "@/components/ui/use-async-action";
 import type { ApiClient, IndexStatusPublic, NeedsAttentionEntry } from "@/lib/api";
 import { canActOnNeedsAttention, canSeeNeedsAttention } from "@/lib/permissions";
@@ -71,82 +71,80 @@ export default function NeedsAttentionPage() {
             </p>
           </div>
           {act.error && <ErrorBanner message={act.error} />}
-          {list.status === "error" ? (
-            <ErrorBanner message={list.error.message} />
-          ) : list.status === "loading" ? (
-            <div className="flex justify-center py-12">
-              <Spinner className="h-8 w-8" />
-            </div>
-          ) : list.data.length === 0 ? (
-            <p className="text-sm text-fg-muted">Nothing needs attention.</p>
-          ) : (
-            <ul className="divide-y divide-line rounded-lg border border-line bg-white">
-              {list.data.map((entry) => (
-                <li key={entry.version_id} aria-label={nameOf(entry)} className="flex items-center gap-4 px-5 py-3">
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-medium text-fg">
-                      {entry.attachment_name && <>{entry.attachment_name} on </>}
-                      <Link
-                        href={`/hubs/${hubId}/pages/${entry.page_id}`}
-                        className="hover:text-accent hover:underline"
-                      >
-                        {entry.page_title}
-                      </Link>
-                      , version {entry.version_number}
-                    </p>
-                    <p className="text-[12px] text-fg-muted">
-                      Saved by {displayName(entry.saved_by)} on {formatDate(entry.saved_at)}
-                    </p>
-                    {entry.state === "held" ? (
-                      <div className="mt-1 space-y-1">
-                        <IndexStatusPill status={heldStatus(entry)} />
-                        {entry.fragments.map((fragment, i) => (
-                          <ScanFragmentInContext key={i} fragment={fragment} />
-                        ))}
+          <Loaded resource={list}>
+            {(entries) =>
+              entries.length === 0 ? (
+                <p className="text-sm text-fg-muted">Nothing needs attention.</p>
+              ) : (
+                <ul className="divide-y divide-line rounded-lg border border-line bg-white">
+                  {entries.map((entry) => (
+                    <li key={entry.version_id} aria-label={nameOf(entry)} className="flex items-center gap-4 px-5 py-3">
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-medium text-fg">
+                          {entry.attachment_name && <>{entry.attachment_name} on </>}
+                          <Link
+                            href={`/hubs/${hubId}/pages/${entry.page_id}`}
+                            className="hover:text-accent hover:underline"
+                          >
+                            {entry.page_title}
+                          </Link>
+                          , version {entry.version_number}
+                        </p>
+                        <p className="text-[12px] text-fg-muted">
+                          Saved by {displayName(entry.saved_by)} on {formatDate(entry.saved_at)}
+                        </p>
+                        {entry.state === "held" ? (
+                          <div className="mt-1 space-y-1">
+                            <IndexStatusPill status={heldStatus(entry)} />
+                            {entry.fragments.map((fragment, i) => (
+                              <ScanFragmentInContext key={i} fragment={fragment} />
+                            ))}
+                          </div>
+                        ) : (
+                          <p className="text-sm text-danger">{entry.reason}</p>
+                        )}
                       </div>
-                    ) : (
-                      <p className="text-sm text-danger">{entry.reason}</p>
-                    )}
-                  </div>
-                  {mayAct && entry.state === "held" && (
-                    <>
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        disabled={act.pending}
-                        onClick={() => void act.run((client) => client.needsAttention.approve(hubId, entry.version_id))}
-                      >
-                        Approve
-                      </Button>
-                      <Button variant="secondary" size="sm" disabled={act.pending} onClick={() => setRejecting(entry)}>
-                        Reject
-                      </Button>
-                    </>
-                  )}
-                  {mayAct && entry.state === "failed" && (
-                    <>
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        disabled={act.pending}
-                        onClick={() => void act.run(tryAgain(entry))}
-                      >
-                        Try again
-                      </Button>
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        disabled={act.pending}
-                        onClick={() => void act.run((client) => client.needsAttention.takeOff(hubId, entry.version_id))}
-                      >
-                        Take off the list
-                      </Button>
-                    </>
-                  )}
-                </li>
-              ))}
-            </ul>
-          )}
+                      {mayAct && entry.state === "held" && (
+                        <>
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            disabled={act.pending}
+                            onClick={() => void act.run((client) => client.needsAttention.approve(hubId, entry.version_id))}
+                          >
+                            Approve
+                          </Button>
+                          <Button variant="secondary" size="sm" disabled={act.pending} onClick={() => setRejecting(entry)}>
+                            Reject
+                          </Button>
+                        </>
+                      )}
+                      {mayAct && entry.state === "failed" && (
+                        <>
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            disabled={act.pending}
+                            onClick={() => void act.run(tryAgain(entry))}
+                          >
+                            Try again
+                          </Button>
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            disabled={act.pending}
+                            onClick={() => void act.run((client) => client.needsAttention.takeOff(hubId, entry.version_id))}
+                          >
+                            Take off the list
+                          </Button>
+                        </>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )
+            }
+          </Loaded>
         </div>
       </main>
       {rejecting && (

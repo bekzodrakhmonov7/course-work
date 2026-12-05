@@ -2,8 +2,7 @@
 
 import { useParams } from "next/navigation";
 import { useActiveHub, useRequireAccess, WikiTopbar } from "@/components/shell";
-import { ErrorBanner } from "@/components/ui/error-banner";
-import { Spinner } from "@/components/ui/spinner";
+import { Loaded } from "@/components/ui/loaded";
 import { useResource } from "@/components/ui/use-resource";
 import { howMany } from "@/lib/deleted-pages";
 import { canSeeGapReport } from "@/lib/permissions";
@@ -42,28 +41,26 @@ export default function GapReportPage() {
               found relates to the question. Unanswered: what was found relates to it but does not answer it.
             </p>
           </div>
-          {gaps.status === "error" ? (
-            <ErrorBanner message={gaps.error.message} />
-          ) : gaps.status === "loading" ? (
-            <div className="flex justify-center py-12">
-              <Spinner className="h-8 w-8" />
-            </div>
-          ) : gaps.data.length === 0 ? (
-            <p className="text-sm text-fg-muted">No question asked here has ended “not found”.</p>
-          ) : (
-            <ul aria-label="Gap report" className="divide-y divide-line rounded-lg border border-line bg-white">
-              {gaps.data.map((gap, i) => (
-                <li key={i} className="px-5 py-3">
-                  <p className="whitespace-pre-wrap break-words text-sm text-fg">{gap.question}</p>
-                  <p className="text-[12px] text-fg-muted">
-                    <span>{`Asked ${howMany(gap.times_asked, "time")}`}</span>{" "}
-                    <span className="rounded-full bg-surface-muted px-2 py-0.5 font-medium text-fg-muted">{gap.reason}</span>{" "}
-                    <time dateTime={gap.last_asked_on}>{formatDay(gap.last_asked_on)}</time>
-                  </p>
-                </li>
-              ))}
-            </ul>
-          )}
+          <Loaded resource={gaps}>
+            {(lines) =>
+              lines.length === 0 ? (
+                <p className="text-sm text-fg-muted">No question asked here has ended “not found”.</p>
+              ) : (
+                <ul aria-label="Gap report" className="divide-y divide-line rounded-lg border border-line bg-white">
+                  {lines.map((gap, i) => (
+                    <li key={i} className="px-5 py-3">
+                      <p className="whitespace-pre-wrap break-words text-sm text-fg">{gap.question}</p>
+                      <p className="text-[12px] text-fg-muted">
+                        <span>{`Asked ${howMany(gap.times_asked, "time")}`}</span>{" "}
+                        <span className="rounded-full bg-surface-muted px-2 py-0.5 font-medium text-fg-muted">{gap.reason}</span>{" "}
+                        <time dateTime={gap.last_asked_on}>{formatDay(gap.last_asked_on)}</time>
+                      </p>
+                    </li>
+                  ))}
+                </ul>
+              )
+            }
+          </Loaded>
         </div>
       </main>
     </>

@@ -7,8 +7,8 @@ import { useApiClient } from "@/components/shell/use-api-client";
 import { Button } from "@/components/ui/button";
 import { ErrorBanner } from "@/components/ui/error-banner";
 import { Input } from "@/components/ui/input";
-import { Spinner } from "@/components/ui/spinner";
 import { useAsyncAction } from "@/components/ui/use-async-action";
+import { Loaded } from "@/components/ui/loaded";
 import { useResource } from "@/components/ui/use-resource";
 import { howMany } from "@/lib/deleted-pages";
 import type { LinkLifetimes } from "@/lib/api";
@@ -49,15 +49,9 @@ export default function LinkLifetimesPage() {
             </p>
           </div>
 
-          {lifetimesRes.status === "loading" ? (
-            <div className="flex justify-center py-12">
-              <Spinner className="h-8 w-8" />
-            </div>
-          ) : lifetimesRes.status === "error" ? (
-            <ErrorBanner message={lifetimesRes.error.message} />
-          ) : (
-            <LifetimesForm lifetimes={lifetimesRes.data} />
-          )}
+          <Loaded resource={lifetimesRes}>
+            {(lifetimes) => <LifetimesForm lifetimes={lifetimes} />}
+          </Loaded>
         </div>
       </main>
     </>

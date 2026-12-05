@@ -10,9 +10,9 @@ import { Button } from "@/components/ui/button";
 import { ErrorBanner } from "@/components/ui/error-banner";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
-import { Spinner } from "@/components/ui/spinner";
 import { Table, Tbody, Td, Th, Thead, Tr } from "@/components/ui/table";
 import { useAsyncAction } from "@/components/ui/use-async-action";
+import { Loaded } from "@/components/ui/loaded";
 import { useResource } from "@/components/ui/use-resource";
 import type { QuestionEnd, QuestionRecordPublic, QuestionRecordsFormat } from "@/lib/api";
 import { howMany } from "@/lib/deleted-pages";
@@ -118,51 +118,49 @@ export default function QuestionRecordsPage() {
             <Input label="To" type="date" value={to} onChange={(e) => filter(setTo)(e.target.value)} />
           </div>
 
-          {records.status === "error" ? (
-            <ErrorBanner message={records.error.message} />
-          ) : records.status === "loading" ? (
-            <div className="flex justify-center py-12">
-              <Spinner className="h-8 w-8" />
-            </div>
-          ) : records.data.total === 0 ? (
-            <p className="text-sm text-fg-muted">No question records.</p>
-          ) : (
-            <>
-              <Table label="Question records">
-                <Thead>
-                  <Tr>
-                    <Th>Day</Th>
-                    <Th>Question</Th>
-                    <Th>End</Th>
-                    <Th>Model</Th>
-                  </Tr>
-                </Thead>
-                <Tbody>
-                  {records.data.records.map((record) => (
-                    <RecordRows
-                      key={record.id}
-                      record={record}
-                      open={open === record.id}
-                      onToggle={() => setOpen(open === record.id ? null : record.id)}
-                    />
-                  ))}
-                </Tbody>
-              </Table>
-              <div className="flex items-center justify-between">
-                <p className="text-sm text-fg-muted">
-                  {`Page ${records.data.page} of ${records.data.pages}, ${howMany(records.data.total, "record")}`}
-                </p>
-                <div className="flex gap-2">
-                  <Button variant="secondary" disabled={page <= 1} onClick={() => setPage(page - 1)}>
-                    Previous
-                  </Button>
-                  <Button variant="secondary" disabled={page >= records.data.pages} onClick={() => setPage(page + 1)}>
-                    Next
-                  </Button>
-                </div>
-              </div>
-            </>
-          )}
+          <Loaded resource={records}>
+            {(found) =>
+              found.total === 0 ? (
+                <p className="text-sm text-fg-muted">No question records.</p>
+              ) : (
+                <>
+                  <Table label="Question records">
+                    <Thead>
+                      <Tr>
+                        <Th>Day</Th>
+                        <Th>Question</Th>
+                        <Th>End</Th>
+                        <Th>Model</Th>
+                      </Tr>
+                    </Thead>
+                    <Tbody>
+                      {found.records.map((record) => (
+                        <RecordRows
+                          key={record.id}
+                          record={record}
+                          open={open === record.id}
+                          onToggle={() => setOpen(open === record.id ? null : record.id)}
+                        />
+                      ))}
+                    </Tbody>
+                  </Table>
+                  <div className="flex items-center justify-between">
+                    <p className="text-sm text-fg-muted">
+                      {`Page ${found.page} of ${found.pages}, ${howMany(found.total, "record")}`}
+                    </p>
+                    <div className="flex gap-2">
+                      <Button variant="secondary" disabled={page <= 1} onClick={() => setPage(page - 1)}>
+                        Previous
+                      </Button>
+                      <Button variant="secondary" disabled={page >= found.pages} onClick={() => setPage(page + 1)}>
+                        Next
+                      </Button>
+                    </div>
+                  </div>
+                </>
+              )
+            }
+          </Loaded>
         </div>
       </main>
     </>

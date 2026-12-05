@@ -5,9 +5,9 @@ import { useApi, useAuth } from "@/components/auth-provider";
 import { useRequireAccess, WikiTopbar } from "@/components/shell";
 import { Button } from "@/components/ui/button";
 import { ErrorBanner } from "@/components/ui/error-banner";
-import { Spinner } from "@/components/ui/spinner";
 import { Table, Tbody, Td, Th, Thead, Tr } from "@/components/ui/table";
 import { useAsyncAction } from "@/components/ui/use-async-action";
+import { Loaded } from "@/components/ui/loaded";
 import { useResource } from "@/components/ui/use-resource";
 import { howMany } from "@/lib/deleted-pages";
 import { canSeeAdminArea } from "@/lib/permissions";
@@ -71,79 +71,77 @@ export default function IndexingPage() {
             </p>
           )}
 
-          {overviewRes.status === "loading" ? (
-            <div className="flex justify-center py-12">
-              <Spinner className="h-8 w-8" />
-            </div>
-          ) : overviewRes.status === "error" ? (
-            <ErrorBanner message={overviewRes.error.message} />
-          ) : overviewRes.data.hubs.length === 0 ? (
-            <div className="rounded-lg border border-line bg-white py-12 text-center">
-              <p className="text-sm text-fg-muted">No hubs yet.</p>
-            </div>
-          ) : (
-            <Table>
-              <Thead>
-                <Tr>
-                  <Th>Hub</Th>
-                  <Th>Waiting</Th>
-                  <Th>Delayed</Th>
-                  <Th>Why</Th>
-                  <Th>Delayed since</Th>
-                  <Th>Rebuild</Th>
-                  <Th>Search</Th>
-                </Tr>
-              </Thead>
-              <Tbody>
-                {overviewRes.data.hubs.map((hub) => (
-                  <Tr key={hub.id}>
-                    <Td>
-                      <span className="text-sm font-medium text-fg">{hub.name}</span>
-                    </Td>
-                    <Td className="text-fg-muted">{hub.waiting}</Td>
-                    <Td className={hub.delayed ? "font-semibold text-danger" : "text-fg-muted"}>{hub.delayed}</Td>
-                    <Td className="text-sm text-fg-muted">
-                      {hub.delay_reasons.length === 0 ? (
-                        "—"
-                      ) : (
-                        <ul>
-                          {hub.delay_reasons.map(({ reason, versions }) => (
-                            <li key={reason}>{`${reason} (${versions})`}</li>
-                          ))}
-                        </ul>
-                      )}
-                    </Td>
-                    <Td className="text-sm text-fg-muted">
-                      {hub.oldest_delayed_saved_at ? (
-                        <time
-                          dateTime={hub.oldest_delayed_saved_at}
-                          title={parseApiDate(hub.oldest_delayed_saved_at).toLocaleString()}
+          <Loaded resource={overviewRes}>
+            {(overview) =>
+              overview.hubs.length === 0 ? (
+                <div className="rounded-lg border border-line bg-white py-12 text-center">
+                  <p className="text-sm text-fg-muted">No hubs yet.</p>
+                </div>
+              ) : (
+                <Table>
+                  <Thead>
+                    <Tr>
+                      <Th>Hub</Th>
+                      <Th>Waiting</Th>
+                      <Th>Delayed</Th>
+                      <Th>Why</Th>
+                      <Th>Delayed since</Th>
+                      <Th>Rebuild</Th>
+                      <Th>Search</Th>
+                    </Tr>
+                  </Thead>
+                  <Tbody>
+                    {overview.hubs.map((hub) => (
+                      <Tr key={hub.id}>
+                        <Td>
+                          <span className="text-sm font-medium text-fg">{hub.name}</span>
+                        </Td>
+                        <Td className="text-fg-muted">{hub.waiting}</Td>
+                        <Td className={hub.delayed ? "font-semibold text-danger" : "text-fg-muted"}>{hub.delayed}</Td>
+                        <Td className="text-sm text-fg-muted">
+                          {hub.delay_reasons.length === 0 ? (
+                            "—"
+                          ) : (
+                            <ul>
+                              {hub.delay_reasons.map(({ reason, versions }) => (
+                                <li key={reason}>{`${reason} (${versions})`}</li>
+                              ))}
+                            </ul>
+                          )}
+                        </Td>
+                        <Td className="text-sm text-fg-muted">
+                          {hub.oldest_delayed_saved_at ? (
+                            <time
+                              dateTime={hub.oldest_delayed_saved_at}
+                              title={parseApiDate(hub.oldest_delayed_saved_at).toLocaleString()}
+                            >
+                              {timeAgo(hub.oldest_delayed_saved_at)}
+                            </time>
+                          ) : (
+                            "—"
+                          )}
+                        </Td>
+                        <Td className="text-sm text-fg-muted">
+                          {hub.rebuild
+                            ? `${hub.rebuild.done} of ${howMany(hub.rebuild.done + hub.rebuild.left, "version")} done`
+                            : "—"}
+                        </Td>
+                        <Td
+                          className={
+                            hub.without_embedding_model
+                              ? "text-sm font-semibold text-fg"
+                              : "text-sm text-fg-muted"
+                          }
                         >
-                          {timeAgo(hub.oldest_delayed_saved_at)}
-                        </time>
-                      ) : (
-                        "—"
-                      )}
-                    </Td>
-                    <Td className="text-sm text-fg-muted">
-                      {hub.rebuild
-                        ? `${hub.rebuild.done} of ${howMany(hub.rebuild.done + hub.rebuild.left, "version")} done`
-                        : "—"}
-                    </Td>
-                    <Td
-                      className={
-                        hub.without_embedding_model
-                          ? "text-sm font-semibold text-fg"
-                          : "text-sm text-fg-muted"
-                      }
-                    >
-                      {hub.without_embedding_model ? "Unavailable: new versions wait for its embedding model" : "—"}
-                    </Td>
-                  </Tr>
-                ))}
-              </Tbody>
-            </Table>
-          )}
+                          {hub.without_embedding_model ? "Unavailable: new versions wait for its embedding model" : "—"}
+                        </Td>
+                      </Tr>
+                    ))}
+                  </Tbody>
+                </Table>
+              )
+            }
+          </Loaded>
         </div>
       </main>
     </>

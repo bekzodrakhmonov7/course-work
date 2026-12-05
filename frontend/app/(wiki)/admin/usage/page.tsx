@@ -3,10 +3,9 @@
 import { Fragment, useState } from "react";
 import { useAuth } from "@/components/auth-provider";
 import { useRequireAccess, WikiTopbar } from "@/components/shell";
-import { ErrorBanner } from "@/components/ui/error-banner";
 import { Input } from "@/components/ui/input";
-import { Spinner } from "@/components/ui/spinner";
 import { Table, Tbody, Td, Th, Thead, Tr } from "@/components/ui/table";
+import { Loaded } from "@/components/ui/loaded";
 import { useResource } from "@/components/ui/use-resource";
 import type { HubUsage, UsageToday } from "@/lib/api";
 import { canSeeAdminArea } from "@/lib/permissions";
@@ -56,77 +55,73 @@ export default function UsagePage() {
             <Input label="To" type="date" value={to} onChange={(e) => setTo(e.target.value)} />
           </div>
 
-          {usageRes.status === "loading" ? (
-            <div className="flex justify-center py-12">
-              <Spinner className="h-8 w-8" />
-            </div>
-          ) : usageRes.status === "error" ? (
-            <ErrorBanner message={usageRes.error.message} />
-          ) : (
-            <div className="space-y-8">
-              <Today today={usageRes.data.today} />
+          <Loaded resource={usageRes}>
+            {(usage) => (
+              <div className="space-y-8">
+                <Today today={usage.today} />
 
-              <section>
-                <h2 className="mb-3 text-lg font-semibold text-fg">Hubs</h2>
-                <Table label="Usage per hub">
-                  <Thead>
-                    <Tr>
-                      <Th>Hub</Th>
-                      <Figures />
-                    </Tr>
-                  </Thead>
-                  <Tbody>
-                    {usageRes.data.hubs.map((hub) => (
-                      <Tr key={hub.hub_id}>
-                        <Td className="text-sm text-fg">{hub.name}</Td>
-                        <FigureCells figures={hub} />
-                      </Tr>
-                    ))}
-                  </Tbody>
-                </Table>
-              </section>
-
-              <section>
-                <h2 className="mb-3 text-lg font-semibold text-fg">People</h2>
-                {usageRes.data.people.length === 0 ? (
-                  <div className="rounded-lg border border-line bg-white py-12 text-center">
-                    <p className="text-sm text-fg-muted">No questions were asked in this period.</p>
-                  </div>
-                ) : (
-                  <Table label="Usage per person">
+                <section>
+                  <h2 className="mb-3 text-lg font-semibold text-fg">Hubs</h2>
+                  <Table label="Usage per hub">
                     <Thead>
                       <Tr>
-                        <Th>Person</Th>
-                        <Th>Email</Th>
                         <Th>Hub</Th>
                         <Figures />
                       </Tr>
                     </Thead>
                     <Tbody>
-                      {usageRes.data.people.map((person) => (
-                        <Fragment key={person.user_id}>
-                          <Tr>
-                            <Td className="text-sm font-medium text-fg">{person.name}</Td>
-                            <Td className="text-sm text-fg-muted">{person.email}</Td>
-                            <Td className="text-sm text-fg-muted">All hubs</Td>
-                            <FigureCells figures={person} />
-                          </Tr>
-                          {person.per_hub.map((hub) => (
-                            <Tr key={hub.hub_id}>
-                              <Td />
-                              <Td />
-                              <Td className="pl-6 text-sm text-fg-muted">{hub.name}</Td>
-                              <FigureCells figures={hub} />
-                            </Tr>
-                          ))}
-                        </Fragment>
+                      {usage.hubs.map((hub) => (
+                        <Tr key={hub.hub_id}>
+                          <Td className="text-sm text-fg">{hub.name}</Td>
+                          <FigureCells figures={hub} />
+                        </Tr>
                       ))}
                     </Tbody>
                   </Table>
-                )}
-              </section>
-            </div>
-          )}
+                </section>
+
+                <section>
+                  <h2 className="mb-3 text-lg font-semibold text-fg">People</h2>
+                  {usage.people.length === 0 ? (
+                    <div className="rounded-lg border border-line bg-white py-12 text-center">
+                      <p className="text-sm text-fg-muted">No questions were asked in this period.</p>
+                    </div>
+                  ) : (
+                    <Table label="Usage per person">
+                      <Thead>
+                        <Tr>
+                          <Th>Person</Th>
+                          <Th>Email</Th>
+                          <Th>Hub</Th>
+                          <Figures />
+                        </Tr>
+                      </Thead>
+                      <Tbody>
+                        {usage.people.map((person) => (
+                          <Fragment key={person.user_id}>
+                            <Tr>
+                              <Td className="text-sm font-medium text-fg">{person.name}</Td>
+                              <Td className="text-sm text-fg-muted">{person.email}</Td>
+                              <Td className="text-sm text-fg-muted">All hubs</Td>
+                              <FigureCells figures={person} />
+                            </Tr>
+                            {person.per_hub.map((hub) => (
+                              <Tr key={hub.hub_id}>
+                                <Td />
+                                <Td />
+                                <Td className="pl-6 text-sm text-fg-muted">{hub.name}</Td>
+                                <FigureCells figures={hub} />
+                              </Tr>
+                            ))}
+                          </Fragment>
+                        ))}
+                      </Tbody>
+                    </Table>
+                  )}
+                </section>
+              </div>
+            )}
+          </Loaded>
         </div>
       </main>
     </>
