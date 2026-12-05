@@ -1,7 +1,6 @@
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from functools import partial
-from uuid import UUID
 
 import uvicorn
 from fastapi import Depends, FastAPI, Request
@@ -30,6 +29,7 @@ from course_work.services import invitations as invitation_rules
 from course_work.services.ai.model_giver import ModelGiver
 from course_work.services.ai.providers import installation_providers
 from course_work.services.at_start import at_start
+from course_work.services.email_links import LinkNotValid
 from course_work.services.indexing_queue import IndexingQueueFull
 from course_work.services.lockouts import LockedOut, UnlockLinkNotValid
 from course_work.services.pages import NotFound, PageError
@@ -63,6 +63,13 @@ _INVITATION_REFUSALS = (
     (invitation_rules.InvitationNotFound, 404, None),
     (invitation_rules.EmailNotSent, 502, None),
     (invitation_rules.UserDeactivated, 409, "user_deactivated"),
+)
+
+# The security event and the `code` of each email link that cannot be used. Both are answered 410,
+# as an invitation link that cannot be accepted is.
+_LINK_REFUSALS = (
+    (ResetLinkNotValid, EventType.password_reset, "reset_link_not_valid"),
+    (UnlockLinkNotValid, EventType.unlock_link_used, "unlock_link_not_valid"),
 )
 
 
@@ -256,28 +263,19 @@ def create_app() -> FastAPI:
             content["user"] = UserBrief.model_validate(exc.user).model_dump(mode="json")
         return JSONResponse(status_code=status_code, content=content)
 
-    async def record_failed_link(request: Request, event_type: EventType, user_id: UUID | None) -> None:
+    @app.exception_handler(LinkNotValid)
+    async def link_not_valid_handler(request: Request, exc: LinkNotValid):
+        event_type, code = next((event, code) for refusal, event, code in _LINK_REFUSALS if isinstance(exc, refusal))
         # A link that cannot be used changed nothing, and its transaction rolls back: a failure of the user it was
         # emailed to, if it names one, kept in a session of its own.
         await record_alone(
             request.app.state.sessions,
             event_type,
-            actor_id=user_id,
-            target=user_id and (ObjectType.user, user_id),
+            actor_id=exc.user_id,
+            target=exc.user_id and (ObjectType.user, exc.user_id),
             outcome=Outcome.failure,
         )
-
-    @app.exception_handler(ResetLinkNotValid)
-    async def reset_link_not_valid_handler(request: Request, exc: ResetLinkNotValid):
-        # A reset link that cannot be used, answered as an invitation link that cannot be accepted is.
-        await record_failed_link(request, EventType.password_reset, exc.user_id)
-        return JSONResponse(status_code=410, content={"detail": str(exc), "code": "reset_link_not_valid"})
-
-    @app.exception_handler(UnlockLinkNotValid)
-    async def unlock_link_not_valid_handler(request: Request, exc: UnlockLinkNotValid):
-        # Answered as a reset link that cannot be used is.
-        await record_failed_link(request, EventType.unlock_link_used, exc.user_id)
-        return JSONResponse(status_code=410, content={"detail": str(exc), "code": "unlock_link_not_valid"})
+        return JSONResponse(status_code=410, content={"detail": str(exc), "code": code})
 
     @app.exception_handler(LockedOut)
     async def locked_out_handler(request: Request, exc: LockedOut):
