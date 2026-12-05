@@ -122,6 +122,20 @@ async def test_a_hub_administrator_lists_the_deletion_with_its_facts(client: Wik
     assert entry["restorable_until"] == as_json(deleted_at + RESTORABLE_FOR)
 
 
+async def test_the_deletions_are_listed_newest_first(client: WikiClient):
+    ctx = await hub_with_two_editors(client)
+    hub_id, admin, ann = ctx["hub_id"], ctx["tokens"]["admin"], ctx["tokens"]["ann"]
+    first = await create_page(client, ann, hub_id, "First")
+    second = await create_page(client, ann, hub_id, "Second")
+    third = await create_page(client, ann, hub_id, "Third")
+
+    for page_id in (second, first, third):
+        await delete_page(client, ann, hub_id, page_id)
+        client.clock.pass_(minutes=1)
+
+    assert [entry["id"] for entry in (await deleted_pages(client, admin, hub_id)).json()] == [third, first, second]
+
+
 async def test_restoring_brings_back_the_page_with_the_pages_under_it_their_versions_and_attachments(
     client: WikiClient,
 ):

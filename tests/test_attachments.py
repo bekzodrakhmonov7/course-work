@@ -10,7 +10,7 @@ import uuid
 from datetime import UTC, datetime
 
 import pytest
-from sqlalchemy import delete
+from sqlalchemy import delete, update
 from sqlalchemy.exc import IntegrityError
 
 from course_work.deps import attachment_limits
@@ -195,6 +195,22 @@ async def test_a_page_lists_its_own_attachments_only(wiki: Wiki):
     assert {a.id for a in listed} == {oolong.id, sencha.id}
     with pytest.raises(PageNotFound):
         await wiki.attachments.of_page(await add_hub(wiki), tea.id, every_version=True)
+
+
+async def test_a_page_lists_its_attachments_newest_first(wiki: Wiki):
+    tea = await wiki.pages.create(wiki.hub_id, wiki.author, "Tea")
+    oolong = await wiki.attachments.add(wiki.hub_id, tea.id, wiki.author, "oolong.txt", b"x")
+    sencha = await wiki.attachments.add(wiki.hub_id, tea.id, wiki.author, "sencha.txt", b"x")
+    # Oolong, added first, is the newer: what counts is when each was added, not the order of the rows.
+    added_on = {oolong.id: datetime(2026, 11, 2, tzinfo=UTC), sencha.id: datetime(2026, 11, 1, tzinfo=UTC)}
+    async with wiki.sessions() as session:
+        for attachment_id, added_at in added_on.items():
+            await session.execute(update(Attachment).where(Attachment.id == attachment_id).values(created_at=added_at))
+        await session.commit()
+
+    listed = await wiki.attachments.of_page(wiki.hub_id, tea.id, every_version=True)
+
+    assert [a.id for a in listed] == [oolong.id, sencha.id]
 
 
 # ---------- read ----------
