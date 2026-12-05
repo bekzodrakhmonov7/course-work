@@ -31,6 +31,9 @@
 
     uv run python -m evaluation.harness (leakage | records | injection) --run <name> --asked <ask run folder> ...
         the security suites (suites.py): each decides its criteria of Table 12 into a run folder of its own
+
+    uv run python -m evaluation.harness quotes --run <name> --asked <ask run folder, its passages read>
+        rates every answer by its shown quotes against the expected quotes (quotes_suite.py)
 """
 
 from __future__ import annotations
