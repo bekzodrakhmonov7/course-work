@@ -56,7 +56,7 @@ export function applyChatEvent(state: ChatSessionState, event: ChatEvent): ChatS
     case "submit": {
       const content = event.content.trim();
       if (!content || isBusy(state.status)) return state;
-      const base = { session_id: "", sources: null, created_at: event.at, updated_at: event.at };
+      const base = { session_id: "", sources: null, parts: null, grounded: null, model: null, created_at: event.at, updated_at: event.at };
       const user: ChatMessagePublic = { ...base, id: event.id, role: "user", content };
       const answer: ChatMessagePublic = { ...base, id: answerIdFor(event.id), role: "assistant", content: "" };
       return { messages: [...state.messages, user, answer], streamingId: answer.id, status: "streaming", error: null, errorLocation: null };

@@ -49,6 +49,7 @@ function readingAs(role: HubRole, opened: "Dept" | "Budget", { archived = false 
     created_by_id: ann.id,
     created_at: "2026-11-19T09:00:00Z",
     updated_at: "2026-11-19T09:00:00Z",
+    index_status: null,
     is_image: false,
     is_searchable: true,
     version_count: 1,

@@ -13,7 +13,10 @@ const QUOTE: Quote = {
   source_type: "page",
   attachment_id: null,
   number: 1,
+  version_id: null,
   version: 2,
+  outdated: false,
+  gone: null,
 };
 const HISTORY: ChatMessagePublic = {
   id: "msg-1",
@@ -21,6 +24,9 @@ const HISTORY: ChatMessagePublic = {
   role: "user",
   content: "Earlier question",
   sources: null,
+  parts: null,
+  grounded: null,
+  model: null,
   created_at: AT,
   updated_at: AT,
 };

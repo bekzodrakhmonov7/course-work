@@ -280,6 +280,10 @@ export function fakeChatSource(overrides: Partial<ChatSource> = {}): ChatSource 
     content: "",
     title: "Page",
     number: 1,
+    version_id: null,
+    version: null,
+    outdated: false,
+    gone: null,
     ...overrides,
   };
 }
@@ -357,6 +361,8 @@ export function fakePage(overrides: Partial<PagePublic> = {}): PagePublic {
     attachments: [],
     latest_version_number: latest,
     current_version_number: latest,
+    index_status: null,
+    rejection: null,
     ...overrides,
   };
 }
@@ -372,6 +378,7 @@ export function fakeVersion(overrides: Partial<PageVersionPublic> = {}): PageVer
     created_by: null,
     is_latest: true,
     created_at: now(),
+    index_status: null,
     ...overrides,
   };
 }
@@ -478,6 +485,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         uploaded_by_name: null,
         created_at: attachment.created_at,
         is_current: true,
+        index_status: null,
       },
     ]);
   const bytesOf = (attachment: AttachmentPublic, versionNumber: number): Blob =>
@@ -767,7 +775,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         const { content, ...rest } = payload;
         Object.assign(target, rest);
         // Only a change of the text writes a version; a rename or a move does not.
-        if (content !== undefined && content !== target.content) appendVersion(target, content);
+        if (content != null && content !== target.content) appendVersion(target, content);
         else target.updated_at = now();
         return target;
       },
@@ -862,6 +870,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
           uploaded_by_name: state.currentUser ? displayName(state.currentUser) : null,
           created_at: at,
           is_current: true,
+          index_status: null,
         });
         // A name the page has takes a new version.
         const named = state.attachments.find((a) => a.page_id === target.id && a.filename === file.name);
@@ -894,6 +903,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
           is_searchable: !contentType.startsWith("image/"),
           version_count: 1,
           current_version_number: 1,
+          index_status: null,
         };
         state.attachments.push(created);
         target.attachments.push(created);
@@ -1089,6 +1099,9 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
             role: "user",
             content: payload.content,
             sources: null,
+            parts: null,
+            grounded: null,
+            model: null,
             created_at: now(),
             updated_at: now(),
           });
