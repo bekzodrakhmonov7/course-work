@@ -17,10 +17,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from course_work.models import Hub, ModelPolicy
 from course_work.services.ai.factory import Use
 from course_work.services.ai.model_giver import ModelRefused
+from tests.answers import ask_in_hub
 from tests.api import add_system_administrator, add_user, auth_header, run_the_worker, security_events, signed_in, time_passes, token_of
 from tests.fakes import FakeProviders
 from tests.hubs import HubOverHttp, archive_and_bring_back, create_hub, hub_with_editor
-from tests.test_every_model_is_asked_of_one_module import ask
 
 # ---------- the module ----------
 
@@ -133,7 +133,7 @@ async def test_a_hub_created_under_any_configured_provider_with_a_cloud_embeddin
     await hub.create("Oolong is steeped at 90 degrees")
     await run_the_worker(client)
 
-    events = await ask(client, hub, "How hot is oolong steeped?")
+    events = await ask_in_hub(client, hub, "How hot is oolong steeped?")
 
     read = (await _models(hub)).json()
     assert (read["policy"], read["embedding_model"], read["answering_model"]) == (
@@ -160,7 +160,7 @@ async def test_a_hub_created_with_no_policy_named_is_local_only_with_the_default
     await hub.save(page_id, "Sencha is steeped at 70 degrees")
     await run_the_worker(client)
 
-    events = await ask(client, hub, "How hot is sencha steeped?")
+    events = await ask_in_hub(client, hub, "How hot is sencha steeped?")
 
     assert [e["type"] for e in events] == ["sentence", "done"]
     assert "Sencha is steeped at 70 degrees" in client.providers.local.scan.asked
@@ -293,10 +293,10 @@ async def test_under_any_configured_provider_with_a_cloud_answering_model_the_ne
     hub = await hub_with_editor(client, policy="any_configured_provider")
     await hub.create("Oolong is steeped at 90 degrees")
     await run_the_worker(client)
-    await ask(client, hub, "Before?")
+    await ask_in_hub(client, hub, "Before?")
 
     changed = await _change(hub, answering_model=CLOUD_ANSWERING)
-    events = await ask(client, hub, "After?")
+    events = await ask_in_hub(client, hub, "After?")
 
     assert changed.status_code == 200, changed.text
     assert (changed.json()["policy"], changed.json()["answering_model"]) == (
@@ -373,8 +373,8 @@ async def test_a_hub_following_the_default_answers_by_a_new_default_and_one_that
     assert (chosen.status_code, chosen.json()["answering_model"]) == (200, LOCAL_ANSWERING_BY_NAME)
 
     client.providers.make_default_answering_model("cloud", "cloud-answering")
-    await ask(client, following, "Following?")
-    await ask(client, by_name, "By name?")
+    await ask_in_hub(client, following, "Following?")
+    await ask_in_hub(client, by_name, "By name?")
 
     assert (await _models(following)).json()["answering_model"] == {**CLOUD_ANSWERING, "installation_default": True}
     read = (await _models(by_name)).json()
@@ -418,7 +418,7 @@ async def test_a_local_only_hub_whose_row_names_a_cloud_model_is_refused_by_the_
     await run_the_worker(client)
     await _write_past_the_routes(client, hub, answering_provider="cloud", answering_model="cloud-answering")
 
-    events = await ask(client, hub, "Oolong?")
+    events = await ask_in_hub(client, hub, "Oolong?")
 
     assert [e["type"] for e in events] == ["error"]
 

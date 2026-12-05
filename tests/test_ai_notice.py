@@ -16,7 +16,7 @@ from tests.ai_notice import ACKNOWLEDGE, NOTICE, acknowledge, acknowledgments, v
 from tests.api import WikiClient, auth_header, run_the_worker, time_passes
 from tests.chat import add_indexed_page, ask, sse_events, start_session
 from tests.hubs import add_member
-from tests.test_question_records import records
+from tests.question_records import records
 
 # A version past the notice's, as if its wording were changed.
 NEXT = ai_notice.VERSION + 1

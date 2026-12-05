@@ -17,10 +17,10 @@ import pytest
 
 from course_work.models import Hub as HubRow, ModelPolicy
 from course_work.services.rag.ai_retrieval import unmarked
+from tests.answers import ask_in_hub
 from tests.api import run_the_worker, time_passes
 from tests.fakes import FakeProviders
 from tests.hubs import archive_and_bring_back, hub_with_editor
-from tests.test_every_model_is_asked_of_one_module import ask
 
 CLOUD_EMBEDDING = {"provider": "cloud", "name": "cloud-embedding"}
 UNAVAILABLE = "The hub's search is unavailable: a system administrator can restore it"
@@ -108,7 +108,7 @@ async def test_with_its_model_no_longer_in_the_configuration_the_hub_refuses_a_q
     client.providers.restore()
 
     assert refused == ((403, UNAVAILABLE), (403, UNAVAILABLE))
-    assert [e["type"] for e in await ask(client, hub, "Oolong?")] == ["sentence", "done"]
+    assert [e["type"] for e in await ask_in_hub(client, hub, "Oolong?")] == ["sentence", "done"]
 
 
 async def test_every_member_reads_on_the_hub_whether_it_is_without_its_embedding_model_until_it_is_back(client):
@@ -142,7 +142,7 @@ async def test_an_answer_that_is_arriving_stops_with_the_sentence_when_the_hub_l
 
 async def test_its_chat_sessions_are_still_read_renamed_and_deleted(client):
     hub = await _tea(client)
-    assert [e["type"] for e in await ask(client, hub, "Oolong?")] == ["sentence", "done"]
+    assert [e["type"] for e in await ask_in_hub(client, hub, "Oolong?")] == ["sentence", "done"]
     listed = await client.get("/chat/sessions", headers=hub.viewer, params={"hub_id": hub.id})
     asked_in = next(s["id"] for s in listed.json() if s["id"] != hub.session_id)
     await _switch(hub, "off")
@@ -211,7 +211,7 @@ async def test_once_its_provider_is_switched_on_the_waiting_passages_are_indexed
     await _switch(hub, "on")
     await time_passes(client, hours=2)
     await run_the_worker(client)
-    events = await ask(client, hub, "How hot is sencha steeped?")
+    events = await ask_in_hub(client, hub, "How hot is sencha steeped?")
 
     assert {"Sencha is steeped at 70 degrees", "darjeeling"} <= set(client.providers.cloud.embedding.received)
     # Scanned once, when it could be indexed: the attempts while it waited asked no scan.
@@ -235,7 +235,7 @@ async def test_once_its_model_is_back_in_the_configuration_the_waiting_passages_
 
     assert "Sencha is steeped at 70 degrees" in client.providers.cloud.embedding.received
     assert "Sencha is steeped at 70 degrees" not in client.providers.local.embedding.received
-    assert [e["type"] for e in await ask(client, hub, "Sencha?")] == ["sentence", "done"]
+    assert [e["type"] for e in await ask_in_hub(client, hub, "Sencha?")] == ["sentence", "done"]
     assert (await hub.page(hub.page_id, hub.viewer))["content"] == "Sencha is steeped at 70 degrees"
 
 
@@ -302,7 +302,7 @@ async def test_a_page_saved_meanwhile_answers_from_its_previous_version_until_th
     assert (await hub.page(hub.page_id, hub.viewer))["content"] == "Oolong is steeped at 90 degrees"
 
     client.providers.restore()
-    await ask(client, hub, "How hot is it steeped?")
+    await ask_in_hub(client, hub, "How hot is it steeped?")
 
     prompt = unmarked("\n".join(client.providers.local.answering.received))
     assert "Oolong is steeped at 90 degrees" in prompt

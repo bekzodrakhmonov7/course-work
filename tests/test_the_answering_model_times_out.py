@@ -13,8 +13,8 @@ import pytest
 from course_work.config import Settings, get_settings
 from tests.api import WikiClient, add_first_system_administrator, auth_header, login
 from tests.chat import add_indexed_page, sse_events, start_session
+from tests.question_records import records
 from tests.test_model_label import LOCAL_LABEL
-from tests.test_question_records import records
 
 TIMED_OUT = "The AI model did not respond in time. Please try again."
 

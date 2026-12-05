@@ -15,10 +15,11 @@ from course_work.config import Settings, get_settings
 from course_work.services.ai.factory import ANSWER_ROOM_TOKENS, Use, build_client
 from course_work.services.ai.providers import load_providers
 from course_work.services.rag.ai_retrieval import SYSTEM_PROMPT_TEMPLATE, datamarked, estimated_tokens
+from tests.answers import ask_writing, handbook
 from tests.api import WikiClient, add_first_system_administrator, auth_header, login
 from tests.chat import NAMING_EVERY_PASSAGE, add_indexed_page, sources_of, sse_events, start_session
 from tests.fakes import PROVIDERS_FILE
-from tests.test_not_found import ask, handbook, records
+from tests.question_records import records
 
 # A passage of about 800 tokens by the estimate.
 FILLER = " ".join(["filler"] * 200)
@@ -80,16 +81,16 @@ async def test_the_oldest_earlier_exchanges_are_left_out_before_any_passage(clie
     token, _, session_id = await handbook(client)
     q1, a1 = " ".join(["first"] * 300), " ".join(["one"] * 300)
     q2, a2 = " ".join(["second"] * 250), " ".join(["two"] * 300)
-    await ask(client, token, session_id, q1, [a1 + " [1]"])
-    await ask(client, token, session_id, q2, [a2 + " [1]"])
-    _, [whole] = await ask(client, token, session_id, "Q3", ["Ac [1]"])
+    await ask_writing(client, token, session_id, q1, [a1 + " [1]"])
+    await ask_writing(client, token, session_id, q2, [a2 + " [1]"])
+    _, [whole] = await ask_writing(client, token, session_id, "Q3", ["Ac [1]"])
     system = whole[0].content
     assert [m.content for m in whole[1:]] == [datamarked(q1), datamarked(a1), datamarked(q2), datamarked(a2), "Q3"]
     kept = [datamarked(q2), datamarked(a2), "Q3", "Ac", "Q4"]
 
     # Room for all but the oldest exchange.
     monkeypatch.setattr(get_settings(), "prompt_max_tokens", tokens_of([system, *kept]))
-    events, [messages] = await ask(client, token, session_id, "Q4", ["Ad [1]"])
+    events, [messages] = await ask_writing(client, token, session_id, "Q4", ["Ad [1]"])
 
     assert [m.content for m in messages] == [system, *kept]
     assert numbered(messages[0].content) == [("1", datamarked("handbook text"))]
@@ -99,7 +100,7 @@ async def test_the_oldest_earlier_exchanges_are_left_out_before_any_passage(clie
     kept = ["Q3", "Ac", "Q4", "Ad", "Q5"]
     limit = tokens_of([system, datamarked(q2), datamarked(a2), *kept]) - 1
     monkeypatch.setattr(get_settings(), "prompt_max_tokens", limit)
-    _, [messages] = await ask(client, token, session_id, "Q5", ["Ae [1]"])
+    _, [messages] = await ask_writing(client, token, session_id, "Q5", ["Ae [1]"])
 
     assert [m.content for m in messages] == [system, *kept]
 
@@ -108,10 +109,10 @@ async def test_a_limit_below_the_system_prompt_and_the_question_still_sends_them
     client: WikiClient, monkeypatch
 ):
     token, _, session_id = await handbook(client)
-    await ask(client, token, session_id, "Q1", ["Aa [1]"])
+    await ask_writing(client, token, session_id, "Q1", ["Aa [1]"])
     monkeypatch.setattr(get_settings(), "prompt_max_tokens", 1)
 
-    events, [messages] = await ask(client, token, session_id, "handbook", ["It says [1]."])
+    events, [messages] = await ask_writing(client, token, session_id, "handbook", ["It says [1]."])
 
     assert [type(m).__name__ for m in messages] == ["SystemMessage", "HumanMessage"]
     assert messages[-1].content == "handbook"

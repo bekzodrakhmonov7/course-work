@@ -11,12 +11,11 @@ from uuid import UUID
 
 import pytest
 
-from course_work.services.question_records import remove_past_their_time
 from tests.ai_notice import acknowledge, acknowledgments, viewer_in_a_hub
 from tests.api import WikiClient, add_first_system_administrator, add_user, auth_header, login, time_passes
 from tests.chat import add_indexed_page, ask, start_session
 from tests.hubs import add_member, archive, create_hub, remove_member
-from tests.test_question_records import records
+from tests.question_records import ask_in_the_past, records, run_the_removal
 
 PERIOD = "/admin/question-records-period"
 
@@ -73,18 +72,6 @@ async def test_a_record_is_kept_for_the_period_in_force_when_it_is_made_and_a_la
     first, second = await records(client)
     assert first.kept_until == first_asked_at + timedelta(days=365)
     assert second.kept_until == first_asked_at + timedelta(days=1 + 7)
-
-
-def ask_in_the_past(client: WikiClient) -> None:
-    """Move the wiki's clock years back: the database removes a record only once its time has passed by its own clock
-    (ADR-0018), so a test that sees one removed asks it long ago."""
-    client.clock.pass_(days=-3 * 365)
-
-
-async def run_the_removal(client: WikiClient) -> None:
-    """What the worker does every hour of its own accord, at the test's clock."""
-    async with client.sessions() as session:
-        await remove_past_their_time(session, client.clock())
 
 
 async def test_the_worker_removes_a_record_once_its_time_has_passed_and_nothing_removes_it_before(

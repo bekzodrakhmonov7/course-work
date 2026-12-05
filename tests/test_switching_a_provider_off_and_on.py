@@ -15,12 +15,12 @@ from course_work.models import Hub, ModelPolicy, SwitchedOffProvider
 from course_work.services.ai.factory import Use
 from course_work.services.ai.model_giver import ModelRefused
 from course_work.services.search_index import EMBEDDING_BATCH, SCAN_BATCH
+from tests.answers import ask_in_hub
 from tests.api import run_the_worker, time_passes, token_of
 from tests.fakes import FakeProviders
 from tests.hubs import HubOverHttp, create_hub, hub_with_editor
 from tests.test_a_hub_without_its_embedding_model import UNAVAILABLE, _refusals, _switch, _tea
 from tests.test_a_hubs_model_policy import _change, _models, _records
-from tests.test_every_model_is_asked_of_one_module import ask
 
 # ---------- the module ----------
 
@@ -331,7 +331,7 @@ async def test_switching_off_while_a_large_attachment_is_indexed_sends_no_furthe
     await _switch(hub, "on")
     await time_passes(client, hours=2)
     await run_the_worker(client)
-    events = await ask(client, hub, texts[-1])
+    events = await ask_in_hub(client, hub, texts[-1])
 
     assert {"Sencha is steeped at 70 degrees", *texts} <= set(embedding.received[before + len(in_flight) :])
     assert [e["type"] for e in events] == ["sentence", "done"]

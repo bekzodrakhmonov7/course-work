@@ -8,10 +8,10 @@ The wiki over HTTP has the fake registry of tests/providers.toml, an on-premises
 from sqlalchemy import update
 
 from course_work.models import Hub as HubRow
+from tests.answers import ask_in_hub
 from tests.api import run_the_worker
 from tests.hubs import hub_with_editor
-from tests.test_every_model_is_asked_of_one_module import ask
-from tests.test_question_records import records
+from tests.question_records import records
 
 
 async def test_the_answer_stream_is_sent_uncached_and_unbuffered(client):
@@ -42,7 +42,7 @@ async def test_a_hub_whose_answering_model_is_not_given_says_so_and_asks_no_mode
         await session.commit()
     asked_before = list(client.providers.local.answering.received)
 
-    events = await ask(client, hub, "oolong")
+    events = await ask_in_hub(client, hub, "oolong")
 
     assert events == [
         {

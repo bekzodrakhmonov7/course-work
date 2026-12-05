@@ -7,7 +7,6 @@ of tests/providers.toml, an on-premises provider "local" and a cloud provider "c
 are given; the worker is the wiki's second process, which the test steps itself.
 """
 
-import json
 
 from sqlalchemy import select
 
@@ -15,23 +14,13 @@ from course_work.models import Hub as HubRow, PageChunk
 from course_work.services.ai.factory import Use
 from course_work.services.ai.model_giver import ModelGiver
 from course_work.services.ai.providers import load_providers
-from tests.api import WikiClient, run_the_worker
+from tests.answers import ask_in_hub
+from tests.api import run_the_worker
 from tests.fakes import PROVIDERS_FILE
-from tests.hubs import HubOverHttp, hub_with_editor
+from tests.hubs import hub_with_editor
 from tests.indexing import OOLONG_PDF
 
 CLOUD_EMBEDDING = {"provider": "cloud", "name": "cloud-embedding"}
-
-
-async def ask(client: WikiClient, hub: HubOverHttp, question: str) -> list[dict]:
-    """Ask in a new chat session of the hub's viewer; the events of the answer."""
-    started = await client.post("/chat/sessions", headers=hub.viewer, json={"hub_id": hub.id})
-    assert started.status_code == 201, started.text
-    answered = await client.post(
-        f"/chat/sessions/{started.json()['id']}/messages", headers=hub.viewer, json={"content": question}
-    )
-    assert answered.status_code == 200, answered.text
-    return [json.loads(line[len("data: "):]) for line in answered.text.splitlines() if line.startswith("data: ")]
 
 
 # ---------- the module ----------
@@ -67,7 +56,7 @@ async def test_a_question_a_save_and_a_scan_in_any_hub_reach_only_the_on_premise
     await hub.upload(page_id, "notes.pdf", OOLONG_PDF)
     await run_the_worker(client)
 
-    events = await ask(client, hub, "How hot is oolong steeped?")
+    events = await ask_in_hub(client, hub, "How hot is oolong steeped?")
 
     assert [e["type"] for e in events] == ["sentence", "done"]
     local = client.providers.local
@@ -103,7 +92,7 @@ async def test_with_the_answering_model_failing_the_person_is_shown_an_error_and
     await run_the_worker(client)
     client.providers.local.answering.fail = True
 
-    events = await ask(client, hub, "oolong")
+    events = await ask_in_hub(client, hub, "oolong")
 
     # No answer began, so no sources were sent.
     assert [e["type"] for e in events] == ["error"]

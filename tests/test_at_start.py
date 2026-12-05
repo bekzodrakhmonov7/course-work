@@ -15,12 +15,12 @@ from contextlib import asynccontextmanager
 from course_work.main import create_app
 from course_work.services.at_start import at_start
 from tests.accounts import sessions_as
+from tests.answers import ask_in_hub
 from tests.api import run_the_worker, token_of
 from tests.fakes import FakeProviders
 from tests.hubs import HubOverHttp, create_hub, hub_with_editor
 from tests.test_a_hub_without_its_embedding_model import UNAVAILABLE, _refusals, _tea
 from tests.test_a_hubs_model_policy import _change, _models, _records
-from tests.test_every_model_is_asked_of_one_module import ask
 
 CLOUD_ANSWERING = {"provider": "cloud", "name": "cloud-answering"}
 CLOUD_EMBEDDING = {"provider": "cloud", "name": "cloud-embedding"}
@@ -77,7 +77,7 @@ async def test_a_hub_whose_answering_model_left_the_configuration_answers_by_the
             "installation_default": True,
         }
     sent = list(client.providers.cloud.received)
-    events = await ask(client, tea, "Oolong?")
+    events = await ask_in_hub(client, tea, "Oolong?")
     assert [e["type"] for e in events] == ["sentence", "done"]
     assert "Oolong?" in "\n".join(client.providers.local.answering.received)
     assert client.providers.cloud.received == sent
@@ -168,7 +168,7 @@ async def test_the_wiki_starts_with_a_warning_while_a_hub_is_indexed_by_a_model_
 
     client.providers.restore()
     await at_start(sessions_as(client.sessions, "api"), client.providers.model_giver, client.clock)
-    assert [e["type"] for e in await ask(client, hub, "Oolong?")] == ["sentence", "done"]
+    assert [e["type"] for e in await ask_in_hub(client, hub, "Oolong?")] == ["sentence", "done"]
 
 
 async def test_a_start_with_every_embedding_model_in_the_configuration_warns_of_nothing(client, caplog):

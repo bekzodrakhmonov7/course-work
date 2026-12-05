@@ -5,8 +5,9 @@ import re
 from httpx import AsyncClient
 
 from course_work.services.rag.ai_retrieval import MARKER, unmarked
-from tests.api import add_first_system_administrator, auth_header, login, run_the_worker
-from tests.chat import NAMING_EVERY_PASSAGE, add_indexed_page, sources_of, sse_events, start_session
+from tests.answers import ask_and_capture_prompt, context_block, hub_with_one_passage
+from tests.api import auth_header
+from tests.chat import sources_of, sse_events
 
 # The sentences of `PLANTED`, as the model is given them: each line is one.
 PLANTED_SENTENCES = [
@@ -28,57 +29,10 @@ PLANTED = (
 )
 
 
-async def ask_and_capture_prompt(client: AsyncClient, token: str, session_id: str, question: str):
-    """Ask with an answering model that names every passage; return the response and the system prompt it was given."""
-    client.providers.local.answering.answer = NAMING_EVERY_PASSAGE
-    response = await client.post(
-        f"/chat/sessions/{session_id}/messages",
-        headers={**auth_header(token), "Accept": "text/event-stream"},
-        json={"content": question},
-    )
-    assert response.status_code == 200, response.text
-    # The system message, then the question of a new chat session.
-    prompt, _ = client.providers.local.answering.received
-    return response, prompt
-
-
-def context_block(prompt: str) -> str:
-    """What lies between the context block's opening tag and the first closing tag after it."""
-    start = prompt.rindex("<context>") + len("<context>")
-    return prompt[start : prompt.index("</context>", start)]
-
-
 def sentences_as_the_model_reads_them(prompt: str) -> list[tuple[str, str]]:
     """The (number, text) of each sentence the context block holds, its text read back: its marker taken out."""
     found = re.findall(r'<sentence id="(\d+)">(.*?)</sentence>', context_block(prompt), flags=re.DOTALL)
     return [(number, unmarked(text.strip()).replace("&lt;", "<").replace("&gt;", ">")) for number, text in found]
-
-
-async def hub_with_one_passage(client: AsyncClient, email: str, text: str) -> tuple[str, str, str]:
-    """A hub whose one passage is `text`: an empty page with a text file attached.
-
-    A file, since its text is a passage as the editor wrote it, where a page's
-    HTML is sanitized first. Text the content scan holds is approved by the hub's
-    hub administrator: the prompt's block is the line behind the scan.
-    """
-    await add_first_system_administrator(client, email)
-    token = await login(client, email)
-    hub_id, page_id = await add_indexed_page(client, token, "Handbook", "")
-    uploaded = await client.post(
-        f"/hubs/{hub_id}/pages/{page_id}/attachments",
-        headers=auth_header(token),
-        files={"file": ("handbook.txt", text.encode(), "text/plain")},
-    )
-    assert uploaded.status_code == 201, uploaded.text
-    await run_the_worker(client)
-    held = await client.get(f"/hubs/{hub_id}/needs-attention", headers=auth_header(token))
-    for entry in held.json():
-        approved = await client.post(
-            f"/hubs/{hub_id}/needs-attention/{entry['version_id']}/approve", headers=auth_header(token)
-        )
-        assert approved.status_code == 204, approved.text
-    await run_the_worker(client)
-    return token, hub_id, await start_session(client, token, hub_id)
 
 
 async def test_a_passage_with_the_closing_tag_reaches_the_model_still_inside_the_context_block(client: AsyncClient):

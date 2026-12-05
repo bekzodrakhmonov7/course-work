@@ -11,8 +11,8 @@ from pydantic import ValidationError
 
 from course_work.config import Settings, get_settings
 from course_work.services.rag.ai_retrieval import datamarked
+from tests.answers import NOT_FOUND_SENTENCE, ask_writing, below_the_relevance_limit, handbook
 from tests.api import WikiClient, auth_header
-from tests.test_not_found import SENTENCE, ask, below_the_relevance_limit, handbook
 
 
 def sent(messages) -> list[tuple[str, str]]:
@@ -22,17 +22,17 @@ def sent(messages) -> list[tuple[str, str]]:
 
 async def test_after_four_exchanges_the_model_receives_the_last_three_and_the_question_asked_now(client: WikiClient):
     token, _, session_id = await handbook(client)
-    await ask(client, token, session_id, "Q1", ["Aa [1]."])
-    await ask(client, token, session_id, "What about holidays?", ["Nothing of holidays."])
-    await ask(client, token, session_id, "Q3", ["Ac [1]."])
-    await ask(client, token, session_id, "Q4", ["Ad [1]."])
+    await ask_writing(client, token, session_id, "Q1", ["Aa [1]."])
+    await ask_writing(client, token, session_id, "What about holidays?", ["Nothing of holidays."])
+    await ask_writing(client, token, session_id, "Q3", ["Ac [1]."])
+    await ask_writing(client, token, session_id, "Q4", ["Ad [1]."])
 
-    _, [messages] = await ask(client, token, session_id, "Q5", ["Ae [1]."])
+    _, [messages] = await ask_writing(client, token, session_id, "Q5", ["Ae [1]."])
 
     assert type(messages[0]).__name__ == "SystemMessage"
     assert sent(messages) == [
         ("HumanMessage", datamarked("What about holidays?")),
-        ("AIMessage", datamarked(SENTENCE)),
+        ("AIMessage", datamarked(NOT_FOUND_SENTENCE)),
         ("HumanMessage", "Q3"),
         ("AIMessage", "Ac."),
         ("HumanMessage", "Q4"),
@@ -43,7 +43,7 @@ async def test_after_four_exchanges_the_model_receives_the_last_three_and_the_qu
 
 async def test_a_question_with_no_answer_stored_after_it_is_never_sent_again(client: WikiClient):
     token, _, session_id = await handbook(client)
-    await ask(client, token, session_id, "Q1", ["Aa [1]."])
+    await ask_writing(client, token, session_id, "Q1", ["Aa [1]."])
 
     async def fail(messages):
         raise ConnectionError("the answering model is unavailable")
@@ -53,7 +53,7 @@ async def test_a_question_with_no_answer_stored_after_it_is_never_sent_again(cli
     resp = await client.post(f"/chat/sessions/{session_id}/messages", headers=auth_header(token), json={"content": "Q2"})
     assert "error" in resp.text
 
-    _, [messages] = await ask(client, token, session_id, "Q3", ["Ac [1]."])
+    _, [messages] = await ask_writing(client, token, session_id, "Q3", ["Ac [1]."])
 
     assert sent(messages) == [("HumanMessage", "Q1"), ("AIMessage", "Aa."), ("HumanMessage", "Q3")]
 
@@ -68,10 +68,10 @@ async def test_a_question_with_no_answer_stored_after_it_is_never_sent_again(cli
 async def test_the_number_of_exchanges_sent_is_a_setting(client: WikiClient, monkeypatch, exchanges, expected):
     monkeypatch.setattr(get_settings(), "chat_exchanges_sent", exchanges)
     token, _, session_id = await handbook(client)
-    await ask(client, token, session_id, "Q1", ["Aa [1]."])
-    await ask(client, token, session_id, "Q2", ["Ab [1]."])
+    await ask_writing(client, token, session_id, "Q1", ["Aa [1]."])
+    await ask_writing(client, token, session_id, "Q2", ["Ab [1]."])
 
-    _, [messages] = await ask(client, token, session_id, "Q3", ["Ac [1]."])
+    _, [messages] = await ask_writing(client, token, session_id, "Q3", ["Ac [1]."])
 
     assert sent(messages) == expected
 
@@ -93,20 +93,20 @@ async def test_the_relevance_limit_counts_every_message_of_the_session_not_the_e
 ):
     monkeypatch.setattr(get_settings(), "chat_exchanges_sent", 0)
     token, _, session_id = await handbook(client)
-    await ask(client, token, session_id, "handbook text", ["It is a handbook."])
+    await ask_writing(client, token, session_id, "handbook text", ["It is a handbook."])
     below_the_relevance_limit(client)
 
-    _, given = await ask(client, token, session_id, "What about holidays?", ["Nothing of holidays."])
+    _, given = await ask_writing(client, token, session_id, "What about holidays?", ["Nothing of holidays."])
 
     assert len(given) == 1  # not the session's first question, though nothing earlier is sent
 
 
 async def test_the_search_receives_only_the_question_asked_now(client: WikiClient):
     token, _, session_id = await handbook(client)
-    await ask(client, token, session_id, "Q1", ["Aa [1]."])
+    await ask_writing(client, token, session_id, "Q1", ["Aa [1]."])
     embedding = client.providers.local.embedding
     embedding.received.clear()
 
-    await ask(client, token, session_id, "Q2", ["Ab [1]."])
+    await ask_writing(client, token, session_id, "Q2", ["Ab [1]."])
 
     assert embedding.received == ["Q2"]

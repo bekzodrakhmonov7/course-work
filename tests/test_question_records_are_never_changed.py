@@ -11,7 +11,7 @@ from sqlalchemy.exc import DBAPIError
 
 from tests.api import WikiClient, add_first_system_administrator, login
 from tests.chat import add_indexed_page, ask, start_session
-from tests.test_question_records import records
+from tests.question_records import records
 
 
 async def _a_record(client: WikiClient) -> None:
