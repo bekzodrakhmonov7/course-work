@@ -128,6 +128,9 @@ function renderChat({
     role,
     content,
     sources: null,
+    parts: null,
+    grounded: null,
+    model: null,
     created_at: "",
     updated_at: "",
   });
@@ -169,6 +172,8 @@ function showStoredBefore(content: string, sources: ChatSource[] = []) {
     content,
     sources,
     grounded: sources.length > 0,
+    parts: null,
+    model: null,
     created_at: "",
     updated_at: "",
   };
@@ -572,6 +577,8 @@ describe("ChatScreen", () => {
         content: "",
         sources: null,
         parts,
+        grounded: null,
+        model: null,
         created_at: "",
         updated_at: "",
       });
@@ -625,6 +632,9 @@ describe("ChatScreen", () => {
       role: "assistant",
       content,
       sources: null,
+      parts: null,
+      grounded: null,
+      model: null,
       created_at: "",
       updated_at: "",
     });

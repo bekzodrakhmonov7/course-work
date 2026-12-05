@@ -39,8 +39,8 @@ const usage: Usage = {
     hub_daily_tokens: 2000000,
     resets_at: "2026-11-23T00:00:00Z",
     hubs: [
-      { id: "tea", name: "Tea", tokens: 1500000 },
-      { id: "coffee", name: "Coffee", tokens: 0 },
+      { id: "tea", name: "Tea", email: null, tokens: 1500000 },
+      { id: "coffee", name: "Coffee", email: null, tokens: 0 },
     ],
     people: [{ id: "ann", name: "Ann", email: "ann@example.com", tokens: 190000 }],
   },
