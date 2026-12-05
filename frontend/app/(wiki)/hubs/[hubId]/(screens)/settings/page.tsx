@@ -5,25 +5,23 @@ import { useRouter, useParams } from "next/navigation";
 import Link from "next/link";
 import { useAuth } from "@/components/auth-provider";
 import { canSeeAdminArea } from "@/lib/permissions";
-import {
-  useActiveHub,
-  useApiClient,
-  useHubs,
-  WikiTopbar,
-} from "@/components/shell";
+import { adminHref, adminScreen } from "@/lib/screens";
+import { HubScreenFrame, useActiveHub, useApiClient, useHubs } from "@/components/shell";
 import { Button } from "@/components/ui/button";
 import { FormModal } from "@/components/ui/form-modal";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
-import { Spinner } from "@/components/ui/spinner";
 import { Icon } from "@/components/ui/icon";
-import { ErrorBanner } from "@/components/ui/error-banner";
+import { Loaded } from "@/components/ui/loaded";
 import { Table, Thead, Tbody, Tr, Th, Td } from "@/components/ui/table";
 import { useResource } from "@/components/ui/use-resource";
 import type { HubMemberPublic, HubMembershipAssignPayload, HubRole } from "@/lib/api";
 import { userOption, type UserOption } from "@/lib/user-options";
 import { formatDate } from "@/lib/utils";
 import { ModelsSection } from "./models-section";
+
+/** Where a system administrator archives the hub or brings it back. */
+const HUB_DIRECTORY = adminScreen("hubs");
 
 const ROLE_OPTIONS: { value: HubRole; label: string }[] = [
   { value: "viewer", label: "Viewer" },
@@ -69,12 +67,10 @@ export default function HubSettingsPage() {
 
   return (
     <>
-      <WikiTopbar
-        breadcrumbs={[
-          { label: hub.name, href: `/hubs/${hubId}` },
-          { label: "Settings" },
-        ]}
-        actions={
+      <HubScreenFrame
+        segment="settings"
+        intro={hub.name}
+        topbarActions={
           <Button
             variant="ghost"
             size="sm"
@@ -85,31 +81,17 @@ export default function HubSettingsPage() {
             Back to hub
           </Button>
         }
-      />
-      <main className="flex-1 overflow-y-auto px-6 py-6">
-        <div className="mx-auto max-w-5xl space-y-6">
-          {members.status === "error" ? (
-            <ErrorBanner message={members.error.message} />
-          ) : members.status === "loading" ? (
-            <div className="flex justify-center py-12">
-              <Spinner className="h-8 w-8" />
-            </div>
-          ) : (
+      >
+        <Loaded resource={members}>
+          {(listed) => (
             <>
-              <div>
-                <h1 className="text-xl font-semibold text-fg">
-                  Hub Settings
-                </h1>
-                <p className="mt-1 text-sm text-fg-muted">{hub.name}</p>
-              </div>
-
               {canSeeAdminArea(user) && (
                 <p className="flex items-start gap-2 rounded-md border border-line bg-surface-subtle px-3 py-2.5 text-sm text-fg-muted">
                   <Icon name="shield" className="mt-0.5 text-[16px]" />
                   <span>
                     You are a system administrator. Archive the hub or bring it back in the{" "}
-                    <Link href="/admin/hubs" className="text-accent underline underline-offset-2">
-                      Hub directory
+                    <Link href={adminHref(HUB_DIRECTORY)} className="text-accent underline underline-offset-2">
+                      {HUB_DIRECTORY.title}
                     </Link>
                     .
                   </span>
@@ -142,7 +124,7 @@ export default function HubSettingsPage() {
                     </Button>
                   </div>
                 </div>
-                {members.data.length === 0 ? (
+                {listed.length === 0 ? (
                   <p className="text-sm text-fg-muted">No members yet.</p>
                 ) : (
                   <Table>
@@ -157,7 +139,7 @@ export default function HubSettingsPage() {
                       </Tr>
                     </Thead>
                     <Tbody>
-                      {members.data.map((member) => (
+                      {listed.map((member) => (
                         <Tr key={member.user_id}>
                           <Td className="text-sm font-medium text-fg">
                             {member.full_name || "(no name)"}
@@ -191,8 +173,8 @@ export default function HubSettingsPage() {
               <ModelsSection />
             </>
           )}
-        </div>
-      </main>
+        </Loaded>
+      </HubScreenFrame>
 
       {dialog === "add" && (
         <AddMemberModal

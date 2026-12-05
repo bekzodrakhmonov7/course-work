@@ -80,6 +80,16 @@ function removeMember(name: string) {
 const memberRow = (email: string) => within(screen.getByRole("table")).getByText(email).closest("tr")!;
 
 describe("HubSettingsPage", () => {
+  it("is called Hub settings in its heading and its breadcrumb, as in the sidebar, and names the hub under it", async () => {
+    renderAsHubAdministrator("user");
+
+    expect(await screen.findByRole("heading", { level: 1, name: "Hub settings" })).toBeTruthy();
+    const breadcrumb = screen.getByRole("navigation");
+    expect(within(breadcrumb).getByText("Docs")).toBeTruthy();
+    expect(within(breadcrumb).getByText("Hub settings")).toBeTruthy();
+    expect(screen.getAllByText("Docs").length).toBeGreaterThan(1);
+  });
+
   it("shows the refusal to the last hub administrator who tries to give up the role", async () => {
     const { api, user } = renderAsHubAdministrator("user");
     await screen.findByText("me@example.com");
