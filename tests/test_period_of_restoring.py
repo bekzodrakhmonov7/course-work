@@ -10,8 +10,8 @@ from datetime import timedelta
 import pytest
 
 from tests.api import WikiClient, as_json, auth_header, time_passes
-from tests.hubs import add_member
-from tests.pages import create_page, delete_page, deleted_pages, hub_with_two_editors, restore_page
+from tests.hubs import add_member, hub_with_two_editors
+from tests.pages import create_page, delete_page, deleted_pages, restore_page
 
 PERIOD = "/admin/period-of-restoring"
 

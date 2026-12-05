@@ -9,8 +9,8 @@ from httpx import AsyncClient, Response
 
 from tests.api import WikiClient, auth_header
 from tests.attachments import PNG
-from tests.hubs import archive
-from tests.pages import attach, create_page, delete_page, hub_with_two_editors
+from tests.hubs import archive, hub_with_two_editors
+from tests.pages import attach, create_page, delete_page
 
 
 async def _read(client: AsyncClient, token: str, hub_id: str, page_id: str) -> Response:

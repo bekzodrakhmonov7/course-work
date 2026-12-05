@@ -6,15 +6,8 @@ single page out of a deletion, with the pages under it of the same deletion, who
 """
 
 from tests.api import WikiClient, auth_header
-from tests.hubs import add_member, remove_member
-from tests.pages import (
-    create_page,
-    delete_page,
-    deleted_pages,
-    hub_with_two_editors,
-    page_titles,
-    restore_page,
-)
+from tests.hubs import add_member, hub_with_two_editors, remove_member
+from tests.pages import create_page, delete_page, deleted_pages, page_titles, restore_page
 
 
 async def test_an_editor_lists_and_restores_a_page_they_created_and_deleted_and_another_editor_does_not(
