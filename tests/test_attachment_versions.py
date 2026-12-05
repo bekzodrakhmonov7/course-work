@@ -10,35 +10,15 @@ from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tests.api import add_system_administrator, auth_header, login, run_the_worker, security_events
+from tests.attachments import REPORT_PDF, hub_with_an_attachment
 from tests.fakes import FakeStorageService
-from tests.hubs import archive, hub_roles, hub_with_members, remove_member
+from tests.hubs import archive, hub_roles, remove_member
 
-PDF = b"%PDF-1.4\n%quarterly report"
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
 
 
-async def _hub_with_an_attachment(client: AsyncClient, file=("report.pdf", PDF, "application/pdf")) -> dict:
-    """A hub with a hub administrator, an editor, a viewer and an outsider; the editor uploaded `file` to its page,
-    and the worker has made it current."""
-    ctx = await hub_with_members(client)
-    pages_url = f"/hubs/{ctx['hub_id']}/pages"
-    page = await client.post(pages_url, headers=auth_header(ctx["editor_token"]), json={"title": "Plans", "content": ""})
-    assert page.status_code == 201, page.text
-    attachments_url = f"{pages_url}/{page.json()['id']}/attachments"
-    uploaded = await client.post(attachments_url, headers=auth_header(ctx["editor_token"]), files={"file": file})
-    assert uploaded.status_code == 201, uploaded.text
-    # Its first version is current, so that a viewer reads it too.
-    await run_the_worker(client)
-    return {
-        **ctx,
-        "attachments_url": attachments_url,
-        "attachment_url": f"{attachments_url}/{uploaded.json()['id']}",
-        "uploaded": uploaded.json(),
-    }
-
-
 async def test_an_uploaded_attachment_has_one_version_which_is_current(client: AsyncClient):
-    ctx = await _hub_with_an_attachment(client)
+    ctx = await hub_with_an_attachment(client)
     headers = auth_header(ctx["viewer_token"])
 
     listed = await client.get(ctx["attachments_url"], headers=headers)
@@ -46,14 +26,14 @@ async def test_an_uploaded_attachment_has_one_version_which_is_current(client: A
 
     assert listed.status_code == 200, listed.text
     [entry] = listed.json()
-    assert (entry["filename"], entry["file_size"], entry["content_type"]) == ("report.pdf", len(PDF), "application/pdf")
+    assert (entry["filename"], entry["file_size"], entry["content_type"]) == ("report.pdf", len(REPORT_PDF), "application/pdf")
     assert (entry["version_count"], entry["current_version_number"]) == (1, 1)
     # The upload answered before the worker made its version current.
     assert (ctx["uploaded"]["version_count"], ctx["uploaded"]["current_version_number"]) == (1, None)
     assert versions.status_code == 200, versions.text
     [version] = versions.json()
     assert version["version_number"] == 1
-    assert version["file_size"] == len(PDF)
+    assert version["file_size"] == len(REPORT_PDF)
     # The editor's display name: their name, as the hub's other lists show it.
     assert version["uploaded_by_name"] == "editor"
     assert version["created_at"] == entry["created_at"]
@@ -63,7 +43,7 @@ async def test_an_uploaded_attachment_has_one_version_which_is_current(client: A
 @pytest.mark.parametrize(
     "file, downloaded_as",
     [
-        (("report.pdf", PDF, "application/pdf"), "report (version 1).pdf"),
+        (("report.pdf", REPORT_PDF, "application/pdf"), "report (version 1).pdf"),
         # An image too: only the attachment's own route shows an image inline.
         (("chart.png", PNG, "image/png"), "chart (version 1).png"),
     ],
@@ -71,7 +51,7 @@ async def test_an_uploaded_attachment_has_one_version_which_is_current(client: A
 async def test_a_version_arrives_as_a_download_under_a_name_that_carries_its_number(
     client: AsyncClient, file, downloaded_as: str
 ):
-    ctx = await _hub_with_an_attachment(client, file)
+    ctx = await hub_with_an_attachment(client, file)
 
     fetched = await client.get(f"{ctx['attachment_url']}/versions/1/download", headers=auth_header(ctx["viewer_token"]))
 
@@ -87,7 +67,7 @@ async def test_a_version_arrives_as_a_download_under_a_name_that_carries_its_num
 
 
 async def test_a_version_the_attachment_does_not_have_is_not_found(client: AsyncClient):
-    ctx = await _hub_with_an_attachment(client)
+    ctx = await hub_with_an_attachment(client)
 
     fetched = await client.get(f"{ctx['attachment_url']}/versions/2/download", headers=auth_header(ctx["editor_token"]))
 
@@ -105,19 +85,19 @@ def _version_routes(ctx: dict) -> dict[str, str]:
 async def test_every_member_who_reads_the_page_lists_the_versions_and_fetches_their_bytes(
     client: AsyncClient, hub_role: str
 ):
-    ctx = await _hub_with_an_attachment(client)
+    ctx = await hub_with_an_attachment(client)
     headers = auth_header(ctx[f"{hub_role}_token"])
 
     answers = {name: await client.get(url, headers=headers) for name, url in _version_routes(ctx).items()}
 
     assert {name: r.status_code for name, r in answers.items()} == {name: 200 for name in answers}
-    assert answers["the bytes of a version"].content == PDF
+    assert answers["the bytes of a version"].content == REPORT_PDF
 
 
 async def test_the_versions_are_closed_to_whoever_is_not_a_member_a_system_administrator_included(
     client: AsyncClient,
 ):
-    ctx = await _hub_with_an_attachment(client)
+    ctx = await hub_with_an_attachment(client)
     await add_system_administrator(client, "sysadmin@example.com")
     outsiders = {
         "someone who is not a member": auth_header(ctx["outsider_token"]),
@@ -128,14 +108,14 @@ async def test_the_versions_are_closed_to_whoever_is_not_a_member_a_system_admin
         for who, headers in outsiders.items():
             refused = await client.get(url, headers=headers)
             assert (refused.status_code, refused.json()["detail"]) == (403, "Hub access required"), f"{who}, {name}"
-            assert PDF not in refused.content
+            assert REPORT_PDF not in refused.content
         unsigned = await client.get(url)
         assert unsigned.status_code == 401, f"no session, {name}"
-        assert PDF not in unsigned.content
+        assert REPORT_PDF not in unsigned.content
 
 
 async def test_a_removed_member_gets_no_version_on_their_very_next_request(client: AsyncClient):
-    ctx = await _hub_with_an_attachment(client)
+    ctx = await hub_with_an_attachment(client)
     viewer_headers = auth_header(ctx["viewer_token"])
     for url in _version_routes(ctx).values():
         assert (await client.get(url, headers=viewer_headers)).status_code == 200
@@ -146,12 +126,12 @@ async def test_a_removed_member_gets_no_version_on_their_very_next_request(clien
     for name, url in _version_routes(ctx).items():
         refused = await client.get(url, headers=viewer_headers)
         assert refused.status_code == 403, name
-        assert PDF not in refused.content
+        assert REPORT_PDF not in refused.content
 
 
 @pytest.mark.parametrize("hub_role", ["admin", "editor", "viewer"])
 async def test_in_an_archived_hub_the_versions_are_listed_and_fetched_as_before(client: AsyncClient, hub_role: str):
-    ctx = await _hub_with_an_attachment(client)
+    ctx = await hub_with_an_attachment(client)
     headers = auth_header(ctx[f"{hub_role}_token"])
 
     async def answers() -> dict[str, tuple[int, bytes]]:
@@ -165,7 +145,7 @@ async def test_in_an_archived_hub_the_versions_are_listed_and_fetched_as_before(
     assert (await archive(client, ctx["admin_token"], ctx["hub_id"])).status_code == 200
 
     assert await answers() == before
-    assert before["the bytes of a version"] == (200, PDF)
+    assert before["the bytes of a version"] == (200, REPORT_PDF)
 
 
 PDF_2 = b"%PDF-1.4\n%quarterly report, corrected"
@@ -180,7 +160,7 @@ async def _upload(client: AsyncClient, ctx: dict, name: str, data: bytes, token:
 async def test_the_same_name_uploaded_again_in_another_letter_case_adds_a_version_under_the_name_as_last_uploaded(
     client: AsyncClient,
 ):
-    ctx = await _hub_with_an_attachment(client)
+    ctx = await hub_with_an_attachment(client)
     headers = auth_header(ctx["viewer_token"])
 
     uploaded = await _upload(client, ctx, "Report.PDF", PDF_2)
@@ -198,10 +178,10 @@ async def test_the_same_name_uploaded_again_in_another_letter_case_adds_a_versio
     versions = (await client.get(f"{ctx['attachment_url']}/versions", headers=headers)).json()
     assert [(v["version_number"], v["file_size"], v["is_current"]) for v in versions] == [
         (2, len(PDF_2), True),
-        (1, len(PDF), False),
+        (1, len(REPORT_PDF), False),
     ]
     # The earlier version keeps its own bytes; the attachment's own route serves the current one.
-    for number, data in ((1, PDF), (2, PDF_2)):
+    for number, data in ((1, REPORT_PDF), (2, PDF_2)):
         fetched = await client.get(f"{ctx['attachment_url']}/versions/{number}/download", headers=headers)
         assert (fetched.status_code, fetched.content) == (200, data)
     current = await client.get(f"{ctx['attachment_url']}/download", headers=headers)
@@ -210,7 +190,7 @@ async def test_the_same_name_uploaded_again_in_another_letter_case_adds_a_versio
 
 
 async def test_a_name_with_another_extension_is_another_attachment(client: AsyncClient):
-    ctx = await _hub_with_an_attachment(client)
+    ctx = await hub_with_an_attachment(client)
 
     uploaded = await _upload(client, ctx, "report.txt", b"quarterly report")
 
@@ -229,7 +209,7 @@ async def test_a_name_with_another_extension_is_another_attachment(client: Async
     ],
 )
 async def test_names_are_compared_trimmed_and_with_full_unicode_case_folding(client: AsyncClient, first, again):
-    ctx = await _hub_with_an_attachment(client, (first, PDF, "application/pdf"))
+    ctx = await hub_with_an_attachment(client, (first, REPORT_PDF, "application/pdf"))
 
     uploaded = await _upload(client, ctx, again, PDF_2)
 
@@ -259,9 +239,9 @@ def _hold_uploads_until_all_are_stored(storage: FakeStorageService, monkeypatch,
 async def test_two_uploads_of_one_name_arriving_together_end_as_two_versions_of_one_attachment(
     client: AsyncClient, fake_storage: FakeStorageService, monkeypatch, already_attached: bool
 ):
-    ctx = await _hub_with_an_attachment(client, ("notes.txt", b"other file", "text/plain"))
+    ctx = await hub_with_an_attachment(client, ("notes.txt", b"other file", "text/plain"))
     if already_attached:
-        assert (await _upload(client, ctx, "report.pdf", PDF)).status_code == 201
+        assert (await _upload(client, ctx, "report.pdf", REPORT_PDF)).status_code == 201
     _hold_uploads_until_all_are_stored(fake_storage, monkeypatch, uploads=2)
 
     # Both are awaited to the end, so that one failing leaves no request behind.
@@ -304,9 +284,9 @@ def _answer_only_once_both_are_committed(monkeypatch) -> None:
 async def test_each_of_two_uploads_arriving_together_answers_the_number_of_the_version_it_created(
     client: AsyncClient, fake_storage: FakeStorageService, monkeypatch, already_attached: bool
 ):
-    ctx = await _hub_with_an_attachment(client, ("notes.txt", b"other file", "text/plain"))
+    ctx = await hub_with_an_attachment(client, ("notes.txt", b"other file", "text/plain"))
     if already_attached:
-        assert (await _upload(client, ctx, "report.pdf", PDF)).status_code == 201
+        assert (await _upload(client, ctx, "report.pdf", REPORT_PDF)).status_code == 201
     _hold_uploads_until_all_are_stored(fake_storage, monkeypatch, uploads=2)
     _answer_only_once_both_are_committed(monkeypatch)
     sent = {"first": b"%PDF-1.4\n%first", "second": b"%PDF-1.4\n%second"}
@@ -330,7 +310,7 @@ async def test_each_of_two_uploads_arriving_together_answers_the_number_of_the_v
 async def test_the_attachments_own_route_shows_the_current_version_of_an_image_inline_with_an_etag_that_changes(
     client: AsyncClient,
 ):
-    ctx = await _hub_with_an_attachment(client, ("chart.png", PNG, "image/png"))
+    ctx = await hub_with_an_attachment(client, ("chart.png", PNG, "image/png"))
     headers = auth_header(ctx["viewer_token"])
     before = await client.get(f"{ctx['attachment_url']}/download", headers=headers)
     png_2 = PNG + b"\x01"
@@ -352,7 +332,7 @@ async def test_the_attachments_own_route_shows_the_current_version_of_an_image_i
 async def test_adding_a_version_is_refused_to_a_viewer_and_in_an_archived_hub(
     client: AsyncClient, who: str, archived: bool
 ):
-    ctx = await _hub_with_an_attachment(client)
+    ctx = await hub_with_an_attachment(client)
     if archived:
         assert (await archive(client, ctx["admin_token"], ctx["hub_id"])).status_code == 200
 
@@ -364,7 +344,7 @@ async def test_adding_a_version_is_refused_to_a_viewer_and_in_an_archived_hub(
     versions = (await client.get(f"{ctx['attachment_url']}/versions", headers=auth_header(ctx["viewer_token"]))).json()
     assert [v["version_number"] for v in versions] == [1]
     fetched = await client.get(f"{ctx['attachment_url']}/download", headers=auth_header(ctx["viewer_token"]))
-    assert fetched.content == PDF
+    assert fetched.content == REPORT_PDF
 
 
 # ---------- a download is a security event; an image shown in a page is not (SR-14) ----------
@@ -373,7 +353,7 @@ async def test_adding_a_version_is_refused_to_a_viewer_and_in_an_archived_hub(
 async def test_a_document_downloaded_is_one_attachment_downloaded_event_naming_who_the_version_and_the_hub(
     client: AsyncClient,
 ):
-    ctx = await _hub_with_an_attachment(client)
+    ctx = await hub_with_an_attachment(client)
     assert (await _upload(client, ctx, "report.pdf", PDF_2)).status_code == 201
     await run_the_worker(client)
     versions = (await client.get(f"{ctx['attachment_url']}/versions", headers=auth_header(ctx["editor_token"]))).json()
@@ -412,7 +392,7 @@ async def test_a_document_downloaded_is_one_attachment_downloaded_event_naming_w
 
 
 async def test_an_image_shown_in_a_page_is_no_event_and_a_version_of_it_downloaded_is_one(client: AsyncClient):
-    ctx = await _hub_with_an_attachment(client, ("chart.png", PNG, "image/png"))
+    ctx = await hub_with_an_attachment(client, ("chart.png", PNG, "image/png"))
     headers = auth_header(ctx["viewer_token"])
 
     shown = await client.get(f"{ctx['attachment_url']}/download", headers=headers)
@@ -429,7 +409,7 @@ async def test_an_image_shown_in_a_page_is_no_event_and_a_version_of_it_download
 
 
 async def test_a_download_refused_or_of_nothing_there_is_no_attachment_downloaded_event(client: AsyncClient):
-    ctx = await _hub_with_an_attachment(client)
+    ctx = await hub_with_an_attachment(client)
 
     refused = await client.get(f"{ctx['attachment_url']}/download", headers=auth_header(ctx["outsider_token"]))
     missing = await client.get(f"{ctx['attachment_url']}/versions/7/download", headers=auth_header(ctx["viewer_token"]))
