@@ -1,10 +1,11 @@
 import enum
 import uuid
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import DDL, JSON, BigInteger, Boolean, CheckConstraint, DateTime, Enum, ForeignKey, Index, Integer, ScalarSelect, String, Text, UniqueConstraint, Uuid, event, func, select, text
+from sqlalchemy import DDL, JSON, BigInteger, Boolean, CheckConstraint, DateTime, Enum, ForeignKey, Index, Integer, ScalarSelect, Select, String, Text, UniqueConstraint, Uuid, event, func, null, select, text, true
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import Mapped, column_property, mapped_column, query_expression, relationship
@@ -445,26 +446,6 @@ class IndexingWork(Base):
 Index("ix_indexing_work_state_due_at", IndexingWork.state, IndexingWork.due_at)
 
 
-def newest_version_number(kind: type["PageVersion | AttachmentVersion"], owner_id: Any) -> ScalarSelect:
-    """The number of the newest version of a page (`kind` PageVersion) or an attachment (`kind` AttachmentVersion),
-    `owner_id` being its id, a column or a value: the last version not rejected, since a rejected one never becomes
-    current; None while it has none. Read in the same SELECT as whatever `owner_id` is a column of."""
-    if kind is PageVersion:
-        of_owner, its_work = kind.page_id == owner_id, IndexingWork.page_version_id
-    else:
-        of_owner, its_work = kind.attachment_id == owner_id, IndexingWork.attachment_version_id
-    rejected = select(its_work).where(IndexingWork.state == WorkState.rejected, its_work.is_not(None))
-    return (
-        select(func.max(kind.version_number))
-        .where(of_owner, kind.id.not_in(rejected))
-        .correlate_except(kind)
-        .scalar_subquery()
-    )
-
-
-# The number of the page's newest version (0 if it has none), read in the same SELECT as the page.
-Page.latest_version_number = column_property(func.coalesce(newest_version_number(PageVersion, Page.id), 0))
-
 # The number of the version answers come from (None while the page has none), read in the same SELECT as the page.
 Page.current_version_number = column_property(
     select(PageVersion.version_number)
@@ -667,6 +648,97 @@ class PageChunk(TimestampMixin, Base):
     embedding_provider: Mapped[str | None] = mapped_column(String(200))
     # The distinct words of `content`, for word search (services/search_index/_words.py).
     words: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list)
+
+
+# ---------- what page versions and attachment versions share ----------
+
+
+@dataclass(frozen=True, eq=False)
+class VersionKind:
+    """A kind of version, of a page or of an attachment: where its rules, which the two kinds share, read their data
+    (docs/adr/0005, docs/adr/0013). Numbered per owner, the newest supersedes, it has been current once its owner's
+    pointer moved to it, and its passages and its indexing work are its own.
+
+    version         the model of its versions
+    owner           the model of what it is a version of, with the pointer `current_version_id`
+    owner_column    the column of a version that names its owner
+    work_column     the column of `IndexingWork` that names a version of it
+    source_type     the source type of its passages
+    passage_owner   the column of a passage that names its owner
+    attachment_id   the attachment a version is of; null for a page version
+    searchable      whether a version gives passages: true, or the content type `is_searchable` decides by
+    to_page         the joins, each a target and its condition, from a version to its `Page`
+    """
+
+    version: type[Base]
+    owner: type[Base]
+    owner_column: Any
+    work_column: Any
+    source_type: "ChunkSourceType"
+    passage_owner: Any
+    attachment_id: Any
+    searchable: Any
+    to_page: tuple[tuple[Any, Any], ...]
+
+
+PAGE = VersionKind(
+    version=PageVersion,
+    owner=Page,
+    owner_column=PageVersion.page_id,
+    work_column=IndexingWork.page_version_id,
+    source_type=ChunkSourceType.page,
+    passage_owner=PageChunk.page_id,
+    attachment_id=null(),
+    searchable=true(),
+    to_page=((Page, Page.id == PageVersion.page_id),),
+)
+ATTACHMENT = VersionKind(
+    version=AttachmentVersion,
+    owner=Attachment,
+    owner_column=AttachmentVersion.attachment_id,
+    work_column=IndexingWork.attachment_version_id,
+    source_type=ChunkSourceType.attachment,
+    passage_owner=PageChunk.attachment_id,
+    attachment_id=Attachment.id,
+    searchable=AttachmentVersion.content_type,
+    to_page=(
+        (Attachment, Attachment.id == AttachmentVersion.attachment_id),
+        (Page, Page.id == Attachment.page_id),
+    ),
+)
+VERSION_KINDS = (PAGE, ATTACHMENT)
+
+
+def kind_of(version_or_work: "PageVersion | AttachmentVersion | IndexingWork") -> VersionKind:
+    """The kind of a version, or of the version indexing work is for."""
+    if isinstance(version_or_work, IndexingWork):
+        return PAGE if version_or_work.page_version_id is not None else ATTACHMENT
+    return PAGE if isinstance(version_or_work, PageVersion) else ATTACHMENT
+
+
+def joined_to_page(query: Select, kind: VersionKind) -> Select:
+    """`query`, which selects from versions of `kind`, joined to their pages."""
+    for target, condition in kind.to_page:
+        query = query.join(target, condition)
+    return query
+
+
+def newest_version_number(kind: "VersionKind | type[PageVersion | AttachmentVersion]", owner_id: Any) -> ScalarSelect:
+    """The number of the newest version of a page or an attachment, `kind` the kind of its versions or their model and
+    `owner_id` its id, a column or a value: the last version not rejected, since a rejected one never becomes current;
+    None while it has none. Read in the same SELECT as whatever `owner_id` is a column of."""
+    kind = {PageVersion: PAGE, AttachmentVersion: ATTACHMENT}.get(kind, kind)
+    rejected = select(kind.work_column).where(IndexingWork.state == WorkState.rejected, kind.work_column.is_not(None))
+    return (
+        select(func.max(kind.version.version_number))
+        .where(kind.owner_column == owner_id, kind.version.id.not_in(rejected))
+        .correlate_except(kind.version)
+        .scalar_subquery()
+    )
+
+
+# The number of the page's newest version (0 if it has none), read in the same SELECT as the page.
+Page.latest_version_number = column_property(func.coalesce(newest_version_number(PAGE, Page.id), 0))
 
 
 class ChatSession(TimestampMixin, Base):
