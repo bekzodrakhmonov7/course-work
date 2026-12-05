@@ -24,8 +24,11 @@ function Harness(props: Parameters<typeof AttachFileModal>[0]) {
   return user ? <AttachFileModal {...props} /> : null;
 }
 
-/** The dialog open on a page that already holds `attached`, each uploaded once; `beforeOpening` sets up the API. */
-async function openDialog(attached: [name: string, bytes: BlobPart][] = [], beforeOpening?: (api: FakeApi) => void) {
+/**
+ * The dialog open on a page that already holds `attached`, each name with its number of versions; `beforeOpening` sets
+ * up the API.
+ */
+async function openDialog(attached: [name: string, versions: number][] = [], beforeOpening?: (api: FakeApi) => void) {
   const editor = fakeUser({ email: "editor@example.com" });
   const hub = fakeHub({ name: "Tea" });
   const page = fakePage({ hub_id: hub.id, title: "Oolong" });
@@ -35,7 +38,24 @@ async function openDialog(attached: [name: string, bytes: BlobPart][] = [], befo
     pages: [page],
     members: [fakeMembership(hub.id, editor.id, "editor")],
   });
-  for (const [name, bytes] of attached) await api.attachments.upload(hub.id, page.id, new File([bytes], name));
+  for (const [filename, versions] of attached) {
+    const at = new Date().toISOString();
+    api.state.attachments.push({
+      id: `att-${filename}`,
+      page_id: page.id,
+      filename,
+      content_type: "application/octet-stream",
+      file_size: 1,
+      created_by_id: editor.id,
+      created_at: at,
+      updated_at: at,
+      is_image: false,
+      is_searchable: true,
+      version_count: versions,
+      current_version_number: versions,
+      index_status: null,
+    });
+  }
   beforeOpening?.(api);
   const onUploaded = vi.fn();
   const onClose = vi.fn();
@@ -55,6 +75,12 @@ function pick(name: string, bytes: BlobPart, type = "") {
 }
 
 const upload = () => fireEvent.click(screen.getByRole("button", { name: /Upload & Insert$/ }));
+
+/** The server's answer to the upload of a name the page has: the page's attachment, the file its version 2. */
+function uploadIsVersion2(api: FakeApi) {
+  const [attachment] = api.state.attachments;
+  vi.spyOn(api.attachments, "upload").mockResolvedValue({ ...attachment, version_count: 2, current_version_number: 2 });
+}
 
 describe("AttachFileModal", () => {
   it.each([
@@ -171,7 +197,7 @@ describe("AttachFileModal", () => {
   });
 
   it("says, before sending, that a file of a name the page has will become its next version", async () => {
-    const { api } = await openDialog([["report.pdf", PDF], ["report.pdf", PDF]]);
+    const { api } = await openDialog([["report.pdf", 2]]);
 
     pick("Report.PDF", PDF);
 
@@ -180,7 +206,7 @@ describe("AttachFileModal", () => {
   });
 
   it("says nothing of versions for a name the page does not have", async () => {
-    await openDialog([["report.pdf", PDF]]);
+    await openDialog([["report.pdf", 1]]);
 
     pick("report.txt", "tea");
 
@@ -189,7 +215,7 @@ describe("AttachFileModal", () => {
   });
 
   it("says both, before sending, for a new version of a type that is not searchable", async () => {
-    await openDialog([["scan.png", PNG]]);
+    await openDialog([["scan.png", 1]]);
 
     pick("SCAN.png", PNG);
 
@@ -198,7 +224,8 @@ describe("AttachFileModal", () => {
   });
 
   it("says afterwards which version the upload created, and closes when told", async () => {
-    const { onUploaded, onClose } = await openDialog([["report.pdf", PDF]]);
+    const { api, onUploaded, onClose } = await openDialog([["report.pdf", 1]]);
+    uploadIsVersion2(api);
 
     pick("report.pdf", PDF);
     await screen.findByText("This file will become version 2 of report.pdf.");
@@ -213,7 +240,7 @@ describe("AttachFileModal", () => {
 
   it("says which version the upload created while answers still come from an earlier one", async () => {
     // The new version waits for the indexing worker: the server answers that the current version is still the first.
-    const { api, onUploaded } = await openDialog([["report.pdf", PDF]]);
+    const { api, onUploaded } = await openDialog([["report.pdf", 1]]);
     const [report] = api.state.attachments;
     vi.spyOn(api.attachments, "upload").mockResolvedValue({
       ...report,
@@ -231,8 +258,9 @@ describe("AttachFileModal", () => {
   });
 
   it("says when it could not load the page's attachments, and uploads all the same", async () => {
-    const { onUploaded } = await openDialog([["report.pdf", PDF]], (api) => {
+    const { onUploaded } = await openDialog([["report.pdf", 1]], (api) => {
       vi.spyOn(api.attachments, "list").mockRejectedValue(new ApiError("Service unavailable", 503));
+      uploadIsVersion2(api);
     });
 
     expect(await screen.findByText("Service unavailable")).toBeTruthy();

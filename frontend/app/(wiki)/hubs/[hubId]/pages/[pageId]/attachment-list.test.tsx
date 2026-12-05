@@ -4,6 +4,7 @@ import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/re
 import { ApiError, type AttachmentPublic, type AttachmentVersionPublic, type HubRole, type IndexStatusPublic } from "@/lib/api";
 import { fakeHub, fakeMembership, fakePage, type FakeApi } from "@/lib/api/fake";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
+import { hubAccessRequired } from "@/test/refusals";
 import { WikiProviders } from "@/components/shell";
 import HubLayout from "../../layout";
 import PageLayout from "./layout";
@@ -473,6 +474,6 @@ function removeMe(api: FakeApi, hubId: string) {
   const me = api.state.currentUser!.id;
   api.state.members = api.state.members.filter((m) => !(m.hub_id === hubId && m.user_id === me));
   for (const method of ["attachments.versions", "attachments.download", "attachments.downloadVersion"] as const) {
-    api.refuse(method, new ApiError("Hub access required", 403));
+    api.refuse(method, hubAccessRequired());
   }
 }

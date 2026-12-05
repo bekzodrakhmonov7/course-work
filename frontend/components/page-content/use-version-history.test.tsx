@@ -71,22 +71,21 @@ describe("useVersionHistory", () => {
   it("restores the viewed version as a new version and reports the page", async () => {
     const onRestored = vi.fn();
     const { api } = setup(onRestored);
+    // The server writes version 3 with version 1's title and text, and answers with the page.
+    const restore = vi.spyOn(api.pages, "restoreVersion").mockImplementation(async () => {
+      api.state.versions.push(fakeVersion({ page_id: PAGE, version_number: 3, title: "Then", content: "<p>then</p>" }));
+      return { ...api.state.pages[0], title: "Then", content: "<p>then</p>", latest_version_number: 3 };
+    });
     fireEvent.click(screen.getByText("open"));
     await screen.findByText("pick v1");
     fireEvent.click(screen.getByText("pick v1"));
     fireEvent.click(screen.getByText("restore"));
     await waitFor(() => expect(onRestored).toHaveBeenCalledTimes(1));
+    expect(restore).toHaveBeenCalledWith(HUB, PAGE, "v1");
     const restored: PagePublic = onRestored.mock.calls[0][0];
     expect(restored.title).toBe("Then");
     expect(restored.latest_version_number).toBe(3);
     expect(screen.getByTestId("viewing").textContent).toBe("latest");
-    expect(
-      api.state.versions.filter((v) => v.page_id === PAGE).map((v) => [v.version_number, v.is_latest])
-    ).toEqual([
-      [1, false],
-      [2, false],
-      [3, true],
-    ]);
     // The next open sees the new version.
     fireEvent.click(screen.getByText("open"));
     await waitFor(() => expect(screen.getByTestId("versions").textContent).toBe("v1,v2,v3"));

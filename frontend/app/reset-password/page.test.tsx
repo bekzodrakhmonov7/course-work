@@ -3,6 +3,7 @@ import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { createFakeApi, fakeUser, type FakeApi } from "@/lib/api/fake";
 import { ApiError } from "@/lib/api/errors";
 import { renderWithApi } from "@/test/render-with-api";
+import { passwordRefused } from "@/test/refusals";
 import ResetPasswordPage from "./page";
 
 const navigation = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn(), query: "" }));
@@ -24,10 +25,6 @@ afterEach(() => {
 
 const NOT_VALID = "This reset link is no longer valid.";
 const PASSWORD = "a-long-enough-password";
-
-/** The server's refusal of a password by the requirement of the password rule that failed. */
-const passwordRefused = (requirement: string, sentence: string) =>
-  new ApiError(sentence, 422, undefined, { code: "password_refused", requirement });
 
 /** A wiki where the user nina@example.com was emailed a reset link that carries `good-token`. */
 function ninaForgot(seed: Parameters<typeof createFakeApi>[0] = {}): FakeApi {
@@ -68,7 +65,7 @@ describe("ResetPasswordPage", () => {
 
     // The sign-in page shows the note for this address.
     await waitFor(() => expect(navigation.replace).toHaveBeenCalledWith("/login?reset=1"));
-    expect(api.state.signInPassword).toBe(PASSWORD);
+    expect(api.state.password).toBe(PASSWORD);
     expect(api.state.currentUser).toBeNull();
   });
 
@@ -136,7 +133,7 @@ describe("ResetPasswordPage", () => {
     // The form is gone: there is nothing left to try with this link.
     expect(screen.queryByLabelText("New password")).toBeNull();
     expect(navigation.replace).not.toHaveBeenCalled();
-    expect(api.state.signInPassword).toBe("password");
+    expect(api.state.password).toBeNull();
   });
 
   it("shows the same message for a link that carries no token", () => {
@@ -162,7 +159,7 @@ describe("ResetPasswordPage", () => {
     submit();
 
     await waitFor(() => expect(navigation.replace).toHaveBeenCalledWith("/login?reset=1"));
-    expect(api.state.signInPassword).toBe(PASSWORD);
+    expect(api.state.password).toBe(PASSWORD);
     expect(api.state.currentUser).toBe(other);
   });
 });

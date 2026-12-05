@@ -1,6 +1,6 @@
-import { pagesUnder, RESTORABLE_DAYS, restorableUntil } from "../deleted-pages";
+import { RESTORABLE_DAYS } from "../deleted-pages";
 import { displayName } from "../utils";
-import { ApiError, CODE_NEEDED } from "./errors";
+import { ApiError } from "./errors";
 import type { ApiClient } from "./client";
 import type {
   AiNotice,
@@ -12,8 +12,6 @@ import type {
   ChatSource,
   ChatStreamEvent,
   Quote,
-  DeletedPageInTree,
-  DeletedPagePublic,
   DeletedPageRead,
   Gap,
   QuestionRecordPublic,
@@ -44,19 +42,22 @@ import type {
 
 /**
  * In-memory adapter for the ApiClient seam, for tests (docs/adr/0024). It keeps and returns what a test seeds or a call
- * stores, and applies no rule of the server: no access check, no limit, no validity of a link, no derived field. A test
- * that needs a refusal names it with `refuse`; one that needs a derived field (an index status, a current version,
- * usage, what needs attention) seeds it.
+ * stores, and applies no rule of the server: no access check, no check of a password or a code, no limit, no validity
+ * of a link, no filter, order or page of a list. A test that needs a refusal names it with `refuse`; one that needs a
+ * field the server derives (an index status, a current version, a new version, a set-up session, what a deleted page
+ * brings back, the page of a filtered list) seeds it, or the answer itself.
+ *
+ * What it does beyond keeping: it makes ids, times, a secret and recovery codes up; it finds what an id names, with a
+ * 404 when nothing has it; and a call stores its own effect on what it names (a page saved has the fields sent, a page
+ * deleted or restored is out of view or back, an invitation revoked or an entry taken off is off its list, set-up done
+ * ends a set-up session). It keeps four small derivations whose removal would have every test seed them: who-am-I
+ * copies the two-step requirement and the period of restoring from the settings it keeps, a hub's models name the
+ * installation's default answering model, a hub not seeded otherwise has an active hub administrator, and an upload is
+ * an image, and not searchable, by its type.
  */
 
-/** One act of deleting a page, as the fake keeps it. The pages it took out of view are in `deletedPages`. */
-export interface FakeDeletion {
-  id: string;
-  hub_id: string;
-  deleted_by: UserBrief | null;
-  deleted_at: string;
-  restorable_until: string;
-}
+/** A deleted page as the fake keeps it, by the page's id: what the server says of it beside the page itself in `pages`. */
+export type FakeDeletedPage = Omit<DeletedPageRead, "id" | "title" | "content" | "attachments">;
 
 /** An invitation as the fake keeps it: as the list serves it, with whether it is expired and its sender. */
 export type FakeInvitation = InvitationListed;
@@ -69,6 +70,7 @@ export type FakeHub = HubPublic &
 export interface FakeApiState {
   currentUser: UserPublic | null;
   users: UserPublic[];
+  /** The invitations the list serves, in its order; revoking one takes it off. */
   invitations: FakeInvitation[];
   /** The token each invitation link carries, to the id of its invitation. Seed it: the API never shows a token. */
   invitationTokens: Record<string, string>;
@@ -77,11 +79,10 @@ export interface FakeApiState {
   /** Every address an unlock link was asked for, as it was typed. */
   unlockLinkRequests: string[];
   hubs: FakeHub[];
-  /** Every page, deleted or not. A page is deleted while `deletedPages` names its deletion. */
+  /** Every page, deleted or not. A page is deleted while `deletedPages` has it. */
   pages: PagePublic[];
-  deletions: FakeDeletion[];
-  /** The id of the deletion each deleted page belongs to, by the page's id. */
-  deletedPages: Record<string, string>;
+  /** The deleted pages, by the page's id, in the order the list of deleted pages serves them. */
+  deletedPages: Record<string, FakeDeletedPage>;
   versions: PageVersionPublic[];
   members: HubMembershipPublic[];
   attachments: AttachmentPublic[];
@@ -101,13 +102,15 @@ export interface FakeApiState {
   chatReplies: ChatStreamEvent[];
   /** The longest question, in characters, as the installation sets it. */
   questionMaxChars: number;
-  /** The one password every user signs in with; a change of password replaces it. */
-  signInPassword: string;
+  /** The password a change or a reset of password last sent; null until one does. */
+  password: string | null;
+  /** What a sign-in answers besides the session: the recovery codes left, the token of a browser remembered. */
+  signInAnswer: { recoveryCodesLeft?: number; rememberedBrowserToken?: string };
   /** The secret every set-up answers with. */
   authenticatorSecret: string;
-  /** The recovery codes each user has left, by the user's id. A sign-in with one of them uses it up. */
+  /** The recovery codes last given to each user, by the user's id. */
   recoveryCodes: Record<string, string[]>;
-  /** The tokens of each user's remembered browsers, by the user's id: a sign-in with one is not asked for a code. */
+  /** The tokens of each user's remembered browsers, by the user's id; forgetting them takes the user's off. */
   rememberedBrowsers: Record<string, string[]>;
   /** For how many days a browser is remembered; null while remembering is switched off. */
   rememberedBrowserDays: number | null;
@@ -125,21 +128,24 @@ export interface FakeApiState {
   indexing: Record<string, Partial<Omit<IndexingOverviewHub, "id" | "name">>>;
   /** Whether the indexing overview says the notice of a long delay is due. */
   delayedTooLong: boolean;
-  /** How many times delayed work was hurried. */
+  /** How many delayed versions hurrying says it tried again. */
   hurried: number;
   /** The gap report of each hub, by the hub's id, as the server serves it. */
   gapReports: Record<string, Gap[]>;
-  /** The question records of each hub, by the hub's id, newest first as the server serves them. */
+  /** The question records of each hub, by the hub's id, as the server serves them: one page, whatever the filters. */
   questionRecords: Record<string, QuestionRecordPublic[]>;
   /** The "needs attention" list of each hub, by the hub's id; taking off, approving or rejecting takes an entry off. */
   needsAttention: Record<string, NeedsAttentionEntry[]>;
   /** The registered providers, in the configuration's order, with the hubs using each. */
   providers: ProviderPublic[];
-  /** The security events, oldest first; served newest first, 50 a page. */
+  /** The security events as the server serves them, newest first: one page, whatever the filters. */
   securityEvents: SecurityEventPublic[];
   /** The usage served, whatever the period. */
   usage: Usage;
-  /** Whether the session of `currentUser` is a set-up session: good for setting up an authenticator and nothing else. */
+  /**
+   * Whether the session of `currentUser` is a set-up session: good for setting up an authenticator and nothing else.
+   * Seed it: a sign-in or an accepted invitation leaves it as it is; set-up done and signing out end it.
+   */
   setUpSession: boolean;
   /** The registered models, in the order of the configuration; the first on-premises one of each purpose is the default. */
   registeredModels: RegisteredModel[];
@@ -343,6 +349,19 @@ export function fakeMembership(hubId: string, userId: string, role: HubRole = "v
   return { hub_id: hubId, user_id: userId, role, granted_by: null, created_at: now(), updated_at: now() };
 }
 
+export function fakeDeletedPage(overrides: Partial<FakeDeletedPage> = {}): FakeDeletedPage {
+  return {
+    deleted_by: null,
+    deleted_at: now(),
+    restorable_until: now(),
+    pages_under: 0,
+    parent_is_deleted: false,
+    deleted_with: null,
+    child_pages: [],
+    ...overrides,
+  };
+}
+
 export function fakePage(overrides: Partial<PagePublic> = {}): PagePublic {
   // Seeded current at its newest version unless told otherwise.
   const latest = overrides.latest_version_number ?? 1;
@@ -411,7 +430,6 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     unlockLinkRequests: [],
     hubs: [],
     pages: [],
-    deletions: [],
     deletedPages: {},
     versions: [],
     members: [],
@@ -422,7 +440,8 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     messages: [],
     chatReplies: quotedAnswer([["Hello.", [1], [fakeQuote(1, "Hello, newcomer.")]]]),
     questionMaxChars: 2000,
-    signInPassword: "password",
+    password: null,
+    signInAnswer: {},
     authenticatorSecret: "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP",
     recoveryCodes: {},
     rememberedBrowsers: {},
@@ -454,10 +473,9 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
   const notFound = (what: string) => new ApiError(`${what} not found`, 404);
   /** The signed-in user: the browser's session. */
   const signedIn = (): UserPublic => state.currentUser ?? raise(new ApiError("Authentication required", 401));
-  /** Opens the user's session, a set-up session while two-step sign-in is required and they have no authenticator. */
+  /** Opens the user's session; whether it is a set-up session is what `setUpSession` says. */
   const sessionOf = (user: UserPublic) => {
     state.currentUser = user;
-    state.setUpSession = state.requirement === "required" && !user.has_authenticator;
     return { user: whoAmI(user) };
   };
   const whoAmI = (user: UserPublic): Me => ({
@@ -504,68 +522,20 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
       ...version.index_status,
       state: "queued",
     });
-  /** Make `content` the page's text, as a new version with the next number. */
-  const appendVersion = (p: PagePublic, content: string): void => {
+  /** Who changed a page last, and when: the signed-in user, now. */
+  const changedNow = () => {
     const author = state.currentUser;
-    Object.assign(p, {
-      content,
-      updated_at: now(),
-      updated_by_id: author?.id ?? null,
-      updated_by: author ? briefOf(author) : null,
-    });
-    const pageVersions = state.versions.filter((v) => v.page_id === p.id);
-    const number = Math.max(p.latest_version_number ?? 0, ...pageVersions.map((v) => v.version_number)) + 1;
-    pageVersions.forEach((v) => (v.is_latest = false));
-    state.versions.push(
-      fakeVersion({
-        page_id: p.id,
-        version_number: number,
-        title: p.title,
-        content,
-        created_by_id: author?.id ?? null,
-        created_by: author ? briefOf(author) : null,
-        is_latest: true,
-      })
-    );
-    p.latest_version_number = number;
+    return { updated_at: now(), updated_by_id: author?.id ?? null, updated_by: author ? briefOf(author) : null };
   };
-  /** The page and the pages under it that went with it in its deletion. */
-  const comesBackWith = (pageId: string): string[] => [
-    pageId,
-    ...pagesUnder(state.pages, pageId, (p) => state.deletedPages[p.id] === state.deletedPages[pageId]),
-  ];
-  const deletionOf = (p: PagePublic): FakeDeletion => state.deletions.find((d) => d.id === state.deletedPages[p.id])!;
-  /** The page above the deleted page that was deleted, with it, or null for the page that was deleted. */
-  const deletedWith = (p: PagePublic): PagePublic | null => {
-    let top: PagePublic | null = null;
-    for (let parent = state.pages.find((q) => q.id === p.parent_id); parent; ) {
-      if (state.deletedPages[parent.id] !== state.deletedPages[p.id] || parent === top) break;
-      top = parent;
-      const grandparentId = parent.parent_id;
-      parent = state.pages.find((q) => q.id === grandparentId);
-    }
-    return top;
-  };
-  const entryOf = (p: PagePublic): DeletedPagePublic => {
-    const deletion = deletionOf(p);
-    return {
-      id: p.id,
-      title: p.title,
-      pages_under: comesBackWith(p.id).length - 1,
-      deleted_by: deletion.deleted_by,
-      deleted_at: deletion.deleted_at,
-      restorable_until: deletion.restorable_until,
-      parent_is_deleted: p.parent_id !== null && p.parent_id in state.deletedPages,
-      deleted_with: deletedWith(p)?.title ?? null,
-    };
-  };
-  const readOf = (p: PagePublic): DeletedPageRead => {
-    const childPagesOf = (above: PagePublic): DeletedPageInTree[] =>
-      state.pages
-        .filter((c) => c.parent_id === above.id && state.deletedPages[c.id] === state.deletedPages[above.id])
-        .map((c) => ({ id: c.id, title: c.title, may_restore: true, child_pages: childPagesOf(c) }));
-    return { ...entryOf(p), content: p.content, attachments: [...p.attachments], child_pages: childPagesOf(p) };
-  };
+  const deletedPage = (hubId: string, id: string): PagePublic =>
+    state.pages.find((p) => p.hub_id === hubId && p.id === id && isDeleted(p)) ?? raise(notFound("Page"));
+  const readOf = (p: PagePublic): DeletedPageRead => ({
+    ...structuredClone(state.deletedPages[p.id]),
+    id: p.id,
+    title: p.title,
+    content: p.content,
+    attachments: [...p.attachments],
+  });
   const member = (membership: HubMembershipPublic): HubMemberPublic => {
     const user = state.users.find((u) => u.id === membership.user_id) ?? raise(notFound("User"));
     return { ...membership, email: user.email, full_name: user.full_name };
@@ -628,43 +598,21 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
   const takeOffTheList = (hubId: string, versionId: string): void => {
     state.needsAttention[hubId] = (state.needsAttention[hubId] ?? []).filter((e) => e.version_id !== versionId);
   };
-  let browsersRemembered = 0;
   const settings = () => ({ requirement: state.requirement, remembered_browser_days: state.rememberedBrowserDays });
 
   const client: ApiClient = {
     auth: {
-      signIn: async ({ email, password, code, remember_browser, remembered_browser_token }) => {
-        const user = state.users.find((u) => u.email.toLowerCase() === email.toLowerCase());
-        if (!user || password !== state.signInPassword) throw new ApiError("Incorrect email or password", 401);
-        let recoveryCodesLeft: number | undefined;
-        let rememberedBrowserToken: string | undefined;
-        const remembered = (state.rememberedBrowsers[user.id] ?? []).includes(remembered_browser_token ?? "");
-        // A user with an authenticator is asked for a code, unless the browser was remembered for them.
-        if (user.has_authenticator && !remembered) {
-          if (!code) {
-            throw new ApiError("Enter the code from your authenticator.", 401, undefined, {
-              code: CODE_NEEDED,
-              rememberedBrowserDays: state.rememberedBrowserDays,
-            });
-          }
-          const codes = state.recoveryCodes[user.id] ?? [];
-          if (codes.includes(code)) {
-            state.recoveryCodes[user.id] = codes.filter((c) => c !== code);
-            recoveryCodesLeft = codes.length - 1;
-          } else if (remember_browser) {
-            rememberedBrowserToken = `fake-browser-token-${++browsersRemembered}`;
-            (state.rememberedBrowsers[user.id] ??= []).push(rememberedBrowserToken);
-          }
-        }
-        return { ...sessionOf(user), recoveryCodesLeft, rememberedBrowserToken };
-      },
+      signIn: async ({ email }) => ({
+        ...sessionOf(state.users.find((u) => u.email === email) ?? raise(notFound("User"))),
+        ...state.signInAnswer,
+      }),
       me: async () => whoAmI(signedIn()),
       signOut: async () => {
         state.currentUser = null;
         state.setUpSession = false;
       },
       changePassword: async ({ new_password }) => {
-        state.signInPassword = new_password;
+        state.password = new_password;
       },
       beginAuthenticatorSetUp: async () => authenticatorSetUpOf(signedIn()),
       completeAuthenticatorSetUp: async () => {
@@ -672,7 +620,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         user.has_authenticator = true;
         const recoveryCodes = issueRecoveryCodes(user);
         // A set-up session is replaced by the ordinary session.
-        if (state.setUpSession) sessionOf(user);
+        state.setUpSession = false;
         return { recoveryCodes };
       },
       newRecoveryCodes: async () => issueRecoveryCodes(signedIn()),
@@ -689,7 +637,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
       },
       unlock: async () => {},
       resetPassword: async ({ password }) => {
-        state.signInPassword = password;
+        state.password = password;
       },
     },
     hubs: {
@@ -712,8 +660,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
       myRole: async (hubId) => {
         const user = signedIn();
         const membership =
-          state.members.find((m) => m.hub_id === hubId && m.user_id === user.id) ??
-          raise(new ApiError("Hub access required", 403));
+          state.members.find((m) => m.hub_id === hubId && m.user_id === user.id) ?? raise(notFound("Membership"));
         return { role: membership.role };
       },
       listMembers: async (hubId) => state.members.filter((m) => m.hub_id === hubId).map(member),
@@ -734,11 +681,8 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         return hubModelsOf(hubId);
       },
       directory: async () =>
-        [...state.hubs].sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id)).map(directoryEntry),
-      nameHubAdministrator: async (hubId, userId) => {
-        hub(hubId).has_active_hub_administrator = true;
-        return setHubRole(hubId, userId, "admin");
-      },
+        state.hubs.map(directoryEntry),
+      nameHubAdministrator: async (hubId, userId) => setHubRole(hub(hubId).id, userId, "admin"),
       archive: async (hubId) => {
         const archived = hub(hubId);
         archived.archived_at = now();
@@ -756,50 +700,32 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
       list: async (hubId) => state.pages.filter((p) => p.hub_id === hubId && !isDeleted(p)),
       get: async (hubId, pageId) => page(hubId, pageId),
       create: async (hubId, payload) => {
-        const author = state.currentUser;
         const created = fakePage({
           hub_id: hubId,
           title: payload.title,
           content: payload.content ?? "",
           parent_id: payload.parent_id ?? null,
-          created_by_id: author?.id ?? null,
-          latest_version_number: 0,
-          current_version_number: null,
+          created_by_id: state.currentUser?.id ?? null,
+          ...changedNow(),
         });
-        appendVersion(created, created.content);
         state.pages.push(created);
         return created;
       },
       update: async (hubId, pageId, payload) => {
         const target = page(hubId, pageId);
-        const { content, ...rest } = payload;
-        Object.assign(target, rest);
-        // Only a change of the text writes a version; a rename or a move does not.
-        if (content != null && content !== target.content) appendVersion(target, content);
-        else target.updated_at = now();
+        Object.assign(target, payload, changedNow());
         return target;
       },
       remove: async (hubId, pageId) => {
-        const target = page(hubId, pageId);
-        const deletedAt = new Date();
-        const deletion: FakeDeletion = {
-          id: nextId("deletion"),
-          hub_id: hubId,
+        state.deletedPages[page(hubId, pageId).id] = fakeDeletedPage({
           deleted_by: state.currentUser ? briefOf(state.currentUser) : null,
-          deleted_at: deletedAt.toISOString(),
-          restorable_until: restorableUntil(state.restorableDays, deletedAt),
-        };
-        state.deletions.push(deletion);
-        // A page under it deleted earlier keeps its own deletion.
-        for (const id of [target.id, ...pagesUnder(state.pages, target.id)]) state.deletedPages[id] ??= deletion.id;
+        });
       },
       versions: async (hubId, pageId) => (page(hubId, pageId), state.versions.filter((v) => v.page_id === pageId)),
       restoreVersion: async (hubId, pageId, versionId) => {
         const target = page(hubId, pageId);
         const version = state.versions.find((v) => v.id === versionId) ?? raise(notFound("Version"));
-        // Restoring creates a new version rather than rewriting history.
-        target.title = version.title;
-        appendVersion(target, version.content);
+        Object.assign(target, { title: version.title, content: version.content }, changedNow());
         return target;
       },
       tryAgain: async (_hubId, pageId, versionId) =>
@@ -807,22 +733,17 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     },
     deletedPages: {
       list: async (hubId) =>
-        state.pages
-          .filter((p) => p.hub_id === hubId && isDeleted(p) && deletedWith(p) === null)
-          .map(entryOf)
-          .sort((a, b) => Date.parse(b.deleted_at) - Date.parse(a.deleted_at)),
-      get: async (hubId, pageId) =>
-        readOf(state.pages.find((p) => p.hub_id === hubId && p.id === pageId && isDeleted(p)) ?? raise(notFound("Page"))),
+        Object.keys(state.deletedPages)
+          .map((id) => state.pages.find((p) => p.id === id && p.hub_id === hubId))
+          .filter((p) => p !== undefined)
+          .map((p) => {
+            const { content: _content, attachments: _attachments, child_pages: _childPages, ...entry } = readOf(p);
+            return entry;
+          }),
+      get: async (hubId, pageId) => readOf(deletedPage(hubId, pageId)),
       restore: async (hubId, pageId) => {
-        const target =
-          state.pages.find((p) => p.hub_id === hubId && p.id === pageId && isDeleted(p)) ?? raise(notFound("Page"));
-        const parentIsDeleted = entryOf(target).parent_is_deleted;
-        const deletionId = state.deletedPages[pageId];
-        for (const id of comesBackWith(pageId)) delete state.deletedPages[id];
-        if (parentIsDeleted) target.parent_id = null;
-        if (!Object.values(state.deletedPages).includes(deletionId)) {
-          state.deletions = state.deletions.filter((d) => d.id !== deletionId);
-        }
+        const target = deletedPage(hubId, pageId);
+        delete state.deletedPages[target.id];
         return target;
       },
     },
@@ -830,20 +751,9 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
       read: async (hubId) => [...(state.gapReports[hubId] ?? [])],
     },
     questionRecords: {
-      list: async (hubId, filters = {}) => {
-        const page = filters.page ?? 1;
-        const matching = (state.questionRecords[hubId] ?? []).filter(
-          (r) =>
-            (!filters.end || r.end === filters.end) &&
-            (!filters.from || r.asked_on >= filters.from) &&
-            (!filters.to || r.asked_on <= filters.to)
-        );
-        return {
-          records: structuredClone(matching.slice((page - 1) * 50, page * 50)),
-          page,
-          pages: Math.ceil(matching.length / 50),
-          total: matching.length,
-        };
+      list: async (hubId) => {
+        const records = state.questionRecords[hubId] ?? [];
+        return { records: structuredClone(records), page: 1, pages: 1, total: records.length };
       },
       export: async (hubId, format) => {
         const records = state.questionRecords[hubId] ?? [];
@@ -863,33 +773,6 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         const at = now();
         const contentType = file.type || "application/octet-stream";
         const bytes = new Blob([file], { type: contentType });
-        const version = (number: number): AttachmentVersionPublic => ({
-          id: nextId("attachment-version"),
-          version_number: number,
-          file_size: file.size,
-          uploaded_by_name: state.currentUser ? displayName(state.currentUser) : null,
-          created_at: at,
-          is_current: true,
-          index_status: null,
-        });
-        // A name the page has takes a new version.
-        const named = state.attachments.find((a) => a.page_id === target.id && a.filename === file.name);
-        if (named) {
-          const earlier = versionsOf(named).map((v) => ({ ...v, is_current: false }));
-          const added = version(earlier.length + 1);
-          state.attachmentVersions[named.id] = [added, ...earlier];
-          state.attachmentBytes[attachmentBytesKey(named.id, added.version_number)] = bytes;
-          const changed: Partial<AttachmentPublic> = {
-            updated_at: at,
-            version_count: added.version_number,
-            file_size: file.size,
-            current_version_number: added.version_number,
-          };
-          for (const entry of [named, ...target.attachments.filter((a) => a.id === named.id)]) {
-            Object.assign(entry, changed);
-          }
-          return named;
-        }
         const created: AttachmentPublic = {
           id: nextId("att"),
           page_id: target.id,
@@ -907,14 +790,23 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         };
         state.attachments.push(created);
         target.attachments.push(created);
-        state.attachmentVersions[created.id] = [version(1)];
+        state.attachmentVersions[created.id] = [
+          {
+            id: nextId("attachment-version"),
+            version_number: 1,
+            file_size: file.size,
+            uploaded_by_name: state.currentUser ? displayName(state.currentUser) : null,
+            created_at: at,
+            is_current: true,
+            index_status: null,
+          },
+        ];
         state.attachmentBytes[attachmentBytesKey(created.id, 1)] = bytes;
         return created;
       },
       list: async (_hubId, pageId) =>
         state.attachments
-          .filter((a) => a.page_id === pageId)
-          .sort((a, b) => b.created_at.localeCompare(a.created_at)),
+          .filter((a) => a.page_id === pageId),
       download: async (_hubId, pageId, attachmentId) => {
         const att = attachmentOf(pageId, attachmentId);
         return bytesOf(att, att.current_version_number ?? att.version_count);
@@ -954,16 +846,12 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     },
     indexing: {
       overview: async () => ({
-        hubs: [...state.hubs]
-          .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
+        hubs: state.hubs
           .map((h) => ({ id: h.id, name: h.name, ...NOTHING_WAITING, ...state.indexing[h.id] })),
         delayed_too_long: state.delayedTooLong,
         delay_notice_minutes: 15,
       }),
-      hurry: async () => {
-        state.hurried += 1;
-        return { hurried: Object.values(state.indexing).reduce((sum, h) => sum + (h.delayed ?? 0), 0) };
-      },
+      hurry: async () => ({ hurried: state.hurried }),
     },
     providers: {
       list: async () => structuredClone(state.providers),
@@ -1001,27 +889,12 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
       },
     },
     securityEvents: {
-      list: async (filters = {}) => {
-        const page = filters.page ?? 1;
-        const at = (iso: string) => Date.parse(iso);
-        const matching = state.securityEvents
-          .filter(
-            (e) =>
-              (!filters.type || e.type === filters.type) &&
-              (!filters.hub_id || e.hub?.id === filters.hub_id) &&
-              (!filters.actor_id || e.actor?.id === filters.actor_id) &&
-              (!filters.outcome || e.outcome === filters.outcome) &&
-              (!filters.from || at(e.occurred_at) >= at(filters.from)) &&
-              (!filters.to || at(e.occurred_at) < at(filters.to))
-          )
-          .reverse();
-        return {
-          events: structuredClone(matching.slice((page - 1) * 50, page * 50)),
-          page,
-          pages: Math.ceil(matching.length / 50),
-          total: matching.length,
-        };
-      },
+      list: async () => ({
+        events: structuredClone(state.securityEvents),
+        page: 1,
+        pages: 1,
+        total: state.securityEvents.length,
+      }),
     },
     usage: {
       read: async () => structuredClone(state.usage),
@@ -1032,20 +905,15 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
           email: payload.email,
           role: payload.role ?? "user",
           invited_by: state.currentUser ? briefOf(state.currentUser) : null,
-          expires_at: new Date(Date.now() + state.linkLifetimes.invitation_hours * HOUR_MS).toISOString(),
         });
         state.invitations.push(created);
         return created;
       },
-      list: async () => state.invitations.filter((i) => i.status === "pending").reverse(),
+      list: async () => [...state.invitations],
       resend: async (invitationId) =>
-        Object.assign(invitation(invitationId), {
-          expires_at: new Date(Date.now() + state.linkLifetimes.invitation_hours * HOUR_MS).toISOString(),
-          expired: false,
-          invited_by: state.currentUser ? briefOf(state.currentUser) : null,
-        }),
+        Object.assign(invitation(invitationId), { invited_by: state.currentUser ? briefOf(state.currentUser) : null }),
       revoke: async (invitationId) => {
-        invitation(invitationId).status = "revoked";
+        state.invitations = state.invitations.filter((i) => i !== invitation(invitationId));
       },
       accept: async (payload) => {
         const accepted = invitation(state.invitationTokens[payload.token]);

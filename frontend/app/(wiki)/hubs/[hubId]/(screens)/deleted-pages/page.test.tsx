@@ -2,7 +2,7 @@ import "@/test/dialog-polyfills";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import type { HubRole } from "@/lib/api";
-import { fakeHub, fakeMembership, fakePage, fakeUser, type FakeApi } from "@/lib/api/fake";
+import { fakeDeletedPage, fakeHub, fakeMembership, fakePage, fakeUser, type FakeDeletedPage } from "@/lib/api/fake";
 import { formatDate } from "@/lib/utils";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
 import { WikiProviders } from "@/components/shell";
@@ -27,23 +27,20 @@ afterEach(() => {
 
 const ann = fakeUser({ email: "ann@example.com", full_name: "Ann" });
 
-/** Ann's deletion of `pageIds` at `at`, restorable for 30 days, as the server keeps it. */
-function deletedByAnn(api: FakeApi, hubId: string, pageIds: string[], at: string) {
-  const id = `deletion-of-${pageIds[0]}`;
-  const until = new Date(Date.parse(at) + 30 * 24 * 60 * 60 * 1000).toISOString();
-  api.state.deletions.push({
-    id,
-    hub_id: hubId,
+/** A page Ann deleted at `at`, restorable for 30 days, as the server lists it. */
+function deletedByAnn(at: string, listed: Partial<FakeDeletedPage> = {}): FakeDeletedPage {
+  return fakeDeletedPage({
     deleted_by: { id: ann.id, email: ann.email, full_name: ann.full_name },
     deleted_at: at,
-    restorable_until: until,
+    restorable_until: new Date(Date.parse(at) + 30 * 24 * 60 * 60 * 1000).toISOString(),
+    ...listed,
   });
-  for (const pageId of pageIds) api.state.deletedPages[pageId] = id;
 }
 
 /**
- * The hub "Docs" with "Dept" over "Budget" over "Estimate", and "Notes"; Ann, an editor, deleted "Budget" on
- * 18 November 2026 and then "Dept" a day later. The screen is opened ten days after that, by a member with `role`.
+ * The hub "Docs" with "Dept" over "Budget" over "Estimate", and "Notes"; Ann, an editor, deleted "Budget" (and with it
+ * "Estimate") on 18 November 2026 and then "Dept" a day later. The screen is opened ten days after that, by a member
+ * with `role`.
  */
 function deletedPagesAs(role: HubRole, { archived = false } = {}) {
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -55,8 +52,11 @@ function deletedPagesAs(role: HubRole, { archived = false } = {}) {
   params.hubId = hub.id;
   const { api, user } = signedInFakeApi({ hubs: [hub], pages: [dept, budget, estimate, notes], users: [ann] });
   api.state.members.push(fakeMembership(hub.id, user.id, role), fakeMembership(hub.id, ann.id, "editor"));
-  deletedByAnn(api, hub.id, [budget.id, estimate.id], "2026-11-18T10:00:00Z");
-  deletedByAnn(api, hub.id, [dept.id], "2026-11-19T10:00:00Z");
+  // Newest first, as the server lists them; "Estimate" went with "Budget", so the list does not name it.
+  api.state.deletedPages = {
+    [dept.id]: deletedByAnn("2026-11-19T10:00:00Z"),
+    [budget.id]: deletedByAnn("2026-11-18T10:00:00Z", { pages_under: 1, parent_is_deleted: true }),
+  };
   if (archived) hub.archived_at = "2026-11-20T10:00:00Z";
   vi.setSystemTime(new Date("2026-11-29T10:00:00Z"));
   renderWithApi(
@@ -97,6 +97,7 @@ describe("the Deleted pages screen", () => {
 
   it("warns that a page whose parent is still deleted will stand at the top of the hub, and lands on it once restored", async () => {
     const { api, hub, budget } = deletedPagesAs("admin");
+    const restore = vi.spyOn(api.deletedPages, "restore");
 
     fireEvent.click(within(await screen.findByRole("listitem", { name: "Budget" })).getByRole("button", { name: "Restore" }));
     const dialog = await screen.findByRole("dialog");
@@ -104,13 +105,7 @@ describe("the Deleted pages screen", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Restore" }));
 
     await waitFor(() => expect(push).toHaveBeenCalledWith(`/hubs/${hub.id}/pages/${budget.id}`));
-    const pages = await api.pages.list(hub.id);
-    expect(pages.map((p) => [p.title, p.parent_id])).toEqual(
-      expect.arrayContaining([
-        ["Budget", null],
-        ["Estimate", budget.id],
-      ])
-    );
+    expect(restore).toHaveBeenCalledWith(hub.id, budget.id);
   });
 
   it("says nothing of the top of the hub for a page whose parent is there", async () => {
@@ -138,12 +133,11 @@ describe("the Deleted pages screen", () => {
     const { api, user } = signedInFakeApi({ hubs: [hub], pages: [dept, budget], users: [ann] });
     budget.created_by_id = user.id;
     api.state.members.push(fakeMembership(hub.id, user.id, "editor"), fakeMembership(hub.id, ann.id, "editor"));
-    deletedByAnn(api, hub.id, [dept.id, budget.id], "2026-11-19T10:00:00Z");
     // The server lists to the editor the page they may restore, not Ann's page it went with.
-    const [listed] = await api.deletedPages.list(hub.id);
-    vi.spyOn(api.deletedPages, "list").mockResolvedValue([
-      { ...listed, id: budget.id, title: "Budget", pages_under: 0, parent_is_deleted: true, deleted_with: "Dept" },
-    ]);
+    api.state.deletedPages = {
+      [budget.id]: deletedByAnn("2026-11-19T10:00:00Z", { parent_is_deleted: true, deleted_with: "Dept" }),
+    };
+    const restore = vi.spyOn(api.deletedPages, "restore");
     renderWithApi(
       <WikiProviders>
         <HubLayout>
@@ -160,6 +154,6 @@ describe("the Deleted pages screen", () => {
     fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Restore" }));
 
     await waitFor(() => expect(push).toHaveBeenCalledWith(`/hubs/${hub.id}/pages/${budget.id}`));
-    expect((await api.pages.list(hub.id)).map((p) => [p.title, p.parent_id])).toEqual([["Budget", null]]);
+    expect(restore).toHaveBeenCalledWith(hub.id, budget.id);
   });
 });

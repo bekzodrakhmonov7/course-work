@@ -83,18 +83,17 @@ const pageOf = (api: FakeApi, pageId: string) => api.state.pages.find((p) => p.i
  * The editor saves "sencha" over "oolong": version 2, which the server serves editors with its index status, queued
  * unless `change` says how the worker left it, while version 1 stays current.
  */
-async function saveSencha(
-  api: FakeApi,
-  me: UserPublic,
-  hubId: string,
-  pageId: string,
-  state: IndexStatus = "queued",
-  change: Partial<IndexStatusPublic> = {}
-) {
-  await asTheEditor(api, me, () => api.pages.update(hubId, pageId, { content: "<p>sencha</p>" }));
-  const saved = api.state.versions.find((v) => v.version_number === 2)!;
+function saveSencha(api: FakeApi, pageId: string, state: IndexStatus = "queued", change: Partial<IndexStatusPublic> = {}) {
+  const saved = fakeVersion({ page_id: pageId, version_number: 2, content: "<p>sencha</p>", created_by_id: editor.id });
   saved.index_status = statusOf(saved, state, change);
-  pageOf(api, pageId).index_status = saved.index_status;
+  for (const version of api.state.versions) version.is_latest = false;
+  api.state.versions.push(saved);
+  Object.assign(pageOf(api, pageId), {
+    content: "<p>sencha</p>",
+    latest_version_number: 2,
+    current_version_number: 1,
+    index_status: saved.index_status,
+  });
   return saved;
 }
 
@@ -136,8 +135,8 @@ describe("the page's header", () => {
   it.each<HubRole>(["editor", "admin"])(
     "shows a member with hub role %s the status of the newest version while it is not current, and nothing once it is",
     async (role) => {
-      const { api, me, hubId, pageId } = hubWithTea(role);
-      await saveSencha(api, me, hubId, pageId);
+      const { api, pageId } = hubWithTea(role);
+      saveSencha(api, pageId);
 
       render(api);
       await screen.findByText("sencha");
@@ -152,8 +151,8 @@ describe("the page's header", () => {
   );
 
   it("follows the worker on its own, without the page being opened again", async () => {
-    const { api, me, hubId, pageId } = hubWithTea("editor");
-    await saveSencha(api, me, hubId, pageId);
+    const { api, pageId } = hubWithTea("editor");
+    saveSencha(api, pageId);
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
       render(api);
@@ -169,8 +168,8 @@ describe("the page's header", () => {
   });
 
   it("shows a delayed version with the time of the save, and that the wiki keeps trying", async () => {
-    const { api, me, hubId, pageId } = hubWithTea("editor");
-    const saved = await saveSencha(api, me, hubId, pageId, "queued", {
+    const { api, pageId } = hubWithTea("editor");
+    const saved = saveSencha(api, pageId, "queued", {
       delayed: true,
       next_attempt_at: new Date(Date.now() + 60_000).toISOString(),
     });
@@ -184,8 +183,8 @@ describe("the page's header", () => {
   });
 
   it("shows a failure's reason with Try again, which queues the version again", async () => {
-    const { api, me, hubId, pageId } = hubWithTea("editor");
-    const saved = await saveSencha(api, me, hubId, pageId, "failed", {
+    const { api, pageId } = hubWithTea("editor");
+    const saved = saveSencha(api, pageId, "failed", {
       reason: "The text of this version could not be read.",
     });
 
@@ -249,16 +248,20 @@ describe("the attachment list", () => {
 
   it("after a rejection, Try again beside an attachment tries the version the attachment's status names", async () => {
     const { api, me, hubId, pageId } = hubWithTea("editor");
-    const upload = (text: string) =>
-      asTheEditor(api, me, () => api.attachments.upload(hubId, pageId, new File([PDF + text], "report.pdf")));
-    const report = await upload("");
-    await upload("|sencha");
-    await upload("|assam");
-    // As the server serves it once the third was rejected: the second, the newest again, failed again.
-    const [third, second] = api.state.attachmentVersions[report.id];
+    const report = await asTheEditor(api, me, () =>
+      api.attachments.upload(hubId, pageId, new File([PDF], "report.pdf"))
+    );
+    // As the server serves it after two more uploads of the name, once the third version was rejected: the second, the
+    // newest again, failed again.
+    const [first] = api.state.attachmentVersions[report.id];
+    const later = (version_number: number) => ({ ...first, id: `report-v${version_number}`, version_number });
+    const [third, second] = [later(3), later(2)];
+    first.is_current = third.is_current = false;
+    api.state.attachmentVersions[report.id] = [third, second, first];
+    Object.assign(report, { version_count: 3, current_version_number: 2 });
     third.index_status = statusOf(third, "rejected");
     second.index_status = statusOf(second, "failed", { reason: "The file could not be read." });
-    api.state.attachments.find((a) => a.id === report.id)!.index_status = second.index_status;
+    report.index_status = second.index_status;
 
     render(api);
     const list = await screen.findByRole("list", { name: "Attachments" });
@@ -337,8 +340,8 @@ function servedRejected(api: FakeApi, pageId: string, note: string | null) {
 
 describe("a version held by the content scan", () => {
   it("shows an editor in the header that it is held by the scan, with the fragments that matched", async () => {
-    const { api, me, hubId, pageId } = hubWithTea("editor");
-    await saveSencha(api, me, hubId, pageId, "held", { fragments: HELD_BY });
+    const { api, pageId } = hubWithTea("editor");
+    saveSencha(api, pageId, "held", { fragments: HELD_BY });
 
     render(api);
 

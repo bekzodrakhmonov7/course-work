@@ -38,12 +38,12 @@ function wiki(securityEvents: SecurityEventPublic[], currentUser = root) {
 const rows = () => screen.getAllByRole("row").slice(1);
 
 describe("SecurityEventsPage", () => {
-  it("lists the events newest first with who, what, the hub, the outcome, the address and the details", async () => {
+  it("lists the events in the server's order with who, what, the hub, the outcome, the address and the details", async () => {
     renderWithApi(
       <SecurityEventsPage />,
       wiki([
-        event({ type: "provider_switched_off", details: { hubs_given_the_default: 2 } }),
         event({ occurred_at: "2026-11-21T10:00:00Z", hub: { id: tea.id, name: "Tea" }, outcome: "refused" }),
+        event({ type: "provider_switched_off", details: { hubs_given_the_default: 2 } }),
       ])
     );
 
@@ -59,26 +59,33 @@ describe("SecurityEventsPage", () => {
     expect(screen.queryByRole("columnheader", { name: /question|answer|text/i })).toBeNull();
   });
 
-  it("filters by type and outcome and pages 50 at a time", async () => {
-    const many = Array.from({ length: 51 }, (_, i) =>
-      event({ occurred_at: new Date(Date.UTC(2026, 10, 1, 0, i)).toISOString() })
-    );
-    renderWithApi(
-      <SecurityEventsPage />,
-      wiki([...many, event({ occurred_at: "2026-11-21T10:00:00Z", type: "provider_switched_off", outcome: "failure" })])
-    );
+  it("asks for the page and the filters chosen, and shows the page the server answers", async () => {
+    const api = wiki([]);
+    // The server's answer to each page and filter: its page of events and how many there are.
+    const list = vi.spyOn(api.securityEvents, "list").mockImplementation(async (filters = {}) => {
+      const page = filters.page ?? 1;
+      if (filters.type) return { events: [event({ type: filters.type })], page, pages: 1, total: 1 };
+      const total = filters.outcome ? 51 : 52;
+      const count = page === 1 ? 50 : total - 50;
+      return { events: Array.from({ length: count }, () => event({})), page, pages: 2, total };
+    });
+    renderWithApi(<SecurityEventsPage />, api);
 
     await screen.findByText("Page 1 of 2, 52 events");
     expect(rows()).toHaveLength(50);
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
     await screen.findByText("Page 2 of 2, 52 events");
     expect(rows()).toHaveLength(2);
+    expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ page: 2, type: undefined }));
 
+    // A filter goes back to the first page.
     fireEvent.change(screen.getByLabelText("Type"), { target: { value: "provider_switched_off" } });
     await screen.findByText("Page 1 of 1, 1 event");
+    expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ page: 1, type: "provider_switched_off" }));
     fireEvent.change(screen.getByLabelText("Type"), { target: { value: "" } });
     fireEvent.change(screen.getByLabelText("Outcome"), { target: { value: "success" } });
     await screen.findByText("Page 1 of 2, 51 events");
+    expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ page: 1, type: undefined, outcome: "success" }));
   });
 
   it("says when there are no events", async () => {

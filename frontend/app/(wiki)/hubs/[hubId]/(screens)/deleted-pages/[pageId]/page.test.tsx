@@ -2,7 +2,7 @@ import "@/test/dialog-polyfills";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { ApiError, type AttachmentPublic, type HubRole } from "@/lib/api";
-import { fakeHub, fakeMembership, fakePage, fakeUser } from "@/lib/api/fake";
+import { fakeDeletedPage, fakeHub, fakeMembership, fakePage, fakeUser } from "@/lib/api/fake";
 import { formatDate } from "@/lib/utils";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
 import { WikiProviders } from "@/components/shell";
@@ -58,14 +58,25 @@ function readingAs(role: HubRole, opened: "Dept" | "Budget", { archived = false 
   api.state.attachments.push(notesTxt);
   dept.attachments = [notesTxt];
   dept.content = `<p>The department's plan</p><p><a href="attachment:${notesTxt.id}">notes.txt</a></p>`;
-  api.state.deletions.push({
-    id: "deletion-of-dept",
-    hub_id: hub.id,
+  // Each deleted page as the server serves it to a hub administrator.
+  const deletion = {
     deleted_by: { id: ann.id, email: ann.email, full_name: ann.full_name },
     deleted_at: "2026-11-19T10:00:00Z",
     restorable_until: "2026-12-19T10:00:00Z",
-  });
-  for (const page of [dept, budget, estimate]) api.state.deletedPages[page.id] = "deletion-of-dept";
+  };
+  const estimateInTree = { id: estimate.id, title: "Estimate", may_restore: true, child_pages: [] };
+  const budgetInTree = { id: budget.id, title: "Budget", may_restore: true, child_pages: [estimateInTree] };
+  api.state.deletedPages = {
+    [dept.id]: fakeDeletedPage({ ...deletion, pages_under: 2, child_pages: [budgetInTree] }),
+    [budget.id]: fakeDeletedPage({
+      ...deletion,
+      pages_under: 1,
+      parent_is_deleted: true,
+      deleted_with: "Dept",
+      child_pages: [estimateInTree],
+    }),
+    [estimate.id]: fakeDeletedPage({ ...deletion, parent_is_deleted: true, deleted_with: "Dept" }),
+  };
   if (archived) hub.archived_at = "2026-11-20T10:00:00Z";
   vi.setSystemTime(new Date("2026-11-29T10:00:00Z"));
   params.hubId = hub.id;
@@ -114,6 +125,7 @@ describe("reading a deleted page", () => {
 
   it("restores the page with the pages under it and lands on it", async () => {
     const { api, hub, dept } = readingAs("admin", "Dept");
+    const restore = vi.spyOn(api.deletedPages, "restore");
 
     fireEvent.click(within(await screen.findByRole("note", { name: "Deleted page" })).getByRole("button", { name: "Restore" }));
     const dialog = await screen.findByRole("dialog");
@@ -121,11 +133,12 @@ describe("reading a deleted page", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Restore" }));
 
     await waitFor(() => expect(push).toHaveBeenCalledWith(`/hubs/${hub.id}/pages/${dept.id}`));
-    expect((await api.pages.list(hub.id)).map((p) => p.title).sort()).toEqual(["Budget", "Dept", "Estimate", "Notes"]);
+    expect(restore).toHaveBeenCalledWith(hub.id, dept.id);
   });
 
   it("restores a page of the tree on its own from its own screen, at the top of the hub", async () => {
     const { api, hub, budget } = readingAs("admin", "Budget");
+    const restore = vi.spyOn(api.deletedPages, "restore");
 
     const bar = await screen.findByRole("note", { name: "Deleted page" });
     expect(bar.textContent).toContain("This page was deleted with “Dept” by Ann");
@@ -135,13 +148,7 @@ describe("reading a deleted page", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Restore" }));
 
     await waitFor(() => expect(push).toHaveBeenCalledWith(`/hubs/${hub.id}/pages/${budget.id}`));
-    expect((await api.pages.list(hub.id)).map((p) => [p.title, p.parent_id])).toEqual(
-      expect.arrayContaining([
-        ["Budget", null],
-        ["Estimate", budget.id],
-      ])
-    );
-    expect((await api.pages.list(hub.id)).map((p) => p.title)).not.toContain("Dept");
+    expect(restore).toHaveBeenCalledWith(hub.id, budget.id);
   });
 
   it("offers no Restore in an archived hub, and says why", async () => {

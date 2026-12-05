@@ -67,12 +67,15 @@ describe("IndexingPage", () => {
 
   it("tries the delayed work now and says how much", async () => {
     const { api } = wikiWithDelays();
+    // The server tries Tea's two delayed versions again.
+    api.state.hurried = 2;
+    const hurry = vi.spyOn(api.indexing, "hurry");
     renderWithApi(<IndexingPage />, api);
 
     fireEvent.click(await screen.findByRole("button", { name: "Try delayed work now" }));
 
     expect(await screen.findByText("2 delayed versions tried again now.")).toBeTruthy();
-    expect(api.state.hurried).toBe(1);
+    expect(hurry).toHaveBeenCalledTimes(1);
   });
 
 });

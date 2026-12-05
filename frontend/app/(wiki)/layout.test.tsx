@@ -2,7 +2,7 @@ import "@/test/dialog-polyfills";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen } from "@testing-library/react";
 import { createFakeApi, fakeHub, fakeUser } from "@/lib/api/fake";
-import { ApiError } from "@/lib/api/errors";
+import { wrongCode } from "@/test/refusals";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
 import WikiShellLayout from "./layout";
 
@@ -71,9 +71,6 @@ describe("the shell", () => {
 
     expect(await screen.findByText("the page")).toBeTruthy();
     expect(screen.queryByRole("list", { name: "Recovery codes" })).toBeNull();
-    // The ordinary session replaced the set-up session.
-    expect(api.state.currentUser).toBe(nina);
-    expect(api.state.setUpSession).toBe(false);
     expect(await api.hubs.list()).toEqual([]);
   });
 
@@ -86,7 +83,6 @@ describe("the shell", () => {
     await screen.findByRole("list", { name: "Recovery codes" });
     expect(screen.queryByText("the page")).toBeNull();
     expect(api.state.currentUser).toBe(nina);
-    expect(api.state.setUpSession).toBe(false);
 
     // A reload: the page is built anew, with the session cookie the browser has.
     cleanup();
@@ -98,10 +94,7 @@ describe("the shell", () => {
 
   it("says that a first code is wrong and stays in set-up", async () => {
     const { api, nina } = renderWithSetUpSession();
-    api.refuse(
-      "auth.completeAuthenticatorSetUp",
-      new ApiError("That code is not correct.", 400, undefined, { code: "wrong_code" })
-    );
+    api.refuse("auth.completeAuthenticatorSetUp", wrongCode());
 
     fireEvent.click(await screen.findByRole("button", { name: BEGIN }));
     fireEvent.change(await screen.findByLabelText("Code"), { target: { value: "000000" } });

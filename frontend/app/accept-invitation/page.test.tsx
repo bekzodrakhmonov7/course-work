@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { useAuth } from "@/components/auth-provider";
 import { createFakeApi, fakeInvitation, fakeUser, type FakeApi } from "@/lib/api/fake";
 import { ApiError } from "@/lib/api/errors";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
+import { passwordRefused } from "@/test/refusals";
 import AcceptInvitationPage from "./page";
 
 const navigation = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn(), query: "" }));
@@ -25,10 +27,6 @@ afterEach(() => {
 const NOT_VALID = "This invitation is no longer valid. Ask a system administrator for a new one.";
 const PASSWORD = "a-long-enough-password";
 
-/** The server's refusal of a password by the requirement of the password rule that failed. */
-const passwordRefused = (requirement: string, sentence: string) =>
-  new ApiError(sentence, 422, undefined, { code: "password_refused", requirement });
-
 /** A wiki with one pending invitation, for nina@example.com, whose link carries `good-token`. */
 function invitedNina(seed: Parameters<typeof createFakeApi>[0] = {}): FakeApi {
   const invitation = fakeInvitation({ email: "nina@example.com", role: "admin" });
@@ -37,6 +35,14 @@ function invitedNina(seed: Parameters<typeof createFakeApi>[0] = {}): FakeApi {
     invitations: [invitation],
     invitationTokens: { "good-token": invitation.id },
   });
+}
+
+/** The browser's session, once it is known: none, or the one the page signed it in with. */
+function Session() {
+  const { user, isLoading } = useAuth();
+  if (isLoading) return null;
+  if (!user) return <p>Signed out</p>;
+  return <p>{`${user.set_up_due ? "Set-up" : "Ordinary"} session of ${user.email}`}</p>;
 }
 
 const nameField = () => screen.getByLabelText("Full name") as HTMLInputElement;
@@ -72,7 +78,15 @@ describe("AcceptInvitationPage", () => {
 
   it("makes the person a user, signs them in and opens the wiki", async () => {
     const api = invitedNina();
-    renderWithApi(<AcceptInvitationPage />, api);
+    renderWithApi(
+      <>
+        <AcceptInvitationPage />
+        <Session />
+      </>,
+      api
+    );
+
+    expect(await screen.findByText("Signed out")).toBeTruthy();
 
     type(nameField(), "Nina Novak");
     type(passwordField(), PASSWORD);
@@ -83,22 +97,28 @@ describe("AcceptInvitationPage", () => {
     expect(nina).toMatchObject({ full_name: "Nina Novak", role: "admin", is_active: true });
     // The browser's session is Nina's, an ordinary one.
     expect(api.state.currentUser).toBe(nina);
-    expect(api.state.setUpSession).toBe(false);
+    expect(screen.getByText("Ordinary session of nina@example.com")).toBeTruthy();
     expect(api.state.invitations[0].status).toBe("accepted");
   });
 
-  it("while two-step sign-in is required, opens the wiki with a set-up session, which shows set-up there", async () => {
-    const api = invitedNina({ requirement: "required" });
-    renderWithApi(<AcceptInvitationPage />, api);
+  it("opens the wiki with the set-up session the server gives while two-step sign-in is required", async () => {
+    const api = invitedNina({ requirement: "required", setUpSession: true });
+    renderWithApi(
+      <>
+        <AcceptInvitationPage />
+        <Session />
+      </>,
+      api
+    );
+
+    expect(await screen.findByText("Signed out")).toBeTruthy();
 
     type(nameField(), "Nina Novak");
     type(passwordField(), PASSWORD);
     submit();
 
     await waitFor(() => expect(navigation.replace).toHaveBeenCalledWith("/dashboard"));
-    const nina = api.state.users.find((u) => u.email === "nina@example.com")!;
-    expect(api.state.currentUser).toBe(nina);
-    expect(api.state.setUpSession).toBe(true);
+    expect(screen.getByText("Set-up session of nina@example.com")).toBeTruthy();
   });
 
   it("does not send a password that fails a requirement it can check itself", async () => {

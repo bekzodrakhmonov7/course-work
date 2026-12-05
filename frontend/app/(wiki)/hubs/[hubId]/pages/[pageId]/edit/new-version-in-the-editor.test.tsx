@@ -87,6 +87,15 @@ async function openTheEditor(content: string) {
     attachmentBytes: { [attachmentBytesKey(CHART.id, 1)]: new Blob([CHART_1], { type: "image/png" }) },
   });
   api.state.members.push(fakeMembership(hub.id, user.id, "editor"));
+  // The server keeps a file of a name the page has as that attachment's next version, and answers with the attachment.
+  vi.spyOn(api.attachments, "upload").mockImplementation(async (_hubId, pageId, file) => {
+    const named = api.state.attachments.find((a) => a.page_id === pageId && a.filename === file.name)!;
+    const next = named.version_count + 1;
+    const answered = { ...named, version_count: next, current_version_number: next, file_size: file.size };
+    api.state.attachments = api.state.attachments.map((a) => (a.id === named.id ? answered : a));
+    api.state.attachmentBytes[attachmentBytesKey(named.id, next)] = new Blob([file], { type: named.content_type });
+    return answered;
+  });
   const rendered = renderWithApi(
     <WikiProviders>
       <HubLayout>

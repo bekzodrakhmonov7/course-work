@@ -3,7 +3,8 @@ import "@/test/tiptap-polyfills";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { ApiError, type HubRole, type UserPublic } from "@/lib/api";
-import { fakeHub, fakeMembership, fakePage, fakeUser } from "@/lib/api/fake";
+import { fakeDeletedPage, fakeHub, fakeMembership, fakePage, fakeUser } from "@/lib/api/fake";
+import { pagesUnder } from "@/lib/deleted-pages";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
 import { WikiProviders, WikiSidebar } from "@/components/shell";
 import HubLayout from "../../layout";
@@ -188,15 +189,13 @@ const treeShown = () =>
 
 type Api = ReturnType<typeof readBackend>["api"];
 
-/** Deletes the page through the API as `by`, as from another browser; the person reading stays signed in. */
-async function deleteAs(api: Api, by: UserPublic, pageId: string) {
-  const reading = api.state.currentUser;
-  api.state.currentUser = by;
-  try {
-    await api.pages.remove(params.hubId!, pageId);
-  } finally {
-    api.state.currentUser = reading;
-  }
+/**
+ * The page deleted by `by`, as from another browser, as the server then has it: the page and the pages under it are
+ * deleted; the person reading stays signed in.
+ */
+function deleteAs(api: Api, by: UserPublic, pageId: string) {
+  const deleted = fakeDeletedPage({ deleted_by: { id: by.id, email: by.email, full_name: by.full_name } });
+  for (const id of [pageId, ...pagesUnder(api.state.pages, pageId)]) api.state.deletedPages[id] = deleted;
 }
 
 async function openMove() {
@@ -279,7 +278,7 @@ describe("moving a page", () => {
 
   it("leaves a deleted page out of the tree, the path and the window", async () => {
     const { api } = readBackend("editor");
-    await deleteAs(api, colleague, "roadmap");
+    deleteAs(api, colleague, "roadmap");
 
     const dialog = await openMove();
 
@@ -293,7 +292,7 @@ describe("moving a page", () => {
 
     const dialog = await openMove();
     // Meanwhile a colleague deleted Roadmap: it is a deleted page, which no page goes under.
-    await deleteAs(api, colleague, "roadmap");
+    deleteAs(api, colleague, "roadmap");
     api.refuse("pages.update", new ApiError("Parent page not found in this hub", 404));
     fireEvent.click(within(dialog).getByRole("radio", { name: "Roadmap" }));
     fireEvent.click(within(dialog).getByRole("button", { name: "Move" }));
@@ -386,7 +385,8 @@ describe("deleting a page", () => {
     expect(consequence).toContain(`It can be restored until ${formatDate("2026-12-18T10:00:00Z")}`);
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
     await waitFor(() => expect(push).toHaveBeenCalledWith(`/hubs/${hub.id}`));
-    expect((await api.pages.list(hub.id)).map((p) => p.title)).toEqual(["Beside"]);
+    // The page alone is asked to be deleted; the server takes the pages under it with it.
+    expect(Object.keys(api.state.deletedPages)).toEqual([page.id]);
   });
 
   it("names the date that follows from the period of restoring a system administrator set", async () => {
@@ -414,8 +414,6 @@ describe("deleting a page", () => {
     expect((await screen.findByRole("note")).textContent).toContain(`It can be restored until ${formatDate("2026-11-25T10:00:00Z")}`);
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
     await waitFor(() => expect(push).toHaveBeenCalledWith(`/hubs/${hub.id}`));
-    const [entry] = await api.deletedPages.list(hub.id);
-    expect(entry.restorable_until).toBe("2026-11-25T10:00:00.000Z");
   });
 
   it("names the date that follows from the period in force when the confirmation opens, set since the page was opened", async () => {

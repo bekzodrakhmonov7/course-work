@@ -125,8 +125,14 @@ describe("the Question records screen", () => {
     expect(within(details).getByText("Invented passage numbers: 7")).toBeTruthy();
   });
 
-  it("filters the records by end", async () => {
-    const { api } = hubWithRecords("admin");
+  it("asks for the records of the end chosen and shows those the server answers", async () => {
+    const { api, hubId } = hubWithRecords("admin");
+    const [, notFound] = api.state.questionRecords[hubId];
+    // The server's answer: every record, or those of the end asked for.
+    const all = api.questionRecords.list;
+    const list = vi.spyOn(api.questionRecords, "list").mockImplementation(async (hub, filters) =>
+      filters?.end ? { records: [notFound], page: 1, pages: 1, total: 1 } : all(hub, filters)
+    );
 
     render(api);
     await screen.findByRole("table", { name: "Question records" });
@@ -134,6 +140,7 @@ describe("the Question records screen", () => {
 
     await waitFor(() => expect(screen.queryByRole("button", { name: "How do I book leave?" })).toBeNull());
     expect(screen.getByRole("button", { name: "Kas yra atostogos?" })).toBeTruthy();
+    expect(list).toHaveBeenLastCalledWith(hubId, expect.objectContaining({ end: "not_found", page: 1 }));
   });
 
   it.each(["CSV", "JSON"] as const)("downloads every record as %s under the file name the server gives", async (format) => {
