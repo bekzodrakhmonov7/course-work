@@ -18,7 +18,7 @@ from tests.api import (
     session_cookie_in,
     signed_in,
 )
-from tests.test_sessions import sessions_of
+from tests.sign_in_sessions import sessions_of
 
 OWN = get_settings().public_url
 FOREIGN = "https://evil.example.com"

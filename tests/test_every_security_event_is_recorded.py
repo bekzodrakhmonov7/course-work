@@ -21,8 +21,7 @@ from tests.api import (
     signed_in,
     token_in,
 )
-from tests.test_recovery_codes import add_user_with_recovery_codes, new_recovery_codes
-from tests.test_two_step_sign_in import code_of
+from tests.two_step import add_user_with_recovery_codes, code_of, new_recovery_codes
 
 FIELDS = ("type", "actor_email", "object_type", "object_id", "outcome", "details")
 NEW_PASSWORD = "another-long-secure-password"
@@ -160,7 +159,6 @@ async def test_an_invitation_sent_again_revoked_and_accepted_is_recorded_each_ti
         _event("invitation_sent", by="admin@example.com", object_type="invitation", object_id=omar.json()["id"], role="admin"),
         _event("invitation_sent", by="admin@example.com", **sent, role="user"),
     ]
-
 
 
 async def test_a_reset_link_sent_and_used_and_a_changed_password_are_recorded(client):

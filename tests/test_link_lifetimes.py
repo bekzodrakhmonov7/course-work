@@ -8,7 +8,7 @@ Over the HTTP API with a recording mailer and a clock the test moves.
 import pytest
 
 from tests.api import add_first_system_administrator, add_user, auth_header, login, security_events, time_passes, token_in
-from tests.test_password_reset import asked, reset
+from tests.password_reset import ask_for_reset_link, reset_password
 
 LIFETIMES = "/admin/link-lifetimes"
 
@@ -87,16 +87,16 @@ async def test_a_reset_link_sent_after_a_change_works_for_the_new_lifetime_and_o
     root = await _root(client)
     await add_user(client, "early@example.com")
     await add_user(client, "late@example.com")
-    sent_before = await asked(client, mailer, "early@example.com")
+    sent_before = await ask_for_reset_link(client, mailer, "early@example.com")
 
     await _set(client, root, 72, 3)
-    sent_after = await asked(client, mailer, "late@example.com")
+    sent_after = await ask_for_reset_link(client, mailer, "late@example.com")
     assert "17 November 2026, 12:30 UTC" in mailer.sent[-1].text
 
     clock.pass_(hours=1)
-    assert (await reset(client, sent_before)).status_code == 410
+    assert (await reset_password(client, sent_before)).status_code == 410
     clock.pass_(hours=1, minutes=59)
-    assert (await reset(client, sent_after)).status_code == 204
+    assert (await reset_password(client, sent_after)).status_code == 204
 
 
 async def test_a_shorter_lifetime_does_not_keep_a_user_from_asking_again_a_minute_after_their_last_link(
@@ -105,12 +105,12 @@ async def test_a_shorter_lifetime_does_not_keep_a_user_from_asking_again_a_minut
     root = await _root(client)
     await add_user(client, "nina@example.com")
     await _set(client, root, 72, 24)
-    first = await asked(client, mailer, "nina@example.com")
+    first = await ask_for_reset_link(client, mailer, "nina@example.com")
     await _set(client, root, 72, 1)
     clock.pass_(minutes=1)
 
-    second = await asked(client, mailer, "nina@example.com")
+    second = await ask_for_reset_link(client, mailer, "nina@example.com")
 
-    assert (await reset(client, first)).status_code == 410
-    assert (await reset(client, second)).status_code == 204
+    assert (await reset_password(client, first)).status_code == 410
+    assert (await reset_password(client, second)).status_code == 204
     assert token_in(mailer.sent[-1]) == second

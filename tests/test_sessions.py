@@ -5,11 +5,8 @@ change or reset of the password and on deactivation.
 """
 
 import hashlib
-from uuid import UUID
 
-from sqlalchemy import select
 
-from course_work.models import SignInSession
 from course_work.services.sessions import COOKIE_NAME
 from tests.api import (
     PASSWORD,
@@ -24,22 +21,15 @@ from tests.api import (
     token_in,
     token_of,
 )
-from tests.test_accepting_invitations import accept, invited
-from tests.test_two_step_sign_in import code_of, complete_set_up, sign_in
-from tests.test_two_step_sign_in_requirement import require_of_everyone
+from tests.invitations import accept_invitation, invited
+from tests.sign_in_sessions import sessions_of
+from tests.two_step import code_of, complete_set_up, require_of_everyone, sign_in
 
 NEW_PASSWORD = "copper-window-harvest"
 
 
 async def me(client: WikiClient, header: dict):
     return await client.get("/auth/me", headers=header)
-
-
-async def sessions_of(client: WikiClient, user: dict) -> list[SignInSession]:
-    async with client.sessions() as session:
-        return list(
-            await session.scalars(select(SignInSession).where(SignInSession.user_id == UUID(user["id"])))
-        )
 
 
 def set_cookie_header(response) -> str:
@@ -261,7 +251,7 @@ async def test_accepting_an_invitation_sets_the_cookie_of_a_working_session(clie
     root = await signed_in(client, await add_system_administrator(client, "root@example.com"))
     token = await invited(client, root, mailer, "nina@example.com")
 
-    response = await accept(client, token)
+    response = await accept_invitation(client, token)
 
     assert response.status_code == 200, response.text
     assert response.json() == {"set_up_due": False}
