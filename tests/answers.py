@@ -1,8 +1,26 @@
 import json
+import uuid
+from contextlib import aclosing
 from types import SimpleNamespace
 
 from httpx import AsyncClient
+from sqlalchemy import select
 
+from course_work.database import act_for
+from course_work.deps import get_search_index
+from course_work.hub_access import HubAccess
+from course_work.models import ChatMessage, ChatMessageRole, ChatSession, User
+from course_work.services.rag.answering import (
+    Done,
+    Event,
+    Failed,
+    NotFound,
+    Removed,
+    Sentence,
+    Unchecked,
+    answer_question,
+)
+from tests.accounts import sessions_as
 from tests.api import WikiClient, add_first_system_administrator, auth_header, login, run_the_worker
 from tests.chat import NAMING_EVERY_PASSAGE, add_indexed_page, sse_events, start_session
 from tests.hubs import HubOverHttp
@@ -26,6 +44,76 @@ async def ask_writing(client: WikiClient, token: str, session_id: str, question:
     )
     assert resp.status_code == 200, resp.text
     return sse_events(resp.text), given
+
+
+async def answered(
+    client: WikiClient, session_id: str, question: str, *, asker: str = "asker@example.com", search_index=None, until=None
+) -> list[Event]:
+    """Ask `question` in the chat session `session_id` of `asker` straight of the module that answers it, as the API
+    does once it took the question, on the API's database account; its events. With `until` (an event type) the
+    asker leaves as soon as such an event arrives."""
+    async with sessions_as(client.sessions, "api")() as session:
+        user = await session.scalar(select(User).where(User.email == asker))
+        await act_for(session, user.id)
+        chat_session = await session.get(ChatSession, uuid.UUID(session_id))
+        message = ChatMessage(session_id=chat_session.id, role=ChatMessageRole.user, content=question)
+        session.add(message)
+        await session.commit()
+        model_giver = client.providers.model_giver
+        events = []
+        answer = answer_question(
+            session,
+            chat_session,
+            message,
+            search_index=search_index or client.app.dependency_overrides[get_search_index](),
+            model_giver=model_giver,
+            hub_access=HubAccess(session, None, user, model_giver),
+            asked_at=client.clock(),
+        )
+        async with aclosing(answer):
+            async for event in answer:
+                events.append(event)
+                if until is not None and isinstance(event, until):
+                    break
+        return events
+
+
+def writes(client: WikiClient, *chunks) -> list:
+    """The hub's answering model writes `chunks`, awaiting any that is a coroutine function; what it was given."""
+    given = []
+
+    async def write(messages):
+        given.append(messages)
+        for chunk in chunks:
+            if callable(chunk):
+                await chunk()
+            else:
+                yield SimpleNamespace(content=chunk)
+
+    client.providers.local.answering = SimpleNamespace(astream=write)
+    return given
+
+
+async def answered_writing(client: WikiClient, session_id: str, question: str, chunks: list[str]):
+    """`answered`, with an answering model that writes `chunks`; the events and what the model was given. The hub's
+    answering model is back in place afterwards, for the content scan of a page edited later."""
+    model = client.providers.local.answering
+    given = writes(client, *chunks)
+    try:
+        return await answered(client, session_id, question), given
+    finally:
+        client.providers.local.answering = model
+
+
+_KINDS = {Sentence: "sentence", Removed: "removed", Unchecked: "unchecked", NotFound: "not_found", Done: "done"}
+
+
+def told(events: list[Event]) -> list[tuple[str, str | None]]:
+    """Each event as (its kind, its text): a sentence's or "not found"'s content, a failure's note ("failed"), and
+    None for the others."""
+    return [
+        ("failed", e.note) if isinstance(e, Failed) else (_KINDS[type(e)], getattr(e, "content", None)) for e in events
+    ]
 
 
 async def handbook(client: WikiClient) -> tuple[str, str, str]:
