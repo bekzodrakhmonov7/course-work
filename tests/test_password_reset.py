@@ -1,5 +1,6 @@
 """A user who forgot their password resets it by email, over the HTTP API with a recording mailer and a clock the test moves."""
 
+import asyncio
 import hashlib
 
 import pytest
@@ -196,6 +197,16 @@ async def test_asking_again_within_a_minute_sends_nothing_and_the_link_already_s
     assert again.content == b""
     assert len(mailer.sent) == 1
     assert (await reset(client, first)).status_code == 204
+
+
+async def test_of_many_requests_sent_at_the_same_moment_one_emails_a_link_and_that_link_works(client, sessions, mailer):
+    await add_user(client, "nina@example.com")
+
+    answers = await asyncio.gather(*(ask(client, "nina@example.com") for _ in range(5)))
+
+    assert [answer.status_code for answer in answers] == [204] * 5
+    [email] = mailer.sent
+    assert (await reset(client, token_in(email))).status_code == 204
 
 
 async def test_an_unknown_a_used_and_an_expired_link_get_the_same_answer(client, sessions, mailer, clock):

@@ -82,7 +82,8 @@ class PasswordResets:
 
     async def _email_link(self, email: str) -> None:
         try:
-            user = await self._session.scalar(select(User).where(User.email == email.lower()))
+            # The row is locked so that requests arriving at once send one email.
+            user = await self._session.scalar(select(User).where(User.email == email.lower()).with_for_update())
             if user is None or not user.is_active:
                 return
             current = await self._session.get(PasswordReset, user.id)
