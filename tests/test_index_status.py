@@ -15,11 +15,10 @@ from tests.api import (
     time_passes,
     wiki_client,
 )
+from tests.attachments import PNG
 from tests.fakes import FakeExtractor, UnreliableEmbedding
 from tests.hubs import archive_and_bring_back, hub_with_editor
 from tests.indexing import OOLONG_PDF, HeldEmbedding
-
-PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
 
 
 async def _stop_a_worker_while_it_indexes(client: WikiClient, embedding: HeldEmbedding) -> None:

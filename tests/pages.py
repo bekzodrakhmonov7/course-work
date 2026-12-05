@@ -70,3 +70,11 @@ async def delete_and_restore(hub, page_id: str, while_deleted=None) -> None:
         await while_deleted()
     restored = await hub.client.post(f"/hubs/{hub.id}/deleted-pages/{page_id}/restore", headers=hub.editor)
     assert restored.status_code == 200, restored.text
+
+
+async def move_page(client: AsyncClient, token: str, hub_id: str, page_id: str, parent_id: str | None) -> Response:
+    return await client.patch(f"/hubs/{hub_id}/pages/{page_id}", headers=auth_header(token), json={"parent_id": parent_id})
+
+
+async def try_to_delete_page(client: AsyncClient, token: str, hub_id: str, page_id: str) -> Response:
+    return await client.delete(f"/hubs/{hub_id}/pages/{page_id}", headers=auth_header(token))

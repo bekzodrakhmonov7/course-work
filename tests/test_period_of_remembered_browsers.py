@@ -6,9 +6,7 @@ Over the HTTP API, as tests/test_remembered_browsers.py, whose helpers these tes
 import pytest
 
 from tests.api import WikiClient, add_system_administrator, add_user, security_events, signed_in, time_passes
-from tests.two_step import add_user_with_remembered_browser, code_of, sign_in_from_browser
-
-SETTINGS = "/admin/two-step-sign-in"
+from tests.two_step import SETTINGS, add_user_with_remembered_browser, code_of, sign_in_from_browser
 
 
 def code_needed(days: int | None) -> dict:

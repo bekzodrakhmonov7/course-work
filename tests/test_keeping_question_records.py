@@ -15,9 +15,7 @@ from tests.ai_notice import acknowledge, acknowledgments, viewer_in_a_hub
 from tests.api import WikiClient, add_first_system_administrator, add_user, auth_header, login, time_passes
 from tests.chat import add_indexed_page, ask, start_session
 from tests.hubs import add_member, archive, create_hub, remove_member
-from tests.question_records import ask_in_the_past, records, run_the_removal
-
-PERIOD = "/admin/question-records-period"
+from tests.question_records import PERIOD, ask_in_the_past, records, run_the_removal
 
 
 async def _set_period(client: WikiClient, token: str, days):

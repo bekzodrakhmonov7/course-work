@@ -14,13 +14,13 @@ from sqlalchemy import func, select
 from course_work.config import Settings, get_settings
 from course_work.models import AttachmentVersion, IndexingWork, Page, PageVersion
 from tests.api import WikiClient, run_the_worker, security_events, token_of, wiki_client
+from tests.attachments import PNG
 from tests.content_scan import a_page_with_a_held_second_version, approve
 from tests.hubs import archive_and_bring_back, create_hub, hub_with_editor
 from tests.indexing import create_notes, empty_hub, save_notes
 from tests.pages import delete_and_restore
 
 PDF = b"%PDF-1.4\n|"
-PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
 REFUSAL = {
     "detail": "This hub has 2 versions waiting to be indexed, and may have at most 2. Try again once some have been indexed.",
     "code": "indexing_queue",

@@ -10,7 +10,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
-from tests.api import WikiClient, auth_header, run_the_worker
+from tests.api import WikiClient, auth_header, execute_sql, run_the_worker
 from tests.hubs import hub_with_members
 
 
@@ -31,12 +31,6 @@ async def _versions(client: WikiClient) -> tuple[str, dict]:
     assert changed.status_code == 200, changed.text
     await run_the_worker(client)
     return page_url, editor
-
-
-async def _run(client: WikiClient, sql: str) -> None:
-    async with client.sessions() as db:
-        await db.execute(text(sql))
-        await db.commit()
 
 
 async def _rows(client: WikiClient, sql: str) -> list[tuple]:
@@ -74,7 +68,7 @@ async def test_a_version_is_neither_changed_truncated_nor_deleted_on_its_own(cli
     page_versions, attachment_versions = await _rows(client, _PAGE_VERSIONS), await _rows(client, _ATTACHMENT_VERSIONS)
 
     with pytest.raises(DBAPIError, match="versions are never changed"):
-        await _run(client, sql)
+        await execute_sql(client, sql)
 
     assert await _rows(client, _PAGE_VERSIONS) == page_versions
     assert await _rows(client, _ATTACHMENT_VERSIONS) == attachment_versions
@@ -85,10 +79,10 @@ async def test_the_marks_the_wiki_moves_are_changed_and_nothing_else(client: Wik
     # A third version, not yet current.
     assert (await client.patch(page_url, headers=editor, json={"content": "lime"})).status_code == 200
 
-    await _run(client, "UPDATE page_versions SET is_latest = (version_number = 1)")
-    await _run(client, "UPDATE page_versions SET has_been_current = true")
-    await _run(client, "UPDATE page_versions SET created_by_id = NULL")
-    await _run(client, "UPDATE attachment_versions SET created_by_id = NULL")
+    await execute_sql(client, "UPDATE page_versions SET is_latest = (version_number = 1)")
+    await execute_sql(client, "UPDATE page_versions SET has_been_current = true")
+    await execute_sql(client, "UPDATE page_versions SET created_by_id = NULL")
+    await execute_sql(client, "UPDATE attachment_versions SET created_by_id = NULL")
 
     assert set(await _rows(client, "SELECT version_number = 1, is_latest, has_been_current, created_by_id FROM page_versions")) == {
         (True, True, True, None),
@@ -100,8 +94,8 @@ async def test_the_marks_the_wiki_moves_are_changed_and_nothing_else(client: Wik
 async def test_a_version_goes_with_its_attachment_and_its_page(client: WikiClient):
     await _versions(client)
 
-    await _run(client, "DELETE FROM attachments")
+    await execute_sql(client, "DELETE FROM attachments")
     assert await _rows(client, _ATTACHMENT_VERSIONS) == []
 
-    await _run(client, "DELETE FROM pages")
+    await execute_sql(client, "DELETE FROM pages")
     assert await _rows(client, _PAGE_VERSIONS) == []

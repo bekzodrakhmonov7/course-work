@@ -56,3 +56,7 @@ async def refusals_of_a_viewer(hub) -> tuple:
 
 
 LOCAL_LABEL = {"provider": "local", "name": "local-answering", "location": "on_premises"}
+
+
+LOCAL_ANSWERING = {"provider": "local", "name": "local-answering"}
+LOCAL_EMBEDDING = {"provider": "local", "name": "fake-embedding"}

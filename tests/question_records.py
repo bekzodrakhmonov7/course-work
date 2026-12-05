@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime, timedelta
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from course_work.config import get_settings
 from course_work.models import QuestionRecord, User
@@ -109,3 +109,11 @@ async def run_the_removal(client: WikiClient) -> None:
     """What the worker does every hour of its own accord, at the test's clock."""
     async with client.sessions() as session:
         await remove_past_their_time(session, client.clock())
+
+
+async def record_count(client: WikiClient) -> int:
+    async with client.sessions() as db:
+        return await db.scalar(select(func.count()).select_from(QuestionRecord))
+
+
+PERIOD = "/admin/question-records-period"

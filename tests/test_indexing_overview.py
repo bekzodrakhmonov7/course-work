@@ -21,7 +21,7 @@ from tests.api import (
     wiki_client,
 )
 from tests.fakes import FakeExtractor, UnreliableEmbedding
-from tests.hubs import add_member, create_hub
+from tests.hubs import STARTER_HUB, add_member, create_hub
 
 MODEL_DOWN = "embedding provider failed (ConnectionError)"
 NOTHING = {
@@ -32,7 +32,6 @@ NOTHING = {
     "rebuild": None,
     "without_embedding_model": False,
 }
-STARTER_HUB = "Starter Hub"
 
 
 class Wiki:

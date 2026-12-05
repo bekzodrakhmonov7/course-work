@@ -21,7 +21,15 @@ from tests.answers import ask_in_hub
 from tests.api import add_system_administrator, add_user, auth_header, run_the_worker, security_events, signed_in, time_passes, token_of
 from tests.fakes import FakeProviders
 from tests.hubs import HubOverHttp, archive_and_bring_back, create_hub, hub_with_editor
-from tests.models import CLOUD_ANSWERING, CLOUD_EMBEDDING, change_models, model_change_records, models_of
+from tests.models import (
+    CLOUD_ANSWERING,
+    CLOUD_EMBEDDING,
+    LOCAL_ANSWERING,
+    LOCAL_EMBEDDING,
+    change_models,
+    model_change_records,
+    models_of,
+)
 
 # ---------- the module ----------
 
@@ -76,8 +84,6 @@ async def test_a_hub_whose_row_names_a_model_not_registered_for_the_use_is_refus
 
 # ---------- the hub's settings, over HTTP ----------
 
-LOCAL_ANSWERING = {"provider": "local", "name": "local-answering"}
-LOCAL_EMBEDDING = {"provider": "local", "name": "fake-embedding"}
 RERANKING = {"provider": "reranking", "name": "fake-reranking"}
 CHECKING = {"provider": "checking", "name": "fake-checking"}
 # The answering model as the hub's settings read it: the installation's default, or chosen by name.

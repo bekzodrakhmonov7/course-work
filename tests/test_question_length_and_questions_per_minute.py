@@ -9,13 +9,12 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import limits.storage.memory
-from sqlalchemy import func, select
 
 from course_work.config import get_settings
-from course_work.models import QuestionRecord
 from tests.api import WikiClient, add_first_system_administrator, add_user, auth_header, from_elsewhere, login
 from tests.chat import add_indexed_page, ask, sse_events, start_session
 from tests.hubs import add_member
+from tests.question_records import record_count
 
 
 async def _asker(client: WikiClient) -> tuple[str, str]:
@@ -24,11 +23,6 @@ async def _asker(client: WikiClient) -> tuple[str, str]:
     token = await login(client, "asker@example.com")
     hub_id, _ = await add_indexed_page(client, token, "Handbook", "handbook text")
     return token, await start_session(client, token, hub_id)
-
-
-async def _record_count(client: WikiClient) -> int:
-    async with client.sessions() as db:
-        return await db.scalar(select(func.count()).select_from(QuestionRecord))
 
 
 async def _limit_events(client: WikiClient, token: str) -> list[dict]:
@@ -63,7 +57,7 @@ async def test_a_question_too_long_makes_no_record_asks_no_model_and_is_one_even
 
     await ask(client, token, session_id, "secret " * 300)
 
-    assert await _record_count(client) == 0
+    assert await record_count(client) == 0
     assert client.providers.local.received == asked_before
     [event] = await _limit_events(client, token)
     assert (event["outcome"], event["details"]) == ("refused", {"limit": "question_length", "length": 2100})
@@ -152,11 +146,11 @@ async def test_a_question_past_the_rate_makes_no_record_asks_no_model_and_is_one
     token, session_id = await _asker(client)
     for _ in range(20):
         await ask(client, token, session_id, "What does the handbook say?")
-    records, asked = await _record_count(client), list(client.providers.local.received)
+    records, asked = await record_count(client), list(client.providers.local.received)
 
     await ask(client, token, session_id, "One more?")
 
-    assert await _record_count(client) == records
+    assert await record_count(client) == records
     assert client.providers.local.received == asked
     [event] = await _limit_events(client, token)
     assert (event["outcome"], event["details"], event["actor"]["name"]) == ("refused", {"limit": "question_rate"}, "asker")

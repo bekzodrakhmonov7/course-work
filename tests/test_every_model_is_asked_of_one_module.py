@@ -19,8 +19,7 @@ from tests.api import run_the_worker
 from tests.fakes import PROVIDERS_FILE
 from tests.hubs import hub_with_editor
 from tests.indexing import OOLONG_PDF
-
-CLOUD_EMBEDDING = {"provider": "cloud", "name": "cloud-embedding"}
+from tests.models import CLOUD_EMBEDDING
 
 
 # ---------- the module ----------

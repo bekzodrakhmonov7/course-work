@@ -5,11 +5,10 @@ import hashlib
 import pytest
 from uuid import UUID
 
-from httpx import AsyncClient
 from sqlalchemy import select
 
 from course_work.models import PasswordReset, User
-from tests.api import PASSWORD as OLD_PASSWORD
+from tests.api import PASSWORD as OLD_PASSWORD, sign_in_with_password
 from tests.api import add_user, auth_header, session_token_in, sign_in_from_elsewhere
 from tests.api import fail_to_sign_in as fail
 from course_work.services.lockouts import Lockouts
@@ -20,10 +19,6 @@ from tests.password_reset import NEW_PASSWORD, ask_for_reset_link, request_reset
 
 # What every refused link is answered with, whatever made it unusable.
 NOT_VALID = {"detail": "This reset link is no longer valid. Ask for a new one", "code": "reset_link_not_valid"}
-
-
-async def sign_in(client: AsyncClient, email: str, password: str):
-    return await client.post("/auth/token", data={"username": email, "password": password})
 
 
 async def test_an_active_user_is_emailed_a_link_on_the_wikis_public_address_that_says_when_it_expires(
@@ -108,19 +103,19 @@ async def test_using_the_link_sets_the_new_password_and_gives_no_session(client,
 
     assert response.status_code == 204, response.text
     assert response.content == b""
-    assert (await sign_in(client, "nina@example.com", NEW_PASSWORD)).status_code == 200
-    assert (await sign_in(client, "nina@example.com", OLD_PASSWORD)).status_code == 401
+    assert (await sign_in_with_password(client, "nina@example.com", NEW_PASSWORD)).status_code == 200
+    assert (await sign_in_with_password(client, "nina@example.com", OLD_PASSWORD)).status_code == 401
 
 
 async def test_every_session_opened_before_the_reset_ends_and_the_new_password_opens_a_new_one(client, sessions, mailer):
     """A reset is a sign that something leaked: whoever signed in with the old password is signed out everywhere."""
     await add_user(client, "nina@example.com")
-    opened = [auth_header(session_token_in(await sign_in(client, "nina@example.com", OLD_PASSWORD))) for _ in range(2)]
+    opened = [auth_header(session_token_in(await sign_in_with_password(client, "nina@example.com", OLD_PASSWORD))) for _ in range(2)]
 
     assert (await reset_password(client, await ask_for_reset_link(client, mailer, "nina@example.com"))).status_code == 204
 
     assert [(await client.get("/auth/me", headers=session)).status_code for session in opened] == [401, 401]
-    again = auth_header(session_token_in(await sign_in(client, "nina@example.com", NEW_PASSWORD)))
+    again = auth_header(session_token_in(await sign_in_with_password(client, "nina@example.com", NEW_PASSWORD)))
     assert (await client.get("/auth/me", headers=again)).json()["email"] == "nina@example.com"
 
 
@@ -133,8 +128,8 @@ async def test_a_link_works_once(client, sessions, mailer):
 
     assert again.status_code == 410
     assert again.json() == NOT_VALID
-    assert (await sign_in(client, "nina@example.com", "another-long-password")).status_code == 401
-    assert (await sign_in(client, "nina@example.com", NEW_PASSWORD)).status_code == 200
+    assert (await sign_in_with_password(client, "nina@example.com", "another-long-password")).status_code == 401
+    assert (await sign_in_with_password(client, "nina@example.com", NEW_PASSWORD)).status_code == 200
 
 
 async def test_a_link_works_for_one_hour_and_no_longer(client, sessions, mailer, clock):
@@ -150,7 +145,7 @@ async def test_a_link_works_for_one_hour_and_no_longer(client, sessions, mailer,
 
     assert refused.status_code == 410
     assert refused.json() == NOT_VALID
-    assert (await sign_in(client, "late@example.com", OLD_PASSWORD)).status_code == 200
+    assert (await sign_in_with_password(client, "late@example.com", OLD_PASSWORD)).status_code == 200
 
 
 async def test_asking_again_makes_the_earlier_link_invalid(client, sessions, mailer, clock):
@@ -218,7 +213,7 @@ async def test_a_password_the_rule_refuses_is_refused_with_the_reason_and_the_li
 
     assert refused.status_code == 422
     assert refused.json() == {"detail": sentence, "code": "password_refused", "requirement": requirement}
-    assert (await sign_in(client, "nina@example.com", OLD_PASSWORD)).status_code == 200
+    assert (await sign_in_with_password(client, "nina@example.com", OLD_PASSWORD)).status_code == 200
     assert (await reset_password(client, token)).status_code == 204
 
 
@@ -237,8 +232,8 @@ async def test_a_user_deactivated_after_the_email_was_sent_cannot_use_the_link(c
     async with sessions() as session:
         (await session.get(User, UUID(user["id"]))).is_active = True
         await session.commit()
-    assert (await sign_in(client, "nina@example.com", NEW_PASSWORD)).status_code == 401
-    assert (await sign_in(client, "nina@example.com", OLD_PASSWORD)).status_code == 200
+    assert (await sign_in_with_password(client, "nina@example.com", NEW_PASSWORD)).status_code == 401
+    assert (await sign_in_with_password(client, "nina@example.com", OLD_PASSWORD)).status_code == 200
 
 
 async def test_a_reset_during_a_lockout_ends_the_lockout_with_its_count_and_gives_no_session(

@@ -8,6 +8,7 @@ else gets "not found", and the page's ordinary address answers "not found" to al
 from httpx import AsyncClient, Response
 
 from tests.api import WikiClient, auth_header
+from tests.attachments import PNG
 from tests.hubs import archive
 from tests.pages import attach, create_page, delete_page, hub_with_two_editors
 
@@ -96,9 +97,6 @@ async def test_the_pages_under_it_that_would_come_back_are_a_tree_and_each_is_re
     assert titles(chapter_read["child_pages"]) == [("Section", False, [])]
     assert (await _read(client, ann, hub_id, section)).json()["deleted_with"] == "Handbook"
     assert (await _read(client, ann, hub_id, chapter)).status_code == 404
-
-
-PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
 
 
 async def test_an_image_of_a_deleted_page_is_served_to_those_who_may_restore_it_and_a_document_to_nobody(

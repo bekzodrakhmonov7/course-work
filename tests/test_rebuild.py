@@ -14,14 +14,12 @@ from sqlalchemy import select
 from course_work.models import PageChunk, WorkState
 from course_work.services.indexing import IndexingWorker
 from tests.api import WikiClient, auth_header, run_the_worker, wiki_client
+from tests.attachments import PNG
 from tests.fakes import fake_embedding, make_search_index
 from tests.hubs import create_hub, hub_with_members
 from tests.indexing import worker_attempts
 
 PDF = b"%PDF-1.4\n|darjeeling"
-
-
-PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
 
 
 class Embedding:

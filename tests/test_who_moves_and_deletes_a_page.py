@@ -6,12 +6,13 @@ Editing a page, creating a page and creating a child page under any page stay op
 import uuid
 
 import pytest
-from httpx import AsyncClient, Response
+from httpx import AsyncClient
 from sqlalchemy import update
 
 from course_work.models import Page
 from tests.api import add_first_system_administrator, add_user, auth_header, login
 from tests.hubs import add_member, create_hub, remove_member
+from tests.pages import move_page, try_to_delete_page
 
 
 async def _hub_with_two_editors(client: AsyncClient) -> dict:
@@ -38,16 +39,6 @@ async def _create(client: AsyncClient, token: str, hub_id: str, title: str, pare
     return resp.json()["id"]
 
 
-async def _delete(client: AsyncClient, token: str, hub_id: str, page_id: str) -> Response:
-    return await client.delete(f"/hubs/{hub_id}/pages/{page_id}", headers=auth_header(token))
-
-
-async def _move(client: AsyncClient, token: str, hub_id: str, page_id: str, parent_id: str | None) -> Response:
-    return await client.patch(
-        f"/hubs/{hub_id}/pages/{page_id}", headers=auth_header(token), json={"parent_id": parent_id}
-    )
-
-
 async def _parent_of(client: AsyncClient, token: str, hub_id: str, page_id: str) -> str | None:
     resp = await client.get(f"/hubs/{hub_id}/pages/{page_id}", headers=auth_header(token))
     assert resp.status_code == 200, resp.text
@@ -64,7 +55,7 @@ async def test_an_editor_deletes_a_page_they_created(client: AsyncClient):
     ctx = await _hub_with_two_editors(client)
     hub_id, ann = ctx["hub_id"], ctx["tokens"]["ann"]
 
-    assert (await _delete(client, ann, hub_id, ctx["anns"])).status_code == 204
+    assert (await try_to_delete_page(client, ann, hub_id, ctx["anns"])).status_code == 204
 
     assert not await _exists(client, ann, hub_id, ctx["anns"])
 
@@ -73,7 +64,7 @@ async def test_another_editor_may_not_delete_the_page_and_it_is_still_there(clie
     ctx = await _hub_with_two_editors(client)
     hub_id, bob = ctx["hub_id"], ctx["tokens"]["bob"]
 
-    resp = await _delete(client, bob, hub_id, ctx["anns"])
+    resp = await try_to_delete_page(client, bob, hub_id, ctx["anns"])
 
     assert resp.status_code == 403, resp.text
     assert await _exists(client, bob, hub_id, ctx["anns"])
@@ -84,11 +75,11 @@ async def test_an_editor_moves_a_page_they_created_also_under_another_editors_pa
     hub_id, ann = ctx["hub_id"], ctx["tokens"]["ann"]
     bobs = await _create(client, ctx["tokens"]["bob"], hub_id, "Bob's")
 
-    moved = await _move(client, ann, hub_id, ctx["anns"], bobs)
+    moved = await move_page(client, ann, hub_id, ctx["anns"], bobs)
 
     assert moved.status_code == 200, moved.text
     assert await _parent_of(client, ann, hub_id, ctx["anns"]) == bobs
-    assert (await _move(client, ann, hub_id, ctx["anns"], None)).status_code == 200
+    assert (await move_page(client, ann, hub_id, ctx["anns"], None)).status_code == 200
     assert await _parent_of(client, ann, hub_id, ctx["anns"]) is None
 
 
@@ -97,7 +88,7 @@ async def test_another_editor_may_not_move_the_page(client: AsyncClient):
     hub_id, bob = ctx["hub_id"], ctx["tokens"]["bob"]
     bobs = await _create(client, bob, hub_id, "Bob's")
 
-    resp = await _move(client, bob, hub_id, ctx["anns"], bobs)
+    resp = await move_page(client, bob, hub_id, ctx["anns"], bobs)
 
     assert resp.status_code == 403, resp.text
     assert await _parent_of(client, bob, hub_id, ctx["anns"]) is None
@@ -108,7 +99,7 @@ async def test_a_hub_administrator_moves_a_page_an_editor_created(client: AsyncC
     hub_id, admin = ctx["hub_id"], ctx["tokens"]["admin"]
     bobs = await _create(client, ctx["tokens"]["bob"], hub_id, "Bob's")
 
-    assert (await _move(client, admin, hub_id, ctx["anns"], bobs)).status_code == 200
+    assert (await move_page(client, admin, hub_id, ctx["anns"], bobs)).status_code == 200
 
     assert await _parent_of(client, admin, hub_id, ctx["anns"]) == bobs
 
@@ -158,7 +149,7 @@ async def test_an_editor_deletes_their_page_with_another_editors_page_under_it_a
     hub_id, ann = ctx["hub_id"], ctx["tokens"]["ann"]
     bobs_child = await _create(client, ctx["tokens"]["bob"], hub_id, "Bob's child", parent_id=ctx["anns"])
 
-    assert (await _delete(client, ann, hub_id, ctx["anns"])).status_code == 204
+    assert (await try_to_delete_page(client, ann, hub_id, ctx["anns"])).status_code == 204
 
     assert not await _exists(client, ann, hub_id, ctx["anns"])
     assert not await _exists(client, ann, hub_id, bobs_child)
@@ -170,7 +161,7 @@ async def test_an_editor_moves_their_page_with_another_editors_page_under_it(cli
     bobs_child = await _create(client, ctx["tokens"]["bob"], hub_id, "Bob's child", parent_id=ctx["anns"])
     shelf = await _create(client, ann, hub_id, "Shelf")
 
-    assert (await _move(client, ann, hub_id, ctx["anns"], shelf)).status_code == 200
+    assert (await move_page(client, ann, hub_id, ctx["anns"], shelf)).status_code == 200
 
     assert await _parent_of(client, ann, hub_id, bobs_child) == ctx["anns"]
     assert await _parent_of(client, ann, hub_id, ctx["anns"]) == shelf
@@ -202,12 +193,12 @@ async def test_a_page_whose_creator_is_no_longer_an_editor_is_moved_and_deleted_
     await what_became_of_the_creator(client, ctx)
 
     for who in ("ann", "bob"):
-        assert (await _move(client, tokens[who], hub_id, anns, shelf)).status_code in (401, 403)
-        assert (await _delete(client, tokens[who], hub_id, anns)).status_code in (401, 403)
+        assert (await move_page(client, tokens[who], hub_id, anns, shelf)).status_code in (401, 403)
+        assert (await try_to_delete_page(client, tokens[who], hub_id, anns)).status_code in (401, 403)
     assert await _exists(client, tokens["admin"], hub_id, anns)
 
-    assert (await _move(client, tokens["admin"], hub_id, anns, shelf)).status_code == 200
-    assert (await _delete(client, tokens["admin"], hub_id, anns)).status_code == 204
+    assert (await move_page(client, tokens["admin"], hub_id, anns, shelf)).status_code == 200
+    assert (await try_to_delete_page(client, tokens["admin"], hub_id, anns)).status_code == 204
     assert not await _exists(client, tokens["admin"], hub_id, anns)
 
 
@@ -223,11 +214,11 @@ async def test_a_page_with_no_recorded_creator_is_moved_and_deleted_by_hub_admin
         await session.commit()
 
     for who in ("ann", "bob"):
-        assert (await _move(client, tokens[who], hub_id, anns, shelf)).status_code == 403
-        assert (await _delete(client, tokens[who], hub_id, anns)).status_code == 403
+        assert (await move_page(client, tokens[who], hub_id, anns, shelf)).status_code == 403
+        assert (await try_to_delete_page(client, tokens[who], hub_id, anns)).status_code == 403
 
-    assert (await _move(client, tokens["admin"], hub_id, anns, shelf)).status_code == 200
-    assert (await _delete(client, tokens["admin"], hub_id, anns)).status_code == 204
+    assert (await move_page(client, tokens["admin"], hub_id, anns, shelf)).status_code == 200
+    assert (await try_to_delete_page(client, tokens["admin"], hub_id, anns)).status_code == 204
 
 
 @pytest.mark.parametrize("who", ["viewer", "outsider"])
@@ -235,8 +226,8 @@ async def test_viewers_and_non_members_neither_move_nor_delete_a_page(client: As
     ctx = await _hub_with_two_editors(client)
     hub_id, token, anns = ctx["hub_id"], ctx["tokens"][who], ctx["anns"]
 
-    assert (await _move(client, token, hub_id, anns, None)).status_code == 403
-    assert (await _delete(client, token, hub_id, anns)).status_code == 403
+    assert (await move_page(client, token, hub_id, anns, None)).status_code == 403
+    assert (await try_to_delete_page(client, token, hub_id, anns)).status_code == 403
     assert await _exists(client, ctx["tokens"]["ann"], hub_id, anns)
 
 
@@ -244,5 +235,5 @@ async def test_moving_or_deleting_a_page_that_is_not_there_is_not_found_for_any_
     ctx = await _hub_with_two_editors(client)
     hub_id, bob, missing = ctx["hub_id"], ctx["tokens"]["bob"], str(uuid.uuid4())
 
-    assert (await _move(client, bob, hub_id, missing, None)).status_code == 404
-    assert (await _delete(client, bob, hub_id, missing)).status_code == 404
+    assert (await move_page(client, bob, hub_id, missing, None)).status_code == 404
+    assert (await try_to_delete_page(client, bob, hub_id, missing)).status_code == 404

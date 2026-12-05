@@ -4,10 +4,8 @@ import uuid
 
 from httpx import AsyncClient
 
-from tests.hubs import create_hub
+from tests.hubs import STARTER_HUB, create_hub
 from tests.api import add_user, auth_header, login, signed_in_first_system_administrator
-
-STARTER_HUB = "Starter Hub"
 
 
 async def _hub_names(client: AsyncClient, token: str) -> list[str]:

@@ -5,13 +5,7 @@ from sqlalchemy import select
 
 from course_work.models import Invitation, InvitationStatus, User
 from tests.api import PASSWORD, add_system_administrator, add_user, auth_header, session_token_in, signed_in
-from tests.invitations import accept_invitation, invited
-
-# What every refused link is answered with, whatever made it unusable.
-NOT_VALID = {
-    "detail": "This invitation is no longer valid. Ask a system administrator for a new one",
-    "code": "invitation_not_valid",
-}
+from tests.invitations import NOT_VALID, accept_invitation, invited
 
 
 @pytest.fixture

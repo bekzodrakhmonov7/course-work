@@ -10,11 +10,9 @@ from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tests.api import add_system_administrator, auth_header, login, run_the_worker, security_events
-from tests.attachments import REPORT_PDF, hub_with_an_attachment
+from tests.attachments import PNG, REPORT_PDF, hub_with_an_attachment
 from tests.fakes import FakeStorageService
 from tests.hubs import archive, hub_roles, remove_member
-
-PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
 
 
 async def test_an_uploaded_attachment_has_one_version_which_is_current(client: AsyncClient):

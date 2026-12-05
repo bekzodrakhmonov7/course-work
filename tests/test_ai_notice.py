@@ -16,11 +16,10 @@ from tests.ai_notice import ACKNOWLEDGE, NOTICE, acknowledge, acknowledgments, v
 from tests.api import WikiClient, auth_header, run_the_worker, time_passes
 from tests.chat import add_indexed_page, ask, sse_events, start_session
 from tests.hubs import add_member
-from tests.question_records import records
+from tests.question_records import PERIOD, records
 
 # A version past the notice's, as if its wording were changed.
 NEXT = ai_notice.VERSION + 1
-PERIOD = "/admin/question-records-period"
 
 
 async def test_a_question_of_a_user_who_never_acknowledged_the_notice_is_refused_and_leaves_no_record(

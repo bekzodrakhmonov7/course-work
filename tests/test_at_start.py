@@ -20,6 +20,8 @@ from tests.api import run_the_worker, token_of
 from tests.fakes import FakeProviders
 from tests.hubs import HubOverHttp, create_hub, hub_with_editor
 from tests.models import (
+    CLOUD_ANSWERING,
+    CLOUD_EMBEDDING,
     UNAVAILABLE,
     change_models,
     model_change_records,
@@ -27,9 +29,6 @@ from tests.models import (
     refusals_of_a_viewer,
     tea_indexed_by_the_cloud,
 )
-
-CLOUD_ANSWERING = {"provider": "cloud", "name": "cloud-answering"}
-CLOUD_EMBEDDING = {"provider": "cloud", "name": "cloud-embedding"}
 
 
 async def _hubs_answering_by_the_cloud(client) -> tuple[HubOverHttp, HubOverHttp]:

@@ -12,15 +12,13 @@ from urllib.parse import unquote
 from course_work.models import WorkState
 from course_work.services.search_index import NO_TEXT_IN_FILE, UNREADABLE_FILE
 from tests.api import WikiClient, auth_header, login, run_the_worker, time_passes, wiki_client
+from tests.attachments import DOC, PNG
 from tests.fakes import FakeExtractor, FakeStorageService, UnreliableEmbedding
 from tests.hubs import hub_with_members
 from tests.indexing import worker_attempts
 
 FIRST = b"%PDF-1.4\n|oolong"
 SECOND = b"%PDF-1.4\n|sencha"
-PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
-# A legacy Word document: an OLE compound file.
-DOC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"\x00" * 504 + b"\xec\xa5\xc1\x00" + b"\x00" * 60
 
 
 class Hub:

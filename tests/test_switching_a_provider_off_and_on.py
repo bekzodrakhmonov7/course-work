@@ -20,6 +20,10 @@ from tests.api import run_the_worker, time_passes, token_of
 from tests.fakes import FakeProviders
 from tests.hubs import HubOverHttp, create_hub, hub_with_editor
 from tests.models import (
+    CLOUD_ANSWERING,
+    CLOUD_EMBEDDING,
+    LOCAL_ANSWERING,
+    LOCAL_EMBEDDING,
     UNAVAILABLE,
     change_models,
     model_change_records,
@@ -69,11 +73,6 @@ async def test_the_module_refuses_a_model_of_a_switched_off_provider_from_the_ne
 
 
 # ---------- the system administrator's routes, over HTTP ----------
-
-LOCAL_ANSWERING = {"provider": "local", "name": "local-answering"}
-CLOUD_ANSWERING = {"provider": "cloud", "name": "cloud-answering"}
-LOCAL_EMBEDDING = {"provider": "local", "name": "fake-embedding"}
-CLOUD_EMBEDDING = {"provider": "cloud", "name": "cloud-embedding"}
 
 
 async def _hubs_of_the_cloud(client) -> tuple[HubOverHttp, HubOverHttp]:

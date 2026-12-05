@@ -21,7 +21,7 @@ from uuid import UUID
 
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient, Response
-from sqlalchemy import update
+from sqlalchemy import text, update
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from course_work.bootstrap import bootstrap_starter_hub
@@ -370,3 +370,13 @@ async def set_active(client: AsyncClient, token: str, user_id: str, is_active: b
 
 def as_json(moment: datetime) -> str:
     return moment.isoformat().replace("+00:00", "Z")
+
+
+async def execute_sql(client: WikiClient, sql: str) -> None:
+    async with client.sessions() as db:
+        await db.execute(text(sql))
+        await db.commit()
+
+
+async def sign_in_with_password(client: AsyncClient, email: str, password: str):
+    return await client.post("/auth/token", data={"username": email, "password": password})

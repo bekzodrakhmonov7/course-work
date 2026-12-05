@@ -25,11 +25,9 @@ from course_work.services.attachments import (
     StorageFailed,
     UnsupportedType,
 )
+from tests.attachments import PDF, PNG
 from tests.fakes import FakeStorageService
 from tests.wiki import Wiki, add_hub, add_user, warnings_naming
-
-PDF = b"%PDF-1.4\n%a pdf, by its first bytes"
-PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
 
 
 # ---------- add ----------

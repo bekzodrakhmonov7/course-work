@@ -15,3 +15,10 @@ async def accept_invitation(client: AsyncClient, token: str, *, full_name: str =
     return await client.post(
         "/invitations/accept", json={"token": token, "full_name": full_name, "password": password}
     )
+
+
+# What every refused link is answered with, whatever made it unusable.
+NOT_VALID = {
+    "detail": "This invitation is no longer valid. Ask a system administrator for a new one",
+    "code": "invitation_not_valid",
+}
