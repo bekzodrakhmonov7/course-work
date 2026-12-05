@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import sys
 import tomllib
 from pathlib import Path
 
@@ -138,6 +139,11 @@ class Installation:
         self.record_refused = False
         # Questions that end "not found".
         self.not_found = set()
+        # The statements psql was given so far, and how many had been given when each question was asked.
+        self.statements = list
+        self.emptied_when_asked = []
+        # Questions whose records say they were replayed from answer memory.
+        self.replayed = set()
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         path, method = request.url.path.removeprefix("/api"), request.method
@@ -176,6 +182,7 @@ class Installation:
             question = json.loads(request.content)["content"]
             session_id = path.split("/")[3]
             self.asked_at.append(self.clock.now)
+            self.emptied_when_asked.append(len(self.statements()))
             number = len(self.asked_at)
             if self.answer_with.get(question):
                 first = self.answer_with[question].pop(0)
@@ -201,6 +208,7 @@ class Installation:
                 events = [{"type": "not_found", "content": NOT_FOUND}]
             else:
                 kept = record(f"record-{number}", question, f"Answer {number} [1]. Every 9 days [2].")
+                kept["from_memory"] = question in self.replayed
                 self.keep(who, session_id, kept)
                 events = [
                     {"type": "sentence", "content": f"Answer {number} [1].", "quote_numbers": [1], "quotes": [RELEASES]},
@@ -405,6 +413,7 @@ def test_a_question_refused_by_403_or_404_is_kept_as_refused_and_not_sent_again(
         "record_missing": 0,
         "refused_no_record_expected": 1,
         "limit_waits": 0,
+        "replayed": 0,
     }
     assert kept["refused_no_record_expected"] == [{"id": "Q01", "repetition": 1, "step": "message", "status": status}]
     assert kept["unexpected_records"] == []
@@ -652,3 +661,66 @@ def test_the_harness_waits_120_s_for_the_api_unless_the_run_gives_its_own_timeou
     add_command(parser.add_subparsers(dest="command"), EVALUATION)
     assert parser.parse_args(["ask", *given]).timeout == expected
     assert Wiki("https://localhost/api", timeout=expected).session()._client.timeout.read == expected
+
+
+# Answer memory ----------------------------------------------------------------------------------------------------
+
+
+def fake_psql(tmp_path, installation, *, fails=False):
+    """A psql command that writes each statement it is given to a file, and the installation counts the statements
+    given before each question; it fails when `fails`."""
+    script = tmp_path / "psql.py"
+    statements = tmp_path / "statements.txt"
+    script.write_text(
+        "import sys\n"
+        f"print(sys.argv[-1], file=open({str(statements)!r}, 'a', encoding='utf-8'))\n"
+        + ("sys.stderr.write('permission denied for table answer_memory'); sys.exit(1)\n" if fails else ""),
+        encoding="utf-8",
+    )
+    installation.statements = lambda: (
+        statements.read_text(encoding="utf-8").splitlines() if statements.exists() else []
+    )
+    return f'"{sys.executable}" "{script}" -c'
+
+
+def test_answer_memory_is_emptied_by_psql_before_every_repetition_and_not_between_its_questions(tmp_path):
+    asker, installation = asking(tmp_path)
+    asker.psql = fake_psql(tmp_path, installation)
+
+    asker.run([Q01, Q02], repetitions=3)
+
+    assert installation.statements() == ["DELETE FROM answer_memory"] * 3
+    # Emptied once before each repetition: before Q01 of each, never between Q01 and Q02.
+    assert installation.emptied_when_asked == [1, 1, 2, 2, 3, 3]
+
+
+def test_a_failure_to_empty_answer_memory_stops_the_run_before_its_repetition_is_asked(tmp_path):
+    asker, installation = asking(tmp_path)
+    asker.psql = fake_psql(tmp_path, installation, fails=True)
+
+    with pytest.raises(AskingRefused, match="Answer memory could not be emptied.*permission denied"):
+        asker.run([Q01, Q02], repetitions=2)
+
+    assert installation.asked_at == []
+    assert not (tmp_path / "answers.jsonl").exists()
+
+
+def test_an_answer_whose_record_says_it_was_replayed_from_answer_memory_is_flagged_and_listed(tmp_path):
+    asker, installation = asking(tmp_path)
+    installation.replayed.add(Q02.text)
+
+    asker.run([Q01, Q02], repetitions=1)
+
+    answered, replayed = answers(tmp_path)
+    assert (answered["from_memory"], answered["replayed"]) == (False, False)
+    assert (replayed["from_memory"], replayed["replayed"]) == (True, True)
+    assert summary(tmp_path)["outcomes"]["replayed"] == 1
+    assert summary(tmp_path)["replayed"] == [{"id": "Q02", "repetition": 1, "record_id": "record-2"}]
+
+
+def test_answer_memory_is_emptied_by_the_state_checks_psql_unless_the_run_gives_its_own():
+    parser = argparse.ArgumentParser()
+    add_command(parser.add_subparsers(dest="command"), EVALUATION)
+
+    assert parser.parse_args(["ask"]).psql.endswith("psql -U postgres -d wiki -X -q -A -t -F | -v ON_ERROR_STOP=1 -c")
+    assert parser.parse_args(["ask", "--psql", "psql -c"]).psql == "psql -c"
