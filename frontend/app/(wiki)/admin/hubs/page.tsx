@@ -2,7 +2,7 @@
 
 import { useState, type ReactNode } from "react";
 import { useApi, useAuth } from "@/components/auth-provider";
-import { useHubs, useRequireAccess, WikiTopbar } from "@/components/shell";
+import { AdminScreenFrame, useHubs } from "@/components/shell";
 import { Button } from "@/components/ui/button";
 import { FormModal } from "@/components/ui/form-modal";
 import { Select } from "@/components/ui/select";
@@ -14,7 +14,7 @@ import { Loaded } from "@/components/ui/loaded";
 import { useResource } from "@/components/ui/use-resource";
 import type { ApiClient, HubDirectoryEntry } from "@/lib/api";
 import { POLICY_LABELS, modelName } from "@/lib/models";
-import { canSeeAdminArea, isArchived } from "@/lib/permissions";
+import { isArchived } from "@/lib/permissions";
 import { formatDate } from "@/lib/utils";
 import { activeUserOptions } from "@/lib/user-options";
 
@@ -31,11 +31,8 @@ import { activeUserOptions } from "@/lib/user-options";
  */
 export default function HubDirectoryPage() {
   const { user } = useAuth();
-  const allowed = useRequireAccess(canSeeAdminArea(user), "/dashboard");
-  // Load nothing while the redirect is pending; a denied caller would only get a 403.
   const hubsRes = useResource((api) => api.hubs.directory(), [], {
     fallback: "Failed to load the hub directory",
-    enabled: allowed,
   });
 
   const { refresh: refreshMyHubs } = useHubs();
@@ -49,100 +46,86 @@ export default function HubDirectoryPage() {
     void refreshMyHubs();
   }
 
-  if (!allowed) return null;
-
   return (
     <>
-      <WikiTopbar
-        breadcrumbs={[
-          { label: "Administration", href: "/admin/users" },
-          { label: "Hub directory" },
-        ]}
-      />
-      <main className="flex-1 overflow-y-auto px-6 py-6">
-        <div className="mx-auto max-w-6xl">
-          <div className="mb-6">
-            <h1 className="text-xl font-semibold text-fg">Hub directory</h1>
-            <p className="mt-1 text-sm text-fg-muted">
-              Every hub in the wiki. A hub&apos;s pages and members are visible only to its members.
-            </p>
-          </div>
-
-          <Loaded resource={hubsRes}>
-            {(hubs) =>
-              hubs.length === 0 ? (
-                <div className="rounded-lg border border-line bg-white py-12 text-center">
-                  <p className="text-sm text-fg-muted">No hubs yet.</p>
-                </div>
-              ) : (
-                <Table>
-                  <Thead>
-                    <Tr>
-                      <Th>Name</Th>
-                      <Th>Description</Th>
-                      <Th>Model policy</Th>
-                      <Th>Embedding model</Th>
-                      <Th>Hub administrator</Th>
-                      <Th>Archived</Th>
-                    </Tr>
-                  </Thead>
-                  <Tbody>
-                    {hubs.map((hub) => (
-                      <Tr key={hub.id}>
-                        <Td>
-                          <span className="text-sm font-medium text-fg">{hub.name}</span>
-                        </Td>
-                        <Td className="text-fg-muted">{hub.description || "—"}</Td>
-                        <Td className="text-fg-muted">{POLICY_LABELS[hub.policy]}</Td>
-                        <Td className="text-fg-muted">{modelName(hub.embedding_model)}</Td>
-                        <Td>
-                          {hub.has_active_hub_administrator ? (
-                            <span className="inline-flex items-center rounded-sm bg-accent-subtle px-1.5 py-0.5 text-xs font-medium text-accent">
-                              Active
-                            </span>
-                          ) : (
-                            <div className="flex flex-wrap items-center gap-3">
-                              <span className="inline-flex items-center gap-1 rounded-sm bg-danger-subtle px-1.5 py-0.5 text-xs font-medium text-danger">
-                                <Icon name="warning" className="text-[14px]" />
-                                No active hub administrator
-                              </span>
-                              <Button variant="secondary" size="sm" onClick={() => setNaming(hub)}>
-                                Name hub administrator
-                              </Button>
-                            </div>
-                          )}
-                        </Td>
-                        <Td>
+      <AdminScreenFrame
+        segment="hubs"
+        intro="Every hub in the wiki. A hub's pages and members are visible only to its members."
+      >
+        <Loaded resource={hubsRes}>
+          {(hubs) =>
+            hubs.length === 0 ? (
+              <div className="rounded-lg border border-line bg-white py-12 text-center">
+                <p className="text-sm text-fg-muted">No hubs yet.</p>
+              </div>
+            ) : (
+              <Table>
+                <Thead>
+                  <Tr>
+                    <Th>Name</Th>
+                    <Th>Description</Th>
+                    <Th>Model policy</Th>
+                    <Th>Embedding model</Th>
+                    <Th>Hub administrator</Th>
+                    <Th>Archived</Th>
+                  </Tr>
+                </Thead>
+                <Tbody>
+                  {hubs.map((hub) => (
+                    <Tr key={hub.id}>
+                      <Td>
+                        <span className="text-sm font-medium text-fg">{hub.name}</span>
+                      </Td>
+                      <Td className="text-fg-muted">{hub.description || "—"}</Td>
+                      <Td className="text-fg-muted">{POLICY_LABELS[hub.policy]}</Td>
+                      <Td className="text-fg-muted">{modelName(hub.embedding_model)}</Td>
+                      <Td>
+                        {hub.has_active_hub_administrator ? (
+                          <span className="inline-flex items-center rounded-sm bg-accent-subtle px-1.5 py-0.5 text-xs font-medium text-accent">
+                            Active
+                          </span>
+                        ) : (
                           <div className="flex flex-wrap items-center gap-3">
-                            {isArchived(hub) ? (
-                              <>
-                                <span className="text-sm text-fg-muted">
-                                  <ArchivedBadge className="mr-1" />{" "}
-                                  {hub.archived_by_name ? `by ${hub.archived_by_name} ` : ""}on {formatDate(hub.archived_at)}
-                                </span>
-                                <Button variant="secondary" size="sm" onClick={() => setBringingBack(hub)}>
-                                  Bring back
-                                </Button>
-                              </>
-                            ) : (
-                              <>
-                                <span className="text-sm text-fg-muted">Not archived</span>
-                                <Button variant="secondary" size="sm" onClick={() => setArchiving(hub)}>
-                                  Archive
-                                </Button>
-                              </>
-                            )}
+                            <span className="inline-flex items-center gap-1 rounded-sm bg-danger-subtle px-1.5 py-0.5 text-xs font-medium text-danger">
+                              <Icon name="warning" className="text-[14px]" />
+                              No active hub administrator
+                            </span>
+                            <Button variant="secondary" size="sm" onClick={() => setNaming(hub)}>
+                              Name hub administrator
+                            </Button>
                           </div>
-                        </Td>
-                      </Tr>
-                    ))}
-                  </Tbody>
-                </Table>
-              )
-            }
-          </Loaded>
-        </div>
-      </main>
+                        )}
+                      </Td>
+                      <Td>
+                        <div className="flex flex-wrap items-center gap-3">
+                          {isArchived(hub) ? (
+                            <>
+                              <span className="text-sm text-fg-muted">
+                                <ArchivedBadge className="mr-1" />{" "}
+                                {hub.archived_by_name ? `by ${hub.archived_by_name} ` : ""}on {formatDate(hub.archived_at)}
+                              </span>
+                              <Button variant="secondary" size="sm" onClick={() => setBringingBack(hub)}>
+                                Bring back
+                              </Button>
+                            </>
+                          ) : (
+                            <>
+                              <span className="text-sm text-fg-muted">Not archived</span>
+                              <Button variant="secondary" size="sm" onClick={() => setArchiving(hub)}>
+                                Archive
+                              </Button>
+                            </>
+                          )}
+                        </div>
+                      </Td>
+                    </Tr>
+                  ))}
+                </Tbody>
+              </Table>
+            )
+          }
+        </Loaded>
+      </AdminScreenFrame>
 
       {naming && (
         <NameHubAdministratorModal

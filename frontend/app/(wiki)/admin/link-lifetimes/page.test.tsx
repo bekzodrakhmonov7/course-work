@@ -4,16 +4,13 @@ import { fakeUser } from "@/lib/api/fake";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
 import LinkLifetimesPage from "./page";
 
-// The page only redirects through the router; nothing here navigates.
-const replace = vi.fn();
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push: vi.fn(), replace, back: vi.fn() }),
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn() }),
 }));
 
 afterEach(() => {
   cleanup();
   localStorage.clear();
-  replace.mockClear();
 });
 
 const INVITATION = "Hours an invitation link works";
@@ -56,11 +53,4 @@ describe("LinkLifetimesPage", () => {
     expect(api.state.linkLifetimes).toEqual({ invitation_hours: 72, reset_link_hours: 1 });
   });
 
-  it("sends anyone but a system administrator to the dashboard", async () => {
-    const { api } = signedInFakeApi({ currentUser: fakeUser({ role: "user" }) });
-    renderWithApi(<LinkLifetimesPage />, api);
-
-    await vi.waitFor(() => expect(replace).toHaveBeenCalledWith("/dashboard"));
-    expect(screen.queryByLabelText(INVITATION)).toBeNull();
-  });
 });

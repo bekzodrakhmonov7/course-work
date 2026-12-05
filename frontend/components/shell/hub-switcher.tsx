@@ -8,6 +8,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
 import { isArchived } from "@/lib/permissions";
 import type { HubPublic } from "@/lib/api";
+import { ADMIN_HOME } from "@/lib/screens";
 
 /** Where the person is: the list of all hubs, inside one hub, or the administration of the whole wiki. */
 export type Space = { kind: "home" } | { kind: "hub"; name: string | null } | { kind: "admin" };
@@ -153,7 +154,7 @@ export function HubSwitcher({
             {space.kind === "home" && <Icon name="check" className="ml-auto text-[16px] text-fg-muted" />}
           </Link>
           {showAdministration && (
-            <Link href="/admin/users" className={item}>
+            <Link href={ADMIN_HOME} className={item}>
               <AdminMark />
               Administration
               {space.kind === "admin" && <Icon name="check" className="ml-auto text-[16px] text-fg-muted" />}

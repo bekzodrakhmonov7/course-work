@@ -19,6 +19,7 @@ import {
   canSeeQuestionRecords,
 } from "@/lib/permissions";
 import { pagePath, pageTree } from "@/lib/page-tree";
+import { ADMIN_GROUPS, ADMIN_HOME, ADMIN_SCREENS, adminHref } from "@/lib/screens";
 import { PageTree, useOpenBranches } from "@/components/page-tree";
 import { useHubs } from "./hub-list-provider";
 import { useHub } from "./hub-provider";
@@ -28,34 +29,6 @@ import { HubSwitcher, type Space } from "./hub-switcher";
 
 /** Where "Back to …" in the administration leads: the last place outside it, kept for the browser tab. */
 const RETURN_KEY = "wiki_return_to";
-
-/** The screens of the administration, in the groups the sidebar shows them in. */
-const ADMIN_GROUPS: { label: string; links: { href: string; title: string; icon: string }[] }[] = [
-  {
-    label: "People",
-    links: [
-      { href: "/admin/users", title: "Users", icon: "group" },
-      { href: "/admin/hubs", title: "Hub directory", icon: "grid_view" },
-    ],
-  },
-  {
-    label: "Security",
-    links: [
-      { href: "/admin/two-step-sign-in", title: "Two-step sign-in", icon: "key" },
-      { href: "/admin/security-events", title: "Security events", icon: "list_alt" },
-      { href: "/admin/link-lifetimes", title: "Link lifetimes", icon: "link" },
-    ],
-  },
-  {
-    label: "Content & AI",
-    links: [
-      { href: "/admin/indexing", title: "Indexing", icon: "database" },
-      { href: "/admin/providers", title: "Providers", icon: "memory" },
-      { href: "/admin/period-of-restoring", title: "Period of restoring", icon: "restore_from_trash" },
-      { href: "/admin/usage", title: "Usage", icon: "bar_chart" },
-    ],
-  },
-];
 
 /** Is the person typing, so that a letter key is text and not a shortcut? */
 function isTyping(target: EventTarget | null): boolean {
@@ -145,7 +118,7 @@ export function WikiSidebar() {
       if (key === "g") armedAt = Date.now();
       else if (key === "a" && Date.now() - armedAt < 1000) {
         armedAt = 0;
-        router.push("/admin/users");
+        router.push(ADMIN_HOME);
       } else armedAt = 0;
     }
     document.addEventListener("keydown", onKey);
@@ -250,18 +223,18 @@ export function WikiSidebar() {
               </Link>
             )}
             {ADMIN_GROUPS.map((group) => (
-              <div key={group.label} className="flex flex-col gap-0.5">
-                {!collapsed && <GroupLabel>{group.label}</GroupLabel>}
-                {group.links.map((link) => (
+              <div key={group} className="flex flex-col gap-0.5">
+                {!collapsed && <GroupLabel>{group}</GroupLabel>}
+                {ADMIN_SCREENS.filter((screen) => screen.group === group).map((screen) => (
                   <NavLink
-                    key={link.href}
-                    href={link.href}
-                    title={link.title}
-                    icon={link.icon}
-                    active={pathname.startsWith(link.href)}
+                    key={screen.segment}
+                    href={adminHref(screen)}
+                    title={screen.title}
+                    icon={screen.icon}
+                    active={pathname.startsWith(adminHref(screen))}
                     collapsed={collapsed}
                   >
-                    {link.title}
+                    {screen.title}
                   </NavLink>
                 ))}
               </div>
@@ -437,7 +410,7 @@ export function WikiSidebar() {
       {/* Footer: the administration for a system administrator, then the account */}
       <div className={cn("flex flex-col gap-0.5 border-t border-line p-3", collapsed && "items-center px-2")}>
         {isSystemAdministrator && (
-          <NavLink href="/admin/users" title="Administration" icon="shield" active={onAdmin} collapsed={collapsed}>
+          <NavLink href={ADMIN_HOME} title="Administration" icon="shield" active={onAdmin} collapsed={collapsed}>
             Administration
           </NavLink>
         )}

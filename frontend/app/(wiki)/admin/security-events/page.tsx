@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useAuth } from "@/components/auth-provider";
-import { useRequireAccess, WikiTopbar } from "@/components/shell";
+import { AdminScreenFrame } from "@/components/shell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -17,7 +17,6 @@ import type {
   SecurityEventType,
 } from "@/lib/api";
 import { howMany } from "@/lib/deleted-pages";
-import { canSeeAdminArea } from "@/lib/permissions";
 import { displayName, parseApiDate } from "@/lib/utils";
 
 const TYPES: Record<SecurityEventType, string> = {
@@ -91,7 +90,6 @@ const startOf = (day: string, daysLater = 0) => {
  */
 export default function SecurityEventsPage() {
   const { user } = useAuth();
-  const allowed = useRequireAccess(canSeeAdminArea(user), "/dashboard");
   const [type, setType] = useState("");
   const [hubId, setHubId] = useState("");
   const [actorId, setActorId] = useState("");
@@ -111,13 +109,10 @@ export default function SecurityEventsPage() {
   };
   const eventsRes = useResource((api) => api.securityEvents.list(filters), [type, hubId, actorId, outcome, from, to, page], {
     fallback: "Failed to load the security events",
-    enabled: allowed,
   });
   const choicesRes = useResource((api) => Promise.all([api.hubs.directory(), api.users.list()]), [], {
     fallback: "Failed to load the hubs and people",
-    enabled: allowed,
   });
-  if (!allowed) return null;
 
   /** A filter's setter that also goes back to the first page. */
   const filter = (set: (value: string) => void) => (value: string) => {
@@ -127,101 +122,87 @@ export default function SecurityEventsPage() {
   const [hubs, users] = choicesRes.data ?? [[], []];
 
   return (
-    <>
-      <WikiTopbar
-        breadcrumbs={[
-          { label: "Administration", href: "/admin/users" },
-          { label: "Security events" },
-        ]}
-      />
-      <main className="flex-1 overflow-y-auto px-6 py-6">
-        <div className="mx-auto max-w-6xl">
-          <div className="mb-6">
-            <h1 className="text-xl font-semibold text-fg">Security events</h1>
-            <p className="mt-1 text-sm text-fg-muted">
-              Who did what, how it ended, from which address and when. Events are kept and never changed.
-            </p>
-          </div>
+    <AdminScreenFrame
+      segment="security-events"
+      intro="Who did what, how it ended, from which address and when. Events are kept and never changed."
+    >
+      <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-6">
+        <Select
+          label="Type"
+          options={[{ value: "", label: "All types" }, ...Object.entries(TYPES).map(([value, label]) => ({ value, label }))]}
+          value={type}
+          onChange={(e) => filter(setType)(e.target.value)}
+        />
+        <Select
+          label="Hub"
+          options={[{ value: "", label: "All hubs" }, ...hubs.map((h) => ({ value: h.id, label: h.name }))]}
+          value={hubId}
+          onChange={(e) => filter(setHubId)(e.target.value)}
+        />
+        <Select
+          label="Person"
+          options={[{ value: "", label: "Everyone" }, ...users.map((u) => ({ value: u.id, label: displayName(u) }))]}
+          value={actorId}
+          onChange={(e) => filter(setActorId)(e.target.value)}
+        />
+        <Select
+          label="Outcome"
+          options={[
+            { value: "", label: "All outcomes" },
+            ...Object.entries(OUTCOMES).map(([value, label]) => ({ value, label })),
+          ]}
+          value={outcome}
+          onChange={(e) => filter(setOutcome)(e.target.value)}
+        />
+        <Input label="From" type="date" value={from} onChange={(e) => filter(setFrom)(e.target.value)} />
+        <Input label="To" type="date" value={to} onChange={(e) => filter(setTo)(e.target.value)} />
+      </div>
 
-          <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-6">
-            <Select
-              label="Type"
-              options={[{ value: "", label: "All types" }, ...Object.entries(TYPES).map(([value, label]) => ({ value, label }))]}
-              value={type}
-              onChange={(e) => filter(setType)(e.target.value)}
-            />
-            <Select
-              label="Hub"
-              options={[{ value: "", label: "All hubs" }, ...hubs.map((h) => ({ value: h.id, label: h.name }))]}
-              value={hubId}
-              onChange={(e) => filter(setHubId)(e.target.value)}
-            />
-            <Select
-              label="Person"
-              options={[{ value: "", label: "Everyone" }, ...users.map((u) => ({ value: u.id, label: displayName(u) }))]}
-              value={actorId}
-              onChange={(e) => filter(setActorId)(e.target.value)}
-            />
-            <Select
-              label="Outcome"
-              options={[
-                { value: "", label: "All outcomes" },
-                ...Object.entries(OUTCOMES).map(([value, label]) => ({ value, label })),
-              ]}
-              value={outcome}
-              onChange={(e) => filter(setOutcome)(e.target.value)}
-            />
-            <Input label="From" type="date" value={from} onChange={(e) => filter(setFrom)(e.target.value)} />
-            <Input label="To" type="date" value={to} onChange={(e) => filter(setTo)(e.target.value)} />
-          </div>
-
-          <Loaded resource={eventsRes}>
-            {(events) =>
-              events.total === 0 ? (
-                <div className="rounded-lg border border-line bg-white py-12 text-center">
-                  <p className="text-sm text-fg-muted">No security events.</p>
+      <Loaded resource={eventsRes}>
+        {(events) =>
+          events.total === 0 ? (
+            <div className="rounded-lg border border-line bg-white py-12 text-center">
+              <p className="text-sm text-fg-muted">No security events.</p>
+            </div>
+          ) : (
+            <>
+              <Table>
+                <Thead>
+                  <Tr>
+                    <Th>When</Th>
+                    <Th>Type</Th>
+                    <Th>Who</Th>
+                    <Th>Object</Th>
+                    <Th>Hub</Th>
+                    <Th>Outcome</Th>
+                    <Th>Address</Th>
+                    <Th>Details</Th>
+                  </Tr>
+                </Thead>
+                <Tbody>
+                  {events.events.map((event, i) => (
+                    <EventRow key={`${event.occurred_at}-${i}`} event={event} />
+                  ))}
+                </Tbody>
+              </Table>
+              <div className="mt-4 flex items-center justify-between">
+                <p className="text-sm text-fg-muted">
+                  {`Page ${events.page} of ${events.pages}, ${howMany(events.total, "event")}`}
+                </p>
+                <div className="flex gap-2">
+                  <Button variant="secondary" disabled={page <= 1} onClick={() => setPage(page - 1)}>
+                    Previous
+                  </Button>
+                  <Button variant="secondary" disabled={page >= events.pages} onClick={() => setPage(page + 1)}>
+                    Next
+                  </Button>
                 </div>
-              ) : (
-                <>
-                  <Table>
-                    <Thead>
-                      <Tr>
-                        <Th>When</Th>
-                        <Th>Type</Th>
-                        <Th>Who</Th>
-                        <Th>Object</Th>
-                        <Th>Hub</Th>
-                        <Th>Outcome</Th>
-                        <Th>Address</Th>
-                        <Th>Details</Th>
-                      </Tr>
-                    </Thead>
-                    <Tbody>
-                      {events.events.map((event, i) => (
-                        <EventRow key={`${event.occurred_at}-${i}`} event={event} />
-                      ))}
-                    </Tbody>
-                  </Table>
-                  <div className="mt-4 flex items-center justify-between">
-                    <p className="text-sm text-fg-muted">
-                      {`Page ${events.page} of ${events.pages}, ${howMany(events.total, "event")}`}
-                    </p>
-                    <div className="flex gap-2">
-                      <Button variant="secondary" disabled={page <= 1} onClick={() => setPage(page - 1)}>
-                        Previous
-                      </Button>
-                      <Button variant="secondary" disabled={page >= events.pages} onClick={() => setPage(page + 1)}>
-                        Next
-                      </Button>
-                    </div>
-                  </div>
-                </>
-              )
-            }
-          </Loaded>
-        </div>
-      </main>
-    </>
+              </div>
+            </>
+          )
+        }
+      </Loaded>
+    </AdminScreenFrame>
   );
 }
 

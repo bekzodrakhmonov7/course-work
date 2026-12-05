@@ -1,8 +1,7 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import { useAuth } from "@/components/auth-provider";
-import { useRequireAccess, WikiTopbar } from "@/components/shell";
+import { AdminScreenFrame } from "@/components/shell";
 import { useApiClient } from "@/components/shell/use-api-client";
 import { Button } from "@/components/ui/button";
 import { ErrorBanner } from "@/components/ui/error-banner";
@@ -12,7 +11,6 @@ import { Loaded } from "@/components/ui/loaded";
 import { useResource } from "@/components/ui/use-resource";
 import { howMany } from "@/lib/deleted-pages";
 import type { LinkLifetimes } from "@/lib/api";
-import { canSeeAdminArea } from "@/lib/permissions";
 
 const INVITATION_HOURS_AT_MOST = 720;
 const RESET_LINK_HOURS_AT_MOST = 24;
@@ -22,39 +20,19 @@ const RESET_LINK_HOURS_AT_MOST = 24;
  * lifetime each for the whole wiki. A change holds for links sent after it; a link sent before keeps its expiry.
  */
 export default function LinkLifetimesPage() {
-  const { user } = useAuth();
-  const allowed = useRequireAccess(canSeeAdminArea(user), "/dashboard");
-  // Load nothing while the redirect is pending; a denied caller would only get a 403.
   const lifetimesRes = useResource((api) => api.linkLifetimes.get(), [], {
     fallback: "Failed to load the link lifetimes",
-    enabled: allowed,
   });
-  if (!allowed) return null;
 
   return (
-    <>
-      <WikiTopbar
-        breadcrumbs={[
-          { label: "Administration", href: "/admin/users" },
-          { label: "Link lifetimes" },
-        ]}
-      />
-      <main className="flex-1 overflow-y-auto px-6 py-6">
-        <div className="mx-auto max-w-6xl">
-          <div className="mb-6">
-            <h1 className="text-xl font-semibold text-fg">Link lifetimes</h1>
-            <p className="mt-1 text-sm text-fg-muted">
-              For how many hours a link the wiki emails works: the link of an invitation and the link that resets a
-              forgotten password.
-            </p>
-          </div>
-
-          <Loaded resource={lifetimesRes}>
-            {(lifetimes) => <LifetimesForm lifetimes={lifetimes} />}
-          </Loaded>
-        </div>
-      </main>
-    </>
+    <AdminScreenFrame
+      segment="link-lifetimes"
+      intro="For how many hours a link the wiki emails works: the link of an invitation and the link that resets a forgotten password."
+    >
+      <Loaded resource={lifetimesRes}>
+        {(lifetimes) => <LifetimesForm lifetimes={lifetimes} />}
+      </Loaded>
+    </AdminScreenFrame>
   );
 }
 

@@ -2,7 +2,7 @@
 
 import { useState, type FormEvent } from "react";
 import { useAuth } from "@/components/auth-provider";
-import { useRequireAccess, WikiTopbar } from "@/components/shell";
+import { AdminScreenFrame } from "@/components/shell";
 import { useApiClient } from "@/components/shell/use-api-client";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -13,7 +13,6 @@ import { useAsyncAction } from "@/components/ui/use-async-action";
 import { Loaded } from "@/components/ui/loaded";
 import { useResource } from "@/components/ui/use-resource";
 import type { TwoStepSignInSettings } from "@/lib/api";
-import { canSeeAdminArea } from "@/lib/permissions";
 
 type Requirement = TwoStepSignInSettings["requirement"];
 
@@ -29,38 +28,19 @@ const REQUIREMENTS: { value: Requirement; label: string }[] = [
  */
 export default function TwoStepSignInSettingsPage() {
   const { user } = useAuth();
-  const allowed = useRequireAccess(canSeeAdminArea(user), "/dashboard");
-  // Load nothing while the redirect is pending; a denied caller would only get a 403.
   const settingsRes = useResource((api) => api.twoStepSignIn.settings(), [], {
     fallback: "Failed to load the settings",
-    enabled: allowed,
   });
 
-  if (!allowed) return null;
-
   return (
-    <>
-      <WikiTopbar
-        breadcrumbs={[
-          { label: "Administration", href: "/admin/users" },
-          { label: "Two-step sign-in" },
-        ]}
-      />
-      <main className="flex-1 overflow-y-auto px-6 py-6">
-        <div className="mx-auto max-w-6xl">
-          <div className="mb-6">
-            <h1 className="text-xl font-semibold text-fg">Two-step sign-in</h1>
-            <p className="mt-1 text-sm text-fg-muted">
-              Signing in with the password and then a code from the user&apos;s authenticator.
-            </p>
-          </div>
-
-          <Loaded resource={settingsRes}>
-            {(settings) => <SettingsForm settings={settings} />}
-          </Loaded>
-        </div>
-      </main>
-    </>
+    <AdminScreenFrame
+      segment="two-step-sign-in"
+      intro="Signing in with the password and then a code from the user's authenticator."
+    >
+      <Loaded resource={settingsRes}>
+        {(settings) => <SettingsForm settings={settings} />}
+      </Loaded>
+    </AdminScreenFrame>
   );
 }
 

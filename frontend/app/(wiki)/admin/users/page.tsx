@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useAuth } from "@/components/auth-provider";
-import { useApiClient, useRequireAccess, WikiTopbar } from "@/components/shell";
+import { AdminScreenFrame, useApiClient } from "@/components/shell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -20,7 +20,7 @@ import {
   type GlobalRole,
 } from "@/lib/api";
 import { formatDate } from "@/lib/utils";
-import { canChangeGlobalRoleAndActiveState, canResetAuthenticator, canSeeAdminArea } from "@/lib/permissions";
+import { canChangeGlobalRoleAndActiveState, canResetAuthenticator } from "@/lib/permissions";
 import { GLOBAL_ROLE_LABELS } from "./global-role-labels";
 import { InvitationList } from "./invitation-list";
 
@@ -34,9 +34,7 @@ const SELF_EDIT_HINT = "You cannot deactivate your own account or change your ow
 
 export default function AdminUsersPage() {
   const { user } = useAuth();
-  const allowed = useRequireAccess(canSeeAdminArea(user), "/dashboard");
-  // Load nothing while the redirect is pending; a denied caller would only get 403s.
-  const usersRes = useResource((api) => api.users.list(), [], { fallback: "Failed to load users", enabled: allowed });
+  const usersRes = useResource((api) => api.users.list(), [], { fallback: "Failed to load users" });
   const [inviteOpen, setInviteOpen] = useState(false);
   // The address the last invitation went to. The link itself is never shown here: it travels only by email.
   const [invitedEmail, setInvitedEmail] = useState<string | null>(null);
@@ -50,16 +48,14 @@ export default function AdminUsersPage() {
   const replaceUser = (updated: UserPublic) =>
     usersRes.setData((prev) => prev.map((u) => (u.id === updated.id ? updated : u)));
 
-  if (!allowed || !user) return null;
+  if (!user) return null;
 
   return (
     <>
-      <WikiTopbar
-        breadcrumbs={[
-          { label: "Administration", href: "/admin/users" },
-          { label: "Users" },
-        ]}
-        actions={
+      <AdminScreenFrame
+        segment="users"
+        intro="Manage all platform users"
+        topbarActions={
           <div className="flex items-center gap-2">
             <Button onClick={() => setInviteOpen(true)} className="gap-1.5" size="sm">
               <Icon name="mail" className="text-[18px]" />
@@ -67,94 +63,84 @@ export default function AdminUsersPage() {
             </Button>
           </div>
         }
-      />
-      <main className="flex-1 overflow-y-auto px-6 py-6">
-        <div className="mx-auto max-w-6xl">
-          <div className="mb-6">
-            <h1 className="text-xl font-semibold text-fg">Users</h1>
-            <p className="mt-1 text-sm text-fg-muted">
-              Manage all platform users
-            </p>
-          </div>
+      >
+        {invitedEmail && (
+          <p
+            role="status"
+            className="mb-4 rounded-lg border border-line bg-surface-subtle px-4 py-3 text-sm text-fg"
+          >
+            Invitation sent to {invitedEmail}.
+          </p>
+        )}
 
-          {invitedEmail && (
-            <p
-              role="status"
-              className="mb-4 rounded-lg border border-line bg-surface-subtle px-4 py-3 text-sm text-fg"
-            >
-              Invitation sent to {invitedEmail}.
-            </p>
-          )}
-
-          <Loaded resource={usersRes}>
-            {(users) =>
-              users.length === 0 ? (
-                <EmptyState />
-              ) : (
-                <Table>
-                  <Thead>
-                    <Tr>
-                      <Th>Name</Th>
-                      <Th>Email</Th>
-                      <Th>Role</Th>
-                      <Th>Status</Th>
-                      <Th>Authenticator</Th>
-                      <Th>Created</Th>
-                      <Th className="w-24 text-right">Action</Th>
-                    </Tr>
-                  </Thead>
-                  <Tbody>
-                    {users.map((u) => (
-                      <Tr key={u.id}>
-                        <Td>
-                          <span className="text-sm font-medium text-fg">
-                            {u.full_name || "(no name)"}
-                          </span>
-                        </Td>
-                        <Td className="text-fg-muted">{u.email}</Td>
-                        <Td>
-                          <Badge variant={u.role}>{GLOBAL_ROLE_LABELS[u.role]}</Badge>
-                        </Td>
-                        <Td>
-                          {u.is_active ? (
-                            <Badge variant="active">Active</Badge>
-                          ) : (
-                            <Badge variant="inactive">Inactive</Badge>
-                          )}
-                        </Td>
-                        <Td className="text-fg-muted">{u.has_authenticator ? "Set up" : "Not set up"}</Td>
-                        <Td className="text-fg-muted">
-                          {formatDate(u.created_at)}
-                        </Td>
-                        <Td className="text-right">
-                          {canResetAuthenticator(user, u) && (
-                            <button
-                              onClick={() => setResetting(u)}
-                              className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-fg-muted transition-colors hover:bg-surface-muted hover:text-danger"
-                              title="Reset authenticator"
-                            >
-                              <Icon name="phonelink_erase" className="text-[18px]" />
-                            </button>
-                          )}
+        <Loaded resource={usersRes}>
+          {(users) =>
+            users.length === 0 ? (
+              <EmptyState />
+            ) : (
+              <Table>
+                <Thead>
+                  <Tr>
+                    <Th>Name</Th>
+                    <Th>Email</Th>
+                    <Th>Role</Th>
+                    <Th>Status</Th>
+                    <Th>Authenticator</Th>
+                    <Th>Created</Th>
+                    <Th className="w-24 text-right">Action</Th>
+                  </Tr>
+                </Thead>
+                <Tbody>
+                  {users.map((u) => (
+                    <Tr key={u.id}>
+                      <Td>
+                        <span className="text-sm font-medium text-fg">
+                          {u.full_name || "(no name)"}
+                        </span>
+                      </Td>
+                      <Td className="text-fg-muted">{u.email}</Td>
+                      <Td>
+                        <Badge variant={u.role}>{GLOBAL_ROLE_LABELS[u.role]}</Badge>
+                      </Td>
+                      <Td>
+                        {u.is_active ? (
+                          <Badge variant="active">Active</Badge>
+                        ) : (
+                          <Badge variant="inactive">Inactive</Badge>
+                        )}
+                      </Td>
+                      <Td className="text-fg-muted">{u.has_authenticator ? "Set up" : "Not set up"}</Td>
+                      <Td className="text-fg-muted">
+                        {formatDate(u.created_at)}
+                      </Td>
+                      <Td className="text-right">
+                        {canResetAuthenticator(user, u) && (
                           <button
-                            onClick={() => setEditingUser(u)}
-                            className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-fg-muted transition-colors hover:bg-surface-muted hover:text-accent"
-                            title="Edit user"
+                            onClick={() => setResetting(u)}
+                            className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-fg-muted transition-colors hover:bg-surface-muted hover:text-danger"
+                            title="Reset authenticator"
                           >
-                            <Icon name="edit" className="text-[18px]" />
+                            <Icon name="phonelink_erase" className="text-[18px]" />
                           </button>
-                        </Td>
-                      </Tr>
-                    ))}
-                  </Tbody>
-                </Table>
-              )
-            }
-          </Loaded>
+                        )}
+                        <button
+                          onClick={() => setEditingUser(u)}
+                          className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-fg-muted transition-colors hover:bg-surface-muted hover:text-accent"
+                          title="Edit user"
+                        >
+                          <Icon name="edit" className="text-[18px]" />
+                        </button>
+                      </Td>
+                    </Tr>
+                  ))}
+                </Tbody>
+              </Table>
+            )
+          }
+        </Loaded>
 
-          <InvitationList version={invitationsSent} />
-        </div>
-      </main>
+        <InvitationList version={invitationsSent} />
+      </AdminScreenFrame>
 
       {inviteOpen && (
         <InviteModal

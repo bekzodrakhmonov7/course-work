@@ -6,16 +6,13 @@ import { fakeHub, fakeUser } from "@/lib/api/fake";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
 import ProvidersPage from "./page";
 
-// The page only redirects through the router; nothing here navigates.
-const replace = vi.fn();
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push: vi.fn(), replace, back: vi.fn() }),
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn() }),
 }));
 
 afterEach(() => {
   cleanup();
   localStorage.clear();
-  replace.mockClear();
 });
 
 const systemAdministrator = () => fakeUser({ email: "root@example.com", role: "admin" });
@@ -139,12 +136,4 @@ describe("ProvidersPage", () => {
     expect(countsIn(await rowOf("acme"))).toEqual(["0", "1"]);
   });
 
-  it("sends anyone but a system administrator away and loads nothing", async () => {
-    const { api } = signedInFakeApi({ currentUser: fakeUser({ role: "user" }) });
-    const list = vi.spyOn(api.providers, "list");
-    renderWithApi(<ProvidersPage />, api);
-
-    await vi.waitFor(() => expect(replace).toHaveBeenCalledWith("/dashboard"));
-    expect(list).not.toHaveBeenCalled();
-  });
 });

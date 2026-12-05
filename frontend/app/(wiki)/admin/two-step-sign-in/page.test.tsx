@@ -5,16 +5,13 @@ import { ApiError } from "@/lib/api/errors";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
 import TwoStepSignInSettingsPage from "./page";
 
-// The page only redirects through the router; nothing here navigates.
-const replace = vi.fn();
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push: vi.fn(), replace, back: vi.fn() }),
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn() }),
 }));
 
 afterEach(() => {
   cleanup();
   localStorage.clear();
-  replace.mockClear();
 });
 
 const systemAdministrator = (has_authenticator: boolean) =>
@@ -141,12 +138,4 @@ describe("TwoStepSignInSettingsPage", () => {
     });
   });
 
-  it("sends anyone but a system administrator away and loads nothing", async () => {
-    const { api } = signedInFakeApi({ currentUser: fakeUser({ email: "nina@example.com" }) });
-    const settings = vi.spyOn(api.twoStepSignIn, "settings");
-    renderWithApi(<TwoStepSignInSettingsPage />, api);
-
-    await vi.waitFor(() => expect(replace).toHaveBeenCalledWith("/dashboard"));
-    expect(settings).not.toHaveBeenCalled();
-  });
 });

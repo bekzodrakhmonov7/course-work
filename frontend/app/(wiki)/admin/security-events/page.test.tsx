@@ -5,15 +5,13 @@ import { fakeHub, fakeUser } from "@/lib/api/fake";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
 import SecurityEventsPage from "./page";
 
-const replace = vi.fn();
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push: vi.fn(), replace, back: vi.fn() }),
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn() }),
 }));
 
 afterEach(() => {
   cleanup();
   localStorage.clear();
-  replace.mockClear();
 });
 
 const root = fakeUser({ email: "root@example.com", full_name: "Root", role: "admin" });
@@ -89,9 +87,4 @@ describe("SecurityEventsPage", () => {
     expect(await screen.findByText("No security events.")).toBeTruthy();
   });
 
-  it("sends anyone but a system administrator to the dashboard", async () => {
-    renderWithApi(<SecurityEventsPage />, wiki([], fakeUser({ email: "ann@example.com" })));
-
-    expect(replace).toHaveBeenCalledWith("/dashboard");
-  });
 });

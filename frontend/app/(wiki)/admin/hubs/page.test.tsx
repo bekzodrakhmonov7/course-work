@@ -7,16 +7,13 @@ import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
 import { HubListProvider } from "@/components/shell/hub-list-provider";
 import HubDirectoryPage from "./page";
 
-// The page only redirects through the router; nothing here navigates.
-const replace = vi.fn();
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push: vi.fn(), replace, back: vi.fn() }),
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn() }),
 }));
 
 afterEach(() => {
   cleanup();
   localStorage.clear();
-  replace.mockClear();
 });
 
 const systemAdministrator = () => fakeUser({ email: "root@example.com", full_name: "Root", role: "admin" });
@@ -128,17 +125,6 @@ describe("HubDirectoryPage", () => {
     renderPage(api);
 
     expect(await screen.findByText("Administrator access required")).toBeTruthy();
-    expect(screen.queryByText("Research")).toBeNull();
-  });
-
-  it("sends a user with the global role user away without asking for the hub directory", async () => {
-    const { api } = signedInFakeApi({ hubs: [fakeHub({ name: "Research" })] });
-    const directory = vi.spyOn(api.hubs, "directory");
-
-    renderPage(api);
-
-    await vi.waitFor(() => expect(replace).toHaveBeenCalledWith("/dashboard"));
-    expect(directory).not.toHaveBeenCalled();
     expect(screen.queryByText("Research")).toBeNull();
   });
 

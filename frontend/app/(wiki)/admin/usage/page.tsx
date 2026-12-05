@@ -1,14 +1,12 @@
 "use client";
 
 import { Fragment, useState } from "react";
-import { useAuth } from "@/components/auth-provider";
-import { useRequireAccess, WikiTopbar } from "@/components/shell";
+import { AdminScreenFrame } from "@/components/shell";
 import { Input } from "@/components/ui/input";
 import { Table, Tbody, Td, Th, Thead, Tr } from "@/components/ui/table";
 import { Loaded } from "@/components/ui/loaded";
 import { useResource } from "@/components/ui/use-resource";
 import type { HubUsage, UsageToday } from "@/lib/api";
-import { canSeeAdminArea } from "@/lib/permissions";
 
 /** The start of a local day, as the server reads a moment; the day after it for the end of a period. */
 const startOf = (day: string, daysLater = 0) => {
@@ -24,107 +22,92 @@ const NUMBER = "text-right text-sm tabular-nums text-fg-muted";
  * with the questions asked and the tokens in and out. Numbers and names only, never a question or an answer.
  */
 export default function UsagePage() {
-  const { user } = useAuth();
-  const allowed = useRequireAccess(canSeeAdminArea(user), "/dashboard");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const usageRes = useResource(
     (api) => api.usage.read({ from: from ? startOf(from) : undefined, to: to ? startOf(to, 1) : undefined }),
     [from, to],
-    { fallback: "Failed to load the usage", enabled: allowed }
+    { fallback: "Failed to load the usage" }
   );
-  if (!allowed) return null;
 
   return (
-    <>
-      <WikiTopbar
-        breadcrumbs={[{ label: "Administration", href: "/admin/users" }, { label: "Usage" }]}
-      />
-      <main className="flex-1 overflow-y-auto px-6 py-6">
-        <div className="mx-auto max-w-6xl">
-          <div className="mb-6">
-            <h1 className="text-xl font-semibold text-fg">Usage</h1>
-            <p className="mt-1 text-sm text-fg-muted">
-              How many questions were asked and how many tokens went in and out, per hub and per person. Questions of
-              deleted chat sessions and removed members count.
-            </p>
-          </div>
+    <AdminScreenFrame
+      segment="usage"
+      intro="How many questions were asked and how many tokens went in and out, per hub and per person. Questions of deleted chat sessions and removed members count."
+    >
+      <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-6">
+        <Input label="From" type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
+        <Input label="To" type="date" value={to} onChange={(e) => setTo(e.target.value)} />
+      </div>
 
-          <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-6">
-            <Input label="From" type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
-            <Input label="To" type="date" value={to} onChange={(e) => setTo(e.target.value)} />
-          </div>
+      <Loaded resource={usageRes}>
+        {(usage) => (
+          <div className="space-y-8">
+            <Today today={usage.today} />
 
-          <Loaded resource={usageRes}>
-            {(usage) => (
-              <div className="space-y-8">
-                <Today today={usage.today} />
+            <section>
+              <h2 className="mb-3 text-lg font-semibold text-fg">Hubs</h2>
+              <Table label="Usage per hub">
+                <Thead>
+                  <Tr>
+                    <Th>Hub</Th>
+                    <Figures />
+                  </Tr>
+                </Thead>
+                <Tbody>
+                  {usage.hubs.map((hub) => (
+                    <Tr key={hub.hub_id}>
+                      <Td className="text-sm text-fg">{hub.name}</Td>
+                      <FigureCells figures={hub} />
+                    </Tr>
+                  ))}
+                </Tbody>
+              </Table>
+            </section>
 
-                <section>
-                  <h2 className="mb-3 text-lg font-semibold text-fg">Hubs</h2>
-                  <Table label="Usage per hub">
-                    <Thead>
-                      <Tr>
-                        <Th>Hub</Th>
-                        <Figures />
-                      </Tr>
-                    </Thead>
-                    <Tbody>
-                      {usage.hubs.map((hub) => (
-                        <Tr key={hub.hub_id}>
-                          <Td className="text-sm text-fg">{hub.name}</Td>
-                          <FigureCells figures={hub} />
-                        </Tr>
-                      ))}
-                    </Tbody>
-                  </Table>
-                </section>
-
-                <section>
-                  <h2 className="mb-3 text-lg font-semibold text-fg">People</h2>
-                  {usage.people.length === 0 ? (
-                    <div className="rounded-lg border border-line bg-white py-12 text-center">
-                      <p className="text-sm text-fg-muted">No questions were asked in this period.</p>
-                    </div>
-                  ) : (
-                    <Table label="Usage per person">
-                      <Thead>
+            <section>
+              <h2 className="mb-3 text-lg font-semibold text-fg">People</h2>
+              {usage.people.length === 0 ? (
+                <div className="rounded-lg border border-line bg-white py-12 text-center">
+                  <p className="text-sm text-fg-muted">No questions were asked in this period.</p>
+                </div>
+              ) : (
+                <Table label="Usage per person">
+                  <Thead>
+                    <Tr>
+                      <Th>Person</Th>
+                      <Th>Email</Th>
+                      <Th>Hub</Th>
+                      <Figures />
+                    </Tr>
+                  </Thead>
+                  <Tbody>
+                    {usage.people.map((person) => (
+                      <Fragment key={person.user_id}>
                         <Tr>
-                          <Th>Person</Th>
-                          <Th>Email</Th>
-                          <Th>Hub</Th>
-                          <Figures />
+                          <Td className="text-sm font-medium text-fg">{person.name}</Td>
+                          <Td className="text-sm text-fg-muted">{person.email}</Td>
+                          <Td className="text-sm text-fg-muted">All hubs</Td>
+                          <FigureCells figures={person} />
                         </Tr>
-                      </Thead>
-                      <Tbody>
-                        {usage.people.map((person) => (
-                          <Fragment key={person.user_id}>
-                            <Tr>
-                              <Td className="text-sm font-medium text-fg">{person.name}</Td>
-                              <Td className="text-sm text-fg-muted">{person.email}</Td>
-                              <Td className="text-sm text-fg-muted">All hubs</Td>
-                              <FigureCells figures={person} />
-                            </Tr>
-                            {person.per_hub.map((hub) => (
-                              <Tr key={hub.hub_id}>
-                                <Td />
-                                <Td />
-                                <Td className="pl-6 text-sm text-fg-muted">{hub.name}</Td>
-                                <FigureCells figures={hub} />
-                              </Tr>
-                            ))}
-                          </Fragment>
+                        {person.per_hub.map((hub) => (
+                          <Tr key={hub.hub_id}>
+                            <Td />
+                            <Td />
+                            <Td className="pl-6 text-sm text-fg-muted">{hub.name}</Td>
+                            <FigureCells figures={hub} />
+                          </Tr>
                         ))}
-                      </Tbody>
-                    </Table>
-                  )}
-                </section>
-              </div>
-            )}
-          </Loaded>
-        </div>
-      </main>
-    </>
+                      </Fragment>
+                    ))}
+                  </Tbody>
+                </Table>
+              )}
+            </section>
+          </div>
+        )}
+      </Loaded>
+    </AdminScreenFrame>
   );
 }
 

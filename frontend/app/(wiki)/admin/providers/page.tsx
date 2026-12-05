@@ -1,8 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { useApi, useAuth } from "@/components/auth-provider";
-import { useRequireAccess, WikiTopbar } from "@/components/shell";
+import { useApi } from "@/components/auth-provider";
+import { AdminScreenFrame } from "@/components/shell";
 import { Button } from "@/components/ui/button";
 import { ErrorBanner } from "@/components/ui/error-banner";
 import { FormModal } from "@/components/ui/form-modal";
@@ -12,7 +12,6 @@ import { Loaded } from "@/components/ui/loaded";
 import { useResource } from "@/components/ui/use-resource";
 import type { ProviderPublic } from "@/lib/api";
 import { howMany } from "@/lib/deleted-pages";
-import { canSeeAdminArea } from "@/lib/permissions";
 
 /**
  * The providers registered in the installation's configuration, for system administrators: each with its location,
@@ -21,101 +20,81 @@ import { canSeeAdminArea } from "@/lib/permissions";
  * are shown and confirmed, and on again; the on-premises provider stays on.
  */
 export default function ProvidersPage() {
-  const { user } = useAuth();
-  const allowed = useRequireAccess(canSeeAdminArea(user), "/dashboard");
-  // Load nothing while the redirect is pending; a denied caller would only get a 403.
   const providersRes = useResource((api) => api.providers.list(), [], {
     fallback: "Failed to load the providers",
-    enabled: allowed,
   });
   const [switchingOff, setSwitchingOff] = useState<ProviderPublic | null>(null);
   const [switchingOn, setSwitchingOn] = useState<ProviderPublic | null>(null);
 
-  if (!allowed) return null;
-
   return (
     <>
-      <WikiTopbar
-        breadcrumbs={[
-          { label: "Administration", href: "/admin/users" },
-          { label: "Providers" },
-        ]}
-      />
-      <main className="flex-1 overflow-y-auto px-6 py-6">
-        <div className="mx-auto max-w-6xl">
-          <div className="mb-6">
-            <h1 className="text-xl font-semibold text-fg">Providers</h1>
-            <p className="mt-1 text-sm text-fg-muted">
-              Providers, their models and their access keys are registered in the installation&apos;s configuration.
-              A cloud provider switched off is used by no hub from the next request; the on-premises provider stays
-              on.
-            </p>
-          </div>
-
-          <Loaded resource={providersRes}>
-            {(providers) => (
-              <Table>
-                <Thead>
-                  <Tr>
-                    <Th>Provider</Th>
-                    <Th>Location</Th>
-                    <Th>Models</Th>
-                    <Th>Hubs answering by it</Th>
-                    <Th>Hubs indexed by it</Th>
-                    <Th>Switched on</Th>
-                  </Tr>
-                </Thead>
-                <Tbody>
-                  {providers.map((provider) => (
-                    <Tr key={provider.name}>
-                      <Td>
-                        <span className="text-sm font-medium text-fg">{provider.name}</span>
-                      </Td>
-                      <Td className="text-fg-muted">{provider.location === "cloud" ? "Cloud" : "On-premises"}</Td>
-                      <Td className="text-sm text-fg-muted">
-                        <ul>
-                          {provider.models.map((model) => (
-                            <li key={`${model.purpose}/${model.name}`}>{`${model.name} (${model.purpose})`}</li>
-                          ))}
-                        </ul>
-                      </Td>
-                      <Td aria-label="Hubs answering by it" className="text-fg-muted">
-                        {provider.hubs.answering}
-                      </Td>
-                      <Td aria-label="Hubs indexed by it" className="text-fg-muted">
-                        {provider.hubs.embedding}
-                      </Td>
-                      <Td>
-                        <div className="flex flex-wrap items-center gap-3">
-                          {provider.switched_on ? (
-                            <span className="inline-flex items-center rounded-sm bg-accent-subtle px-1.5 py-0.5 text-xs font-medium text-accent">
-                              Switched on
-                            </span>
+      <AdminScreenFrame
+        segment="providers"
+        intro="Providers, their models and their access keys are registered in the installation's configuration. A cloud provider switched off is used by no hub from the next request; the on-premises provider stays on."
+      >
+        <Loaded resource={providersRes}>
+          {(providers) => (
+            <Table>
+              <Thead>
+                <Tr>
+                  <Th>Provider</Th>
+                  <Th>Location</Th>
+                  <Th>Models</Th>
+                  <Th>Hubs answering by it</Th>
+                  <Th>Hubs indexed by it</Th>
+                  <Th>Switched on</Th>
+                </Tr>
+              </Thead>
+              <Tbody>
+                {providers.map((provider) => (
+                  <Tr key={provider.name}>
+                    <Td>
+                      <span className="text-sm font-medium text-fg">{provider.name}</span>
+                    </Td>
+                    <Td className="text-fg-muted">{provider.location === "cloud" ? "Cloud" : "On-premises"}</Td>
+                    <Td className="text-sm text-fg-muted">
+                      <ul>
+                        {provider.models.map((model) => (
+                          <li key={`${model.purpose}/${model.name}`}>{`${model.name} (${model.purpose})`}</li>
+                        ))}
+                      </ul>
+                    </Td>
+                    <Td aria-label="Hubs answering by it" className="text-fg-muted">
+                      {provider.hubs.answering}
+                    </Td>
+                    <Td aria-label="Hubs indexed by it" className="text-fg-muted">
+                      {provider.hubs.embedding}
+                    </Td>
+                    <Td>
+                      <div className="flex flex-wrap items-center gap-3">
+                        {provider.switched_on ? (
+                          <span className="inline-flex items-center rounded-sm bg-accent-subtle px-1.5 py-0.5 text-xs font-medium text-accent">
+                            Switched on
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center rounded-sm bg-danger-subtle px-1.5 py-0.5 text-xs font-medium text-danger">
+                            Switched off
+                          </span>
+                        )}
+                        {provider.location === "cloud" &&
+                          (provider.switched_on ? (
+                            <Button variant="secondary" size="sm" onClick={() => setSwitchingOff(provider)}>
+                              Switch off
+                            </Button>
                           ) : (
-                            <span className="inline-flex items-center rounded-sm bg-danger-subtle px-1.5 py-0.5 text-xs font-medium text-danger">
-                              Switched off
-                            </span>
-                          )}
-                          {provider.location === "cloud" &&
-                            (provider.switched_on ? (
-                              <Button variant="secondary" size="sm" onClick={() => setSwitchingOff(provider)}>
-                                Switch off
-                              </Button>
-                            ) : (
-                              <Button variant="secondary" size="sm" onClick={() => setSwitchingOn(provider)}>
-                                Switch on
-                              </Button>
-                            ))}
-                        </div>
-                      </Td>
-                    </Tr>
-                  ))}
-                </Tbody>
-              </Table>
-            )}
-          </Loaded>
-        </div>
-      </main>
+                            <Button variant="secondary" size="sm" onClick={() => setSwitchingOn(provider)}>
+                              Switch on
+                            </Button>
+                          ))}
+                      </div>
+                    </Td>
+                  </Tr>
+                ))}
+              </Tbody>
+            </Table>
+          )}
+        </Loaded>
+      </AdminScreenFrame>
 
       {switchingOff && (
         <SwitchOffModal

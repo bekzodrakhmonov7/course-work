@@ -4,16 +4,13 @@ import { fakeUser } from "@/lib/api/fake";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
 import PeriodOfRestoringPage from "./page";
 
-// The page only redirects through the router; nothing here navigates.
-const replace = vi.fn();
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push: vi.fn(), replace, back: vi.fn() }),
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn() }),
 }));
 
 afterEach(() => {
   cleanup();
   localStorage.clear();
-  replace.mockClear();
 });
 
 const DAYS = "Days a deleted page can be restored";
@@ -68,11 +65,4 @@ describe("PeriodOfRestoringPage", () => {
     expect(api.state.restorableDays).toBe(30);
   });
 
-  it("sends a user who is not a system administrator away", async () => {
-    const { api } = signedInFakeApi({ currentUser: fakeUser({ role: "user" }) });
-    renderWithApi(<PeriodOfRestoringPage />, api);
-
-    await vi.waitFor(() => expect(replace).toHaveBeenCalledWith("/dashboard"));
-    expect(screen.queryByLabelText(DAYS)).toBeNull();
-  });
 });
