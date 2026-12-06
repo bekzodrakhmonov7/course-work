@@ -278,6 +278,10 @@ _Avoid_: backup code, emergency code, one-time password
 A browser in which a user, having just entered a code from their authenticator, chose not to be asked for a code again for a limited time. It spares the code only, never the password. The time is set by a system administrator, who may also switch remembering off, and it is not extended by signing in. All of a user's remembered browsers are forgotten when their password is changed or reset, when their authenticator is moved, turned off or reset, when they are deactivated, or when they ask.
 _Avoid_: trusted device, trusted browser, remembered device
 
+**Data key**:
+One of the numbered keys the wiki encrypts what it stores with, kept in a secret file of their own, away from the data and from every backup. The newest, the highest number, encrypts; each encrypted value names the key that reads it and is tied to its place (an authenticator's user), so it is not read anywhere else. The API and the worker do not start without them.
+_Avoid_: the wiki's secret, master key, encryption key, JWT secret
+
 ### Oversight and limits
 
 **Wiki-wide setting**:

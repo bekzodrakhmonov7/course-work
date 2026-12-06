@@ -29,6 +29,8 @@ async def _run() -> None:
     from course_work.services.storage import get_storage_service
     from course_work.settings_for_tests import settings_for_tests
 
+    # Without the data keys the worker does not start: it would meet data it cannot read (ADR-0026).
+    get_settings().required_data_keys()
     # A normal installation with a setting for tests only refuses to start here, naming it.
     for_tests = settings_for_tests(get_settings())
 

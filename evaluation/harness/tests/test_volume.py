@@ -18,7 +18,6 @@ SMALL = Sizes(accounts=7, hubs=2, pages=6, attachments=3, sections=(3, 5))
 @pytest.fixture
 def wiki_settings(monkeypatch):
     """Enough settings for the wiki's own modules to be imported; the harness itself needs none."""
-    monkeypatch.setenv("WIKI_JWT_SECRET_KEY", "a" * 64)
     from course_work.config import get_settings
 
     get_settings.cache_clear()

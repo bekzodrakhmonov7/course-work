@@ -66,11 +66,10 @@ THIRD_PARTY = {"proxy", "postgres", "ollama", "models", "mailpit", *TEI_SERVICES
 
 # Exactly the secrets each service is given; a service not named here is given none.
 SECRETS: dict[str, set[str]] = {
-    "api": {"wiki_secret", "database_url_api", "smtp_password", "provider_keys"},
-    "worker": {"wiki_secret", "database_url_worker", "database_url_expirer", "provider_keys"},
+    "api": {"data_keys", "database_url_api", "smtp_password", "provider_keys"},
+    "worker": {"data_keys", "database_url_worker", "database_url_expirer", "provider_keys"},
     "postgres": {"postgres_password"},
     "accounts": {
-        "wiki_secret",
         "database_url_superuser",
         "database_url_owner",
         "database_url_api",
@@ -78,9 +77,9 @@ SECRETS: dict[str, set[str]] = {
         "database_url_expirer",
     },
     # The migrations read the registry of providers (0037, 0038), which refuses a key file that is missing.
-    "migrate": {"wiki_secret", "database_url_owner", "provider_keys"},
-    "admin": {"wiki_secret", "database_url_api", "provider_keys"},
-    "default-models": {"wiki_secret", "provider_keys"},
+    "migrate": {"database_url_owner", "provider_keys"},
+    "admin": {"database_url_api", "provider_keys"},
+    "default-models": {"provider_keys"},
     # The backup (`make backup`) reads the database as its owner and encrypts to the backup recipient, a public key;
     # the restore (`make restore`) writes the database as the superuser and is handed the private key on its input.
     # Neither is given the wiki's own secrets: a backup holds no key of the wiki's.
@@ -90,6 +89,10 @@ SECRETS: dict[str, set[str]] = {
 
 # The public key backups are encrypted to (`make backup`).
 BACKUP_RECIPIENT = "backup_recipient"
+
+# The services that encrypt and decrypt with the data keys (ADR-0026); the commands run in the API's container
+# (`exec api`) have them too. No other service is given them.
+GIVEN_THE_DATA_KEYS = {"api", "worker"}
 
 # The addresses of the account that owns the tables and of the database's superuser (docs/adr/0021).
 OWNERS_AND_SUPERUSERS = {"database_url_owner", "database_url_superuser"}
@@ -343,7 +346,7 @@ def test_the_wikis_own_containers_run_without_root_read_only_and_without_capabil
 def secrets_in_the_environment(services: dict[str, dict]) -> set[str]:
     """Every "service: variable" whose value is a secret or a database address with a password."""
     # A whole word of the name: WIKI_AI_CHUNK_TOKENIZER and WIKI_USER_DAILY_TOKENS are ordinary settings.
-    secret_name = re.compile(r"(?:^|_)(?:SECRET|PASSWORD|KEY|TOKEN|DATABASE_URL)(?:_|$)")
+    secret_name = re.compile(r"(?:^|_)(?:SECRET|PASSWORD|KEYS?|TOKEN|DATABASE_URL)(?:_|$)")
     address_with_a_password = re.compile(r"://[^/@\s]*:[^/@\s]+@")
 
     found = set()
@@ -365,7 +368,7 @@ def test_a_secret_put_into_the_environment_file_is_found_and_an_ordinary_setting
     ordinary = {"WIKI_AI_CHUNK_TOKENIZER": "some/tokenizer", "WIKI_USER_DAILY_TOKENS": "1000", "WIKI_SMTP_HOST": "mail"}
     secret = {
         "WIKI_SMTP_PASSWORD": "a password",
-        "WIKI_JWT_SECRET_KEY": "a secret",
+        "WIKI_DATA_KEYS": "1 a key",
         "WIKI_OWNER_DATABASE_URL": "postgresql://postgres/wiki",
         "WIKI_MAIL_FROM": "postgresql://wiki_owner:a-password@postgres/wiki",
     }
@@ -381,6 +384,24 @@ def test_each_service_is_given_exactly_its_secrets(services: dict[str, dict]) ->
     given = {name: secrets_of(service) for name, service in services.items() if secrets_of(service)}
 
     assert given == {name: secrets for name, secrets in SECRETS.items() if name in services}
+
+
+def test_the_data_keys_go_to_the_api_and_the_worker_alone_by_their_file(services: dict[str, dict]) -> None:
+    given = {name for name, service in services.items() if "data_keys" in secrets_of(service)}
+    named = {
+        name
+        for name, service in services.items()
+        if (service.get("environment") or {}).get("WIKI_DATA_KEYS_FILE") == "/run/secrets/data_keys"
+    }
+
+    assert given == named == GIVEN_THE_DATA_KEYS
+
+
+def test_the_wikis_old_secret_is_gone(project: str) -> None:
+    configuration = json.dumps(render(*PROJECTS[project]))
+
+    assert "wiki_secret" not in configuration
+    assert "JWT" not in configuration.upper()
 
 
 def test_the_worker_only_reads_attachments(services: dict[str, dict]) -> None:
