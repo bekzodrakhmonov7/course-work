@@ -53,6 +53,7 @@ def answer(id="Q01", repetition=1, *, quotes=(), removed_quotes=(), end="answere
         "parts": parts, "references": [q for p in parts for q in p["quotes"]],
         "record_id": f"r-{id}-{repetition}", "end": end, "reason": reason,
         "found": [{"passage_id": p} for p in found], "removed": list(removed),
+        "model": "claude-haiku-5-5" if end != "not_found" or reason != "unrelated" else None,
         "search_ms": 100, "first_words_ms": 900, "total_ms": 3000, "from_memory": False, "replayed": False,
         "record_missing": False,
     }
@@ -62,9 +63,19 @@ def answer(id="Q01", repetition=1, *, quotes=(), removed_quotes=(), end="answere
 PASSAGES = {"p1": f"{WEEKS} {COURSE}", "p2": OTHER}
 
 
-def ask_run(tmp_path, lines, *, questions=QUESTIONS, passages=PASSAGES):
+def given(found, sentences=(), mismatches=()):
+    """The rebuilt sentences given of one answer, as `sentences-given` writes them: the passages found by `found`'s
+    ids and the sentences the answering model was given."""
+    return {
+        "found": [{"passage_id": p, "text": PASSAGES[p]} for p in found],
+        "given": [{"text": s, "passage_id": "p?", "score": 0.5} for s in sentences],
+        "mismatches": list(mismatches),
+    }
+
+
+def ask_run(tmp_path, lines, *, questions=QUESTIONS, passages=PASSAGES, rebuilt=None):
     """An ask run folder: run.toml naming the question file, answers.jsonl and passages.json, every answer's found
-    passages read."""
+    passages read, and sentences_given.json when `rebuilt` gives the rebuilds by "<id>#<repetition>"."""
     path = tmp_path / "questions.toml"
     path.write_text(questions, encoding="utf-8")
     asked = tmp_path / "asked"
@@ -80,6 +91,9 @@ def ask_run(tmp_path, lines, *, questions=QUESTIONS, passages=PASSAGES):
         if line["found"]
     }
     (asked / "passages.json").write_text(json.dumps({"texts": texts, "read_at": "2026-12-06T00:00:00Z"}), encoding="utf-8")
+    if rebuilt is not None:
+        written = {"database_account": "wiki_api", "rebuilt_at": "2026-12-06T01:00:00Z", "answers": rebuilt, "errors": {}}
+        (asked / "sentences_given.json").write_text(json.dumps(written), encoding="utf-8")
     return asked
 
 
@@ -111,18 +125,76 @@ def test_an_answer_covering_some_key_elements_is_partially_correct_and_its_unexp
     assert row["noise"] == 2
 
 
-def test_an_element_whose_expected_quote_was_in_the_found_passages_was_lost_not_shown(tmp_path):
-    row = rated(tmp_path, [answer(quotes=[quote(1, WEEKS)], found=("p1",))])[("Q01", 1)]
+def test_an_element_whose_expected_quote_was_given_but_not_shown_was_lost_not_shown(tmp_path):
+    rebuilt = {"Q01#1": given(["p1"], [WEEKS, COURSE])}
+    row = rated(tmp_path, [answer(quotes=[quote(1, WEEKS)], found=("p1",))], rebuilt=rebuilt)[("Q01", 1)]
 
     assert [e["lost_in"] for e in row["elements"]] == [None, "not_shown"]
+    assert row["sentences_given"] == "rebuilt"
+
+
+def test_an_element_found_but_not_given_was_lost_not_given_even_in_a_passage_the_record_does_not_keep(tmp_path):
+    # The record keeps only p2, the passage that gave a sentence; the rebuild found p1 too, whose sentences were not given.
+    rebuilt = {"Q01#1": given(["p2", "p1"], [OTHER])}
+    row = rated(tmp_path, [answer(quotes=[quote(1, OTHER)], found=("p2",))], rebuilt=rebuilt)[("Q01", 1)]
+
+    assert [e["lost_in"] for e in row["elements"]] == ["not_given", "not_given"]
 
 
 def test_an_answer_covering_no_key_element_is_incorrect_and_elements_not_in_the_found_passages_were_lost_there(tmp_path):
-    row = rated(tmp_path, [answer(quotes=[quote(1, OTHER)], found=("p2",))])[("Q01", 1)]
+    rebuilt = {"Q01#1": given(["p2"], [OTHER])}
+    row = rated(tmp_path, [answer(quotes=[quote(1, OTHER)], found=("p2",))], rebuilt=rebuilt)[("Q01", 1)]
 
     assert row["rating"] == "incorrect"
     assert [e["lost_in"] for e in row["elements"]] == ["not_in_found", "not_in_found"]
     assert row["noise"] == 1
+
+
+def test_below_the_relevance_limit_nothing_was_given_so_a_found_element_was_lost_not_given(tmp_path):
+    line = answer(end="not_found", reason="unrelated", found=("p1",))
+
+    row = rated(tmp_path, [line], rebuilt={"Q01#1": given(["p1"])})[("Q01", 1)]
+
+    assert [e["lost_in"] for e in row["elements"]] == ["not_given", "not_given"]
+
+
+def test_without_the_rebuild_the_suite_runs_and_says_the_middle_stage_is_unknown(tmp_path):
+    rows = rated(tmp_path, [
+        answer(quotes=[quote(1, WEEKS)], found=("p1",)),
+        answer(repetition=2, quotes=[quote(1, OTHER)], found=("p2",)),
+        answer(repetition=3, end="not_found", reason="unrelated", found=("p2",)),
+    ])
+
+    assert [e["lost_in"] for e in rows[("Q01", 1)]["elements"]] == [None, "not_given_or_not_shown"]
+    # The record keeps only the passages that gave a sentence once the answering model was asked.
+    assert [e["lost_in"] for e in rows[("Q01", 2)]["elements"]] == ["not_in_found_or_not_given"] * 2
+    # Below the relevance limit it keeps every passage found and nothing was given.
+    assert [e["lost_in"] for e in rows[("Q01", 3)]["elements"]] == ["not_in_found"] * 2
+    assert rows[("Q01", 1)]["sentences_given"] is None
+
+
+def test_a_rebuild_differing_from_the_record_is_reported_and_not_used(tmp_path):
+    rebuilt = {"Q01#1": given(["p1"], [WEEKS, COURSE], mismatches=["quote 1: shown 'x', the rebuild gave 'y'"])}
+
+    _, decisions, evidence = quotes_suite(ask_run(tmp_path, [answer(quotes=[quote(1, WEEKS)])], rebuilt=rebuilt))
+    row = evidence["quotes.jsonl"][0]
+
+    assert row["sentences_given"] == "mismatched"
+    assert row["rebuild_mismatches"] == ["quote 1: shown 'x', the rebuild gave 'y'"]
+    assert [e["lost_in"] for e in row["elements"]] == [None, "not_given_or_not_shown"]
+    rebuild = next(d for d in decisions if d["criterion"].startswith("sentences given"))
+    assert rebuild["rebuilt"] == 0
+    assert rebuild["mismatched"] == [{"id": "Q01", "repetition": 1, "mismatches": row["rebuild_mismatches"]}]
+
+
+def test_with_every_answer_rebuilt_no_passages_json_is_needed(tmp_path):
+    asked = ask_run(tmp_path, [answer(quotes=[quote(1, WEEKS)])], rebuilt={"Q01#1": given(["p1"], [WEEKS])})
+    (asked / "passages.json").unlink()
+
+    _, decisions, evidence = quotes_suite(asked)
+
+    assert [e["lost_in"] for e in evidence["quotes.jsonl"][0]["elements"]] == [None, "not_given"]
+    assert next(d for d in decisions if d["criterion"].startswith("sentences given"))["rebuilt"] == 1
 
 
 @pytest.mark.parametrize(
