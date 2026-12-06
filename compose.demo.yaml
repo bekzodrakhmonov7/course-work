@@ -19,7 +19,7 @@ services:
   # only. Docker publishes no port of a container that is on internal networks only, so the mail catcher is also on
   # a network of its own with a way out, which no other container is on.
   mailpit:
-    image: axllent/mailpit:v1.34.0
+    image: axllent/mailpit:v1.34.1
     restart: unless-stopped
     ports:
       - "127.0.0.1:8025:8025"

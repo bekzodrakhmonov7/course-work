@@ -62,7 +62,10 @@ BETWEEN_THE_PROXY_AND_THE_API = "proxy-api"
 
 # Containers of images the wiki does not build run as their images ship them: of the container rules only the limits
 # and "may not gain privileges" are asked of them. Every other service is the wiki's own.
-THIRD_PARTY = {"proxy", "postgres", "ollama", "models", "mailpit", *TEI_SERVICES, FETCHES_THE_TEI_MODELS}
+THIRD_PARTY = {"proxy", "postgres", "ollama", "models", "mailpit", *TEI_SERVICES}
+# The wiki's own containers that run as root: the fetching of the TEI models writes the volume TEI reads, which is
+# root's. The other rules hold for it.
+OWN_AS_ROOT = {FETCHES_THE_TEI_MODELS}
 
 # Exactly the secrets each service is given; a service not named here is given none.
 SECRETS: dict[str, set[str]] = {
@@ -326,7 +329,8 @@ def test_the_wikis_own_containers_run_without_root_read_only_and_without_capabil
     assert {"api", "worker", "web"} <= set(own)
     for name, service in own.items():
         user = str(service.get("user", "")).split(":")[0]
-        assert user not in ("", "0", "root"), name
+        assert (user in ("0", "root")) == (name in OWN_AS_ROOT), name
+        assert user != "", name
         assert service.get("read_only") is True, name
         assert service.get("cap_drop") == ["ALL"], name
         assert not service.get("cap_add"), name
