@@ -166,10 +166,11 @@ def _report_check() -> int:
     if not missing:
         print("Checked: the data-keys file holds every data key the stored data needs.")
         return 0
+    keys, them = ("data keys", "them") if len(missing) > 1 else ("data key", "it")
     numbers = ", ".join(str(number) for number in missing)
     print(
-        f"The stored data needs data keys {numbers}, which the data-keys file does not hold: the attachment files and "
-        "the authenticators under them cannot be read. Put those keys into secrets/data_keys (after a restore, the "
+        f"The stored data needs {keys} {numbers}, which the data-keys file does not hold: the attachment files and "
+        f"the authenticators under {them} cannot be read. Put {them} into secrets/data_keys (after a restore, the "
         "data keys of the installation the backup came from), then restart the api and the worker, and check again.",
         file=sys.stderr,
     )

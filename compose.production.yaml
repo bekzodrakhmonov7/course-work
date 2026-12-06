@@ -366,8 +366,9 @@ services:
         condition: service_healthy
 
   # Reads the line of the private key and then the backup from its standard input (`make restore`). The backup is
-  # opened into a folder beside the attachments; only once the database is restored, in one transaction, do its
-  # files take the place of the attachments. A wrong key or a damaged backup changes nothing.
+  # opened into a folder beside the attachments. The present attachments are moved aside into another, the backup's
+  # take their place, and the database is restored in one transaction; only then are the present ones dropped. A
+  # wrong key, a damaged backup or a failure on the way changes nothing: the present attachments are moved back.
   restore:
     <<: *backend
     profiles: [backup]
@@ -384,6 +385,10 @@ services:
         printf '%s\n' "$$identity" > /tmp/identity
         attachments=/var/lib/wiki/attachments
         opened="$$attachments/.restoring"
+        present="$$attachments/.present"
+        # Left only by a restore stopped between moving the present attachments aside and its end: which set goes
+        # with the database is then not known here.
+        [ ! -e "$$present" ] || refuse "a restore was stopped halfway and left the attachments before it in .present on the attachments volume; restore again once they are moved back by hand"
         rm -rf "$$opened"
         trap 'rm -rf "$$opened" /tmp/identity' EXIT
         mkdir "$$opened"
@@ -391,10 +396,18 @@ services:
           || refuse "the backup could not be opened with this private key, or it is damaged; nothing was changed"
         [ -f "$$opened/database.dump" ] && [ -d "$$opened/attachments" ] \
           || refuse "this is not a backup of the wiki; nothing was changed"
-        pg_restore --clean --if-exists --single-transaction --exit-on-error \
-          --dbname="$$(cat /run/secrets/database_url_superuser)" "$$opened/database.dump"
-        find "$$attachments" -mindepth 1 -maxdepth 1 ! -name .restoring -exec rm -rf {} +
-        find "$$opened/attachments" -mindepth 1 -maxdepth 1 -exec mv -t "$$attachments" {} +
+        # Every entry of a folder but the two working ones moved to another folder of the same volume.
+        move() { find "$$1" -mindepth 1 -maxdepth 1 ! -name .restoring ! -name .present -exec mv -t "$$2" {} +; }
+        put_back() {
+          find "$$attachments" -mindepth 1 -maxdepth 1 ! -name .restoring ! -name .present -exec rm -rf {} +
+          move "$$present" "$$attachments" && rmdir "$$present"
+        }
+        mkdir "$$present"
+        { move "$$attachments" "$$present" && move "$$opened/attachments" "$$attachments" \
+          && pg_restore --clean --if-exists --single-transaction --exit-on-error \
+            --dbname="$$(cat /run/secrets/database_url_superuser)" "$$opened/database.dump"; } \
+          || { put_back; refuse "the backup could not be restored; nothing was changed"; }
+        rm -rf "$$present"
         echo "restore: the database and the attachments are those of the backup" >&2
     secrets: [database_url_superuser]
     volumes:

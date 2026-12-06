@@ -178,7 +178,7 @@ Run in the folder of the repository. `make` alone prints this list.
 | `make logs` | Follows the logs of the eight containers until stopped with Ctrl+C. Changes nothing. | To see why something fails. |
 | `make upgrade` | Rebuilds the two images, migrates, restarts, in that order, so that new code never meets an old database. When the migration fails nothing is restarted and the old version keeps running. | After fetching a new version of the repository. See [An upgrade](#an-upgrade). |
 | `make backup` | Writes one encrypted backup of the database and the attachments into `./backups`, as a container run once and removed. Asks nothing. Refuses, writing nothing, without `secrets/backup_recipient`. Changes nothing in the wiki. | Daily, scheduled. See [Backups](#backups). |
-| `make restore BACKUP=<file> KEY=<private key file>` | Stops `api` and `worker`, brings the database and the attachments back to those of the backup, together, and starts the wiki again. | After losing the server or the data. See [Restoring a backup](#restoring-a-backup). |
+| `make restore BACKUP=<file> KEY=<private key file>` | Stops `api` and `worker`, brings the database and the attachments back to those of the backup, together, and starts the wiki again. Fails naming the data keys the backup needs that `secrets/data_keys` does not hold. | After losing the server or the data. See [Restoring a backup](#restoring-a-backup). |
 | `make data-key` | Appends to `secrets/data_keys` a data key with the next number and a fresh random value. Changes no line there and prints no key. | To rotate the data keys. See [Rotating the data keys](#rotating-the-data-keys). |
 | `make demo` | `make up` with a mail catcher beside the wiki; the wiki's mail goes to it. | For showing the wiki, never for an installation. See [The demonstration](#the-demonstration). |
 | `make test-build` | `make demo` whose API and worker are the test build, built anew, which takes the settings for tests only. | For the evaluation of the thesis, never for an installation. See [The test build](#the-test-build). |
@@ -361,7 +361,7 @@ echo 'age1...' > secrets/backup_recipient
 make backup
 ```
 
-writes `backups/wiki-<date and time in UTC>.age`. It asks nothing and the wiki keeps running. A container run once reads the database as its owner and the attachments read-only, encrypts both, and hands out only the encrypted stream; the file takes its name only when whole, so a failed backup leaves nothing that looks like one. Without `secrets/backup_recipient` it refuses, writing nothing, and says what to do.
+writes `backups/wiki-<date and time in UTC>.age`. It asks nothing and the wiki keeps running. A container run once reads the database as its owner and the attachments read-only, encrypts both, and hands out only the encrypted stream; the file takes its name only when whole, so a failed backup leaves nothing that looks like one. The database dump and the archive of the attachments are taken one after the other while the wiki runs, so an attachment uploaded or deleted between the two may be missing from the backup or present in it without its page; schedule backups at a quiet hour. Without `secrets/backup_recipient` it refuses, writing nothing, and says what to do.
 
 **Daily, and copied away.** Schedule `make backup` at least once a day, so that no more than a day is lost (NFR-05), for instance with cron (`crontab -e`, as the operator):
 
@@ -386,7 +386,7 @@ Onto the same installation, or onto a new server after losing one:
    make restore BACKUP=backups/wiki-20261206T023000Z.age KEY=/path/to/wiki-backup.key
    ```
 
-   It stops `api` and `worker`, opens the backup with the private key, restores the database as the superuser in one transaction, then puts the backup's attachments in place of the present ones, and starts the wiki again. The database and the attachments are always those of one moment together. A wrong key, or a damaged backup, changes nothing: the command says so and the wiki starts again as it was.
+   It stops `api` and `worker`, opens the backup with the private key, moves the present attachments aside and puts the backup's in their place, restores the database as the superuser in one transaction, only then drops the present attachments, and starts the wiki again. The database and the attachments are always those of the backup together, or those before it together. A wrong key, a damaged backup or a failure on the way changes nothing: the command says so and the wiki starts again as it was. Once the wiki is up, the API checks that `secrets/data_keys` holds every data key the backup's attachments and authenticators were encrypted with, reading only the key number each names; if not, `make restore` fails naming the missing key numbers: put the data keys of the installation the backup came from into `secrets/data_keys` and restart `api` and `worker`. The check alone, at any time: `docker compose --env-file production.env -f compose.production.yaml exec api python -m course_work.re_encrypt --check`.
 
 5. Delete the private key from the server, and sign in to check: open a page and an attachment.
 
