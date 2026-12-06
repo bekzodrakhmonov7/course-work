@@ -1,24 +1,28 @@
-# The night run of the pre-defence (plan: thesis folder, 4. System testing and evaluation/02_predefence_light_plan.md).
-# Asks the 50 questions with the local and the cloud model, reads the passages given to the model, computes the
-# measures, judges faithfulness (Ragas, Claude Opus 5.5) and, if the command exists, correctness; makes the raters'
-# sheets; runs the wiki's own tests last, after every timed answer. A step that fails is logged and the next steps that
-# do not need it still run. Everything goes to evaluation\runs\overnight_<time>.log; the last lines are the summary.
+# The night run of Chapter 4 (spec: deterministic evaluation, "Overnight script"). Asks the questions with the local
+# model (Qwen3 8B, no thinking) once, then twice more unless skipped, and with each cloud model (Claude Haiku 5.5,
+# Sonnet 5.5, Opus 5.5 as the API serves them) three times; ask empties answer memory before every repetition. Each
+# ask run is followed by the passages read, the rebuild of the sentences given and the quotes suite; the summary of all
+# quotes runs ends the night, then the wiki's own tests, after every timed answer. The faithfulness judge runs only
+# with -Faithfulness; the raters' sheets are not made (both stay commands of the harness). A step that fails is logged
+# and the next steps that do not need it still run. Everything goes to evaluation\runs\overnight_<time>.log; the last
+# lines are the summary of the steps.
 #
-#   Smoke test first (3 questions, one repetition, both models, every step but the sheets and the tests):
+#   Smoke test first (3 questions, one repetition, every model, the whole chain, no tests):
 #     powershell -ExecutionPolicy Bypass -File evaluation\harness\overnight.ps1 -Load evaluation\runs\<load folder> -Smoke
 #   The night:
 #     powershell -ExecutionPolicy Bypass -File evaluation\harness\overnight.ps1 -Load evaluation\runs\<load folder>
+#   -SkipLocalRepetitions when the local model's first run was too slow for two more; -CloudModels a,b to choose the
+#   cloud models; -DryRun prints the commands instead of running them.
 #
-# Before it: the installation is up and loaded (load), WIKI_EVAL_ADMIN_PASSWORD needs not be set (ask reads the
-# accounts' passwords from the load folder), secrets\anthropic.key exists. Written by the author on 25 November 2026,
-# not run on Windows: the smoke test is its first run.
+# Before it: the installation is up and loaded (load), secrets\anthropic.key exists.
 param(
     [Parameter(Mandatory = $true)][string]$Load,
     [switch]$Smoke,
-    [int]$Repetitions = 3,
-    [string]$CloudModel = 'anthropic/claude-sonnet-5-5',
-    [switch]$SkipCloud,
-    [switch]$SkipTests
+    [string[]]$CloudModels = @('anthropic/claude-haiku-5-5', 'anthropic/claude-sonnet-5-5', 'anthropic/claude-opus-5-5'),
+    [switch]$SkipLocalRepetitions,
+    [switch]$Faithfulness,
+    [switch]$SkipTests,
+    [switch]$DryRun
 )
 
 $ErrorActionPreference = 'Continue'
@@ -29,24 +33,47 @@ $Questions = 'evaluation\questions\questions.toml'
 $Log = Join-Path $Runs ("overnight_{0:yyyy-MM-dd_HHmm}{1}.log" -f (Get-Date), $(if ($Smoke) { '_smoke' } else { '' }))
 $Summary = New-Object System.Collections.Generic.List[string]
 $Compose = @('compose', '--env-file', 'production.env', '-f', 'compose.production.yaml')
+$Harness = @('uv', 'run', 'python', '-m', 'evaluation.harness')
 
+# The ask runs of the night: a run's name, its model and its repetitions. A run name can be used once per commit and
+# day (ask makes <run>_<commit>_<date>), so each smoke test has its own.
 if ($Smoke) {
-    $Repetitions = 1
     $Ids = @('--ids', 'Q01,Q13,U01')      # an English and a Lithuanian answerable question, one not covered
-    # A run name can be used once per commit and day (ask makes <run>_<commit>_<date>), so each smoke test has its own.
     $stamp = Get-Date -Format 'HHmm'
-    $LocalRun, $CloudRun = "smoke$($stamp)local", "smoke$($stamp)cloud"
+    $AskPrefix, $QuotesPrefix = "smoke$stamp", "smokeq$stamp"
+    $SkipLocalRepetitions, $CloudRepetitions = $true, 1
 } else {
     $Ids = @()
-    $LocalRun, $CloudRun = 'D3local', 'D3cloud'
+    $AskPrefix, $QuotesPrefix = 'D3', 'Q3'
+    $CloudRepetitions = 3
 }
+$Matrix = @([pscustomobject]@{ Label = 'local'; Model = 'default'; Repetitions = 1 })
+if (-not $SkipLocalRepetitions) {
+    $Matrix += [pscustomobject]@{ Label = 'local23'; Model = 'default'; Repetitions = 2 }
+}
+foreach ($model in ($CloudModels -split ',' | Where-Object { $_ })) {    # -File passes "a,b" as one string
+    $label = ($model -split '/')[-1] -replace '^claude-', '' -replace '-[\d-]+$', ''
+    $Matrix += [pscustomobject]@{ Label = $label; Model = $model; Repetitions = $CloudRepetitions }
+}
+
 if (-not $env:ANTHROPIC_API_KEY -and (Test-Path -LiteralPath 'secrets\anthropic.key')) {
     $env:ANTHROPIC_API_KEY = (Get-Content -LiteralPath 'secrets\anthropic.key' -Raw).Trim()
 }
 
 function Write-Log([string]$Text) {
     Write-Host $Text
-    Add-Content -LiteralPath $Log -Value $Text -Encoding UTF8
+    if (-not $DryRun) { Add-Content -LiteralPath $Log -Value $Text -Encoding UTF8 }
+}
+
+# A command of the night; with -DryRun only printed, as "> <command>".
+function Invoke-Tool {
+    if ($DryRun) {
+        Write-Output ('> ' + ($args -join ' '))
+        $global:LASTEXITCODE = 0
+    } else {
+        $exe, $rest = $args
+        & $exe @rest
+    }
 }
 
 # One step: its output logged line by line, its exit code kept; never throws.
@@ -68,88 +95,71 @@ function Invoke-Step([string]$Title, [scriptblock]$Block) {
     return ($code -eq 0)
 }
 
-# The newest run folder of a run's name, e.g. D3local_<commit>_<date>.
+# The newest run folder of a run's name, e.g. D3local_<commit>_<date>; with -DryRun, "<D3local>".
 function Get-RunFolder([string]$Run) {
+    if ($DryRun) { return "<$Run>" }
     Get-ChildItem -LiteralPath $Runs -Directory | Where-Object { $_.Name -like "$($Run)_*" } |
         Sort-Object CreationTime -Descending | Select-Object -First 1 -ExpandProperty FullName
 }
 
-function Test-Command([string]$Name, [string]$Option = '') {
-    $help = & uv run python -m evaluation.harness $Name --help 2>&1 | Out-String
-    return ($LASTEXITCODE -eq 0) -and (-not $Option -or $help.Contains($Option))
-}
-
-Write-Log ("Night run, commit {0}, started {1:yyyy-MM-dd HH:mm:ss}, smoke={2}, repetitions={3}" -f `
-    (git rev-parse --short HEAD), (Get-Date), [bool]$Smoke, $Repetitions)
+Write-Log ("Night run, commit {0}, started {1:yyyy-MM-dd HH:mm:ss}, smoke={2}, dry run={3}" -f `
+    (git rev-parse --short HEAD), (Get-Date), [bool]$Smoke, [bool]$DryRun)
 Write-Log (git status --porcelain -- . ':!evaluation/runs' | Out-String)
 
-# 1. The answers. Local first, then cloud; ollama ps right after the local run (is the model on the GPU?).
-$asked = @{}
-$asked[$LocalRun] = Invoke-Step "ask $LocalRun (local default model, x$Repetitions)" {
-    uv run python -m evaluation.harness ask --run $LocalRun --load $Load --questions $Questions --model default `
-        --repetitions $Repetitions @Ids
-}
-Invoke-Step 'ollama ps after the local run' {
-    $folder = Get-RunFolder $LocalRun
-    docker @Compose exec -T ollama ollama ps | Tee-Object -FilePath (Join-Path $folder 'ollama_ps.txt')
-} | Out-Null
-if (-not $SkipCloud) {
-    $asked[$CloudRun] = Invoke-Step "ask $CloudRun ($CloudModel, x$Repetitions)" {
-        uv run python -m evaluation.harness ask --run $CloudRun --load $Load --questions $Questions `
-            --model $CloudModel --repetitions $Repetitions @Ids
+# 1. Each run: ask (memory emptied before every repetition), the passages read while the installation is as it was,
+#    the sentences given rebuilt, the quotes suite. ollama ps right after the local model's first run.
+$rated = New-Object System.Collections.Generic.List[string]
+foreach ($run in $Matrix) {
+    $name = "$AskPrefix$($run.Label)"
+    $asked = Invoke-Step "ask $name ($($run.Model), x$($run.Repetitions))" {
+        Invoke-Tool @Harness ask --run $name --load $Load --questions $Questions --model $run.Model `
+            --repetitions $run.Repetitions @Ids
     }
-}
-
-# 2. The passages given to the model, read while the installation is as it was.
-$read = @{}
-foreach ($run in $asked.Keys) {
-    if (-not $asked[$run]) { continue }
-    $read[$run] = Invoke-Step "passages $run" {
-        uv run python -m evaluation.harness passages --folder (Get-RunFolder $run)
-    }
-}
-
-# 3. The measures (source hit rate, not found, times), faithfulness, correctness by the judge if it exists.
-$timedRuns = if ($Repetitions -eq 1 -and (Test-Command 'measure' '--timed-runs')) { @('--timed-runs', '1') } else { @() }
-$judgeExists = Test-Command 'judge'
-foreach ($run in $asked.Keys) {
-    if (-not $asked[$run]) { continue }
-    Invoke-Step "measure $run" {
-        uv run python -m evaluation.harness measure --folder (Get-RunFolder $run) @timedRuns
-    } | Out-Null
-    if ($read[$run]) {
-        Invoke-Step "faithfulness $run (Ragas 0.4.4, Claude Opus 5.5)" {
-            uv run --with ragas==0.4.4 --with anthropic python -m evaluation.harness faithfulness --folder (Get-RunFolder $run)
+    if ($run.Label -eq 'local') {
+        Invoke-Step 'ollama ps after the local run' {
+            if ($DryRun) { Invoke-Tool docker @Compose exec -T ollama ollama ps; return }
+            docker @Compose exec -T ollama ollama ps | Tee-Object -FilePath (Join-Path (Get-RunFolder $name) 'ollama_ps.txt')
         } | Out-Null
     }
-    if ($judgeExists) {
-        Invoke-Step "judge $run (correctness, Claude Opus 5.5)" {
-            uv run --with anthropic python -m evaluation.harness judge --folder (Get-RunFolder $run)
+    if (-not $asked) { continue }
+    $read = Invoke-Step "passages $name" { Invoke-Tool @Harness passages --folder (Get-RunFolder $name) }
+    Invoke-Step "sentences-given $name" { Invoke-Tool @Harness sentences-given --folder (Get-RunFolder $name) } | Out-Null
+    if (-not $read) { continue }
+    $quotes = "$QuotesPrefix$($run.Label)"
+    # The suite fails when a criterion is not met; its run folder is written all the same.
+    Invoke-Step "quotes $quotes" {
+        Invoke-Tool @Harness quotes --run $quotes --asked (Get-RunFolder $name)
+    } | Out-Null
+    if (Get-RunFolder $quotes) { $rated.Add((Get-RunFolder $quotes)) }
+    if ($Faithfulness) {
+        Invoke-Step "faithfulness $name (Ragas 0.4.4, Claude Opus 5.5)" {
+            Invoke-Tool uv run --with ragas==0.4.4 --with anthropic python -m evaluation.harness faithfulness `
+                --folder (Get-RunFolder $name)
         } | Out-Null
     }
 }
 
-# 4. The raters' sheets (not in the smoke test: the second rater's sample needs all 40 answerable questions).
-if (-not $Smoke -and $asked[$LocalRun] -and $asked[$CloudRun]) {
-    Invoke-Step 'sheets D3sheets' {
-        uv run python -m evaluation.harness sheets --run D3sheets --first (Get-RunFolder $LocalRun) --second (Get-RunFolder $CloudRun)
-    } | Out-Null
+# 2. The summary of every quotes run of the night.
+if ($rated.Count -gt 0) {
+    $out = Join-Path $Runs ("summary_{0}_{1:yyyy-MM-dd_HHmm}.md" -f $AskPrefix, (Get-Date))
+    Invoke-Step 'summary' { Invoke-Tool @Harness summary @rated --out $out } | Out-Null
 }
 
-# 5. The wiki's own tests, last, so that they never run beside a timed answer. Only the development database is
+# 3. The wiki's own tests, last, so that they never run beside a timed answer. Only the development database is
 #    started (its Ollama and mail catcher would take the GPU memory and port 8025 of the installation).
 if (-not $Smoke -and -not $SkipTests) {
     $tests = Join-Path $Runs ("D1_{0}_{1:yyyy-MM-dd}" -f (git rev-parse --short HEAD).Trim(), (Get-Date))
-    New-Item -ItemType Directory -Force -Path $tests | Out-Null
+    if (-not $DryRun) { New-Item -ItemType Directory -Force -Path $tests | Out-Null }
     Invoke-Step 'development database for the tests' {
-        docker compose -f compose.development.yaml up -d --wait postgres
+        Invoke-Tool docker compose -f compose.development.yaml up -d --wait postgres
     } | Out-Null
     Invoke-Step 'backend tests (pytest)' {
-        uv run pytest -q -p no:cacheprovider --junitxml (Join-Path $tests 'pytest.xml')
+        Invoke-Tool uv run pytest -q -p no:cacheprovider --junitxml (Join-Path $tests 'pytest.xml')
     } | Out-Null
-    $vitestXml = '--outputFile.junit=' + (Join-Path (Resolve-Path -LiteralPath $tests).Path 'vitest.xml')
+    $vitestXml = '--outputFile.junit=' + (Join-Path $tests 'vitest.xml')
+    if (-not $DryRun) { $vitestXml = '--outputFile.junit=' + (Join-Path (Resolve-Path -LiteralPath $tests).Path 'vitest.xml') }
     Invoke-Step 'web client tests (Vitest)' {
-        npm test --prefix frontend -- --reporter=default --reporter=junit $vitestXml
+        Invoke-Tool npm test --prefix frontend '--' --reporter=default --reporter=junit $vitestXml
     } | Out-Null
 }
 
