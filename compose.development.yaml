@@ -32,7 +32,7 @@ services:
   # http://127.0.0.1:8025. The SMTP port matches the default WIKI_SMTP_PORT; set
   # WIKI_SMTP_PORT if 1025 is taken, and WIKI_MAILPIT_UI_PORT if 8025 is.
   mailpit:
-    image: axllent/mailpit:v1.34.0
+    image: axllent/mailpit:v1.34.1
     ports:
       - "127.0.0.1:${WIKI_SMTP_PORT:-1025}:1025"
       - "127.0.0.1:${WIKI_MAILPIT_UI_PORT:-8025}:8025"
@@ -41,7 +41,7 @@ services:
   # here, on the CPU. Its models are fetched once by hand (README, "Models") into the volume `ollama-models`. Set
   # WIKI_OLLAMA_PORT if 11434 is taken, and the address in providers.toml to match.
   ollama:
-    image: ollama/ollama:0.40.16
+    image: ollama/ollama:0.40.21
     ports:
       - "127.0.0.1:${WIKI_OLLAMA_PORT:-11434}:11434"
     volumes:
@@ -51,7 +51,7 @@ services:
   # its model at its first start into the volume `tei-models`. Set WIKI_RERANKING_PORT or WIKI_CHECKING_PORT if 8081
   # or 8082 is taken, and the address in providers.toml to match.
   reranking:
-    image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.10
+    image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.10.1
     command: ["--model-id", "BAAI/bge-reranker-v2-m3"]
     ports:
       - "127.0.0.1:${WIKI_RERANKING_PORT:-8081}:80"
@@ -59,7 +59,7 @@ services:
       - tei-models:/data
 
   checking:
-    image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.10
+    image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.10.1
     command: ["--model-id", "MoritzLaurer/mDeBERTa-v3-base-xnli-multilingual-nli-2mil7"]
     ports:
       - "127.0.0.1:${WIKI_CHECKING_PORT:-8082}:80"

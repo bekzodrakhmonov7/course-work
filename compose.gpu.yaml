@@ -16,7 +16,7 @@ services:
               count: all
               capabilities: [gpu]
   reranking:
-    image: &tei-gpu-image ${TEI_GPU_IMAGE:-ghcr.io/huggingface/text-embeddings-inference:cuda-1.10}
+    image: &tei-gpu-image ${TEI_GPU_IMAGE:-ghcr.io/huggingface/text-embeddings-inference:cuda-1.10.1}
     deploy: *gpus
   checking:
     image: *tei-gpu-image

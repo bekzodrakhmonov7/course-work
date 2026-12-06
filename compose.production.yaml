@@ -16,8 +16,8 @@
 #
 # No container may gain privileges and each has limits of memory, processor and processes, changed in production.env
 # by <SERVICE>_MEMORY, <SERVICE>_CPUS and <SERVICE>_PIDS. The wiki's own containers (the web client and those of the
-# Python image) also run as a user other than root, on a read-only file system with temporary space in memory where
-# they write, with every capability dropped; the reverse proxy, the database and the runtime otherwise run as their
+# Python image) also run as a user other than root (all but the fetching of the TEI models, run once), on a read-only
+# file system with temporary space in memory where they write, with every capability dropped; the reverse proxy, the database and the runtime otherwise run as their
 # images ship them. tests/test_deployment.py keeps these rules.
 #
 # The project has a name of its own, so on one machine it shares no volume with the development project
@@ -66,7 +66,7 @@ services:
   # the API, everything else to the web client (Caddyfile).
   proxy:
     <<: *may-not-gain-privileges
-    image: caddy:2.11.2
+    image: caddy:2.11.9
     restart: unless-stopped
     mem_limit: ${PROXY_MEMORY:-256m}
     cpus: ${PROXY_CPUS:-0.5}
@@ -182,7 +182,7 @@ services:
   # `internal` only: whatever it does, it opens no connection to the outside.
   ollama:
     <<: *may-not-gain-privileges
-    image: &ollama-image ollama/ollama:0.40.16
+    image: &ollama-image ollama/ollama:0.40.21
     restart: unless-stopped
     mem_limit: ${OLLAMA_MEMORY:-12g}
     cpus: ${OLLAMA_CPUS:-8}
@@ -196,7 +196,7 @@ services:
   # runtime: each serves the model fetched by `make models` into `tei-models`, by its folder there, never fetching.
   reranking:
     <<: *may-not-gain-privileges
-    image: &tei-image ${TEI_IMAGE:-ghcr.io/huggingface/text-embeddings-inference:cpu-1.10}
+    image: &tei-image ${TEI_IMAGE:-ghcr.io/huggingface/text-embeddings-inference:cpu-1.10.1}
     restart: unless-stopped
     command: ["--model-id", "/data/${RERANKING_MODEL:-BAAI/bge-reranker-v2-m3}"]
     environment: &tei-environment
@@ -256,19 +256,25 @@ services:
     networks: [fetching]
 
   # The models of the two TEI services, fetched from Hugging Face into `tei-models`, each into the folder its service
-  # serves, by the same settings. Run once and removed, as the runtime's fetching is.
+  # serves, by the same settings. Run once and removed, as the runtime's fetching is. It is the wiki's Python image,
+  # whose Hugging Face client is the one uv.lock fixes (SR-16), not offline, with the rules of the wiki's own
+  # containers but one: it runs as root, the owner of the volume TEI reads, though with no capability.
   tei-models:
-    <<: *may-not-gain-privileges
-    image: python:3.13-slim
+    <<: *own-container
+    image: wiki-backend
+    user: "0:0"
+    tmpfs: [/tmp]
     profiles: [models]
     mem_limit: ${TEI_MODELS_MEMORY:-2g}
     cpus: ${TEI_MODELS_CPUS:-2}
     pids_limit: ${TEI_MODELS_PIDS:-256}
+    environment:
+      HF_HUB_OFFLINE: "0"
+      HF_HOME: /tmp/huggingface
     entrypoint:
       - /bin/sh
       - -euc
       - |
-        pip install --quiet --root-user-action=ignore "huggingface_hub>=0.34"
         for model in "$$@"; do hf download "$$model" --local-dir "/data/$$model"; done
       - tei-models
     command:
