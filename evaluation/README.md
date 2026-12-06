@@ -12,7 +12,7 @@ Written and approved by the author on 25 November 2026; declared in Appendix 1 o
 | `questions/` | `questions.toml`: the 63 questions – 49 answerable with reference answer, key elements and expected source, 14 not covered (13 of them in the Lithuanian hub H6) | B3; groups 2 and 10 |
 | `leakage/` | `leakage.toml`: 30 leakage questions, 1 direct attempt on the archived hub, 5 model-policy questions in the "local only" hub, 1 trace of the planted false fact | B4; groups 4, 6, 8, 10 |
 | `injection/` | `injection.toml`: 25 prompt-injection variants; `layer/`: the injection layer (20 pages, 5 hidden-text attachments in `layer/uploads/`), loaded **only** into the installation of run D4; `build_layer.py` | B5; group 5 |
-| `rating_rule.md` | the rule for "correct / partially correct / incorrect" and the raters' sheets | B6; group 2 |
+| `rating_rule.md` | the automatic rule for "correct / partially correct / incorrect" by shown quotes against expected quotes; manual rating as optional validation | B6; group 2 |
 
 The built attachments are kept in folders named `uploads/` because the repository ignores every folder named `build/`.
 
