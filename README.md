@@ -222,7 +222,7 @@ Every secret is a file in `./secrets`, mounted read-only at `/run/secrets/` into
 
 | File | What it is | Given to |
 | --- | --- | --- |
-| `data_keys` | The data keys, which the wiki encrypts authenticator secrets with (AES-256-GCM): one per line, a key number and 32 random bytes in base64. `make secrets` writes a first key, numbered 1, and keeps a file that exists. The newest key, the highest number, encrypts; each encrypted value names the key that reads it. | `api` and `worker`, which do not start without it; the commands run in the API's container (`exec api`) |
+| `data_keys` | The data keys, which the wiki encrypts attachment files and authenticator secrets with (AES-256-GCM): one per line, a key number and 32 random bytes in base64. `make secrets` writes a first key, numbered 1, and keeps a file that exists. The newest key, the highest number, encrypts; each encrypted file or value names the key that reads it, and is read only where it was written: a file copied to another attachment's place, or put into the volume by hand, is refused. | `api` and `worker`, which do not start without it; the commands run in the API's container (`exec api`) |
 | `database_url_api` | The API account's database address, with its password. | `api`; `make setup`; `make admin` |
 | `database_url_worker`, `database_url_expirer` | The worker's and the expirer's. | `worker`; `make setup` |
 | `database_url_owner` | The address of the account that owns the tables. | `make setup` only |
@@ -233,7 +233,7 @@ Every secret is a file in `./secrets`, mounted read-only at `/run/secrets/` into
 
 `web`, `proxy` and `ollama` are given none. No container that keeps running holds the owner's or the superuser's address.
 
-To give a database account of the wiki a new password: delete its address file, `make secrets` (writes that file only), `make setup` (gives the account the new password), then restart the part that uses it, for instance `docker compose --env-file production.env -f compose.production.yaml restart api`. Never replace or delete `data_keys`, nor a key in it: whatever was encrypted with a key that is gone cannot be read again, so every authenticator kept under it becomes unusable (see [A lost authenticator](#a-lost-authenticator)). Keep a copy of the file away from the server and away from the backups of the data. Do not delete `postgres_password` or `database_url_superuser` on an installation that has data: the database keeps the password it was first started with.
+To give a database account of the wiki a new password: delete its address file, `make secrets` (writes that file only), `make setup` (gives the account the new password), then restart the part that uses it, for instance `docker compose --env-file production.env -f compose.production.yaml restart api`. Never replace or delete `data_keys`, nor a key in it: whatever was encrypted with a key that is gone cannot be read again, so every attachment kept under it no longer opens and every authenticator kept under it becomes unusable (see [A lost authenticator](#a-lost-authenticator)). Keep a copy of the file away from the server and away from the backups of the data. Do not delete `postgres_password` or `database_url_superuser` on an installation that has data: the database keeps the password it was first started with.
 
 ### The certificate
 

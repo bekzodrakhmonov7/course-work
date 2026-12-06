@@ -144,13 +144,26 @@ def _name(answer: str) -> str:
     return name
 
 
+class _NoAttachmentFiles:
+    """The storage of a command that keeps no attachment file: the starter page has none. So the command needs
+    neither the attachment files nor the data keys they are encrypted with (ADR-0026)."""
+
+    async def upload_file(self, path: str, content: bytes) -> None:
+        raise RuntimeError("The command keeps no attachment file")
+
+    async def download_file(self, path: str) -> bytes:
+        raise RuntimeError("The command reads no attachment file")
+
+    async def delete_file(self, path: str) -> None:
+        raise RuntimeError("The command erases no attachment file")
+
+
 async def _run() -> User:
     # Imported here so that importing this module does not build the application's engine.
     from course_work.database import AsyncSessionLocal, engine
-    from course_work.services.storage import get_storage_service
 
     try:
-        return await create_first_system_administrator(AsyncSessionLocal, storage=get_storage_service())
+        return await create_first_system_administrator(AsyncSessionLocal, storage=_NoAttachmentFiles())
     finally:
         await engine.dispose()
 
