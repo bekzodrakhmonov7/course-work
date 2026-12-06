@@ -170,6 +170,8 @@ Run in the folder of the repository. `make` alone prints this list.
 | `make down` | Stops and removes the containers and networks, the mail catcher and its network too. Keeps every volume: the data stays. | To stop the wiki. |
 | `make logs` | Follows the logs of the eight containers until stopped with Ctrl+C. Changes nothing. | To see why something fails. |
 | `make upgrade` | Rebuilds the two images, migrates, restarts, in that order, so that new code never meets an old database. When the migration fails nothing is restarted and the old version keeps running. | After fetching a new version of the repository. See [An upgrade](#an-upgrade). |
+| `make backup` | Writes one encrypted backup of the database and the attachments into `./backups`, as a container run once and removed. Asks nothing. Refuses, writing nothing, without `secrets/backup_recipient`. Changes nothing in the wiki. | Daily, scheduled. See [Backups](#backups). |
+| `make restore BACKUP=<file> KEY=<private key file>` | Stops `api` and `worker`, brings the database and the attachments back to those of the backup, together, and starts the wiki again. | After losing the server or the data. See [Restoring a backup](#restoring-a-backup). |
 | `make demo` | `make up` with a mail catcher beside the wiki; the wiki's mail goes to it. | For showing the wiki, never for an installation. See [The demonstration](#the-demonstration). |
 | `make test-build` | `make demo` whose API and worker are the test build, built anew, which takes the settings for tests only. | For the evaluation of the thesis, never for an installation. See [The test build](#the-test-build). |
 | `make trust` | Writes the reverse proxy's root certificate to `wiki-root.crt`. The wiki must be running. **For demonstration only, not for production.** | For showing the wiki on one's own machine. See [The demonstration](#the-demonstration). |
@@ -220,6 +222,7 @@ Every secret is a file in `./secrets`, mounted read-only at `/run/secrets/` into
 | `database_url_superuser`, `postgres_password` | The superuser's address, and the password the database container is started with. | `make setup` (the accounts) only; `postgres` |
 | `smtp_password` | The mail server's password. Written empty: put the password in by hand; empty means the server asks for none. | `api` |
 | `provider_keys/` | A folder for the access keys of cloud providers, empty at first. A key file put here is named in `providers.toml` as `/run/secrets/provider_keys/<file>`. | `api`, `worker`, `make admin`, `make models` |
+| `backup_recipient` | The public key backups are encrypted to. Not written by `make secrets`: the operator puts it here; see [Backups](#backups). | `make backup` only |
 
 `web`, `proxy` and `ollama` are given none. No container that keeps running holds the owner's or the superuser's address.
 
@@ -316,6 +319,61 @@ Six volumes, all kept by `make down`:
 - `wiki_caddy-data`: the reverse proxy's authority and certificates; `wiki_caddy-config`: what it keeps for itself.
 
 The names start with the project's name, so on one machine nothing is shared with the development project.
+
+### Backups
+
+A backup is one file: the database, as a dump of PostgreSQL's custom format, and the attachment files, in one archive encrypted with [age](https://age-encryption.org) to a public key. Only the operator holds the private key, away from the server, so someone who controls the server or finds a backup cannot open it. The data keys are never in a backup: open attachments need both the backup and the data keys. There is no way to make an unencrypted backup.
+
+**The key pair, once, on the operator's own machine, not on the server.** Install age: on Windows `winget install FiloSottile.age`, on Debian or Ubuntu `sudo apt install age`, on Fedora `sudo dnf install age`. Then:
+
+```bash
+age-keygen -o wiki-backup.key
+```
+
+writes the private key to `wiki-backup.key` and prints the public key, a line starting with `age1`. Keep `wiki-backup.key` off the server, where the organisation keeps its secrets, with a second copy: without it no backup can be opened. The server needs no age of its own: it comes inside the wiki's image.
+
+**The public key on the server.** Put the `age1...` line into `secrets/backup_recipient` in the folder of the installation:
+
+```bash
+echo 'age1...' > secrets/backup_recipient
+```
+
+**A backup.**
+
+```bash
+make backup
+```
+
+writes `backups/wiki-<date and time in UTC>.age`. It asks nothing and the wiki keeps running. A container run once reads the database as its owner and the attachments read-only, encrypts both, and hands out only the encrypted stream; the file takes its name only when whole, so a failed backup leaves nothing that looks like one. Without `secrets/backup_recipient` it refuses, writing nothing, and says what to do.
+
+**Daily, and copied away.** Schedule `make backup` at least once a day, so that no more than a day is lost (NFR-05), for instance with cron (`crontab -e`, as the operator):
+
+```
+30 2 * * * cd /path/to/the/installation && make backup >> backups/backup.log 2>&1
+```
+
+or a systemd timer. Then copy each new file off the server, to wherever the organisation keeps its backups (another server, a storage service, offline media): a backup kept only on the server is lost with it. The file is encrypted, so the place need not be trusted with the wiki's data. How many backups to keep, and for how long, is the organisation's choice; `make backup` deletes none.
+
+**A copy of the data keys.** Keep a copy of the data keys file, `secrets/data_keys`, away from the server and away from the backups, and a new copy after each new data key. A restore needs the data keys of the installation the backup came from: without them the attachments and the authenticators in the backup cannot be read.
+
+### Restoring a backup
+
+Onto the same installation, or onto a new server after losing one:
+
+1. On a new server, set up the installation as under [A first installation](#a-first-installation), steps 1 to 4 (`make admin` is not needed: the users come with the backup). Its database accounts are new, the backup brings the data.
+2. Put the data keys of the installation the backup came from into `secrets/data_keys`, replacing the file `make secrets` wrote.
+3. Copy the backup file and the private key to the server, the key only for the restore.
+4. Restore:
+
+   ```bash
+   make restore BACKUP=backups/wiki-20261206T023000Z.age KEY=/path/to/wiki-backup.key
+   ```
+
+   It stops `api` and `worker`, opens the backup with the private key, restores the database as the superuser in one transaction, then puts the backup's attachments in place of the present ones, and starts the wiki again. The database and the attachments are always those of one moment together. A wrong key, or a damaged backup, changes nothing: the command says so and the wiki starts again as it was.
+
+5. Delete the private key from the server, and sign in to check: open a page and an attachment.
+
+The steps take minutes plus the time to copy the backup, well within the four hours of NFR-05.
 
 ### Live checks
 

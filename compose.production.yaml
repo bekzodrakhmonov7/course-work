@@ -334,6 +334,74 @@ services:
       postgres:
         condition: service_healthy
 
+  # `make backup` and `make restore`, run once each and removed. A backup is one file, encrypted with age to the
+  # backup recipient, a public key whose private half only the operator holds, away from the server: the database
+  # as a custom-format dump and the attachment files, in one tar archive. It goes to the standard output, which
+  # `make backup` writes to ./backups; nothing unencrypted leaves the container, and without the recipient it
+  # refuses. Neither is given the data keys, so no backup holds one. The dump waits in /tmp, in memory.
+  backup:
+    <<: *backend
+    profiles: [backup]
+    entrypoint:
+      - /bin/bash
+      - -euo
+      - pipefail
+      - -c
+      - |
+        recipient=/run/secrets/backup_recipient
+        if [ ! -s "$$recipient" ]; then
+          echo "backup: the backup recipient is missing or empty: put the public key of the backup key pair in secrets/backup_recipient (README, \"Backups\")" >&2
+          exit 1
+        fi
+        pg_dump --format=custom --file=/tmp/database.dump --dbname="$$(cat /run/secrets/database_url_owner)"
+        tar --create -C /tmp database.dump -C /var/lib/wiki attachments | age --encrypt --recipients-file "$$recipient"
+    secrets: [backup_recipient, database_url_owner]
+    volumes:
+      - attachments:/var/lib/wiki/attachments:ro
+    networks: [internal]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # Reads the line of the private key and then the backup from its standard input (`make restore`). The backup is
+  # opened into a folder beside the attachments; only once the database is restored, in one transaction, do its
+  # files take the place of the attachments. A wrong key or a damaged backup changes nothing.
+  restore:
+    <<: *backend
+    profiles: [backup]
+    entrypoint:
+      - /bin/bash
+      - -euo
+      - pipefail
+      - -c
+      - |
+        refuse() { echo "restore: $$1" >&2; exit 1; }
+        IFS= read -r identity || true
+        case "$$identity" in AGE-SECRET-KEY-1*) ;; *) refuse "no private key was given (make restore BACKUP=<file> KEY=<private key file>)" ;; esac
+        umask 077
+        printf '%s\n' "$$identity" > /tmp/identity
+        attachments=/var/lib/wiki/attachments
+        opened="$$attachments/.restoring"
+        rm -rf "$$opened"
+        trap 'rm -rf "$$opened" /tmp/identity' EXIT
+        mkdir "$$opened"
+        age --decrypt --identity /tmp/identity | tar --extract -C "$$opened" \
+          || refuse "the backup could not be opened with this private key, or it is damaged; nothing was changed"
+        [ -f "$$opened/database.dump" ] && [ -d "$$opened/attachments" ] \
+          || refuse "this is not a backup of the wiki; nothing was changed"
+        pg_restore --clean --if-exists --single-transaction --exit-on-error \
+          --dbname="$$(cat /run/secrets/database_url_superuser)" "$$opened/database.dump"
+        find "$$attachments" -mindepth 1 -maxdepth 1 ! -name .restoring -exec rm -rf {} +
+        find "$$opened/attachments" -mindepth 1 -maxdepth 1 -exec mv -t "$$attachments" {} +
+        echo "restore: the database and the attachments are those of the backup" >&2
+    secrets: [database_url_superuser]
+    volumes:
+      - attachments:/var/lib/wiki/attachments
+    networks: [internal]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
 networks:
   internal:
     internal: true
@@ -378,3 +446,7 @@ secrets:
   # A folder: the access key files of the providers, named in providers.toml as /run/secrets/provider_keys/<file>.
   provider_keys:
     file: ./secrets/provider_keys
+  # The public key of the backup key pair, made by the operator with age-keygen on their own machine (README,
+  # "Backups"); `make secrets` does not write it.
+  backup_recipient:
+    file: ./secrets/backup_recipient

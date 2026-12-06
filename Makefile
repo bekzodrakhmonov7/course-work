@@ -12,6 +12,8 @@
 # first looks for the secret files and providers.toml, and stops with the name of the one that is missing.
 #
 #   make upgrade   a new version: rebuild the images, migrate, restart, in that order
+#   make backup    an encrypted backup of the database and the attachments, into ./backups (README, "Backups")
+#   make restore BACKUP=<file> KEY=<private key file>   bring a backup back, database and attachments together
 #   make demo      the demonstration: the wiki and a mail catcher, its screen at http://127.0.0.1:8025
 #   make trust     write the reverse proxy's root certificate to a file; for the demonstration only
 #   make test-build  the demonstration as the test build, for the evaluation only (compose.test.yaml)
@@ -27,6 +29,8 @@ SHELL := /bin/sh
 
 ENV_FILE := production.env
 SECRETS := secrets
+# Where `make backup` writes the backups.
+BACKUPS := backups
 # The name of the database and the host the database answers on inside the project.
 DATABASE := wiki
 DATABASE_HOST := postgres:5432
@@ -43,10 +47,10 @@ COMPOSE = docker compose --env-file $(ENV_FILE) $(COMPOSE_FILES)
 SECRET_FILES := wiki_secret postgres_password database_url_superuser database_url_owner database_url_api \
 	database_url_worker database_url_expirer
 
-.PHONY: help secrets files models setup admin up down logs upgrade demo trust test-build
+.PHONY: help secrets files models setup admin up down logs upgrade demo trust test-build backup recipient restore
 
 help:
-	@sed -n '3,20p' Makefile | sed 's/^# \{0,1\}//'
+	@sed -n '3,22p' Makefile | sed 's/^# \{0,1\}//'
 
 $(ENV_FILE):
 	cp production.env.example $@
@@ -130,6 +134,38 @@ upgrade: files
 	$(COMPOSE) build
 	$(COMPOSE) run --rm migrate
 	$(COMPOSE) up --detach --wait
+
+# A backup asks nothing, so it can be scheduled (README, "Backups"). The container encrypts before anything leaves
+# it; the file is written under another name and takes its own only when whole. Without the recipient it refuses
+# before anything is written, and no setting makes a backup without it.
+backup: recipient files
+	@set -eu; \
+	mkdir -p $(BACKUPS); \
+	file="$(BACKUPS)/wiki-$$(date -u +%Y%m%dT%H%M%SZ).age"; \
+	if $(COMPOSE) run --rm -T backup > "$$file.partial"; then \
+		mv "$$file.partial" "$$file"; echo "written  $$file"; \
+	else rm -f "$$file.partial"; echo "make: The backup failed; no backup was written." >&2; exit 1; fi
+
+recipient:
+	@set -eu; \
+	file="$(SECRETS)/backup_recipient"; \
+	if [ -d "$$file" ]; then echo "make: $$file is a folder, left by Docker where the file was missing. Remove it (rmdir $$file)." >&2; exit 1; fi; \
+	[ -s "$$file" ] || { echo "make: The backup recipient $$file is missing. Make a key pair with age-keygen on your own machine, not on the server, and put its public key (age1...) in $$file (README, \"Backups\"). No backup is made without it." >&2; exit 1; }
+
+# The long-running services that use the database and the attachments stop, the backup is restored, and they start
+# again, whether it worked or not: a backup that cannot be opened or restored changes nothing. Only the line of the
+# private key is handed to the container, on its input before the backup.
+restore: files
+	@set -eu; \
+	refuse() { echo "make: $$1" >&2; exit 1; }; \
+	[ -n "$(BACKUP)" ] && [ -n "$(KEY)" ] || refuse "Name the backup and the private key: make restore BACKUP=$(BACKUPS)/<file>.age KEY=<private key file>"; \
+	[ -f "$(BACKUP)" ] || refuse "The backup $(BACKUP) is missing."; \
+	[ -f "$(KEY)" ] || refuse "The private key $(KEY) is missing."; \
+	$(COMPOSE) stop api worker; \
+	status=0; \
+	{ grep -m 1 '^AGE-SECRET-KEY-' "$(KEY)" || true; cat "$(BACKUP)"; } | $(COMPOSE) run --rm -T restore || status=$$?; \
+	$(COMPOSE) up --detach --wait; \
+	exit $$status
 
 # The wiki as `make up` starts it, with the mail catcher of compose.demo.yaml. `make down` stops it too.
 demo: COMPOSE_FILES += -f compose.demo.yaml

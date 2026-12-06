@@ -307,3 +307,9 @@ _Avoid_: rate limit (unqualified, that is also the limit per network address), t
 **Longest question**:
 How many characters a question may have, a setting of the installation. The question box counts the characters near it and stops at it; the server refuses a longer question with the same sentence, giving its length.
 _Avoid_: question length limit, max length, character limit
+
+### The installation
+
+**Backup**:
+One file holding the wiki's database and its attachment files as they were at one moment, encrypted to a public key whose private half only the operator holds, away from the server. It is made without being asked anything, so it can be scheduled, and never unencrypted; it never holds the data keys. A restore brings the database and the attachments back together, and needs the private key and the data keys of the installation the backup came from. Where backups are kept, and for how long, is the organisation's choice.
+_Avoid_: dump, snapshot, export (that is a person's own data, or a hub's question records)
