@@ -65,7 +65,6 @@ def test_the_marker_sentences_appear_nowhere_in_the_evaluation_set_the_developme
 
 @pytest.fixture
 def wiki_settings(monkeypatch):
-    monkeypatch.setenv("WIKI_JWT_SECRET_KEY", "a" * 64)
     from course_work.config import get_settings
 
     get_settings.cache_clear()

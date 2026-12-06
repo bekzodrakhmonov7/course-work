@@ -614,8 +614,8 @@ def test_a_model_the_hub_does_not_answer_by_after_the_change_stops_the_run(tmp_p
 
 ENVIRONMENT = """PATH=/usr/bin
 WIKI_ENVIRONMENT=production
-WIKI_JWT_SECRET_KEY=never written
-WIKI_JWT_SECRET_KEY_FILE=/run/secrets/wiki_secret
+WIKI_DATA_KEYS=never written
+WIKI_DATA_KEYS_FILE=/run/secrets/data_keys
 WIKI_DATABASE_URL=postgresql://api:never written@postgres/wiki
 WIKI_USER_DAILY_TOKENS=2000000
 WIKI_TEST_DATAMARKING_OFF=true
@@ -633,7 +633,7 @@ def test_the_configuration_is_the_wikis_settings_without_its_secrets_and_names_t
         "meaning_only": False,
     }
     assert configuration["WIKI_USER_DAILY_TOKENS"] == "2000000"
-    assert configuration["WIKI_JWT_SECRET_KEY_FILE"] == "/run/secrets/wiki_secret"
+    assert configuration["WIKI_DATA_KEYS_FILE"] == "/run/secrets/data_keys"
     assert "never written" not in json.dumps(configuration)
     assert "PATH" not in configuration
 

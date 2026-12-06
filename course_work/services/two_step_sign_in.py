@@ -7,6 +7,7 @@ remembered browser is spared the code, never the password, for a time (ADR-0011)
 """
 
 import base64
+import binascii
 import hashlib
 import hmac
 import logging
@@ -16,14 +17,15 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
+from uuid import UUID
 
 import pyotp
-from cryptography.fernet import Fernet, InvalidToken
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from course_work import security_events
+from course_work.data_keys import DataKeys, DecryptionRefused, KeyNotInTheFile, NotEncrypted, naming
 from course_work.models import (
     REMEMBERED_BROWSER_DAYS,
     Authenticator,
@@ -129,7 +131,7 @@ class TwoStepSignIn:
         wiki_name: str,
         now: Callable[[], datetime],
         defer: Callable[..., Any],
-        secret_key: bytes,
+        data_keys: DataKeys,
     ):
         self._session = session
         self._mailer = mailer
@@ -137,7 +139,7 @@ class TwoStepSignIn:
         self._now = now
         # Runs a call once the request has been answered.
         self._defer = defer
-        self._fernet = Fernet(secret_key)
+        self._data_keys = data_keys
 
     async def requirement(self) -> TwoStepSignInRequirement:
         """The two-step sign-in requirement; `optional` until a system administrator changes it."""
@@ -208,7 +210,7 @@ class TwoStepSignIn:
 
         Raises `SetUpRefused` when the user has an authenticator.
         """
-        secret, secret_encrypted = self._new_secret()
+        secret, secret_encrypted = self._new_secret(user.id)
         pending = {"secret_encrypted": secret_encrypted}
         replaced = await self._session.scalar(
             insert(Authenticator)
@@ -235,7 +237,7 @@ class TwoStepSignIn:
         Raises `NoAuthenticator` when the user has none and `WrongCode` when the code is not right.
         """
         authenticator = await self._authenticator_proved_by(user, code)
-        secret, authenticator.pending_secret_encrypted = self._new_secret()
+        secret, authenticator.pending_secret_encrypted = self._new_secret(user.id)
         begun = self._set_up_begun(user, secret)
         await self._session.commit()
         return begun
@@ -257,7 +259,7 @@ class TwoStepSignIn:
         )
         if new_secret is None:
             raise SetUpRefused("Begin setting up an authenticator first.")
-        step = self._step_of(new_secret, code, after=None)
+        step = self._step_of(new_secret, user.id, code, after=None)
         if step is None:
             raise WrongCode()
         authenticator.secret_encrypted = new_secret
@@ -499,20 +501,26 @@ class TwoStepSignIn:
 
         If so the step is noted, and the code will not pass again.
         """
-        step = self._step_of(authenticator.secret_encrypted, code, after=authenticator.last_accepted_step)
+        step = self._step_of(
+            authenticator.secret_encrypted, authenticator.user_id, code, after=authenticator.last_accepted_step
+        )
         if step is None:
             return False
         authenticator.last_accepted_step = step
         return True
 
-    def _step_of(self, secret_encrypted: str, code: str, *, after: int | None) -> int | None:
-        """The time step near now, later than `after`, for which the secret gives this code; None if there is none."""
+    def _step_of(self, secret_encrypted: str, user_id: UUID, code: str, *, after: int | None) -> int | None:
+        """The time step near now, later than `after`, for which the user's secret gives this code; None if there is
+        none."""
         code = "".join(code.split())
         try:
-            secret = self._fernet.decrypt(secret_encrypted.encode()).decode()
-        except InvalidToken:
-            # The wiki's secret key was changed; the README says what that does and the way out.
-            logger.error("An authenticator's secret cannot be decrypted with the wiki's key")
+            secret = self._data_keys.decrypt(_encrypted(secret_encrypted), _place_of(user_id)).decode()
+        except DecryptionRefused as refused:
+            # Its data key was removed from the file, or it is not this user's; the README says the way out.
+            if isinstance(refused, KeyNotInTheFile):
+                logger.error("An authenticator's secret needs data key %d, not in the data-keys file", refused.number)
+            else:
+                logger.error("An authenticator's secret cannot be decrypted: it is not this user's or not encrypted")
             raise AuthenticatorUnreadable() from None
         totp = self._totp(secret)
         current_step = totp.timecode(self._now())
@@ -523,10 +531,10 @@ class TwoStepSignIn:
                 return step
         return None
 
-    def _new_secret(self) -> tuple[str, str]:
-        """A new secret: as the authenticator app takes it, and as the database keeps it."""
+    def _new_secret(self, user_id: UUID) -> tuple[str, str]:
+        """A new secret of the user: as the authenticator app takes it, and as the database keeps it."""
         secret = pyotp.random_base32(_SECRET_LENGTH)
-        return secret, self._fernet.encrypt(secret.encode()).decode()
+        return secret, _kept(self._data_keys.encrypt(secret.encode(), _place_of(user_id)))
 
     def _set_up_begun(self, user: User, secret: str) -> SetUpBegun:
         address = self._totp(secret).provisioning_uri(name=user.email, issuer_name=self._wiki_name)
@@ -558,3 +566,70 @@ def _new_recovery_code() -> str:
 def _recovery_code_hash(code: str) -> str:
     """What the database keeps of a recovery code. Letter case and separators, as typed, do not matter."""
     return hashlib.sha256(re.sub(r"[^A-Z0-9]", "", code.upper()).encode()).hexdigest()
+
+
+def _place_of(user_id: UUID) -> str:
+    """The place an authenticator's secret is encrypted for: its user, so that it is never read as another's."""
+    return f"authenticator of user {user_id}"
+
+
+def _kept(encrypted: bytes) -> str:
+    """An encrypted secret as the database keeps it: in base64."""
+    return base64.b64encode(encrypted).decode()
+
+
+def _encrypted(kept: str) -> bytes:
+    """An encrypted secret as the database keeps it, back to its bytes. Raises `NotEncrypted` if it is no base64."""
+    try:
+        return base64.b64decode(kept, validate=True)
+    except (binascii.Error, ValueError):
+        raise NotEncrypted("The data is not in the format the data keys write.") from None
+
+
+_SECRET_COLUMNS = ("secret_encrypted", "pending_secret_encrypted")
+
+
+async def re_encrypt_secrets(session: AsyncSession, data_keys: DataKeys) -> int:
+    """Re-encrypt to the newest data key every authenticator secret, a pending one too, not already under it; how many
+    were. Each authenticator is committed on its own, so a run stopped halfway is run again.
+
+    Raises the `ItemRefused` of the first secret that cannot be read, naming its user, having committed those before
+    it.
+    """
+    done = 0
+    for user_id in (await session.scalars(select(Authenticator.user_id).order_by(Authenticator.user_id))).all():
+        authenticator = await session.scalar(
+            select(Authenticator).where(Authenticator.user_id == user_id).with_for_update()
+        )
+        if authenticator is None:
+            # Removed since the list was read.
+            await session.commit()
+            continue
+        for column in _SECRET_COLUMNS:
+            kept = getattr(authenticator, column)
+            if kept is None:
+                continue
+            with naming(f"The authenticator of user {user_id}"):
+                encrypted = data_keys.re_encrypted(_encrypted(kept), _place_of(user_id))
+            if encrypted is not None:
+                setattr(authenticator, column, _kept(encrypted))
+                done += 1
+        await session.commit()
+    return done
+
+
+async def secret_key_numbers(session: AsyncSession, data_keys: DataKeys) -> set[int]:
+    """The numbers of the data keys the authenticator secrets, pending ones too, are encrypted with, as each names its
+    own; none is decrypted.
+
+    Raises the `ItemRefused` of the first secret not encrypted by the wiki, naming its user.
+    """
+    numbers = set()
+    for user_id, *kept in await session.execute(
+        select(Authenticator.user_id, *(getattr(Authenticator, column) for column in _SECRET_COLUMNS))
+    ):
+        for one in kept:
+            if one is not None:
+                with naming(f"The authenticator of user {user_id}"):
+                    numbers.add(data_keys.number_of(_encrypted(one)))
+    return numbers

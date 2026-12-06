@@ -28,7 +28,7 @@ from course_work.services import attachments as attachment_rules
 from course_work.services import invitations as invitation_rules
 from course_work.services.ai.model_giver import ModelGiver
 from course_work.services.ai.providers import installation_providers
-from course_work.services.at_start import at_start
+from course_work.services.at_start import at_start, record_a_newer_data_key
 from course_work.services.email_links import LinkNotValid
 from course_work.services.indexing_queue import IndexingQueueFull
 from course_work.services.lockouts import LockedOut, UnlockLinkNotValid
@@ -104,7 +104,8 @@ async def _record_limit_refused(sessions, session_token: str | None, now: dateti
 
 def create_app() -> FastAPI:
     settings = get_settings()
-    settings.validate_runtime_security()
+    # Without the data keys the API does not start, naming the setting of their file (ADR-0026).
+    data_keys = settings.required_data_keys()
     # A normal installation with a setting for tests only refuses to start here, naming it.
     for_tests = settings_for_tests(settings)
     model_giver = ModelGiver(installation_providers(), AsyncSessionLocal)
@@ -114,6 +115,7 @@ def create_app() -> FastAPI:
         # Read from the state when the API starts: tests put their own database and fakes there.
         await refuse_an_unbound_account(app.state.sessions)
         await at_start(app.state.sessions, app.state.model_giver, app.state.now)
+        await record_a_newer_data_key(app.state.sessions, app.state.data_keys)
         yield
 
     is_dev = settings.environment == "development"
@@ -132,6 +134,7 @@ def create_app() -> FastAPI:
     app.state.sessions = AsyncSessionLocal
     app.state.now = partial(datetime.now, UTC)
     app.state.settings_for_tests = for_tests
+    app.state.data_keys = data_keys
     app.state.search_index = SearchIndex(
         session_factory=AsyncSessionLocal,
         extractor=DoclingExtractor(),

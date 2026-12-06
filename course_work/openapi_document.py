@@ -5,6 +5,7 @@ the frontend's `npm run api:types` runs this and then generates `schema.gen.ts` 
 the routes alone: no database, provider or running server is asked.
 """
 
+import base64
 import json
 import os
 from pathlib import Path
@@ -26,7 +27,7 @@ def as_text(document: dict) -> str:
 
 def main() -> None:
     # Settings the document does not depend on, but without which the API does not build; given ones win.
-    os.environ.setdefault("WIKI_JWT_SECRET_KEY", "openapi-document-" + "x" * 32)
+    os.environ.setdefault("WIKI_DATA_KEYS", "1 " + base64.b64encode(os.urandom(32)).decode())
     os.environ.setdefault("WIKI_PUBLIC_URL", "https://wiki.example.test")
     os.environ.setdefault("WIKI_PROVIDERS_FILE", str(ROOT / "providers.example.toml"))
     SNAPSHOT.write_text(as_text(document()), encoding="utf-8", newline="\n")

@@ -6,11 +6,13 @@ from urllib.parse import urlsplit
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-# The settings that are secrets (SR-10): the wiki's secret, each database account's address with its password, the mail
+from course_work.data_keys import DataKeys, MalformedDataKeys
+
+# The settings that are secrets (SR-10): the data keys, each database account's address with its password, the mail
 # server's password. Each can be given as a file instead: the setting of the same name ending in `_file`
-# (WIKI_JWT_SECRET_KEY_FILE, WIKI_DATABASE_URL_FILE, ...) names it.
+# (WIKI_DATA_KEYS_FILE, WIKI_DATABASE_URL_FILE, ...) names it.
 SECRET_SETTINGS = (
-    "jwt_secret_key",
+    "data_keys",
     "database_url",
     "worker_database_url",
     "expirer_database_url",
@@ -25,6 +27,10 @@ MAY_BE_EMPTY = ("smtp_password",)
 
 class SecretFileUnreadable(RuntimeError):
     """A secret file was named and is missing, cannot be read or is empty. Says the file, never what is in one."""
+
+
+class DataKeysUnusable(RuntimeError):
+    """The data keys are not given, or are malformed. Says where they were looked for, never what they hold."""
 
 
 class Settings(BaseSettings):
@@ -46,9 +52,10 @@ class Settings(BaseSettings):
     expirer_database_url: str = "postgresql+asyncpg://wiki_expirer:wiki_expirer@127.0.0.1:5432/course_work"
     owner_database_url: str = "postgresql+asyncpg://wiki_owner:wiki_owner@127.0.0.1:5432/course_work"
     superuser_database_url: str = "postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/course_work"
-    # The wiki's secret: the key authenticator secrets are encrypted with is derived from it. No default — the app
-    # refuses to start without a real one. (Named after the signed tokens of the prototype, which used it too.)
-    jwt_secret_key: str = Field(min_length=32)
+    # The data keys (ADR-0026, course_work/data_keys.py), which authenticator secrets are encrypted with: one per
+    # line, a key number and 32 random bytes in base64. No default: the API and the worker do not start without them
+    # (`required_data_keys`); the commands that do not need them are given none.
+    data_keys: str | None = Field(default=None, repr=False)
     # A session ends after this many minutes without a request, and this many hours after it was opened however used
     # (docs/adr/0020).
     session_idle_minutes: int = Field(default=30, gt=0)
@@ -132,7 +139,7 @@ class Settings(BaseSettings):
     # the environment or the environment file otherwise, as in development. A file named and missing, unreadable or
     # empty (but the mail server's password) stops whatever is starting. A relative path is taken from the working
     # directory.
-    jwt_secret_key_file: Path | None = None
+    data_keys_file: Path | None = None
     database_url_file: Path | None = None
     worker_database_url_file: Path | None = None
     expirer_database_url_file: Path | None = None
@@ -162,6 +169,13 @@ class Settings(BaseSettings):
                 ) from None
             if not values[name] and name not in MAY_BE_EMPTY:
                 raise SecretFileUnreadable(f"The secret file {file} named by WIKI_{name.upper()}_FILE is empty.")
+        if values.get("data_keys"):
+            try:
+                DataKeys.parse(values["data_keys"])
+            except MalformedDataKeys as malformed:
+                file = values.get("data_keys_file")
+                source = f"the secret file {file} named by WIKI_DATA_KEYS_FILE" if file else "WIKI_DATA_KEYS"
+                raise DataKeysUnusable(f"The data keys in {source} are malformed: {malformed}.") from None
         return values
 
     @field_validator("public_url")
@@ -184,23 +198,18 @@ class Settings(BaseSettings):
         """The asyncpg URL of one database account: "api", "worker", "expirer", "owner" or "superuser"."""
         return asyncpg_url(self.database_url if account == "api" else getattr(self, f"{account}_database_url"))
 
-    def validate_runtime_security(self) -> None:
-        if len(self.jwt_secret_key) < 32:
-            raise RuntimeError(
-                "WIKI_JWT_SECRET_KEY must be at least 32 characters. "
-                "Generate one with: python -c \"import secrets; print(secrets.token_urlsafe(48))\""
+    def required_data_keys(self) -> DataKeys:
+        """The data keys, without which the API and the worker do not start.
+
+        Raises `DataKeysUnusable` when none are given, naming the settings that give them.
+        """
+        if not self.data_keys:
+            raise DataKeysUnusable(
+                "The wiki does not start without its data keys: neither WIKI_DATA_KEYS_FILE nor WIKI_DATA_KEYS "
+                "gives them. "
+                "`make secrets` writes a first data key into secrets/data_keys."
             )
-        weak_secrets = {
-            # The placeholder in .env.example: copying that file is not enough.
-            "replace-with-a-long-random-secret",
-            "change-me-before-deploying-use-env-secret",
-            "secret", "password", "changeme", "default",
-        }
-        if self.jwt_secret_key.lower() in weak_secrets:
-            raise RuntimeError(
-                "WIKI_JWT_SECRET_KEY is set to a known weak value. "
-                "Generate a strong random secret."
-            )
+        return DataKeys.parse(self.data_keys)
 
 
 def asyncpg_url(url: str) -> str:

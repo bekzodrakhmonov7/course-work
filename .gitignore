@@ -40,3 +40,6 @@ wiki-root.crt
 
 # The test build's marker (course_work/settings_for_tests.py): written only by the Dockerfile's test-build stage.
 course_work/TEST_BUILD
+
+# The backups written by `make backup`
+/backups/

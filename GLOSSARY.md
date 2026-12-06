@@ -278,6 +278,10 @@ _Avoid_: backup code, emergency code, one-time password
 A browser in which a user, having just entered a code from their authenticator, chose not to be asked for a code again for a limited time. It spares the code only, never the password. The time is set by a system administrator, who may also switch remembering off, and it is not extended by signing in. All of a user's remembered browsers are forgotten when their password is changed or reset, when their authenticator is moved, turned off or reset, when they are deactivated, or when they ask.
 _Avoid_: trusted device, trusted browser, remembered device
 
+**Data key**:
+One of the numbered keys the wiki encrypts what it stores with, kept in a secret file of their own, away from the data and from every backup. The newest, the highest number, encrypts; each encrypted value names the key that reads it and is tied to its place (an authenticator's user, an attachment file's path), so it is not read anywhere else. The API and the worker do not start without them. The operator adds a newer key and re-encrypts what is stored to it; an older key is deleted only once nothing uses it.
+_Avoid_: the wiki's secret, master key, encryption key, JWT secret
+
 ### Oversight and limits
 
 **Wiki-wide setting**:
@@ -285,7 +289,7 @@ A value for the whole wiki, not for a hub, that a system administrator sets whil
 _Avoid_: installation setting, configuration, preference
 
 **Security event**:
-The wiki's record of one act that matters to its security: a sign-in or a failed one, a lockout, an unlock or reset link sent or used, a change of two-step sign-in, an invitation, a change of an account, a role, a hub, a membership, a provider, a model, a period or a link lifetime, a flag or a decision of the content scan, a refusal of access in a hub, a request refused for want of a session, of the role of a system administrator or of being the person asked about, or for what it names not being found where its address looks (whether it exists elsewhere or nowhere), a refusal by a limit, an error of a provider, the reading or export of a hub's question records, an export of a person's own data, a pseudonymisation of an account, and a download of an attachment (an image shown in a page is not one). It names the kind of act, who acted (the email given, for someone without an account), what it was about, the hub, how it ended (succeeded, failed or refused), the network address and the time, with a few short values of its kind; never a question, an answer or any text a user wrote. Kept with the act it records, or on its own when the act was refused; never changed or removed. System administrators read them; reading them is not itself one.
+The wiki's record of one act that matters to its security: a sign-in or a failed one, a lockout, an unlock or reset link sent or used, a change of two-step sign-in, an invitation, a change of an account, a role, a hub, a membership, a provider, a model, a period or a link lifetime, a flag or a decision of the content scan, a refusal of access in a hub, a request refused for want of a session, of the role of a system administrator or of being the person asked about, or for what it names not being found where its address looks (whether it exists elsewhere or nowhere), a refusal by a limit, an error of a provider, the reading or export of a hub's question records, an export of a person's own data, a pseudonymisation of an account, a download of an attachment (an image shown in a page is not one), a data key added and the stored data re-encrypted. It names the kind of act, who acted (the email given, for someone without an account, or the operator, for an act on the server that no user of the wiki made), what it was about, the hub, how it ended (succeeded, failed or refused), the network address and the time, with a few short values of its kind; never a question, an answer or any text a user wrote. Kept with the act it records, or on its own when the act was refused; never changed or removed. System administrators read them; reading them is not itself one.
 _Avoid_: audit log, log entry, audit event, activity
 
 **Usage**:
@@ -307,3 +311,13 @@ _Avoid_: rate limit (unqualified, that is also the limit per network address), t
 **Longest question**:
 How many characters a question may have, a setting of the installation. The question box counts the characters near it and stops at it; the server refuses a longer question with the same sentence, giving its length.
 _Avoid_: question length limit, max length, character limit
+
+### The installation
+
+**Backup**:
+One file holding the wiki's database and its attachment files, taken one after the other while the wiki runs, encrypted to a public key whose private half only the operator holds, away from the server. It is made without being asked anything, so it can be scheduled, and never unencrypted; it never holds the data keys. A restore brings the database and the attachments back together, and needs the private key and the data keys of the installation the backup came from, saying so when the data keys do not fit. Where backups are kept, and for how long, is the organisation's choice.
+_Avoid_: dump, snapshot, export (that is a person's own data, or a hub's question records)
+
+**Operator**:
+The person who runs the installation on the server: sets it up, starts and upgrades it, makes and restores backups, and adds data keys and re-encrypts what is stored. Not a user of the wiki, and has no account in it; an act of theirs that is a security event names the operator, not a user.
+_Avoid_: system administrator (that is a user of the wiki), admin, ops, sysadmin

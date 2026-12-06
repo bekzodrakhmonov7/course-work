@@ -6,12 +6,15 @@
 #   make models    fetch the default answering and embedding models, and the reranking and checking models
 #   make setup     make the database accounts (as the superuser) and migrate (as the owner)
 #   make admin     create the first system administrator, asked in the terminal
-#   make up        start the wiki: https://localhost, or https://$WIKI_DOMAIN
+#   make up        start the wiki: https://localhost, or https://$WIKI_DOMAIN; first warns of an unencrypted disk
 #
 # Then: `make down` stops it and keeps its volumes, `make logs` follows its logs. A command that starts a container
 # first looks for the secret files and providers.toml, and stops with the name of the one that is missing.
 #
 #   make upgrade   a new version: rebuild the images, migrate, restart, in that order
+#   make backup    an encrypted backup of the database and the attachments, into ./backups (README, "Backups")
+#   make restore BACKUP=<file> KEY=<private key file>   bring a backup back, database and attachments together
+#   make data-key  add a data key with the next number; then restart and re-encrypt (README, "Rotating the data keys")
 #   make demo      the demonstration: the wiki and a mail catcher, its screen at http://127.0.0.1:8025
 #   make trust     write the reverse proxy's root certificate to a file; for the demonstration only
 #   make test-build  the demonstration as the test build, for the evaluation only (compose.test.yaml)
@@ -28,6 +31,8 @@ SHELL := /bin/sh
 
 ENV_FILE := production.env
 SECRETS := secrets
+# Where `make backup` writes the backups.
+BACKUPS := backups
 # The name of the database and the host the database answers on inside the project.
 DATABASE := wiki
 DATABASE_HOST := postgres:5432
@@ -41,13 +46,13 @@ ROOT_CERTIFICATE := wiki-root.crt
 COMPOSE = docker compose --env-file $(ENV_FILE) $(COMPOSE_FILES)
 
 # The secret files that may not be empty; beside them, smtp_password (which may) and the folder provider_keys.
-SECRET_FILES := wiki_secret postgres_password database_url_superuser database_url_owner database_url_api \
+SECRET_FILES := data_keys postgres_password database_url_superuser database_url_owner database_url_api \
 	database_url_worker database_url_expirer
 
-.PHONY: help secrets files models setup admin up down logs upgrade demo trust test-build scan
+.PHONY: help secrets files models setup admin up down logs upgrade demo trust test-build scan backup recipient restore data-key
 
 help:
-	@sed -n '3,21p' Makefile | sed 's/^# \{0,1\}//'
+	@sed -n '3,24p' Makefile | sed 's/^# \{0,1\}//'
 
 $(ENV_FILE):
 	cp production.env.example $@
@@ -55,7 +60,9 @@ $(ENV_FILE):
 # The folder is the operator's alone (0700), so no other user of the server reaches a file in it. Each file is
 # readable by all (0444): a container is handed the file itself, not the folder, and the wiki's containers do not
 # run as the operator. Each database address holds its account's password; the superuser's is the password the
-# database container is started with. The mail server's password is left empty: write it into the file by hand.
+# database container is started with. The data keys get a first key, numbered 1: 32 random bytes in base64
+# (ADR-0026). An existing data-keys file is kept, so no key is ever lost. The mail server's password is left empty:
+# write it into the file by hand.
 secrets:
 	@set -eu; \
 	random() { head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n'; }; \
@@ -65,7 +72,7 @@ secrets:
 	}; \
 	address() { echo "postgresql://$$1:$$2@$(DATABASE_HOST)/$(DATABASE)"; }; \
 	mkdir -p "$(SECRETS)/provider_keys"; chmod 700 "$(SECRETS)"; chmod 755 "$(SECRETS)/provider_keys"; \
-	secret wiki_secret "$$(random)"; \
+	secret data_keys "1 $$(head -c 32 /dev/urandom | base64 | tr -d '\n')"; \
 	secret postgres_password "$$(random)"; \
 	secret database_url_superuser "$$(address postgres "$$(cat "$(SECRETS)/postgres_password")")"; \
 	for account in owner api worker expirer; do \
@@ -113,7 +120,10 @@ setup: files
 admin: files
 	$(COMPOSE) run --rm admin
 
+# The disk check (disk-check.sh) warns when Docker's data does not lie on an encrypted device, and says when it could
+# not check; it never stops the wiki from starting.
 up: files
+	@sh disk-check.sh
 	$(COMPOSE) up --detach --wait
 
 # With the demonstration's file and every profile, so that the mail catcher and its network go too, and the network
@@ -131,6 +141,46 @@ upgrade: files
 	$(COMPOSE) build
 	$(COMPOSE) run --rm migrate
 	$(COMPOSE) up --detach --wait
+
+# A backup asks nothing, so it can be scheduled (README, "Backups"). The container encrypts before anything leaves
+# it; the file is written under another name and takes its own only when whole. Without the recipient it refuses
+# before anything is written, and no setting makes a backup without it.
+backup: recipient files
+	@set -eu; \
+	mkdir -p $(BACKUPS); \
+	file="$(BACKUPS)/wiki-$$(date -u +%Y%m%dT%H%M%SZ).age"; \
+	if $(COMPOSE) run --rm -T backup > "$$file.partial"; then \
+		mv "$$file.partial" "$$file"; echo "written  $$file"; \
+	else rm -f "$$file.partial"; echo "make: The backup failed; no backup was written." >&2; exit 1; fi
+
+recipient:
+	@set -eu; \
+	file="$(SECRETS)/backup_recipient"; \
+	if [ -d "$$file" ]; then echo "make: $$file is a folder, left by Docker where the file was missing. Remove it (rmdir $$file)." >&2; exit 1; fi; \
+	[ -s "$$file" ] || { echo "make: The backup recipient $$file is missing. Make a key pair with age-keygen on your own machine, not on the server, and put its public key (age1...) in $$file (README, \"Backups\"). No backup is made without it." >&2; exit 1; }
+
+# The long-running services that use the database and the attachments stop, the backup is restored, and they start
+# again, whether it worked or not: a backup that cannot be opened or restored changes nothing. Only the line of the
+# private key is handed to the container, on its input before the backup. Once restored, the api, which holds the data
+# keys, checks that they are those the stored data needs; the command fails saying what to do when they are not.
+restore: files
+	@set -eu; \
+	refuse() { echo "make: $$1" >&2; exit 1; }; \
+	[ -n "$(BACKUP)" ] && [ -n "$(KEY)" ] || refuse "Name the backup and the private key: make restore BACKUP=$(BACKUPS)/<file>.age KEY=<private key file>"; \
+	[ -f "$(BACKUP)" ] || refuse "The backup $(BACKUP) is missing."; \
+	[ -f "$(KEY)" ] || refuse "The private key $(KEY) is missing."; \
+	$(COMPOSE) stop api worker; \
+	status=0; \
+	{ grep -m 1 '^AGE-SECRET-KEY-' "$(KEY)" || true; cat "$(BACKUP)"; } | $(COMPOSE) run --rm -T restore || status=$$?; \
+	$(COMPOSE) up --detach --wait; \
+	[ "$$status" -eq 0 ] || exit $$status; \
+	$(COMPOSE) exec -T api python -m course_work.re_encrypt --check \
+		|| refuse "The backup is restored, but $(SECRETS)/data_keys lacks data keys it needs (above). Put in the data keys of the installation the backup came from, then: $(COMPOSE) restart api worker"
+
+# A data key with the next number and a fresh random value, appended to the data-keys file by data-key.sh; no line
+# there is changed. The wiki writes with it once restarted (`make up`); re-encrypting moves what it stored to it.
+data-key:
+	@sh data-key.sh "$(SECRETS)/data_keys"
 
 # The wiki as `make up` starts it, with the mail catcher of compose.demo.yaml. `make down` stops it too.
 demo: COMPOSE_FILES += -f compose.demo.yaml

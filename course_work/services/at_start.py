@@ -13,10 +13,13 @@ import logging
 from collections.abc import Callable
 from datetime import datetime
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
+from course_work import security_events
+from course_work.data_keys import DataKeys
 from course_work.database import upkeep
+from course_work.security_events import EventType
 from course_work.models import Hub
 
 from course_work.services.ai.factory import Use
@@ -67,3 +70,20 @@ async def at_start(sessions: async_sessionmaker, model_giver: ModelGiver, now: C
         # A restart may have put a missing model back: delayed work is tried again without waiting out its pause.
         async with upkeep(session):
             await hurry_delayed_work(session, now())
+
+
+# One api starting at a time records the newest data key: two at once would both see it unrecorded.
+_DATA_KEY_LOCK = text("SELECT pg_advisory_xact_lock(hashtext('wiki: data key added'))")
+
+
+async def record_a_newer_data_key(sessions: async_sessionmaker, data_keys: DataKeys) -> None:
+    """Record the security event "data key added", the operator's, when the newest of `data_keys` is newer than any
+    recorded (ADR-0026). Only the api calls it, never the worker, so the event is recorded once."""
+    async with sessions() as session:
+        await session.execute(_DATA_KEY_LOCK)
+        recorded = await session.scalar(text("SELECT wiki_newest_recorded_data_key()"))
+        if recorded is None or data_keys.newest > recorded:
+            await security_events.record(
+                session, EventType.data_key_added, by_operator=True, details={"key_number": data_keys.newest}
+            )
+        await session.commit()

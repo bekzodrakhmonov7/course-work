@@ -28,7 +28,9 @@ async def id_of(client: WikiClient, email: str) -> str:
 
 
 async def run_command(client: WikiClient, email: str) -> str:
-    return await reset_authenticator(client.sessions, email, mailer=client.mailer, wiki_name="Wiki")
+    return await reset_authenticator(
+        client.sessions, email, mailer=client.mailer, wiki_name="Wiki", data_keys=client.app.state.data_keys
+    )
 
 
 async def test_the_command_resets_the_only_system_administrators_authenticator_and_the_password_alone_signs_in(

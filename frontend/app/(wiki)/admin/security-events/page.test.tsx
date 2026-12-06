@@ -22,6 +22,7 @@ const event = (overrides: Partial<SecurityEventPublic>): SecurityEventPublic => 
   type: "provider_switched_on",
   actor: { id: root.id, name: "Root", email: root.email },
   actor_email: null,
+  by_operator: false,
   object_type: "provider",
   object_id: "acme",
   hub: null,
@@ -86,6 +87,28 @@ describe("SecurityEventsPage", () => {
     fireEvent.change(screen.getByLabelText("Outcome"), { target: { value: "success" } });
     await screen.findByText("Page 1 of 2, 51 events");
     expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ page: 1, type: undefined, outcome: "success" }));
+  });
+
+  it("names the operator as who acted for an event of the operator's, done on the server", async () => {
+    renderWithApi(
+      <SecurityEventsPage />,
+      wiki([
+        event({
+          type: "stored_data_re_encrypted",
+          actor: null,
+          by_operator: true,
+          object_type: null,
+          object_id: null,
+          source_address: null,
+          details: { key_number: 2 },
+        }),
+      ])
+    );
+
+    await screen.findByText("Operator");
+    const [row] = rows();
+    expect(within(row).getByText("Stored data re-encrypted")).toBeTruthy();
+    expect(within(row).getByText("key number: 2")).toBeTruthy();
   });
 
   it("says when there are no events", async () => {

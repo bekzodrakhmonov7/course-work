@@ -18,7 +18,14 @@ You need Docker, [uv](https://docs.astral.sh/uv/) and Node.js.
 
    This is PostgreSQL 18, on the pinned image `pgvector/pgvector:0.8.7-pg18`. If you have a volume left from PostgreSQL 17, run `docker compose -f compose.development.yaml down -v` first: version 18 cannot read it and keeps its data in a different directory. That deletes the old database.
 
-2. Create `.env` from `.env.example` and set `WIKI_JWT_SECRET_KEY` to a long random value. It has no default, and the backend does not start without it. Create `providers.toml` from `providers.example.toml`: see [Models](#models).
+2. Create `.env` from `.env.example`, and write the data keys to the file it names, `secrets/data_keys`: one data key, numbered 1. The API and the worker do not start without it.
+
+   ```bash
+   mkdir -p secrets
+   uv run python -c "import base64, os; print(1, base64.b64encode(os.urandom(32)).decode())" > secrets/data_keys
+   ```
+
+   Create `providers.toml` from `providers.example.toml`: see [Models](#models).
 
 3. Install the dependencies, make the database accounts and create the tables:
 
@@ -123,7 +130,7 @@ The network `internal` has no way out of the server; `outside` has one, for clou
 
 No container may gain privileges and each has limits of memory, processor and processes. The wiki's own containers (`web`, `api`, `worker` and the commands run once) also run as a user other than root (1000 for the web client, 10001 for the Python image; the fetching of the TEI models by `make models`, run once and removed, runs as root, the owner of the volume TEI reads), on a read-only file system with temporary space in memory, with every capability dropped. The third-party containers (`proxy`, `postgres`, `ollama`, `reranking`, `checking`, and the mail catcher of the demonstration) run as their images ship them: as root at start, on a writable file system, with the default capabilities. `tests/test_deployment.py` keeps these rules: it reads the configuration Docker Compose renders and starts nothing.
 
-Not part of the project: encryption of the disk, a scan of the libraries and images, and written steps for replacing a secret.
+Not part of the project: a scan of the libraries and images, and written steps for replacing a secret. Encrypting the disk is the operator's: see [Encrypting the disk](#encrypting-the-disk).
 
 ### What the server needs
 
@@ -166,10 +173,13 @@ Run in the folder of the repository. `make` alone prints this list.
 | `make models` | Asks the wiki itself which answering and embedding model `providers.toml` marks as defaults (a container on no network), then fetches them into the volume `wiki_ollama-models` with a container of the runtime's image that is run once, alone on a network with a way out, and removed. A default of a provider that is not the project's runtime (an Ollama at `http://ollama:11434`) is not fetched, and the command says which. Then fetches the reranking model and the checking model (`RERANKING_MODEL`, `CHECKING_MODEL` in `production.env`, the names `providers.toml` gives them) from Hugging Face into the volume `wiki_tei-models` the same way, with a container run once. Changes those volumes only. It needs the secret files and `providers.toml`. | Once, before `make up`; again after changing a default in `providers.toml`. |
 | `make setup` | Starts the database if it is not running, makes the wiki's database accounts as the superuser and hands the database to `wiki_owner`, then runs the migrations as the owner. Both are containers run once and removed. | Once, before `make admin`; again after changing an account's password file. |
 | `make admin` | Creates the first system administrator and their starter hub, asked in the terminal. Refuses, changing nothing, once any user exists. It works as the API's database account, not the owner's. | Once, after `make setup`. |
-| `make up` | Starts the eight containers, or recreates those whose configuration changed, and waits for them. It builds an image only when there is none. It never changes the database's structure. | To start the wiki; after changing `production.env` or `providers.toml` (for `providers.toml` also restart: `docker compose --env-file production.env -f compose.production.yaml restart api worker`). |
+| `make up` | First checks whether Docker's data lies on an encrypted device (see [Encrypting the disk](#encrypting-the-disk)); warns when it does not and never refuses. Then starts the eight containers, or recreates those whose configuration changed, and waits for them. It builds an image only when there is none. It never changes the database's structure. | To start the wiki; after changing `production.env` or `providers.toml` (for `providers.toml` also restart: `docker compose --env-file production.env -f compose.production.yaml restart api worker`). |
 | `make down` | Stops and removes the containers and networks, the mail catcher and its network too. Keeps every volume: the data stays. | To stop the wiki. |
 | `make logs` | Follows the logs of the eight containers until stopped with Ctrl+C. Changes nothing. | To see why something fails. |
 | `make upgrade` | Rebuilds the two images, migrates, restarts, in that order, so that new code never meets an old database. When the migration fails nothing is restarted and the old version keeps running. | After fetching a new version of the repository. See [An upgrade](#an-upgrade). |
+| `make backup` | Writes one encrypted backup of the database and the attachments into `./backups`, as a container run once and removed. Asks nothing. Refuses, writing nothing, without `secrets/backup_recipient`. Changes nothing in the wiki. | Daily, scheduled. See [Backups](#backups). |
+| `make restore BACKUP=<file> KEY=<private key file>` | Stops `api` and `worker`, brings the database and the attachments back to those of the backup, together, and starts the wiki again. Fails naming the data keys the backup needs that `secrets/data_keys` does not hold. | After losing the server or the data. See [Restoring a backup](#restoring-a-backup). |
+| `make data-key` | Appends to `secrets/data_keys` a data key with the next number and a fresh random value. Changes no line there and prints no key. | To rotate the data keys. See [Rotating the data keys](#rotating-the-data-keys). |
 | `make demo` | `make up` with a mail catcher beside the wiki; the wiki's mail goes to it. | For showing the wiki, never for an installation. See [The demonstration](#the-demonstration). |
 | `make test-build` | `make demo` whose API and worker are the test build, built anew, which takes the settings for tests only. | For the evaluation of the thesis, never for an installation. See [The test build](#the-test-build). |
 | `make scan` | Builds the wiki's images, then scans `uv.lock`, `frontend/package-lock.json` and every image an installation runs for known vulnerabilities (Trivy, in a container). Fails on a high or critical finding that has a fix, unless `.trivyignore.yaml` writes it down as one in a third-party image that has no fixed release yet, with a date it expires on. Starts nothing. | Before every release; after a failure, upgrade the library or image it names, or renew or add an entry with its reason. |
@@ -214,17 +224,18 @@ Every secret is a file in `./secrets`, mounted read-only at `/run/secrets/` into
 
 | File | What it is | Given to |
 | --- | --- | --- |
-| `wiki_secret` | The wiki's own secret (`WIKI_JWT_SECRET_KEY`), from which the key of the authenticators' secrets is derived. | every container of the Python image: `api`, `worker` and the commands run once, since none starts without it |
+| `data_keys` | The data keys, which the wiki encrypts attachment files and authenticator secrets with (AES-256-GCM): one per line, a key number and 32 random bytes in base64. `make secrets` writes a first key, numbered 1, and keeps a file that exists. The newest key, the highest number, encrypts; each encrypted file or value names the key that reads it, and is read only where it was written: a file copied to another attachment's place, or put into the volume by hand, is refused. | `api` and `worker`, which do not start without it; the commands run in the API's container (`exec api`) |
 | `database_url_api` | The API account's database address, with its password. | `api`; `make setup`; `make admin` |
 | `database_url_worker`, `database_url_expirer` | The worker's and the expirer's. | `worker`; `make setup` |
 | `database_url_owner` | The address of the account that owns the tables. | `make setup` only |
 | `database_url_superuser`, `postgres_password` | The superuser's address, and the password the database container is started with. | `make setup` (the accounts) only; `postgres` |
 | `smtp_password` | The mail server's password. Written empty: put the password in by hand; empty means the server asks for none. | `api` |
 | `provider_keys/` | A folder for the access keys of cloud providers, empty at first. A key file put here is named in `providers.toml` as `/run/secrets/provider_keys/<file>`. | `api`, `worker`, `make admin`, `make models` |
+| `backup_recipient` | The public key backups are encrypted to. Not written by `make secrets`: the operator puts it here; see [Backups](#backups). | `make backup` only |
 
 `web`, `proxy` and `ollama` are given none. No container that keeps running holds the owner's or the superuser's address.
 
-To give a database account of the wiki a new password: delete its address file, `make secrets` (writes that file only), `make setup` (gives the account the new password), then restart the part that uses it, for instance `docker compose --env-file production.env -f compose.production.yaml restart api`. Replacing `wiki_secret` makes every authenticator unusable: see [A lost authenticator](#a-lost-authenticator). Do not delete `postgres_password` or `database_url_superuser` on an installation that has data: the database keeps the password it was first started with.
+To give a database account of the wiki a new password: delete its address file, `make secrets` (writes that file only), `make setup` (gives the account the new password), then restart the part that uses it, for instance `docker compose --env-file production.env -f compose.production.yaml restart api`. Never replace or delete `data_keys`, nor a key in it but as [Rotating the data keys](#rotating-the-data-keys) says: whatever was encrypted with a key that is gone cannot be read again, so every attachment kept under it no longer opens and every authenticator kept under it becomes unusable (see [A lost authenticator](#a-lost-authenticator)). Keep a copy of the file away from the server and away from the backups of the data. Do not delete `postgres_password` or `database_url_superuser` on an installation that has data: the database keeps the password it was first started with.
 
 ### The certificate
 
@@ -317,6 +328,79 @@ Six volumes, all kept by `make down`:
 - `wiki_caddy-data`: the reverse proxy's authority and certificates; `wiki_caddy-config`: what it keeps for itself.
 
 The names start with the project's name, so on one machine nothing is shared with the development project.
+
+### Encrypting the disk
+
+The wiki encrypts attachment files and authenticator secrets itself; everything else it keeps (pages, versions, passages, chats, records) lies in the database volume in the clear, because search and answering need it. The server's disk protects that: encrypt the disk that holds Docker's data, so a stolen disk or a copy of it shows nothing (SR-09, ADR-0026).
+
+- **Linux.** Put Docker's data directory (`docker info --format '{{.DockerRootDir}}'`, usually `/var/lib/docker`) on a LUKS device. Simplest is to choose "encrypt the disk" when installing the server's system. Otherwise, on a spare disk or partition (this erases it): `cryptsetup luksFormat /dev/sdX`, `cryptsetup open /dev/sdX docker-data`, `mkfs.ext4 /dev/mapper/docker-data`, mount it at the data directory with Docker stopped (and its old content copied over), and list it in `/etc/crypttab` and `/etc/fstab` so it opens at boot. Keep the LUKS passphrase or key file away from the server.
+- **Windows.** A Windows host (Docker Desktop keeps its data in its virtual machine's disk under the user's profile) is encrypted with BitLocker: Settings, "Privacy & security", "Device encryption", or "Manage BitLocker" in the Control Panel, for the drive that holds Docker Desktop's data. Keep the recovery key away from the server.
+
+`make up` runs the check `disk-check.sh` on the host first. It asks Docker for its data directory, `findmnt` for the device that holds it and `lsblk` for the devices under that one, and reports the data as encrypted only when one of them is an encrypted (`crypt`) device. Otherwise it warns. Where the host gives no answer, as on Docker Desktop, whose data directory lies inside its virtual machine, it says it could not check. It never stops the wiki from starting, so development and demonstrations still run on unencrypted machines. Run it alone with `sh disk-check.sh`.
+
+### Backups
+
+A backup is one file: the database, as a dump of PostgreSQL's custom format, and the attachment files, in one archive encrypted with [age](https://age-encryption.org) to a public key. Only the operator holds the private key, away from the server, so someone who controls the server or finds a backup cannot open it. The data keys are never in a backup: open attachments need both the backup and the data keys. There is no way to make an unencrypted backup.
+
+**The key pair, once, on the operator's own machine, not on the server.** Install age: on Windows `winget install FiloSottile.age`, on Debian or Ubuntu `sudo apt install age`, on Fedora `sudo dnf install age`. Then:
+
+```bash
+age-keygen -o wiki-backup.key
+```
+
+writes the private key to `wiki-backup.key` and prints the public key, a line starting with `age1`. Keep `wiki-backup.key` off the server, where the organisation keeps its secrets, with a second copy: without it no backup can be opened. The server needs no age of its own: it comes inside the wiki's image.
+
+**The public key on the server.** Put the `age1...` line into `secrets/backup_recipient` in the folder of the installation:
+
+```bash
+echo 'age1...' > secrets/backup_recipient
+```
+
+**A backup.**
+
+```bash
+make backup
+```
+
+writes `backups/wiki-<date and time in UTC>.age`. It asks nothing and the wiki keeps running. A container run once reads the database as its owner and the attachments read-only, encrypts both, and hands out only the encrypted stream; the file takes its name only when whole, so a failed backup leaves nothing that looks like one. The database dump and the archive of the attachments are taken one after the other while the wiki runs, so an attachment uploaded or deleted between the two may be missing from the backup or present in it without its page; schedule backups at a quiet hour. Without `secrets/backup_recipient` it refuses, writing nothing, and says what to do.
+
+**Daily, and copied away.** Schedule `make backup` at least once a day, so that no more than a day is lost (NFR-05), for instance with cron (`crontab -e`, as the operator):
+
+```
+30 2 * * * cd /path/to/the/installation && make backup >> backups/backup.log 2>&1
+```
+
+or a systemd timer. Then copy each new file off the server, to wherever the organisation keeps its backups (another server, a storage service, offline media): a backup kept only on the server is lost with it. The file is encrypted, so the place need not be trusted with the wiki's data. How many backups to keep, and for how long, is the organisation's choice; `make backup` deletes none.
+
+**A copy of the data keys.** Keep a copy of the data keys file, `secrets/data_keys`, away from the server and away from the backups, and a new copy after each new data key. A restore needs the data keys of the installation the backup came from: without them the attachments and the authenticators in the backup cannot be read.
+
+### Restoring a backup
+
+Onto the same installation, or onto a new server after losing one:
+
+1. On a new server, set up the installation as under [A first installation](#a-first-installation), steps 1 to 4 (`make admin` is not needed: the users come with the backup). Its database accounts are new, the backup brings the data.
+2. Put the data keys of the installation the backup came from into `secrets/data_keys`, replacing the file `make secrets` wrote.
+3. Copy the backup file and the private key to the server, the key only for the restore.
+4. Restore:
+
+   ```bash
+   make restore BACKUP=backups/wiki-20261206T023000Z.age KEY=/path/to/wiki-backup.key
+   ```
+
+   It stops `api` and `worker`, opens the backup with the private key, moves the present attachments aside and puts the backup's in their place, restores the database as the superuser in one transaction, only then drops the present attachments, and starts the wiki again. The database and the attachments are always those of the backup together, or those before it together. A wrong key, a damaged backup or a failure on the way changes nothing: the command says so and the wiki starts again as it was. Once the wiki is up, the API checks that `secrets/data_keys` holds every data key the backup's attachments and authenticators were encrypted with, reading only the key number each names; if not, `make restore` fails naming the missing key numbers: put the data keys of the installation the backup came from into `secrets/data_keys` and restart `api` and `worker`. The check alone, at any time: `docker compose --env-file production.env -f compose.production.yaml exec api python -m course_work.re_encrypt --check`.
+
+5. Delete the private key from the server, and sign in to check: open a page and an attachment.
+
+The steps take minutes plus the time to copy the backup, well within the four hours of NFR-05.
+
+### Rotating the data keys
+
+A data key that may have leaked, or one the organisation's rules say to replace, is replaced in four steps; nobody using the wiki notices (ADR-0026). Below, `C` stands for `docker compose --env-file production.env -f compose.production.yaml`.
+
+1. **Add a key.** `make data-key` appends to `secrets/data_keys` a key with the next number and a fresh random value, and changes no line there.
+2. **Restart.** `C restart api worker`. From now on new attachments and new authenticator secrets are encrypted with the new key; what was stored before is still read with the older one. The API records the security event "data key added" when it starts with a key newer than any recorded, the operator's.
+3. **Re-encrypt.** `C exec api python -m course_work.re_encrypt`. It re-encrypts to the newest key every attachment file and every authenticator secret not already under it, each written whole, so a run that was stopped is simply run again. It ends by saying how many it re-encrypted and which key numbers nothing uses any more, and records the security event "stored data re-encrypted", the operator's. Should it stop at an item it cannot read, it names the item and ends with a failure status; what it re-encrypted before stays so.
+4. **Delete the old key.** Delete from `secrets/data_keys` the lines of the key numbers the command named (the file is read-only: `chmod u+w` first, `chmod 444` after), then `C restart api worker`. Replace the copy of the data keys kept away from the server with the new file. A backup made before the rotation needs the old key: keep the old key with those backups for as long as they are kept.
 
 ### Live checks
 
@@ -535,7 +619,7 @@ docker compose --env-file production.env -f compose.production.yaml exec api pyt
 
 It does what the reset from **Users** does, for the user with that email address (letter case does not matter), whatever their global role: the authenticator, the recovery codes and the remembered browsers are removed, and the user is emailed. It asks for no password: access to the server is the authority. For an address no user has, or a user without an authenticator, it changes nothing, says so, and ends with a failure status.
 
-Authenticator secrets are kept encrypted with a key derived from `WIKI_JWT_SECRET_KEY`. Changing that setting makes every authenticator unusable: a user who has one is refused at sign-in and told to ask for a reset, whatever code they enter, and their recovery codes do not help. The command above is the way out: run it for a system administrator, who is then not asked for a code and resets the others from **Users**. Everyone who was reset sets up an authenticator again.
+Authenticator secrets are kept encrypted with the data keys (`secrets/data_keys`), each for its own user. When the key a secret was encrypted with is no longer in the file, or a secret was copied onto another user in the database, the authenticator is unusable: its user is refused at sign-in and told to ask for a reset, whatever code they enter, and their recovery codes do not help. The command above is the way out: run it for a system administrator, who is then not asked for a code and resets the others from **Users**. Everyone who was reset sets up an authenticator again.
 
 ## A person's data
 

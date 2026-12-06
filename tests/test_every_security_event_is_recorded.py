@@ -6,11 +6,17 @@ own tests, the content scan's in `test_content_scan`, a hub's model changes in `
 `test_at_start`, a member removed in `test_removing_a_member`.
 """
 
+import os
 from uuid import UUID
 
 from sqlalchemy import select
 
+from course_work.data_keys import DataKeys
+from course_work.main import create_app
 from course_work.models import Hub, HubMembership, HubRole
+from course_work.re_encrypt import re_encrypt
+from course_work.services.storage import FileStorage
+from tests.accounts import sessions_as
 from tests.api import (
     PASSWORD,
     WRONG_PASSWORD,
@@ -21,9 +27,10 @@ from tests.api import (
     signed_in,
     token_in,
 )
+from tests.data_keys import key_line
 from tests.two_step import add_user_with_recovery_codes, code_of, new_recovery_codes
 
-FIELDS = ("type", "actor_email", "object_type", "object_id", "outcome", "details")
+FIELDS = ("type", "actor_email", "by_operator", "object_type", "object_id", "outcome", "details")
 NEW_PASSWORD = "another-long-secure-password"
 
 
@@ -40,10 +47,22 @@ async def _events(client, **query) -> list[dict]:
     ]
 
 
-def _event(type_: str, *, by=None, actor_email=None, object_type=None, object_id=None, outcome="success", hub=None, **details):
+def _event(
+    type_: str,
+    *,
+    by=None,
+    actor_email=None,
+    by_operator=False,
+    object_type=None,
+    object_id=None,
+    outcome="success",
+    hub=None,
+    **details,
+):
     return {
         "type": type_,
         "actor_email": actor_email,
+        "by_operator": by_operator,
         "object_type": object_type,
         "object_id": object_id,
         "outcome": outcome,
@@ -419,4 +438,29 @@ async def test_a_hub_that_does_not_exist_is_an_event_naming_the_hub_asked_for_bu
     assert await _events(client) == [
         _refused("archive_hub", "not_found", **hub),
         _refused("read_hub", "not_found", **hub),
+    ]
+
+
+# ---------- the data keys ----------
+
+
+async def test_a_newer_data_key_seen_at_the_apis_start_and_the_stored_data_re_encrypted_are_the_operators(
+    client, tmp_path
+):
+    await _admin(client)
+    await FileStorage(tmp_path, DataKeys.parse(os.environ["WIKI_DATA_KEYS"])).upload_file("a/b", b"a file")
+    keys = DataKeys.parse(f"{os.environ['WIKI_DATA_KEYS']}\n{key_line(2)}")
+    app = create_app()
+    app.state.sessions = sessions_as(client.sessions, "api")
+    app.state.model_giver = client.providers.model_giver
+    app.state.now = client.clock
+    app.state.data_keys = keys
+
+    async with app.router.lifespan_context(app):
+        pass
+    await re_encrypt(sessions_as(client.sessions, "api"), storage=FileStorage(tmp_path, keys), data_keys=keys)
+
+    assert await _events(client) == [
+        _event("stored_data_re_encrypted", by_operator=True, key_number=2, attachment_files=1, authenticator_secrets=0),
+        _event("data_key_added", by_operator=True, key_number=2),
     ]

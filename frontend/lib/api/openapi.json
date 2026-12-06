@@ -7391,6 +7391,10 @@
             ],
             "title": "Actor Email"
           },
+          "by_operator": {
+            "type": "boolean",
+            "title": "By Operator"
+          },
           "object_type": {
             "anyOf": [
               {
@@ -7463,6 +7467,7 @@
           "type",
           "actor",
           "actor_email",
+          "by_operator",
           "object_type",
           "object_id",
           "hub",
@@ -7524,7 +7529,9 @@
           "security_events_viewed",
           "usage_viewed",
           "attachment_downloaded",
-          "limit_refused"
+          "limit_refused",
+          "data_key_added",
+          "stored_data_re_encrypted"
         ],
         "title": "SecurityEventType",
         "description": "The kinds of security event the wiki records (FR-21, SR-14); each has its closed set of details in\n`course_work.security_events`."

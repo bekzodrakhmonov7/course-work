@@ -1016,6 +1016,8 @@ class SecurityEventPublic(Schema):
     actor: SecurityEventActor | None
     # The email address as given, for an event of someone without an account.
     actor_email: str | None
+    # The operator of the installation acted, on the server: then neither of the two above is given.
+    by_operator: bool
     object_type: SecurityEventObject | None
     object_id: str | None
     hub: SecurityEventHub | None
