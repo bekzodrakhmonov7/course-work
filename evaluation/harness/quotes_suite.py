@@ -7,8 +7,15 @@ was refused, failed to be asked, or has no record). A quote of a removed sentenc
 quotes never lower a rating. A question not covered is right only if it ended "not found"; one answered with quotes is
 listed with them. A shown quote matches an expected one when both are equal once their spaces are normalised.
 
-Where an uncovered key element was lost: `not_in_found` when none of its expected quotes is a sentence of the found
-passages' stored texts (passages.json, written by `passages` right after the run), `not_shown` otherwise.
+Where an uncovered key element was lost, by the answer's rebuilt sentences given (sentences_given.json, written by
+`sentences-given`, sentences_given.py) when it matches the record: `not_in_found` when none of its expected quotes is
+a sentence of the passages found, `not_given` when none is among the sentences the answering model was given (none
+were when it was not asked), `not_shown` otherwise. Without a matching rebuild the record alone is read, with the
+found passages' stored texts (passages.json, written by `passages` right after the run): once the answering model was
+asked the record keeps only the passages that gave a sentence, so the middle stage is unknown and the suite says
+`not_in_found_or_not_given` or `not_given_or_not_shown`; when it was not asked the record keeps every passage found
+and nothing was given, so `not_in_found` or `not_given`. A rebuild that differs from its record is not used, and
+listed with its mismatches.
 
 It reads only the ask run folder and the question file, so it is re-run on a stored folder once the expected quotes
 are corrected. A run holding an answer replayed from answer memory is refused, as is a question file whose asked
@@ -22,9 +29,10 @@ question and repetition:
     id, repetition, hub, covered, outcome ("answered", "not_found", "failed", "stopped", "refused", "error",
     "record_missing"), not_found_path ("relevance_limit", "no_quote_shown" or null), rating ("correct",
     "partially_correct", "incorrect"; "right"/"wrong" for a question not covered), elements (per key element:
-    element, covered_by {number, text} or null, lost_in "not_in_found"/"not_shown"/null), shown (the shown quotes,
-    {number, text}), noise (shown quotes not expected), removed {number, checking, unchecked}, search_ms,
-    first_words_ms, total_ms, from_memory, passages_not_read
+    element, covered_by {number, text} or null, lost_in "not_in_found"/"not_given"/"not_shown", one of the two pairs
+    above, or null), shown (the shown quotes, {number, text}), noise (shown quotes not expected), removed {number,
+    checking, unchecked}, search_ms, first_words_ms, total_ms, from_memory, passages_not_read, sentences_given
+    ("rebuilt", "mismatched" or null), rebuild_mismatches
 """
 
 from __future__ import annotations
@@ -36,6 +44,7 @@ from functools import partial
 from pathlib import Path
 
 from course_work.services.rag.sentences import sentences
+from evaluation.harness.sentences_given import FILE as SENTENCES_GIVEN
 from evaluation.harness.suites import SuiteRefused, read_asked, run_suite
 
 # The not-found path by the record's reason (course_work.models.NotFoundReason).
@@ -57,29 +66,53 @@ def _outcome(line: dict) -> str:
     return "answered" if line["end"] == "unsupported" else line["end"]
 
 
-def _found_sentences(line: dict, texts: dict) -> tuple[set[str] | None, list[str]]:
-    """The sentences of the answer's found passages, normalised, and the ids of those not read; None without a
-    record."""
-    if not line.get("end"):
-        return None, []
-    read = texts.get(f"{line['id']}#{line['repetition']}", {})
-    ids = [p["passage_id"] for p in line.get("found") or []]
-    found = {_normal(s) for i in ids if i in read for s in sentences(read[i])}
-    return found, [i for i in ids if i not in read]
+def _key(line: dict) -> str:
+    return f"{line['id']}#{line['repetition']}"
 
 
-def _lost_in(expected: list[str], found: set[str] | None, not_read: list[str]) -> str | None:
-    """The stage an uncovered element was lost in; None when it cannot be told (no record, a passage not read)."""
-    if found is None:
-        return None
-    if any(_normal(q) in found for q in expected):
-        return "not_shown"
-    return None if not_read else "not_in_found"
+def _usable(rebuilt: dict, line: dict) -> dict | None:
+    """The answer's rebuilt sentences given, unless it has none or it differs from the record."""
+    rebuild = rebuilt.get(_key(line))
+    return rebuild if rebuild is not None and not rebuild["mismatches"] else None
 
 
-def decide(line: dict, question: dict, texts: dict) -> dict:
+class _Stages:
+    """What is known of an answer's passages found and sentences given: from its rebuild when it matches the record;
+    otherwise from the record alone, whose `found` keeps every passage found only when no answering model was asked
+    (and then nothing was given), and once it was asked only the passages that gave a sentence."""
+
+    def __init__(self, line: dict, texts: dict, rebuild: dict | None):
+        self.recorded = bool(line.get("end"))
+        self.rebuilt = rebuild is not None
+        self.asked = line.get("model") is not None
+        if rebuild is not None:
+            passages, self.not_read = [p["text"] for p in rebuild["found"]], []
+            self.given = {_normal(g["text"]) for g in rebuild["given"]}
+        else:
+            read = texts.get(_key(line), {})
+            ids = [p["passage_id"] for p in line.get("found") or []]
+            passages, self.not_read = [read[i] for i in ids if i in read], [i for i in ids if i not in read]
+            self.given = None if self.asked else set()
+        self.found = {_normal(s) for passage in passages for s in sentences(passage)}
+
+    def lost_in(self, expected: list[str]) -> str | None:
+        """The stage an uncovered element was lost in; a pair of stages when the record cannot tell which (no rebuild);
+        None when nothing can be told (no record, a passage not read)."""
+        if not self.recorded:
+            return None
+        if not any(_normal(q) in self.found for q in expected):
+            if self.not_read:
+                return None
+            return "not_in_found_or_not_given" if self.given is None else "not_in_found"
+        if self.given is None:
+            return "not_given_or_not_shown"
+        return "not_shown" if any(_normal(q) in self.given for q in expected) else "not_given"
+
+
+def decide(line: dict, question: dict, texts: dict, rebuilt: dict) -> dict:
     """The decision of one answer of `question`."""
     outcome = _outcome(line)
+    rebuild = rebuilt.get(_key(line))
     shown = [{"number": q["number"], "text": q["content"]} for q in line.get("references") or []]
     removed = Counter(r["reason"] for r in line.get("removed") or [])
     row = {
@@ -93,18 +126,20 @@ def decide(line: dict, question: dict, texts: dict) -> dict:
         "removed": {reason: removed[reason] for reason in REMOVAL_REASONS},
         **{field: line.get(field) for field in ("search_ms", "first_words_ms", "total_ms")},
         "from_memory": bool(line.get("replayed") or line.get("from_memory")),
+        "sentences_given": None if rebuild is None else "mismatched" if rebuild["mismatches"] else "rebuilt",
+        "rebuild_mismatches": rebuild["mismatches"] if rebuild else [],
     }
     if not question["covered"]:
         return {**row, "rating": "right" if outcome == "not_found" else "wrong"}
 
-    found, not_read = _found_sentences(line, texts)
+    stages = _Stages(line, texts, _usable(rebuilt, line))
     counted = outcome == "answered"
     by_text = {_normal(q["text"]): q for q in shown} if counted else {}
     elements = []
     for element, expected in enumerate(question["expected_quotes"]):
         covering = next((by_text[_normal(q)] for q in expected if _normal(q) in by_text), None)
         elements.append(
-            {"element": element, "covered_by": covering, "lost_in": None if covering else _lost_in(expected, found, not_read)}
+            {"element": element, "covered_by": covering, "lost_in": None if covering else stages.lost_in(expected)}
         )
     every_expected = {_normal(q) for expected in question["expected_quotes"] for q in expected}
     covered = sum(e["covered_by"] is not None for e in elements)
@@ -114,7 +149,7 @@ def decide(line: dict, question: dict, texts: dict) -> dict:
         "rating": rating,
         "elements": elements,
         "noise": sum(_normal(q["text"]) not in every_expected for q in shown),
-        "passages_not_read": not_read,
+        "passages_not_read": stages.not_read,
     }
 
 
@@ -143,11 +178,16 @@ def quotes_suite(asked: Path, *, questions_path: Path | None = None) -> tuple[di
     questions = {q["id"]: q for q in tomllib.loads(path.read_text(encoding="utf-8"))["questions"]}
     if problems := _refusals(lines, questions):
         raise SuiteRefused("; ".join(problems))
+    given_path = Path(asked) / SENTENCES_GIVEN
+    given = json.loads(given_path.read_text(encoding="utf-8")) if given_path.exists() else None
+    rebuilt = given["answers"] if given else {}
     passages = Path(asked) / "passages.json"
     read = json.loads(passages.read_text(encoding="utf-8")) if passages.exists() else {"texts": {}}
-    if not passages.exists() and any(line.get("found") and questions[line["id"]]["covered"] for line in lines):
+    if not passages.exists() and any(
+        line.get("found") and questions[line["id"]]["covered"] and not _usable(rebuilt, line) for line in lines
+    ):
         raise SuiteRefused(f"{asked} holds no passages.json: run `passages` on it first")
-    rows = [decide(line, questions[line["id"]], read["texts"]) for line in lines]
+    rows = [decide(line, questions[line["id"]], read["texts"], rebuilt) for line in lines]
 
     first = [r for r in rows if r["repetition"] == 1]
     answerable = [r for r in first if r["covered"]]
@@ -173,6 +213,18 @@ def quotes_suite(asked: Path, *, questions_path: Path | None = None) -> tuple[di
                 if not r["covered"] and r["shown"]
             ],
         },
+        {
+            "criterion": "sentences given rebuilt and matching the record (every repetition)",
+            "passed": None,
+            "answers": len(rows),
+            "rebuilt": sum(r["sentences_given"] == "rebuilt" for r in rows),
+            "mismatched": [
+                {"id": r["id"], "repetition": r["repetition"], "mismatches": r["rebuild_mismatches"]}
+                for r in rows
+                if r["sentences_given"] == "mismatched"
+            ],
+            "failed": given["errors"] if given else {},
+        },
     ]
     conditions = {
         "asked": str(Path(asked).resolve()),
@@ -180,6 +232,8 @@ def quotes_suite(asked: Path, *, questions_path: Path | None = None) -> tuple[di
         "model": description.get("model"),
         "load": description.get("load"),
         "passages_read_at": read.get("read_at"),
+        # None: no sentences_given.json, so the stage `not_given` is told apart from no other.
+        "sentences_given_rebuilt_at": given and given["rebuilt_at"],
     }
     return conditions, decisions, {"quotes.jsonl": rows}
 
