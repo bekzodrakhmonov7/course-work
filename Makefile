@@ -40,7 +40,7 @@ ROOT_CERTIFICATE := wiki-root.crt
 COMPOSE = docker compose --env-file $(ENV_FILE) $(COMPOSE_FILES)
 
 # The secret files that may not be empty; beside them, smtp_password (which may) and the folder provider_keys.
-SECRET_FILES := wiki_secret postgres_password database_url_superuser database_url_owner database_url_api \
+SECRET_FILES := data_keys postgres_password database_url_superuser database_url_owner database_url_api \
 	database_url_worker database_url_expirer
 
 .PHONY: help secrets files models setup admin up down logs upgrade demo trust test-build
@@ -54,7 +54,9 @@ $(ENV_FILE):
 # The folder is the operator's alone (0700), so no other user of the server reaches a file in it. Each file is
 # readable by all (0444): a container is handed the file itself, not the folder, and the wiki's containers do not
 # run as the operator. Each database address holds its account's password; the superuser's is the password the
-# database container is started with. The mail server's password is left empty: write it into the file by hand.
+# database container is started with. The data keys get a first key, numbered 1: 32 random bytes in base64
+# (ADR-0026). An existing data-keys file is kept, so no key is ever lost. The mail server's password is left empty:
+# write it into the file by hand.
 secrets:
 	@set -eu; \
 	random() { head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n'; }; \
@@ -64,7 +66,7 @@ secrets:
 	}; \
 	address() { echo "postgresql://$$1:$$2@$(DATABASE_HOST)/$(DATABASE)"; }; \
 	mkdir -p "$(SECRETS)/provider_keys"; chmod 700 "$(SECRETS)"; chmod 755 "$(SECRETS)/provider_keys"; \
-	secret wiki_secret "$$(random)"; \
+	secret data_keys "1 $$(head -c 32 /dev/urandom | base64 | tr -d '\n')"; \
 	secret postgres_password "$$(random)"; \
 	secret database_url_superuser "$$(address postgres "$$(cat "$(SECRETS)/postgres_password")")"; \
 	for account in owner api worker expirer; do \

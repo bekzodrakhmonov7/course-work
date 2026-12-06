@@ -36,7 +36,7 @@ async def test_an_encrypted_connection_checks_the_mail_servers_certificate(monke
     FakeServer.contexts = []
     monkeypatch.setattr(smtplib, "SMTP", FakeServer)
     monkeypatch.setattr(smtplib, "SMTP_SSL", FakeServer)
-    settings = Settings(_env_file=None, jwt_secret_key="k" * 40, smtp_tls=mode)
+    settings = Settings(_env_file=None, smtp_tls=mode)
 
     await SmtpMailer(settings).send(Email(to="nina@example.com", subject="Hello", text="Hello", html="<p>Hello</p>"))
 

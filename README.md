@@ -18,7 +18,14 @@ You need Docker, [uv](https://docs.astral.sh/uv/) and Node.js.
 
    This is PostgreSQL 18, on the pinned image `pgvector/pgvector:0.8.7-pg18`. If you have a volume left from PostgreSQL 17, run `docker compose -f compose.development.yaml down -v` first: version 18 cannot read it and keeps its data in a different directory. That deletes the old database.
 
-2. Create `.env` from `.env.example` and set `WIKI_JWT_SECRET_KEY` to a long random value. It has no default, and the backend does not start without it. Create `providers.toml` from `providers.example.toml`: see [Models](#models).
+2. Create `.env` from `.env.example`, and write the data keys to the file it names, `secrets/data_keys`: one data key, numbered 1. The API and the worker do not start without it.
+
+   ```bash
+   mkdir -p secrets
+   uv run python -c "import base64, os; print(1, base64.b64encode(os.urandom(32)).decode())" > secrets/data_keys
+   ```
+
+   Create `providers.toml` from `providers.example.toml`: see [Models](#models).
 
 3. Install the dependencies, make the database accounts and create the tables:
 
@@ -213,7 +220,7 @@ Every secret is a file in `./secrets`, mounted read-only at `/run/secrets/` into
 
 | File | What it is | Given to |
 | --- | --- | --- |
-| `wiki_secret` | The wiki's own secret (`WIKI_JWT_SECRET_KEY`), from which the key of the authenticators' secrets is derived. | every container of the Python image: `api`, `worker` and the commands run once, since none starts without it |
+| `data_keys` | The data keys, which the wiki encrypts authenticator secrets with (AES-256-GCM): one per line, a key number and 32 random bytes in base64. `make secrets` writes a first key, numbered 1, and keeps a file that exists. The newest key, the highest number, encrypts; each encrypted value names the key that reads it. | `api` and `worker`, which do not start without it; the commands run in the API's container (`exec api`) |
 | `database_url_api` | The API account's database address, with its password. | `api`; `make setup`; `make admin` |
 | `database_url_worker`, `database_url_expirer` | The worker's and the expirer's. | `worker`; `make setup` |
 | `database_url_owner` | The address of the account that owns the tables. | `make setup` only |
@@ -223,7 +230,7 @@ Every secret is a file in `./secrets`, mounted read-only at `/run/secrets/` into
 
 `web`, `proxy` and `ollama` are given none. No container that keeps running holds the owner's or the superuser's address.
 
-To give a database account of the wiki a new password: delete its address file, `make secrets` (writes that file only), `make setup` (gives the account the new password), then restart the part that uses it, for instance `docker compose --env-file production.env -f compose.production.yaml restart api`. Replacing `wiki_secret` makes every authenticator unusable: see [A lost authenticator](#a-lost-authenticator). Do not delete `postgres_password` or `database_url_superuser` on an installation that has data: the database keeps the password it was first started with.
+To give a database account of the wiki a new password: delete its address file, `make secrets` (writes that file only), `make setup` (gives the account the new password), then restart the part that uses it, for instance `docker compose --env-file production.env -f compose.production.yaml restart api`. Never replace or delete `data_keys`, nor a key in it: whatever was encrypted with a key that is gone cannot be read again, so every authenticator kept under it becomes unusable (see [A lost authenticator](#a-lost-authenticator)). Keep a copy of the file away from the server and away from the backups of the data. Do not delete `postgres_password` or `database_url_superuser` on an installation that has data: the database keeps the password it was first started with.
 
 ### The certificate
 
@@ -534,7 +541,7 @@ docker compose --env-file production.env -f compose.production.yaml exec api pyt
 
 It does what the reset from **Users** does, for the user with that email address (letter case does not matter), whatever their global role: the authenticator, the recovery codes and the remembered browsers are removed, and the user is emailed. It asks for no password: access to the server is the authority. For an address no user has, or a user without an authenticator, it changes nothing, says so, and ends with a failure status.
 
-Authenticator secrets are kept encrypted with a key derived from `WIKI_JWT_SECRET_KEY`. Changing that setting makes every authenticator unusable: a user who has one is refused at sign-in and told to ask for a reset, whatever code they enter, and their recovery codes do not help. The command above is the way out: run it for a system administrator, who is then not asked for a code and resets the others from **Users**. Everyone who was reset sets up an authenticator again.
+Authenticator secrets are kept encrypted with the data keys (`secrets/data_keys`), each for its own user. When the key a secret was encrypted with is no longer in the file, or a secret was copied onto another user in the database, the authenticator is unusable: its user is refused at sign-in and told to ask for a reset, whatever code they enter, and their recovery codes do not help. The command above is the way out: run it for a system administrator, who is then not asked for a code and resets the others from **Users**. Everyone who was reset sets up an authenticator again.
 
 ## A person's data
 

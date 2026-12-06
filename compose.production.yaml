@@ -33,8 +33,7 @@ x-own-container: &own-container
   read_only: true
   cap_drop: [ALL]
 
-# What every container of the Python image is given: the registry of providers and the access keys it names, and
-# the wiki's secret, without which no part of the wiki starts.
+# What every container of the Python image is given: the registry of providers and the access keys it names.
 x-backend: &backend
   <<: *own-container
   image: wiki-backend
@@ -59,7 +58,11 @@ x-backend-environment: &backend-environment
   WIKI_PUBLIC_URL: https://${WIKI_DOMAIN:-localhost}
   WIKI_CORS_ORIGINS: https://${WIKI_DOMAIN:-localhost}
   WIKI_PROVIDERS_FILE: /app/providers.toml
-  WIKI_JWT_SECRET_KEY_FILE: /run/secrets/wiki_secret
+
+# The data keys (ADR-0026), given only to the containers that encrypt or decrypt with them: the API and the worker,
+# which do not start without them. The commands run in the API's container (`exec api`) have them too.
+x-data-keys: &data-keys
+  WIKI_DATA_KEYS_FILE: /run/secrets/data_keys
 
 services:
   # Ends HTTPS and is the only container with published ports. Port 80 only redirects. What is under /api/ goes to
@@ -104,14 +107,14 @@ services:
     <<: *backend
     restart: unless-stopped
     environment:
-      <<: *backend-environment
+      <<: [*backend-environment, *data-keys]
       WIKI_DATABASE_URL_FILE: /run/secrets/database_url_api
       WIKI_SMTP_PASSWORD_FILE: /run/secrets/smtp_password
       # The address a request came from is the one the reverse proxy reports, and only the reverse proxy is
       # believed: a request from another container's address counts as that container's, whatever it says of
       # itself. Sign-in lockout and the limits of requests count by this address.
       FORWARDED_ALLOW_IPS: &proxy-subnet ${PROXY_SUBNET:-192.168.255.248/29}
-    secrets: [wiki_secret, database_url_api, smtp_password, provider_keys]
+    secrets: [data_keys, database_url_api, smtp_password, provider_keys]
     volumes:
       - *providers-file
       - attachments:/var/lib/wiki/attachments
@@ -141,10 +144,10 @@ services:
     # The document converter's models take some 130 threads.
     pids_limit: ${WORKER_PIDS:-512}
     environment:
-      <<: *backend-environment
+      <<: [*backend-environment, *data-keys]
       WIKI_WORKER_DATABASE_URL_FILE: /run/secrets/database_url_worker
       WIKI_EXPIRER_DATABASE_URL_FILE: /run/secrets/database_url_expirer
-    secrets: [wiki_secret, database_url_worker, database_url_expirer, provider_keys]
+    secrets: [data_keys, database_url_worker, database_url_expirer, provider_keys]
     volumes:
       - *providers-file
       # The worker reads attachments and never writes them.
@@ -232,7 +235,7 @@ services:
     command: ["python", "-m", "course_work.default_models", "--local-runtime", "http://ollama:11434"]
     environment:
       <<: *backend-environment
-    secrets: [wiki_secret, provider_keys]
+    secrets: [provider_keys]
     network_mode: none
 
   models:
@@ -292,7 +295,6 @@ services:
       WIKI_WORKER_DATABASE_URL_FILE: /run/secrets/database_url_worker
       WIKI_EXPIRER_DATABASE_URL_FILE: /run/secrets/database_url_expirer
     secrets:
-      - wiki_secret
       - database_url_superuser
       - database_url_owner
       - database_url_api
@@ -310,7 +312,7 @@ services:
     environment:
       <<: *backend-environment
       WIKI_OWNER_DATABASE_URL_FILE: /run/secrets/database_url_owner
-    secrets: [wiki_secret, database_url_owner, provider_keys]
+    secrets: [database_url_owner, provider_keys]
     networks: [internal]
     depends_on:
       postgres:
@@ -325,7 +327,7 @@ services:
     environment:
       <<: *backend-environment
       WIKI_DATABASE_URL_FILE: /run/secrets/database_url_api
-    secrets: [wiki_secret, database_url_api, provider_keys]
+    secrets: [database_url_api, provider_keys]
     volumes:
       - *providers-file
       - attachments:/var/lib/wiki/attachments
@@ -358,8 +360,10 @@ volumes:
 
 # Written by `make secrets`, which overwrites none that exists. Each database address holds its account's password.
 secrets:
-  wiki_secret:
-    file: ./secrets/wiki_secret
+  # One data key per line: a key number and 32 random bytes in base64. Kept away from the data volumes and from every
+  # backup.
+  data_keys:
+    file: ./secrets/data_keys
   database_url_api:
     file: ./secrets/database_url_api
   database_url_worker:

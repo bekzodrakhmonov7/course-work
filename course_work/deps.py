@@ -8,12 +8,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from course_work import security_events
 from course_work.config import get_settings
+from course_work.data_keys import DataKeys
 from course_work.database import act_for, get_session
 from course_work.hub_access import HubAccess, HubAccessRefused
 from course_work.hub_acts import HubAct
 from course_work.refused_access import AccessRefusal, Refused, remember_actor
 from course_work.models import GlobalRole, Hub, User
-from course_work.security import authenticator_secret_key
 from course_work.security_events import EventType, ObjectType, Outcome
 from course_work.services.ai.model_giver import ModelGiver
 from course_work.services.attachments import AttachmentLimits, Attachments, Storage
@@ -93,8 +93,14 @@ def get_lockouts(
     )
 
 
+def get_data_keys(request: Request) -> DataKeys:
+    """The data keys the application started with (read in `create_app`)."""
+    return request.app.state.data_keys
+
+
 def get_two_step_sign_in(
     background_tasks: BackgroundTasks,
+    data_keys: DataKeys = Depends(get_data_keys),
     session: AsyncSession = Depends(get_db),
     mailer: Mailer = Depends(get_mailer),
     now: Callable[[], datetime] = Depends(get_now),
@@ -106,7 +112,7 @@ def get_two_step_sign_in(
         wiki_name=get_settings().app_name,
         now=now,
         defer=background_tasks.add_task,
-        secret_key=authenticator_secret_key(),
+        data_keys=data_keys,
     )
 
 

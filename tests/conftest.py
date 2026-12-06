@@ -14,6 +14,7 @@ environment variables win over the file.
 """
 
 import asyncio
+import base64
 import os
 import uuid
 
@@ -33,7 +34,8 @@ for _variable, _account in (
 ):
     os.environ[_variable] = url_as(TEST_DATABASE_URL, _account).render_as_string(hide_password=False)
 os.environ["WIKI_SUPERUSER_DATABASE_URL"] = TEST_DATABASE_URL
-os.environ["WIKI_JWT_SECRET_KEY"] = "a" * 64
+# One data key, numbered 1 (tests/data_keys.py).
+os.environ["WIKI_DATA_KEYS"] = "1 " + base64.b64encode(b"a data key of the tests: 32 byte").decode()
 os.environ["WIKI_PUBLIC_URL"] = "https://wiki.example.test"
 # One on-premises and one cloud provider; the tests put fakes in place of their models (`tests.fakes.FakeProviders`).
 os.environ["WIKI_PROVIDERS_FILE"] = os.path.join(os.path.dirname(__file__), "providers.toml")
