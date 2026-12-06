@@ -10,7 +10,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from course_work.config import get_settings
-from course_work.data_keys import DataKeys
+from course_work.data_keys import DataKeys, DecryptionRefused
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
@@ -42,6 +42,14 @@ class FileStorage:
         """The bytes under `path`; `FileNotFoundError` if there are none, `DecryptionRefused` if they cannot be read."""
         return await asyncio.to_thread(self._read, path)
 
+    async def re_encrypt(self) -> int:
+        """Re-encrypt to the newest data key every file not already under it, each replaced whole; how many were.
+
+        A run stopped halfway is run again. Raises the `DecryptionRefused` of the first file that cannot be read, its
+        message naming the file's path, having re-encrypted those before it.
+        """
+        return await asyncio.to_thread(self._re_encrypt)
+
     async def delete_file(self, path: str) -> None:
         """Erase the bytes under `path`. Bytes that are already gone count as erased."""
         await asyncio.to_thread(self._erase, path)
@@ -72,6 +80,25 @@ class FileStorage:
             file.parent.mkdir(parents=True, exist_ok=True)
             partial.write_bytes(content)
         os.replace(partial, file)
+
+    def _re_encrypt(self) -> int:
+        done = 0
+        for file in sorted(self._root.rglob("*")):
+            # A file half written by a write that was stopped is not one of the bytes kept.
+            if not file.is_file() or file.name.endswith(".partial"):
+                continue
+            place = self._place(file)
+            content = file.read_bytes()
+            try:
+                if self._data_keys.number_of(content) == self._data_keys.newest:
+                    continue
+                content = self._data_keys.decrypt(content, place)
+            except DecryptionRefused as refusal:
+                refusal.args = (f"The attachment file {place}: {refusal}",)
+                raise
+            self._write(place, content)
+            done += 1
+        return done
 
     def _erase(self, path: str) -> None:
         file = self._file(path)

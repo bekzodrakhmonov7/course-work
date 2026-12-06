@@ -53,6 +53,7 @@ def _public(event: SecurityEvent, actor: User | None, hub: Hub | None) -> Securi
         type=event.event_type,
         actor=actor and SecurityEventActor(id=actor.id, name=actor.display_name, email=actor.email),
         actor_email=event.actor_email,
+        by_operator=event.by_operator,
         object_type=event.object_type,
         object_id=event.object_id,
         hub=hub and SecurityEventHub(id=hub.id, name=hub.name),

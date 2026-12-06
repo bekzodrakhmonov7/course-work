@@ -154,6 +154,9 @@ DETAILS: dict[EventType, dict[str, type]] = {
     EventType.attachment_downloaded: _VERSION,
     # A question too long also gives its length, never its text.
     EventType.limit_refused: {"limit": Limit, "length": int},
+    # The operator's: the number of the key, and of the items re-encrypted to it.
+    EventType.data_key_added: {"key_number": int},
+    EventType.stored_data_re_encrypted: {"key_number": int, "attachment_files": int, "authenticator_secrets": int},
 }
 
 
@@ -208,6 +211,7 @@ async def record(
     *,
     actor: User | None = None,
     actor_email: str | None = None,
+    by_operator: bool = False,
     target: Provider | tuple[ObjectType, UUID | str] | None = None,
     hub: Hub | UUID | None = None,
     outcome: Outcome = Outcome.success,
@@ -217,10 +221,13 @@ async def record(
     """Add a security event to `session`; it is kept when the caller commits, and its log line written then.
 
     `target` is what the event is about: a provider, or a kind of object and its id (a provider's name for a provider).
-    `actor_email` is the email address given by someone without an account; with `actor`, it is not kept. A detail
+    `actor_email` is the email address given by someone without an account; with `actor`, it is not kept. An event
+    `by_operator` is the operator's, done on the server: it takes neither `actor` nor `actor_email`. A detail
     given as None is left out. Raises TypeError or ValueError for details outside the type's closed set, or a target
     that is not a provider or an id.
     """
+    if by_operator and (actor or actor_email):
+        raise ValueError("an event of the operator's names no user")
     object_type, object_id = _target(target)
     # Its number and the database's clock are asked first, not read back from the insert: an INSERT ... RETURNING
     # would need the right to read every event, which only a system administrator's account has (docs/adr/0021).
@@ -231,6 +238,7 @@ async def record(
         event_type=EventType(event_type),
         actor_id=actor.id if actor else None,
         actor_email=None if actor else actor_email,
+        by_operator=by_operator,
         object_type=object_type,
         object_id=object_id,
         hub_id=hub.id if isinstance(hub, Hub) else hub,
@@ -239,7 +247,7 @@ async def record(
         details=_details(event_type, details or {}),
     )
     session.add(event)
-    _pending(session).append((event, actor.email if actor else actor_email))
+    _pending(session).append((event, "operator" if by_operator else actor.email if actor else actor_email))
 
 
 async def record_alone(sessions: async_sessionmaker, event_type: EventType, *, actor_id: UUID | None = None, **given) -> None:

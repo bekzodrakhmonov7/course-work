@@ -69,6 +69,8 @@ const TYPES: Record<SecurityEventType, string> = {
   usage_viewed: "Usage viewed",
   attachment_downloaded: "Attachment downloaded",
   limit_refused: "Refused by a limit",
+  data_key_added: "Data key added",
+  stored_data_re_encrypted: "Stored data re-encrypted",
 };
 const OUTCOMES: Record<SecurityEventOutcome, string> = {
   success: "Success",
@@ -215,7 +217,13 @@ function EventRow({ event }: { event: SecurityEventPublic }) {
       </Td>
       <Td className="text-sm text-fg">{TYPES[event.type] ?? event.type}</Td>
       <Td className="text-sm text-fg-muted">
-        {event.actor ? <span title={event.actor.email}>{event.actor.name}</span> : (event.actor_email ?? "—")}
+        {event.actor ? (
+          <span title={event.actor.email}>{event.actor.name}</span>
+        ) : event.by_operator ? (
+          "Operator"
+        ) : (
+          (event.actor_email ?? "—")
+        )}
       </Td>
       <Td className="text-sm text-fg-muted">
         {event.object_type ? `${OBJECTS[event.object_type]} ${event.object_id ?? ""}`.trim() : "—"}

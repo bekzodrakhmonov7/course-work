@@ -28,7 +28,7 @@ from course_work.services import attachments as attachment_rules
 from course_work.services import invitations as invitation_rules
 from course_work.services.ai.model_giver import ModelGiver
 from course_work.services.ai.providers import installation_providers
-from course_work.services.at_start import at_start
+from course_work.services.at_start import at_start, record_a_newer_data_key
 from course_work.services.email_links import LinkNotValid
 from course_work.services.indexing_queue import IndexingQueueFull
 from course_work.services.lockouts import LockedOut, UnlockLinkNotValid
@@ -115,6 +115,7 @@ def create_app() -> FastAPI:
         # Read from the state when the API starts: tests put their own database and fakes there.
         await refuse_an_unbound_account(app.state.sessions)
         await at_start(app.state.sessions, app.state.model_giver, app.state.now)
+        await record_a_newer_data_key(app.state.sessions, app.state.data_keys)
         yield
 
     is_dev = settings.environment == "development"

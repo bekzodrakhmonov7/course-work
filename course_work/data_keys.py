@@ -58,6 +58,8 @@ class DataKeys:
             raise MalformedDataKeys("they hold no key")
         self._ciphers = {number: AESGCM(key) for number, key in keys.items()}
         self.newest = max(keys)
+        # The key numbers the file holds, lowest first.
+        self.numbers = sorted(keys)
 
     @classmethod
     def parse(cls, text: str) -> "DataKeys":
@@ -93,14 +95,18 @@ class DataKeys:
         header = MARKER + _NUMBER.pack(self.newest) + nonce
         return header + self._ciphers[self.newest].encrypt(nonce, data, place.encode())
 
+    def number_of(self, data: bytes) -> int:
+        """The number of the key `data` was encrypted with, as it names it. Raises `NotEncrypted`."""
+        if not data.startswith(MARKER) or len(data) < _HEADER_LENGTH + _TAG_LENGTH:
+            raise NotEncrypted("The data is not in the format the data keys write.")
+        return _NUMBER.unpack_from(data, len(MARKER))[0]
+
     def decrypt(self, data: bytes, place: str) -> bytes:
         """What `encrypt` was given for `place`, with the key the data names.
 
         Raises `NotEncrypted`, `KeyNotInTheFile` or `NotAuthentic`.
         """
-        if not data.startswith(MARKER) or len(data) < _HEADER_LENGTH + _TAG_LENGTH:
-            raise NotEncrypted("The data is not in the format the data keys write.")
-        (number,) = _NUMBER.unpack_from(data, len(MARKER))
+        number = self.number_of(data)
         cipher = self._ciphers.get(number)
         if cipher is None:
             raise KeyNotInTheFile(number)

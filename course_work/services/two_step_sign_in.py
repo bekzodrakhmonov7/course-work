@@ -570,3 +570,37 @@ def _recovery_code_hash(code: str) -> str:
 def _place_of(user_id: UUID) -> str:
     """The place an authenticator's secret is encrypted for: its user, so that it is never read as another's."""
     return f"authenticator of user {user_id}"
+
+
+async def re_encrypt_secrets(session: AsyncSession, data_keys: DataKeys) -> int:
+    """Re-encrypt to the newest data key every authenticator secret, a pending one too, not already under it; how many
+    were. Each authenticator is committed on its own, so a run stopped halfway is run again.
+
+    Raises the `DecryptionRefused` of the first secret that cannot be read, its message naming the user, having
+    committed those before it.
+    """
+    done = 0
+    for user_id in (await session.scalars(select(Authenticator.user_id).order_by(Authenticator.user_id))).all():
+        authenticator = await session.scalar(
+            select(Authenticator).where(Authenticator.user_id == user_id).with_for_update()
+        )
+        if authenticator is None:
+            # Removed since the list was read.
+            await session.commit()
+            continue
+        for column in ("secret_encrypted", "pending_secret_encrypted"):
+            stored = getattr(authenticator, column)
+            if stored is None:
+                continue
+            encrypted = base64.b64decode(stored)
+            try:
+                if data_keys.number_of(encrypted) == data_keys.newest:
+                    continue
+                secret = data_keys.decrypt(encrypted, _place_of(user_id))
+            except DecryptionRefused as refusal:
+                refusal.args = (f"The authenticator of user {user_id}: {refusal}",)
+                raise
+            setattr(authenticator, column, base64.b64encode(data_keys.encrypt(secret, _place_of(user_id))).decode())
+            done += 1
+        await session.commit()
+    return done

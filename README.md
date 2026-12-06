@@ -179,6 +179,7 @@ Run in the folder of the repository. `make` alone prints this list.
 | `make upgrade` | Rebuilds the two images, migrates, restarts, in that order, so that new code never meets an old database. When the migration fails nothing is restarted and the old version keeps running. | After fetching a new version of the repository. See [An upgrade](#an-upgrade). |
 | `make backup` | Writes one encrypted backup of the database and the attachments into `./backups`, as a container run once and removed. Asks nothing. Refuses, writing nothing, without `secrets/backup_recipient`. Changes nothing in the wiki. | Daily, scheduled. See [Backups](#backups). |
 | `make restore BACKUP=<file> KEY=<private key file>` | Stops `api` and `worker`, brings the database and the attachments back to those of the backup, together, and starts the wiki again. | After losing the server or the data. See [Restoring a backup](#restoring-a-backup). |
+| `make data-key` | Appends to `secrets/data_keys` a data key with the next number and a fresh random value. Changes no line there and prints no key. | To rotate the data keys. See [Rotating the data keys](#rotating-the-data-keys). |
 | `make demo` | `make up` with a mail catcher beside the wiki; the wiki's mail goes to it. | For showing the wiki, never for an installation. See [The demonstration](#the-demonstration). |
 | `make test-build` | `make demo` whose API and worker are the test build, built anew, which takes the settings for tests only. | For the evaluation of the thesis, never for an installation. See [The test build](#the-test-build). |
 | `make trust` | Writes the reverse proxy's root certificate to `wiki-root.crt`. The wiki must be running. **For demonstration only, not for production.** | For showing the wiki on one's own machine. See [The demonstration](#the-demonstration). |
@@ -233,7 +234,7 @@ Every secret is a file in `./secrets`, mounted read-only at `/run/secrets/` into
 
 `web`, `proxy` and `ollama` are given none. No container that keeps running holds the owner's or the superuser's address.
 
-To give a database account of the wiki a new password: delete its address file, `make secrets` (writes that file only), `make setup` (gives the account the new password), then restart the part that uses it, for instance `docker compose --env-file production.env -f compose.production.yaml restart api`. Never replace or delete `data_keys`, nor a key in it: whatever was encrypted with a key that is gone cannot be read again, so every attachment kept under it no longer opens and every authenticator kept under it becomes unusable (see [A lost authenticator](#a-lost-authenticator)). Keep a copy of the file away from the server and away from the backups of the data. Do not delete `postgres_password` or `database_url_superuser` on an installation that has data: the database keeps the password it was first started with.
+To give a database account of the wiki a new password: delete its address file, `make secrets` (writes that file only), `make setup` (gives the account the new password), then restart the part that uses it, for instance `docker compose --env-file production.env -f compose.production.yaml restart api`. Never replace or delete `data_keys`, nor a key in it but as [Rotating the data keys](#rotating-the-data-keys) says: whatever was encrypted with a key that is gone cannot be read again, so every attachment kept under it no longer opens and every authenticator kept under it becomes unusable (see [A lost authenticator](#a-lost-authenticator)). Keep a copy of the file away from the server and away from the backups of the data. Do not delete `postgres_password` or `database_url_superuser` on an installation that has data: the database keeps the password it was first started with.
 
 ### The certificate
 
@@ -390,6 +391,15 @@ Onto the same installation, or onto a new server after losing one:
 5. Delete the private key from the server, and sign in to check: open a page and an attachment.
 
 The steps take minutes plus the time to copy the backup, well within the four hours of NFR-05.
+
+### Rotating the data keys
+
+A data key that may have leaked, or one the organisation's rules say to replace, is replaced in four steps; nobody using the wiki notices (ADR-0026). Below, `C` stands for `docker compose --env-file production.env -f compose.production.yaml`.
+
+1. **Add a key.** `make data-key` appends to `secrets/data_keys` a key with the next number and a fresh random value, and changes no line there.
+2. **Restart.** `C restart api worker`. From now on new attachments and new authenticator secrets are encrypted with the new key; what was stored before is still read with the older one. The API records the security event "data key added" when it starts with a key newer than any recorded, the operator's.
+3. **Re-encrypt.** `C exec api python -m course_work.re_encrypt`. It re-encrypts to the newest key every attachment file and every authenticator secret not already under it, each written whole, so a run that was stopped is simply run again. It ends by saying how many it re-encrypted and which key numbers nothing uses any more, and records the security event "stored data re-encrypted", the operator's. Should it stop at an item it cannot read, it names the item and ends with a failure status; what it re-encrypted before stays so.
+4. **Delete the old key.** Delete from `secrets/data_keys` the lines of the key numbers the command named (the file is read-only: `chmod u+w` first, `chmod 444` after), then `C restart api worker`. Replace the copy of the data keys kept away from the server with the new file. A backup made before the rotation needs the old key: keep the old key with those backups for as long as they are kept.
 
 ### Live checks
 
