@@ -6,7 +6,7 @@
 #   make models    fetch the default answering and embedding models, and the reranking and checking models
 #   make setup     make the database accounts (as the superuser) and migrate (as the owner)
 #   make admin     create the first system administrator, asked in the terminal
-#   make up        start the wiki: https://localhost, or https://$WIKI_DOMAIN
+#   make up        start the wiki: https://localhost, or https://$WIKI_DOMAIN; first warns of an unencrypted disk
 #
 # Then: `make down` stops it and keeps its volumes, `make logs` follows its logs. A command that starts a container
 # first looks for the secret files and providers.toml, and stops with the name of the one that is missing.
@@ -114,7 +114,10 @@ setup: files
 admin: files
 	$(COMPOSE) run --rm admin
 
+# The disk check (disk-check.sh) warns when Docker's data does not lie on an encrypted device, and says when it could
+# not check; it never stops the wiki from starting.
 up: files
+	@sh disk-check.sh
 	$(COMPOSE) up --detach --wait
 
 # With the demonstration's file and every profile, so that the mail catcher and its network go too, and the network
