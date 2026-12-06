@@ -81,7 +81,15 @@ SECRETS: dict[str, set[str]] = {
     "migrate": {"wiki_secret", "database_url_owner", "provider_keys"},
     "admin": {"wiki_secret", "database_url_api", "provider_keys"},
     "default-models": {"wiki_secret", "provider_keys"},
+    # The backup (`make backup`) reads the database as its owner and encrypts to the backup recipient, a public key;
+    # the restore (`make restore`) writes the database as the superuser and is handed the private key on its input.
+    # Neither is given the wiki's own secrets: a backup holds no key of the wiki's.
+    "backup": {"backup_recipient", "database_url_owner"},
+    "restore": {"database_url_superuser"},
 }
+
+# The public key backups are encrypted to (`make backup`).
+BACKUP_RECIPIENT = "backup_recipient"
 
 # The addresses of the account that owns the tables and of the database's superuser (docs/adr/0021).
 OWNERS_AND_SUPERUSERS = {"database_url_owner", "database_url_superuser"}
@@ -384,6 +392,31 @@ def test_the_worker_only_reads_attachments(services: dict[str, dict]) -> None:
     assert any(
         volume["source"] == "attachments" and not volume.get("read_only") for volume in services["api"]["volumes"]
     )
+
+
+def test_the_backup_recipient_goes_only_to_the_backup_command(services: dict[str, dict]) -> None:
+    given = {name for name, service in services.items() if BACKUP_RECIPIENT in secrets_of(service)}
+
+    assert given == {"backup"}
+    assert "backup" not in long_running(services)
+
+
+def test_the_backup_reads_attachments_only_on_the_internal_network(services: dict[str, dict]) -> None:
+    backup = services["backup"]
+
+    assert [(volume["source"], volume.get("read_only")) for volume in backup["volumes"]] == [("attachments", True)]
+    assert set(backup["networks"]) == {"internal"}
+    assert "network_mode" not in backup
+
+
+def test_the_restore_writes_attachments_on_the_internal_network_and_is_run_once(services: dict[str, dict]) -> None:
+    restore = services["restore"]
+
+    assert [(volume["source"], bool(volume.get("read_only"))) for volume in restore["volumes"]] == [
+        ("attachments", False)
+    ]
+    assert set(restore["networks"]) == {"internal"}
+    assert "restore" not in long_running(services)
 
 
 def test_no_long_running_service_holds_the_owners_or_the_superusers_address(services: dict[str, dict]) -> None:
