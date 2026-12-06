@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from course_work.config import SECRET_SETTINGS, SecretFileUnreadable, Settings
+from course_work.config import SECRET_SETTINGS, DataKeysUnusable, SecretFileUnreadable, Settings
 from course_work.data_keys import DataKeys
 from course_work.database import ENGINE_OPTIONS, UnboundAccount, refuse_an_unbound_account
 from tests.accounts import url_as
@@ -60,7 +60,7 @@ def test_data_keys_that_are_malformed_are_refused_by_the_files_name_without_its_
     key, other, short = new_key(), new_key(), base64.b64encode(os.urandom(16)).decode()
     file = _file(tmp_path, "data_keys", content.format(key=key, other=other, short=short) + "\n")
 
-    with pytest.raises(SecretFileUnreadable) as refused:
+    with pytest.raises(DataKeysUnusable) as refused:
         Settings(_env_file=None, data_keys_file=file)
 
     assert str(file) in str(refused.value)
@@ -69,11 +69,21 @@ def test_data_keys_that_are_malformed_are_refused_by_the_files_name_without_its_
         assert shown[:8] not in str(refused.value)
 
 
+def test_without_data_keys_the_wiki_is_refused_naming_both_settings_that_give_them(monkeypatch):
+    monkeypatch.delenv("WIKI_DATA_KEYS", raising=False)
+
+    with pytest.raises(DataKeysUnusable) as refused:
+        Settings(_env_file=None).required_data_keys()
+
+    assert "WIKI_DATA_KEYS_FILE" in str(refused.value)
+    assert "WIKI_DATA_KEYS " in str(refused.value)
+
+
 def test_data_keys_from_the_environment_that_are_malformed_are_refused_by_the_settings_name_without_them(monkeypatch):
     short = base64.b64encode(os.urandom(16)).decode()
     monkeypatch.setenv("WIKI_DATA_KEYS", f"1 {short}")
 
-    with pytest.raises(SecretFileUnreadable) as refused:
+    with pytest.raises(DataKeysUnusable) as refused:
         Settings(_env_file=None)
 
     assert "WIKI_DATA_KEYS" in str(refused.value)

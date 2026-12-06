@@ -160,7 +160,8 @@ recipient:
 
 # The long-running services that use the database and the attachments stop, the backup is restored, and they start
 # again, whether it worked or not: a backup that cannot be opened or restored changes nothing. Only the line of the
-# private key is handed to the container, on its input before the backup.
+# private key is handed to the container, on its input before the backup. Once restored, the api, which holds the data
+# keys, checks that they are those the stored data needs; the command fails saying what to do when they are not.
 restore: files
 	@set -eu; \
 	refuse() { echo "make: $$1" >&2; exit 1; }; \
@@ -171,7 +172,9 @@ restore: files
 	status=0; \
 	{ grep -m 1 '^AGE-SECRET-KEY-' "$(KEY)" || true; cat "$(BACKUP)"; } | $(COMPOSE) run --rm -T restore || status=$$?; \
 	$(COMPOSE) up --detach --wait; \
-	exit $$status
+	[ "$$status" -eq 0 ] || exit $$status; \
+	$(COMPOSE) exec -T api python -m course_work.re_encrypt --check \
+		|| refuse "The backup is restored, but $(SECRETS)/data_keys lacks data keys it needs (above). Put in the data keys of the installation the backup came from, then: $(COMPOSE) restart api worker"
 
 # A data key with the next number and a fresh random value, appended to the data-keys file by data-key.sh; no line
 # there is changed. The wiki writes with it once restarted (`make up`); re-encrypting moves what it stored to it.

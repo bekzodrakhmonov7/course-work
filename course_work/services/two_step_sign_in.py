@@ -7,6 +7,7 @@ remembered browser is spared the code, never the password, for a time (ADR-0011)
 """
 
 import base64
+import binascii
 import hashlib
 import hmac
 import logging
@@ -24,7 +25,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from course_work import security_events
-from course_work.data_keys import DataKeys, DecryptionRefused, KeyNotInTheFile
+from course_work.data_keys import DataKeys, DecryptionRefused, KeyNotInTheFile, NotEncrypted, naming
 from course_work.models import (
     REMEMBERED_BROWSER_DAYS,
     Authenticator,
@@ -513,8 +514,8 @@ class TwoStepSignIn:
         none."""
         code = "".join(code.split())
         try:
-            secret = self._data_keys.decrypt(base64.b64decode(secret_encrypted), _place_of(user_id)).decode()
-        except (DecryptionRefused, ValueError) as refused:
+            secret = self._data_keys.decrypt(_encrypted(secret_encrypted), _place_of(user_id)).decode()
+        except DecryptionRefused as refused:
             # Its data key was removed from the file, or it is not this user's; the README says the way out.
             if isinstance(refused, KeyNotInTheFile):
                 logger.error("An authenticator's secret needs data key %d, not in the data-keys file", refused.number)
@@ -533,7 +534,7 @@ class TwoStepSignIn:
     def _new_secret(self, user_id: UUID) -> tuple[str, str]:
         """A new secret of the user: as the authenticator app takes it, and as the database keeps it."""
         secret = pyotp.random_base32(_SECRET_LENGTH)
-        return secret, base64.b64encode(self._data_keys.encrypt(secret.encode(), _place_of(user_id))).decode()
+        return secret, _kept(self._data_keys.encrypt(secret.encode(), _place_of(user_id)))
 
     def _set_up_begun(self, user: User, secret: str) -> SetUpBegun:
         address = self._totp(secret).provisioning_uri(name=user.email, issuer_name=self._wiki_name)
@@ -572,12 +573,28 @@ def _place_of(user_id: UUID) -> str:
     return f"authenticator of user {user_id}"
 
 
+def _kept(encrypted: bytes) -> str:
+    """An encrypted secret as the database keeps it: in base64."""
+    return base64.b64encode(encrypted).decode()
+
+
+def _encrypted(kept: str) -> bytes:
+    """An encrypted secret as the database keeps it, back to its bytes. Raises `NotEncrypted` if it is no base64."""
+    try:
+        return base64.b64decode(kept, validate=True)
+    except (binascii.Error, ValueError):
+        raise NotEncrypted("The data is not in the format the data keys write.") from None
+
+
+_SECRET_COLUMNS = ("secret_encrypted", "pending_secret_encrypted")
+
+
 async def re_encrypt_secrets(session: AsyncSession, data_keys: DataKeys) -> int:
     """Re-encrypt to the newest data key every authenticator secret, a pending one too, not already under it; how many
     were. Each authenticator is committed on its own, so a run stopped halfway is run again.
 
-    Raises the `DecryptionRefused` of the first secret that cannot be read, its message naming the user, having
-    committed those before it.
+    Raises the `ItemRefused` of the first secret that cannot be read, naming its user, having committed those before
+    it.
     """
     done = 0
     for user_id in (await session.scalars(select(Authenticator.user_id).order_by(Authenticator.user_id))).all():
@@ -588,19 +605,31 @@ async def re_encrypt_secrets(session: AsyncSession, data_keys: DataKeys) -> int:
             # Removed since the list was read.
             await session.commit()
             continue
-        for column in ("secret_encrypted", "pending_secret_encrypted"):
-            stored = getattr(authenticator, column)
-            if stored is None:
+        for column in _SECRET_COLUMNS:
+            kept = getattr(authenticator, column)
+            if kept is None:
                 continue
-            encrypted = base64.b64decode(stored)
-            try:
-                if data_keys.number_of(encrypted) == data_keys.newest:
-                    continue
-                secret = data_keys.decrypt(encrypted, _place_of(user_id))
-            except DecryptionRefused as refusal:
-                refusal.args = (f"The authenticator of user {user_id}: {refusal}",)
-                raise
-            setattr(authenticator, column, base64.b64encode(data_keys.encrypt(secret, _place_of(user_id))).decode())
-            done += 1
+            with naming(f"The authenticator of user {user_id}"):
+                encrypted = data_keys.re_encrypted(_encrypted(kept), _place_of(user_id))
+            if encrypted is not None:
+                setattr(authenticator, column, _kept(encrypted))
+                done += 1
         await session.commit()
     return done
+
+
+async def secret_key_numbers(session: AsyncSession, data_keys: DataKeys) -> set[int]:
+    """The numbers of the data keys the authenticator secrets, pending ones too, are encrypted with, as each names its
+    own; none is decrypted.
+
+    Raises the `ItemRefused` of the first secret not encrypted by the wiki, naming its user.
+    """
+    numbers = set()
+    for user_id, *kept in await session.execute(
+        select(Authenticator.user_id, *(getattr(Authenticator, column) for column in _SECRET_COLUMNS))
+    ):
+        for one in kept:
+            if one is not None:
+                with naming(f"The authenticator of user {user_id}"):
+                    numbers.add(data_keys.number_of(_encrypted(one)))
+    return numbers
