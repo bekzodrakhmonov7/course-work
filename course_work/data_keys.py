@@ -12,6 +12,8 @@ import base64
 import binascii
 import os
 import struct
+from collections.abc import Iterator
+from contextlib import contextmanager
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -48,6 +50,23 @@ class KeyNotInTheFile(DecryptionRefused):
 
 class NotAuthentic(DecryptionRefused):
     """The data does not authenticate: changed, or encrypted for another place."""
+
+
+class ItemRefused(DecryptionRefused):
+    """A stored item the data keys refuse, named: the message is the item, then why. `refusal` is why."""
+
+    def __init__(self, item: str, refusal: DecryptionRefused):
+        super().__init__(f"{item}: {refusal}")
+        self.refusal = refusal
+
+
+@contextmanager
+def naming(item: str) -> Iterator[None]:
+    """Within it, a `DecryptionRefused` becomes the `ItemRefused` that names `item`."""
+    try:
+        yield
+    except DecryptionRefused as refusal:
+        raise ItemRefused(item, refusal) from refusal
 
 
 class DataKeys:
@@ -115,6 +134,15 @@ class DataKeys:
             return cipher.decrypt(nonce, data[_HEADER_LENGTH:], place.encode())
         except InvalidTag:
             raise NotAuthentic("The data does not authenticate for its place.") from None
+
+    def re_encrypted(self, data: bytes, place: str) -> bytes | None:
+        """`data` encrypted anew with the newest key, for `place`; None when the newest key encrypted it already.
+
+        Raises what `decrypt` raises.
+        """
+        if self.number_of(data) == self.newest:
+            return None
+        return self.encrypt(self.decrypt(data, place), place)
 
     def __repr__(self) -> str:
         return f"DataKeys(numbers={sorted(self._ciphers)})"

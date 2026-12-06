@@ -52,6 +52,23 @@ async def test_keeping_bytes_under_a_path_again_replaces_them(storage: FileStora
     assert files_under(tmp_path) == ["hub", "hub/page", "hub/page/one"]
 
 
+async def test_a_write_that_fails_before_taking_its_place_leaves_the_bytes_before_and_nothing_beside_them(
+    storage: FileStorage, tmp_path, monkeypatch
+):
+    await storage.upload_file("hub/page/one", b"oolong")
+
+    def disk_full(*_):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr("course_work.services.storage.os.replace", disk_full)
+    with pytest.raises(OSError):
+        await storage.upload_file("hub/page/one", b"sencha")
+    monkeypatch.undo()
+
+    assert await storage.download_file("hub/page/one") == b"oolong"
+    assert files_under(tmp_path) == ["hub", "hub/page", "hub/page/one"]
+
+
 async def test_reading_a_path_with_no_bytes_fails(storage: FileStorage):
     with pytest.raises(FileNotFoundError):
         await storage.download_file("hub/page/nothing")
