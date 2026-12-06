@@ -14,6 +14,7 @@
 #   make upgrade   a new version: rebuild the images, migrate, restart, in that order
 #   make backup    an encrypted backup of the database and the attachments, into ./backups (README, "Backups")
 #   make restore BACKUP=<file> KEY=<private key file>   bring a backup back, database and attachments together
+#   make data-key  add a data key with the next number; then restart and re-encrypt (README, "Rotating the data keys")
 #   make demo      the demonstration: the wiki and a mail catcher, its screen at http://127.0.0.1:8025
 #   make trust     write the reverse proxy's root certificate to a file; for the demonstration only
 #   make test-build  the demonstration as the test build, for the evaluation only (compose.test.yaml)
@@ -47,10 +48,10 @@ COMPOSE = docker compose --env-file $(ENV_FILE) $(COMPOSE_FILES)
 SECRET_FILES := data_keys postgres_password database_url_superuser database_url_owner database_url_api \
 	database_url_worker database_url_expirer
 
-.PHONY: help secrets files models setup admin up down logs upgrade demo trust test-build backup recipient restore
+.PHONY: help secrets files models setup admin up down logs upgrade demo trust test-build backup recipient restore data-key
 
 help:
-	@sed -n '3,22p' Makefile | sed 's/^# \{0,1\}//'
+	@sed -n '3,23p' Makefile | sed 's/^# \{0,1\}//'
 
 $(ENV_FILE):
 	cp production.env.example $@
@@ -171,6 +172,11 @@ restore: files
 	{ grep -m 1 '^AGE-SECRET-KEY-' "$(KEY)" || true; cat "$(BACKUP)"; } | $(COMPOSE) run --rm -T restore || status=$$?; \
 	$(COMPOSE) up --detach --wait; \
 	exit $$status
+
+# A data key with the next number and a fresh random value, appended to the data-keys file by data-key.sh; no line
+# there is changed. The wiki writes with it once restarted (`make up`); re-encrypting moves what it stored to it.
+data-key:
+	@sh data-key.sh "$(SECRETS)/data_keys"
 
 # The wiki as `make up` starts it, with the mail catcher of compose.demo.yaml. `make down` stops it too.
 demo: COMPOSE_FILES += -f compose.demo.yaml

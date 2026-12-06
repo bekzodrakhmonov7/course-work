@@ -3055,6 +3055,8 @@ export interface components {
             actor: components["schemas"]["SecurityEventActor"] | null;
             /** Actor Email */
             actor_email: string | null;
+            /** By Operator */
+            by_operator: boolean;
             object_type: components["schemas"]["SecurityEventObject"] | null;
             /** Object Id */
             object_id: string | null;
@@ -3073,7 +3075,7 @@ export interface components {
          *     `course_work.security_events`.
          * @enum {string}
          */
-        SecurityEventType: "provider_switched_off" | "provider_switched_on" | "provider_error" | "sign_in_succeeded" | "sign_in_failed" | "lockout_started" | "unlock_link_sent" | "unlock_link_used" | "authenticator_set_up" | "authenticator_moved" | "authenticator_turned_off" | "authenticator_reset" | "recovery_code_used" | "recovery_codes_renewed" | "remembered_browsers_forgotten" | "two_step_sign_in_requirement_set" | "remembered_browsers_period_set" | "invitation_sent" | "invitation_resent" | "invitation_revoked" | "invitation_accepted" | "password_reset_link_sent" | "password_reset" | "password_changed" | "account_changed" | "account_pseudonymised" | "personal_data_exported" | "global_role_changed" | "hub_created" | "hub_archived" | "hub_brought_back" | "hub_role_given" | "member_removed" | "hub_model_changed" | "hub_access_refused" | "access_refused" | "content_flagged" | "held_version_approved" | "held_version_rejected" | "restoring_period_set" | "question_records_period_set" | "link_lifetimes_set" | "question_records_viewed" | "question_records_exported" | "gap_report_viewed" | "security_events_viewed" | "usage_viewed" | "attachment_downloaded" | "limit_refused";
+        SecurityEventType: "provider_switched_off" | "provider_switched_on" | "provider_error" | "sign_in_succeeded" | "sign_in_failed" | "lockout_started" | "unlock_link_sent" | "unlock_link_used" | "authenticator_set_up" | "authenticator_moved" | "authenticator_turned_off" | "authenticator_reset" | "recovery_code_used" | "recovery_codes_renewed" | "remembered_browsers_forgotten" | "two_step_sign_in_requirement_set" | "remembered_browsers_period_set" | "invitation_sent" | "invitation_resent" | "invitation_revoked" | "invitation_accepted" | "password_reset_link_sent" | "password_reset" | "password_changed" | "account_changed" | "account_pseudonymised" | "personal_data_exported" | "global_role_changed" | "hub_created" | "hub_archived" | "hub_brought_back" | "hub_role_given" | "member_removed" | "hub_model_changed" | "hub_access_refused" | "access_refused" | "content_flagged" | "held_version_approved" | "held_version_rejected" | "restoring_period_set" | "question_records_period_set" | "link_lifetimes_set" | "question_records_viewed" | "question_records_exported" | "gap_report_viewed" | "security_events_viewed" | "usage_viewed" | "attachment_downloaded" | "limit_refused" | "data_key_added" | "stored_data_re_encrypted";
         /**
          * SecurityEventsPage
          * @description A page of the security events, newest first; `pages` is 0 when there are none.

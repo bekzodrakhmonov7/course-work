@@ -1059,6 +1059,10 @@ class SecurityEventType(str, enum.Enum):
     # A member taking an attachment's bytes as a download; an image shown in a page is not one.
     attachment_downloaded = "attachment_downloaded"
     limit_refused = "limit_refused"
+    # The data keys (ADR-0026), changed by the operator: a newer key seen when the api starts, and the stored data
+    # re-encrypted to the newest.
+    data_key_added = "data_key_added"
+    stored_data_re_encrypted = "stored_data_re_encrypted"
 
 
 class SecurityEventOutcome(str, enum.Enum):
@@ -1109,6 +1113,8 @@ class SecurityEvent(Base):
     actor_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), index=True)
     # The email address as given, for an event of someone without an account; null when `actor_id` is set.
     actor_email: Mapped[str | None] = mapped_column(String(320))
+    # The operator of the installation acted, on the server rather than as a user: neither of the two above is set.
+    by_operator: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
     object_type: Mapped[SecurityEventObject | None] = mapped_column(
         Enum(SecurityEventObject, native_enum=False, length=32)
     )
