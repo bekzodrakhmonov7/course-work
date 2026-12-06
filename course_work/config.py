@@ -29,6 +29,10 @@ class SecretFileUnreadable(RuntimeError):
     """A secret file was named and is missing, cannot be read or is empty. Says the file, never what is in one."""
 
 
+class DataKeysUnusable(RuntimeError):
+    """The data keys are not given, or are malformed. Says where they were looked for, never what they hold."""
+
+
 class Settings(BaseSettings):
     # A refused value is never shown in the refusal: it may be a secret.
     model_config = SettingsConfigDict(env_file=".env", env_prefix="WIKI_", extra="ignore", hide_input_in_errors=True)
@@ -171,7 +175,7 @@ class Settings(BaseSettings):
             except MalformedDataKeys as malformed:
                 file = values.get("data_keys_file")
                 source = f"the secret file {file} named by WIKI_DATA_KEYS_FILE" if file else "WIKI_DATA_KEYS"
-                raise SecretFileUnreadable(f"The data keys in {source} are malformed: {malformed}.") from None
+                raise DataKeysUnusable(f"The data keys in {source} are malformed: {malformed}.") from None
         return values
 
     @field_validator("public_url")
@@ -197,11 +201,12 @@ class Settings(BaseSettings):
     def required_data_keys(self) -> DataKeys:
         """The data keys, without which the API and the worker do not start.
 
-        Raises `SecretFileUnreadable` when none are given, naming the setting that names their file.
+        Raises `DataKeysUnusable` when none are given, naming the settings that give them.
         """
         if not self.data_keys:
-            raise SecretFileUnreadable(
-                "The wiki does not start without its data keys: WIKI_DATA_KEYS_FILE names no file. "
+            raise DataKeysUnusable(
+                "The wiki does not start without its data keys: neither WIKI_DATA_KEYS_FILE nor WIKI_DATA_KEYS "
+                "gives them. "
                 "`make secrets` writes a first data key into secrets/data_keys."
             )
         return DataKeys.parse(self.data_keys)
