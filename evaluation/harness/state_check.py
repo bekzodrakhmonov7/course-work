@@ -65,11 +65,22 @@ def passage_counts(output: str) -> dict[str, int]:
     return counts
 
 
+class PsqlFailed(RuntimeError):
+    """psql ended with an error."""
+
+
+def run_psql(statement: str, psql: str = DEFAULT_PSQL) -> str:
+    """Runs `statement` through the command `psql` (the statement added as its last argument) from the repository's
+    root; its output."""
+    done = subprocess.run(
+        [*shlex.split(psql), statement], cwd=REPOSITORY, capture_output=True, text=True, encoding="utf-8", check=False
+    )
+    if done.returncode != 0:
+        raise PsqlFailed(f"`{psql}` failed ({done.returncode}): {done.stderr.strip()[-2000:]}")
+    return done.stdout
+
+
 def query_passages(psql: str = DEFAULT_PSQL) -> tuple[str, dict[str, int]]:
     """Runs `QUERY` through the command `psql`; its raw output, to keep with the run, and the counts."""
-    result = subprocess.run(
-        [*shlex.split(psql), QUERY], cwd=REPOSITORY, capture_output=True, text=True, encoding="utf-8"
-    )
-    if result.returncode != 0:
-        raise RuntimeError(f"The state check's query failed ({result.returncode}): {result.stderr.strip()}")
-    return result.stdout, passage_counts(result.stdout)
+    output = run_psql(QUERY, psql)
+    return output, passage_counts(output)

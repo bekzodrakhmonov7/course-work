@@ -25,8 +25,22 @@
     uv run python -m evaluation.harness passages | measure | faithfulness | sheets | rating ...
         the measures and the raters' sheets of run D3 (measuring.py)
 
+    uv run python -m evaluation.harness expected-quotes --load <the load's run folder> (--out <folder> | --check)
+        proposes the expected quotes of the answerable questions from the stored passages, or checks the approved ones
+        (expected_quotes.py)
+
     uv run python -m evaluation.harness (leakage | records | injection) --run <name> --asked <ask run folder> ...
         the security suites (suites.py): each decides its criteria of Table 12 into a run folder of its own
+
+    uv run python -m evaluation.harness sentences-given --folder <ask run folder>
+        rebuilds, in the API container, the sentences the reranking model gave the answering model for every answer,
+        checked against its record (sentences_given.py)
+
+    uv run python -m evaluation.harness quotes --run <name> --asked <ask run folder, its passages read>
+        rates every answer by its shown quotes against the expected quotes (quotes_suite.py)
+
+    uv run python -m evaluation.harness summary <quotes run folder> [...] --out summary.md
+        compares the models of several quotes runs in one markdown table, H6 apart (summary.py)
 """
 
 from __future__ import annotations
@@ -39,7 +53,7 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
-from evaluation.harness import asking
+from evaluation.harness import asking, expected_quotes, sentences_given, summary
 from evaluation.harness.cli import add_connection, admin_password, wiki_of
 from evaluation.harness.fixture import check_layer, load_fixture, load_injection_layer
 from evaluation.harness.loader import Loader, LoadRefused
@@ -87,6 +101,9 @@ def main(argv: list[str] | None = None) -> int:
     load.add_argument("--injection", default=str(EVALUATION / "injection" / "injection.toml"))
     load.add_argument("--runs", default=str(EVALUATION / "runs"), help="where run folders are made")
     asking.add_command(commands, EVALUATION)
+    expected_quotes.add_command(commands, evaluation=EVALUATION)
+    sentences_given.add_command(commands)
+    summary.add_command(commands)
     add_commands(commands, root=ROOT, evaluation=EVALUATION, commit=commit, run_folder=run_folder)
     add_measuring(commands, evaluation=EVALUATION, commit=commit, run_folder=run_folder)
     add_security_suites(commands, root=ROOT, evaluation=EVALUATION, commit=commit, run_folder=run_folder)

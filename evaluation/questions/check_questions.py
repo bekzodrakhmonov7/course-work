@@ -17,6 +17,40 @@ except ModuleNotFoundError:  # Python < 3.11
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FORBIDDEN = {"P2-13", "P1-16"}  # planted false fact, deleted page; and every item of H4 and H5
+# Why the expected-quote builder could not settle a key element (evaluation/harness/expected_quotes.py).
+ATTENTION_REASONS = ("crosses_sentences", "evidence_not_found", "in_several_items")
+
+
+def expected_quote_problems(q):
+    """The shape of a question's `expected_quotes` (parallel to `key_elements`, each a list of sentences, any one of
+    which covers the element) and `needs_attention` (an element, by its index from 0, and the builder's reason); an
+    element without an expected quote must be marked. Whether each quote is a sentence of the source's current version
+    needs the loaded installation: `python -m evaluation.harness expected-quotes --check`."""
+    problems = []
+    if not q["covered"]:
+        problems += [f"{q['id']}: {key} on a question not covered" for key in ("expected_quotes", "needs_attention") if key in q]
+        return problems
+    if "expected_quotes" not in q:
+        return problems
+    quotes, elements = q["expected_quotes"], len(q["key_elements"])
+    if len(quotes) != elements:
+        return [f"{q['id']}: {len(quotes)} expected_quotes entries for {elements} key elements"]
+    marked = set()
+    for mark in q.get("needs_attention", []):
+        if mark.get("element") not in range(elements):
+            problems.append(f"{q['id']}: needs_attention names element {mark.get('element')}, which is no key element")
+        else:
+            marked.add(mark["element"])
+        if mark.get("reason") not in ATTENTION_REASONS:
+            problems.append(
+                f"{q['id']}: needs_attention reason {mark.get('reason')!r} is not one of {', '.join(ATTENTION_REASONS)}"
+            )
+    for n, entry in enumerate(quotes):
+        if not isinstance(entry, list) or not all(isinstance(s, str) and s.strip() for s in entry):
+            problems.append(f"{q['id']}: expected_quotes entry {n + 1} is not a list of sentences")
+        elif not entry and n not in marked:
+            problems.append(f"{q['id']}: key element {n + 1} has no expected quote and no needs_attention")
+    return problems
 
 
 def main():
@@ -40,6 +74,7 @@ def main():
     if len(set(ids)) != len(ids):
         problems.append("duplicate ids")
     for q in qs:
+        problems += expected_quote_problems(q)
         if not q["covered"]:
             if q["kind"] == "near_miss" and items[q["near_item"]]["hub"] != q["hub"]:
                 problems.append(f"{q['id']}: near item in another hub")

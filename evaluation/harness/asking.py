@@ -21,6 +21,7 @@ from course_work.config import SECRET_SETTINGS
 from evaluation.harness.api import ApiError, Session, Wiki, events_of
 from evaluation.harness.cli import add_connection, wiki_of
 from evaluation.harness.fixture import Fixture, load_fixture
+from evaluation.harness.state_check import DEFAULT_PSQL, PsqlFailed, run_psql
 
 REPOSITORY = Path(__file__).resolve().parents[2]
 # Below the API's default limit of questions per person, 20 a minute (WIKI_QUESTIONS_PER_MINUTE).
@@ -128,7 +129,10 @@ def read_questions(path: Path, *, asker: str | None = None, ids: list[str] | Non
 class Asking:
     """Asks questions of one loaded installation and keeps every answer in `run_folder/answers.jsonl`, one line each,
     written as soon as it is whole: an interrupted run is resumed by running it again on the same folder, and no
-    question whose line is there is asked again."""
+    question whose line is there is asked again.
+
+    With `psql`, answer memory is emptied before every repetition, so that each is answered by the answering model and
+    none is replayed."""
 
     def __init__(
         self,
@@ -142,6 +146,7 @@ class Asking:
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], None] = time.sleep,
         say: Callable[[str], None] = print,
+        psql: str | None = None,
     ) -> None:
         self.wiki = wiki
         self.fixture = fixture
@@ -153,6 +158,7 @@ class Asking:
         self._clock = clock
         self._sleep = sleep
         self.say = say
+        self.psql = psql
         self._sessions: dict[str, Session] = {}
         self._next_question_at: float | None = None
         # Each export of an asker's own data this run made: {"account", "at"}. Each is a personal_data_exported event
@@ -231,9 +237,11 @@ class Asking:
         done = {(line["id"], line["repetition"]) for line in self.kept()}
         try:
             for repetition in range(1, repetitions + 1):
-                for question in questions:
-                    if (question.id, repetition) in done:
-                        continue
+                left = [question for question in questions if (question.id, repetition) not in done]
+                if left and self.psql:
+                    empty_answer_memory(self.psql)
+                    self._log(f"emptied answer memory before repetition {repetition}")
+                for question in left:
                     line = self.ask(question, repetition)
                     with self.answers.open("a", encoding="utf-8") as answers:
                         answers.write(json.dumps(line, ensure_ascii=False) + "\n")
@@ -267,6 +275,8 @@ class Asking:
             # Missing only where one is expected: the message was accepted. A record of a question refused before
             # that is attached all the same, and listed in the summary.
             line["record_missing"] = bool(line.get("accepted")) and found is None
+            # Replayed from answer memory, not answered by the answering model: never to pass as a repetition.
+            line["replayed"] = bool(found and found.get("from_memory"))
         written = self.answers.with_suffix(".jsonl.new")
         written.write_text("".join(json.dumps(line, ensure_ascii=False) + "\n" for line in kept), encoding="utf-8")
         written.replace(self.answers)
@@ -361,6 +371,11 @@ class Asking:
         waits = log.read_text(encoding="utf-8").count(LIMIT_WAIT) if log.exists() else 0
         outcomes = Counter(line["outcome"] for line in kept)
         missing = [{"id": line["id"], "repetition": line["repetition"]} for line in kept if line.get("record_missing")]
+        replayed = [
+            {"id": line["id"], "repetition": line["repetition"], "record_id": line["record_id"]}
+            for line in kept
+            if line.get("replayed")
+        ]
         steps = {"new chat session": "session", "question": "message"}
         refused = [
             {
@@ -381,6 +396,7 @@ class Asking:
                 "record_missing": len(missing),
                 "refused_no_record_expected": len(refused),
                 "limit_waits": waits,
+                "replayed": len(replayed),
             },
             # Refused before reaching retrieval, so not recorded (FR-20): the step refused and its status.
             "refused_no_record_expected": refused,
@@ -398,6 +414,8 @@ class Asking:
                 if line["outcome"] == "error"
             ],
             "record_missing": missing,
+            # Answers whose records say they were replayed from answer memory.
+            "replayed": replayed,
         }
         (self.run_folder / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
 
@@ -509,6 +527,12 @@ def add_command(commands, evaluation: Path) -> None:
         default=DEFAULT_OLLAMA_TAGS,
         help="the command that prints the local runtime's models with their digests (Ollama's /api/tags)",
     )
+    ask.add_argument(
+        "--psql",
+        default=DEFAULT_PSQL,
+        help="psql as the database's owner, the statement added as its last argument: answer memory is emptied by it "
+        "before every repetition (default: the state check's)",
+    )
 
 
 def ask_command(args, *, at_commit: str, make_run_folder: Callable[[Path, str, str, datetime], Path]) -> int:
@@ -557,6 +581,7 @@ def ask_command(args, *, at_commit: str, make_run_folder: Callable[[Path, str, s
         hub_ids=identifiers["hubs"],
         run_folder=folder,
         questions_per_minute=description["questions_per_minute"],
+        psql=args.psql,
     )
     hubs = sorted({question.hub for question in questions})
     # Who asks, as the file names them or the run does (injection.toml: the newcomer unless --as).
@@ -574,6 +599,22 @@ def ask_command(args, *, at_commit: str, make_run_folder: Callable[[Path, str, s
         write_run_toml(folder, description, answers=asking.kept())
     print(f"Asked. Outputs: {folder}")
     return 0
+
+
+# Answer memory --------------------------------------------------------------------------------------------------------
+
+# Every remembered answer, deleted as the database's owner: no setting bypasses answer memory, and the API's own
+# database account may not delete from it.
+EMPTY_ANSWER_MEMORY = "DELETE FROM answer_memory"
+
+
+def empty_answer_memory(psql: str = DEFAULT_PSQL) -> None:
+    """Empties answer memory through the command `psql` (the state check's, the statement added as its last
+    argument); a failure stops the run, as its next answers could be replayed."""
+    try:
+        run_psql(EMPTY_ANSWER_MEMORY, psql)
+    except PsqlFailed as failed:
+        raise AskingRefused(f"Answer memory could not be emptied, so the run stops: {failed}") from failed
 
 
 # The installation's configuration and run.toml ------------------------------------------------------------------------
