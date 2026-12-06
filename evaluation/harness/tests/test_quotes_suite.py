@@ -270,6 +270,20 @@ def test_a_question_file_with_an_unresolved_needs_attention_is_refused(tmp_path)
         quotes_suite(ask_run(tmp_path, [answer()], questions=marked))
 
 
+def test_an_answerable_question_with_an_empty_expected_quotes_entry_not_marked_is_refused(tmp_path):
+    empty = QUESTIONS.replace('["You must also complete the course Production basics."]]', "[]]")
+
+    with pytest.raises(SuiteRefused, match="key element 2 has no expected quote and no needs_attention"):
+        quotes_suite(ask_run(tmp_path, [answer()], questions=empty))
+
+
+def test_a_question_file_whose_expected_quotes_are_misshapen_is_refused(tmp_path):
+    short = QUESTIONS.replace(',\n                   ["You must also complete the course Production basics."]', "")
+
+    with pytest.raises(SuiteRefused, match="1 expected_quotes entries for 2 key elements"):
+        quotes_suite(ask_run(tmp_path, [answer()], questions=short))
+
+
 def test_the_suite_runs_as_a_command_and_writes_its_decisions_into_its_run_folder(tmp_path):
     asked = ask_run(tmp_path, [answer(quotes=[quote(1, WEEKS), quote(2, COURSE)])])
 

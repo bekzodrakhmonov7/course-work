@@ -18,8 +18,6 @@ from __future__ import annotations
 
 import json
 import re
-import shlex
-import subprocess
 import sys
 import tomllib
 import uuid
@@ -27,31 +25,31 @@ from pathlib import Path
 from typing import Callable
 
 from course_work.services.rag.sentences import sentences
-from evaluation.harness.state_check import DEFAULT_PSQL
+from evaluation.harness.state_check import DEFAULT_PSQL, PsqlFailed, run_psql
 from evaluation.questions.check_questions import expected_quote_problems
 
-REPOSITORY = Path(__file__).resolve().parents[2]
 _ITEM = re.compile(r"[A-Z]\d+-\d+")
 
 
-def _normal(text: str) -> str:
+def normal(text: str) -> str:
+    """`text` with its spaces normalised, as quotes are compared."""
     return " ".join(text.split())
 
 
 def current_sentences(passages: list[str]) -> list[str]:
-    """The sentences of `passages`, in order, each once."""
+    """The sentences of `passages` cut as the wiki cuts them, in order, each once (as `quotes.sentences_given`)."""
     return list(dict.fromkeys(s for passage in passages for s in sentences(passage)))
 
 
-def _holding(found: list[str], evidence: str) -> list[str]:
-    return [s for s in found if _normal(evidence) in _normal(s)]
+def _holding(cut: list[str], evidence: str) -> list[str]:
+    return [s for s in cut if normal(evidence) in normal(s)]
 
 
 def _crosses(passages: list[str], evidence: str) -> bool:
     """Whether `evidence` stands in two adjacent sentences of a passage joined, and so in neither alone."""
     for passage in passages:
         cut = sentences(passage)
-        if any(_normal(evidence) in _normal(f"{a} {b}") for a, b in zip(cut, cut[1:])):
+        if any(normal(evidence) in normal(f"{a} {b}") for a, b in zip(cut, cut[1:])):
             return True
     return False
 
@@ -63,9 +61,9 @@ def propose(passages: list[str], evidence: list[str], elements: int) -> dict:
     `needs_attention` with the reason: `evidence_not_found`, `crosses_sentences` (only in two adjacent sentences), or
     `in_several_items` (the evidence is not one string per key element, so which string shows which element is the
     author's to say; the sentences holding each string are given)."""
-    found = current_sentences(passages)
+    cut = current_sentences(passages)
     if len(evidence) != elements:
-        held = list(dict.fromkeys(s for e in evidence for s in _holding(found, e)))
+        held = list(dict.fromkeys(s for e in evidence for s in _holding(cut, e)))
         return {
             "expected_quotes": [[] for _ in range(elements)],
             "needs_attention": [
@@ -75,7 +73,7 @@ def propose(passages: list[str], evidence: list[str], elements: int) -> dict:
         }
     expected, attention = [], []
     for element, e in enumerate(evidence):
-        expected.append(_holding(found, e))
+        expected.append(_holding(cut, e))
         if not expected[-1]:
             reason = "crosses_sentences" if _crosses(passages, e) else "evidence_not_found"
             attention.append({"element": element, "reason": reason, "evidence": [e]})
@@ -83,7 +81,7 @@ def propose(passages: list[str], evidence: list[str], elements: int) -> dict:
 
 
 class ExpectedQuotesFailed(RuntimeError):
-    """The passages could not be read."""
+    """The passages could not be read, or the question file names a source the load does not."""
 
 
 def query(sources: list[str], identifiers: dict) -> str:
@@ -92,7 +90,9 @@ def query(sources: list[str], identifiers: dict) -> str:
     rows = []
     for item in sources:
         if not _ITEM.fullmatch(item):
-            raise ValueError(f"{item!r} is no item id")
+            raise ExpectedQuotesFailed(f"{item!r} is no item id")
+        if item not in identifiers["items"]:
+            raise ExpectedQuotesFailed(f"{item} is no item of the load")
         loaded = identifiers["items"][item]
         page = str(uuid.UUID(loaded["page_id"]))
         attachment = loaded.get("attachment_id") and str(uuid.UUID(loaded["attachment_id"]))
@@ -110,20 +110,14 @@ def query(sources: list[str], identifiers: dict) -> str:
     )
 
 
-def _psql(argv: list[str]) -> str:
-    done = subprocess.run(argv, cwd=REPOSITORY, capture_output=True, text=True, encoding="utf-8", check=False)
-    if done.returncode != 0:
-        raise ExpectedQuotesFailed(f"psql failed ({done.returncode}): {done.stderr.strip()[-2000:]}")
-    return done.stdout
-
-
 def stored_passages(
-    sources: list[str], identifiers: dict, psql: str = DEFAULT_PSQL, run: Callable[[list[str]], str] = _psql
+    sources: list[str], identifiers: dict, psql: str = DEFAULT_PSQL, run: Callable[[str, str], str] = run_psql
 ) -> dict[str, list[str]]:
-    """The texts of the stored passages of the current version of each of `sources`, in order, read by `psql`."""
+    """The texts of the stored passages of the current version of each of `sources`, in order, read by `psql`
+    (`run` runs a statement through it)."""
     if not sources:
         return {}
-    output = run([*shlex.split(psql), query(sources, identifiers)])
+    output = run(query(sources, identifiers), psql)
     try:
         read = json.loads(output)
     except json.JSONDecodeError as failed:
@@ -173,17 +167,17 @@ def check(questions: list[dict], passages: dict[str, list[str]]) -> list[str]:
     """Every expected quote that is no sentence of the current version of its question's source (spaces normalised)."""
     problems = []
     for q in _answerable(questions):
-        current = {_normal(s) for s in current_sentences(passages[q["source"]])}
+        current = {normal(s) for s in current_sentences(passages[q["source"]])}
         for entry in q.get("expected_quotes", []):
             problems += [
                 f"{q['id']}: {quote!r} is no sentence of the current version of {q['source']}"
                 for quote in entry
-                if _normal(quote) not in current
+                if normal(quote) not in current
             ]
     return problems
 
 
-def run_command(args, run: Callable[[list[str]], str] = _psql) -> int:
+def run_command(args, run: Callable[[str, str], str] = run_psql) -> int:
     """`expected-quotes`: the proposal for the questions of `args.questions` into `args.out`, or with `args.check` the
     check of their approved expected quotes; `run` runs psql."""
     questions = tomllib.loads(Path(args.questions).read_text(encoding="utf-8"))["questions"]
@@ -224,6 +218,6 @@ def _guarded(args) -> int:
         return 1
     try:
         return run_command(args)
-    except (ExpectedQuotesFailed, ValueError, KeyError) as refused:
-        print(f"Stopped: {refused!r}", file=sys.stderr)
+    except (ExpectedQuotesFailed, PsqlFailed, OSError) as refused:
+        print(f"Stopped: {refused}", file=sys.stderr)
         return 1

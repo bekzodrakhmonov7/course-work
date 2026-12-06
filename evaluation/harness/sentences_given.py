@@ -31,6 +31,8 @@ import tomllib
 from datetime import UTC, datetime
 from pathlib import Path
 
+from evaluation.harness.passages import key_of
+
 REPOSITORY = Path(__file__).resolve().parents[2]
 # The API container's Python, given the script on its standard input; run from the repository's root.
 DEFAULT_API_PYTHON = "docker compose --env-file production.env -f compose.production.yaml exec -T api python -"
@@ -99,10 +101,6 @@ asyncio.run(main())
 
 class RebuildFailed(RuntimeError):
     """The script in the API container gave no result."""
-
-
-def key_of(answer: dict) -> str:
-    return f"{answer['id']}#{answer['repetition']}"
 
 
 def requests_of(answers: list[dict], identifiers: dict) -> list[dict]:

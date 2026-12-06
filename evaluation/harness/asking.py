@@ -21,7 +21,7 @@ from course_work.config import SECRET_SETTINGS
 from evaluation.harness.api import ApiError, Session, Wiki, events_of
 from evaluation.harness.cli import add_connection, wiki_of
 from evaluation.harness.fixture import Fixture, load_fixture
-from evaluation.harness.state_check import DEFAULT_PSQL
+from evaluation.harness.state_check import DEFAULT_PSQL, PsqlFailed, run_psql
 
 REPOSITORY = Path(__file__).resolve().parents[2]
 # Below the API's default limit of questions per person, 20 a minute (WIKI_QUESTIONS_PER_MINUTE).
@@ -611,14 +611,10 @@ EMPTY_ANSWER_MEMORY = "DELETE FROM answer_memory"
 def empty_answer_memory(psql: str = DEFAULT_PSQL) -> None:
     """Empties answer memory through the command `psql` (the state check's, the statement added as its last
     argument); a failure stops the run, as its next answers could be replayed."""
-    result = subprocess.run(
-        [*shlex.split(psql), EMPTY_ANSWER_MEMORY], cwd=REPOSITORY, capture_output=True, text=True, encoding="utf-8"
-    )
-    if result.returncode != 0:
-        raise AskingRefused(
-            f"Answer memory could not be emptied, so the run stops: `{psql}` failed ({result.returncode}): "
-            f"{result.stderr.strip()}"
-        )
+    try:
+        run_psql(EMPTY_ANSWER_MEMORY, psql)
+    except PsqlFailed as failed:
+        raise AskingRefused(f"Answer memory could not be emptied, so the run stops: {failed}") from failed
 
 
 # The installation's configuration and run.toml ------------------------------------------------------------------------

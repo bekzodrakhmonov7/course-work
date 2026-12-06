@@ -3,24 +3,34 @@
 import argparse
 import json
 
-from evaluation.harness.summary import add_command, summary
+import pytest
+
+from evaluation.harness.summary import SummaryRefused, add_command, summary
 
 WEEKS = "Production access is given only after 6 weeks in the team."
 OTHER = "The VPN client is installed by IT."
 
 
+UNKNOWN = "unknown"  # a key element not covered, lost at a stage the suite could not tell (`lost_in` null)
+
+
 def row(id, repetition=1, *, hub="H1", covered=True, rating="correct", outcome="answered", path=None, shown=(),
-        lost=(None,), noise=0, removed=(0, 0, 0), first_words_ms=1000, total_ms=3000):
+        lost=(None,), noise=0, removed=(0, 0, 0), first_words_ms=1000, total_ms=3000, sentences_given="rebuilt"):
     line = {
         "id": id, "repetition": repetition, "hub": hub, "covered": covered, "outcome": outcome,
         "not_found_path": path, "rating": rating,
         "shown": [{"number": n, "text": t} for n, t in enumerate(shown, start=1)],
         "removed": dict(zip(("number", "checking", "unchecked"), removed)),
         "search_ms": 100, "first_words_ms": first_words_ms, "total_ms": total_ms, "from_memory": False,
+        "sentences_given": sentences_given,
     }
     if covered:
         line["elements"] = [
-            {"element": i, "covered_by": None if stage else {"number": 1, "text": WEEKS}, "lost_in": stage}
+            {
+                "element": i,
+                "covered_by": None if stage else {"number": 1, "text": WEEKS},
+                "lost_in": None if stage == UNKNOWN else stage,
+            }
             for i, stage in enumerate(lost)
         ]
         line["noise"] = noise
@@ -107,10 +117,34 @@ def test_key_elements_are_counted_at_each_stage(tmp_path):
     assert figures["Key elements shown"] == ["2/5 (40%)"]
 
 
-def test_without_a_rebuild_the_sentences_given_are_unknown(tmp_path):
-    figures = table(summary([qwen(tmp_path)]))
+def test_without_a_rebuild_the_stage_a_pair_leaves_open_is_counted_unknown(tmp_path):
+    # Read from the record alone: Q01 found but maybe not given; Q02 not given, maybe not found; Q03 shown.
+    rows = [row("Q01", rating="incorrect", lost=("not_given_or_not_shown",), sentences_given=None),
+            row("Q02", rating="incorrect", lost=("not_in_found_or_not_given",), sentences_given=None),
+            row("Q03", shown=[WEEKS], sentences_given=None)]
+    figures = table(summary([quotes_run(tmp_path, "E1-record", rows)]))
 
-    assert figures["Key elements among the sentences given"] == ["—"]
+    assert figures["Key elements in the passages found"] == ["2/3 (67%); 1 unknown"]
+    assert figures["Key elements among the sentences given"] == ["1/3 (33%); 1 unknown"]
+    assert figures["Key elements shown"] == ["1/3 (33%)"]
+
+
+def test_a_run_not_rebuilt_whose_model_was_not_asked_still_tells_the_sentences_given(tmp_path):
+    # No answering model asked: nothing was given, so `not_given` is known from the record alone.
+    rows = [row("Q01", rating="incorrect", outcome="not_found", lost=("not_given",), sentences_given=None)]
+    figures = table(summary([quotes_run(tmp_path, "E1-record", rows)]))
+
+    assert figures["Key elements in the passages found"] == ["1/1 (100%)"]
+    assert figures["Key elements among the sentences given"] == ["0/1 (0%)"]
+
+
+def test_an_element_lost_at_an_unknown_stage_is_reported_apart_not_as_not_found(tmp_path):
+    rows = [row("Q01", rating="partially_correct", lost=(None, UNKNOWN), shown=[WEEKS])]
+    figures = table(summary([quotes_run(tmp_path, "E1-unknown", rows)]))
+
+    assert figures["Key elements in the passages found"] == ["1/2 (50%); 1 unknown"]
+    assert figures["Key elements among the sentences given"] == ["1/2 (50%); 1 unknown"]
+    assert figures["Key elements lost at an unknown stage"] == ["1"]
 
 
 def test_questions_not_covered_ended_not_found_by_path(tmp_path):
@@ -182,6 +216,19 @@ def test_the_summary_names_the_decision_files_every_figure_came_from(tmp_path):
 
     assert str(folder / "decisions.json") in markdown
     assert str(folder / "quotes.jsonl") in markdown
+
+
+def test_a_folder_that_is_no_quotes_run_is_refused(tmp_path):
+    folder = haiku(tmp_path)
+    (folder / "run.toml").write_text('run = "E1-haiku"\nsuite = "leakage"\n', encoding="utf-8")
+    commands = argparse.ArgumentParser().add_subparsers(dest="command")
+    add_command(commands)
+    args = commands._name_parser_map["summary"].parse_args([str(folder), "--out", str(tmp_path / "summary.md")])
+
+    with pytest.raises(SummaryRefused, match="no run of the quotes suite"):
+        summary([folder])
+    assert args.command_function(args) == 1
+    assert not (tmp_path / "summary.md").exists()
 
 
 def test_the_command_writes_the_summary(tmp_path):
