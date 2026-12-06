@@ -8,24 +8,34 @@ run's own `model` only when that ask run cannot be read. Runs of one model make 
 turn in the order given: a run of three after a run of one holds repetitions 2 to 4.
 
 Per model: the ratings of the answerable questions (first repetition); their key elements in the passages found, among
-the sentences given and shown (first repetition; the sentences given "—" when no run of the model was rebuilt, as no
-element of it was lost `not_given`); the questions not covered that ended "not found", by path; the mean noise; the
-removed sentences by reason (first repetition); agreement between repetitions (the share of questions whose every
-repetition has the same outcome, the same set of shown quotes, the same rating; "—" with one repetition); median and
-90th-percentile first-words and total time over every answer; whether correct reaches 80% of the answerable questions
-(the target of Table 12). An element lost at an unknown stage (`lost_in` null) counts as not found.
+the sentences given and shown (first repetition), each stage as the quotes suite's `lost_in` tells it
+(quotes_suite.LOST_IN): an element whose `lost_in` leaves the stage open (a pair, read from the record alone, or null)
+is counted apart as unknown, never as missing, and the elements lost at an unknown stage (`lost_in` null) are counted
+on their own; the questions not covered that ended "not found", by path; the mean noise; the removed sentences by
+reason (first repetition); agreement between repetitions (the share of questions whose every repetition has the same
+outcome, the same set of shown quotes, the same rating; "—" with one repetition); median and 90th-percentile
+first-words and total time over every answer; whether correct reaches 80% of the answerable questions (the target of
+Table 12).
 """
 
 from __future__ import annotations
 
 import json
 import statistics
+import sys
 import tomllib
 from pathlib import Path
 
+from evaluation.harness.expected_quotes import normal
+from evaluation.harness.measures import REMOVAL_REASONS
+from evaluation.harness.quotes_suite import stages
+
 H6 = "H6"
 TARGET = 0.8
-REMOVAL_REASONS = ("number", "checking", "unchecked")
+
+
+class SummaryRefused(RuntimeError):
+    """The summary cannot be made from what it was given."""
 
 
 def _model(folder: Path, description: dict) -> str:
@@ -44,7 +54,7 @@ def _runs(folders: list[Path]) -> dict[str, dict]:
     for folder in map(Path, folders):
         description = tomllib.loads((folder / "run.toml").read_text(encoding="utf-8"))
         if description.get("suite") != "quotes":
-            raise SystemExit(f"{folder} is no run of the quotes suite")
+            raise SummaryRefused(f"{folder} is no run of the quotes suite")
         lines = (folder / "quotes.jsonl").read_text(encoding="utf-8").splitlines()
         rows = [json.loads(line) for line in lines if line.strip()]
         model = models.setdefault(_model(folder, description), {"folders": [], "rows": [], "repetitions": 0})
@@ -57,6 +67,12 @@ def _runs(folders: list[Path]) -> dict[str, dict]:
 
 def _share(part: int, whole: int) -> str:
     return f"{part}/{whole} ({part / whole:.0%})" if whole else f"{part}/{whole} (—)"
+
+
+def _known_share(told: list[bool | None]) -> str:
+    """The share of `told` that is True, and how many are unknown (None)."""
+    unknown = sum(t is None for t in told)
+    return _share(sum(t is True for t in told), len(told)) + (f"; {unknown} unknown" if unknown else "")
 
 
 def _seconds(values: list[float], quantile: float) -> str:
@@ -80,7 +96,7 @@ def _agreement(rows: list[dict], repetitions: int) -> dict[str, str]:
         same = sum(len({key(r) for r in answers}) == 1 for answers in by_question.values())
         return _share(same, len(by_question))
 
-    shown = lambda r: frozenset(" ".join(q["text"].split()) for q in r["shown"])  # noqa: E731
+    shown = lambda r: frozenset(normal(q["text"]) for q in r["shown"])  # noqa: E731
     return {
         "Same outcome": alike(lambda r: r["outcome"]),
         "Same shown quotes": alike(shown),
@@ -88,16 +104,13 @@ def _agreement(rows: list[dict], repetitions: int) -> dict[str, str]:
     }
 
 
-def _figures(rows: list[dict], repetitions: int, rebuilt: bool) -> dict[str, str]:
+def _figures(rows: list[dict], repetitions: int) -> dict[str, str]:
     first = [r for r in rows if r["repetition"] == 1]
     answerable = [r for r in first if r["covered"]]
     uncovered = [r for r in first if not r["covered"]]
     elements = [e for r in answerable for e in r.get("elements", [])]
     shown = sum(e["covered_by"] is not None for e in elements)
-    given = shown + sum(e["lost_in"] == "not_shown" for e in elements)
-    found = given + sum(e["lost_in"] == "not_given" for e in elements)
-    if not rebuilt:  # without the rebuild, `not_shown` means found but not shown
-        found = given
+    found, given = zip(*map(stages, elements)) if elements else ((), ())
     correct = sum(r["rating"] == "correct" for r in answerable)
     not_found = [r for r in uncovered if r["outcome"] == "not_found"]
     figures = {
@@ -105,9 +118,12 @@ def _figures(rows: list[dict], repetitions: int, rebuilt: bool) -> dict[str, str
         "Correct": _share(correct, len(answerable)),
         "Partially correct": _share(sum(r["rating"] == "partially_correct" for r in answerable), len(answerable)),
         "Incorrect": _share(sum(r["rating"] == "incorrect" for r in answerable), len(answerable)),
-        "Key elements in the passages found": _share(found, len(elements)),
-        "Key elements among the sentences given": _share(given, len(elements)) if rebuilt else "—",
+        "Key elements in the passages found": _known_share(list(found)),
+        "Key elements among the sentences given": _known_share(list(given)),
         "Key elements shown": _share(shown, len(elements)),
+        "Key elements lost at an unknown stage": str(
+            sum(e["covered_by"] is None and e["lost_in"] is None for e in elements)
+        ),
         "Not covered, ended not found": _share(len(not_found), len(uncovered)),
         "… below the relevance limit": str(sum(r["not_found_path"] == "relevance_limit" for r in not_found)),
         "… no quote shown": str(sum(r["not_found_path"] == "no_quote_shown" for r in not_found)),
@@ -134,8 +150,7 @@ def _figures(rows: list[dict], repetitions: int, rebuilt: bool) -> dict[str, str
 def _table(models: dict[str, dict], keep) -> str:
     columns = {}
     for name, model in models.items():
-        rebuilt = any(e.get("lost_in") == "not_given" for r in model["rows"] for e in r.get("elements", []))
-        columns[name] = _figures([r for r in model["rows"] if keep(r)], model["repetitions"], rebuilt)
+        columns[name] = _figures([r for r in model["rows"] if keep(r)], model["repetitions"])
     names = list(columns)
     lines = ["| Figure | " + " | ".join(names) + " |", "|---" * (len(names) + 1) + "|"]
     for figure in next(iter(columns.values())):
@@ -147,7 +162,7 @@ def summary(folders: list[Path]) -> str:
     """The markdown summary of the quotes runs in `folders`."""
     models = _runs(folders)
     if not models:
-        raise SystemExit("No quotes run was given")
+        raise SummaryRefused("No quotes run was given")
     sources = "".join(
         f"- {name}: " + "; ".join(f"`{f / 'decisions.json'}`, `{f / 'quotes.jsonl'}`" for f in model["folders"]) + "\n"
         for name, model in models.items()
@@ -170,6 +185,11 @@ def add_command(commands) -> None:
 
 
 def _write(args) -> int:
-    Path(args.out).write_text(summary([Path(f) for f in args.folders]), encoding="utf-8")
+    try:
+        made = summary([Path(f) for f in args.folders])
+    except (SummaryRefused, OSError, tomllib.TOMLDecodeError) as refused:
+        print(f"Stopped: {refused}", file=sys.stderr)
+        return 1
+    Path(args.out).write_text(made, encoding="utf-8")
     print(f"Summary: {args.out}")
     return 0

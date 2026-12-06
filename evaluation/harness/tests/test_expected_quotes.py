@@ -45,9 +45,9 @@ class FakePsql:
     def __init__(self, stored=STORED):
         self.stored, self.queries = stored, []
 
-    def __call__(self, argv: list[str]) -> str:
-        self.queries.append(argv[-1])
-        asked = [item for item in self.stored if item in argv[-1]]
+    def __call__(self, statement: str, psql: str) -> str:
+        self.queries.append(statement)
+        asked = [item for item in self.stored if item in statement]
         return json.dumps([{"item": item, "texts": self.stored[item]} for item in asked], indent=1) + "\n"
 
 

@@ -122,11 +122,11 @@ foreach ($run in $Matrix) {
         } | Out-Null
     }
     if (-not $asked) { continue }
-    $read = Invoke-Step "passages $name" { Invoke-Tool @Harness passages --folder (Get-RunFolder $name) }
+    Invoke-Step "passages $name" { Invoke-Tool @Harness passages --folder (Get-RunFolder $name) } | Out-Null
     Invoke-Step "sentences-given $name" { Invoke-Tool @Harness sentences-given --folder (Get-RunFolder $name) } | Out-Null
-    if (-not $read) { continue }
     $quotes = "$QuotesPrefix$($run.Label)"
-    # The suite fails when a criterion is not met; its run folder is written all the same.
+    # Run even when the passages were not read: an answer with a matching rebuild needs none, and the suite refuses
+    # the run itself if one without needs them. It fails when a criterion is not met; its folder is written all the same.
     Invoke-Step "quotes $quotes" {
         Invoke-Tool @Harness quotes --run $quotes --asked (Get-RunFolder $name)
     } | Out-Null

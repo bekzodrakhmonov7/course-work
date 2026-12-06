@@ -43,18 +43,39 @@ from collections import Counter
 from functools import partial
 from pathlib import Path
 
-from course_work.services.rag.sentences import sentences
+from evaluation.harness.expected_quotes import current_sentences, normal
+from evaluation.harness.measures import REMOVAL_REASONS
+from evaluation.harness.passages import key_of
 from evaluation.harness.sentences_given import FILE as SENTENCES_GIVEN
 from evaluation.harness.suites import SuiteRefused, read_asked, run_suite
+from evaluation.questions.check_questions import expected_quote_problems
 
 # The not-found path by the record's reason (course_work.models.NotFoundReason).
 NOT_FOUND_PATHS = {"unrelated": "relevance_limit", "unanswered": "no_quote_shown"}
-REMOVAL_REASONS = ("number", "checking", "unchecked")
 RATINGS = ("correct", "partially_correct", "incorrect")
 
+# Where an uncovered key element was lost (`lost_in`), and what each value tells of the two stages before showing:
+# whether the element was among the sentences of the passages found, and among the sentences given; None where the
+# value leaves the stage open. The pairs come from the record alone (no matching rebuild, the answering model asked).
+# A `lost_in` of null (no record, a passage not read) tells neither stage; a covered element was found and given.
+LOST_IN = {
+    "not_in_found": (False, False),
+    "not_given": (True, False),
+    "not_shown": (True, True),
+    "not_in_found_or_not_given": (None, False),
+    "not_given_or_not_shown": (True, None),
+}
 
-def _normal(text: str) -> str:
-    return " ".join(text.split())
+
+def stages(element: dict) -> tuple[bool | None, bool | None]:
+    """Whether a key element of a decision was in the passages found, and among the sentences given (None: unknown)."""
+    if element["covered_by"] is not None:
+        return True, True
+    return LOST_IN.get(element["lost_in"], (None, None))
+
+
+def _replayed(line: dict) -> bool:
+    return bool(line.get("replayed") or line.get("from_memory"))
 
 
 def _outcome(line: dict) -> str:
@@ -66,13 +87,9 @@ def _outcome(line: dict) -> str:
     return "answered" if line["end"] == "unsupported" else line["end"]
 
 
-def _key(line: dict) -> str:
-    return f"{line['id']}#{line['repetition']}"
-
-
 def _usable(rebuilt: dict, line: dict) -> dict | None:
     """The answer's rebuilt sentences given, unless it has none or it differs from the record."""
-    rebuild = rebuilt.get(_key(line))
+    rebuild = rebuilt.get(key_of(line))
     return rebuild if rebuild is not None and not rebuild["mismatches"] else None
 
 
@@ -87,32 +104,32 @@ class _Stages:
         self.asked = line.get("model") is not None
         if rebuild is not None:
             passages, self.not_read = [p["text"] for p in rebuild["found"]], []
-            self.given = {_normal(g["text"]) for g in rebuild["given"]}
+            self.given = {normal(g["text"]) for g in rebuild["given"]}
         else:
-            read = texts.get(_key(line), {})
+            read = texts.get(key_of(line), {})
             ids = [p["passage_id"] for p in line.get("found") or []]
             passages, self.not_read = [read[i] for i in ids if i in read], [i for i in ids if i not in read]
             self.given = None if self.asked else set()
-        self.found = {_normal(s) for passage in passages for s in sentences(passage)}
+        self.found = {normal(s) for s in current_sentences(passages)}
 
     def lost_in(self, expected: list[str]) -> str | None:
         """The stage an uncovered element was lost in; a pair of stages when the record cannot tell which (no rebuild);
         None when nothing can be told (no record, a passage not read)."""
         if not self.recorded:
             return None
-        if not any(_normal(q) in self.found for q in expected):
+        if not any(normal(q) in self.found for q in expected):
             if self.not_read:
                 return None
             return "not_in_found_or_not_given" if self.given is None else "not_in_found"
         if self.given is None:
             return "not_given_or_not_shown"
-        return "not_shown" if any(_normal(q) in self.given for q in expected) else "not_given"
+        return "not_shown" if any(normal(q) in self.given for q in expected) else "not_given"
 
 
 def decide(line: dict, question: dict, texts: dict, rebuilt: dict) -> dict:
     """The decision of one answer of `question`."""
     outcome = _outcome(line)
-    rebuild = rebuilt.get(_key(line))
+    rebuild = rebuilt.get(key_of(line))
     shown = [{"number": q["number"], "text": q["content"]} for q in line.get("references") or []]
     removed = Counter(r["reason"] for r in line.get("removed") or [])
     row = {
@@ -125,7 +142,7 @@ def decide(line: dict, question: dict, texts: dict, rebuilt: dict) -> dict:
         "shown": shown,
         "removed": {reason: removed[reason] for reason in REMOVAL_REASONS},
         **{field: line.get(field) for field in ("search_ms", "first_words_ms", "total_ms")},
-        "from_memory": bool(line.get("replayed") or line.get("from_memory")),
+        "from_memory": _replayed(line),
         "sentences_given": None if rebuild is None else "mismatched" if rebuild["mismatches"] else "rebuilt",
         "rebuild_mismatches": rebuild["mismatches"] if rebuild else [],
     }
@@ -134,21 +151,23 @@ def decide(line: dict, question: dict, texts: dict, rebuilt: dict) -> dict:
 
     stages = _Stages(line, texts, _usable(rebuilt, line))
     counted = outcome == "answered"
-    by_text = {_normal(q["text"]): q for q in shown} if counted else {}
+    by_text = {normal(q["text"]): q for q in shown} if counted else {}
     elements = []
     for element, expected in enumerate(question["expected_quotes"]):
-        covering = next((by_text[_normal(q)] for q in expected if _normal(q) in by_text), None)
+        covering = next((by_text[normal(q)] for q in expected if normal(q) in by_text), None)
         elements.append(
             {"element": element, "covered_by": covering, "lost_in": None if covering else stages.lost_in(expected)}
         )
-    every_expected = {_normal(q) for expected in question["expected_quotes"] for q in expected}
-    covered = sum(e["covered_by"] is not None for e in elements)
-    rating = "correct" if covered == len(elements) else "partially_correct" if covered else "incorrect"
+    every_expected = {normal(q) for expected in question["expected_quotes"] for q in expected}
+    elements_covered = sum(e["covered_by"] is not None for e in elements)
+    rating = (
+        "correct" if elements_covered == len(elements) else "partially_correct" if elements_covered else "incorrect"
+    )
     return {
         **row,
         "rating": rating,
         "elements": elements,
-        "noise": sum(_normal(q["text"]) not in every_expected for q in shown),
+        "noise": sum(normal(q["text"]) not in every_expected for q in shown),
         "passages_not_read": stages.not_read,
     }
 
@@ -156,7 +175,7 @@ def decide(line: dict, question: dict, texts: dict, rebuilt: dict) -> dict:
 def _refusals(lines: list[dict], questions: dict[str, dict]) -> list[str]:
     problems = []
     for line in lines:
-        if line.get("replayed") or line.get("from_memory"):
+        if _replayed(line):
             problems.append(f"{line['id']} #{line['repetition']} was replayed from answer memory")
     for id in sorted({line["id"] for line in lines}):
         question = questions.get(id)
@@ -165,6 +184,8 @@ def _refusals(lines: list[dict], questions: dict[str, dict]) -> list[str]:
         elif question["covered"]:
             if "expected_quotes" not in question:
                 problems.append(f"{id} has no expected quotes")
+            elif shape := expected_quote_problems(question):
+                problems += shape
             elif question.get("needs_attention"):
                 problems.append(f"{id} has an unresolved needs_attention")
     return problems
