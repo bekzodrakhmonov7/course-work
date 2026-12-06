@@ -319,7 +319,8 @@ services:
         condition: service_healthy
 
   # Asks in the terminal. It works as the API's account, as the API would: the starter hub it makes is the new
-  # system administrator's own.
+  # system administrator's own. The starter page has no attachment, so it is given neither the attachment files nor
+  # the data keys.
   admin:
     <<: *backend
     profiles: [setup]
@@ -330,7 +331,6 @@ services:
     secrets: [database_url_api, provider_keys]
     volumes:
       - *providers-file
-      - attachments:/var/lib/wiki/attachments
     networks: [internal]
     depends_on:
       postgres:

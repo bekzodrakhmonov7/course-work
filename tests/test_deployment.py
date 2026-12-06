@@ -415,6 +415,18 @@ def test_the_worker_only_reads_attachments(services: dict[str, dict]) -> None:
     )
 
 
+def test_only_the_services_that_handle_attachment_files_mount_them(services: dict[str, dict]) -> None:
+    mounting = {
+        name
+        for name, service in services.items()
+        if any(volume.get("source") == "attachments" for volume in service.get("volumes") or [])
+    }
+
+    # The files are encrypted (ADR-0026): the API and the worker read them with the data keys; the backup and the
+    # restore carry them as they are. The command that creates the first system administrator stores none.
+    assert mounting == {"api", "worker", "backup", "restore"}
+
+
 def test_the_backup_recipient_goes_only_to_the_backup_command(services: dict[str, dict]) -> None:
     given = {name for name, service in services.items() if BACKUP_RECIPIENT in secrets_of(service)}
 
