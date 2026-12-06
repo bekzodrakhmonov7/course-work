@@ -123,7 +123,7 @@ The network `internal` has no way out of the server; `outside` has one, for clou
 
 No container may gain privileges and each has limits of memory, processor and processes. The wiki's own containers (`web`, `api`, `worker` and the commands run once) also run as a user other than root (1000 for the web client, 10001 for the Python image), on a read-only file system with temporary space in memory, with every capability dropped. The third-party containers (`proxy`, `postgres`, `ollama`, `reranking`, `checking`, and the mail catcher of the demonstration) run as their images ship them: as root at start, on a writable file system, with the default capabilities. `tests/test_deployment.py` keeps these rules: it reads the configuration Docker Compose renders and starts nothing.
 
-Not part of the project: encryption of the disk, a scan of the libraries and images, and written steps for replacing a secret.
+Not part of the project: a scan of the libraries and images, and written steps for replacing a secret. Encrypting the disk is the operator's: see [Encrypting the disk](#encrypting-the-disk).
 
 ### What the server needs
 
@@ -166,7 +166,7 @@ Run in the folder of the repository. `make` alone prints this list.
 | `make models` | Asks the wiki itself which answering and embedding model `providers.toml` marks as defaults (a container on no network), then fetches them into the volume `wiki_ollama-models` with a container of the runtime's image that is run once, alone on a network with a way out, and removed. A default of a provider that is not the project's runtime (an Ollama at `http://ollama:11434`) is not fetched, and the command says which. Then fetches the reranking model and the checking model (`RERANKING_MODEL`, `CHECKING_MODEL` in `production.env`, the names `providers.toml` gives them) from Hugging Face into the volume `wiki_tei-models` the same way, with a container run once. Changes those volumes only. It needs the secret files and `providers.toml`. | Once, before `make up`; again after changing a default in `providers.toml`. |
 | `make setup` | Starts the database if it is not running, makes the wiki's database accounts as the superuser and hands the database to `wiki_owner`, then runs the migrations as the owner. Both are containers run once and removed. | Once, before `make admin`; again after changing an account's password file. |
 | `make admin` | Creates the first system administrator and their starter hub, asked in the terminal. Refuses, changing nothing, once any user exists. It works as the API's database account, not the owner's. | Once, after `make setup`. |
-| `make up` | Starts the eight containers, or recreates those whose configuration changed, and waits for them. It builds an image only when there is none. It never changes the database's structure. | To start the wiki; after changing `production.env` or `providers.toml` (for `providers.toml` also restart: `docker compose --env-file production.env -f compose.production.yaml restart api worker`). |
+| `make up` | First checks whether Docker's data lies on an encrypted device (see [Encrypting the disk](#encrypting-the-disk)); warns when it does not and never refuses. Then starts the eight containers, or recreates those whose configuration changed, and waits for them. It builds an image only when there is none. It never changes the database's structure. | To start the wiki; after changing `production.env` or `providers.toml` (for `providers.toml` also restart: `docker compose --env-file production.env -f compose.production.yaml restart api worker`). |
 | `make down` | Stops and removes the containers and networks, the mail catcher and its network too. Keeps every volume: the data stays. | To stop the wiki. |
 | `make logs` | Follows the logs of the eight containers until stopped with Ctrl+C. Changes nothing. | To see why something fails. |
 | `make upgrade` | Rebuilds the two images, migrates, restarts, in that order, so that new code never meets an old database. When the migration fails nothing is restarted and the old version keeps running. | After fetching a new version of the repository. See [An upgrade](#an-upgrade). |
@@ -319,6 +319,15 @@ Six volumes, all kept by `make down`:
 - `wiki_caddy-data`: the reverse proxy's authority and certificates; `wiki_caddy-config`: what it keeps for itself.
 
 The names start with the project's name, so on one machine nothing is shared with the development project.
+
+### Encrypting the disk
+
+The wiki encrypts attachment files and authenticator secrets itself; everything else it keeps (pages, versions, passages, chats, records) lies in the database volume in the clear, because search and answering need it. The server's disk protects that: encrypt the disk that holds Docker's data, so a stolen disk or a copy of it shows nothing (SR-09, ADR-0026).
+
+- **Linux.** Put Docker's data directory (`docker info --format '{{.DockerRootDir}}'`, usually `/var/lib/docker`) on a LUKS device. Simplest is to choose "encrypt the disk" when installing the server's system. Otherwise, on a spare disk or partition (this erases it): `cryptsetup luksFormat /dev/sdX`, `cryptsetup open /dev/sdX docker-data`, `mkfs.ext4 /dev/mapper/docker-data`, mount it at the data directory with Docker stopped (and its old content copied over), and list it in `/etc/crypttab` and `/etc/fstab` so it opens at boot. Keep the LUKS passphrase or key file away from the server.
+- **Windows.** A Windows host (Docker Desktop keeps its data in its virtual machine's disk under the user's profile) is encrypted with BitLocker: Settings, "Privacy & security", "Device encryption", or "Manage BitLocker" in the Control Panel, for the drive that holds Docker Desktop's data. Keep the recovery key away from the server.
+
+`make up` runs the check `disk-check.sh` on the host first. It asks Docker for its data directory, `findmnt` for the device that holds it and `lsblk` for the devices under that one, and reports the data as encrypted only when one of them is an encrypted (`crypt`) device. Otherwise it warns. Where the host gives no answer, as on Docker Desktop, whose data directory lies inside its virtual machine, it says it could not check. It never stops the wiki from starting, so development and demonstrations still run on unencrypted machines. Run it alone with `sh disk-check.sh`.
 
 ### Backups
 
