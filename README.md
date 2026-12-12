@@ -195,7 +195,7 @@ Ordinary settings are in `production.env`, which `make` copies from `production.
 | --- | --- | --- |
 | `WIKI_DOMAIN` | The wiki's one address, without `https://`. The certificate, the API's allowed origins and the links in emails follow it. | `localhost` |
 | `WIKI_PROVIDERS_FILE` | The registry of providers on the server, mounted read-only into the API and the worker. | `./providers.toml` |
-| any other ordinary `WIKI_*` setting of `.env.example` | A limit or a wait. Not `WIKI_AI_CHUNK_TOKENIZER`: the image holds only the tokenizer fetched when it was built and fetches nothing while the wiki runs, so another named here cannot be loaded. | as in `.env.example` |
+| any other ordinary `WIKI_*` setting of `.env.example` | Not a limit or a wait: those are set on the pages under Settings. Not `WIKI_AI_CHUNK_TOKENIZER`: the image holds only the tokenizer fetched when it was built and fetches nothing while the wiki runs, so another named here cannot be loaded. | as in `.env.example` |
 | `PROXY_SUBNET` | The addresses of the network between the reverse proxy and the API, the only ones the API believes about where a request came from. Change it only where the server or its network already uses these addresses; then `make down` and `make up`. | `192.168.255.248/29` |
 
 The Compose file sets these itself, whatever `production.env` says: `WIKI_ENVIRONMENT` (`production`), `WIKI_PUBLIC_URL` and `WIKI_CORS_ORIGINS` (`https://` and `WIKI_DOMAIN`), and where each secret file is.
