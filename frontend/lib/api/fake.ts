@@ -980,21 +980,9 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         const provider = providerNamed(name);
         provider.models = provider.models.filter((m) => m.name !== model || m.purpose !== purpose);
       },
-      nameDefault: async (purpose, { provider, name }) => {
-        for (const p of state.providers) {
-          for (const m of p.models) {
-            if (m.purpose === purpose) m.default = p.name === provider && m.name === name;
-          }
-        }
-        return structuredClone(state.providers);
-      },
-      setLimit: async (which, limit) => {
-        const purpose = which === "relevance" ? "reranking" : "verification";
-        for (const m of state.providers.flatMap((p) => p.models)) {
-          if (m.purpose === purpose) m.limit = limit;
-        }
-        return structuredClone(state.providers);
-      },
+      // Which model becomes the default, or holds the limit, is the server's rule: a test seeds the registry it answers.
+      nameDefault: async () => structuredClone(state.providers),
+      setLimit: async () => structuredClone(state.providers),
     },
     periodOfRestoring: {
       get: async () => ({ restorable_days: state.restorableDays }),
@@ -1070,11 +1058,10 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     },
     mailSettings: {
       get: async () => ({ ...state.mailSettings }),
-      set: async ({ password, ...settings }) => {
-        const password_set = password === undefined ? state.mailSettings.password_set : password !== null;
-        state.mailSettings = { ...settings, password_set };
-        return { ...state.mailSettings };
-      },
+      // Whether a password is set after the change is the server's to say: a test seeds it.
+      set: async ({ password: _password, ...settings }) => ({
+        ...(state.mailSettings = { ...settings, password_set: state.mailSettings.password_set }),
+      }),
       sendTestMail: async () => ({ ...state.testMail }),
     },
     securityEvents: {
