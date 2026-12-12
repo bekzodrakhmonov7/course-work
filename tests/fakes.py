@@ -20,6 +20,7 @@ from course_work.services.ai.factory import InstallationUse, Use
 from course_work.services.ai.model_giver import ModelGiver
 from course_work.services.ai.providers import load_providers
 from course_work.services.ai.tei import ModelUnreachable
+from course_work.services.indexing_settings import PassageSize
 from course_work.services.mail import Email, MailError
 from course_work.services.search_index import ExtractionError, SearchIndex
 from course_work.settings_for_tests import NONE
@@ -113,7 +114,9 @@ class Deferred:
 
 
 class FakeExtractor:
-    """Splits text on "|" instead of running Docling: "a|b" becomes two passages.
+    """Splits text on "|" instead of running Docling: "a|b" becomes two passages. A part longer than the passage size
+    it is given, counted in words, is split further, each passage after the first beginning with the overlap's last
+    words of the one before.
 
     Set `fail` to make every extraction raise, as Docling does on a broken file.
     """
@@ -125,20 +128,30 @@ class FakeExtractor:
         # How many times the text of an attachment's file was extracted.
         self.files_read = 0
 
-    def html(self, html: str) -> list[str]:
+    def html(self, html: str, size: PassageSize = PassageSize()) -> list[str]:
         self.pages_read += 1
-        return self._split(html)
+        return self._split(html, size)
 
-    def file(self, content: bytes, content_type: str, filename: str = "") -> list[str]:
+    def file(self, content: bytes, content_type: str, filename: str = "", size: PassageSize = PassageSize()) -> list[str]:
         self.files_read += 1
         # Reads text from any type it is handed: which types are searchable is the search index's to ask.
         # Docling never gives a NUL character, which a passage cannot hold; binary documents are full of them.
-        return self._split(content.decode("utf-8", errors="replace").replace("\x00", ""))
+        return self._split(content.decode("utf-8", errors="replace").replace("\x00", ""), size)
 
-    def _split(self, text: str) -> list[str]:
+    def _split(self, text: str, size: PassageSize) -> list[str]:
         if self.fail:
             raise ExtractionError("extraction failed")
-        return [part.strip() for part in text.split("|") if part.strip()]
+        return [passage for part in text.split("|") if part.strip() for passage in _sized(part.strip(), size)]
+
+
+def _sized(part: str, size: PassageSize) -> list[str]:
+    """`part` as passages of at most `size.tokens` words, each after the first beginning with the last `size.overlap`
+    words of the one before; as it is while it has no more words than that."""
+    words = part.split()
+    if len(words) <= size.tokens:
+        return [part]
+    step = size.tokens - size.overlap
+    return [" ".join(words[start : start + size.tokens]) for start in range(0, len(words) - size.overlap, step)]
 
 
 class FailingEmbedding(DeterministicFakeEmbedding):

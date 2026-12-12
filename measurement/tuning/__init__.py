@@ -2,12 +2,12 @@
 
 Run by hand, once for each passage size, with the embedding model of the word search measurement:
 
-    $env:WIKI_AI_CHUNK_SIZE=300; uv run python -m measurement.tuning
+    uv run python -m measurement.tuning 300 50
 
 The development set is the corpus of the word search measurement (11 documents) and its 30 questions with an
 answer, each naming the text of its expected passage.
 It loads the corpus into the scratch database `tuning_measurement`, dropped at the end, cut into passages of
-`WIKI_AI_CHUNK_SIZE` tokens (500 when unset; overlap `WIKI_AI_CHUNK_OVERLAP`, 50 when unset), and prints:
+the size in tokens given first (500 when not given) with the overlap given second (50 when not given), and prints:
 
 - the passages made: how many, and their mean length;
 - for each k of KS, the share of questions with an answer whose expected passage is among the k passages the search
@@ -30,8 +30,8 @@ from uuid import UUID
 
 from sqlalchemy import select
 
-from course_work.config import get_settings
 from course_work.models import PageChunk
+from course_work.services.indexing_settings import PassageSize
 from course_work.services.search_index import words
 from measurement import word_search
 from measurement.word_search import Unusable, embedding_model, indexed_corpus
@@ -94,10 +94,9 @@ def report(passages: Passages, asked: list[Asked]) -> str:
     return "\n".join(lines)
 
 
-async def _measure(model) -> str:
-    settings = get_settings()
+async def _measure(model, size: PassageSize) -> str:
     with_answer = word_search.load_questions()
-    async with indexed_corpus(model, SCRATCH_DATABASE) as (index, _, sessions, hub, pages):
+    async with indexed_corpus(model, SCRATCH_DATABASE, passage_size=size) as (index, _, sessions, hub, pages):
         passages_of: dict[UUID, dict[UUID, str]] = defaultdict(dict)
         async with sessions() as session:
             for passage_id, page_id, content in await session.execute(
@@ -106,7 +105,7 @@ async def _measure(model) -> str:
                 passages_of[page_id][passage_id] = content
         every = [text for of_page in passages_of.values() for text in of_page.values()]
         passages = Passages(
-            settings.ai_chunk_size, settings.ai_chunk_overlap, len(every), round(sum(map(len, every)) / len(every))
+            size.tokens, size.overlap, len(every), round(sum(map(len, every)) / len(every))
         )
 
         asked = []
@@ -126,9 +125,10 @@ def main() -> int:
     """Run the measurement in this terminal. Returns the process's exit status."""
     # The Lithuanian questions, also when the output goes to a file on Windows, whose default encoding has no ą or š.
     sys.stdout.reconfigure(encoding="utf-8")
+    size = PassageSize(*map(int, sys.argv[1:3]))
     model = embedding_model()
     try:
-        print(asyncio.run(_measure(model)))
+        print(asyncio.run(_measure(model, size)))
     except Unusable as unusable:
         print(f"Nothing was measured: {unusable}.", file=sys.stderr)
         return 1

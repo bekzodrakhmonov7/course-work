@@ -22,6 +22,7 @@ from sqlalchemy.orm import aliased, with_expression
 from course_work.models import VERSIONS_BEEN_CURRENT, Attachment, AttachmentVersion, IndexingWork, Page, User
 from course_work.services.indexing_queue import make_room
 
+from ._limits import attachment_limits
 from ._names import LONGEST_NAME, folded, with_version
 from ._types import (
     ACCEPTED_EXTENSIONS,
@@ -193,7 +194,6 @@ class Attachments:
       storage       the attachment storage (a `Storage`)
       defer         `defer(func, *args)` runs `await func(*args)` after the
                     response is sent (FastAPI's `background_tasks.add_task`)
-      limits        the sizes no attachment may exceed (`AttachmentLimits`)
       now           the clock indexing work is made due by
     """
 
@@ -203,11 +203,9 @@ class Attachments:
         *,
         storage: Storage,
         defer: Callable[..., None],
-        limits: AttachmentLimits,
         now: Callable[[], datetime],
     ):
         self._session = session
-        self._limits = limits
         self._storage = storage
         self._defer = defer
         self._now = now
@@ -336,7 +334,8 @@ class Attachments:
         """
         await self._require_page(hub_id, page_id)
         filename = _valid_name(filename)
-        kind = _accepted(filename, data, self._limits)
+        # The limits in force now: a change holds for uploads after it.
+        kind = _accepted(filename, data, await attachment_limits(self._session))
         # Before the bytes are stored: a refused upload leaves nothing behind.
         if is_searchable(kind.content_type):
             await make_room(self._session, hub_id, author.id)

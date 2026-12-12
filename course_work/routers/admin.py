@@ -11,7 +11,6 @@ from sqlalchemy.orm import aliased
 
 from course_work.database import upkeep
 from course_work import archived_hubs, security_events
-from course_work.config import get_settings
 from course_work.deps import get_db, get_hub_or_404, get_model_giver, get_now, get_two_step_sign_in, require_admin
 from course_work.hub_administrators import (
     active_hub_administrator_exists,
@@ -33,6 +32,8 @@ from course_work.schemas import (
     IndexingOverviewHub,
     IndexingRebuildProgress,
     LinkLifetimesPublic,
+    AttachmentLimitsPublic,
+    IndexingSettingsPublic,
     ModelChoice,
     PeriodOfRestoringPublic,
     ProviderModelPublic,
@@ -58,6 +59,8 @@ from course_work.services.indexing import (
     indexing_by_hub,
     write_rebuild_work,
 )
+from course_work.services.attachments import AttachmentLimits, attachment_limits, set_attachment_limits
+from course_work.services.indexing_settings import IndexingTuning, indexing_tuning, set_indexing_tuning
 from course_work.services.link_lifetimes import LinkLifetimes, link_lifetimes, set_link_lifetimes
 from course_work.services.pages import restorable_days, set_restorable_days
 from course_work.services.question_records import kept_days, set_kept_days
@@ -98,11 +101,11 @@ async def indexing_overview(
     are delayed and why, how far a rebuild has come, whether the hub is without its embedding model, and how many
     versions wait for it.
     Numbers and causes only, nothing of a hub's content (ADR 0008); and whether a version has been delayed for longer
-    than the installation's setting since its save."""
+    than the wiki-wide setting since its save."""
     async with upkeep(session):
         by_hub = await indexing_by_hub(session)
     off = await switched_off(session)
-    notice_minutes = get_settings().indexing_delay_notice_minutes
+    notice_minutes = (await indexing_tuning(session)).delay_notice_minutes
     hubs = []
     for hub in await session.scalars(select(Hub).order_by(Hub.name, Hub.id)):
         indexing = by_hub.get(hub.id, HubIndexing())
@@ -479,3 +482,63 @@ async def change_link_lifetimes(
 async def _lifetimes_in_force(session: AsyncSession) -> LinkLifetimesPublic:
     lifetimes = await link_lifetimes(session)
     return LinkLifetimesPublic(invitation_hours=lifetimes.invitation_hours, reset_link_hours=lifetimes.reset_link_hours)
+
+
+@router.get("/admin/attachment-limits", response_model=AttachmentLimitsPublic)
+async def read_attachment_limits(
+    _: User = Depends(require_admin),
+    session: AsyncSession = Depends(get_db),
+) -> AttachmentLimitsPublic:
+    """The largest attachment and the largest an Office file may unpack to, in MB."""
+    return await _attachment_limits_in_force(session)
+
+
+@router.put("/admin/attachment-limits", response_model=AttachmentLimitsPublic)
+async def change_attachment_limits(
+    payload: AttachmentLimitsPublic,
+    current_user: User = Depends(require_admin),
+    session: AsyncSession = Depends(get_db),
+) -> AttachmentLimitsPublic:
+    """Sets the largest attachment (1 to 1024 MB) and the largest an Office file may unpack to (1 to 4096 MB).
+
+    They apply to uploads from now on: an attachment already uploaded stays as it is.
+    """
+    await set_attachment_limits(
+        session,
+        AttachmentLimits(payload.largest_attachment_mb, payload.largest_unpacked_attachment_mb),
+        by=current_user,
+    )
+    return await _attachment_limits_in_force(session)
+
+
+async def _attachment_limits_in_force(session: AsyncSession) -> AttachmentLimitsPublic:
+    limits = await attachment_limits(session)
+    return AttachmentLimitsPublic(
+        largest_attachment_mb=limits.largest_mb, largest_unpacked_attachment_mb=limits.largest_unpacked_mb
+    )
+
+
+@router.get("/admin/indexing-settings", response_model=IndexingSettingsPublic)
+async def read_indexing_settings(
+    _: User = Depends(require_admin),
+    session: AsyncSession = Depends(get_db),
+) -> IndexingSettingsPublic:
+    """After how many minutes a delayed version is noticed, how many versions of a hub may wait, and the passage size
+    and overlap in tokens."""
+    return IndexingSettingsPublic(**(await indexing_tuning(session)).__dict__)
+
+
+@router.put("/admin/indexing-settings", response_model=IndexingSettingsPublic)
+async def change_indexing_settings(
+    payload: IndexingSettingsPublic,
+    current_user: User = Depends(require_admin),
+    session: AsyncSession = Depends(get_db),
+) -> IndexingSettingsPublic:
+    """Sets after how many minutes a delayed version is noticed (1 to 1440), how many versions of a hub may wait (1 to
+    10000), and the passage size (100 to 1000 tokens) and overlap (0 to 500, smaller than the size).
+
+    The passage size and overlap apply to versions indexed from now on: passages already made stay, and nothing is
+    rebuilt.
+    """
+    await set_indexing_tuning(session, IndexingTuning(**payload.model_dump()), by=current_user)
+    return IndexingSettingsPublic(**(await indexing_tuning(session)).__dict__)

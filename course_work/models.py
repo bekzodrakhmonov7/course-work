@@ -134,6 +134,30 @@ class LinkLifetimes(Base):
     reset_link_hours: Mapped[int] = mapped_column(Integer)
 
 
+class AttachmentSizeLimits(Base):
+    """The largest attachment and the largest an Office file may unpack to, in MB, wiki-wide. One row at most, with id
+    1; none means they were never set."""
+
+    __tablename__ = "attachment_limits"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    largest_attachment_mb: Mapped[int] = mapped_column(Integer)
+    largest_unpacked_attachment_mb: Mapped[int] = mapped_column(Integer)
+
+
+class IndexingSettings(Base):
+    """After how many minutes a delayed version is noticed, how many versions of a hub may wait, and the passage size
+    and overlap in tokens, wiki-wide. One row at most, with id 1; none means they were never set."""
+
+    __tablename__ = "indexing_settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    delay_notice_minutes: Mapped[int] = mapped_column(Integer)
+    most_waiting_versions: Mapped[int] = mapped_column(Integer)
+    passage_size_tokens: Mapped[int] = mapped_column(Integer)
+    passage_overlap_tokens: Mapped[int] = mapped_column(Integer)
+
+
 class FailedSignIns(Base):
     """The failed sign-ins in a row for one email address, whether or not a user has it, and its lockout if any."""
 
@@ -1091,6 +1115,8 @@ class SecurityEventType(str, enum.Enum):
     restoring_period_set = "restoring_period_set"
     question_records_period_set = "question_records_period_set"
     link_lifetimes_set = "link_lifetimes_set"
+    attachment_limits_set = "attachment_limits_set"
+    indexing_settings_set = "indexing_settings_set"
     # A hub administrator reading the hub's question records.
     question_records_viewed = "question_records_viewed"
     # A hub administrator downloading the hub's question records.

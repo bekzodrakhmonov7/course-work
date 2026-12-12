@@ -1,24 +1,25 @@
-"""A hub has at most `max_waiting_indexing_jobs` versions waiting to be indexed (SR-12, spec "Limits that say why and
+"""A hub has at most `most_waiting_versions` versions waiting to be indexed (SR-12, spec "Limits that say why and
 until when").
 
 With that many waiting, a save of a page's text, a restore, a new page and an upload of a searchable type in the hub are
 refused before anything of them is stored, with no time to try again, and each is one `limit_refused` security event.
-What writes no indexing work is not refused, and once the worker has indexed some, saving works again. The limit is
-set to 2 here: the hub's first page and its first save fill it.
+What writes no indexing work is not refused, and once the worker has indexed some, saving works again. The limit is a
+wiki-wide setting, set to 2 here, as each test begins: the hub's first page and its first save fill it.
 """
 
-import pytest
-from pydantic import ValidationError
+from contextlib import asynccontextmanager
+
 from sqlalchemy import func, select
 
-from course_work.config import Settings, get_settings
 from course_work.models import AttachmentVersion, IndexingWork, Page, PageVersion
-from tests.api import WikiClient, run_the_worker, security_events, token_of, wiki_client
+from tests.api import WikiClient, run_the_worker, security_events, token_of
+from tests.api import wiki_client as any_wiki_client
 from tests.attachments import PNG
 from tests.content_scan import a_page_with_a_held_second_version, approve
 from tests.hubs import archive_and_bring_back, create_hub, hub_with_editor
 from tests.indexing import create_notes, empty_hub, save_notes
 from tests.pages import delete_and_restore
+from tests.wiki_wide_settings import setting_set
 
 PDF = b"%PDF-1.4\n|"
 REFUSAL = {
@@ -30,9 +31,12 @@ REFUSAL = {
 }
 
 
-@pytest.fixture(autouse=True)
-def _at_most_two(monkeypatch):
-    monkeypatch.setattr(get_settings(), "max_waiting_indexing_jobs", 2)
+@asynccontextmanager
+async def wiki_client(sessions):
+    """The wiki, a hub in it allowed at most 2 versions waiting."""
+    async with any_wiki_client(sessions) as client:
+        await setting_set(client, "/admin/indexing-settings", most_waiting_versions=2)
+        yield client
 
 
 async def _full_hub(client: WikiClient) -> tuple[dict, str, str]:
@@ -169,15 +173,3 @@ async def test_approving_a_held_version_and_bringing_a_page_or_the_hub_back_are_
         await archive_and_bring_back(hub)
 
         assert len(await security_events(client, type="limit_refused")) == 1
-
-
-def test_a_hub_may_have_100_versions_waiting_when_the_setting_is_unset():
-    assert Settings(_env_file=None).max_waiting_indexing_jobs == 100
-
-
-@pytest.mark.parametrize("value", ["0", "-1", "1.5", "many", ""])
-def test_the_wiki_refuses_to_start_when_the_waiting_limit_is_not_a_whole_number_above_zero(monkeypatch, value):
-    monkeypatch.setenv("WIKI_MAX_WAITING_INDEXING_JOBS", value)
-
-    with pytest.raises(ValidationError, match="max_waiting_indexing_jobs"):
-        Settings(_env_file=None)

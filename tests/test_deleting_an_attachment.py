@@ -10,7 +10,7 @@ import pytest
 from fastapi import Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from course_work.deps import attachment_limits, get_attachments, get_db
+from course_work.deps import get_attachments, get_db
 from course_work.services.attachments import Attachments
 from tests.api import WikiClient, auth_header, run_the_worker
 from tests.fakes import Deferred
@@ -57,7 +57,6 @@ def _holding_back_deferred_work(client: WikiClient) -> Deferred:
             session,
             storage=client.storage,
             defer=deferred,
-            limits=attachment_limits(),
             now=client.clock,
         )
 

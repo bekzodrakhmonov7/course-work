@@ -837,7 +837,7 @@ export interface paths {
          *     are delayed and why, how far a rebuild has come, whether the hub is without its embedding model, and how many
          *     versions wait for it.
          *     Numbers and causes only, nothing of a hub's content (ADR 0008); and whether a version has been delayed for longer
-         *     than the installation's setting since its save.
+         *     than the wiki-wide setting since its save.
          */
         get: operations["indexing_overview_admin_indexing_get"];
         put?: never;
@@ -1144,6 +1144,61 @@ export interface paths {
          *     They apply to links sent from now on, an invitation sent again included: a link sent before keeps its expiry.
          */
         put: operations["change_link_lifetimes_admin_link_lifetimes_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/attachment-limits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Attachment Limits
+         * @description The largest attachment and the largest an Office file may unpack to, in MB.
+         */
+        get: operations["read_attachment_limits_admin_attachment_limits_get"];
+        /**
+         * Change Attachment Limits
+         * @description Sets the largest attachment (1 to 1024 MB) and the largest an Office file may unpack to (1 to 4096 MB).
+         *
+         *     They apply to uploads from now on: an attachment already uploaded stays as it is.
+         */
+        put: operations["change_attachment_limits_admin_attachment_limits_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/indexing-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Indexing Settings
+         * @description After how many minutes a delayed version is noticed, how many versions of a hub may wait, and the passage size
+         *     and overlap in tokens.
+         */
+        get: operations["read_indexing_settings_admin_indexing_settings_get"];
+        /**
+         * Change Indexing Settings
+         * @description Sets after how many minutes a delayed version is noticed (1 to 1440), how many versions of a hub may wait (1 to
+         *     10000), and the passage size (100 to 1000 tokens) and overlap (0 to 500, smaller than the size).
+         *
+         *     The passage size and overlap apply to versions indexed from now on: passages already made stay, and nothing is
+         *     rebuilt.
+         */
+        put: operations["change_indexing_settings_admin_indexing_settings_put"];
         post?: never;
         delete?: never;
         options?: never;
@@ -1664,6 +1719,17 @@ export interface components {
             name: string;
             /** Installation Default */
             installation_default: boolean;
+        };
+        /**
+         * AttachmentLimitsPublic
+         * @description The sizes no attachment uploaded from now on may exceed, as system administrators read and set them: the largest
+         *     attachment 1 to 1024 whole MB, the largest an Office file may unpack to 1 to 4096.
+         */
+        AttachmentLimitsPublic: {
+            /** Largest Attachment Mb */
+            largest_attachment_mb: number;
+            /** Largest Unpacked Attachment Mb */
+            largest_unpacked_attachment_mb: number;
         };
         /** AttachmentPublic */
         AttachmentPublic: {
@@ -2414,6 +2480,22 @@ export interface components {
             left: number;
         };
         /**
+         * IndexingSettingsPublic
+         * @description How indexing is tuned, as system administrators read and set it: after how many minutes a delayed version is
+         *     noticed (1 to 1440), how many versions of a hub may wait (1 to 10000), and the passage size (100 to 1000 tokens) and
+         *     overlap (0 to 500 tokens, smaller than the size).
+         */
+        IndexingSettingsPublic: {
+            /** Delay Notice Minutes */
+            delay_notice_minutes: number;
+            /** Most Waiting Versions */
+            most_waiting_versions: number;
+            /** Passage Size Tokens */
+            passage_size_tokens: number;
+            /** Passage Overlap Tokens */
+            passage_overlap_tokens: number;
+        };
+        /**
          * InvitationAccept
          * @description What the invited person sends: the token from the link, their name and the password they chose.
          */
@@ -3094,7 +3176,7 @@ export interface components {
          *     `course_work.security_events`.
          * @enum {string}
          */
-        SecurityEventType: "provider_switched_off" | "provider_switched_on" | "provider_error" | "sign_in_succeeded" | "sign_in_failed" | "lockout_started" | "unlock_link_sent" | "unlock_link_used" | "authenticator_set_up" | "authenticator_moved" | "authenticator_turned_off" | "authenticator_reset" | "recovery_code_used" | "recovery_codes_renewed" | "remembered_browsers_forgotten" | "two_step_sign_in_requirement_set" | "remembered_browsers_period_set" | "invitation_sent" | "invitation_resent" | "invitation_revoked" | "invitation_accepted" | "password_reset_link_sent" | "password_reset" | "password_changed" | "account_changed" | "account_pseudonymised" | "personal_data_exported" | "global_role_changed" | "hub_created" | "hub_archived" | "hub_brought_back" | "hub_role_given" | "member_removed" | "hub_model_changed" | "hub_access_refused" | "access_refused" | "content_flagged" | "held_version_approved" | "held_version_rejected" | "restoring_period_set" | "question_records_period_set" | "link_lifetimes_set" | "question_records_viewed" | "question_records_exported" | "gap_report_viewed" | "security_events_viewed" | "usage_viewed" | "attachment_downloaded" | "limit_refused" | "data_key_added" | "stored_data_re_encrypted";
+        SecurityEventType: "provider_switched_off" | "provider_switched_on" | "provider_error" | "sign_in_succeeded" | "sign_in_failed" | "lockout_started" | "unlock_link_sent" | "unlock_link_used" | "authenticator_set_up" | "authenticator_moved" | "authenticator_turned_off" | "authenticator_reset" | "recovery_code_used" | "recovery_codes_renewed" | "remembered_browsers_forgotten" | "two_step_sign_in_requirement_set" | "remembered_browsers_period_set" | "invitation_sent" | "invitation_resent" | "invitation_revoked" | "invitation_accepted" | "password_reset_link_sent" | "password_reset" | "password_changed" | "account_changed" | "account_pseudonymised" | "personal_data_exported" | "global_role_changed" | "hub_created" | "hub_archived" | "hub_brought_back" | "hub_role_given" | "member_removed" | "hub_model_changed" | "hub_access_refused" | "access_refused" | "content_flagged" | "held_version_approved" | "held_version_rejected" | "restoring_period_set" | "question_records_period_set" | "link_lifetimes_set" | "attachment_limits_set" | "indexing_settings_set" | "question_records_viewed" | "question_records_exported" | "gap_report_viewed" | "security_events_viewed" | "usage_viewed" | "attachment_downloaded" | "limit_refused" | "data_key_added" | "stored_data_re_encrypted";
         /**
          * SecurityEventsPage
          * @description A page of the security events, newest first; `pages` is 0 when there are none.
@@ -5188,6 +5270,112 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LinkLifetimesPublic"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_attachment_limits_admin_attachment_limits_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AttachmentLimitsPublic"];
+                };
+            };
+        };
+    };
+    change_attachment_limits_admin_attachment_limits_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AttachmentLimitsPublic"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AttachmentLimitsPublic"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_indexing_settings_admin_indexing_settings_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IndexingSettingsPublic"];
+                };
+            };
+        };
+    };
+    change_indexing_settings_admin_indexing_settings_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IndexingSettingsPublic"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IndexingSettingsPublic"];
                 };
             };
             /** @description Validation Error */

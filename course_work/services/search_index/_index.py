@@ -33,6 +33,8 @@ from course_work.services.attachments import is_searchable
 from course_work.services.content_scan import Fragment, ask_the_model, not_approved, scan
 from course_work.settings_for_tests import NONE, SettingsForTests
 
+from course_work.services.indexing_settings import PassageSize, indexing_tuning
+
 from ._extractor import ExtractionError
 from ._ranking import Found, Passage, joined_by_place, nearest_passages, passages_holding_words
 from ._vectors import pad_vector
@@ -158,8 +160,8 @@ class SearchIndex:
 
     Dependencies, handed in once:
       session_factory  opens a database session
-      extractor        `.html(html)` and `.file(bytes, content_type, filename)`
-                       return passage texts and raise ExtractionError
+      extractor        `.html(html, passage_size)` and `.file(bytes, content_type, filename, passage_size)`
+                       return passage texts of the `PassageSize` given and raise ExtractionError
       model_giver      the module that gives a model: asked for the hub's embedding model and its answering model,
                        which makes the scan, immediately before each request to them
       storage          the attachment storage (`.download_file(path)`)
@@ -487,12 +489,14 @@ class SearchIndex:
         if version is None or page is None:
             return None
         content = version.content
+        # The passage size in force when the version is indexed: a change holds for versions indexed after it.
+        size = (await indexing_tuning(session)).passage_size
         return _Loaded(
             page.id,
             page.id,
             page.hub_id,
             version.version_number,
-            lambda: self._extract(UNREADABLE_PAGE, self._extractor.html, content),
+            lambda: self._extract(UNREADABLE_PAGE, self._extractor.html, content, size),
         )
 
     async def _load_attachment_version(self, session: AsyncSession, version_id: UUID) -> _Loaded | None:
@@ -502,19 +506,20 @@ class SearchIndex:
         if version is None or attachment is None or page is None:
             return None
         path, content_type, filename = version.storage_path, version.content_type, attachment.filename
+        size = (await indexing_tuning(session)).passage_size
 
         async def read() -> list[str]:
             # A type that is not searchable (the table of attachment types says which) gives no passages.
-            return await self._read_file(path, content_type, filename) if is_searchable(content_type) else []
+            return await self._read_file(path, content_type, filename, size) if is_searchable(content_type) else []
 
         return _Loaded(attachment.id, page.id, page.hub_id, version.version_number, read)
 
-    async def _read_file(self, path: str, content_type: str, filename: str) -> list[str]:
+    async def _read_file(self, path: str, content_type: str, filename: str, size: PassageSize) -> list[str]:
         try:
             data = await self._storage.download_file(path)
         except Exception as exc:
             raise _SyncFailed(f"download failed ({type(exc).__name__})") from exc
-        texts = await self._extract(UNREADABLE_FILE, self._extractor.file, data, content_type, filename)
+        texts = await self._extract(UNREADABLE_FILE, self._extractor.file, data, content_type, filename, size)
         if not texts:
             # A file of a searchable type that holds no text cannot be indexed, as a damaged one cannot.
             raise _SyncFailed(NO_TEXT_IN_FILE, permanent=True)

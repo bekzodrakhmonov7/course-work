@@ -1882,7 +1882,7 @@
           "admin"
         ],
         "summary": "Indexing Overview",
-        "description": "The indexing overview: for every hub, in the order of the hub directory, how many versions wait, how many\nare delayed and why, how far a rebuild has come, whether the hub is without its embedding model, and how many\nversions wait for it.\nNumbers and causes only, nothing of a hub's content (ADR 0008); and whether a version has been delayed for longer\nthan the installation's setting since its save.",
+        "description": "The indexing overview: for every hub, in the order of the hub directory, how many versions wait, how many\nare delayed and why, how far a rebuild has come, whether the hub is without its embedding model, and how many\nversions wait for it.\nNumbers and causes only, nothing of a hub's content (ADR 0008); and whether a version has been delayed for longer\nthan the wiki-wide setting since its save.",
         "operationId": "indexing_overview_admin_indexing_get",
         "responses": {
           "200": {
@@ -2474,6 +2474,130 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/LinkLifetimesPublic"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/attachment-limits": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Read Attachment Limits",
+        "description": "The largest attachment and the largest an Office file may unpack to, in MB.",
+        "operationId": "read_attachment_limits_admin_attachment_limits_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttachmentLimitsPublic"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Change Attachment Limits",
+        "description": "Sets the largest attachment (1 to 1024 MB) and the largest an Office file may unpack to (1 to 4096 MB).\n\nThey apply to uploads from now on: an attachment already uploaded stays as it is.",
+        "operationId": "change_attachment_limits_admin_attachment_limits_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AttachmentLimitsPublic"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttachmentLimitsPublic"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/indexing-settings": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Read Indexing Settings",
+        "description": "After how many minutes a delayed version is noticed, how many versions of a hub may wait, and the passage size\nand overlap in tokens.",
+        "operationId": "read_indexing_settings_admin_indexing_settings_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IndexingSettingsPublic"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Change Indexing Settings",
+        "description": "Sets after how many minutes a delayed version is noticed (1 to 1440), how many versions of a hub may wait (1 to\n10000), and the passage size (100 to 1000 tokens) and overlap (0 to 500, smaller than the size).\n\nThe passage size and overlap apply to versions indexed from now on: passages already made stay, and nothing is\nrebuilt.",
+        "operationId": "change_indexing_settings_admin_indexing_settings_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IndexingSettingsPublic"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IndexingSettingsPublic"
                 }
               }
             }
@@ -4039,6 +4163,29 @@
         ],
         "title": "AnsweringModel",
         "description": "A hub's answering model, named as the model in use: whether the hub follows the installation's default, which\na change of the configuration's default then changes, or chose it by name, which stays."
+      },
+      "AttachmentLimitsPublic": {
+        "properties": {
+          "largest_attachment_mb": {
+            "type": "integer",
+            "maximum": 1024.0,
+            "minimum": 1.0,
+            "title": "Largest Attachment Mb"
+          },
+          "largest_unpacked_attachment_mb": {
+            "type": "integer",
+            "maximum": 4096.0,
+            "minimum": 1.0,
+            "title": "Largest Unpacked Attachment Mb"
+          }
+        },
+        "type": "object",
+        "required": [
+          "largest_attachment_mb",
+          "largest_unpacked_attachment_mb"
+        ],
+        "title": "AttachmentLimitsPublic",
+        "description": "The sizes no attachment uploaded from now on may exceed, as system administrators read and set them: the largest\nattachment 1 to 1024 whole MB, the largest an Office file may unpack to 1 to 4096."
       },
       "AttachmentPublic": {
         "properties": {
@@ -5822,6 +5969,43 @@
         ],
         "title": "IndexingRebuildProgress"
       },
+      "IndexingSettingsPublic": {
+        "properties": {
+          "delay_notice_minutes": {
+            "type": "integer",
+            "maximum": 1440.0,
+            "minimum": 1.0,
+            "title": "Delay Notice Minutes"
+          },
+          "most_waiting_versions": {
+            "type": "integer",
+            "maximum": 10000.0,
+            "minimum": 1.0,
+            "title": "Most Waiting Versions"
+          },
+          "passage_size_tokens": {
+            "type": "integer",
+            "maximum": 1000.0,
+            "minimum": 100.0,
+            "title": "Passage Size Tokens"
+          },
+          "passage_overlap_tokens": {
+            "type": "integer",
+            "maximum": 500.0,
+            "minimum": 0.0,
+            "title": "Passage Overlap Tokens"
+          }
+        },
+        "type": "object",
+        "required": [
+          "delay_notice_minutes",
+          "most_waiting_versions",
+          "passage_size_tokens",
+          "passage_overlap_tokens"
+        ],
+        "title": "IndexingSettingsPublic",
+        "description": "How indexing is tuned, as system administrators read and set it: after how many minutes a delayed version is\nnoticed (1 to 1440), how many versions of a hub may wait (1 to 10000), and the passage size (100 to 1000 tokens) and\noverlap (0 to 500 tokens, smaller than the size)."
+      },
       "InvitationAccept": {
         "properties": {
           "token": {
@@ -7585,6 +7769,8 @@
           "restoring_period_set",
           "question_records_period_set",
           "link_lifetimes_set",
+          "attachment_limits_set",
+          "indexing_settings_set",
           "question_records_viewed",
           "question_records_exported",
           "gap_report_viewed",

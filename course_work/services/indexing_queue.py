@@ -1,5 +1,5 @@
-"""The most indexing work one hub may have waiting (SR-12): with `max_waiting_indexing_jobs` versions of a hub waiting
-to be indexed, an act that would write more for the hub is refused before anything of it is stored.
+"""The most indexing work one hub may have waiting (SR-12): with `most_waiting_versions` versions of a hub waiting to
+be indexed (a wiki-wide setting), an act that would write more for the hub is refused before anything of it is stored.
 
 Waiting is queued or in a worker's hands, a version whose attempts did not succeed and that waits out its pause
 included. A held version is not: it has passed the worker and waits for a hub administrator. Nor is a rebuild, which a
@@ -13,8 +13,8 @@ from uuid import UUID
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from course_work.config import get_settings
 from course_work.models import Attachment, AttachmentVersion, IndexingWork, Page, PageVersion, WorkState
+from course_work.services.indexing_settings import indexing_tuning
 
 
 class IndexingQueueFull(Exception):
@@ -47,7 +47,7 @@ async def waiting_in_hub(session: AsyncSession, hub_id: UUID) -> int:
 async def make_room(session: AsyncSession, hub_id: UUID, by_id: UUID) -> None:
     """Raise `IndexingQueueFull` if the hub already has as many versions waiting to be indexed as it may have. Call
     before anything of the act is stored. Two acts at once may each find room for one more."""
-    most = get_settings().max_waiting_indexing_jobs
+    most = (await indexing_tuning(session)).most_waiting_versions
     waiting = await waiting_in_hub(session, hub_id)
     if waiting >= most:
         raise IndexingQueueFull(hub_id, by_id, waiting, most)

@@ -1439,7 +1439,7 @@ def test_the_extractor_has_a_reading_for_every_searchable_attachment_type_and_no
     from course_work.services.search_index import _extractor
 
     # Docling stands aside: every file it is handed reads as one passage.
-    monkeypatch.setattr(_extractor, "_convert_and_chunk", lambda content, suffix, what: ["read"])
+    monkeypatch.setattr(_extractor, "_convert_and_chunk", lambda content, suffix, what, size: ["read"])
     extractor = DoclingExtractor()
 
     for kind in ATTACHMENT_TYPES:

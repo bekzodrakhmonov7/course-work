@@ -40,6 +40,8 @@ import type {
   InvitationListed,
   InvitationPublic,
   LinkLifetimes,
+  AttachmentLimits,
+  IndexingSettings,
   Me,
   MyHubRole,
   NeedsAttentionEntry,
@@ -302,6 +304,19 @@ export interface ApiClient {
     get(): Promise<LinkLifetimes>;
     /** Sets both, for links sent from now on. Resolves with the lifetimes as they are now. */
     set(lifetimes: LinkLifetimes): Promise<LinkLifetimes>;
+  };
+  attachmentLimits: {
+    /** The largest attachment and the largest an Office file may unpack to, in MB, for system administrators only. */
+    get(): Promise<AttachmentLimits>;
+    /** Sets both, for uploads from now on. Resolves with the limits as they are now. */
+    set(limits: AttachmentLimits): Promise<AttachmentLimits>;
+  };
+  indexingSettings: {
+    /** When a delay is noticed, how many versions a hub may have waiting, and the passage size and overlap, for system
+     * administrators only. */
+    get(): Promise<IndexingSettings>;
+    /** Sets them; the passage size for versions indexed from now on. Resolves with the settings as they are now. */
+    set(settings: IndexingSettings): Promise<IndexingSettings>;
   };
   securityEvents: {
     /** The security events, newest first, 50 a page, filtered; for system administrators only. */
@@ -646,6 +661,15 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
           method: "PUT",
           body: json({ invitation_hours, reset_link_hours }),
         }),
+    },
+    attachmentLimits: {
+      get: () => request<AttachmentLimits>("/admin/attachment-limits"),
+      set: (limits) => request<AttachmentLimits>("/admin/attachment-limits", { method: "PUT", body: json(limits) }),
+    },
+    indexingSettings: {
+      get: () => request<IndexingSettings>("/admin/indexing-settings"),
+      set: (settings) =>
+        request<IndexingSettings>("/admin/indexing-settings", { method: "PUT", body: json(settings) }),
     },
     securityEvents: {
       list: (filters = {}) => {

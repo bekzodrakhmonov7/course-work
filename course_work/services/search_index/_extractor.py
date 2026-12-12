@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from course_work.config import get_settings
+from course_work.services.indexing_settings import PassageSize
 
 
 class ExtractionError(Exception):
@@ -21,7 +22,8 @@ class ExtractionError(Exception):
 
 # Lazy imports (expensive to create; cached below)
 _converter: Any = None
-_chunker: Any = None
+# By passage size in tokens.
+_chunkers: dict[int, Any] = {}
 
 
 def _get_converter() -> Any:
@@ -47,9 +49,8 @@ def _get_converter() -> Any:
     return _converter
 
 
-def _get_chunker() -> Any:
-    global _chunker
-    if _chunker is None:
+def _get_chunker(tokens: int) -> Any:
+    if tokens not in _chunkers:
         from docling_core.transforms.chunker import HybridChunker
         from docling_core.transforms.chunker.tokenizer.huggingface import HuggingFaceTokenizer
         from huggingface_hub import constants
@@ -62,11 +63,11 @@ def _get_chunker() -> Any:
         # installation and is read offline.
         tokenizer = HuggingFaceTokenizer.from_pretrained(
             model_name=settings.ai_chunk_tokenizer,
-            max_tokens=settings.ai_chunk_size,
+            max_tokens=tokens,
             local_files_only=True,
         )
-        _chunker = HybridChunker(tokenizer=tokenizer)
-    return _chunker
+        _chunkers[tokens] = HybridChunker(tokenizer=tokenizer)
+    return _chunkers[tokens]
 
 
 def _docling_convert(path: Path) -> Any:
@@ -76,22 +77,20 @@ def _docling_convert(path: Path) -> Any:
     return result.document
 
 
-def _chunk_document(doc: Any) -> list[str]:
+def _chunk_document(doc: Any, size: PassageSize) -> list[str]:
     """Run HybridChunker on a DoclingDocument and return chunk texts."""
-    chunker = _get_chunker()
+    chunker = _get_chunker(size.tokens)
     chunks = [chunk.text for chunk in chunker.chunk(doc) if chunk.text]
-    return _apply_overlap(chunks)
+    return _apply_overlap(chunks, size.overlap)
 
 
-def _apply_overlap(chunks: list[str]) -> list[str]:
+def _apply_overlap(chunks: list[str], overlap: int) -> list[str]:
     """Add overlap between adjacent chunks by prepending the tail of the previous chunk.
 
     HybridChunker doesn't support overlap natively, so we post-process:
     for each chunk after the first, prepend the last `overlap` characters
     of the previous chunk (approximating token overlap as char overlap).
     """
-    settings = get_settings()
-    overlap = settings.ai_chunk_overlap
     if overlap <= 0 or len(chunks) < 2:
         return chunks
     # Convert token overlap to approximate char overlap (~4 chars/token)
@@ -122,18 +121,18 @@ def _cleanup(path: Path) -> None:
         pass
 
 
-def _convert_and_chunk(content: bytes | str, suffix: str, what: str) -> list[str]:
+def _convert_and_chunk(content: bytes | str, suffix: str, what: str, size: PassageSize) -> list[str]:
     """Run Docling over `content` as a temp file; any Docling failure becomes ExtractionError."""
     # A model that is not in place is the wiki's failure, not the content's: raised as itself, the version waits
     # and is tried again (ADR 0013).
-    _get_chunker()
+    _get_chunker(size.tokens)
     if suffix == ".pdf":
         from docling.datamodel.base_models import InputFormat
 
         _get_converter().initialize_pipeline(InputFormat.PDF)
     path = _write_temp(content, suffix)
     try:
-        return _chunk_document(_docling_convert(path))
+        return _chunk_document(_docling_convert(path), size)
     except Exception as exc:
         raise ExtractionError(f"Docling could not read {what}: {type(exc).__name__}") from exc
     finally:
@@ -163,21 +162,23 @@ _READ_AS_TEXT = {"application/json", "application/x-yaml"}
 class DoclingExtractor:
     """The production extractor: Docling conversion followed by HybridChunker."""
 
-    def html(self, html: str) -> list[str]:
-        """Passage texts for a page's Tiptap HTML. The page's title is never part of them."""
+    def html(self, html: str, size: PassageSize = PassageSize()) -> list[str]:
+        """Passage texts for a page's Tiptap HTML, of `size`. The page's title is never part of them."""
         # Wrap in a minimal HTML skeleton so Docling treats it as a valid document
         full_html = f"<!DOCTYPE html><html><head><meta charset='utf-8'></head><body>{html}</body></html>"
-        return _convert_and_chunk(full_html, ".html", "page HTML")
+        return _convert_and_chunk(full_html, ".html", "page HTML", size)
 
-    def file(self, content: bytes, content_type: str, filename: str = "") -> list[str]:
-        """Passage texts for an attachment's bytes, of a type there is a reading for."""
+    def file(
+        self, content: bytes, content_type: str, filename: str = "", size: PassageSize = PassageSize()
+    ) -> list[str]:
+        """Passage texts for an attachment's bytes, of a type there is a reading for, of `size`."""
         content_type = content_type.lower().split(";")[0].strip()
         what = filename or "attachment"
 
         if content_type in _READ_AS_TEXT:
-            return _convert_and_chunk(content.decode("utf-8", errors="replace"), ".txt", what)
+            return _convert_and_chunk(content.decode("utf-8", errors="replace"), ".txt", what, size)
 
         suffix = _SUFFIX_FOR_BYTES.get(content_type)
         if suffix is None:
             raise ExtractionError(f"No reading for {what} ({content_type})")
-        return _convert_and_chunk(content, suffix, what)
+        return _convert_and_chunk(content, suffix, what, size)

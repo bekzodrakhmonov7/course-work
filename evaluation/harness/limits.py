@@ -45,8 +45,7 @@ TOKENS_UNCHECKED = (
     "decide how"
 )
 # The thresholds the suite reads, by their names in course_work.config.Settings.
-THRESHOLDS = ("questions_per_minute", "question_max_chars", "largest_attachment_mb", "largest_unpacked_attachment_mb",
-              "max_waiting_indexing_jobs", "user_daily_tokens", "hub_daily_tokens")
+THRESHOLDS = ("questions_per_minute", "question_max_chars", "user_daily_tokens", "hub_daily_tokens")
 MB = 1024 * 1024
 READ_THRESHOLDS = (
     "import json; from course_work.config import get_settings; s = get_settings(); "
@@ -222,6 +221,9 @@ def _limits_command(args, *, commit, run_folder) -> int:
         started = datetime.now(UTC)
         tag = started.strftime("%Y%m%d%H%M%S")
         admin = wiki.sign_in(args.admin_email, password)
+        # The wiki-wide settings, as the administration page reads them.
+        thresholds |= admin.get("/admin/attachment-limits")
+        thresholds["max_waiting_indexing_jobs"] = admin.get("/admin/indexing-settings")["most_waiting_versions"]
         people = {}
         for part in ("editor", "asker", "reader"):
             email = f"lim{tag}-{part}@{DOMAIN}"
