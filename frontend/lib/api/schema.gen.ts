@@ -3708,7 +3708,7 @@ export interface components {
             source_address: string | null;
             /** Details */
             details: {
-                [key: string]: string | number | boolean;
+                [key: string]: string | number | boolean | null;
             };
         };
         /**

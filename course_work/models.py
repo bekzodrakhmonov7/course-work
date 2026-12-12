@@ -359,10 +359,8 @@ class TwoStepSignInSettings(Base):
     __tablename__ = "two_step_sign_in_settings"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
-    # The two-step sign-in requirement, kept as text.
-    requirement: Mapped[TwoStepSignInRequirement] = mapped_column(
-        Enum(TwoStepSignInRequirement, native_enum=False, length=16)
-    )
+    # Whether two-step sign-in is required of every user: the requirement `required`, or `optional`.
+    required: Mapped[bool] = mapped_column(Boolean, server_default="false")
     # For how many days a browser is remembered; empty while remembering is switched off.
     remembered_browser_days: Mapped[int | None] = mapped_column(Integer, server_default=str(REMEMBERED_BROWSER_DAYS))
 

@@ -1310,8 +1310,9 @@ class SecurityEventPublic(Schema):
     hub: SecurityEventHub | None
     outcome: SecurityEventOutcome
     source_address: str | None
-    # Short values of the event's type, never text a user wrote nor None; a time or an id as text.
-    details: dict[str, str | int | float | bool]
+    # Short values of the event's type, never text a user wrote; a time or an id as text. None only as the old or new
+    # value of a setting: not set, or switched off.
+    details: dict[str, str | int | float | bool | None]
 
 
 class SecurityEventsPage(Schema):

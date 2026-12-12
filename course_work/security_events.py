@@ -34,7 +34,6 @@ from course_work.models import (
     ModelPolicy,
     QuestionEnd,
     SecurityEvent,
-    TwoStepSignInRequirement,
     User,
 )
 from course_work.models import SecurityEventObject as ObjectType
@@ -89,11 +88,14 @@ class Name:
     class of a refusal. Given as a str."""
 
 
+_CHANGED = ("_before", "_after")
+
+
 def changed(**types: type) -> dict[str, type]:
     """The details of a change of wiki-wide settings (`course_work.services.wiki_wide_settings`): the old and new value
-    of each one changed, `<name>_before` and `<name>_after`, each of its type; a secret's as "set" or "not set", a
-    `Name`."""
-    return {f"{name}_{when}": kind for name, kind in types.items() for when in ("before", "after")}
+    of each one changed, `<name>_before` and `<name>_after`, each of its type or None, kept as such: a value not set,
+    or switched off; a secret's as "set" or "not set", a `Name`."""
+    return {f"{name}{when}": kind for name, kind in types.items() for when in _CHANGED}
 
 
 _VERSION = {"version_number": int, "page_id": UUID, "attachment_id": UUID}
@@ -124,8 +126,9 @@ DETAILS: dict[EventType, dict[str, type]] = {
     EventType.recovery_code_used: {"left": int},
     EventType.recovery_codes_renewed: {},
     EventType.remembered_browsers_forgotten: {},
-    EventType.two_step_sign_in_requirement_set: {"requirement": TwoStepSignInRequirement},
-    EventType.remembered_browsers_period_set: {"days": int, "switched_off": Flag},
+    EventType.two_step_sign_in_requirement_set: changed(required=bool),
+    # None after: remembering switched off.
+    EventType.remembered_browsers_period_set: changed(remembered_browser_days=int),
     EventType.invitation_sent: {"role": GlobalRole},
     EventType.invitation_resent: {},
     EventType.invitation_revoked: {},
@@ -271,7 +274,7 @@ async def record(
     `target` is what the event is about: a provider, or a kind of object and its id (a provider's name for a provider).
     `actor_email` is the email address given by someone without an account; with `actor`, it is not kept. An event
     `by_operator` is the operator's, done on the server: it takes neither `actor` nor `actor_email`. A detail
-    given as None is left out. Raises TypeError or ValueError for details outside the type's closed set, or a target
+    given as None is left out, unless it is an old or new value of a setting. Raises TypeError or ValueError for details outside the type's closed set, or a target
     that is not a provider or an id.
     """
     if by_operator and (actor or actor_email):
@@ -326,6 +329,9 @@ def _details(event_type: EventType, details: dict[str, Any]) -> dict[str, Any]:
         if name not in allowed:
             raise ValueError(f"{name!r} is not a detail of {event_type.value}")
         if value is None:
+            # An old or new value of a setting that is None is a value; any other detail given as None is left out.
+            if name.endswith(_CHANGED):
+                kept[name] = None
             continue
         expected = allowed[name]
         if expected is Flag:

@@ -79,10 +79,13 @@ async def test_a_system_administrator_with_an_authenticator_sets_required_and_on
     assert changed.json() == {"requirement": "required", "remembered_browser_days": 7}
     assert (await client.get(SETTINGS, headers=other)).json() == {"requirement": "required", "remembered_browser_days": 7}
     [recorded] = await _requirement_events(client)
-    assert recorded == ("root@example.com", {"requirement": "required"})
+    assert recorded == ("root@example.com", {"required_before": False, "required_after": True})
     # Any system administrator may relax it, with or without an authenticator.
     assert (await set_requirement(client, other, "optional")).json() == {"requirement": "optional", "remembered_browser_days": 7}
-    assert (await _requirement_events(client))[0] == ("other@example.com", {"requirement": "optional"})
+    assert (await _requirement_events(client))[0] == (
+        "other@example.com",
+        {"required_before": True, "required_after": False},
+    )
 
 
 # The set-up session

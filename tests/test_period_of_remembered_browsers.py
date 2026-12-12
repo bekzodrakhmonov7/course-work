@@ -37,7 +37,10 @@ async def test_the_period_is_7_days_on_a_fresh_database_and_only_a_system_admini
     assert changed.json() == {"requirement": "optional", "remembered_browser_days": 3}
     assert (await client.get(SETTINGS, headers=root)).json() == changed.json()
     [recorded] = await security_events(client, type="remembered_browsers_period_set")
-    assert (recorded["actor"]["email"], recorded["details"]) == ("root@example.com", {"days": 3})
+    assert (recorded["actor"]["email"], recorded["details"]) == (
+        "root@example.com",
+        {"remembered_browser_days_before": 7, "remembered_browser_days_after": 3},
+    )
     for days in (1, 30):
         assert (await set_period(client, root, days)).json()["remembered_browser_days"] == days
 
@@ -103,7 +106,10 @@ async def test_with_remembering_off_every_token_is_refused_and_a_right_code_with
     assert (await set_period(client, root, None)).status_code == 200
 
     recorded = (await security_events(client, type="remembered_browsers_period_set"))[0]
-    assert (recorded["actor"]["email"], recorded["details"]) == ("root@example.com", {"switched_off": True})
+    assert (recorded["actor"]["email"], recorded["details"]) == (
+        "root@example.com",
+        {"remembered_browser_days_before": 7, "remembered_browser_days_after": None},
+    )
     assert (await sign_in_from_browser(client, "nina@example.com", browser=token)).json() == code_needed(None)
     with_code = await sign_in_from_browser(client, "nina@example.com", code=code_of(client, secret), remember=True, browser=token)
     assert with_code.status_code == 200, with_code.text
