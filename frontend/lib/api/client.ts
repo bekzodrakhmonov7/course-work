@@ -40,6 +40,9 @@ import type {
   InvitationListed,
   InvitationPublic,
   LinkLifetimes,
+  MailSettings,
+  MailSettingsChange,
+  MailTestOutcome,
   Me,
   MyHubRole,
   NeedsAttentionEntry,
@@ -302,6 +305,14 @@ export interface ApiClient {
     get(): Promise<LinkLifetimes>;
     /** Sets both, for links sent from now on. Resolves with the lifetimes as they are now. */
     set(lifetimes: LinkLifetimes): Promise<LinkLifetimes>;
+  };
+  mailSettings: {
+    /** The mail server in force, for system administrators only; of the password only whether it is set. */
+    get(): Promise<MailSettings>;
+    /** Sets it, from the next mail sent: the password is set when given, cleared when null, kept when left out. */
+    set(change: MailSettingsChange): Promise<MailSettings>;
+    /** Sends a test mail to the caller's own address; resolves with whether the mail server took it. */
+    sendTestMail(): Promise<MailTestOutcome>;
   };
   securityEvents: {
     /** The security events, newest first, 50 a page, filtered; for system administrators only. */
@@ -646,6 +657,11 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
           method: "PUT",
           body: json({ invitation_hours, reset_link_hours }),
         }),
+    },
+    mailSettings: {
+      get: () => request<MailSettings>("/admin/mail"),
+      set: (change) => request<MailSettings>("/admin/mail", { method: "PUT", body: json(change) }),
+      sendTestMail: () => request<MailTestOutcome>("/admin/mail/test-mail", { method: "POST" }),
     },
     securityEvents: {
       list: (filters = {}) => {

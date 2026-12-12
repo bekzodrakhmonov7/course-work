@@ -3907,6 +3907,90 @@
         }
       }
     },
+    "/admin/mail": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Read Mail Settings",
+        "description": "The mail server in force; of its password only whether one is set.",
+        "operationId": "read_mail_settings_admin_mail_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MailSettingsPublic"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Change Mail Settings",
+        "description": "Sets the mail server, from the next mail sent. The password is set when given, cleared when given as null, and\nkept when left out.",
+        "operationId": "change_mail_settings_admin_mail_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MailSettingsChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MailSettingsPublic"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/mail/test-mail": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Send Test Mail",
+        "description": "Sends a test mail to the caller's own address through the mail server in force, and answers whether the server\ntook it or the error it gave.",
+        "operationId": "send_test_mail_admin_mail_test_mail_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MailTestOutcome"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/health": {
       "get": {
         "tags": [
@@ -5996,6 +6080,160 @@
         "title": "LinkLifetimesPublic",
         "description": "How long an emailed link works, as system administrators read and set them: an invitation link 1 to 720 whole\nhours, a reset link 1 to 24."
       },
+      "MailSettingsChange": {
+        "properties": {
+          "host": {
+            "type": "string",
+            "maxLength": 253,
+            "minLength": 1,
+            "title": "Host"
+          },
+          "port": {
+            "type": "integer",
+            "maximum": 65535.0,
+            "minimum": 1.0,
+            "title": "Port"
+          },
+          "tls": {
+            "$ref": "#/components/schemas/MailTls"
+          },
+          "username": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 254,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Username"
+          },
+          "password": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password"
+          },
+          "timeout_seconds": {
+            "type": "integer",
+            "maximum": 300.0,
+            "minimum": 1.0,
+            "title": "Timeout Seconds"
+          },
+          "sender": {
+            "type": "string",
+            "maxLength": 320,
+            "minLength": 3,
+            "title": "Sender"
+          }
+        },
+        "type": "object",
+        "required": [
+          "host",
+          "port",
+          "tls",
+          "username",
+          "timeout_seconds",
+          "sender"
+        ],
+        "title": "MailSettingsChange",
+        "description": "A change of the mail settings: every one but the password, which is given to set it, given as null to clear it,\nand left out to keep it."
+      },
+      "MailSettingsPublic": {
+        "properties": {
+          "host": {
+            "type": "string",
+            "title": "Host"
+          },
+          "port": {
+            "type": "integer",
+            "title": "Port"
+          },
+          "tls": {
+            "$ref": "#/components/schemas/MailTls"
+          },
+          "username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Username"
+          },
+          "password_set": {
+            "type": "boolean",
+            "title": "Password Set"
+          },
+          "timeout_seconds": {
+            "type": "integer",
+            "title": "Timeout Seconds"
+          },
+          "sender": {
+            "type": "string",
+            "title": "Sender"
+          }
+        },
+        "type": "object",
+        "required": [
+          "host",
+          "port",
+          "tls",
+          "username",
+          "password_set",
+          "timeout_seconds",
+          "sender"
+        ],
+        "title": "MailSettingsPublic",
+        "description": "The mail server the wiki sends through, as system administrators read it: never the password, only whether one\nis set."
+      },
+      "MailTestOutcome": {
+        "properties": {
+          "sent": {
+            "type": "boolean",
+            "title": "Sent"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          }
+        },
+        "type": "object",
+        "required": [
+          "sent",
+          "error"
+        ],
+        "title": "MailTestOutcome",
+        "description": "Whether the mail server took the test mail, and if not, the error it gave."
+      },
+      "MailTls": {
+        "type": "string",
+        "enum": [
+          "none",
+          "starttls",
+          "tls"
+        ],
+        "title": "MailTls",
+        "description": "How the wiki's connection to the mail server is encrypted: \"none\" sends in the clear, \"starttls\" upgrades the\nconnection after connecting (usually port 587), \"tls\" connects encrypted (usually port 465)."
+      },
       "Me": {
         "properties": {
           "id": {
@@ -7585,6 +7823,8 @@
           "restoring_period_set",
           "question_records_period_set",
           "link_lifetimes_set",
+          "mail_settings_set",
+          "test_mail_sent",
           "question_records_viewed",
           "question_records_exported",
           "gap_report_viewed",

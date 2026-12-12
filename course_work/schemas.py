@@ -1,9 +1,11 @@
 from collections.abc import Callable
+from email.utils import parseaddr
 from datetime import date, datetime
 from typing import Annotated, Any, Literal, Self
 from uuid import UUID
 
 from pydantic import (
+    AfterValidator,
     BaseModel,
     ConfigDict,
     EmailStr,
@@ -21,6 +23,7 @@ from course_work.models import (
     HubMembership,
     HubRole,
     InvitationStatus,
+    MailTls,
     ModelPolicy,
     NotFoundReason,
     QuestionEnd,
@@ -35,6 +38,7 @@ from course_work.services.ai.model_giver import INSTALLATION_DEFAULT
 from course_work.services.ai.providers import Location, Purpose
 from course_work.services.attachments import is_image, is_searchable
 from course_work.services.indexing import IndexStatus
+from course_work.services import mail_settings
 from course_work.services.link_lifetimes import (
     INVITATION_HOURS_AT_LEAST,
     INVITATION_HOURS_AT_MOST,
@@ -73,6 +77,27 @@ def whole_number(least: int, most: int, what: str) -> Any:
             ) from None
 
     return Annotated[int, Field(strict=True, ge=least, le=most), WrapValidator(within)]
+
+
+def refused_as(kind: Any, sentence: str) -> Any:
+    """`kind`, a value of a wiki-wide setting: anything else is refused with `sentence`, which names the bounds."""
+
+    def within(value, handler):
+        try:
+            return handler(value)
+        except ValidationError:
+            raise PydanticCustomError("out_of_bounds", sentence) from None
+
+    return Annotated[kind, WrapValidator(within)]
+
+
+def _sender_address(value: str) -> str:
+    """An address mail can come from, with a name or without: "Wiki <wiki@example.com>"; one header line."""
+    _, address = parseaddr(value)
+    local, at, domain = address.rpartition("@")
+    if not (at and local and domain) or any(c in value for c in "\r\n"):
+        raise ValueError("not a sender address")
+    return value
 
 
 class SessionOpened(Schema):
@@ -234,6 +259,63 @@ class LinkLifetimesPublic(Schema):
         INVITATION_HOURS_AT_LEAST, INVITATION_HOURS_AT_MOST, "The hours an invitation link works"
     )
     reset_link_hours: whole_number(RESET_LINK_HOURS_AT_LEAST, RESET_LINK_HOURS_AT_MOST, "The hours a reset link works")
+
+
+_TEXT = Annotated[str, StringConstraints(strict=True)]
+
+
+class MailSettingsPublic(Schema):
+    """The mail server the wiki sends through, as system administrators read it: never the password, only whether one
+    is set."""
+
+    host: str
+    port: int
+    tls: MailTls
+    username: str | None
+    password_set: bool
+    timeout_seconds: int
+    sender: str
+
+
+class MailSettingsChange(Schema):
+    """A change of the mail settings: every one but the password, which is given to set it, given as null to clear it,
+    and left out to keep it."""
+
+    host: refused_as(
+        Annotated[_TEXT, StringConstraints(min_length=1, max_length=mail_settings.HOST_LENGTH_AT_MOST)],
+        f"The mail server's host must be from 1 to {mail_settings.HOST_LENGTH_AT_MOST} characters.",
+    )
+    port: whole_number(mail_settings.PORT_AT_LEAST, mail_settings.PORT_AT_MOST, "The mail server's port")
+    tls: refused_as(MailTls, "The TLS mode must be one of none, starttls or tls.")
+    username: refused_as(
+        Annotated[_TEXT, StringConstraints(min_length=1, max_length=mail_settings.USERNAME_LENGTH_AT_MOST)] | None,
+        f"The user name must be from 1 to {mail_settings.USERNAME_LENGTH_AT_MOST} characters, or none.",
+    )
+    password: refused_as(
+        Annotated[_TEXT, StringConstraints(min_length=1, max_length=mail_settings.PASSWORD_LENGTH_AT_MOST)] | None,
+        f"The password must be from 1 to {mail_settings.PASSWORD_LENGTH_AT_MOST} characters; clear it to send "
+        "without one.",
+    ) = None
+    timeout_seconds: whole_number(
+        mail_settings.TIMEOUT_SECONDS_AT_LEAST,
+        mail_settings.TIMEOUT_SECONDS_AT_MOST,
+        "The seconds the mail server is waited for",
+    )
+    sender: refused_as(
+        Annotated[
+            _TEXT,
+            StringConstraints(min_length=3, max_length=mail_settings.SENDER_LENGTH_AT_MOST),
+            AfterValidator(_sender_address),
+        ],
+        "The sender address must be an email address, as in Wiki <wiki@example.com>.",
+    )
+
+
+class MailTestOutcome(Schema):
+    """Whether the mail server took the test mail, and if not, the error it gave."""
+
+    sent: bool
+    error: str | None
 
 
 class InvitationCreate(Schema):

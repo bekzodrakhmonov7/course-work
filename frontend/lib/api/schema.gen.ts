@@ -1589,6 +1589,52 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/mail": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Mail Settings
+         * @description The mail server in force; of its password only whether one is set.
+         */
+        get: operations["read_mail_settings_admin_mail_get"];
+        /**
+         * Change Mail Settings
+         * @description Sets the mail server, from the next mail sent. The password is set when given, cleared when given as null, and
+         *     kept when left out.
+         */
+        put: operations["change_mail_settings_admin_mail_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/mail/test-mail": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send Test Mail
+         * @description Sends a test mail to the caller's own address through the mail server in force, and answers whether the server
+         *     took it or the error it gave.
+         */
+        post: operations["send_test_mail_admin_mail_test_mail_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/health": {
         parameters: {
             query?: never;
@@ -2511,6 +2557,63 @@ export interface components {
             reset_link_hours: number;
         };
         /**
+         * MailSettingsChange
+         * @description A change of the mail settings: every one but the password, which is given to set it, given as null to clear it,
+         *     and left out to keep it.
+         */
+        MailSettingsChange: {
+            /** Host */
+            host: string;
+            /** Port */
+            port: number;
+            tls: components["schemas"]["MailTls"];
+            /** Username */
+            username: string | null;
+            /** Password */
+            password?: string | null;
+            /** Timeout Seconds */
+            timeout_seconds: number;
+            /** Sender */
+            sender: string;
+        };
+        /**
+         * MailSettingsPublic
+         * @description The mail server the wiki sends through, as system administrators read it: never the password, only whether one
+         *     is set.
+         */
+        MailSettingsPublic: {
+            /** Host */
+            host: string;
+            /** Port */
+            port: number;
+            tls: components["schemas"]["MailTls"];
+            /** Username */
+            username: string | null;
+            /** Password Set */
+            password_set: boolean;
+            /** Timeout Seconds */
+            timeout_seconds: number;
+            /** Sender */
+            sender: string;
+        };
+        /**
+         * MailTestOutcome
+         * @description Whether the mail server took the test mail, and if not, the error it gave.
+         */
+        MailTestOutcome: {
+            /** Sent */
+            sent: boolean;
+            /** Error */
+            error: string | null;
+        };
+        /**
+         * MailTls
+         * @description How the wiki's connection to the mail server is encrypted: "none" sends in the clear, "starttls" upgrades the
+         *     connection after connecting (usually port 587), "tls" connects encrypted (usually port 465).
+         * @enum {string}
+         */
+        MailTls: "none" | "starttls" | "tls";
+        /**
          * Me
          * @description The signed-in user as "who am I" shows them: the user, and what their session and the wiki ask of them.
          */
@@ -3094,7 +3197,7 @@ export interface components {
          *     `course_work.security_events`.
          * @enum {string}
          */
-        SecurityEventType: "provider_switched_off" | "provider_switched_on" | "provider_error" | "sign_in_succeeded" | "sign_in_failed" | "lockout_started" | "unlock_link_sent" | "unlock_link_used" | "authenticator_set_up" | "authenticator_moved" | "authenticator_turned_off" | "authenticator_reset" | "recovery_code_used" | "recovery_codes_renewed" | "remembered_browsers_forgotten" | "two_step_sign_in_requirement_set" | "remembered_browsers_period_set" | "invitation_sent" | "invitation_resent" | "invitation_revoked" | "invitation_accepted" | "password_reset_link_sent" | "password_reset" | "password_changed" | "account_changed" | "account_pseudonymised" | "personal_data_exported" | "global_role_changed" | "hub_created" | "hub_archived" | "hub_brought_back" | "hub_role_given" | "member_removed" | "hub_model_changed" | "hub_access_refused" | "access_refused" | "content_flagged" | "held_version_approved" | "held_version_rejected" | "restoring_period_set" | "question_records_period_set" | "link_lifetimes_set" | "question_records_viewed" | "question_records_exported" | "gap_report_viewed" | "security_events_viewed" | "usage_viewed" | "attachment_downloaded" | "limit_refused" | "data_key_added" | "stored_data_re_encrypted";
+        SecurityEventType: "provider_switched_off" | "provider_switched_on" | "provider_error" | "sign_in_succeeded" | "sign_in_failed" | "lockout_started" | "unlock_link_sent" | "unlock_link_used" | "authenticator_set_up" | "authenticator_moved" | "authenticator_turned_off" | "authenticator_reset" | "recovery_code_used" | "recovery_codes_renewed" | "remembered_browsers_forgotten" | "two_step_sign_in_requirement_set" | "remembered_browsers_period_set" | "invitation_sent" | "invitation_resent" | "invitation_revoked" | "invitation_accepted" | "password_reset_link_sent" | "password_reset" | "password_changed" | "account_changed" | "account_pseudonymised" | "personal_data_exported" | "global_role_changed" | "hub_created" | "hub_archived" | "hub_brought_back" | "hub_role_given" | "member_removed" | "hub_model_changed" | "hub_access_refused" | "access_refused" | "content_flagged" | "held_version_approved" | "held_version_rejected" | "restoring_period_set" | "question_records_period_set" | "link_lifetimes_set" | "mail_settings_set" | "test_mail_sent" | "question_records_viewed" | "question_records_exported" | "gap_report_viewed" | "security_events_viewed" | "usage_viewed" | "attachment_downloaded" | "limit_refused" | "data_key_added" | "stored_data_re_encrypted";
         /**
          * SecurityEventsPage
          * @description A page of the security events, newest first; `pages` is 0 when there are none.
@@ -5991,6 +6094,79 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_mail_settings_admin_mail_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MailSettingsPublic"];
+                };
+            };
+        };
+    };
+    change_mail_settings_admin_mail_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MailSettingsChange"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MailSettingsPublic"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    send_test_mail_admin_mail_test_mail_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MailTestOutcome"];
                 };
             };
         };

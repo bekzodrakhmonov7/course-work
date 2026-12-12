@@ -45,7 +45,7 @@ endif
 ROOT_CERTIFICATE := wiki-root.crt
 COMPOSE = docker compose --env-file $(ENV_FILE) $(COMPOSE_FILES)
 
-# The secret files that may not be empty; beside them, smtp_password (which may) and the folder provider_keys.
+# The secret files that may not be empty; beside them, the folder provider_keys.
 SECRET_FILES := data_keys postgres_password database_url_superuser database_url_owner database_url_api \
 	database_url_worker database_url_expirer
 
@@ -61,8 +61,8 @@ $(ENV_FILE):
 # readable by all (0444): a container is handed the file itself, not the folder, and the wiki's containers do not
 # run as the operator. Each database address holds its account's password; the superuser's is the password the
 # database container is started with. The data keys get a first key, numbered 1: 32 random bytes in base64
-# (ADR-0026). An existing data-keys file is kept, so no key is ever lost. The mail server's password is left empty:
-# write it into the file by hand.
+# (ADR-0026). An existing data-keys file is kept, so no key is ever lost. The mail server's password is not a file:
+# a system administrator sets it on the Mail page under Settings.
 secrets:
 	@set -eu; \
 	random() { head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n'; }; \
@@ -77,9 +77,7 @@ secrets:
 	secret database_url_superuser "$$(address postgres "$$(cat "$(SECRETS)/postgres_password")")"; \
 	for account in owner api worker expirer; do \
 		secret "database_url_$$account" "$$(address "wiki_$$account" "$$(random)")"; \
-	done; \
-	if [ -e "$(SECRETS)/smtp_password" ]; then echo "kept     $(SECRETS)/smtp_password"; \
-	else : > "$(SECRETS)/smtp_password"; chmod 644 "$(SECRETS)/smtp_password"; echo "written  $(SECRETS)/smtp_password (empty)"; fi
+	done
 
 # What every command that starts a container needs, looked for before Docker is asked. Where a file it is to hand
 # to a container is missing, Docker makes an empty folder of that name and starts the container, which then fails
@@ -88,11 +86,11 @@ files: $(ENV_FILE)
 	@set -eu; \
 	refuse() { echo "make: $$1" >&2; exit 1; }; \
 	left() { refuse "$$1 is a folder, left by Docker where the file was missing. Remove it (rmdir $$1), then: $$2"; }; \
-	for name in $(SECRET_FILES) smtp_password; do \
+	for name in $(SECRET_FILES); do \
 		file="$(SECRETS)/$$name"; \
 		if [ -d "$$file" ]; then left "$$file" "make secrets"; fi; \
 		[ -f "$$file" ] || refuse "The secret file $$file is missing. Run: make secrets (it overwrites no file that exists)"; \
-		[ -s "$$file" ] || [ "$$name" = smtp_password ] || refuse "The secret file $$file is empty. Delete it, then: make secrets"; \
+		[ -s "$$file" ] || refuse "The secret file $$file is empty. Delete it, then: make secrets"; \
 	done; \
 	[ -d "$(SECRETS)/provider_keys" ] || refuse "The folder $(SECRETS)/provider_keys is missing. Run: make secrets"; \
 	if [ -z "$${WIKI_PROVIDERS_FILE:-}" ] && ! grep -q '^WIKI_PROVIDERS_FILE=' $(ENV_FILE); then \

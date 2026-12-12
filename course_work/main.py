@@ -20,7 +20,7 @@ from course_work.hub_access import HubAccessRefused, HubNotFound
 from course_work.limits import Limit, refusal
 from course_work.password_rule import PasswordRefused
 from course_work.rate_limit import limiter
-from course_work.routers import admin, ai_notice, attachments, auth, chat, deleted_pages, gap_report, invitations, needs_attention, pages, hubs, question_records, security_events, usage, users
+from course_work.routers import admin, ai_notice, attachments, auth, chat, deleted_pages, gap_report, invitations, needs_attention, pages, hubs, mail_settings, question_records, security_events, usage, users
 from course_work.schemas import UserBrief
 from course_work.security_events import AccessRefusal, EventType, ObjectType, Outcome, record_alone, remember_source_address, source_address
 from course_work.services import ai_notice as ai_notice_rules
@@ -372,6 +372,7 @@ def create_app() -> FastAPI:
     app.include_router(question_records.router)
     app.include_router(security_events.router)
     app.include_router(usage.router)
+    app.include_router(mail_settings.router)
 
     @app.get("/openapi.json", include_in_schema=False, dependencies=[Depends(get_current_user)])
     async def openapi_document() -> JSONResponse:

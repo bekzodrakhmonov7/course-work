@@ -62,6 +62,8 @@ const TYPES: Record<SecurityEventType, string> = {
   restoring_period_set: "Period of restoring set",
   question_records_period_set: "Period of question records set",
   link_lifetimes_set: "Link lifetimes set",
+  mail_settings_set: "Mail settings set",
+  test_mail_sent: "Test mail sent",
   question_records_viewed: "Question records viewed",
   question_records_exported: "Question records exported",
   gap_report_viewed: "Gap report viewed",

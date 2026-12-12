@@ -30,6 +30,7 @@ from course_work.models import (
     GlobalRole,
     Hub,
     HubRole,
+    MailTls,
     ModelPolicy,
     QuestionEnd,
     SecurityEvent,
@@ -142,6 +143,11 @@ DETAILS: dict[EventType, dict[str, type]] = {
     EventType.restoring_period_set: changed(days=int),
     EventType.question_records_period_set: changed(days=int),
     EventType.link_lifetimes_set: changed(invitation_hours=int, reset_link_hours=int),
+    EventType.mail_settings_set: changed(
+        host=Name, port=int, tls=MailTls, username=Name, password=Name, timeout_seconds=int, sender=Name
+    ),
+    # The mail server's error, when it did not take the test mail.
+    EventType.test_mail_sent: {"error": Name},
     # The filters of the page read, never more.
     EventType.question_records_viewed: {"end": QuestionEnd, "from": date, "to": date, "page": int},
     EventType.question_records_exported: {"format": ExportFormat},

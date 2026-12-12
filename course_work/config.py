@@ -3,7 +3,7 @@ import os
 from collections.abc import Mapping
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 from urllib.parse import urlsplit
 
 from pydantic import Field, field_validator, model_validator
@@ -11,8 +11,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from course_work.data_keys import DataKeys, MalformedDataKeys
 
-# The settings that are secrets (SR-10): the data keys, each database account's address with its password, the mail
-# server's password. Each can be given as a file instead: the setting of the same name ending in `_file`
+# The settings that are secrets (SR-10): the data keys and each database account's address with its password. Each
+# can be given as a file instead: the setting of the same name ending in `_file`
 # (WIKI_DATA_KEYS_FILE, WIKI_DATABASE_URL_FILE, ...) names it.
 SECRET_SETTINGS = (
     "data_keys",
@@ -21,17 +21,23 @@ SECRET_SETTINGS = (
     "expirer_database_url",
     "owner_database_url",
     "superuser_database_url",
-    "smtp_password",
 )
-
-# The mail server's password is empty where the mail server asks for none.
-MAY_BE_EMPTY = ("smtp_password",)
 
 
 # The environment names of values that were settings of the installation and are now wiki-wide settings, set on the
 # administration page (GLOSSARY "Wiki-wide setting"). They are no longer read; one still set is warned of at start-up
 # (`warn_of_moved_settings`). Each group of settings moved to the page adds its names here.
-MOVED_TO_THE_PAGE: tuple[str, ...] = ()
+MOVED_TO_THE_PAGE: tuple[str, ...] = (
+    # The mail server, its password's secret file included (course_work/services/mail_settings.py).
+    "WIKI_SMTP_HOST",
+    "WIKI_SMTP_PORT",
+    "WIKI_SMTP_USERNAME",
+    "WIKI_SMTP_PASSWORD",
+    "WIKI_SMTP_PASSWORD_FILE",
+    "WIKI_SMTP_TLS",
+    "WIKI_SMTP_TIMEOUT_SECONDS",
+    "WIKI_MAIL_FROM",
+)
 
 logger = logging.getLogger(__name__)
 
@@ -86,18 +92,6 @@ class Settings(BaseSettings):
     # taken only from these and from `public_url`: the wiki's own pages.
     cors_origins: str = "http://localhost:3000,http://localhost:8000"
 
-    # Email. The defaults are the mail catcher that `docker compose -f compose.development.yaml up`
-    # starts, which takes mail on port 1025 without credentials or TLS.
-    smtp_host: str = "127.0.0.1"
-    smtp_port: int = 1025
-    smtp_username: str | None = None
-    smtp_password: str | None = None
-    # "none" sends in the clear, "starttls" upgrades the connection after
-    # connecting (usually port 587), "tls" connects encrypted (usually port 465).
-    smtp_tls: Literal["none", "starttls", "tls"] = "none"
-    smtp_timeout_seconds: float = 10
-    # The address the wiki's emails come from.
-    mail_from: str = "Wiki <wiki@localhost>"
     # Where people reach the wiki in a browser: the frontend's address. Links in
     # emails are built on it.
     public_url: str = "http://localhost:3000"
@@ -159,7 +153,7 @@ class Settings(BaseSettings):
 
     # The secret files. A secret is read from its file when one is named, the whitespace around it left out, and from
     # the environment or the environment file otherwise, as in development. A file named and missing, unreadable or
-    # empty (but the mail server's password) stops whatever is starting. A relative path is taken from the working
+    # empty stops whatever is starting. A relative path is taken from the working
     # directory.
     data_keys_file: Path | None = None
     database_url_file: Path | None = None
@@ -167,7 +161,6 @@ class Settings(BaseSettings):
     expirer_database_url_file: Path | None = None
     owner_database_url_file: Path | None = None
     superuser_database_url_file: Path | None = None
-    smtp_password_file: Path | None = None
 
     @model_validator(mode="before")
     @classmethod
@@ -189,7 +182,7 @@ class Settings(BaseSettings):
                 raise SecretFileUnreadable(
                     f"The secret file {file} named by WIKI_{name.upper()}_FILE is missing or cannot be read ({reason})."
                 ) from None
-            if not values[name] and name not in MAY_BE_EMPTY:
+            if not values[name]:
                 raise SecretFileUnreadable(f"The secret file {file} named by WIKI_{name.upper()}_FILE is empty.")
         if values.get("data_keys"):
             try:

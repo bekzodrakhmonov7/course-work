@@ -29,12 +29,13 @@ services:
       retries: 10
 
   # Catches every email the wiki sends and delivers none of them. Read them at
-  # http://127.0.0.1:8025. The SMTP port matches the default WIKI_SMTP_PORT; set
-  # WIKI_SMTP_PORT if 1025 is taken, and WIKI_MAILPIT_UI_PORT if 8025 is.
+  # http://127.0.0.1:8025. Its SMTP port is the wiki's default mail server; set
+  # WIKI_MAILPIT_SMTP_PORT if 1025 is taken (and the port on the Mail page to match),
+  # and WIKI_MAILPIT_UI_PORT if 8025 is.
   mailpit:
     image: axllent/mailpit:v1.34.1
     ports:
-      - "127.0.0.1:${WIKI_SMTP_PORT:-1025}:1025"
+      - "127.0.0.1:${WIKI_MAILPIT_SMTP_PORT:-1025}:1025"
       - "127.0.0.1:${WIKI_MAILPIT_UI_PORT:-8025}:8025"
 
   # The on-premises provider of models (providers.example.toml): the default answering model and BGE-M3 run

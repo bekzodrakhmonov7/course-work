@@ -20,6 +20,7 @@ from course_work.services.attachments import AttachmentLimits, Attachments, Stor
 from course_work.services.invitations import Invitations
 from course_work.services.lockouts import Lockouts
 from course_work.services.mail import Mailer, SmtpMailer
+from course_work.services.mail_settings import MailServer, mail_server
 from course_work.services.pages import Pages
 from course_work.services.password_resets import PasswordResets
 from course_work.services.search_index import SearchIndex
@@ -56,9 +57,21 @@ def get_storage() -> Storage:
     return get_storage_service()
 
 
-def get_mailer() -> Mailer:
-    """What sends the wiki's email; tests override this with a recorder."""
-    return SmtpMailer(get_settings())
+def get_data_keys(request: Request) -> DataKeys:
+    """The data keys the application started with (read in `create_app`)."""
+    return request.app.state.data_keys
+
+
+async def get_mail_server(
+    session: AsyncSession = Depends(get_db), data_keys: DataKeys = Depends(get_data_keys)
+) -> MailServer:
+    """The mail server in force, read for this request."""
+    return await mail_server(session, data_keys)
+
+
+def get_mailer(server: MailServer = Depends(get_mail_server)) -> Mailer:
+    """What sends the wiki's email, through the mail server in force; tests override this with a recorder."""
+    return SmtpMailer(server)
 
 
 def get_now() -> Callable[[], datetime]:
@@ -94,11 +107,6 @@ def get_lockouts(
         now=now,
         defer=background_tasks.add_task,
     )
-
-
-def get_data_keys(request: Request) -> DataKeys:
-    """The data keys the application started with (read in `create_app`)."""
-    return request.app.state.data_keys
 
 
 def get_two_step_sign_in(

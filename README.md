@@ -151,7 +151,7 @@ In the folder of the repository, in this order:
    cp providers.example.toml providers.toml
    ```
 
-   In `production.env` set `WIKI_DOMAIN` to the name people will type (leave `localhost` to try the wiki on the machine itself) and the mail server; see [The settings](#the-settings). Lower `OLLAMA_CPUS` if the server has fewer than 8 processors: Docker refuses to start a container that asks for more than the machine has. In `providers.toml` change the address of the on-premises provider to `http://ollama:11434`, the runtime's name on the internal network, and those of the reranking and checking providers to `http://reranking:80` and `http://checking:80`; see [Models](#models) for the rest of that file.
+   In `production.env` set `WIKI_DOMAIN` to the name people will type (leave `localhost` to try the wiki on the machine itself); see [The settings](#the-settings). The mail server is set later, on the **Mail** page: see [Email](#email). Lower `OLLAMA_CPUS` if the server has fewer than 8 processors: Docker refuses to start a container that asks for more than the machine has. In `providers.toml` change the address of the on-premises provider to `http://ollama:11434`, the runtime's name on the internal network, and those of the reranking and checking providers to `http://reranking:80` and `http://checking:80`; see [Models](#models) for the rest of that file.
 
 2. `make secrets` writes every secret file into `./secrets`, each with a random value.
 3. `make models` fetches the default answering and embedding models (about 6 GB for the example registry). The first command that needs an image builds it, so this one also builds the Python image (several minutes).
@@ -169,7 +169,7 @@ Run in the folder of the repository. `make` alone prints this list.
 
 | Command | What it does and changes | When |
 | --- | --- | --- |
-| `make secrets` | Writes the secret files of [The secrets](#the-secrets) into `./secrets` with random values (the mail server's password empty). It never overwrites a file that exists, so a second run changes nothing. | Once, first. Again after deleting a file, to get a new one; see the note under [The secrets](#the-secrets). |
+| `make secrets` | Writes the secret files of [The secrets](#the-secrets) into `./secrets` with random values. It never overwrites a file that exists, so a second run changes nothing. | Once, first. Again after deleting a file, to get a new one; see the note under [The secrets](#the-secrets). |
 | `make models` | Asks the wiki itself which answering and embedding model `providers.toml` marks as defaults (a container on no network), then fetches them into the volume `wiki_ollama-models` with a container of the runtime's image that is run once, alone on a network with a way out, and removed. A default of a provider that is not the project's runtime (an Ollama at `http://ollama:11434`) is not fetched, and the command says which. Then fetches the reranking model and the checking model (`RERANKING_MODEL`, `CHECKING_MODEL` in `production.env`, the names `providers.toml` gives them) from Hugging Face into the volume `wiki_tei-models` the same way, with a container run once. Changes those volumes only. It needs the secret files and `providers.toml`. | Once, before `make up`; again after changing a default in `providers.toml`. |
 | `make setup` | Starts the database if it is not running, makes the wiki's database accounts as the superuser and hands the database to `wiki_owner`, then runs the migrations as the owner. Both are containers run once and removed. | Once, before `make admin`; again after changing an account's password file. |
 | `make admin` | Creates the first system administrator and their starter hub, asked in the terminal. Refuses, changing nothing, once any user exists. It works as the API's database account, not the owner's. | Once, after `make setup`. |
@@ -195,7 +195,6 @@ Ordinary settings are in `production.env`, which `make` copies from `production.
 | --- | --- | --- |
 | `WIKI_DOMAIN` | The wiki's one address, without `https://`. The certificate, the API's allowed origins and the links in emails follow it. | `localhost` |
 | `WIKI_PROVIDERS_FILE` | The registry of providers on the server, mounted read-only into the API and the worker. | `./providers.toml` |
-| `WIKI_SMTP_HOST`, `WIKI_SMTP_PORT`, `WIKI_SMTP_TLS`, `WIKI_SMTP_USERNAME`, `WIKI_MAIL_FROM` | The mail server, as under [Email](#email). Its password is the file `secrets/smtp_password`. Without a mail server nobody can be invited. | none |
 | any other ordinary `WIKI_*` setting of `.env.example` | A limit or a wait, for instance `WIKI_SESSION_IDLE_MINUTES`. Not `WIKI_AI_CHUNK_TOKENIZER`: the image holds only the tokenizer fetched when it was built and fetches nothing while the wiki runs, so another named here cannot be loaded. | as in `.env.example` |
 | `PROXY_SUBNET` | The addresses of the network between the reverse proxy and the API, the only ones the API believes about where a request came from. Change it only where the server or its network already uses these addresses; then `make down` and `make up`. | `192.168.255.248/29` |
 
@@ -220,7 +219,7 @@ A `_CPUS` value above the number of processors of the server stops the container
 
 ### The secrets
 
-Every secret is a file in `./secrets`, mounted read-only at `/run/secrets/` into the containers that need it and no other. No secret is an environment variable of a container. A part started without one of its files, or with an empty one, stops, naming the file and not its content; only `smtp_password` may be empty. The commands of the `Makefile` that start a container look for the files first and stop with the name of the one that is missing: started without that check, Docker makes an empty folder where a file is missing, and the folder must be removed before `make secrets` writes the file. The folder is the operator's alone (mode 0700); each file is readable by all inside it (0444), since the containers do not run as the operator.
+Every secret is a file in `./secrets`, mounted read-only at `/run/secrets/` into the containers that need it and no other. No secret is an environment variable of a container. A part started without one of its files, or with an empty one, stops, naming the file and not its content. The commands of the `Makefile` that start a container look for the files first and stop with the name of the one that is missing: started without that check, Docker makes an empty folder where a file is missing, and the folder must be removed before `make secrets` writes the file. The folder is the operator's alone (mode 0700); each file is readable by all inside it (0444), since the containers do not run as the operator.
 
 | File | What it is | Given to |
 | --- | --- | --- |
@@ -229,7 +228,6 @@ Every secret is a file in `./secrets`, mounted read-only at `/run/secrets/` into
 | `database_url_worker`, `database_url_expirer` | The worker's and the expirer's. | `worker`; `make setup` |
 | `database_url_owner` | The address of the account that owns the tables. | `make setup` only |
 | `database_url_superuser`, `postgres_password` | The superuser's address, and the password the database container is started with. | `make setup` (the accounts) only; `postgres` |
-| `smtp_password` | The mail server's password. Written empty: put the password in by hand; empty means the server asks for none. | `api` |
 | `provider_keys/` | A folder for the access keys of cloud providers, empty at first. A key file put here is named in `providers.toml` as `/run/secrets/provider_keys/<file>`. | `api`, `worker`, `make admin`, `make models` |
 | `backup_recipient` | The public key backups are encrypted to. Not written by `make secrets`: the operator puts it here; see [Backups](#backups). | `make backup` only |
 
@@ -271,7 +269,7 @@ make upgrade
 
 It rebuilds the images, runs the migrations and restarts the containers whose image changed, in that order. make stops at the first step that fails: a failed migration leaves the containers that were running as they were, on the old version. Starting the wiki never migrates, so `make up` alone is not an upgrade.
 
-`make upgrade` names the production file only. After it, a demonstration needs `make demo` again (or the API's mail goes to the mail server of `production.env`), and a runtime on the GPU needs `make up GPU=1` again.
+`make upgrade` names the production file only. After it, a demonstration needs `make demo` again (or the mail catcher is gone), and a runtime on the GPU needs `make up GPU=1` again.
 
 ### A GPU
 
@@ -301,7 +299,7 @@ The running runtime fetches nothing: it has no way out. On a server with no inte
 make demo
 ```
 
-starts the wiki as `make up` does, with `compose.demo.yaml` laid over the production file: one container more, a mail catcher (Mailpit), and the API's mail settings pointed at it. Nothing else differs from production. Invitations and reset links are then read at http://127.0.0.1:8025, on the machine itself only; the port the mail catcher takes mail on is published nowhere. `make down` stops it too. Not for an installation: the mail catcher keeps every message for whoever opens its screen.
+starts the wiki as `make up` does, with `compose.demo.yaml` laid over the production file: one container more, a mail catcher (Mailpit). Nothing else differs from production. For the wiki's mail to reach it, a system administrator sets on the **Mail** page the host `mailpit`, the port `1025`, the TLS mode `none` and no user name. Invitations and reset links are then read at http://127.0.0.1:8025, on the machine itself only; the port the mail catcher takes mail on is published nowhere. `make down` stops it too. Not for an installation: the mail catcher keeps every message for whoever opens its screen.
 
 The mail catcher is on `internal` and on a network of its own, `demo`, which has a way out and holds no other container: Docker publishes no port of a container that is on internal networks only. `make down` removes it with the rest.
 
@@ -611,7 +609,7 @@ A user who lost both the device with their authenticator and their recovery code
 uv run python -m course_work.reset_authenticator olga@example.com
 ```
 
-In an installation it is run in the API's container, which holds the settings of the mail server:
+In an installation it is run in the API's container; it sends through the mail server set on the **Mail** page:
 
 ```bash
 docker compose --env-file production.env -f compose.production.yaml exec api python -m course_work.reset_authenticator olga@example.com
@@ -633,15 +631,18 @@ Every installation serves the API's OpenAPI 3 document, which names the wiki's v
 
 ## Email
 
-Invitations, password reset links and unlock links reach people only by email, so without a mail server the wiki has none of them: nobody can be invited, nobody who forgot their password can reset it, and a person whose address is locked out after failed sign-ins has to wait until the lockout ends on its own. An invitation is sent as part of the request, which fails if the mail server cannot be reached; a reset link and an unlock link are sent after the request has been answered, so a failure there shows only in the server's log. The settings, all described in `.env.example`:
+Invitations, password reset links and unlock links reach people only by email, so without a mail server the wiki has none of them: nobody can be invited, nobody who forgot their password can reset it, and a person whose address is locked out after failed sign-ins has to wait until the lockout ends on its own. An invitation is sent as part of the request, which fails if the mail server cannot be reached; a reset link and an unlock link are sent after the request has been answered, so a failure there shows only in the server's log.
 
-| Setting | What it is | Default |
+The mail server is a wiki-wide setting: a system administrator sets it on the **Mail** page under **Settings**, and a change holds from the next mail sent, without a restart. Each change is a security event naming the old and new values, the password only as "set" or "not set".
+
+| Setting | What it is | Until set |
 | --- | --- | --- |
-| `WIKI_SMTP_HOST`, `WIKI_SMTP_PORT` | The mail server. | `127.0.0.1`, `1025` (Mailpit) |
-| `WIKI_SMTP_TLS` | `none`, `starttls` (usually port 587) or `tls` (usually port 465). | `none` |
-| `WIKI_SMTP_USERNAME`, `WIKI_SMTP_PASSWORD` | Leave out for a server that takes mail without signing in. | not set |
-| `WIKI_SMTP_TIMEOUT_SECONDS` | How long the wiki waits for the mail server before the request fails. | `10` |
-| `WIKI_MAIL_FROM` | The address the wiki's emails come from. | see `.env.example` |
-| `WIKI_PUBLIC_URL` | Where people reach the wiki in a browser (the frontend). Links in emails are built on it. | `http://localhost:3000` |
+| Host, port | The mail server. | `127.0.0.1`, `1025` (Mailpit) |
+| TLS mode | `none`, `starttls` (usually port 587) or `tls` (usually port 465). | `none` |
+| User name, password | Leave out for a server that takes mail without signing in. The password is stored encrypted with the data keys, shown afterwards only as set or not set, can be cleared, and is re-encrypted by the re-encrypt command. | not set |
+| Timeout | How many seconds, 1 to 300, the wiki waits for the mail server before the request fails. | `10` |
+| Sender address | The address the wiki's emails come from. | `Wiki <wiki@localhost>` |
 
-In an installation the mail settings are in `production.env`, the password is the file `secrets/smtp_password`, and `WIKI_PUBLIC_URL` is `https://` and `WIKI_DOMAIN`: see [Deployment](#deployment).
+**Send test mail** on the same page sends a mail to the system administrator's own address with the settings in force, and shows whether the server took it or the error it gave; it is a security event too. `WIKI_SMTP_HOST`, `WIKI_SMTP_PORT`, `WIKI_SMTP_TLS`, `WIKI_SMTP_USERNAME`, `WIKI_SMTP_PASSWORD`, `WIKI_SMTP_PASSWORD_FILE`, `WIKI_SMTP_TIMEOUT_SECONDS` and `WIKI_MAIL_FROM` are no longer read: one still set in the environment is ignored, and named in a warning at start-up. The file `secrets/smtp_password` is not read either and may be deleted.
+
+`WIKI_PUBLIC_URL`, where people reach the wiki in a browser (the frontend), stays a setting of the installation: links in emails are built on it. It is `http://localhost:3000` until set, and in an installation `https://` and `WIKI_DOMAIN`: see [Deployment](#deployment).
