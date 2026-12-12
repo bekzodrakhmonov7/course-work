@@ -26,6 +26,7 @@ import type {
   IndexStatusPublic,
   InvitationListed,
   LinkLifetimes,
+  SessionTimes,
   Me,
   ModelChoice,
   ModelLabel,
@@ -122,6 +123,8 @@ export interface FakeApiState {
   questionRecordsKeptDays: number;
   /** How long an invitation link and a reset link work. */
   linkLifetimes: LinkLifetimes;
+  /** How long a session lasts unused and at most. */
+  sessionTimes: SessionTimes;
   /** The ids of the users who have not acknowledged the AI notice as it is now; acknowledging takes a user off. */
   aiNoticeNotAcknowledgedBy: string[];
   /** What the indexing overview says of each hub, by the hub's id; what an entry leaves out is nothing. */
@@ -483,6 +486,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     restorableDays: RESTORABLE_DAYS,
     questionRecordsKeptDays: 365,
     linkLifetimes: { invitation_hours: 72, reset_link_hours: 1 },
+    sessionTimes: { idle_minutes: 30, lifetime_hours: 12 },
     aiNoticeNotAcknowledgedBy: [],
     indexing: {},
     delayedTooLong: false,
@@ -919,6 +923,13 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
       set: async (lifetimes) => {
         state.linkLifetimes = { ...lifetimes };
         return { ...state.linkLifetimes };
+      },
+    },
+    sessionTimes: {
+      get: async () => ({ ...state.sessionTimes }),
+      set: async (times) => {
+        state.sessionTimes = { ...times };
+        return { ...state.sessionTimes };
       },
     },
     securityEvents: {

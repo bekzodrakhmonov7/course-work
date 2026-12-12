@@ -183,7 +183,7 @@ async def open_session(
         await sessions.end(carried)
     token = await sessions.start(user, for_set_up_only=for_set_up_only)
     await session.commit()
-    set_session_cookie(response, token)
+    set_session_cookie(response, token, await sessions.lifetime())
 
 
 
@@ -265,7 +265,7 @@ async def change_own_password(
     )
     await end_sessions_of(session, current_user)
     response = Response(status_code=status.HTTP_204_NO_CONTENT)
-    set_session_cookie(response, await sessions.start(current_user))
+    set_session_cookie(response, await sessions.start(current_user), await sessions.lifetime())
     await session.commit()
     return response
 

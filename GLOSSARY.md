@@ -275,7 +275,7 @@ What every system administrator sees of indexing across the wiki: for each hub, 
 _Avoid_: indexing dashboard, job monitor, queue view
 
 **Session**:
-A signed-in user's authenticated state in one browser: a record the server keeps, and a token the browser holds in a cookie no script reads. Ends after 30 minutes without use or 12 hours after sign-in, on sign-out, and in every browser of the user when their password is changed or reset or they are deactivated; the browser that changed the password gets a new one. Only the wiki's own pages may change data with it.
+A signed-in user's authenticated state in one browser: a record the server keeps, and a token the browser holds in a cookie no script reads. Ends after an idle time without use or a lifetime after sign-in, wiki-wide settings (30 minutes and 12 hours until set, the lifetime never above 7 days) that an open session follows from its next request, on sign-out, and in every browser of the user when their password is changed or reset or they are deactivated; the browser that changed the password gets a new one. Only the wiki's own pages may change data with it.
 _Avoid_: login, auth state, token (when you mean the whole signed-in state)
 
 **Two-step sign-in**:

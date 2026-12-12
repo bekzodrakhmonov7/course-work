@@ -40,6 +40,7 @@ import type {
   InvitationListed,
   InvitationPublic,
   LinkLifetimes,
+  SessionTimes,
   Me,
   MyHubRole,
   NeedsAttentionEntry,
@@ -302,6 +303,12 @@ export interface ApiClient {
     get(): Promise<LinkLifetimes>;
     /** Sets both, for links sent from now on. Resolves with the lifetimes as they are now. */
     set(lifetimes: LinkLifetimes): Promise<LinkLifetimes>;
+  };
+  sessionTimes: {
+    /** How long a session lasts unused and at most, for system administrators only. */
+    get(): Promise<SessionTimes>;
+    /** Sets both, for every session from its next request. Resolves with the times as they are now. */
+    set(times: SessionTimes): Promise<SessionTimes>;
   };
   securityEvents: {
     /** The security events, newest first, 50 a page, filtered; for system administrators only. */
@@ -646,6 +653,11 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
           method: "PUT",
           body: json({ invitation_hours, reset_link_hours }),
         }),
+    },
+    sessionTimes: {
+      get: () => request<SessionTimes>("/admin/sessions"),
+      set: ({ idle_minutes, lifetime_hours }) =>
+        request<SessionTimes>("/admin/sessions", { method: "PUT", body: json({ idle_minutes, lifetime_hours }) }),
     },
     securityEvents: {
       list: (filters = {}) => {

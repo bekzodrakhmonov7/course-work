@@ -171,6 +171,14 @@ describe("createApiClient: each call's request", () => {
       "/api/admin/link-lifetimes",
       { invitation_hours: 24, reset_link_hours: 2 },
     ],
+    ["reads the session times", (c) => c.sessionTimes.get(), "GET", "/api/admin/sessions"],
+    [
+      "sets them",
+      (c) => c.sessionTimes.set({ idle_minutes: 15, lifetime_hours: 8 }),
+      "PUT",
+      "/api/admin/sessions",
+      { idle_minutes: 15, lifetime_hours: 8 },
+    ],
     ["reads the security events", (c) => c.securityEvents.list(), "GET", "/api/admin/security-events"],
     [
       "reads them with only the filters given",

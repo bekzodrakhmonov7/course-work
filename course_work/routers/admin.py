@@ -38,6 +38,7 @@ from course_work.schemas import (
     ProviderModelPublic,
     ProviderPublic,
     QuestionRecordsPeriodPublic,
+    SessionTimesPublic,
     ReindexResponse,
     TwoStepSignInSettingsChange,
     TwoStepSignInSettingsPublic,
@@ -59,6 +60,7 @@ from course_work.services.indexing import (
     write_rebuild_work,
 )
 from course_work.services.link_lifetimes import LinkLifetimes, link_lifetimes, set_link_lifetimes
+from course_work.services.session_times import SessionTimes, session_times, set_session_times
 from course_work.services.pages import restorable_days, set_restorable_days
 from course_work.services.question_records import kept_days, set_kept_days
 from course_work.services.switching_providers import hubs_by_provider, switch_off, switch_on
@@ -479,3 +481,26 @@ async def change_link_lifetimes(
 async def _lifetimes_in_force(session: AsyncSession) -> LinkLifetimesPublic:
     lifetimes = await link_lifetimes(session)
     return LinkLifetimesPublic(invitation_hours=lifetimes.invitation_hours, reset_link_hours=lifetimes.reset_link_hours)
+
+
+@router.get("/admin/sessions", response_model=SessionTimesPublic)
+async def read_session_times(
+    _: User = Depends(require_admin),
+    session: AsyncSession = Depends(get_db),
+) -> SessionTimesPublic:
+    """How long a session lasts without a request, in minutes, and at most, in hours."""
+    return SessionTimesPublic(**vars(await session_times(session)))
+
+
+@router.put("/admin/sessions", response_model=SessionTimesPublic)
+async def change_session_times(
+    payload: SessionTimesPublic,
+    current_user: User = Depends(require_admin),
+    session: AsyncSession = Depends(get_db),
+) -> SessionTimesPublic:
+    """Sets how long a session lasts without a request (1 to 1440 minutes) and at most (1 to 168 hours).
+
+    Every session already open is judged by them at its next request.
+    """
+    await set_session_times(session, SessionTimes(payload.idle_minutes, payload.lifetime_hours), by=current_user)
+    return SessionTimesPublic(**vars(await session_times(session)))
