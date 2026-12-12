@@ -94,7 +94,7 @@ function renderChat({
   });
   const { api, user } = signedInFakeApi({ hubs: [hub], questionRecordsKeptDays: keptDays });
   if (!acknowledged) api.state.aiNoticeNotAcknowledgedBy.push(user.id);
-  if (questionMaxChars !== undefined) api.state.questionMaxChars = questionMaxChars;
+  if (questionMaxChars !== undefined) api.state.assistant.question_max_chars = questionMaxChars;
   if (noticeReadAfter) {
     const read = api.aiNotice.read;
     api.aiNotice.read = async () => {

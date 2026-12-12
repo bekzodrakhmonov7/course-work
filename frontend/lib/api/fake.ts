@@ -111,8 +111,6 @@ export interface FakeApiState {
   messages: ChatMessagePublic[];
   /** Events the assistant streams back for every sent message. */
   chatReplies: ChatStreamEvent[];
-  /** The longest question, in characters, as the installation sets it. */
-  questionMaxChars: number;
   /** The password a change or a reset of password last sent; null until one does. */
   password: string | null;
   /** What a sign-in answers besides the session: the recovery codes left, the token of a browser remembered. */
@@ -500,7 +498,6 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     sessions: [],
     messages: [],
     chatReplies: quotedAnswer([["Hello.", [1], [fakeQuote(1, "Hello, newcomer.")]]]),
-    questionMaxChars: 2000,
     password: null,
     signInAnswer: {},
     authenticatorSecret: "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP",
@@ -1125,7 +1122,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
       },
     },
     chat: {
-      limits: async () => ({ question_max_chars: state.questionMaxChars }),
+      limits: async () => ({ question_max_chars: state.assistant.question_max_chars }),
       listSessions: async (hubId) => state.sessions.filter((s) => s.hub_id === hubId),
       createSession: async (payload) => {
         const session: ChatSessionPublic = {
