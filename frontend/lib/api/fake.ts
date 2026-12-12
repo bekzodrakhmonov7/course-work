@@ -35,6 +35,8 @@ import type {
   PasswordRule,
   RequestLimit,
   LinkInterval,
+  MailSettings,
+  MailTestOutcome,
   Me,
   ModelChoice,
   ModelLabel,
@@ -145,6 +147,9 @@ export interface FakeApiState {
   passwordRule: PasswordRule;
   requestLimit: RequestLimit;
   linkInterval: LinkInterval;
+  /** The mail server in force, and what a test mail through it comes to. */
+  mailSettings: MailSettings;
+  testMail: MailTestOutcome;
   /** The ids of the users who have not acknowledged the AI notice as it is now; acknowledging takes a user off. */
   aiNoticeNotAcknowledgedBy: string[];
   /** What the indexing overview says of each hub, by the hub's id; what an entry leaves out is nothing. */
@@ -527,6 +532,16 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     passwordRule: { shortest: 12, longest: 128 },
     requestLimit: { per_minute: 100 },
     linkInterval: { minutes: 1 },
+    mailSettings: {
+      host: "127.0.0.1",
+      port: 1025,
+      tls: "none",
+      username: null,
+      password_set: false,
+      timeout_seconds: 10,
+      sender: "Wiki <wiki@localhost>",
+    },
+    testMail: { sent: true, error: null },
     aiNoticeNotAcknowledgedBy: [],
     indexing: {},
     delayedTooLong: false,
@@ -1015,6 +1030,15 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     linkInterval: {
       get: async () => ({ ...state.linkInterval }),
       set: async (interval) => ({ ...(state.linkInterval = { ...interval }) }),
+    },
+    mailSettings: {
+      get: async () => ({ ...state.mailSettings }),
+      set: async ({ password, ...settings }) => {
+        const password_set = password === undefined ? state.mailSettings.password_set : password !== null;
+        state.mailSettings = { ...settings, password_set };
+        return { ...state.mailSettings };
+      },
+      sendTestMail: async () => ({ ...state.testMail }),
     },
     securityEvents: {
       list: async () => ({

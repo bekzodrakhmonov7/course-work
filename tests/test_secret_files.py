@@ -102,19 +102,16 @@ def test_every_secret_can_be_given_as_a_file(tmp_path):
         "expirer_database_url",
         "owner_database_url",
         "superuser_database_url",
-        "smtp_password",
     }
     keys = key_line(1)
     files = {"data_keys_file": _file(tmp_path, "data_keys", keys + "\n")}
     for account in ("api", "worker", "expirer", "owner", "superuser"):
         name = "database_url_file" if account == "api" else f"{account}_database_url_file"
         files[name] = _file(tmp_path, account, f"postgresql://{account}:pw-of-{account}@database:5432/wiki\n")
-    files["smtp_password_file"] = _file(tmp_path, "mail", "mail password\n")
 
     settings = Settings(_env_file=None, **files)
 
     assert settings.data_keys == keys
-    assert settings.smtp_password == "mail password"
     # What the commands that make the accounts, migrate and create the first system administrator read.
     for account in ("api", "worker", "expirer", "owner", "superuser"):
         assert settings.url_of(account) == f"postgresql+asyncpg://{account}:pw-of-{account}@database:5432/wiki"
@@ -133,14 +130,11 @@ def test_a_secret_file_is_named_by_a_setting_ending_in_file(tmp_path, monkeypatc
     assert settings.url_of("worker") == "postgresql+asyncpg://w:pw@database/wiki"
 
 
-def test_with_no_file_given_the_secrets_are_read_from_the_environment(monkeypatch):
-    monkeypatch.setenv("WIKI_SMTP_PASSWORD", "from the environment")
-
+def test_with_no_file_given_the_secrets_are_read_from_the_environment():
     settings = Settings(_env_file=None)
 
     assert settings.data_keys == os.environ["WIKI_DATA_KEYS"]
     assert settings.url_of("owner") == os.environ["WIKI_OWNER_DATABASE_URL"]
-    assert settings.smtp_password == "from the environment"
 
 
 def test_with_no_file_given_the_secrets_are_read_from_the_environment_file(tmp_path, monkeypatch):
@@ -152,7 +146,7 @@ def test_with_no_file_given_the_secrets_are_read_from_the_environment_file(tmp_p
     assert settings.data_keys == keys
 
 
-@pytest.mark.parametrize("setting", sorted(["data_keys", "database_url", "owner_database_url", "smtp_password"]))
+@pytest.mark.parametrize("setting", sorted(["data_keys", "database_url", "owner_database_url"]))
 def test_a_missing_secret_file_is_refused_by_its_name(tmp_path, setting):
     missing = tmp_path / "not-there"
 
@@ -177,7 +171,7 @@ def test_a_secret_file_that_cannot_be_read_is_refused_by_its_name_without_its_co
         assert "not-to-be-shown" not in str(refused.value)
 
 
-@pytest.mark.parametrize("setting", sorted(set(SECRET_SETTINGS) - {"smtp_password"}))
+@pytest.mark.parametrize("setting", sorted(SECRET_SETTINGS))
 @pytest.mark.parametrize("content", ["", " \r\n\n"], ids=["empty", "whitespace"])
 def test_an_empty_secret_file_is_refused_by_its_name(tmp_path, setting, content):
     empty = _file(tmp_path, "empty", content)
@@ -188,13 +182,6 @@ def test_an_empty_secret_file_is_refused_by_its_name(tmp_path, setting, content)
     assert str(empty) in str(refused.value)
     assert f"WIKI_{setting.upper()}_FILE" in str(refused.value)
     assert "is empty" in str(refused.value)
-
-
-def test_the_mail_servers_password_file_may_be_empty(tmp_path):
-    # As `make secrets` writes it: a mail server that asks for no password.
-    settings = Settings(_env_file=None, smtp_password_file=_file(tmp_path, "smtp_password", ""))
-
-    assert settings.smtp_password == ""
 
 
 async def test_the_owners_and_the_superusers_account_read_from_a_file_are_refused_as_a_running_parts(sessions, tmp_path):

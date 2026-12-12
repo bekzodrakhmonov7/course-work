@@ -46,6 +46,15 @@ class TwoStepSignInRequirement(str, enum.Enum):
     optional = "optional"
 
 
+class MailTls(str, enum.Enum):
+    """How the wiki's connection to the mail server is encrypted: "none" sends in the clear, "starttls" upgrades the
+    connection after connecting (usually port 587), "tls" connects encrypted (usually port 465)."""
+
+    none = "none"
+    starttls = "starttls"
+    tls = "tls"
+
+
 # For how many days a browser is remembered until a system administrator sets another period.
 REMEMBERED_BROWSER_DAYS = 7
 
@@ -239,6 +248,22 @@ class LinkInterval(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
     minutes: Mapped[int] = mapped_column(Integer)
+
+
+class MailSettings(Base):
+    """The mail server the wiki sends through, wiki-wide. One row at most, with id 1; none means it was never set. The
+    password is encrypted with the data keys, in base64."""
+
+    __tablename__ = "mail_settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    host: Mapped[str] = mapped_column(String(253))
+    port: Mapped[int] = mapped_column(Integer)
+    tls: Mapped[MailTls] = mapped_column(Enum(MailTls, native_enum=False, length=16))
+    username: Mapped[str | None] = mapped_column(String(254))
+    password: Mapped[str | None] = mapped_column(String(1000))
+    timeout_seconds: Mapped[int] = mapped_column(Integer)
+    sender: Mapped[str] = mapped_column(String(320))
 
 
 class FailedSignIns(Base):
@@ -1207,6 +1232,9 @@ class SecurityEventType(str, enum.Enum):
     password_rule_set = "password_rule_set"
     request_limit_set = "request_limit_set"
     link_interval_set = "link_interval_set"
+    # The mail server's settings, and a test mail sent through them.
+    mail_settings_set = "mail_settings_set"
+    test_mail_sent = "test_mail_sent"
     # A hub administrator reading the hub's question records.
     question_records_viewed = "question_records_viewed"
     # A hub administrator downloading the hub's question records.

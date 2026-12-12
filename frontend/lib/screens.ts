@@ -44,6 +44,7 @@ export const ADMIN_SCREENS = [
   { segment: "password-rule", title: "Password rule", icon: "password", group: "Settings" },
   { segment: "request-limit", title: "Request limit", icon: "speed", group: "Settings" },
   { segment: "link-interval", title: "Link interval", icon: "schedule_send", group: "Settings" },
+  { segment: "mail", title: "Mail", icon: "mail", group: "Settings" },
 ] as const satisfies readonly AdminScreen[];
 
 export type AdminSegment = (typeof ADMIN_SCREENS)[number]["segment"];

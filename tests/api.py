@@ -19,7 +19,7 @@ from functools import cache
 from itertools import count
 from uuid import UUID
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from httpx import ASGITransport, AsyncClient, Response
 from sqlalchemy import text, update
 from sqlalchemy.ext.asyncio import async_sessionmaker
@@ -28,6 +28,7 @@ from course_work.bootstrap import bootstrap_starter_hub
 from course_work.config import get_settings
 from course_work.deps import (
     get_db,
+    get_mail_server,
     get_mailer,
     get_model_giver,
     get_now,
@@ -130,7 +131,7 @@ async def wiki_client(
     app.dependency_overrides[get_storage] = lambda: storage
     # Email is recorded, never sent: read it from `client.mailer.sent`.
     mailer = RecordingMailer()
-    app.dependency_overrides[get_mailer] = lambda: mailer
+    app.dependency_overrides[get_mailer] = lambda server=Depends(get_mail_server): mailer.through(server)
     # Invitation and reset links expire by a clock the test moves: `client.clock.pass_(hours=...)`.
     clock = Clock()
     app.dependency_overrides[get_now] = lambda: clock

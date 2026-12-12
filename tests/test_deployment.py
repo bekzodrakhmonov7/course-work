@@ -69,7 +69,7 @@ OWN_AS_ROOT = {FETCHES_THE_TEI_MODELS}
 
 # Exactly the secrets each service is given; a service not named here is given none.
 SECRETS: dict[str, set[str]] = {
-    "api": {"data_keys", "database_url_api", "smtp_password", "provider_keys"},
+    "api": {"data_keys", "database_url_api", "provider_keys"},
     "worker": {"data_keys", "database_url_worker", "database_url_expirer", "provider_keys"},
     "postgres": {"postgres_password"},
     "accounts": {
@@ -472,7 +472,7 @@ def test_the_project_is_not_the_development_project(project: str) -> None:
     assert not volumes & {volume["name"] for volume in development.get("volumes", {}).values()}
 
 
-def test_the_demonstration_is_the_production_project_with_a_mail_catcher_and_the_wikis_mail_sent_to_it() -> None:
+def test_the_demonstration_is_the_production_project_with_a_mail_catcher() -> None:
     production = render(PRODUCTION)
     demonstration = render(PRODUCTION, DEMONSTRATION)
 
@@ -480,18 +480,8 @@ def test_the_demonstration_is_the_production_project_with_a_mail_catcher_and_the
     assert demonstration["volumes"] == production["volumes"]
     assert demonstration["secrets"] == production["secrets"]
     assert set(demonstration["services"]) - set(production["services"]) == {"mailpit"}
-    differing = {
-        name for name, service in production["services"].items() if demonstration["services"][name] != service
-    }
-    assert differing == {"api"}
-    # The API differs only in where it sends mail: to the mail catcher, on the internal network.
-    api, shown = production["services"]["api"], demonstration["services"]["api"]
-    assert {key: value for key, value in shown.items() if key != "environment"} == {
-        key: value for key, value in api.items() if key != "environment"
-    }
-    changed = {name for name in shown["environment"] if shown["environment"][name] != api["environment"].get(name)}
-    assert changed and all(name.startswith("WIKI_SMTP_") for name in changed)
-    assert shown["environment"]["WIKI_SMTP_HOST"] == "mailpit"
+    # Where the wiki sends mail is set on its Mail page, so no service of production differs.
+    assert {name: demonstration["services"][name] for name in production["services"]} == production["services"]
     assert "internal" in demonstration["services"]["mailpit"]["networks"]
 
 

@@ -1,5 +1,6 @@
 """Test adapters for the seams behind the search index, the providers' models, attachment storage and email."""
 
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -22,6 +23,7 @@ from course_work.services.ai.providers import load_providers
 from course_work.services.ai.tei import ModelUnreachable
 from course_work.services.indexing_settings import PassageSize
 from course_work.services.mail import Email, MailError
+from course_work.services.mail_settings import MailServer
 from course_work.services.search_index import ExtractionError, SearchIndex
 from course_work.settings_for_tests import NONE
 
@@ -62,16 +64,34 @@ class FakeStorageService:
 
 
 class RecordingMailer:
-    """Keeps every email in `sent` instead of sending it. Set `fail` to refuse them, as a dead mail server does."""
+    """Keeps every email in `sent` instead of sending it. Set `fail` to refuse them, as a dead mail server does.
+
+    Given the mail server in force (`through`), it keeps that too, in `servers`: whom each email was sent from, and
+    through what.
+    """
 
     def __init__(self):
         self.sent: list[Email] = []
+        self.servers: list[MailServer] = []
         self.fail = False
 
     async def send(self, email: Email) -> None:
         if self.fail:
             raise MailError("The mail server is unavailable")
         self.sent.append(email)
+
+    def through(self, server: MailServer) -> "_RecordingThrough":
+        return _RecordingThrough(self, server)
+
+
+@dataclass
+class _RecordingThrough:
+    recorder: RecordingMailer
+    server: MailServer
+
+    async def send(self, email: Email) -> None:
+        await self.recorder.send(email)
+        self.recorder.servers.append(self.server)
 
 
 class Clock:

@@ -159,6 +159,7 @@ describe("WikiSidebar", () => {
       ["Password rule", "/admin/password-rule"],
       ["Request limit", "/admin/request-limit"],
       ["Link interval", "/admin/link-interval"],
+      ["Mail", "/admin/mail"],
     ]) {
       const link = screen.getAllByTitle(title).find((el) => el.tagName === "A")!;
       expect(link.getAttribute("href")).toBe(href);
@@ -186,6 +187,7 @@ describe("WikiSidebar", () => {
       ["Password rule", "/admin/password-rule"],
       ["Request limit", "/admin/request-limit"],
       ["Link interval", "/admin/link-interval"],
+      ["Mail", "/admin/mail"],
     ]);
   });
 

@@ -49,6 +49,9 @@ import type {
   PasswordRule,
   RequestLimit,
   LinkInterval,
+  MailSettings,
+  MailSettingsChange,
+  MailTestOutcome,
   Me,
   MyHubRole,
   NeedsAttentionEntry,
@@ -351,6 +354,14 @@ export interface ApiClient {
   requestLimit: { get(): Promise<RequestLimit>; set(limit: RequestLimit): Promise<RequestLimit> };
   /** The shortest time between two emailed links, for system administrators only. */
   linkInterval: { get(): Promise<LinkInterval>; set(interval: LinkInterval): Promise<LinkInterval> };
+  mailSettings: {
+    /** The mail server in force, for system administrators only; of the password only whether it is set. */
+    get(): Promise<MailSettings>;
+    /** Sets it, from the next mail sent: the password is set when given, cleared when null, kept when left out. */
+    set(change: MailSettingsChange): Promise<MailSettings>;
+    /** Sends a test mail to the caller's own address; resolves with whether the mail server took it. */
+    sendTestMail(): Promise<MailTestOutcome>;
+  };
   securityEvents: {
     /** The security events, newest first, 50 a page, filtered; for system administrators only. */
     list(filters?: SecurityEventFilters): Promise<SecurityEventsPage>;
@@ -732,6 +743,11 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
     linkInterval: {
       get: () => request<LinkInterval>("/admin/link-interval"),
       set: (interval) => request<LinkInterval>("/admin/link-interval", { method: "PUT", body: json(interval) }),
+    },
+    mailSettings: {
+      get: () => request<MailSettings>("/admin/mail"),
+      set: (change) => request<MailSettings>("/admin/mail", { method: "PUT", body: json(change) }),
+      sendTestMail: () => request<MailTestOutcome>("/admin/mail/test-mail", { method: "POST" }),
     },
     securityEvents: {
       list: (filters = {}) => {

@@ -71,6 +71,8 @@ const TYPES: Record<SecurityEventType, string> = {
   password_rule_set: "Password rule set",
   request_limit_set: "Request limit set",
   link_interval_set: "Link interval set",
+  mail_settings_set: "Mail settings set",
+  test_mail_sent: "Test mail sent",
   question_records_viewed: "Question records viewed",
   question_records_exported: "Question records exported",
   gap_report_viewed: "Gap report viewed",

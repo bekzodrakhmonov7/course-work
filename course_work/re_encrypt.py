@@ -30,12 +30,15 @@ from course_work import security_events
 from course_work.data_keys import DataKeys, DecryptionRefused
 from course_work.security_events import EventType
 from course_work.services.ai import registry
+from course_work.services.mail_settings import MAIL_SETTINGS
 from course_work.services.storage import FileStorage
 from course_work.services.two_step_sign_in import re_encrypt_secrets, secret_key_numbers
 from course_work.services.wiki_wide_settings import WikiWideSetting
 
 # Every wiki-wide setting that holds a secret (a mail password, ...): each group adds itself here.
-SETTINGS_WITH_SECRETS: tuple[WikiWideSetting, ...] = ()
+SETTINGS_WITH_SECRETS: tuple[WikiWideSetting, ...] = (
+    MAIL_SETTINGS,
+)
 
 
 class Refused(Exception):
