@@ -15,7 +15,7 @@ A hub a system administrator has retired. Its members still read it; nobody chan
 _Avoid_: closed hub, deleted hub, inactive hub
 
 **Hub without its embedding model**:
-A hub whose embedding model is unavailable, because its cloud provider is switched off or the model is no longer in the installation's configuration; in the latter case the wiki starts and warns of it in its log. Its members still read and change it, but no question is taken in it and new versions wait to be indexed, the versions before them staying current and searchable; it ends on its own when the model is available again. Its passages are never rebuilt by another model.
+A hub whose embedding model is unavailable, because its cloud provider is switched off. Its members still read and change it, but no question is taken in it and new versions wait to be indexed, the versions before them staying current and searchable; it ends on its own when the model is available again. Its passages are never rebuilt by another model.
 _Avoid_: hub under maintenance, locked hub, reindexing hub, paused hub
 
 **Page**:
@@ -79,7 +79,7 @@ An attachment reference whose attachment no longer belongs to the page being sho
 _Avoid_: broken attachment, missing file, failed attachment
 
 **Attachment type**:
-The kind of content an attachment holds, such as a PDF or a PNG image, told by the file name's extension and checked against the content. The wiki accepts a fixed list of attachment types, and one size limit holds for all of them: a setting of the installation, 25 MB to start with. A Word, Excel or PowerPoint file is also held to a second setting, 100 MB to start with, for what its archive declares it unpacks to. Some types are searchable, their text becoming passages; the others, such as images and legacy Word documents, are only kept, downloaded or shown.
+The kind of content an attachment holds, such as a PDF or a PNG image, told by the file name's extension and checked against the content. The wiki accepts a fixed list of attachment types, and one size limit holds for all of them: a wiki-wide setting, 25 MB to start with. A Word, Excel or PowerPoint file is also held to a second wiki-wide setting, 100 MB to start with, for what its archive declares it unpacks to. Some types are searchable, their text becoming passages; the others, such as images and legacy Word documents, are only kept, downloaded or shown.
 _Avoid_: file type, MIME type, format
 
 ### Search
@@ -103,7 +103,7 @@ _Avoid_: closeness limit (the earlier limit by closeness of meaning, which it re
 ### Models
 
 **Provider**:
-A service that runs models for the wiki, registered in the installation's configuration with its models and with its location declared: an on-premises provider or a cloud provider. A system administrator sees the providers and may switch a cloud provider off and on again; while it is off no hub uses its models.
+A service that runs models for the wiki, registered by a system administrator on the administration page with its models and with its location declared: an on-premises provider or a cloud provider. Its kind and location never change once registered; its address and access key may. A provider or model is never removed while a hub uses it; a cloud provider is switched off instead, and while it is off no hub uses its models. Registering a model does not fetch it onto the provider.
 _Avoid_: vendor, backend, gateway, LLM provider, runtime
 
 **On-premises provider**:
@@ -111,11 +111,11 @@ A provider the organisation declares to run on its own infrastructure; the locat
 _Avoid_: local provider, self-hosted provider, Ollama (that is one kind of provider)
 
 **Installation's default**:
-The answering model and the embedding model of an on-premises provider that the system administrator names as the installation's defaults. A hub's answering model is either the installation's default, which the hub then follows when the default is changed, or a model its hub administrator chose by name, which stays when the default is changed, even if it is the default at the moment of choosing. The default embedding model is never changed after deployment: a configuration that changes it under the hubs it indexes leaves them without their embedding model, which the wiki warns of in its log when it starts.
+The answering model and the embedding model of an on-premises provider that the system administrator names as the installation's defaults. A hub's answering model is either the installation's default, which the hub then follows when the default is changed, or a model its hub administrator chose by name, which stays when the default is changed, even if it is the default at the moment of choosing. Every hub keeps the embedding model it was created with: when the default embedding model is changed, the hubs that followed it keep the former one by name, and only hubs created afterwards start with the new one.
 _Avoid_: fallback model, base model, unset model, pinned model
 
 **Cloud provider**:
-A provider run outside the organisation's infrastructure, by another company. It is registered only with a recorded data-processing agreement, and its models are permitted only in hubs whose model policy is "any configured provider".
+A provider run outside the organisation's infrastructure, by another company. Registering one is the system administrator's statement that the organisation may send it text; the wiki records no agreement for it. Its models are permitted only in hubs whose model policy is "any configured provider".
 _Avoid_: external provider, remote provider, third-party API, a company's name
 
 **Model policy**:
@@ -131,11 +131,11 @@ The model that turns a hub's passages and questions into the form the search by 
 _Avoid_: indexing model, vectoriser, encoder
 
 **Reranking model**:
-The model that judges how well each sentence of the passages found fits a question, choosing the sentences the answering model may quote. One for the whole installation, always at an on-premises provider and named by the system administrator; hubs do not choose it. Without it no question is answered.
+The model that judges how well each sentence of the passages found fits a question, choosing the sentences the answering model may quote. One for the whole installation, always at an on-premises provider and named by the operator; hubs do not choose it. Without it no question is answered.
 _Avoid_: reranker, cross-encoder, relevance model
 
 **Checking model**:
-The model that judges whether a sentence of an answer follows from the quotes it names. One for the whole installation, always at an on-premises provider and named by the system administrator; hubs do not choose it. Without it an answer shows its quotes alone.
+The model that judges whether a sentence of an answer follows from the quotes it names. One for the whole installation, always at an on-premises provider and named by the operator; hubs do not choose it. Its limit is set by a system administrator. Without it an answer shows its quotes alone.
 _Avoid_: verifier, NLI model, judge, fact checker
 
 **Scan's model**:
@@ -181,7 +181,7 @@ A conversation with the assistant inside exactly one hub, visible only to the pe
 _Avoid_: thread, conversation, chat
 
 **Exchange**:
-A question in a chat session together with the answer stored after it, an answer ending "not found" included; a question that got no answer is no exchange and is never given to the answering model again. With each question the answering model receives the last three exchanges of its chat session, a setting of the installation, their answers as their verified sentences without quotes or quote numbers, and never the whole session, so a follow-up question is understood in the light of those three alone.
+A question in a chat session together with the answer stored after it, an answer ending "not found" included; a question that got no answer is no exchange and is never given to the answering model again. With each question the answering model receives the last three exchanges of its chat session, a wiki-wide setting, their answers as their verified sentences without quotes or quote numbers, and never the whole session, so a follow-up question is understood in the light of those three alone.
 _Avoid_: turn, round
 
 **Message**:
@@ -305,8 +305,12 @@ _Avoid_: the wiki's secret, master key, encryption key, JWT secret
 ### Oversight and limits
 
 **Wiki-wide setting**:
-A value for the whole wiki, not for a hub, that a system administrator sets while the wiki runs: the period of restoring, the period question records are kept, the link lifetimes, the two-step sign-in requirement and the time a browser is remembered. Until one is set it has its default, and a change of one is a security event. Unlike a setting of the installation, it is not read from the installation's configuration.
+A value for the whole wiki, not for a hub, that a system administrator sets on the administration page while the wiki runs, taking effect without a restart. Whatever the wiki can apply to itself while running is one: periods, link lifetimes, two-step sign-in, sessions, mail, limits and quotas, lockout, the password rule, indexing and the assistant's settings. Until one is set it has its default, and a change of one is a security event. A secret among them is never shown again once set.
 _Avoid_: installation setting, configuration, preference
+
+**Setting of the installation**:
+A value the operator sets on the server, outside the wiki, for what the wiki needs before it can read its own database or what lies outside it: the database accounts, the data keys, the wiki's address, the containers and their limits. Never on the administration page.
+_Avoid_: configuration, environment, wiki-wide setting
 
 **Security event**:
 The wiki's record of one act that matters to its security: a sign-in or a failed one, a lockout, an unlock or reset link sent or used, a change of two-step sign-in, an invitation, a change of an account, a role, a hub, a membership, a provider, a model, a period or a link lifetime, a flag or a decision of the content scan, a refusal of access in a hub, a request refused for want of a session, of the role of a system administrator or of being the person asked about, or for what it names not being found where its address looks (whether it exists elsewhere or nowhere), a refusal by a limit, an error of a provider, the reading or export of a hub's question records, an export of a person's own data, a pseudonymisation of an account, a download of an attachment (an image shown in a page is not one), a data key added and the stored data re-encrypted. It names the kind of act, who acted (the email given, for someone without an account, or the operator, for an act on the server that no user of the wiki made), what it was about, the hub, how it ended (succeeded, failed or refused), the network address and the time, with a few short values of its kind; never a question, an answer or any text a user wrote. Kept with the act it records, or on its own when the act was refused; never changed or removed. System administrators read them; reading them is not itself one.
@@ -317,19 +321,19 @@ How much the assistant is used, per hub and per person, over a period: the quest
 _Avoid_: statistics, analytics, metrics, consumption, usage counter
 
 **Daily token quota**:
-How many tokens, in and out, one person may use a day across hubs, a setting of the installation. The day is the UTC day; past the quota a person's questions are refused until the next UTC midnight. A question still running counts once its record is written.
+How many tokens, in and out, one person may use a day across hubs, a wiki-wide setting. The day is the UTC day; past the quota a person's questions are refused until the next UTC midnight. A question still running counts once its record is written.
 _Avoid_: credit, budget (that is the hub's); the person is told of "today's allowance"
 
 **Daily token budget**:
-How many tokens, in and out, all the members of one hub may use together a day, a setting of the installation, counted like the daily token quota. Past it every question in the hub is refused until the next UTC midnight, whoever asks.
+How many tokens, in and out, all the members of one hub may use together a day, a wiki-wide setting, counted like the daily token quota. Past it every question in the hub is refused until the next UTC midnight, whoever asks.
 _Avoid_: quota (that is the person's), hub limit, cap
 
 **Questions per minute**:
-How many questions one person may post in the last 60 seconds, across hubs, a setting of the installation. A question past it is refused until a minute after the oldest of those counted; a refused question is not counted.
+How many questions one person may post in the last 60 seconds, across hubs, a wiki-wide setting. A question past it is refused until a minute after the oldest of those counted; a refused question is not counted.
 _Avoid_: rate limit (unqualified, that is also the limit per network address), throttle
 
 **Longest question**:
-How many characters a question may have, a setting of the installation. The question box counts the characters near it and stops at it; the server refuses a longer question with the same sentence, giving its length.
+How many characters a question may have, a wiki-wide setting. The question box counts the characters near it and stops at it; the server refuses a longer question with the same sentence, giving its length.
 _Avoid_: question length limit, max length, character limit
 
 ### The installation

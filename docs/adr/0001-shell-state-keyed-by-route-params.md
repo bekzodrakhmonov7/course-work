@@ -18,3 +18,4 @@ The frontend shell (session gate and sidebar) is a route-group layout, `frontend
 - Hub state is "idle" on routes outside a hub; the sidebar and gate branch on `status`.
 - Mutations that change the page list call `refreshPages()`; wrapping the mutating API calls in the provider is left to the page-content module.
 - Derived permissions ("may edit", "may manage") are not computed here; the provider exposes the raw role for the permissions module to interpret.
+- Who may open a screen is decided by a gate layout too, never by the screen: `admin/layout.tsx` lets in system administrators, and `hubs/[hubId]/(screens)/layout.tsx` lets into each hub screen the members its `canSee` in `HUB_SCREENS` (`lib/screens.ts`) names. That table and `ADMIN_SCREENS` name each screen once (title, icon, who has it) for the sidebar, the breadcrumb and the heading.
