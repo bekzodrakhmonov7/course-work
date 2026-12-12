@@ -31,7 +31,10 @@ MAY_BE_EMPTY = ("smtp_password",)
 # The environment names of values that were settings of the installation and are now wiki-wide settings, set on the
 # administration page (GLOSSARY "Wiki-wide setting"). They are no longer read; one still set is warned of at start-up
 # (`warn_of_moved_settings`). Each group of settings moved to the page adds its names here.
-MOVED_TO_THE_PAGE: tuple[str, ...] = ()
+MOVED_TO_THE_PAGE: tuple[str, ...] = (
+    "WIKI_SESSION_IDLE_MINUTES",
+    "WIKI_SESSION_LIFETIME_HOURS",
+)
 
 logger = logging.getLogger(__name__)
 
@@ -78,10 +81,6 @@ class Settings(BaseSettings):
     # line, a key number and 32 random bytes in base64. No default: the API and the worker do not start without them
     # (`required_data_keys`); the commands that do not need them are given none.
     data_keys: str | None = Field(default=None, repr=False)
-    # A session ends after this many minutes without a request, and this many hours after it was opened however used
-    # (docs/adr/0020).
-    session_idle_minutes: int = Field(default=30, gt=0)
-    session_lifetime_hours: int = Field(default=12, gt=0)
     # Comma-separated list of allowed CORS origins. Defaults to local dev origins. A request that changes data is
     # taken only from these and from `public_url`: the wiki's own pages.
     cors_origins: str = "http://localhost:3000,http://localhost:8000"

@@ -20,6 +20,7 @@ export type UserBrief = S["UserBrief"];
 export type PeriodOfRestoring = S["PeriodOfRestoringPublic"];
 export type QuestionRecordsPeriod = S["QuestionRecordsPeriodPublic"];
 export type LinkLifetimes = S["LinkLifetimesPublic"];
+export type SessionTimes = S["SessionTimesPublic"];
 export type AiNotice = S["AiNoticePublic"];
 export type AiNoticeAcknowledgment = S["AiNoticeAcknowledgmentPublic"];
 export type TwoStepSignInSettings = S["TwoStepSignInSettingsPublic"];

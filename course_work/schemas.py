@@ -49,6 +49,12 @@ from course_work.services.pages import (
     DeletedTree,
 )
 from course_work.services.question_records import KEPT_DAYS_AT_LEAST, KEPT_DAYS_AT_MOST
+from course_work.services.session_times import (
+    IDLE_MINUTES_AT_LEAST,
+    IDLE_MINUTES_AT_MOST,
+    LIFETIME_HOURS_AT_LEAST,
+    LIFETIME_HOURS_AT_MOST,
+)
 from course_work.services.two_step_sign_in import REMEMBERED_BROWSER_DAYS_AT_LEAST, REMEMBERED_BROWSER_DAYS_AT_MOST
 
 
@@ -234,6 +240,14 @@ class LinkLifetimesPublic(Schema):
         INVITATION_HOURS_AT_LEAST, INVITATION_HOURS_AT_MOST, "The hours an invitation link works"
     )
     reset_link_hours: whole_number(RESET_LINK_HOURS_AT_LEAST, RESET_LINK_HOURS_AT_MOST, "The hours a reset link works")
+
+
+class SessionTimesPublic(Schema):
+    """How long a session lasts, as system administrators read and set them: idle 1 to 1440 whole minutes, at most 1 to
+    168 whole hours (7 days)."""
+
+    idle_minutes: whole_number(IDLE_MINUTES_AT_LEAST, IDLE_MINUTES_AT_MOST, "The minutes a session lasts unused")
+    lifetime_hours: whole_number(LIFETIME_HOURS_AT_LEAST, LIFETIME_HOURS_AT_MOST, "The hours a session lasts")
 
 
 class InvitationCreate(Schema):

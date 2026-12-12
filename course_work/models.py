@@ -134,6 +134,17 @@ class LinkLifetimes(Base):
     reset_link_hours: Mapped[int] = mapped_column(Integer)
 
 
+class SessionTimes(Base):
+    """How long a session lasts without a request, in minutes, and at most, in hours, wiki-wide. One row at most, with
+    id 1; none means they were never set."""
+
+    __tablename__ = "session_times"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    idle_minutes: Mapped[int] = mapped_column(Integer)
+    lifetime_hours: Mapped[int] = mapped_column(Integer)
+
+
 class FailedSignIns(Base):
     """The failed sign-ins in a row for one email address, whether or not a user has it, and its lockout if any."""
 
@@ -1091,6 +1102,7 @@ class SecurityEventType(str, enum.Enum):
     restoring_period_set = "restoring_period_set"
     question_records_period_set = "question_records_period_set"
     link_lifetimes_set = "link_lifetimes_set"
+    session_times_set = "session_times_set"
     # A hub administrator reading the hub's question records.
     question_records_viewed = "question_records_viewed"
     # A hub administrator downloading the hub's question records.

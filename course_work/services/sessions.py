@@ -1,9 +1,9 @@
 """Sessions: a browser signed in as a user, kept as a row on the server (docs/adr/0020).
 
 The browser holds the session's token in a cookie scripts cannot read; the database keeps only its hash. A session
-ends after `session_idle_minutes` without a request, `session_lifetime_hours` after it was opened whatever its use,
-and at once when its row is deleted: on sign-out, when the password is changed or reset, and when the user is
-deactivated.
+ends after the idle time without a request, the lifetime after it was opened whatever its use (both wiki-wide
+settings, `session_times`, as in force at each check), and at once when its row is deleted: on sign-out, when the
+password is changed or reset, and when the user is deactivated.
 """
 
 import secrets
@@ -15,21 +15,13 @@ from fastapi import Response
 from sqlalchemy import delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from course_work.config import Settings, get_settings
 from course_work.models import SignInSession, User
 from course_work.security import hash_link_token
+from course_work.services.session_times import SessionTimes, session_times
 
 # The cookie that carries the session's token. The `__Host-` prefix makes the browser refuse it unless it is Secure, for
 # the path / and with no Domain: no other host, a sibling subdomain included, can set or shadow it.
 COOKIE_NAME = "__Host-wiki_session"
-
-
-def idle_timeout(settings: Settings | None = None) -> timedelta:
-    return timedelta(minutes=(settings or get_settings()).session_idle_minutes)
-
-
-def lifetime(settings: Settings | None = None) -> timedelta:
-    return timedelta(hours=(settings or get_settings()).session_lifetime_hours)
 
 
 def _token_hash(token: str) -> str:
@@ -46,7 +38,7 @@ class Sessions:
     async def start(self, user: User, *, for_set_up_only: bool = False) -> str:
         """Open a session of the user; the token for the browser's cookie. Expired sessions, anyone's, are swept away."""
         now = self._now()
-        await self._session.execute(delete(SignInSession).where(_expired(now)))
+        await self._session.execute(delete(SignInSession).where(_expired(now, await session_times(self._session))))
         token = secrets.token_urlsafe(32)
         self._session.add(
             SignInSession(
@@ -60,7 +52,8 @@ class Sessions:
         return token
 
     async def resume(self, token: str) -> SignInSession | None:
-        """The session the token is of, marked used now and committed; None when there is none or it has expired.
+        """The session the token is of, marked used now and committed; None when there is none or it has expired by
+        the times in force now.
 
         An expired session is deleted on the way.
         """
@@ -68,13 +61,17 @@ class Sessions:
         if signed_in is None:
             return None
         now = self._now()
-        if _has_expired(signed_in, now):
+        if _has_expired(signed_in, now, await session_times(self._session)):
             await self._session.delete(signed_in)
             await self._session.commit()
             return None
         signed_in.last_used_at = now
         await self._session.commit()
         return signed_in
+
+    async def lifetime(self) -> timedelta:
+        """How long a session opened now lasts at most, by the times in force now."""
+        return (await session_times(self._session)).lifetime
 
     async def end(self, token: str) -> None:
         """End the session the token is of, if there is one."""
@@ -92,27 +89,28 @@ async def user_id_of(sessions: async_sessionmaker, token: str | None, now: datet
     if not token:
         return None
     async with sessions() as session:
+        times = await session_times(session)
         return await session.scalar(
-            select(SignInSession.user_id).where(SignInSession.token_hash == _token_hash(token), ~_expired(now))
+            select(SignInSession.user_id).where(SignInSession.token_hash == _token_hash(token), ~_expired(now, times))
         )
 
 
-def _has_expired(signed_in: SignInSession, now: datetime) -> bool:
-    return signed_in.last_used_at + idle_timeout() <= now or signed_in.started_at + lifetime() <= now
+def _has_expired(signed_in: SignInSession, now: datetime, times: SessionTimes) -> bool:
+    return signed_in.last_used_at + times.idle <= now or signed_in.started_at + times.lifetime <= now
 
 
-def _expired(now: datetime):
+def _expired(now: datetime, times: SessionTimes):
     """The SQL condition of an expired session, as `_has_expired` judges one."""
-    return or_(SignInSession.last_used_at <= now - idle_timeout(), SignInSession.started_at <= now - lifetime())
+    return or_(SignInSession.last_used_at <= now - times.idle, SignInSession.started_at <= now - times.lifetime)
 
 
-def set_session_cookie(response: Response, token: str) -> None:
+def set_session_cookie(response: Response, token: str, lifetime: timedelta) -> None:
     """Give the browser the session's cookie: never readable by scripts, sent over HTTPS only, and never with a request
-    another site starts. The browser drops it no later than the session's lifetime."""
+    another site starts. The browser drops it no later than the session's `lifetime`."""
     response.set_cookie(
         COOKIE_NAME,
         token,
-        max_age=int(lifetime().total_seconds()),
+        max_age=int(lifetime.total_seconds()),
         path="/",
         secure=True,
         httponly=True,
