@@ -10,8 +10,8 @@ import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { ErrorBanner } from "@/components/ui/error-banner";
 import { PasswordToggle } from "@/components/ui/password-toggle";
-import { PasswordRequirements } from "@/components/ui/password-requirements";
-import { PASSWORD_REFUSALS, refusedRequirement } from "@/lib/password-rule";
+import { PasswordRequirements, usePasswordRule } from "@/components/ui/password-requirements";
+import { passwordRefusal, refusedRequirement } from "@/lib/password-rule";
 
 /**
  * Where a reset link leads: <public address>/reset-password?token=<token>.
@@ -31,12 +31,13 @@ function ResetPassword() {
   const { resetPassword } = useAuth();
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+  const rule = usePasswordRule();
 
   const { notValid, submit, refused, onSubmit } = useEmailedLink({
     async use(token) {
       // Whose link this is is not known here: the server judges the email and name requirements.
-      const failed = refusedRequirement(password, {});
-      if (failed) throw new Error(PASSWORD_REFUSALS[failed]);
+      const failed = refusedRequirement(password, {}, rule);
+      if (failed) throw new Error(passwordRefusal(failed, rule));
       await resetPassword({ token, password });
     },
     password,
@@ -75,7 +76,7 @@ function ResetPassword() {
           trailing={<PasswordToggle shown={showPassword} onToggle={() => setShowPassword(!showPassword)} />}
         />
 
-        <PasswordRequirements password={password} refused={refused} />
+        <PasswordRequirements rule={rule} password={password} refused={refused} />
 
         <Button
           type="submit"

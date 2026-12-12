@@ -132,6 +132,28 @@
         }
       }
     },
+    "/auth/password-rule": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Read Password Rule",
+        "description": "The shortest and the longest password that may be set, in force now. Open to anyone: the forms that set a\npassword, an invitation's and a reset link's among them, show it before a session exists.",
+        "operationId": "read_password_rule_auth_password_rule_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasswordRulePublic"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/auth/me": {
       "get": {
         "tags": [

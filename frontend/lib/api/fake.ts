@@ -731,6 +731,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
       resetPassword: async ({ password }) => {
         state.password = password;
       },
+      passwordRule: async () => ({ ...state.passwordRule }),
     },
     hubs: {
       list: async () => [...state.hubs],

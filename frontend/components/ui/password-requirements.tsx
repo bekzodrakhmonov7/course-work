@@ -1,17 +1,17 @@
+import { useEffect, useState } from "react";
+import { useAuth } from "@/components/auth-provider";
 import { Icon } from "@/components/ui/icon";
 import { cn } from "@/lib/utils";
-import {
-  PASSWORD_MAX_LENGTH,
-  PASSWORD_MIN_LENGTH,
-  containsEmail,
-  containsName,
-} from "@/lib/password-rule";
+import type { PasswordRule } from "@/lib/api";
+import { containsEmail, containsName } from "@/lib/password-rule";
 
 type RequirementState = "pending" | "met" | "unmet";
 
 interface PasswordRequirementsProps {
   /** The password as typed so far. */
   password: string;
+  /** The lengths in force (`usePasswordRule`); null until they are known, when the length is not judged. */
+  rule: PasswordRule | null;
   /**
    * Whose password it is. Leave out the part the page does not know: its
    * requirement then stays unjudged until the API refuses the password for it.
@@ -37,26 +37,50 @@ const ICONS: Record<RequirementState, string> = {
 };
 
 /**
+ * The shortest and the longest password that may be set now, read from the API once; null until it answers, or when
+ * it cannot, and the API then judges the length when the form is submitted.
+ */
+export function usePasswordRule(): PasswordRule | null {
+  const { passwordRule } = useAuth();
+  const [rule, setRule] = useState<PasswordRule | null>(null);
+  useEffect(() => {
+    let current = true;
+    passwordRule().then(
+      (read) => current && setRule(read),
+      () => {}
+    );
+    return () => {
+      current = false;
+    };
+  }, [passwordRule]);
+  return rule;
+}
+
+/**
  * The password requirements, each marked as met or unmet while the person
  * types. Put it under the field for a new password. What cannot be judged
  * here stays unjudged until the API refuses the password and the caller
  * passes `refused`: whether the password is on the list of unsafe passwords,
  * and whether it contains an email address or a name the page was not given.
  */
-export function PasswordRequirements({ password, email, name, refused }: PasswordRequirementsProps) {
+export function PasswordRequirements({ password, rule, email, name, refused }: PasswordRequirementsProps) {
   const judge = (unmet: boolean): RequirementState => (password === "" ? "pending" : unmet ? "unmet" : "met");
   /** A requirement about a part of the owner; `known` is whether the page was given that part. */
   const aboutOwner = (text: string, known: boolean, contained: boolean, refusedForIt: boolean) =>
     known || refusedForIt
       ? { text, state: judge(contained || refusedForIt) }
       : { text: `${text} ${CHECKED_ON_SUBMIT}`, state: "pending" as const };
-  const tooShortOrLong = password.length < PASSWORD_MIN_LENGTH || password.length > PASSWORD_MAX_LENGTH;
+  const refusedForLength = refused === "too_short" || refused === "too_long";
 
   const requirements: { text: string; state: RequirementState }[] = [
-    {
-      text: `${PASSWORD_MIN_LENGTH} to ${PASSWORD_MAX_LENGTH} characters long`,
-      state: judge(tooShortOrLong || refused === "too_short" || refused === "too_long"),
-    },
+    rule
+      ? {
+          text: `${rule.shortest} to ${rule.longest} characters long`,
+          state: judge(password.length < rule.shortest || password.length > rule.longest || refusedForLength),
+        }
+      : refusedForLength
+        ? { text: "Is not the right length", state: "unmet" }
+        : { text: `Is the right length ${CHECKED_ON_SUBMIT}`, state: "pending" },
     aboutOwner(
       "Does not contain your email address",
       email !== undefined,

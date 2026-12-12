@@ -52,9 +52,10 @@ const submit = () => fireEvent.click(screen.getByRole("button", { name: "Accept 
 const requirement = (text: string | RegExp) => screen.getByText(text).closest("li")!.getAttribute("data-state");
 
 describe("AcceptInvitationPage", () => {
-  it("shows the password requirements and checks them as the person types", () => {
+  it("shows the password requirements and checks them as the person types", async () => {
     renderWithApi(<AcceptInvitationPage />, invitedNina());
 
+    expect(await screen.findByText("12 to 128 characters long")).toBeTruthy();
     expect(requirement("12 to 128 characters long")).toBe("pending");
     expect(requirement("Does not contain your name")).toBe("pending");
     expect(screen.getByText(/does not contain your email address/i)).toBeTruthy();
@@ -74,6 +75,19 @@ describe("AcceptInvitationPage", () => {
     expect(requirement("Does not contain your name")).toBe("met");
     // The invited address is not known here, so this one stays unjudged.
     expect(requirement("Does not contain your email address (checked when you submit)")).toBe("pending");
+  });
+
+  it("judges the length by the password rule in force and sends a password it allows", async () => {
+    const api = invitedNina({ passwordRule: { shortest: 8, longest: 64 } });
+    renderWithApi(<AcceptInvitationPage />, api);
+
+    type(nameField(), "Nina Novak");
+    type(passwordField(), "river-gate");
+    expect(await screen.findByText("8 to 64 characters long")).toBeTruthy();
+    expect(requirement("8 to 64 characters long")).toBe("met");
+    submit();
+
+    await waitFor(() => expect(navigation.replace).toHaveBeenCalledWith("/dashboard"));
   });
 
   it("makes the person a user, signs them in and opens the wiki", async () => {
@@ -125,6 +139,7 @@ describe("AcceptInvitationPage", () => {
     const api = invitedNina();
     const accept = vi.spyOn(api.invitations, "accept");
     renderWithApi(<AcceptInvitationPage />, api);
+    await screen.findByText("12 to 128 characters long");
 
     type(nameField(), "Nina Novak");
     type(passwordField(), "short");

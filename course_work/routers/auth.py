@@ -30,6 +30,7 @@ from course_work.schemas import (
     PasswordChange,
     PasswordResetConfirm,
     PasswordResetRequest,
+    PasswordRulePublic,
     RecoveryCodes,
     SignInAnswer,
     UnlockLinkRequest,
@@ -209,6 +210,13 @@ async def use_unlock_link(
     """Open to whoever holds the token of the link. Ends the lockout and gives no session."""
     await lockouts.use_unlock_link(token=payload.token)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/password-rule", response_model=PasswordRulePublic)
+async def read_password_rule(session: AsyncSession = Depends(get_db)) -> PasswordRulePublic:
+    """The shortest and the longest password that may be set, in force now. Open to anyone: the forms that set a
+    password, an invitation's and a reset link's among them, show it before a session exists."""
+    return PasswordRulePublic(**await PASSWORD_RULE.get(session))
 
 
 @router.get("/me", response_model=Me)

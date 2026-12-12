@@ -108,6 +108,8 @@ export interface ApiClient {
     signIn(payload: SignInPayload): Promise<SignInResult>;
     /** The user whose session the browser's cookie carries. Rejects with status 401 when there is none. */
     me(): Promise<Me>;
+    /** The shortest and the longest password that may be set now. Open to anyone, signed in or not. */
+    passwordRule(): Promise<PasswordRule>;
     /** Ends the session the browser's cookie carries, and the server clears the cookie. Works without a session too. */
     signOut(): Promise<void>;
     /**
@@ -592,6 +594,7 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
         request<void>("/auth/unlock", { method: "POST", body: json({ token }), auth: { kind: "none" } }),
       resetPassword: (payload) =>
         request<void>("/auth/password-reset/confirm", { method: "POST", body: json(payload), auth: { kind: "none" } }),
+      passwordRule: () => request<PasswordRule>("/auth/password-rule", { auth: { kind: "none" } }),
     },
     hubs: {
       list: () => request<HubPublic[]>("/hubs"),

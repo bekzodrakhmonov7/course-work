@@ -5,10 +5,10 @@ import { useAuth } from "@/components/auth-provider";
 import { useApiClient } from "@/components/shell/use-api-client";
 import { FormModal } from "@/components/ui/form-modal";
 import { Input } from "@/components/ui/input";
-import { PasswordRequirements } from "@/components/ui/password-requirements";
+import { PasswordRequirements, usePasswordRule } from "@/components/ui/password-requirements";
 import { PasswordToggle } from "@/components/ui/password-toggle";
 import { usePasswordRefusal } from "@/components/ui/use-password-refusal";
-import { PASSWORD_REFUSALS, refusedRequirement } from "@/lib/password-rule";
+import { passwordRefusal, refusedRequirement } from "@/lib/password-rule";
 
 /**
  * The signed-in user changes their own password. Every session of theirs ends; the server gives this browser a new one, so they stay signed in here.
@@ -21,13 +21,14 @@ export function ChangePasswordModal({ onClose }: { onClose: () => void }) {
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [shown, setShown] = useState(false);
+  const rule = usePasswordRule();
   const refusal = usePasswordRefusal();
 
   const mismatch = confirmPassword !== "" && confirmPassword !== newPassword;
 
   async function submit() {
-    const failed = refusedRequirement(newPassword, { email: user?.email, name: user?.full_name });
-    if (failed) throw new Error(PASSWORD_REFUSALS[failed]);
+    const failed = refusedRequirement(newPassword, { email: user?.email, name: user?.full_name }, rule);
+    if (failed) throw new Error(passwordRefusal(failed, rule));
     if (newPassword !== confirmPassword) throw new Error("Passwords do not match");
     try {
       await api.auth.changePassword({ current_password: currentPassword, new_password: newPassword });
@@ -70,6 +71,7 @@ export function ChangePasswordModal({ onClose }: { onClose: () => void }) {
         trailing={toggle}
       />
       <PasswordRequirements
+        rule={rule}
         password={newPassword}
         email={user?.email}
         name={user?.full_name}
