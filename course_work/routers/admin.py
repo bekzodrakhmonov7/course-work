@@ -1,6 +1,7 @@
 """Admin router — admin-only operations."""
 
 from collections.abc import Callable, Iterable
+from contextlib import asynccontextmanager
 from datetime import datetime
 from uuid import UUID
 
@@ -12,7 +13,17 @@ from sqlalchemy.orm import aliased
 from course_work.database import upkeep
 from course_work import archived_hubs, security_events
 from course_work.config import get_settings
-from course_work.deps import get_db, get_hub_or_404, get_model_giver, get_now, get_two_step_sign_in, require_admin
+from course_work.data_keys import DataKeys
+from course_work.deps import (
+    get_data_keys,
+    get_db,
+    get_hub_or_404,
+    get_model_asker,
+    get_model_giver,
+    get_now,
+    get_two_step_sign_in,
+    require_admin,
+)
 from course_work.hub_administrators import (
     active_hub_administrator_exists,
     get_user_to_name_hub_administrator,
@@ -34,9 +45,13 @@ from course_work.schemas import (
     IndexingRebuildProgress,
     LinkLifetimesPublic,
     ModelChoice,
+    ModelRegistration,
+    ModelSaved,
     PeriodOfRestoringPublic,
+    ProviderChange,
     ProviderModelPublic,
     ProviderPublic,
+    ProviderRegistration,
     QuestionRecordsPeriodPublic,
     ReindexResponse,
     TwoStepSignInSettingsChange,
@@ -50,7 +65,10 @@ from course_work.services.ai.model_giver import (
     record_change,
     switched_off,
 )
-from course_work.services.ai.providers import Provider
+from course_work.security_events import EventType
+from course_work.services.ai import registering, registry
+from course_work.services.ai.providers import Model, Provider, Purpose
+from course_work.services.ai.serving import ModelAsker
 from course_work.services.indexing import (
     HubIndexing,
     delayed_too_long,
@@ -359,6 +377,163 @@ async def switch_provider_on(
         source_address=security_events.source_address(request),
     )
     await session.commit()
+    return await _provider_entry(session, model_giver, name)
+
+
+@router.post("/admin/providers", response_model=ProviderPublic, status_code=status.HTTP_201_CREATED)
+async def register_provider(
+    payload: ProviderRegistration,
+    request: Request,
+    current_user: User = Depends(require_admin),
+    session: AsyncSession = Depends(get_db),
+    model_giver: ModelGiver = Depends(get_model_giver),
+    data_keys: DataKeys = Depends(get_data_keys),
+) -> ProviderPublic:
+    """Register a provider, with no models yet, under the rules of the registry (422 with the rule's sentence). Its
+    kind and location never change afterwards. The access key is kept encrypted and never shown again."""
+    provider = Provider(
+        name=payload.name,
+        kind=payload.kind,
+        address=payload.address or None,
+        location=payload.location,
+        models=(),
+        key=payload.access_key or None,
+    )
+    async with _registry_refusals():
+        await registering.register_provider(session, data_keys, provider)
+    await _record_registry_change(session, request, current_user, EventType.provider_registered, payload.name)
+    return await _saved(session, model_giver, payload.name)
+
+
+@router.patch("/admin/providers/{name}", response_model=ProviderPublic)
+async def change_provider(
+    name: str,
+    payload: ProviderChange,
+    request: Request,
+    current_user: User = Depends(require_admin),
+    session: AsyncSession = Depends(get_db),
+    model_giver: ModelGiver = Depends(get_model_giver),
+    data_keys: DataKeys = Depends(get_data_keys),
+) -> ProviderPublic:
+    """Change a provider's address, access key, or both; a null access key removes it. Its kind and location are
+    refused with 422, whatever they name."""
+    given = payload.model_fields_set
+    if given & {"kind", "location"}:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=registering.NOT_CHANGEABLE)
+    changes = {}
+    if "address" in given:
+        changes["address"] = payload.address or None
+    if "access_key" in given:
+        changes["key"] = payload.access_key or None
+    async with _registry_refusals():
+        await registering.change_provider(session, data_keys, name, **changes)
+    await _record_registry_change(
+        session,
+        request,
+        current_user,
+        EventType.provider_changed,
+        name,
+        address_changed="address" in given,
+        access_key_changed="access_key" in given,
+    )
+    return await _saved(session, model_giver, name)
+
+
+@router.delete("/admin/providers/{name}", status_code=status.HTTP_204_NO_CONTENT)
+async def remove_provider(
+    name: str,
+    request: Request,
+    current_user: User = Depends(require_admin),
+    session: AsyncSession = Depends(get_db),
+) -> None:
+    """Remove a provider with its models; refused with 409, naming the hubs, while a hub uses any of them, archived
+    hubs included."""
+    async with _registry_refusals():
+        await registering.remove_provider(session, name)
+    await _record_registry_change(session, request, current_user, EventType.provider_removed, name)
+    await session.commit()
+
+
+@router.post("/admin/providers/{name}/models", response_model=ModelSaved, status_code=status.HTTP_201_CREATED)
+async def add_model(
+    name: str,
+    payload: ModelRegistration,
+    request: Request,
+    current_user: User = Depends(require_admin),
+    session: AsyncSession = Depends(get_db),
+    model_giver: ModelGiver = Depends(get_model_giver),
+    data_keys: DataKeys = Depends(get_data_keys),
+    model_asker: ModelAsker = Depends(get_model_asker),
+) -> ModelSaved:
+    """Add a model to a provider under the rules of the registry (422 with the rule's sentence). The provider is asked
+    whether it serves the model: when it does not, or cannot be asked, the answer warns, and the model is saved all
+    the same."""
+    model = Model(
+        payload.name,
+        payload.purpose,
+        payload.dimensions if payload.purpose == "embedding" else None,
+        takes_no_temperature=payload.takes_no_temperature,
+        no_thinking=payload.no_thinking,
+    )
+    async with _registry_refusals():
+        await registering.add_model(session, name, model)
+    await _record_registry_change(
+        session, request, current_user, EventType.model_added, name, model=payload.name, purpose=payload.purpose
+    )
+    provider = await _saved(session, model_giver, name)
+    [registered] = [p for p in model_giver.providers if p.name == name]
+    warning = await model_asker.warning(registered, payload.name, registry.key_of(registered, data_keys))
+    return ModelSaved(provider=provider, warning=warning)
+
+
+@router.delete("/admin/providers/{name}/models", status_code=status.HTTP_204_NO_CONTENT)
+async def remove_model(
+    name: str,
+    model: str,
+    purpose: Purpose,
+    request: Request,
+    current_user: User = Depends(require_admin),
+    session: AsyncSession = Depends(get_db),
+) -> None:
+    """Remove the model `model` of `purpose` from a provider; refused with 409, naming the hubs, while a hub uses it,
+    archived hubs included."""
+    async with _registry_refusals():
+        await registering.remove_model(session, name, model, purpose)
+    await _record_registry_change(
+        session, request, current_user, EventType.model_removed, name, model=model, purpose=purpose
+    )
+    await session.commit()
+
+
+@asynccontextmanager
+async def _registry_refusals():
+    try:
+        yield
+    except registering.NotFound as missing:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(missing)) from None
+    except registering.InUse as used:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(used)) from None
+    except registering.Refused as refused:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(refused)) from None
+
+
+async def _record_registry_change(
+    session: AsyncSession, request: Request, by: User, event_type: EventType, name: str, **details
+) -> None:
+    await security_events.record(
+        session,
+        event_type,
+        actor=by,
+        target=(security_events.ObjectType.provider, name),
+        source_address=security_events.source_address(request),
+        details=details,
+    )
+
+
+async def _saved(session: AsyncSession, model_giver: ModelGiver, name: str) -> ProviderPublic:
+    """Commit, and the provider `name` as the registry now holds it."""
+    await session.commit()
+    await model_giver.refresh(session)
     return await _provider_entry(session, model_giver, name)
 
 

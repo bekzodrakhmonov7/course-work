@@ -16,6 +16,7 @@ from course_work.refused_access import AccessRefusal, Refused, remember_actor
 from course_work.models import GlobalRole, Hub, User
 from course_work.security_events import EventType, ObjectType, Outcome
 from course_work.services.ai.model_giver import ModelGiver
+from course_work.services.ai.serving import ModelAsker
 from course_work.services.attachments import AttachmentLimits, Attachments, Storage
 from course_work.services.invitations import Invitations
 from course_work.services.lockouts import Lockouts
@@ -49,6 +50,11 @@ async def get_model_giver(request: Request) -> ModelGiver:
     model_giver = request.app.state.model_giver
     await model_giver.refresh()
     return model_giver
+
+
+def get_model_asker() -> ModelAsker:
+    """What asks a provider whether it serves a model; tests override this with a fake network."""
+    return ModelAsker()
 
 
 def get_storage() -> Storage:

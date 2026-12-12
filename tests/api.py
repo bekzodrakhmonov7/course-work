@@ -30,6 +30,7 @@ from course_work.deps import (
     attachment_limits,
     get_db,
     get_mailer,
+    get_model_asker,
     get_model_giver,
     get_now,
     get_search_index,
@@ -40,6 +41,7 @@ from course_work.models import AiNoticeAcknowledgment, GlobalRole, SignInSession
 from course_work.schemas import UserPublic
 from course_work.security import hash_password
 from course_work.services import ai_notice
+from course_work.services.ai.serving import ModelAsker
 from course_work.services.attachments import Attachments
 from course_work.services.indexing import IndexingWorker
 from course_work.services.mail import Email
@@ -49,7 +51,7 @@ from course_work.services.search_index import SearchIndex
 from course_work.services.sessions import COOKIE_NAME, Sessions
 from course_work.settings_for_tests import NONE, SettingsForTests
 from tests.accounts import sessions_as
-from tests.fakes import Clock, Deferred, FakeProviders, FakeStorageService, RecordingMailer, make_search_index
+from tests.fakes import Clock, Deferred, FakeProviderServices, FakeProviders, FakeStorageService, RecordingMailer, make_search_index
 
 PASSWORD = "long-secure-password"
 
@@ -75,6 +77,8 @@ class WikiClient(AsyncClient):
     search_index: SearchIndex
     # The fake registry every model of the wiki comes from, with what each model was given.
     providers: FakeProviders
+    # The providers' services as the wiki asks them which models they serve.
+    provider_services: FakeProviderServices
     worker: IndexingWorker
     storage: FakeStorageService
     mailer: RecordingMailer
@@ -129,6 +133,9 @@ async def wiki_client(
     app.dependency_overrides[get_model_giver] = model_giver
     app.state.model_giver = providers.model_giver
     app.dependency_overrides[get_storage] = lambda: storage
+    # A provider asked whether it serves a model is a fake: `client.provider_services`.
+    provider_services = FakeProviderServices()
+    app.dependency_overrides[get_model_asker] = lambda: ModelAsker(transport=provider_services.transport)
     # Email is recorded, never sent: read it from `client.mailer.sent`.
     mailer = RecordingMailer()
     app.dependency_overrides[get_mailer] = lambda: mailer
@@ -142,6 +149,7 @@ async def wiki_client(
         client.sessions = sessions
         client.search_index = search_index
         client.providers = providers
+        client.provider_services = provider_services
         # The wiki's second process, over the same database and clock; the test steps it.
         client.worker = IndexingWorker(session_factory=worker_sessions, search_index=worker_search_index, now=clock)
         client.storage = storage

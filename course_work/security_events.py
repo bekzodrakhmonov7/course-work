@@ -101,6 +101,11 @@ _VERSION = {"version_number": int, "page_id": UUID, "attachment_id": UUID}
 DETAILS: dict[EventType, dict[str, type]] = {
     EventType.provider_switched_off: {"hubs_given_the_default": int},
     EventType.provider_switched_on: {},
+    EventType.provider_registered: {},
+    EventType.provider_changed: {"address_changed": Flag, "access_key_changed": Flag},
+    EventType.provider_removed: {},
+    EventType.model_added: {"model": Name, "purpose": Name},
+    EventType.model_removed: {"model": Name, "purpose": Name},
     EventType.provider_error: {"model": Name, "timed_out": Flag},
     EventType.sign_in_succeeded: {"recovery_code": Flag, "remembered_browser": Flag},
     EventType.sign_in_failed: {"reason": SignInFailure, "in_session": Flag},

@@ -4,13 +4,16 @@ import { useState } from "react";
 import { useApi } from "@/components/auth-provider";
 import { AdminScreenFrame } from "@/components/shell";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { ErrorBanner } from "@/components/ui/error-banner";
 import { FormModal } from "@/components/ui/form-modal";
+import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import { Table, Tbody, Td, Th, Thead, Tr } from "@/components/ui/table";
 import { Loaded } from "@/components/ui/loaded";
 import { useResource } from "@/components/ui/use-resource";
-import type { ProviderPublic } from "@/lib/api";
+import type { ModelRegistration, ProviderPublic } from "@/lib/api";
 import { howMany } from "@/lib/deleted-pages";
 
 /**
@@ -19,6 +22,10 @@ import { howMany } from "@/lib/deleted-pages";
  * and how many hubs answer by it and how many are indexed by it. Counts only, nothing of a hub (ADR-0008). With no
  * model registered it says that no question can be answered. A cloud provider is switched off, after its counts are
  * shown and confirmed, and on again; the on-premises provider stays on.
+ *
+ * A provider is registered here, then changed only in its address and access key, and removed; a model is added to it
+ * and removed. The server keeps the rules and says why it refuses; the page shows its sentence. The providers of the
+ * reranking and checking models are the operator's and are not changed here.
  */
 export default function ProvidersPage() {
   const providersRes = useResource((api) => api.providers.list(), [], {
@@ -26,6 +33,12 @@ export default function ProvidersPage() {
   });
   const [switchingOff, setSwitchingOff] = useState<ProviderPublic | null>(null);
   const [switchingOn, setSwitchingOn] = useState<ProviderPublic | null>(null);
+  const [registering, setRegistering] = useState(false);
+  const [changing, setChanging] = useState<ProviderPublic | null>(null);
+  const [addingTo, setAddingTo] = useState<ProviderPublic | null>(null);
+  const [removing, setRemoving] = useState<Removal | null>(null);
+  const [warning, setWarning] = useState("");
+  const reload = () => void providersRes.reload();
 
   return (
     <>
@@ -33,11 +46,20 @@ export default function ProvidersPage() {
         segment="providers"
         intro="The providers the wiki may use and their models. A cloud provider switched off is used by no hub from the next request; the on-premises provider stays on."
       >
+        <div className="mb-4 flex justify-end">
+          <Button onClick={() => setRegistering(true)}>Register a provider</Button>
+        </div>
+        {warning && (
+          <p role="status" className="mb-4 rounded-md bg-warning-subtle px-3 py-2 text-sm text-fg">
+            {warning}
+          </p>
+        )}
         <Loaded resource={providersRes}>
-          {(providers) =>
-            noModelRegistered(providers) ? (
+          {(providers) => (
+            <>
+            {noModelRegistered(providers) && (
               <ErrorBanner message="No model is registered, so no question can be answered. Register the providers and their models." />
-            ) : (
+            )}
             <Table>
               <Thead>
                 <Tr>
@@ -50,6 +72,7 @@ export default function ProvidersPage() {
                   <Th>Hubs answering by it</Th>
                   <Th>Hubs indexed by it</Th>
                   <Th>Switched on</Th>
+                  <Th>Registry</Th>
                 </Tr>
               </Thead>
               <Tbody>
@@ -65,7 +88,19 @@ export default function ProvidersPage() {
                     <Td className="text-sm text-fg-muted">
                       <ul>
                         {provider.models.map((model) => (
-                          <li key={`${model.purpose}/${model.name}`}>{described(model)}</li>
+                          <li key={`${model.purpose}/${model.name}`} className="flex items-center gap-2">
+                            <span>{described(model)}</span>
+                            {!isInstallations(provider) && (
+                              <Button
+                                variant="secondary"
+                                size="sm"
+                                aria-label={`Remove ${model.name}`}
+                                onClick={() => setRemoving({ provider, model })}
+                              >
+                                Remove
+                              </Button>
+                            )}
+                          </li>
                         ))}
                       </ul>
                     </Td>
@@ -98,12 +133,27 @@ export default function ProvidersPage() {
                           ))}
                       </div>
                     </Td>
+                    <Td>
+                      {!isInstallations(provider) && (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Button variant="secondary" size="sm" onClick={() => setChanging(provider)}>
+                            Change
+                          </Button>
+                          <Button variant="secondary" size="sm" onClick={() => setAddingTo(provider)}>
+                            Add a model
+                          </Button>
+                          <Button variant="secondary" size="sm" onClick={() => setRemoving({ provider })}>
+                            Remove the provider
+                          </Button>
+                        </div>
+                      )}
+                    </Td>
                   </Tr>
                 ))}
               </Tbody>
             </Table>
-            )
-          }
+            </>
+          )}
         </Loaded>
       </AdminScreenFrame>
 
@@ -114,6 +164,19 @@ export default function ProvidersPage() {
           onSettled={() => void providersRes.reload()}
         />
       )}
+      {registering && <RegisterModal onClose={() => setRegistering(false)} onSettled={reload} />}
+      {changing && <ChangeModal provider={changing} onClose={() => setChanging(null)} onSettled={reload} />}
+      {addingTo && (
+        <AddModelModal
+          provider={addingTo}
+          onClose={() => setAddingTo(null)}
+          onSaved={(saved) => {
+            setWarning(saved ?? "");
+            reload();
+          }}
+        />
+      )}
+      {removing && <RemoveModal removal={removing} onClose={() => setRemoving(null)} onSettled={reload} />}
       {switchingOn && (
         <SwitchOnModal
           provider={switchingOn}
@@ -126,6 +189,241 @@ export default function ProvidersPage() {
 }
 
 type RegisteredModel = ProviderPublic["models"][number];
+
+/** A provider to remove, or one of its models. */
+type Removal = { provider: ProviderPublic; model?: RegisteredModel };
+
+const KINDS = ["ollama", "openai", "anthropic", "google", "tei"];
+const PURPOSES: ModelRegistration["purpose"][] = ["answering", "embedding", "reranking", "verification"];
+
+/** The provider of the reranking or the checking model, the operator's: not changed on this page. */
+function isInstallations(provider: ProviderPublic): boolean {
+  return provider.models.some((m) => m.purpose === "reranking" || m.purpose === "verification");
+}
+
+function RegisterModal({ onClose, onSettled }: { onClose: () => void; onSettled: () => void }) {
+  const api = useApi();
+  const [name, setName] = useState("");
+  const [kind, setKind] = useState("ollama");
+  const [address, setAddress] = useState("");
+  const [location, setLocation] = useState<ProviderPublic["location"]>("on_premises");
+  const [accessKey, setAccessKey] = useState("");
+
+  async function handleSubmit() {
+    if (!api) return;
+    await api.providers.register({
+      name: name.trim(),
+      kind,
+      address: address.trim() || null,
+      location,
+      access_key: accessKey || null,
+    });
+    onSettled();
+  }
+
+  return (
+    <FormModal
+      title="Register a provider"
+      isOpen
+      onClose={onClose}
+      onSubmit={handleSubmit}
+      submitLabel="Register"
+      pendingLabel="Registering..."
+      disabled={!name.trim()}
+      errorFallback="Failed to register the provider"
+    >
+      <Input label="Name" value={name} onChange={(e) => setName(e.target.value)} />
+      <Select
+        label="Kind"
+        options={KINDS.map((k) => ({ value: k, label: k }))}
+        value={kind}
+        onChange={(e) => setKind(e.target.value)}
+      />
+      <Input label="Address" value={address} onChange={(e) => setAddress(e.target.value)} />
+      <Select
+        label="Location"
+        options={[
+          { value: "on_premises", label: "On-premises" },
+          { value: "cloud", label: "Cloud" },
+        ]}
+        value={location}
+        onChange={(e) => setLocation(e.target.value as ProviderPublic["location"])}
+      />
+      <Input
+        label="Access key"
+        type="password"
+        autoComplete="off"
+        value={accessKey}
+        onChange={(e) => setAccessKey(e.target.value)}
+      />
+      <p className="text-sm text-fg-muted">
+        Its kind and location never change once it is registered. Registering a cloud provider states that the
+        organisation may send it text; only hubs whose model policy allows any configured provider use it.
+      </p>
+    </FormModal>
+  );
+}
+
+function ChangeModal({
+  provider,
+  onClose,
+  onSettled,
+}: {
+  provider: ProviderPublic;
+  onClose: () => void;
+  onSettled: () => void;
+}) {
+  const api = useApi();
+  const [address, setAddress] = useState(provider.address ?? "");
+  const [accessKey, setAccessKey] = useState("");
+  const [removeKey, setRemoveKey] = useState(false);
+
+  async function handleSubmit() {
+    if (!api) return;
+    await api.providers.change(provider.name, {
+      address: address.trim() || null,
+      ...(removeKey ? { access_key: null } : accessKey ? { access_key: accessKey } : {}),
+    });
+    onSettled();
+  }
+
+  return (
+    <FormModal
+      title={`Change ${provider.name}`}
+      isOpen
+      onClose={onClose}
+      onSubmit={handleSubmit}
+      submitLabel="Save"
+      pendingLabel="Saving..."
+      errorFallback="Failed to change the provider"
+    >
+      <Input label="Address" value={address} onChange={(e) => setAddress(e.target.value)} />
+      <Input
+        label="Access key"
+        type="password"
+        autoComplete="off"
+        value={accessKey}
+        disabled={removeKey}
+        hint={provider.access_key_set ? "An access key is set: type a new one to replace it." : "No access key is set."}
+        onChange={(e) => setAccessKey(e.target.value)}
+      />
+      {provider.access_key_set && (
+        <Checkbox label="Remove the access key" checked={removeKey} onChange={(e) => setRemoveKey(e.target.checked)} />
+      )}
+    </FormModal>
+  );
+}
+
+function AddModelModal({
+  provider,
+  onClose,
+  onSaved,
+}: {
+  provider: ProviderPublic;
+  onClose: () => void;
+  onSaved: (warning: string | null) => void;
+}) {
+  const api = useApi();
+  const [name, setName] = useState("");
+  const [purpose, setPurpose] = useState<ModelRegistration["purpose"]>("answering");
+  const [dimensions, setDimensions] = useState("");
+  const [takesNoTemperature, setTakesNoTemperature] = useState(false);
+  const [noThinking, setNoThinking] = useState(false);
+
+  async function handleSubmit() {
+    if (!api) return;
+    const saved = await api.providers.addModel(provider.name, {
+      name: name.trim(),
+      purpose,
+      dimensions: purpose === "embedding" && dimensions ? Number(dimensions) : null,
+      takes_no_temperature: purpose === "answering" && takesNoTemperature,
+      no_thinking: purpose === "answering" && noThinking,
+    });
+    onSaved(saved.warning);
+  }
+
+  return (
+    <FormModal
+      title={`Add a model to ${provider.name}`}
+      isOpen
+      onClose={onClose}
+      onSubmit={handleSubmit}
+      submitLabel="Add"
+      pendingLabel="Adding..."
+      disabled={!name.trim()}
+      errorFallback="Failed to add the model"
+    >
+      <Input label="Model name" value={name} onChange={(e) => setName(e.target.value)} />
+      <Select
+        label="Purpose"
+        options={PURPOSES.map((p) => ({ value: p, label: p }))}
+        value={purpose}
+        onChange={(e) => setPurpose(e.target.value as ModelRegistration["purpose"])}
+      />
+      {purpose === "embedding" && (
+        <Input
+          label="Dimensions"
+          type="number"
+          min={1}
+          value={dimensions}
+          onChange={(e) => setDimensions(e.target.value)}
+        />
+      )}
+      {purpose === "answering" && (
+        <>
+          <Checkbox
+            label="Takes no temperature"
+            checked={takesNoTemperature}
+            onChange={(e) => setTakesNoTemperature(e.target.checked)}
+          />
+          <Checkbox label="No thinking" checked={noThinking} onChange={(e) => setNoThinking(e.target.checked)} />
+        </>
+      )}
+      <p className="text-sm text-fg-muted">
+        The model is not fetched onto the provider: the wiki asks the provider whether it serves it, and warns if not.
+      </p>
+    </FormModal>
+  );
+}
+
+function RemoveModal({
+  removal,
+  onClose,
+  onSettled,
+}: {
+  removal: Removal;
+  onClose: () => void;
+  onSettled: () => void;
+}) {
+  const api = useApi();
+  const { provider, model } = removal;
+
+  async function handleSubmit() {
+    if (!api) return;
+    if (model) await api.providers.removeModel(provider.name, model.name, model.purpose);
+    else await api.providers.remove(provider.name);
+    onSettled();
+  }
+
+  return (
+    <FormModal
+      title={model ? `Remove ${model.name}` : `Remove ${provider.name}`}
+      isOpen
+      onClose={onClose}
+      onSubmit={handleSubmit}
+      submitLabel="Remove"
+      pendingLabel="Removing..."
+      errorFallback="Failed to remove"
+    >
+      <p className="text-sm text-fg-muted">
+        {model
+          ? `The ${model.purpose} model ${model.name} of ${provider.name} is removed from the registry.`
+          : `${provider.name} is removed from the registry with its models.`}{" "}
+        Nothing a hub uses is removed, archived hubs included.
+      </p>
+    </FormModal>
+  );
+}
 
 /** No question is answered without a default answering and a default embedding model. */
 function noModelRegistered(providers: ProviderPublic[]): boolean {

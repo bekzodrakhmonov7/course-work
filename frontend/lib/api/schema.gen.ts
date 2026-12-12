@@ -1001,7 +1001,12 @@ export interface paths {
          */
         get: operations["list_providers_admin_providers_get"];
         put?: never;
-        post?: never;
+        /**
+         * Register Provider
+         * @description Register a provider, with no models yet, under the rules of the registry (422 with the rule's sentence). Its
+         *     kind and location never change afterwards. The access key is kept encrypted and never shown again.
+         */
+        post: operations["register_provider_admin_providers_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1068,6 +1073,59 @@ export interface paths {
          */
         post: operations["switch_provider_on_admin_providers__name__switch_on_post"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/providers/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove Provider
+         * @description Remove a provider with its models; refused with 409, naming the hubs, while a hub uses any of them, archived
+         *     hubs included.
+         */
+        delete: operations["remove_provider_admin_providers__name__delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Change Provider
+         * @description Change a provider's address, access key, or both; a null access key removes it. Its kind and location are
+         *     refused with 422, whatever they name.
+         */
+        patch: operations["change_provider_admin_providers__name__patch"];
+        trace?: never;
+    };
+    "/admin/providers/{name}/models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add Model
+         * @description Add a model to a provider under the rules of the registry (422 with the rule's sentence). The provider is asked
+         *     whether it serves the model: when it does not, or cannot be asked, the answer warns, and the model is saved all
+         *     the same.
+         */
+        post: operations["add_model_admin_providers__name__models_post"];
+        /**
+         * Remove Model
+         * @description Remove the model `model` of `purpose` from a provider; refused with 409, naming the hubs, while a hub uses it,
+         *     archived hubs included.
+         */
+        delete: operations["remove_model_admin_providers__name__models_delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -2580,6 +2638,41 @@ export interface components {
          * @enum {string}
          */
         ModelPolicy: "local_only" | "any_configured_provider";
+        /**
+         * ModelRegistration
+         * @description A model to add to a provider: an embedding model with its dimensions, an answering model with its marks.
+         */
+        ModelRegistration: {
+            /** Name */
+            name: string;
+            /**
+             * Purpose
+             * @enum {string}
+             */
+            purpose: "answering" | "embedding" | "reranking" | "verification";
+            /** Dimensions */
+            dimensions?: number | null;
+            /**
+             * Takes No Temperature
+             * @default false
+             */
+            takes_no_temperature?: boolean;
+            /**
+             * No Thinking
+             * @default false
+             */
+            no_thinking?: boolean;
+        };
+        /**
+         * ModelSaved
+         * @description The provider a model was added to, and a warning when the provider does not serve the model or could not be
+         *     asked; it was saved all the same.
+         */
+        ModelSaved: {
+            provider: components["schemas"]["ProviderPublic"];
+            /** Warning */
+            warning: string | null;
+        };
         /** MyHubRoleResponse */
         MyHubRoleResponse: {
             role: components["schemas"]["HubRole"];
@@ -2799,6 +2892,21 @@ export interface components {
             per_hub: components["schemas"]["HubUsage"][];
         };
         /**
+         * ProviderChange
+         * @description A change of a provider's address, access key, or both; what is left out stays. A null access key removes it.
+         *     A kind or location is refused, whatever it names.
+         */
+        ProviderChange: {
+            /** Address */
+            address?: string | null;
+            /** Access Key */
+            access_key?: string | null;
+            /** Kind */
+            kind?: string | null;
+            /** Location */
+            location?: string | null;
+        };
+        /**
          * ProviderModelPublic
          * @description A registered model: an embedding model's dimensions, the reranking or checking model's limit, and its marks.
          */
@@ -2844,6 +2952,25 @@ export interface components {
             /** Switched On */
             switched_on: boolean;
             hubs: components["schemas"]["HubsByUse"];
+        };
+        /**
+         * ProviderRegistration
+         * @description A provider to register: its kind and location never change afterwards. The access key is never given back.
+         */
+        ProviderRegistration: {
+            /** Name */
+            name: string;
+            /** Kind */
+            kind: string;
+            /** Address */
+            address?: string | null;
+            /**
+             * Location
+             * @enum {string}
+             */
+            location: "on_premises" | "cloud";
+            /** Access Key */
+            access_key?: string | null;
         };
         /**
          * QuestionEnd
@@ -3094,7 +3221,7 @@ export interface components {
          *     `course_work.security_events`.
          * @enum {string}
          */
-        SecurityEventType: "provider_switched_off" | "provider_switched_on" | "provider_error" | "sign_in_succeeded" | "sign_in_failed" | "lockout_started" | "unlock_link_sent" | "unlock_link_used" | "authenticator_set_up" | "authenticator_moved" | "authenticator_turned_off" | "authenticator_reset" | "recovery_code_used" | "recovery_codes_renewed" | "remembered_browsers_forgotten" | "two_step_sign_in_requirement_set" | "remembered_browsers_period_set" | "invitation_sent" | "invitation_resent" | "invitation_revoked" | "invitation_accepted" | "password_reset_link_sent" | "password_reset" | "password_changed" | "account_changed" | "account_pseudonymised" | "personal_data_exported" | "global_role_changed" | "hub_created" | "hub_archived" | "hub_brought_back" | "hub_role_given" | "member_removed" | "hub_model_changed" | "hub_access_refused" | "access_refused" | "content_flagged" | "held_version_approved" | "held_version_rejected" | "restoring_period_set" | "question_records_period_set" | "link_lifetimes_set" | "question_records_viewed" | "question_records_exported" | "gap_report_viewed" | "security_events_viewed" | "usage_viewed" | "attachment_downloaded" | "limit_refused" | "data_key_added" | "stored_data_re_encrypted";
+        SecurityEventType: "provider_switched_off" | "provider_switched_on" | "provider_registered" | "provider_changed" | "provider_removed" | "model_added" | "model_removed" | "provider_error" | "sign_in_succeeded" | "sign_in_failed" | "lockout_started" | "unlock_link_sent" | "unlock_link_used" | "authenticator_set_up" | "authenticator_moved" | "authenticator_turned_off" | "authenticator_reset" | "recovery_code_used" | "recovery_codes_renewed" | "remembered_browsers_forgotten" | "two_step_sign_in_requirement_set" | "remembered_browsers_period_set" | "invitation_sent" | "invitation_resent" | "invitation_revoked" | "invitation_accepted" | "password_reset_link_sent" | "password_reset" | "password_changed" | "account_changed" | "account_pseudonymised" | "personal_data_exported" | "global_role_changed" | "hub_created" | "hub_archived" | "hub_brought_back" | "hub_role_given" | "member_removed" | "hub_model_changed" | "hub_access_refused" | "access_refused" | "content_flagged" | "held_version_approved" | "held_version_rejected" | "restoring_period_set" | "question_records_period_set" | "link_lifetimes_set" | "question_records_viewed" | "question_records_exported" | "gap_report_viewed" | "security_events_viewed" | "usage_viewed" | "attachment_downloaded" | "limit_refused" | "data_key_added" | "stored_data_re_encrypted";
         /**
          * SecurityEventsPage
          * @description A page of the security events, newest first; `pages` is 0 when there are none.
@@ -4949,6 +5076,39 @@ export interface operations {
             };
         };
     };
+    register_provider_admin_providers_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProviderRegistration"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderPublic"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     what_switching_off_does_admin_providers__name__switching_off_get: {
         parameters: {
             query?: never;
@@ -5030,6 +5190,137 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ProviderPublic"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_provider_admin_providers__name__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    change_provider_admin_providers__name__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProviderChange"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderPublic"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_model_admin_providers__name__models_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ModelRegistration"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelSaved"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_model_admin_providers__name__models_delete: {
+        parameters: {
+            query: {
+                model: string;
+                purpose: "answering" | "embedding" | "reranking" | "verification";
+            };
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

@@ -899,6 +899,30 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         provider.switched_on = true;
         return structuredClone(provider);
       },
+      register: async ({ access_key, ...provider }) => {
+        const registered = fakeProvider({ ...provider, address: provider.address ?? null, access_key_set: !!access_key });
+        state.providers.push(registered);
+        return structuredClone(registered);
+      },
+      change: async (name, change) => {
+        const provider = providerNamed(name);
+        if (change.address !== undefined) provider.address = change.address;
+        if (change.access_key !== undefined) provider.access_key_set = !!change.access_key;
+        return structuredClone(provider);
+      },
+      remove: async (name) => {
+        providerNamed(name);
+        state.providers = state.providers.filter((p) => p.name !== name);
+      },
+      addModel: async (name, { name: model, purpose, ...marks }) => {
+        const provider = providerNamed(name);
+        provider.models.push(fakeProviderModel(model, purpose, marks));
+        return { provider: structuredClone(provider), warning: null };
+      },
+      removeModel: async (name, model, purpose) => {
+        const provider = providerNamed(name);
+        provider.models = provider.models.filter((m) => m.name !== model || m.purpose !== purpose);
+      },
     },
     periodOfRestoring: {
       get: async () => ({ restorable_days: state.restorableDays }),

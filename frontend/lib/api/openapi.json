@@ -2174,6 +2174,46 @@
             }
           }
         }
+      },
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Register Provider",
+        "description": "Register a provider, with no models yet, under the rules of the registry (422 with the rule's sentence). Its\nkind and location never change afterwards. The access key is kept encrypted and never shown again.",
+        "operationId": "register_provider_admin_providers_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProviderRegistration"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderPublic"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/admin/providers/{name}/switching-off": {
@@ -2291,6 +2331,204 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/providers/{name}": {
+      "patch": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Change Provider",
+        "description": "Change a provider's address, access key, or both; a null access key removes it. Its kind and location are\nrefused with 422, whatever they name.",
+        "operationId": "change_provider_admin_providers__name__patch",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProviderChange"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderPublic"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Remove Provider",
+        "description": "Remove a provider with its models; refused with 409, naming the hubs, while a hub uses any of them, archived\nhubs included.",
+        "operationId": "remove_provider_admin_providers__name__delete",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/providers/{name}/models": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Add Model",
+        "description": "Add a model to a provider under the rules of the registry (422 with the rule's sentence). The provider is asked\nwhether it serves the model: when it does not, or cannot be asked, the answer warns, and the model is saved all\nthe same.",
+        "operationId": "add_model_admin_providers__name__models_post",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelRegistration"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelSaved"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Remove Model",
+        "description": "Remove the model `model` of `purpose` from a provider; refused with 409, naming the hubs, while a hub uses it,\narchived hubs included.",
+        "operationId": "remove_model_admin_providers__name__models_delete",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          },
+          {
+            "name": "model",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Model"
+            }
+          },
+          {
+            "name": "purpose",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "enum": [
+                "answering",
+                "embedding",
+                "reranking",
+                "verification"
+              ],
+              "type": "string",
+              "title": "Purpose"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
           },
           "422": {
             "description": "Validation Error",
@@ -6134,6 +6372,79 @@
         "title": "ModelPolicy",
         "description": "Which providers' models a hub may use (FR-18, docs/adr/0014): set when the hub is created and never changed\n(docs/adr/0017)."
       },
+      "ModelRegistration": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "purpose": {
+            "type": "string",
+            "enum": [
+              "answering",
+              "embedding",
+              "reranking",
+              "verification"
+            ],
+            "title": "Purpose"
+          },
+          "dimensions": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dimensions"
+          },
+          "takes_no_temperature": {
+            "type": "boolean",
+            "title": "Takes No Temperature",
+            "default": false
+          },
+          "no_thinking": {
+            "type": "boolean",
+            "title": "No Thinking",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "purpose"
+        ],
+        "title": "ModelRegistration",
+        "description": "A model to add to a provider: an embedding model with its dimensions, an answering model with its marks."
+      },
+      "ModelSaved": {
+        "properties": {
+          "provider": {
+            "$ref": "#/components/schemas/ProviderPublic"
+          },
+          "warning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Warning"
+          }
+        },
+        "type": "object",
+        "required": [
+          "provider",
+          "warning"
+        ],
+        "title": "ModelSaved",
+        "description": "The provider a model was added to, and a warning when the provider does not serve the model or could not be\nasked; it was saved all the same."
+      },
       "MyHubRoleResponse": {
         "properties": {
           "role": {
@@ -6706,6 +7017,58 @@
         "title": "PersonUsage",
         "description": "A person's usage over a period, across hubs and within each hub they asked in."
       },
+      "ProviderChange": {
+        "properties": {
+          "address": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Address"
+          },
+          "access_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Access Key"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "location": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Location"
+          }
+        },
+        "type": "object",
+        "title": "ProviderChange",
+        "description": "A change of a provider's address, access key, or both; what is left out stays. A null access key removes it.\nA kind or location is refused, whatever it names."
+      },
       "ProviderModelPublic": {
         "properties": {
           "name": {
@@ -6831,6 +7194,60 @@
         ],
         "title": "ProviderPublic",
         "description": "A registered provider as system administrators see it: whether it has an access key, never the key."
+      },
+      "ProviderRegistration": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "kind": {
+            "type": "string",
+            "maxLength": 40,
+            "title": "Kind"
+          },
+          "address": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Address"
+          },
+          "location": {
+            "type": "string",
+            "enum": [
+              "on_premises",
+              "cloud"
+            ],
+            "title": "Location"
+          },
+          "access_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Access Key"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "kind",
+          "location"
+        ],
+        "title": "ProviderRegistration",
+        "description": "A provider to register: its kind and location never change afterwards. The access key is never given back."
       },
       "QuestionEnd": {
         "type": "string",
@@ -7545,6 +7962,11 @@
         "enum": [
           "provider_switched_off",
           "provider_switched_on",
+          "provider_registered",
+          "provider_changed",
+          "provider_removed",
+          "model_added",
+          "model_removed",
           "provider_error",
           "sign_in_succeeded",
           "sign_in_failed",
