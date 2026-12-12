@@ -492,10 +492,10 @@ Enter the chosen limit as `limit` on the checking model's entry in `providers.to
 The development set is the corpus of the word search measurement and its 30 questions with an answer. The passage size and the number of passages given to the model (k) are tuned on it by hand, not by the tests, one run for each passage size:
 
 ```powershell
-$env:WIKI_AI_CHUNK_SIZE=300; uv run python -m measurement.tuning
+uv run python -m measurement.tuning 300 50
 ```
 
-It needs what the measurement of word search needs, and loads the corpus, cut into passages of `WIKI_AI_CHUNK_SIZE` tokens (500 when unset, overlap `WIKI_AI_CHUNK_OVERLAP`, 50 when unset), into a scratch database `tuning_measurement`, dropped at the end. It prints how many passages were made and their mean length; for k = 3, 5, 8 and 10, the share of the 30 questions with an answer whose expected passage is among the k the server's search gives, overall and per kind, and the questions missed; and the questions whose expected text this passage size cut apart. It calls no answering model. Remove the variable afterwards (`Remove-Item Env:WIKI_AI_CHUNK_SIZE`), or the API and the worker started from the same terminal cut passages at that size.
+It needs what the measurement of word search needs, and loads the corpus, cut into passages of the size in tokens given first (500 when not given) with the overlap given second (50 when not given), into a scratch database `tuning_measurement`, dropped at the end. It prints how many passages were made and their mean length; for k = 3, 5, 8 and 10, the share of the 30 questions with an answer whose expected passage is among the k the server's search gives, overall and per kind, and the questions missed; and the questions whose expected text this passage size cut apart. It calls no answering model. The wiki's own passage size is a wiki-wide setting, set on the administration page; the measurement does not change it.
 
 ### Measuring "not found" the whole way
 

@@ -19,7 +19,13 @@ from sqlalchemy import inspect, select, text
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from course_work.database import Base
-from course_work.models import VERSIONS_ARE_NEVER_CHANGED, PageChunk, RegisteredModel, RegisteredProvider
+from course_work.models import (
+    VERSIONS_ARE_NEVER_CHANGED,
+    IndexingSettings,
+    PageChunk,
+    RegisteredModel,
+    RegisteredProvider,
+)
 from course_work.services.indexing import IndexingWorker
 from tests.fakes import (
     FakeProviders,
@@ -457,9 +463,10 @@ async def test_after_the_migration_rebuild_work_waits_for_every_current_version_
     sessions = async_sessionmaker(empty_schema, expire_on_commit=False)
     storage = FakeStorageService()
     await storage.upload_file("report.pdf", b"report text")
-    # The registry, which came in the database later (0061), as the code of today reads it.
+    # The registry (0061) and the indexing settings (0063), which came in the database later, as the code of today
+    # reads them.
     async with empty_schema.begin() as connection:
-        for table in (RegisteredProvider.__table__, RegisteredModel.__table__):
+        for table in (RegisteredProvider.__table__, RegisteredModel.__table__, IndexingSettings.__table__):
             await connection.run_sync(table.create)
     await register_the_tests_providers(sessions)
     index = make_search_index(sessions, storage=storage)

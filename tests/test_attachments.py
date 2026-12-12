@@ -13,7 +13,6 @@ import pytest
 from sqlalchemy import delete, update
 from sqlalchemy.exc import IntegrityError
 
-from course_work.deps import attachment_limits
 from course_work.models import Attachment, AttachmentVersion, Page
 from course_work.schemas import AttachmentPublic
 from course_work.services.attachments import (
@@ -134,7 +133,6 @@ async def test_no_bytes_stay_behind_when_the_page_is_deleted_while_they_upload(w
         wiki.session,
         storage=storage,
         defer=wiki.deferred,
-        limits=attachment_limits(),
         now=wiki.clock,
     )
 

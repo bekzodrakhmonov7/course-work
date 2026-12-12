@@ -52,7 +52,6 @@ from course_work.config import get_settings  # noqa: E402
 from course_work.database import ENGINE_OPTIONS  # noqa: E402
 from course_work.services.ai.registry import import_file  # noqa: E402
 from course_work.database_accounts import create_accounts, hand_over  # noqa: E402
-from course_work.deps import attachment_limits  # noqa: E402
 from course_work.models import Hub, HubMembership, HubRole, User  # noqa: E402
 from course_work.services.attachments import Attachments  # noqa: E402
 from course_work.services.indexing import IndexingWorker  # noqa: E402
@@ -282,7 +281,6 @@ async def wiki(sessions):
             session,
             storage=storage,
             defer=deferred,
-            limits=attachment_limits(),
             now=clock,
         )
         yield Wiki(

@@ -34,6 +34,13 @@ MAY_BE_EMPTY = ("smtp_password",)
 MOVED_TO_THE_PAGE: tuple[str, ...] = (
     "WIKI_SESSION_IDLE_MINUTES",
     "WIKI_SESSION_LIFETIME_HOURS",
+    # Attachments and indexing.
+    "WIKI_LARGEST_ATTACHMENT_MB",
+    "WIKI_LARGEST_UNPACKED_ATTACHMENT_MB",
+    "WIKI_INDEXING_DELAY_NOTICE_MINUTES",
+    "WIKI_MAX_WAITING_INDEXING_JOBS",
+    "WIKI_AI_CHUNK_SIZE",
+    "WIKI_AI_CHUNK_OVERLAP",
 )
 
 logger = logging.getLogger(__name__)
@@ -104,15 +111,6 @@ class Settings(BaseSettings):
     # Where the bytes of attachments are kept on disk. A relative path is taken
     # from the project root.
     attachments_dir: str = "var/attachments"
-    # The largest attachment, in MB, whatever its attachment type.
-    largest_attachment_mb: int = Field(default=25, gt=0)
-    # The largest a Word, Excel or PowerPoint file may unpack to, in MB, by the
-    # sizes its archive declares for its members; it is not unpacked to find out.
-    largest_unpacked_attachment_mb: int = Field(default=100, gt=0)
-
-    # After how many minutes of a version's indexing being delayed, counted from its save, system
-    # administrators see a notice of it.
-    indexing_delay_notice_minutes: int = Field(default=15, gt=0)
 
     # How many of the chat session's last exchanges the answering model receives with the question asked now.
     chat_exchanges_sent: int = Field(default=3, ge=0)
@@ -133,10 +131,6 @@ class Settings(BaseSettings):
     # (SR-12). Questions already running may pass them.
     user_daily_tokens: int = Field(default=200_000, gt=0)
     hub_daily_tokens: int = Field(default=2_000_000, gt=0)
-    # How many versions of one hub may wait to be indexed (SR-12): with that many waiting, a save, a restore, a new page
-    # or an upload that would write indexing work in the hub is refused until some are indexed. Saves at once may pass
-    # it by a few.
-    max_waiting_indexing_jobs: int = Field(default=100, gt=0)
     # How long the answering model is waited for, in seconds: for its first token, and between one token and the
     # next. Past either the question ends failed; the whole answer has no cap.
     answer_first_token_wait_seconds: float = Field(default=120, gt=0)
@@ -152,9 +146,8 @@ class Settings(BaseSettings):
     # The configuration file that registers the providers and their models (see providers.example.toml). A
     # relative path is taken from the project root.
     providers_file: str = "providers.toml"
+    # The tokenizer passages are measured by; their size and overlap are a wiki-wide setting.
     ai_chunk_tokenizer: str = "sentence-transformers/all-MiniLM-L6-v2"
-    ai_chunk_size: int = 500
-    ai_chunk_overlap: int = 50
 
     # The secret files. A secret is read from its file when one is named, the whitespace around it left out, and from
     # the environment or the environment file otherwise, as in development. A file named and missing, unreadable or

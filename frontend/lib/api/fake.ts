@@ -27,6 +27,8 @@ import type {
   InvitationListed,
   LinkLifetimes,
   SessionTimes,
+  AttachmentLimits,
+  IndexingSettings,
   Me,
   ModelChoice,
   ModelLabel,
@@ -125,6 +127,10 @@ export interface FakeApiState {
   linkLifetimes: LinkLifetimes;
   /** How long a session lasts unused and at most. */
   sessionTimes: SessionTimes;
+  /** The largest attachment and the largest an Office file may unpack to. */
+  attachmentLimits: AttachmentLimits;
+  /** When a delay is noticed, how many versions a hub may have waiting, and the passage size and overlap. */
+  indexingSettings: IndexingSettings;
   /** The ids of the users who have not acknowledged the AI notice as it is now; acknowledging takes a user off. */
   aiNoticeNotAcknowledgedBy: string[];
   /** What the indexing overview says of each hub, by the hub's id; what an entry leaves out is nothing. */
@@ -487,6 +493,13 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     questionRecordsKeptDays: 365,
     linkLifetimes: { invitation_hours: 72, reset_link_hours: 1 },
     sessionTimes: { idle_minutes: 30, lifetime_hours: 12 },
+    attachmentLimits: { largest_attachment_mb: 25, largest_unpacked_attachment_mb: 100 },
+    indexingSettings: {
+      delay_notice_minutes: 15,
+      most_waiting_versions: 100,
+      passage_size_tokens: 500,
+      passage_overlap_tokens: 50,
+    },
     aiNoticeNotAcknowledgedBy: [],
     indexing: {},
     delayedTooLong: false,
@@ -930,6 +943,20 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
       set: async (times) => {
         state.sessionTimes = { ...times };
         return { ...state.sessionTimes };
+      },
+    },
+    attachmentLimits: {
+      get: async () => ({ ...state.attachmentLimits }),
+      set: async (limits) => {
+        state.attachmentLimits = { ...limits };
+        return { ...state.attachmentLimits };
+      },
+    },
+    indexingSettings: {
+      get: async () => ({ ...state.indexingSettings }),
+      set: async (settings) => {
+        state.indexingSettings = { ...settings };
+        return { ...state.indexingSettings };
       },
     },
     securityEvents: {

@@ -27,7 +27,6 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from course_work.bootstrap import bootstrap_starter_hub
 from course_work.config import get_settings
 from course_work.deps import (
-    attachment_limits,
     get_db,
     get_mailer,
     get_model_giver,
@@ -201,7 +200,6 @@ async def add_first_system_administrator(client: WikiClient, email: str, *, ackn
             session,
             storage=client.storage,
             defer=deferred,
-            limits=attachment_limits(),
             now=client.clock,
         )
         pages = Pages(session, attachments=attachments, now=client.clock)

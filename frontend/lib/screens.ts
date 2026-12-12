@@ -36,6 +36,8 @@ export const ADMIN_SCREENS = [
   { segment: "period-of-restoring", title: "Period of restoring", icon: "restore_from_trash", group: "Settings" },
   { segment: "question-records-period", title: "Question records", icon: "history", group: "Settings" },
   { segment: "sessions", title: "Sessions", icon: "timer", group: "Settings" },
+  { segment: "attachment-limits", title: "Attachment limits", icon: "attach_file", group: "Settings" },
+  { segment: "indexing-settings", title: "Indexing settings", icon: "tune", group: "Settings" },
 ] as const satisfies readonly AdminScreen[];
 
 export type AdminSegment = (typeof ADMIN_SCREENS)[number]["segment"];

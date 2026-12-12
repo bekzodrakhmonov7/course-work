@@ -33,8 +33,25 @@ from course_work.models import (
 from course_work.services.ai.factory import Use
 from course_work.services.ai.model_giver import INSTALLATION_DEFAULT
 from course_work.services.ai.providers import Location, Purpose
-from course_work.services.attachments import is_image, is_searchable
+from course_work.services.attachments import (
+    LARGEST_MB_AT_LEAST,
+    LARGEST_MB_AT_MOST,
+    LARGEST_UNPACKED_MB_AT_LEAST,
+    LARGEST_UNPACKED_MB_AT_MOST,
+    is_image,
+    is_searchable,
+)
 from course_work.services.indexing import IndexStatus
+from course_work.services.indexing_settings import (
+    DELAY_NOTICE_MINUTES_AT_LEAST,
+    DELAY_NOTICE_MINUTES_AT_MOST,
+    MOST_WAITING_VERSIONS_AT_LEAST,
+    MOST_WAITING_VERSIONS_AT_MOST,
+    PASSAGE_OVERLAP_TOKENS_AT_LEAST,
+    PASSAGE_OVERLAP_TOKENS_AT_MOST,
+    PASSAGE_SIZE_TOKENS_AT_LEAST,
+    PASSAGE_SIZE_TOKENS_AT_MOST,
+)
 from course_work.services.link_lifetimes import (
     INVITATION_HOURS_AT_LEAST,
     INVITATION_HOURS_AT_MOST,
@@ -248,6 +265,41 @@ class SessionTimesPublic(Schema):
 
     idle_minutes: whole_number(IDLE_MINUTES_AT_LEAST, IDLE_MINUTES_AT_MOST, "The minutes a session lasts unused")
     lifetime_hours: whole_number(LIFETIME_HOURS_AT_LEAST, LIFETIME_HOURS_AT_MOST, "The hours a session lasts")
+
+
+class AttachmentLimitsPublic(Schema):
+    """The sizes no attachment uploaded from now on may exceed, as system administrators read and set them: the largest
+    attachment 1 to 1024 whole MB, the largest an Office file may unpack to 1 to 4096."""
+
+    largest_attachment_mb: whole_number(LARGEST_MB_AT_LEAST, LARGEST_MB_AT_MOST, "The MB an attachment may have")
+    largest_unpacked_attachment_mb: whole_number(
+        LARGEST_UNPACKED_MB_AT_LEAST, LARGEST_UNPACKED_MB_AT_MOST, "The MB an Office file may unpack to"
+    )
+
+
+class IndexingSettingsPublic(Schema):
+    """How indexing is tuned, as system administrators read and set it: after how many minutes a delayed version is
+    noticed (1 to 1440), how many versions of a hub may wait (1 to 10000), and the passage size (100 to 1000 tokens) and
+    overlap (0 to 500 tokens, smaller than the size)."""
+
+    delay_notice_minutes: whole_number(
+        DELAY_NOTICE_MINUTES_AT_LEAST, DELAY_NOTICE_MINUTES_AT_MOST, "The minutes before a delay is noticed"
+    )
+    most_waiting_versions: whole_number(
+        MOST_WAITING_VERSIONS_AT_LEAST, MOST_WAITING_VERSIONS_AT_MOST, "The versions a hub may have waiting"
+    )
+    passage_size_tokens: whole_number(
+        PASSAGE_SIZE_TOKENS_AT_LEAST, PASSAGE_SIZE_TOKENS_AT_MOST, "The tokens of a passage"
+    )
+    passage_overlap_tokens: whole_number(
+        PASSAGE_OVERLAP_TOKENS_AT_LEAST, PASSAGE_OVERLAP_TOKENS_AT_MOST, "The tokens of the overlap"
+    )
+
+    @model_validator(mode="after")
+    def _overlap_smaller_than_size(self) -> "IndexingSettingsPublic":
+        if self.passage_overlap_tokens >= self.passage_size_tokens:
+            raise PydanticCustomError("overlap_too_large", "The overlap must be smaller than the passage size.")
+        return self
 
 
 class InvitationCreate(Schema):

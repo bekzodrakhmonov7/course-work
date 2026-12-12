@@ -36,11 +36,12 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from course_work.config import get_settings
 from course_work.database import Base
-from course_work.models import Hub, Page, PageChunk, PageVersion
+from course_work.models import Hub, IndexingSettings, Page, PageChunk, PageVersion
 from course_work.services.ai.factory import InstallationUse, Use, build_client
 from course_work.services.ai import registry
 from course_work.services.ai.model_giver import ModelGiver
 from course_work.services.ai.providers import Model, Provider
+from course_work.services.indexing_settings import INDEXING_SETTINGS, PassageSize
 from course_work.services.search_index import DoclingExtractor, SearchIndex, words
 
 HERE = Path(__file__).parent
@@ -192,6 +193,7 @@ async def indexed_corpus(
     documents=None,
     storage=None,
     relevance_limit: float | None = None,
+    passage_size: PassageSize = PassageSize(),
 ):
     """The corpus as one hub, indexed with `model`, in the scratch database `database` made here and dropped after.
 
@@ -200,7 +202,7 @@ async def indexed_corpus(
 
     The hub's models are the defaults of `provider`: `model` is its embedding model's client, `answering` its answering
     model's, if any. The reranking model has the relevance limit `relevance_limit`; None for none, so that no question
-    ends before the answering model. Yields the search index, the module that gives the hub's models, the database's
+    ends before the answering model. The corpus is cut into passages of `passage_size`. Yields the search index, the module that gives the hub's models, the database's
     session factory, the hub and the corpus documents as its pages (by name).
     """
     # As the superuser: it makes and drops a database of its own, built from the models, not the migrations, so no
@@ -227,6 +229,14 @@ async def indexed_corpus(
         data_keys = get_settings().required_data_keys()
         async with sessions() as session:
             await registry.register(session, (provider, *with_relevance_limit(relevance_limit)), data_keys)
+            # The wiki-wide setting of the measurement's own database.
+            session.add(
+                IndexingSettings(
+                    id=1,
+                    **INDEXING_SETTINGS.defaults
+                    | {"passage_size_tokens": passage_size.tokens, "passage_overlap_tokens": passage_size.overlap},
+                )
+            )
             await session.commit()
         model_giver = ModelGiver(sessions, data_keys=data_keys, build=build)
         await model_giver.refresh()

@@ -16,7 +16,7 @@ from course_work.refused_access import AccessRefusal, Refused, remember_actor
 from course_work.models import GlobalRole, Hub, User
 from course_work.security_events import EventType, ObjectType, Outcome
 from course_work.services.ai.model_giver import ModelGiver
-from course_work.services.attachments import AttachmentLimits, Attachments, Storage
+from course_work.services.attachments import Attachments, Storage
 from course_work.services.invitations import Invitations
 from course_work.services.lockouts import Lockouts
 from course_work.services.mail import Mailer, SmtpMailer
@@ -139,11 +139,6 @@ def get_password_resets(
     )
 
 
-def attachment_limits() -> AttachmentLimits:
-    """The sizes no attachment may exceed, as the installation's configuration sets them."""
-    return AttachmentLimits.from_settings(get_settings())
-
-
 def get_attachments(
     background_tasks: BackgroundTasks,
     session: AsyncSession = Depends(get_db),
@@ -155,7 +150,6 @@ def get_attachments(
         session,
         storage=storage,
         defer=background_tasks.add_task,
-        limits=attachment_limits(),
         now=now,
     )
 

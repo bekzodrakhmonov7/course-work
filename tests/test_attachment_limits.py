@@ -1,9 +1,8 @@
 """One size limit for every attachment type, and a limit on what a Word, Excel or PowerPoint file unpacks to (FR-07).
 
-Both are settings of the installation's configuration, 25 MB and 100 MB to
-start with. Every test uploads over HTTP as a hub administrator and looks at
-what comes back; a test that changes a setting changes it in the configuration
-the running wiki reads.
+Both are wiki-wide settings a system administrator sets, 25 MB and 100 MB until
+set. Every test uploads over HTTP as a hub administrator and looks at what comes
+back; a test that changes a limit sets it over HTTP as a system administrator.
 """
 
 import io
@@ -12,12 +11,17 @@ import zipfile
 import pytest
 from httpx import AsyncClient
 
-from course_work.config import get_settings
-from tests.api import auth_header
+from tests.api import add_first_system_administrator, add_user, auth_header, login, security_events
 from tests.attachments import DOES_NOT_MATCH, NAME_NOT_VALID, NOT_ACCEPTED, PDF, PNG, refused, upload_place
 from tests.hubs import hub_with_a_page
+from tests.wiki_wide_settings import setting_set
 
 MB = 1024 * 1024
+LIMITS = "/admin/attachment-limits"
+
+
+async def _limits(client, **values) -> None:
+    await setting_set(client, LIMITS, **values)
 
 
 def too_large(megabytes: int) -> str:
@@ -64,10 +68,10 @@ async def test_one_limit_of_25_mb_holds_for_an_image_and_a_document_alike(
 
 @pytest.mark.parametrize("limit, accepted, too_big", [(1, 1 * MB, 1 * MB + 1), (30, 26 * MB, 30 * MB + 1)])
 async def test_the_limit_is_a_setting_and_the_sentence_names_it(
-    client: AsyncClient, monkeypatch: pytest.MonkeyPatch, limit: int, accepted: int, too_big: int
+    client: AsyncClient, limit: int, accepted: int, too_big: int
 ):
-    monkeypatch.setattr(get_settings(), "largest_attachment_mb", limit)
     upload, listed = await upload_place(client)
+    await _limits(client, largest_attachment_mb=limit)
 
     at_most = await upload("scan.pdf", _of_size(PDF, accepted))
     assert at_most.status_code == 201, at_most.text
@@ -78,12 +82,12 @@ async def test_the_limit_is_a_setting_and_the_sentence_names_it(
 
 @pytest.mark.parametrize("limit, declared_mb", [(None, 27), (1, 3)], ids=["25 MB by default", "1 MB set"])
 async def test_a_request_declaring_more_than_the_limit_allows_is_refused_before_it_is_read(
-    client: AsyncClient, monkeypatch: pytest.MonkeyPatch, limit: int | None, declared_mb: int
+    client: AsyncClient, limit: int | None, declared_mb: int
 ):
     """The limit, and 1 MB for the form around the file: a request that declares more is not looked into."""
-    if limit is not None:
-        monkeypatch.setattr(get_settings(), "largest_attachment_mb", limit)
     hub_id, page_id, token = await hub_with_a_page(client)
+    if limit is not None:
+        await _limits(client, largest_attachment_mb=limit)
     url = f"/hubs/{hub_id}/pages/{page_id}/attachments"
     declared = {"Content-Length": str(declared_mb * MB)}
 
@@ -97,10 +101,10 @@ async def test_a_request_declaring_more_than_the_limit_allows_is_refused_before_
 
 
 async def test_a_request_that_understates_its_length_gets_no_further_than_an_honest_one(
-    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+    client: AsyncClient,
 ):
-    monkeypatch.setattr(get_settings(), "largest_attachment_mb", 1)
     hub_id, page_id, token = await hub_with_a_page(client)
+    await _limits(client, largest_attachment_mb=1)
     url = f"/hubs/{hub_id}/pages/{page_id}/attachments"
 
     understated = await client.post(
@@ -128,10 +132,10 @@ async def test_a_word_excel_or_powerpoint_file_that_unpacks_to_more_than_100_mb_
 
 @pytest.mark.parametrize("extension", list(OFFICE))
 async def test_the_limit_on_unpacked_size_is_a_setting_and_the_sentence_names_it(
-    client: AsyncClient, monkeypatch: pytest.MonkeyPatch, extension: str
+    client: AsyncClient, extension: str
 ):
-    monkeypatch.setattr(get_settings(), "largest_unpacked_attachment_mb", 2)
     upload, listed = await upload_place(client)
+    await _limits(client, largest_unpacked_attachment_mb=2)
 
     at_most = await upload(f"report.{extension}", _office_unpacking_to(OFFICE[extension], 2 * MB))
     assert at_most.status_code == 201, at_most.text
@@ -153,10 +157,85 @@ async def test_the_limit_on_unpacked_size_is_a_setting_and_the_sentence_names_it
     ids=["name before size", "type before size", "size before content", "content before unpacked size", "unpacked size"],
 )
 async def test_a_file_gets_one_reason_name_type_size_content_and_unpacked_size_in_that_order(
-    client: AsyncClient, monkeypatch: pytest.MonkeyPatch, name: str, data: bytes, status_code: int, reason: str
+    client: AsyncClient, name: str, data: bytes, status_code: int, reason: str
 ):
-    monkeypatch.setattr(get_settings(), "largest_attachment_mb", 1)
-    monkeypatch.setattr(get_settings(), "largest_unpacked_attachment_mb", 2)
     upload, _ = await upload_place(client)
+    await _limits(client, largest_attachment_mb=1, largest_unpacked_attachment_mb=2)
 
     refused(await upload(name, data), status_code, reason)
+
+
+async def _root(client) -> dict[str, str]:
+    await add_first_system_administrator(client, "root@example.com")
+    return auth_header(await login(client, "root@example.com"))
+
+
+async def test_the_limits_are_25_and_100_mb_until_set_and_only_a_system_administrator_reads_and_sets_them(client):
+    root = await _root(client)
+    await add_user(client, "boris@example.com")
+    boris = auth_header(await login(client, "boris@example.com"))
+    lowered = {"largest_attachment_mb": 10, "largest_unpacked_attachment_mb": 50}
+
+    assert (await client.get(LIMITS, headers=root)).json() == {
+        "largest_attachment_mb": 25,
+        "largest_unpacked_attachment_mb": 100,
+    }
+    assert (await client.get(LIMITS, headers=boris)).status_code == 403
+    assert (await client.put(LIMITS, json=lowered, headers=boris)).status_code == 403
+    assert (await client.put(LIMITS, json=lowered)).status_code == 401
+
+    changed = await client.put(LIMITS, json=lowered, headers=root)
+
+    assert (changed.status_code, changed.json()) == (200, lowered)
+    assert (await client.get(LIMITS, headers=root)).json() == lowered
+
+
+@pytest.mark.parametrize(
+    "largest, unpacked, sentence",
+    [
+        (0, 100, "The MB an attachment may have must be a whole number from 1 to 1024."),
+        (1025, 100, "The MB an attachment may have must be a whole number from 1 to 1024."),
+        (2.5, 100, "The MB an attachment may have must be a whole number from 1 to 1024."),
+        (25, 0, "The MB an Office file may unpack to must be a whole number from 1 to 4096."),
+        (25, 4097, "The MB an Office file may unpack to must be a whole number from 1 to 4096."),
+        (25, None, "The MB an Office file may unpack to must be a whole number from 1 to 4096."),
+    ],
+)
+async def test_a_limit_out_of_its_bounds_is_refused_naming_them(client, largest, unpacked, sentence):
+    root = await _root(client)
+
+    answer = await client.put(
+        LIMITS, json={"largest_attachment_mb": largest, "largest_unpacked_attachment_mb": unpacked}, headers=root
+    )
+
+    assert (answer.status_code, answer.json()["detail"][0]["msg"]) == (422, sentence)
+    assert (await client.get(LIMITS, headers=root)).json()["largest_attachment_mb"] == 25
+
+
+async def test_setting_the_limits_is_a_security_event_naming_the_old_and_new_value_of_each_changed(client):
+    root = await _root(client)
+
+    await client.put(LIMITS, json={"largest_attachment_mb": 10, "largest_unpacked_attachment_mb": 100}, headers=root)
+
+    [event] = await security_events(client, type="attachment_limits_set")
+    assert (event["actor"]["email"], event["details"]) == (
+        "root@example.com",
+        {"largest_attachment_mb_before": 25, "largest_attachment_mb_after": 10},
+    )
+
+
+async def test_a_lower_limit_refuses_a_larger_new_upload_and_an_attachment_already_uploaded_still_downloads(
+    client: AsyncClient,
+):
+    hub_id, page_id, token = await hub_with_a_page(client)
+    url = f"/hubs/{hub_id}/pages/{page_id}/attachments"
+    big = _of_size(PDF, 2 * MB)
+    kept = await client.post(url, headers=auth_header(token), files={"file": ("big.pdf", big, "application/pdf")})
+    assert kept.status_code == 201, kept.text
+
+    await _limits(client, largest_attachment_mb=1)
+
+    again = await client.post(url, headers=auth_header(token), files={"file": ("other.pdf", big, "application/pdf")})
+    refused(again, 413, too_large(1))
+    downloaded = await client.get(f"{url}/{kept.json()['id']}/download", headers=auth_header(token))
+    assert (downloaded.status_code, downloaded.content) == (200, big)
