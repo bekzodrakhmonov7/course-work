@@ -1,6 +1,6 @@
 """How much the assistant may be used, for the whole wiki (SR-12, GLOSSARY "Wiki-wide setting"): the questions one
 person may post in 60 seconds, across hubs, and the tokens, in and out, one person and one hub may use a UTC day,
-summed from the question records. Questions already running may pass the daily quotas.
+summed from the question records. Questions already running may pass the daily token quota and budget.
 
 Read at each question, so a change holds from the next one.
 """

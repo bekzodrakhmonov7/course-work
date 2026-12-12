@@ -139,7 +139,7 @@ export interface FakeApiState {
   indexingSettings: IndexingSettings;
   /** What the assistant is given and waits for. */
   assistant: AssistantSettings;
-  /** The questions per minute and the daily token quotas. */
+  /** The questions per minute, a person's daily token quota and a hub's daily token budget. */
   usageLimits: UsageLimits;
   lockout: Lockout;
   passwordRule: PasswordRule;

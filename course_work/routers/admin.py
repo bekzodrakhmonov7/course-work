@@ -833,7 +833,7 @@ async def read_usage_limits(
     _: User = Depends(require_admin),
     session: AsyncSession = Depends(get_db),
 ) -> UsageLimitsPublic:
-    """The questions per minute, and a person's and a hub's daily tokens."""
+    """The questions per minute, a person's daily token quota and a hub's daily token budget."""
     return UsageLimitsPublic(**await USAGE_LIMITS.get(session))
 
 
@@ -843,8 +843,8 @@ async def set_usage_limits(
     current_user: User = Depends(require_admin),
     session: AsyncSession = Depends(get_db),
 ) -> UsageLimitsPublic:
-    """Sets the questions per minute and the daily token quotas, each within its bounds; they hold from the next
-    question."""
+    """Sets the questions per minute, a person's daily token quota and a hub's daily token budget, each within its
+    bounds; they hold from the next question."""
     await USAGE_LIMITS.set(session, payload.model_dump(), by=current_user)
     return UsageLimitsPublic(**await USAGE_LIMITS.get(session))
 

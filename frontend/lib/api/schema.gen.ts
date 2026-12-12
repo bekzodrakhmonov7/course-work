@@ -1389,13 +1389,13 @@ export interface paths {
         };
         /**
          * Read Usage Limits
-         * @description The questions per minute, and a person's and a hub's daily tokens.
+         * @description The questions per minute, a person's daily token quota and a hub's daily token budget.
          */
         get: operations["read_usage_limits_admin_usage_limits_get"];
         /**
          * Set Usage Limits
-         * @description Sets the questions per minute and the daily token quotas, each within its bounds; they hold from the next
-         *     question.
+         * @description Sets the questions per minute, a person's daily token quota and a hub's daily token budget, each within its
+         *     bounds; they hold from the next question.
          */
         put: operations["set_usage_limits_admin_usage_limits_put"];
         post?: never;

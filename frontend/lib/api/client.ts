@@ -372,7 +372,7 @@ export interface ApiClient {
     set(settings: AssistantSettings): Promise<AssistantSettings>;
   };
   usageLimits: {
-    /** The questions per minute and the daily token quotas, for system administrators only. */
+    /** The questions per minute, a person's daily token quota and a hub's daily token budget, for system administrators only. */
     get(): Promise<UsageLimits>;
     /** Sets them all, for questions from now on. Resolves with them as they are now. */
     set(limits: UsageLimits): Promise<UsageLimits>;
