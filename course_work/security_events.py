@@ -167,6 +167,7 @@ DETAILS: dict[EventType, dict[str, type]] = {
         "key_number": int,
         "attachment_files": int,
         "authenticator_secrets": int,
+        "access_keys": int,
         "setting_secrets": int,
     },
 }

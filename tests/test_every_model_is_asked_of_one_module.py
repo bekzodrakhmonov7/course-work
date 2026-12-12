@@ -13,10 +13,8 @@ from sqlalchemy import select
 from course_work.models import Hub as HubRow, PageChunk
 from course_work.services.ai.factory import Use
 from course_work.services.ai.model_giver import ModelGiver
-from course_work.services.ai.providers import load_providers
 from tests.answers import ask_in_hub
 from tests.api import run_the_worker
-from tests.fakes import PROVIDERS_FILE
 from tests.hubs import hub_with_editor
 from tests.indexing import OOLONG_PDF
 from tests.models import CLOUD_EMBEDDING
@@ -26,7 +24,7 @@ from tests.models import CLOUD_EMBEDDING
 
 
 async def test_the_module_gives_each_use_the_installations_default_with_its_provider_name_and_location(sessions):
-    model_giver = ModelGiver(load_providers(PROVIDERS_FILE), sessions)
+    model_giver = ModelGiver(sessions)
     async with sessions() as session:
         hubs = [HubRow(name="Tea"), HubRow(name="Coffee")]
         session.add_all(hubs)

@@ -5,7 +5,7 @@ from datetime import datetime
 from typing import Any
 
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import DDL, JSON, BigInteger, Boolean, CheckConstraint, DateTime, Enum, ForeignKey, Index, Integer, ScalarSelect, Select, String, Text, UniqueConstraint, Uuid, event, func, null, select, text, true
+from sqlalchemy import DDL, JSON, BigInteger, Boolean, CheckConstraint, DateTime, Enum, Float, ForeignKey, Index, Integer, ScalarSelect, Select, String, Text, UniqueConstraint, Uuid, event, func, null, select, text, true
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import Mapped, column_property, mapped_column, query_expression, relationship
@@ -269,8 +269,52 @@ class Hub(TimestampMixin, Base):
     embedding_model: Mapped[str | None] = mapped_column(String(200))
 
 
+class RegisteredProvider(Base):
+    """A provider of the registry (FR-17, docs/adr/0027), in the order registered. Its kind and location never change;
+    its access key is kept encrypted with the data keys, bound to its name, in base64."""
+
+    __tablename__ = "providers"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(200), unique=True)
+    kind: Mapped[str] = mapped_column(String(40))
+    address: Mapped[str | None] = mapped_column(String(500))
+    location: Mapped[str] = mapped_column(String(20))
+    access_key_encrypted: Mapped[str | None] = mapped_column(Text)
+    switched_on: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    models: Mapped[list["RegisteredModel"]] = relationship(
+        order_by="RegisteredModel.id", cascade="all, delete-orphan", passive_deletes=True
+    )
+
+    __table_args__ = (CheckConstraint("location IN ('on_premises', 'cloud')", name="ck_providers_location"),)
+
+
+class RegisteredModel(Base):
+    """A model of a registered provider, in the order registered. One model of each purpose is the default at most."""
+
+    __tablename__ = "provider_models"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    provider_id: Mapped[int] = mapped_column(ForeignKey("providers.id", ondelete="CASCADE"))
+    name: Mapped[str] = mapped_column(String(200))
+    purpose: Mapped[str] = mapped_column(String(20))
+    # An embedding model's.
+    dimensions: Mapped[int | None] = mapped_column(Integer)
+    is_default: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    # The reranking model's relevance limit, the checking model's checking limit.
+    score_limit: Mapped[float | None] = mapped_column(Float)
+    takes_no_temperature: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    no_thinking: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+
+    __table_args__ = (
+        UniqueConstraint("provider_id", "name", "purpose", name="uq_provider_models_provider_name_purpose"),
+        Index("uq_provider_models_default_purpose", "purpose", unique=True, postgresql_where=text("is_default")),
+    )
+
+
 class SwitchedOffProvider(Base):
-    """A registered provider a system administrator switched off (FR-17). A provider with no row is switched on."""
+    """A provider switched off before the registry moved into the database: read only by the first-start import, which
+    carries it over to the provider's row (`RegisteredProvider.switched_on`)."""
 
     __tablename__ = "switched_off_providers"
 

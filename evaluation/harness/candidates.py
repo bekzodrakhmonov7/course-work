@@ -30,7 +30,6 @@ from sqlalchemy import text
 from course_work.config import get_settings
 from course_work.database import AsyncSessionLocal
 from course_work.services.ai.model_giver import ModelGiver
-from course_work.services.ai.providers import installation_providers
 from course_work.services.search_index import DoclingExtractor, SearchIndex
 from course_work.services.search_index._index import CANDIDATES
 from course_work.services.storage import get_storage_service
@@ -57,11 +56,12 @@ def passage(found):
 
 
 async def main():
-    for_tests = settings_for_tests(get_settings())
+    settings = get_settings()
+    for_tests = settings_for_tests(settings)
     index = SearchIndex(
         session_factory=AsyncSessionLocal,
         extractor=DoclingExtractor(),
-        model_giver=ModelGiver(installation_providers(), AsyncSessionLocal),
+        model_giver=ModelGiver(AsyncSessionLocal, data_keys=settings.required_data_keys()),
         storage=get_storage_service(),
         settings_for_tests=for_tests,
     )

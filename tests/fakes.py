@@ -1,6 +1,5 @@
 """Test adapters for the seams behind the search index, the providers' models, attachment storage and email."""
 
-from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -12,6 +11,11 @@ from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResu
 from langchain_core.utils.function_calling import convert_to_openai_tool
 from pydantic import Field
 
+from sqlalchemy import and_, delete, select, update
+
+from course_work.config import get_settings
+from course_work.models import RegisteredModel, RegisteredProvider
+from course_work.services.ai import registry
 from course_work.services.ai.factory import InstallationUse, Use
 from course_work.services.ai.model_giver import ModelGiver
 from course_work.services.ai.providers import load_providers
@@ -359,17 +363,20 @@ class FakeProvider:
 
 
 class FakeProviders:
-    """The fake registry: the providers of tests/providers.toml, "local" on-premises and "cloud", with fakes for their
-    models (`local`, `cloud`), and the module that gives a model over them and the hubs of `sessions` (`model_giver`). A
-    test may hand in the on-premises provider's embedding model and what its answering model answers the content scan
-    with (`scan_verdicts`, a `FakeScanModel`). The installation's reranking and checking models are `reranking` and
-    `checking`; a test may put others in their place."""
+    """The fake registry: the providers of tests/providers.toml, which every test's database holds as imported
+    (tests/conftest.py), "local" on-premises and "cloud", with fakes for their models (`local`, `cloud`), and the module
+    that gives a model over them and the hubs of `sessions` (`model_giver`). A test may hand in the on-premises
+    provider's embedding model and what its answering model answers the content scan with (`scan_verdicts`, a
+    `FakeScanModel`). The installation's reranking and checking models are `reranking` and `checking`; a test may put
+    others in their place. A test changes the registry in the database, as a system administrator would, with the
+    methods below."""
 
     def __init__(self, sessions, *, embedding=None, scan_verdicts=None):
         self.local = FakeProvider(embedding, scan_verdicts)
         self.cloud = FakeProvider()
         self.reranking = FakeRerankingModel()
         self.checking = FakeCheckingModel()
+        self._sessions = sessions
         fakes = {"local": self.local, "cloud": self.cloud}
 
         def build(provider, model, use):
@@ -379,55 +386,81 @@ class FakeProviders:
                 return self.checking
             return fakes[provider.name].model(use)
 
-        self.model_giver = ModelGiver(load_providers(PROVIDERS_FILE), sessions, build=build)
-
-    def set_relevance_limit(self, limit: float) -> None:
-        """As an installation restarted with `limit` as the relevance limit of its reranking model."""
-        self._replace_default_model("reranking", limit=limit)
-
-    def _replace_default_model(self, purpose: str, **changes) -> None:
-        def replaced(model):
-            return replace(model, **changes) if model.default and model.purpose == purpose else model
-
-        self._registered = getattr(self, "_registered", self.model_giver.providers)
-        self.model_giver.providers = tuple(
-            replace(provider, models=tuple(map(replaced, provider.models))) for provider in self.model_giver.providers
+        # The registry as the database holds it, until it is first read.
+        self.model_giver = ModelGiver(
+            sessions,
+            data_keys=get_settings().required_data_keys(),
+            build=build,
+            providers=load_providers(PROVIDERS_FILE),
         )
 
-    def make_default_answering_model(self, provider: str, name: str) -> None:
-        """As an installation restarted with the answering model `name` of `provider` as its default answering model."""
+    async def _change(self, *statements) -> None:
+        async with self._sessions() as session:
+            for statement in statements:
+                await session.execute(statement)
+            await session.commit()
+        await self.model_giver.refresh()
 
-        def defaulted(provider_name, model):
-            if model.purpose != "answering":
-                return model
-            return replace(model, default=(provider_name, model.name) == (provider, name))
+    async def set_relevance_limit(self, limit: float) -> None:
+        """As a system administrator setting `limit` as the relevance limit of the reranking model."""
+        await self._replace_default_model("reranking", score_limit=limit)
 
-        self.model_giver.providers = tuple(
-            replace(p, models=tuple(defaulted(p.name, m) for m in p.models)) for p in self.model_giver.providers
+    async def _replace_default_model(self, purpose: str, **changes) -> None:
+        await self._change(
+            update(RegisteredModel)
+            .where(RegisteredModel.purpose == purpose, RegisteredModel.is_default)
+            .values(**changes)
         )
 
-    def unregister(self, provider: str, name: str) -> None:
-        """As an installation restarted with the model `name` of `provider` no longer in its configuration; `restore`
-        brings it back."""
-        self._registered = getattr(self, "_registered", self.model_giver.providers)
-        self.model_giver.providers = tuple(
-            replace(p, models=tuple(m for m in p.models if (p.name, m.name) != (provider, name)))
-            for p in self.model_giver.providers
+    async def make_default_answering_model(self, provider: str, name: str) -> None:
+        """As a system administrator naming the answering model `name` of `provider` the default answering model."""
+        named = and_(RegisteredModel.name == name, RegisteredModel.provider_id == _provider_id(provider))
+        await self._change(
+            update(RegisteredModel).where(RegisteredModel.purpose == "answering").values(is_default=False),
+            update(RegisteredModel).where(RegisteredModel.purpose == "answering", named).values(is_default=True),
         )
 
-    def restore(self) -> None:
-        """As an installation restarted with the configuration it had before `unregister`."""
-        self.model_giver.providers = self._registered
+    async def unregister(self, provider: str, name: str) -> None:
+        """As a registry with the model `name` of `provider` no longer in it; `restore` brings it back."""
+        await self._change(
+            delete(RegisteredModel).where(
+                RegisteredModel.name == name, RegisteredModel.provider_id == _provider_id(provider)
+            )
+        )
 
-    def rename_default_answering_model(self, name: str) -> None:
-        """As an installation restarted with another default answering model in place of the old one, which is no
-        longer registered; the fake that answers and scans does not change."""
-        self._replace_default_model("answering", name=name)
+    async def restore(self) -> None:
+        """As a registry with the models of tests/providers.toml again, as before `unregister` or a renaming."""
+        await self._change(delete(RegisteredModel))
+        async with self._sessions() as session:
+            ids = dict((await session.execute(select(RegisteredProvider.name, RegisteredProvider.id))).all())
+            for provider in load_providers(PROVIDERS_FILE):
+                for model in provider.models:
+                    session.add(
+                        RegisteredModel(
+                            provider_id=ids[provider.name],
+                            name=model.name,
+                            purpose=model.purpose,
+                            dimensions=model.dimensions,
+                            is_default=model.default,
+                            score_limit=model.limit,
+                        )
+                    )
+            await session.commit()
+        await self.model_giver.refresh()
 
-    def rename_default_embedding_model(self, name: str) -> None:
-        """As an installation restarted with another default embedding model in place of the old one, which is no
-        longer registered; `restore` brings the old one back."""
-        self._replace_default_model("embedding", name=name)
+    async def rename_default_answering_model(self, name: str) -> None:
+        """As a registry with another default answering model in place of the old one, which is no longer registered;
+        the fake that answers and scans does not change."""
+        await self._replace_default_model("answering", name=name)
+
+    async def rename_default_embedding_model(self, name: str) -> None:
+        """As a registry with another default embedding model in place of the old one, which is no longer registered;
+        `restore` brings the old one back."""
+        await self._replace_default_model("embedding", name=name)
+
+
+def _provider_id(name: str):
+    return select(RegisteredProvider.id).where(RegisteredProvider.name == name).scalar_subquery()
 
 
 def make_search_index(
@@ -467,3 +500,24 @@ def with_installation_fakes(build, *, score: float = 1.0):
         return build(provider, model, use)
 
     return built
+
+
+async def model_giver_over(sessions, providers, *, build) -> ModelGiver:
+    """The module that gives a model over a registry of `providers` alone, in place of the one the database of
+    `sessions` was made with, building each model's client with `build`."""
+    data_keys = get_settings().required_data_keys()
+    async with sessions() as session:
+        await session.execute(delete(RegisteredProvider))
+        await registry.register(session, tuple(providers), data_keys)
+        await session.commit()
+    model_giver = ModelGiver(sessions, data_keys=data_keys, build=build)
+    await model_giver.refresh()
+    return model_giver
+
+
+async def register_the_tests_providers(sessions) -> None:
+    """Register the providers of tests/providers.toml in the database of `sessions`, as the api's first start imports
+    them: for a database the migrations built outside the tests' template."""
+    async with sessions() as session:
+        await registry.import_file(session, PROVIDERS_FILE, get_settings().required_data_keys())
+        await session.commit()

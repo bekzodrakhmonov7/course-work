@@ -43,9 +43,12 @@ def get_settings_for_tests(request: Request) -> SettingsForTests:
     return request.app.state.settings_for_tests
 
 
-def get_model_giver(request: Request) -> ModelGiver:
-    """The module that gives a model (built in `create_app`); tests override this."""
-    return request.app.state.model_giver
+async def get_model_giver(request: Request) -> ModelGiver:
+    """The module that gives a model (built in `create_app`), the registry read afresh for this request; tests override
+    this."""
+    model_giver = request.app.state.model_giver
+    await model_giver.refresh()
+    return model_giver
 
 
 def get_storage() -> Storage:

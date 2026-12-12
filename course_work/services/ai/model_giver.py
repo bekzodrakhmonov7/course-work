@@ -2,28 +2,34 @@
 
 It is asked with a hub and a use immediately before each request to a provider, each batch of a large document's
 passages included, and again once a batch returns (`still_permits`), whose result is used only if so. It answers
-with the model, its provider's name, its own name and its provider's location, or refuses (`ModelRefused`). It reads the hub's model
-policy and models and the switched-off providers at each call and checks the rule itself: a model is permitted in a
+with the model, its provider's name, its own name and its provider's location, or refuses (`ModelRefused`). It reads the
+registry (`registry`, docs/adr/0027), the hub's model policy and models and the switched-off providers from the database
+at each call and checks the rule itself: a model is permitted in a
 hub when its provider is switched on and either on-premises or the hub's policy is "any configured provider". It also
 sets a hub's policy and embedding model when the hub is created, and its answering model for the hub's settings, by
 that rule. The reranking model and the checking model it gives for the whole installation, asked with no hub: no hub
 chooses them and model policy does not apply to them, both being on premises.
+
+Its synchronous questions (`chosen`, `choosable`, the installation's models, ...) are answered from the registry as
+last read: at each call above, and by `refresh`, which the api does at the start of every request that asks them.
+With no model registered, no model is given (`NoModelRegistered`).
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, NamedTuple
 from uuid import UUID
 
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from course_work import security_events
-from course_work.models import Hub, ModelPolicy, SwitchedOffProvider, User
+from course_work.data_keys import DataKeys
+from course_work.models import Hub, ModelPolicy, User
 from course_work.security_events import EventType, ObjectType
 
+from . import registry
 from .factory import InstallationUse, Use, build_client
 from .providers import Location, Model, Provider, Purpose, default
 
@@ -63,9 +69,16 @@ def stored_name(hub: Hub, use: Use) -> str:
 
 
 def default_choice(providers: tuple[Provider, ...], use: Use) -> Choice:
-    """The installation's default model for `use` among the registered `providers`."""
-    provider, model = default(providers, _PURPOSE[use])
+    """The installation's default model for `use` among the registered `providers`; `NoModelRegistered` with none."""
+    provider, model = _default(providers, _PURPOSE[use])
     return Choice(provider.name, model.name)
+
+
+def _default(providers: tuple[Provider, ...], purpose: Purpose) -> tuple[Provider, Model]:
+    try:
+        return default(providers, purpose)
+    except IndexError:
+        raise NoModelRegistered() from None
 
 
 async def record_change(
@@ -86,6 +99,20 @@ async def record_change(
 class ModelRefused(Exception):
     """No model is given: the hub does not exist, or names a model that is not registered for the use, or one its
     policy does not permit. `str()` says which, naming no key."""
+
+
+# What a question is refused with while no model is registered, and what the providers page says.
+NO_MODEL_REGISTERED = (
+    "No question can be answered: no model is registered. A system administrator registers the providers and their "
+    "models on the administration page."
+)
+
+
+class NoModelRegistered(ModelRefused):
+    """The registry has no default model for a use: no model is registered."""
+
+    def __init__(self):
+        super().__init__(NO_MODEL_REGISTERED)
 
 
 @dataclass(frozen=True)
@@ -110,33 +137,57 @@ def permitted(policy: ModelPolicy, provider: Provider, switched_off: frozenset[s
 
 async def switched_off(session: AsyncSession) -> frozenset[str]:
     """The names of the providers a system administrator has switched off, as the database holds them now."""
-    return frozenset(await session.scalars(select(SwitchedOffProvider.provider)))
+    return await registry.switched_off(session)
 
 
 class ModelGiver:
     """Gives the model a hub uses for a use.
 
-    providers  the registered providers (`providers.installation_providers`), read at each call
-    sessions   the database the hubs are read from, at each call
+    sessions   the database the registry and the hubs are read from, at each call
+    data_keys  what an access key is decrypted with, only to build a client
     build      builds a model's client (`factory.build_client`); tests hand in fakes
+    providers  the registry until it is first read
     """
 
     def __init__(
         self,
-        providers: tuple[Provider, ...],
         sessions: async_sessionmaker,
         *,
+        data_keys: DataKeys | None = None,
         build: Callable[[Provider, str, Use | InstallationUse], Any] = build_client,
+        providers: tuple[Provider, ...] = (),
     ):
+        # The registry as last read.
         self.providers = providers
         self._sessions = sessions
+        self._data_keys = data_keys
         self._build = build
+
+    async def refresh(self, session: AsyncSession | None = None) -> None:
+        """Read the registry afresh, through `session` or a session of its own."""
+        if session is not None:
+            self.providers = await registry.read(session)
+            return
+        async with self._sessions() as own:
+            self.providers = await registry.read(own)
+
+    def no_model_registered(self) -> bool:
+        """Whether no question can be answered for want of a registered model: no default answering or embedding
+        model."""
+        defaults = {model.purpose for provider in self.providers for model in provider.models if model.default}
+        return not defaults >= set(_PURPOSE.values())
+
+    def _client(self, provider: Provider, name: str, use: Use | InstallationUse) -> Any:
+        """The client of `provider`'s model `name`, built with its access key decrypted."""
+        if provider.encrypted_key is not None and self._data_keys is not None:
+            provider = replace(provider, key=registry.key_of(provider, self._data_keys), encrypted_key=None)
+        return self._build(provider, name, use)
 
     async def model(self, hub_id: UUID, use: Use) -> GivenModel:
         """The model the hub `hub_id` uses for `use`; `ModelRefused` when there is none it may use."""
         provider, registered = await self._given(hub_id, use)
         return GivenModel(
-            model=self._build(provider, registered.name, use),
+            model=self._client(provider, registered.name, use),
             provider=provider.name,
             name=registered.name,
             location=provider.location,
@@ -152,9 +203,9 @@ class ModelGiver:
         return self._installation_model(InstallationUse.checking)
 
     def _installation_model(self, use: InstallationUse) -> GivenModel:
-        provider, registered = default(self.providers, use.value)
+        provider, registered = _default(self.providers, use.value)
         return GivenModel(
-            model=self._build(provider, registered.name, use),
+            model=self._client(provider, registered.name, use),
             provider=provider.name,
             name=registered.name,
             location=provider.location,
@@ -176,6 +227,7 @@ class ModelGiver:
         async with self._sessions() as session:
             hub = await session.get(Hub, hub_id)
             off = await switched_off(session)
+            self.providers = await registry.read(session)
         if hub is None:
             raise ModelRefused(f"Hub {hub_id} does not exist")
         return self._permitted(hub.model_policy, choice or self.chosen(hub, use), use, off)

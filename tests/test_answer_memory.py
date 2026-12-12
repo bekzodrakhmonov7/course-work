@@ -115,7 +115,7 @@ async def test_the_same_question_in_another_hub_is_not_served_from_memory(client
 
 async def test_another_answering_model_is_not_served_from_memory(client: WikiClient):
     token, hub_id, _, _ = await asked_once(client)
-    client.providers.rename_default_answering_model("local-answering-2")
+    await client.providers.rename_default_answering_model("local-answering-2")
 
     _, given, _ = await ask_first(client, token, hub_id)
 
@@ -124,7 +124,7 @@ async def test_another_answering_model_is_not_served_from_memory(client: WikiCli
 
 async def test_another_reranking_model_is_not_served_from_memory(client: WikiClient):
     token, hub_id, _, _ = await asked_once(client)
-    client.providers._replace_default_model("reranking", name="fake-reranking-2")
+    await client.providers._replace_default_model("reranking", name="fake-reranking-2")
 
     _, given, _ = await ask_first(client, token, hub_id)
 
@@ -133,7 +133,7 @@ async def test_another_reranking_model_is_not_served_from_memory(client: WikiCli
 
 async def test_another_checking_model_is_not_served_from_memory(client: WikiClient):
     token, hub_id, _, _ = await asked_once(client)
-    client.providers._replace_default_model("verification", name="fake-checking-2")
+    await client.providers._replace_default_model("verification", name="fake-checking-2")
 
     _, given, _ = await ask_first(client, token, hub_id)
 

@@ -220,6 +220,39 @@ export function fakeInvitation(overrides: Partial<FakeInvitation> = {}): FakeInv
   };
 }
 
+/** A registered provider as the registry lists it: on premises, switched on, no access key and no hub, unless given. */
+export function fakeProvider(overrides: Partial<ProviderPublic> = {}): ProviderPublic {
+  return {
+    name: "provider",
+    kind: "ollama",
+    address: null,
+    location: "on_premises",
+    access_key_set: false,
+    models: [],
+    switched_on: true,
+    hubs: { answering: 0, embedding: 0 },
+    ...overrides,
+  };
+}
+
+/** A model of a registered provider: no dimensions, limit or mark, unless given. */
+export function fakeProviderModel(
+  name: string,
+  purpose: ProviderPublic["models"][number]["purpose"],
+  overrides: Partial<ProviderPublic["models"][number]> = {}
+): ProviderPublic["models"][number] {
+  return {
+    name,
+    purpose,
+    dimensions: null,
+    default: false,
+    limit: null,
+    takes_no_temperature: false,
+    no_thinking: false,
+    ...overrides,
+  };
+}
+
 export function fakeHub(overrides: Partial<FakeHub> = {}): FakeHub {
   return {
     id: nextId("hub"),

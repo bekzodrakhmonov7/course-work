@@ -1,6 +1,6 @@
 """A system administrator switches a cloud provider off and on (FR-17, docs/adr/0014, docs/adr/0017).
 
-A provider is switched off while `switched_off_providers` holds a row of it; the module that gives a model reads that
+A provider is switched off while its row in the registry says so; the module that gives a model reads that
 before every request, each batch of a large document's passages included, so a switched-off provider receives nothing
 more from any work, work begun before included. Switching off gives every hub that answers by the provider the
 installation's default answering model in the same act; a hub indexed by it keeps its embedding model, which nothing
@@ -12,7 +12,7 @@ from collections.abc import Callable
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import delete, or_, select, update
+from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from course_work.database import upkeep
@@ -23,12 +23,19 @@ from course_work.models import (
     IndexingWork,
     Page,
     PageVersion,
-    SwitchedOffProvider,
     User,
     WorkState,
 )
+from course_work.services.ai import registry
 from course_work.services.ai.factory import Use
-from course_work.services.ai.model_giver import Choice, ModelGiver, store_choice, stored_choice, stored_name
+from course_work.services.ai.model_giver import (
+    Choice,
+    ModelGiver,
+    NoModelRegistered,
+    store_choice,
+    stored_choice,
+    stored_name,
+)
 from course_work.services.ai.providers import Provider
 
 
@@ -37,7 +44,11 @@ async def hubs_by_provider(session: AsyncSession, model_giver: ModelGiver) -> di
     counts = {provider.name: dict.fromkeys(Use, 0) for provider in model_giver.providers}
     for hub in await session.scalars(select(Hub)):
         for use in Use:
-            provider, _ = model_giver.chosen(hub, use)
+            try:
+                provider, _ = model_giver.chosen(hub, use)
+            except NoModelRegistered:
+                # It follows a default no model is registered for.
+                continue
             if provider in counts:
                 counts[provider][use] += 1
     return counts
@@ -50,9 +61,7 @@ async def switch_off(
     answering model; a hub indexed by it is without its embedding model meanwhile. Returns each hub given the default
     with its answering model before, for the record of the change. Committed by the caller."""
     assert provider.location == "cloud", "the on-premises provider is never switched off"
-    if await session.get(SwitchedOffProvider, provider.name) is None:
-        session.add(SwitchedOffProvider(provider=provider.name, switched_off_by_id=by.id, switched_off_at=now))
-        await session.flush()
+    await registry.switch(session, provider.name, on=False)
     return await give_the_default(session, lambda chosen: chosen.provider == provider.name)
 
 
@@ -75,7 +84,7 @@ async def give_the_default(session: AsyncSession, replaced: Callable[[Choice], b
 async def switch_on(session: AsyncSession, model_giver: ModelGiver, provider: Provider, now: datetime) -> None:
     """Switch the provider on again; no hub changes. The work queued in the hubs indexed by it, the passages that
     waited for their embedding model among it, is due `now`, not after its pause. Committed by the caller."""
-    await session.execute(delete(SwitchedOffProvider).where(SwitchedOffProvider.provider == provider.name))
+    await registry.switch(session, provider.name, on=True)
     indexed_by_it = [
         hub.id
         for hub in await session.scalars(select(Hub))

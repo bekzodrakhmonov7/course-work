@@ -4,7 +4,7 @@ import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/re
 import type { ComponentProps } from "react";
 import { useAuth } from "@/components/auth-provider";
 import type { ProviderPublic } from "@/lib/api";
-import { fakeUser, type FakeApi } from "@/lib/api/fake";
+import { fakeProvider, fakeProviderModel, fakeUser, type FakeApi } from "@/lib/api/fake";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
 import { CreateHubModal } from "./create-hub-modal";
 
@@ -34,33 +34,21 @@ const ANY_PROVIDER_WARNING =
   "The hub's passages, its questions and the earlier exchanges of its chat sessions may be sent to the provider of each model it uses. Nobody can change the hub's model policy or its embedding model afterwards.";
 /** The registered providers, as "Providers" lists them: a switched-off one's models are not offered. */
 const PROVIDERS: ProviderPublic[] = [
-  {
+  fakeProvider({
     name: "local",
-    location: "on_premises",
-    models: [
-      { name: "local-answering", purpose: "answering" },
-      { name: "bge-m3", purpose: "embedding" },
-    ],
-    switched_on: true,
-    hubs: { answering: 0, embedding: 0 },
-  },
-  {
+    models: [fakeProviderModel("local-answering", "answering"), fakeProviderModel("bge-m3", "embedding")],
+  }),
+  fakeProvider({
     name: "cloud",
     location: "cloud",
-    models: [
-      { name: "cloud-answering", purpose: "answering" },
-      { name: "cloud-embedding", purpose: "embedding" },
-    ],
-    switched_on: true,
-    hubs: { answering: 0, embedding: 0 },
-  },
-  {
+    models: [fakeProviderModel("cloud-answering", "answering"), fakeProviderModel("cloud-embedding", "embedding")],
+  }),
+  fakeProvider({
     name: "gone",
     location: "cloud",
-    models: [{ name: "gone-embedding", purpose: "embedding" }],
+    models: [fakeProviderModel("gone-embedding", "embedding")],
     switched_on: false,
-    hubs: { answering: 0, embedding: 0 },
-  },
+  }),
 ];
 
 /** The picker once the users have loaded into it. */

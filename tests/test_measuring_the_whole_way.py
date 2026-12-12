@@ -6,12 +6,11 @@ import pytest
 
 from course_work.models import NotFoundReason, QuestionEnd, QuestionRecord
 from course_work.services.ai.factory import Use
-from course_work.services.ai.model_giver import ModelGiver
 from course_work.services.search_index import Found, Passage
 from measurement import not_found, word_search
 from measurement.not_found import whole_way
 from measurement.word_search import with_relevance_limit
-from tests.fakes import FakeAnsweringModel, with_installation_fakes
+from tests.fakes import FakeAnsweringModel, model_giver_over, with_installation_fakes
 
 
 class OnePassageIndex:
@@ -34,9 +33,9 @@ def run(sessions, asker):
     hub, user = asker
 
     async def ask(question: str, *, score: float, writes: list[str], limit: float | None = 0.5) -> QuestionRecord:
-        model_giver = ModelGiver(
-            (whole_way.provider(), *with_relevance_limit(limit)),
+        model_giver = await model_giver_over(
             sessions,
+            (whole_way.provider(), *with_relevance_limit(limit)),
             build=with_installation_fakes(lambda *_: FakeAnsweringModel(answer=writes), score=score),
         )
         return await whole_way.ask(OnePassageIndex(), model_giver, sessions, hub, user, question)
@@ -165,7 +164,7 @@ def test_a_named_anthropic_model_answers_with_the_key_of_its_file(monkeypatch, c
     built, measured = [], []
 
     def build(provider, name, use):
-        built.append((provider.name, provider.kind, provider.location, provider.key_file, name, use))
+        built.append((provider.name, provider.kind, provider.location, provider.key, name, use))
         return f"the {use.value} client"
 
     async def measure(model, answering, limit, questions, name=None):
@@ -178,7 +177,7 @@ def test_a_named_anthropic_model_answers_with_the_key_of_its_file(monkeypatch, c
 
     assert whole_way.main(["0.4237", "--anthropic", "claude-sonnet-5-5", "--key-file", str(key_file)]) == 1
 
-    assert built[1] == ("anthropic", "anthropic", "cloud", key_file, "claude-sonnet-5-5", Use.answering)
+    assert built[1] == ("anthropic", "anthropic", "cloud", "not a real key", "claude-sonnet-5-5", Use.answering)
     assert capsys.readouterr().out.splitlines()[1] == "Answering model: claude-sonnet-5-5 of anthropic (cloud)"
     assert measured == [("the answering client", 0.4237)]
 

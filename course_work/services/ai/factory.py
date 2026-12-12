@@ -56,8 +56,8 @@ def build_client(provider: Provider, model: str, use: Use | InstallationUse) -> 
     if not class_path:
         raise ValueError(f"Provider {provider.name} has no client for {use.value}")
     kwargs: dict[str, Any] = {model_kwarg: model}
-    if key_kwarg and provider.key_file:
-        kwargs[key_kwarg] = provider.key_file.read_text(encoding="utf-8").strip()
+    if key_kwarg and provider.key:
+        kwargs[key_kwarg] = provider.key
     if base_url_kwarg and (address := provider.address or kind.default_base_url):
         kwargs[base_url_kwarg] = address
     # 0, so the same question over the same sources is answered, and the same passage judged, the same way each time;

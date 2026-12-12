@@ -171,6 +171,6 @@ async def test_the_re_encrypt_command_moves_a_secret_to_the_newest_key_and_the_c
     assert await missing_keys(api, storage=storage, data_keys=newest_only, settings=[SETTING]) == [1]
     done = await re_encrypt(api, storage=storage, data_keys=both, settings=[SETTING])
 
-    assert done == ReEncrypted(key_number=2, attachment_files=0, authenticator_secrets=0, setting_secrets=1, unused=[1])
+    assert done == ReEncrypted(key_number=2, attachment_files=0, authenticator_secrets=0, access_keys=0, setting_secrets=1, unused=[1])
     assert await missing_keys(api, storage=storage, data_keys=newest_only, settings=[SETTING]) == []
     assert await _secret(api, newest_only) == "hunter22"

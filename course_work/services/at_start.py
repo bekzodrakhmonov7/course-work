@@ -40,8 +40,14 @@ async def at_start(sessions: async_sessionmaker, model_giver: ModelGiver, now: C
     """Give the installation's default answering model to every hub whose answering model `model_giver`'s
     configuration no longer registers, each a security event done by the system, and make delayed indexing work due.
     Logs a warning for each embedding model
-    the configuration no longer registers that still indexes hubs, which are without their embedding model."""
+    the configuration no longer registers that still indexes hubs, which are without their embedding model. With no
+    model registered, no hub is changed: the wiki waits for a system administrator to register them."""
+    await model_giver.refresh()
     async with sessions() as session:
+        if not model_giver.providers:
+            async with upkeep(session):
+                await hurry_delayed_work(session, now())
+            return
         indexing = await session.execute(
             select(Hub.embedding_provider, Hub.embedding_model, func.count())
             .where(Hub.embedding_model.is_not(None))

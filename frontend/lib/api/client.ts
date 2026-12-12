@@ -272,7 +272,7 @@ export interface ApiClient {
     hurry(): Promise<{ hurried: number }>;
   };
   providers: {
-    /** The providers registered in the configuration, in its order, for system administrators only. */
+    /** The registry of providers, in the order registered, for system administrators only; empty with no model registered. */
     list(): Promise<ProviderPublic[]>;
     /** How many hubs switching the provider off would change now. */
     switchingOff(name: string): Promise<HubsByUse>;

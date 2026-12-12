@@ -172,7 +172,7 @@ async def test_a_change_of_the_relevance_limit_holds_from_the_next_question_with
     _, given = await answered_writing(client, session_id, "What about holidays?", ["Handbook text [1]."])
     assert len(given) == 1
 
-    client.providers.set_relevance_limit(1.0)  # the worker does not run again: nothing is rebuilt
+    await client.providers.set_relevance_limit(1.0)  # the worker does not run again: nothing is rebuilt
     client.providers.reranking.otherwise = 0.99
     _, given = await answered_writing(client, await start_session(client, token, hub_id), "What about holidays?", ["..."])
 

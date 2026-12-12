@@ -19,9 +19,15 @@ from sqlalchemy import inspect, select, text
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from course_work.database import Base
-from course_work.models import VERSIONS_ARE_NEVER_CHANGED, PageChunk
+from course_work.models import VERSIONS_ARE_NEVER_CHANGED, PageChunk, RegisteredModel, RegisteredProvider
 from course_work.services.indexing import IndexingWorker
-from tests.fakes import FakeProviders, FakeStorageService, fake_embedding, make_search_index
+from tests.fakes import (
+    FakeProviders,
+    FakeStorageService,
+    fake_embedding,
+    make_search_index,
+    register_the_tests_providers,
+)
 from tests.search_index import add_hub, add_page, index_page
 
 
@@ -305,7 +311,9 @@ async def test_after_the_current_version_came_every_page_answers_from_its_newest
     assert passages == [2]
     # Made before passages recorded their model, it records the installation's default embedding model, which made
     # it, and is found.
-    index = make_search_index(async_sessionmaker(empty_schema, expire_on_commit=False))
+    sessions = async_sessionmaker(empty_schema, expire_on_commit=False)
+    await register_the_tests_providers(sessions)
+    index = make_search_index(sessions)
     assert [p.text for p in await index.search("plans text", [hub_id])] == ["plans text"]
     assert [p.text for p in await index.word_search("plans", [hub_id], limit=10)] == ["plans text"]
 
@@ -365,7 +373,9 @@ async def test_after_the_current_attachment_version_came_every_attachment_answer
     ]
     # Made before passages recorded their model, it records the installation's default embedding model, which made
     # it, and is found.
-    index = make_search_index(async_sessionmaker(empty_schema, expire_on_commit=False))
+    sessions = async_sessionmaker(empty_schema, expire_on_commit=False)
+    await register_the_tests_providers(sessions)
+    index = make_search_index(sessions)
     assert [p.text for p in await index.search("report text", [hub_id])] == ["report text"]
     assert [p.text for p in await index.word_search("report", [hub_id], limit=10)] == ["report text"]
 
@@ -447,6 +457,11 @@ async def test_after_the_migration_rebuild_work_waits_for_every_current_version_
     sessions = async_sessionmaker(empty_schema, expire_on_commit=False)
     storage = FakeStorageService()
     await storage.upload_file("report.pdf", b"report text")
+    # The registry, which came in the database later (0061), as the code of today reads it.
+    async with empty_schema.begin() as connection:
+        for table in (RegisteredProvider.__table__, RegisteredModel.__table__):
+            await connection.run_sync(table.create)
+    await register_the_tests_providers(sessions)
     index = make_search_index(sessions, storage=storage)
     # Until it is rebuilt, a version answers from nothing: its passages were made before they recorded their model.
     assert await index.search("plans text", [hub_id]) == []
@@ -505,6 +520,7 @@ async def test_upgraded_a_passage_written_before_word_search_is_found_by_its_wor
         old_hub = await connection.run_sync(migrate)
 
     sessions = async_sessionmaker(empty_schema, expire_on_commit=False)
+    await register_the_tests_providers(sessions)
     index = make_search_index(sessions, embedding=fake_embedding(size=1024))  # the model of OLD_PASSAGES
     for question, found in [
         ("inv 2024", ["Invoice INV-2024/07 is paid"]),
@@ -769,6 +785,7 @@ async def test_passages_that_record_no_model_get_the_default_embedding_model_wai
     assert again == upgraded
     # Found at once, by the default embedding model: nothing was rebuilt, and nothing was sent anywhere.
     sessions = async_sessionmaker(empty_schema, expire_on_commit=False)
+    await register_the_tests_providers(sessions)
     providers = FakeProviders(sessions)
     index = make_search_index(sessions, providers=providers)
     assert [p.text for p in await index.search("plans text", [hub_id])] == ["plans text"]
