@@ -162,7 +162,7 @@ async def test_the_wiki_starts_with_a_warning_while_a_hub_is_indexed_by_a_model_
     assert [(r.levelno, r.getMessage()) for r in caplog.records if r.name == "course_work.services.at_start"] == [
         (
             logging.WARNING,
-            'The embedding model "cloud-embedding" of provider "cloud" indexes 2 hubs and is not in the configuration '
+            'The embedding model "cloud-embedding" of provider "cloud" indexes 2 hubs and is not in the registry '
             "of providers: no question is taken in them until it is put back, their passages never rebuilt by another "
             "model (docs/adr/0017).",
         )
