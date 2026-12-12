@@ -19,7 +19,7 @@ from course_work.database import AsyncSessionLocal, refuse_an_unbound_account
 from course_work.hub_access import HubAccessRefused, HubNotFound
 from course_work.limits import Limit, refusal
 from course_work.password_rule import PasswordRefused
-from course_work.rate_limit import limiter
+from course_work.rate_limit import limiter, with_the_request_limit
 from course_work.routers import admin, ai_notice, attachments, auth, chat, deleted_pages, gap_report, invitations, needs_attention, pages, hubs, question_records, security_events, usage, users
 from course_work.schemas import UserBrief
 from course_work.security_events import AccessRefusal, EventType, ObjectType, Outcome, record_alone, remember_source_address, source_address
@@ -158,6 +158,8 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
     app.add_middleware(SlowAPIMiddleware)
+    # Outside the limiter's, so that it judges each request by the limit in force.
+    app.middleware("http")(with_the_request_limit)
     app.middleware("http")(remember_source_address)
 
     own_origins = settings.own_origins

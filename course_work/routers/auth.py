@@ -18,7 +18,7 @@ from course_work.deps import (
     get_two_step_sign_in,
 )
 from course_work.models import User
-from course_work.password_rule import check_password
+from course_work.password_rule import PASSWORD_RULE, check_password
 from course_work.rate_limit import limiter
 from course_work.schemas import (
     AuthenticatorCode,
@@ -39,7 +39,7 @@ from course_work.schemas import (
 from course_work.security import hash_password, verify_password
 from course_work import security_events
 from course_work.security_events import EventType, ObjectType, SignInFailure
-from course_work.services.lockouts import LockedOut, Lockouts
+from course_work.services.lockouts import Lockouts
 from course_work.services.pages import restorable_days
 from course_work.services.password_resets import PasswordResets
 from course_work.services.sessions import (
@@ -112,7 +112,7 @@ async def login(
         # runs, so the answer takes about as long as any other.
         verify_password(form_data.password, _NOBODYS_PASSWORD_HASH)
         await lockouts.record_refused_sign_in(email=email)
-        raise LockedOut()
+        raise await lockouts.locked_out()
 
     user = await session.scalar(select(User).where(User.email == email.lower()))
     # Timing-safe: an unknown address costs a password check too, so the time
@@ -253,7 +253,12 @@ async def change_own_password(
     async with _proving(current_user, lockouts):
         if not verify_password(payload.current_password, current_user.password_hash):
             raise WrongCurrentPassword()
-    check_password(payload.new_password, email=current_user.email, name=current_user.full_name)
+    check_password(
+        payload.new_password,
+        email=current_user.email,
+        name=current_user.full_name,
+        **await PASSWORD_RULE.get(session),
+    )
 
     current_user.password_hash = hash_password(payload.new_password)
     await password_resets.void_link_of(current_user)
@@ -399,7 +404,7 @@ async def _proving(user: User, lockouts: Lockouts) -> AsyncIterator[None]:
     email = user.email
     if await lockouts.is_locked_out(email=email):
         await lockouts.record_refused_sign_in(email=email, user=user, in_session=True)
-        raise LockedOut()
+        raise await lockouts.locked_out()
     try:
         yield
     except (WrongCurrentPassword, WrongCode) as wrong:

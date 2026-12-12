@@ -16,7 +16,7 @@ from sqlalchemy.orm import selectinload
 
 from course_work import security_events
 from course_work.models import GlobalRole, Invitation, InvitationStatus, User
-from course_work.password_rule import check_password
+from course_work.password_rule import PASSWORD_RULE, check_password
 from course_work.security import hash_link_token, hash_password, new_link_token
 from course_work.security_events import EventType, ObjectType
 from course_work.services.link_lifetimes import link_lifetimes
@@ -237,7 +237,7 @@ class Invitations:
         if await self._session.scalar(select(User.id).where(User.email == invitation.email)) is not None:
             raise InvitationNotValid()
 
-        check_password(password, email=invitation.email, name=full_name)
+        check_password(password, email=invitation.email, name=full_name, **await PASSWORD_RULE.get(self._session))
 
         user = User(
             email=invitation.email,

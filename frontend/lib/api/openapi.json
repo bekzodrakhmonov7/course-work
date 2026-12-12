@@ -2491,6 +2491,254 @@
         }
       }
     },
+    "/admin/lockout": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Read Lockout",
+        "description": "How many failed sign-ins in a row, inside which window, close sign-in for an address, for how long, and how\nmany unlock links one lockout allows.",
+        "operationId": "read_lockout_admin_lockout_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LockoutPublic"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Change Lockout",
+        "description": "Sets the lockout: 3 to 20 failed sign-ins inside 1 to 1440 minutes close sign-in for 1 to 1440 minutes, with 1\nto 10 unlock links. A lockout already started keeps its end.",
+        "operationId": "change_lockout_admin_lockout_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LockoutPublic"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LockoutPublic"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/password-rule": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Read Password Rule",
+        "description": "The shortest and the longest password that may be set, in characters.",
+        "operationId": "read_password_rule_admin_password_rule_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasswordRulePublic"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Change Password Rule",
+        "description": "Sets the shortest (8 to 64 characters) and the longest (64 to 1024) password that may be set. They apply when a\npassword is set from now on: a password set before keeps signing in.",
+        "operationId": "change_password_rule_admin_password_rule_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasswordRulePublic"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasswordRulePublic"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/request-limit": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Read Request Limit",
+        "description": "How many requests one network address may send a minute.",
+        "operationId": "read_request_limit_admin_request_limit_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestLimitPublic"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Change Request Limit",
+        "description": "Sets how many requests one network address may send a minute, 10 to 10000; it holds from the next request.",
+        "operationId": "change_request_limit_admin_request_limit_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RequestLimitPublic"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestLimitPublic"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/link-interval": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Read Link Interval",
+        "description": "The shortest time, in minutes, between two reset links or two unlock links emailed to one user.",
+        "operationId": "read_link_interval_admin_link_interval_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinkIntervalPublic"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Change Link Interval",
+        "description": "Sets the shortest time between two reset links or two unlock links emailed to one user, 1 to 60 minutes.",
+        "operationId": "change_link_interval_admin_link_interval_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LinkIntervalPublic"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinkIntervalPublic"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/hubs/{hub_id}/pages/{page_id}/attachments": {
       "post": {
         "tags": [
@@ -5973,6 +6221,22 @@
         ],
         "title": "InvitationStatus"
       },
+      "LinkIntervalPublic": {
+        "properties": {
+          "minutes": {
+            "type": "integer",
+            "maximum": 60.0,
+            "minimum": 1.0,
+            "title": "Minutes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "minutes"
+        ],
+        "title": "LinkIntervalPublic",
+        "description": "The shortest time between two emailed links of a kind to one user, as system administrators read and set it:\n1 to 60 whole minutes."
+      },
       "LinkLifetimesPublic": {
         "properties": {
           "invitation_hours": {
@@ -5995,6 +6259,43 @@
         ],
         "title": "LinkLifetimesPublic",
         "description": "How long an emailed link works, as system administrators read and set them: an invitation link 1 to 720 whole\nhours, a reset link 1 to 24."
+      },
+      "LockoutPublic": {
+        "properties": {
+          "failed_sign_ins": {
+            "type": "integer",
+            "maximum": 20.0,
+            "minimum": 3.0,
+            "title": "Failed Sign Ins"
+          },
+          "window_minutes": {
+            "type": "integer",
+            "maximum": 1440.0,
+            "minimum": 1.0,
+            "title": "Window Minutes"
+          },
+          "lockout_minutes": {
+            "type": "integer",
+            "maximum": 1440.0,
+            "minimum": 1.0,
+            "title": "Lockout Minutes"
+          },
+          "unlock_links_per_lockout": {
+            "type": "integer",
+            "maximum": 10.0,
+            "minimum": 1.0,
+            "title": "Unlock Links Per Lockout"
+          }
+        },
+        "type": "object",
+        "required": [
+          "failed_sign_ins",
+          "window_minutes",
+          "lockout_minutes",
+          "unlock_links_per_lockout"
+        ],
+        "title": "LockoutPublic",
+        "description": "The lockout as system administrators read and set it: 3 to 20 failed sign-ins in a row inside a window of 1 to\n1440 minutes close sign-in for 1 to 1440 minutes, and one lockout allows 1 to 10 unlock links."
       },
       "Me": {
         "properties": {
@@ -6640,6 +6941,29 @@
         ],
         "title": "PasswordResetRequest",
         "description": "What the \"forgot password\" form sends."
+      },
+      "PasswordRulePublic": {
+        "properties": {
+          "shortest": {
+            "type": "integer",
+            "maximum": 64.0,
+            "minimum": 8.0,
+            "title": "Shortest"
+          },
+          "longest": {
+            "type": "integer",
+            "maximum": 1024.0,
+            "minimum": 64.0,
+            "title": "Longest"
+          }
+        },
+        "type": "object",
+        "required": [
+          "shortest",
+          "longest"
+        ],
+        "title": "PasswordRulePublic",
+        "description": "The password lengths as system administrators read and set them: the shortest 8 to 64 characters, the longest\n64 to 1024."
       },
       "PeriodOfRestoringPublic": {
         "properties": {
@@ -7353,6 +7677,22 @@
         "title": "RemovedSentence",
         "description": "A sentence of an answer a question record keeps as removed: its text without its quote numbers, the quotes it\nnamed, why it was removed (\"number\": the number rule; \"checking\": the checking model; \"unchecked\": the checking\nmodel could not be reached) and the checking model's entailment probability, None but for \"checking\"."
       },
+      "RequestLimitPublic": {
+        "properties": {
+          "per_minute": {
+            "type": "integer",
+            "maximum": 10000.0,
+            "minimum": 10.0,
+            "title": "Per Minute"
+          }
+        },
+        "type": "object",
+        "required": [
+          "per_minute"
+        ],
+        "title": "RequestLimitPublic",
+        "description": "The requests one network address may send a minute, as system administrators read and set it: 10 to 10000."
+      },
       "SecurityEventActor": {
         "properties": {
           "id": {
@@ -7585,6 +7925,10 @@
           "restoring_period_set",
           "question_records_period_set",
           "link_lifetimes_set",
+          "lockout_set",
+          "password_rule_set",
+          "request_limit_set",
+          "link_interval_set",
           "question_records_viewed",
           "question_records_exported",
           "gap_report_viewed",

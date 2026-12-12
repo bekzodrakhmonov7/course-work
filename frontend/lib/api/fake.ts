@@ -26,6 +26,10 @@ import type {
   IndexStatusPublic,
   InvitationListed,
   LinkLifetimes,
+  Lockout,
+  PasswordRule,
+  RequestLimit,
+  LinkInterval,
   Me,
   ModelChoice,
   ModelLabel,
@@ -122,6 +126,10 @@ export interface FakeApiState {
   questionRecordsKeptDays: number;
   /** How long an invitation link and a reset link work. */
   linkLifetimes: LinkLifetimes;
+  lockout: Lockout;
+  passwordRule: PasswordRule;
+  requestLimit: RequestLimit;
+  linkInterval: LinkInterval;
   /** The ids of the users who have not acknowledged the AI notice as it is now; acknowledging takes a user off. */
   aiNoticeNotAcknowledgedBy: string[];
   /** What the indexing overview says of each hub, by the hub's id; what an entry leaves out is nothing. */
@@ -483,6 +491,10 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     restorableDays: RESTORABLE_DAYS,
     questionRecordsKeptDays: 365,
     linkLifetimes: { invitation_hours: 72, reset_link_hours: 1 },
+    lockout: { failed_sign_ins: 5, window_minutes: 15, lockout_minutes: 15, unlock_links_per_lockout: 3 },
+    passwordRule: { shortest: 12, longest: 128 },
+    requestLimit: { per_minute: 100 },
+    linkInterval: { minutes: 1 },
     aiNoticeNotAcknowledgedBy: [],
     indexing: {},
     delayedTooLong: false,
@@ -920,6 +932,22 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         state.linkLifetimes = { ...lifetimes };
         return { ...state.linkLifetimes };
       },
+    },
+    lockout: {
+      get: async () => ({ ...state.lockout }),
+      set: async (lockout) => ({ ...(state.lockout = { ...lockout }) }),
+    },
+    passwordRule: {
+      get: async () => ({ ...state.passwordRule }),
+      set: async (rule) => ({ ...(state.passwordRule = { ...rule }) }),
+    },
+    requestLimit: {
+      get: async () => ({ ...state.requestLimit }),
+      set: async (limit) => ({ ...(state.requestLimit = { ...limit }) }),
+    },
+    linkInterval: {
+      get: async () => ({ ...state.linkInterval }),
+      set: async (interval) => ({ ...(state.linkInterval = { ...interval }) }),
     },
     securityEvents: {
       list: async () => ({

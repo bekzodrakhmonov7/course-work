@@ -16,6 +16,7 @@ from pydantic import (
 )
 from pydantic_core import PydanticCustomError
 
+from course_work import password_rule, rate_limit
 from course_work.models import (
     GlobalRole,
     HubMembership,
@@ -34,6 +35,7 @@ from course_work.services.ai.factory import Use
 from course_work.services.ai.model_giver import INSTALLATION_DEFAULT
 from course_work.services.ai.providers import Location, Purpose
 from course_work.services.attachments import is_image, is_searchable
+from course_work.services import email_links, lockouts
 from course_work.services.indexing import IndexStatus
 from course_work.services.link_lifetimes import (
     INVITATION_HOURS_AT_LEAST,
@@ -1124,3 +1126,50 @@ class Usage(Schema):
     hubs: list[HubUsage]
     people: list[PersonUsage]
     today: UsageToday
+
+
+class LockoutPublic(Schema):
+    """The lockout as system administrators read and set it: 3 to 20 failed sign-ins in a row inside a window of 1 to
+    1440 minutes close sign-in for 1 to 1440 minutes, and one lockout allows 1 to 10 unlock links."""
+
+    failed_sign_ins: whole_number(
+        lockouts.FAILED_SIGN_INS_AT_LEAST, lockouts.FAILED_SIGN_INS_AT_MOST, "The failed sign-ins for a lockout"
+    )
+    window_minutes: whole_number(
+        lockouts.MINUTES_AT_LEAST, lockouts.MINUTES_AT_MOST, "The minutes failed sign-ins are counted in"
+    )
+    lockout_minutes: whole_number(lockouts.MINUTES_AT_LEAST, lockouts.MINUTES_AT_MOST, "The minutes a lockout lasts")
+    unlock_links_per_lockout: whole_number(
+        lockouts.UNLOCK_LINKS_AT_LEAST, lockouts.UNLOCK_LINKS_AT_MOST, "The unlock links per lockout"
+    )
+
+
+class PasswordRulePublic(Schema):
+    """The password lengths as system administrators read and set them: the shortest 8 to 64 characters, the longest
+    64 to 1024."""
+
+    shortest: whole_number(
+        password_rule.SHORTEST_AT_LEAST, password_rule.SHORTEST_AT_MOST, "The shortest password"
+    )
+    longest: whole_number(password_rule.LONGEST_AT_LEAST, password_rule.LONGEST_AT_MOST, "The longest password")
+
+
+class RequestLimitPublic(Schema):
+    """The requests one network address may send a minute, as system administrators read and set it: 10 to 10000."""
+
+    per_minute: whole_number(
+        rate_limit.REQUESTS_PER_MINUTE_AT_LEAST,
+        rate_limit.REQUESTS_PER_MINUTE_AT_MOST,
+        "The requests per minute from one address",
+    )
+
+
+class LinkIntervalPublic(Schema):
+    """The shortest time between two emailed links of a kind to one user, as system administrators read and set it:
+    1 to 60 whole minutes."""
+
+    minutes: whole_number(
+        email_links.LINK_INTERVAL_MINUTES_AT_LEAST,
+        email_links.LINK_INTERVAL_MINUTES_AT_MOST,
+        "The minutes between two emailed links",
+    )
