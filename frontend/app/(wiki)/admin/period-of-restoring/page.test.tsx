@@ -14,7 +14,6 @@ afterEach(() => {
 });
 
 const DAYS = "Days a deleted page can be restored";
-const KEPT = "Days a question record is kept";
 const days = async () => (await screen.findByLabelText(DAYS)) as HTMLInputElement;
 const save = () => fireEvent.click(screen.getByRole("button", { name: "Save" }));
 const systemAdministrator = () => fakeUser({ email: "root@example.com", role: "admin" });
@@ -45,24 +44,4 @@ describe("PeriodOfRestoringPage", () => {
     }
     expect(api.state.restorableDays).toBe(30);
   });
-
-  it("shows for how many days a question record is kept and saves another, refusing one outside 1 to 3650", async () => {
-    const { api } = signedInFakeApi({ currentUser: systemAdministrator() });
-    renderWithApi(<PeriodOfRestoringPage />, api);
-    const input = (await screen.findByLabelText(KEPT)) as HTMLInputElement;
-    const saveKept = () => fireEvent.click(screen.getByRole("button", { name: "Save the period of question records" }));
-    expect(input.value).toBe("365");
-
-    fireEvent.change(input, { target: { value: "3651" } });
-    saveKept();
-    expect(await screen.findByText("Enter a whole number of days from 1 to 3650.")).toBeTruthy();
-    expect(api.state.questionRecordsKeptDays).toBe(365);
-
-    fireEvent.change(input, { target: { value: "730" } });
-    saveKept();
-    expect(await screen.findByText("The record of a question asked from now on is kept for 730 days.")).toBeTruthy();
-    expect(api.state.questionRecordsKeptDays).toBe(730);
-    expect(api.state.restorableDays).toBe(30);
-  });
-
 });

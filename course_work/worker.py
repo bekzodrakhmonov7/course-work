@@ -20,7 +20,7 @@ from course_work.services.question_records import keep_removing
 
 async def _run() -> None:
     # Imported here so that importing this module does not build the application's engine.
-    from course_work.config import get_settings
+    from course_work.config import get_settings, warn_of_moved_settings
     from course_work.database import refuse_an_unbound_account, sessions_of
     from course_work.services.ai.model_giver import ModelGiver
     from course_work.services.ai.providers import installation_providers
@@ -29,6 +29,7 @@ async def _run() -> None:
     from course_work.services.storage import get_storage_service
     from course_work.settings_for_tests import settings_for_tests
 
+    warn_of_moved_settings()
     # Without the data keys the worker does not start: it would meet data it cannot read (ADR-0026).
     get_settings().required_data_keys()
     # A normal installation with a setting for tests only refuses to start here, naming it.

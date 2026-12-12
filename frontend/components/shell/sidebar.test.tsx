@@ -142,18 +142,33 @@ describe("WikiSidebar", () => {
     for (const [title, href] of [
       ["Users", "/admin/users"],
       ["Hub directory", "/admin/hubs"],
-      ["Two-step sign-in", "/admin/two-step-sign-in"],
       ["Security events", "/admin/security-events"],
-      ["Link lifetimes", "/admin/link-lifetimes"],
       ["Indexing", "/admin/indexing"],
       ["Providers", "/admin/providers"],
-      ["Period of restoring", "/admin/period-of-restoring"],
       ["Usage", "/admin/usage"],
+      ["Two-step sign-in", "/admin/two-step-sign-in"],
+      ["Link lifetimes", "/admin/link-lifetimes"],
+      ["Period of restoring", "/admin/period-of-restoring"],
+      ["Question records", "/admin/question-records-period"],
     ]) {
       const link = screen.getAllByTitle(title).find((el) => el.tagName === "A")!;
       expect(link.getAttribute("href")).toBe(href);
     }
     expect(screen.getAllByTitle("Indexing").find((el) => el.tagName === "A")!.getAttribute("aria-current")).toBe("page");
+  });
+
+  it("gathers the wiki-wide settings under Settings", async () => {
+    renderAsSystemAdministrator("/admin/users");
+    const settings = (await screen.findByText("Settings")).parentElement!;
+
+    expect(
+      Array.from(settings.querySelectorAll("a")).map((link) => [link.getAttribute("title"), link.getAttribute("href")])
+    ).toEqual([
+      ["Two-step sign-in", "/admin/two-step-sign-in"],
+      ["Link lifetimes", "/admin/link-lifetimes"],
+      ["Period of restoring", "/admin/period-of-restoring"],
+      ["Question records", "/admin/question-records-period"],
+    ]);
   });
 
   it("leads back from the administration to the place one came from, or to all hubs", async () => {

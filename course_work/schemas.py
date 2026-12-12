@@ -1,9 +1,20 @@
 from collections.abc import Callable
 from datetime import date, datetime
-from typing import Annotated, Literal, Self
+from typing import Annotated, Any, Literal, Self
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, StringConstraints, computed_field, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    EmailStr,
+    Field,
+    StringConstraints,
+    ValidationError,
+    WrapValidator,
+    computed_field,
+    model_validator,
+)
+from pydantic_core import PydanticCustomError
 
 from course_work.models import (
     GlobalRole,
@@ -47,6 +58,21 @@ class Schema(BaseModel):
     takes."""
 
     model_config = ConfigDict(json_schema_serialization_defaults_required=True)
+
+
+def whole_number(least: int, most: int, what: str) -> Any:
+    """A whole number from `least` to `most`, of a wiki-wide setting: anything else, empty or a fraction included, is
+    refused with one sentence naming `what` and the bounds."""
+
+    def within(value, handler):
+        try:
+            return handler(value)
+        except ValidationError:
+            raise PydanticCustomError(
+                "out_of_bounds", f"{what} must be a whole number from {least} to {most}."
+            ) from None
+
+    return Annotated[int, Field(strict=True, ge=least, le=most), WrapValidator(within)]
 
 
 class SessionOpened(Schema):
@@ -189,21 +215,25 @@ class TwoStepSignInSettingsChange(Schema):
 class PeriodOfRestoringPublic(Schema):
     """The period of restoring, as system administrators read and set it: 1 to 365 whole days, never empty."""
 
-    restorable_days: int = Field(strict=True, ge=RESTORABLE_DAYS_AT_LEAST, le=RESTORABLE_DAYS_AT_MOST)
+    restorable_days: whole_number(
+        RESTORABLE_DAYS_AT_LEAST, RESTORABLE_DAYS_AT_MOST, "The days a deleted page can be restored"
+    )
 
 
 class QuestionRecordsPeriodPublic(Schema):
     """For how many days a question record is kept, as system administrators read and set it: 1 to 3650 whole days."""
 
-    kept_days: int = Field(strict=True, ge=KEPT_DAYS_AT_LEAST, le=KEPT_DAYS_AT_MOST)
+    kept_days: whole_number(KEPT_DAYS_AT_LEAST, KEPT_DAYS_AT_MOST, "The days a question record is kept")
 
 
 class LinkLifetimesPublic(Schema):
     """How long an emailed link works, as system administrators read and set them: an invitation link 1 to 720 whole
     hours, a reset link 1 to 24."""
 
-    invitation_hours: int = Field(strict=True, ge=INVITATION_HOURS_AT_LEAST, le=INVITATION_HOURS_AT_MOST)
-    reset_link_hours: int = Field(strict=True, ge=RESET_LINK_HOURS_AT_LEAST, le=RESET_LINK_HOURS_AT_MOST)
+    invitation_hours: whole_number(
+        INVITATION_HOURS_AT_LEAST, INVITATION_HOURS_AT_MOST, "The hours an invitation link works"
+    )
+    reset_link_hours: whole_number(RESET_LINK_HOURS_AT_LEAST, RESET_LINK_HOURS_AT_MOST, "The hours a reset link works")
 
 
 class InvitationCreate(Schema):
