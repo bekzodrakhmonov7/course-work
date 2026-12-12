@@ -1,26 +1,33 @@
 /**
  * The password rule as far as a page can judge it while the person types: the
- * length, and not containing a word of their email address or name. Whether the
- * password is on the list of unsafe passwords only the backend knows, and it
- * says so after the form is submitted. The backend's rule is the one that
- * decides (`course_work/password_rule.py`); this mirrors it so the form can
- * show the requirements early.
+ * length in force, and not containing a word of their email address or name.
+ * Whether the password is on the list of unsafe passwords only the backend
+ * knows, and it says so after the form is submitted. The backend's rule is the
+ * one that decides (`course_work/password_rule.py`); this mirrors it so the form
+ * can show the requirements early. The lengths are a wiki-wide setting the page
+ * reads from the API; until they are known the length is not judged here.
  */
 
-export const PASSWORD_MIN_LENGTH = 12;
-export const PASSWORD_MAX_LENGTH = 128;
+import type { PasswordRule } from "./api/types";
 
 /** The requirement a refused password failed, as the API names it in `requirement`. */
 export type PasswordRequirement = "too_short" | "too_long" | "unsafe" | "contains_email" | "contains_name";
 
-/** The sentence the backend sends with each refusal. */
-export const PASSWORD_REFUSALS: Record<PasswordRequirement, string> = {
-  too_short: `The password must be at least ${PASSWORD_MIN_LENGTH} characters long`,
-  too_long: `The password must be at most ${PASSWORD_MAX_LENGTH} characters long`,
-  unsafe: "The password is on the list of unsafe passwords",
-  contains_email: "The password must not contain your email address",
-  contains_name: "The password must not contain your name",
-};
+/** The sentence the backend sends with a refusal for `requirement`, under the lengths `rule`. */
+export function passwordRefusal(requirement: PasswordRequirement, rule: PasswordRule | null): string {
+  switch (requirement) {
+    case "too_short":
+      return `The password must be at least ${rule?.shortest} characters long`;
+    case "too_long":
+      return `The password must be at most ${rule?.longest} characters long`;
+    case "unsafe":
+      return "The password is on the list of unsafe passwords";
+    case "contains_email":
+      return "The password must not contain your email address";
+    case "contains_name":
+      return "The password must not contain your name";
+  }
+}
 
 /** Whose password it is. Either part may be unknown to the page. */
 export interface PasswordOwner {
@@ -29,15 +36,17 @@ export interface PasswordOwner {
 }
 
 /**
- * The first requirement `password` fails among those a page can judge, or
- * `null` when it fails none of them. Never `"unsafe"`.
+ * The first requirement `password` fails among those a page can judge, the
+ * length by `rule` once it is known, or `null` when it fails none of them.
+ * Never `"unsafe"`.
  */
 export function refusedRequirement(
   password: string,
-  owner: PasswordOwner = {}
+  owner: PasswordOwner,
+  rule: PasswordRule | null
 ): Exclude<PasswordRequirement, "unsafe"> | null {
-  if (password.length < PASSWORD_MIN_LENGTH) return "too_short";
-  if (password.length > PASSWORD_MAX_LENGTH) return "too_long";
+  if (rule && password.length < rule.shortest) return "too_short";
+  if (rule && password.length > rule.longest) return "too_long";
   if (containsEmail(password, owner.email)) return "contains_email";
   if (containsName(password, owner.name)) return "contains_name";
   return null;

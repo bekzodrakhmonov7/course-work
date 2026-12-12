@@ -181,6 +181,7 @@ describe("createApiClient: each call's request", () => {
     ],
     ["reads the lockout", (c) => c.lockout.get(), "GET", "/api/admin/lockout"],
     ["reads the password rule", (c) => c.passwordRule.get(), "GET", "/api/admin/password-rule"],
+    ["reads the lengths in force for anyone", (c) => c.auth.passwordRule(), "GET", "/api/auth/password-rule"],
     ["sets it", (c) => c.passwordRule.set({ shortest: 8, longest: 64 }), "PUT", "/api/admin/password-rule", { shortest: 8, longest: 64 }],
     ["reads the request limit", (c) => c.requestLimit.get(), "GET", "/api/admin/request-limit"],
     ["sets it", (c) => c.requestLimit.set({ per_minute: 30 }), "PUT", "/api/admin/request-limit", { per_minute: 30 }],

@@ -399,7 +399,10 @@ describe("ProvidersPage defaults and limits", () => {
 
   it("names a new default answering model and shows it as the default", async () => {
     const api = wikiWithTwoOfEach();
-    const nameDefault = vi.spyOn(api.providers, "nameDefault");
+    // The server's registry afterwards: llama3:8b the default answering model in place of qwen3:8b.
+    const named = structuredClone(api.state.providers);
+    for (const m of named[0].models) if (m.purpose === "answering") m.default = m.name === "llama3:8b";
+    const nameDefault = vi.spyOn(api.providers, "nameDefault").mockImplementation(async () => (api.state.providers = named));
     renderWithApi(<ProvidersPage />, api);
 
     fireEvent.change(await select("Default answering model"), { target: { value: "local/llama3:8b" } });
@@ -426,6 +429,10 @@ describe("ProvidersPage defaults and limits", () => {
 
   it("shows the relevance and checking limits in force and saves a new one", async () => {
     const api = wikiWithTwoOfEach();
+    // The server's registry afterwards: its reranking model's limit 0.3.
+    const limited = structuredClone(api.state.providers);
+    limited[1].models[0].limit = 0.3;
+    const setLimit = vi.spyOn(api.providers, "setLimit").mockImplementation(async () => (api.state.providers = limited));
     renderWithApi(<ProvidersPage />, api);
 
     const relevance = (await screen.findByLabelText("Relevance limit")) as HTMLInputElement;
@@ -436,7 +443,7 @@ describe("ProvidersPage defaults and limits", () => {
     await vi.waitFor(() =>
       expect(within(screen.getByText("reranking").closest("tr")!).getByText("bge-reranker-v2-m3 (reranking, limit 0.3)")).toBeTruthy()
     );
-    expect(api.state.providers[1].models[0].limit).toBe(0.3);
+    expect(setLimit).toHaveBeenCalledWith("relevance", 0.3);
   });
 
   it("refuses a limit outside 0 to 1 or empty without sending it", async () => {

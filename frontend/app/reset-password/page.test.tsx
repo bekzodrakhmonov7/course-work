@@ -38,9 +38,10 @@ const submit = () => fireEvent.click(screen.getByRole("button", { name: "Set new
 const requirement = (text: string | RegExp) => screen.getByText(text).closest("li")!.getAttribute("data-state");
 
 describe("ResetPasswordPage", () => {
-  it("shows the password requirements and checks the length as the person types", () => {
+  it("shows the password requirements and checks the length as the person types", async () => {
     renderWithApi(<ResetPasswordPage />, ninaForgot());
 
+    expect(await screen.findByText("12 to 128 characters long")).toBeTruthy();
     expect(requirement("12 to 128 characters long")).toBe("pending");
     expect(screen.getByText(/does not contain your email address/i)).toBeTruthy();
     expect(screen.getByText(/does not contain your name/i)).toBeTruthy();
@@ -54,6 +55,20 @@ describe("ResetPasswordPage", () => {
     // Whose link this is is not known here, so these two stay unjudged.
     expect(requirement("Does not contain your email address (checked when you submit)")).toBe("pending");
     expect(requirement("Does not contain your name (checked when you submit)")).toBe("pending");
+  });
+
+  it("judges the length by the password rule in force and refuses a password longer than it allows", async () => {
+    const api = ninaForgot({ passwordRule: { shortest: 8, longest: 64 } });
+    const reset = vi.spyOn(api.auth, "resetPassword");
+    renderWithApi(<ResetPasswordPage />, api);
+
+    type("k".repeat(65));
+    expect(await screen.findByText("8 to 64 characters long")).toBeTruthy();
+    expect(requirement("8 to 64 characters long")).toBe("unmet");
+    submit();
+
+    expect(await screen.findByText("The password must be at most 64 characters long")).toBeTruthy();
+    expect(reset).not.toHaveBeenCalled();
   });
 
   it("sets the new password, stores no session and sends the person to the sign-in page", async () => {
@@ -73,6 +88,7 @@ describe("ResetPasswordPage", () => {
     const api = ninaForgot();
     const reset = vi.spyOn(api.auth, "resetPassword");
     renderWithApi(<ResetPasswordPage />, api);
+    await screen.findByText("12 to 128 characters long");
 
     type("short");
     submit();

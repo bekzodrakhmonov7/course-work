@@ -19,7 +19,7 @@ const save = () => fireEvent.click(screen.getByRole("button", { name: "Save" }))
 const systemAdministrator = () => fakeUser({ email: "root@example.com", role: "admin" });
 
 describe("UsageLimitsPage", () => {
-  it("shows the questions per minute and the daily quotas, and saves a change", async () => {
+  it("shows the questions per minute, the daily token quota and the daily token budget, and saves a change", async () => {
     const { api } = signedInFakeApi({ currentUser: systemAdministrator() });
     renderWithApi(<UsageLimitsPage />, api);
 

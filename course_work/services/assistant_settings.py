@@ -17,7 +17,7 @@ SENTENCES_GIVEN = 10
 SENTENCES_GIVEN_AT_LEAST, SENTENCES_GIVEN_AT_MOST = 1, 50
 # Estimated: the oldest earlier exchanges, then the worst sentences, are left out until the prompt fits; nothing is
 # refused. An Ollama model is given room for this and its answer. The default holds the system prompt and eight
-# passages of the largest size the chunker makes (500 tokens of its tokenizer and the overlap, about 2,900 characters
+# passages of the largest size indexing makes (500 tokens of its tokenizer and the overlap, about 2,900 characters
 # of English, some 1,700 tokens by the estimate each, 15,400 in all) with about 1,000 to spare, room for the question.
 PROMPT_MAX_TOKENS = 16_500
 PROMPT_MAX_TOKENS_AT_LEAST, PROMPT_MAX_TOKENS_AT_MOST = 1_000, 200_000

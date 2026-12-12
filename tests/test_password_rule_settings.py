@@ -104,3 +104,13 @@ async def test_after_the_longest_is_lowered_a_longer_password_is_refused(client,
     refused = await reset_password(client, link, "kv" * 32 + "k")
 
     assert (refused.status_code, refused.json()["detail"]) == (422, "The password must be at most 64 characters long")
+
+
+async def test_anyone_signed_out_reads_the_lengths_in_force_for_the_forms_that_set_a_password(client):
+    root = await _root(client)
+    assert (await client.get("/auth/password-rule")).json() == DEFAULTS
+
+    await _set(client, root, shortest=8, longest=64)
+
+    read = await client.get("/auth/password-rule")
+    assert (read.status_code, read.json()) == (200, {"shortest": 8, "longest": 64})

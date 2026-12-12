@@ -38,6 +38,7 @@ from course_work.models import (
 from course_work.security import hash_link_token, new_link_token
 from course_work.security_events import EventType, ObjectType
 from course_work.services.mail import Email, Mailer, MailError, notice_email
+from course_work.services.wiki_wide_settings import WikiWideSetting
 
 logger = logging.getLogger(__name__)
 
@@ -55,7 +56,11 @@ _RECOVERY_CODE_BYTES = 10
 REMEMBERED_BROWSER_DAYS_AT_LEAST = 1
 # A record older than this counts under no period.
 REMEMBERED_BROWSER_DAYS_AT_MOST = 30
-_SETTINGS_ID = 1
+# The wiki-wide settings of two-step sign-in, one row of one table, each recorded by its own event.
+REQUIREMENT = WikiWideSetting(TwoStepSignInSettings, {"required": False}, EventType.two_step_sign_in_requirement_set)
+REMEMBERING = WikiWideSetting(
+    TwoStepSignInSettings, {"remembered_browser_days": REMEMBERED_BROWSER_DAYS}, EventType.remembered_browsers_period_set
+)
 
 
 @dataclass(frozen=True)
@@ -143,9 +148,8 @@ class TwoStepSignIn:
 
     async def requirement(self) -> TwoStepSignInRequirement:
         """The two-step sign-in requirement; `optional` until a system administrator changes it."""
-        return (
-            await self._session.scalar(select(TwoStepSignInSettings.requirement)) or TwoStepSignInRequirement.optional
-        )
+        required = (await REQUIREMENT.get(self._session))["required"]
+        return TwoStepSignInRequirement.required if required else TwoStepSignInRequirement.optional
 
     async def is_required(self) -> bool:
         """Whether two-step sign-in is required of every user."""
@@ -158,17 +162,14 @@ class TwoStepSignIn:
 
         Raises `NoAuthenticator` when `by` would require of everyone what they have not done themselves.
         """
-        if requirement is TwoStepSignInRequirement.required and not await self._has_authenticator(by):
+        required = requirement is TwoStepSignInRequirement.required
+        if required and not await self._has_authenticator(by):
             raise NoAuthenticator("Set up your own authenticator before requiring two-step sign-in of everyone.")
-        await security_events.record(
-            self._session, EventType.two_step_sign_in_requirement_set, actor=by, details={"requirement": requirement}
-        )
-        await self._change_settings(requirement=requirement)
+        await REQUIREMENT.set(self._session, {"required": required}, by=by)
 
     async def remembered_browser_days(self) -> int | None:
         """For how many days a browser is remembered; None while remembering is switched off."""
-        settings = (await self._session.execute(select(TwoStepSignInSettings.remembered_browser_days))).first()
-        return settings[0] if settings else REMEMBERED_BROWSER_DAYS
+        return (await REMEMBERING.get(self._session))["remembered_browser_days"]
 
     async def set_remembered_browser_days(self, days: int | None, *, by: User) -> None:
         """Set for how many days a browser is remembered, or with None switch remembering off. Commits.
@@ -177,22 +178,7 @@ class TwoStepSignIn:
         counts is worked out from when it was remembered. The caller has checked
         that `by` is a system administrator and that `days` is within its bounds.
         """
-        await security_events.record(
-            self._session,
-            EventType.remembered_browsers_period_set,
-            actor=by,
-            details={"days": days, "switched_off": days is None},
-        )
-        await self._change_settings(remembered_browser_days=days)
-
-    async def _change_settings(self, **changed: Any) -> None:
-        """Change the wiki-wide settings named; the others stay, or start as they are on a fresh database. Commits."""
-        await self._session.execute(
-            insert(TwoStepSignInSettings)
-            .values(id=_SETTINGS_ID, **{"requirement": TwoStepSignInRequirement.optional, **changed})
-            .on_conflict_do_update(index_elements=[TwoStepSignInSettings.id], set_=changed)
-        )
-        await self._session.commit()
+        await REMEMBERING.set(self._session, {"remembered_browser_days": days}, by=by)
 
     async def set_up_is_due(self, user: User) -> bool:
         """Whether the user, password proved, gets a set-up session: required of everyone, and no authenticator."""

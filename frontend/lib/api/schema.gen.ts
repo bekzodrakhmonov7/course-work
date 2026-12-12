@@ -106,6 +106,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/auth/password-rule": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Password Rule
+         * @description The shortest and the longest password that may be set, in force now. Open to anyone: the forms that set a
+         *     password, an invitation's and a reset link's among them, show it before a session exists.
+         */
+        get: operations["read_password_rule_auth_password_rule_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/me": {
         parameters: {
             query?: never;
@@ -1099,7 +1120,7 @@ export interface paths {
         /**
          * Change Provider
          * @description Change a provider's address, access key, or both; a null access key removes it. Its kind and location are
-         *     refused with 422, whatever they name.
+         *     refused with 422, whatever they name, and so is the address of the reranking or checking model's provider.
          */
         patch: operations["change_provider_admin_providers__name__patch"];
         trace?: never;
@@ -1368,13 +1389,13 @@ export interface paths {
         };
         /**
          * Read Usage Limits
-         * @description The questions per minute, and a person's and a hub's daily tokens.
+         * @description The questions per minute, a person's daily token quota and a hub's daily token budget.
          */
         get: operations["read_usage_limits_admin_usage_limits_get"];
         /**
          * Set Usage Limits
-         * @description Sets the questions per minute and the daily token quotas, each within its bounds; they hold from the next
-         *     question.
+         * @description Sets the questions per minute, a person's daily token quota and a hub's daily token budget, each within its
+         *     bounds; they hold from the next question.
          */
         put: operations["set_usage_limits_admin_usage_limits_put"];
         post?: never;
@@ -3687,7 +3708,7 @@ export interface components {
             source_address: string | null;
             /** Details */
             details: {
-                [key: string]: string | number | boolean;
+                [key: string]: string | number | boolean | null;
             };
         };
         /**
@@ -4100,6 +4121,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_password_rule_auth_password_rule_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasswordRulePublic"];
                 };
             };
         };

@@ -46,6 +46,8 @@ _PURPOSE: dict[Use, Purpose] = {Use.answering: "answering", Use.embedding: "embe
 INSTALLATION_DEFAULT = "installation_default"
 # The model setting a hub administrator changes, as a record of a change names it.
 ANSWERING_MODEL = "answering_model"
+# The model setting the system pins when the default embedding model changes, as a record of a change names it.
+EMBEDDING_MODEL = "embedding_model"
 # The columns of the hub's row that name its model for each use: the provider's name and the model's.
 _COLUMNS: dict[Use, tuple[str, str]] = {use: (f"{use.value}_provider", f"{use.value}_model") for use in Use}
 

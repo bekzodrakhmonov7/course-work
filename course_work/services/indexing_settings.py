@@ -45,7 +45,8 @@ INDEXING_SETTINGS = WikiWideSetting(
 
 @dataclass(frozen=True)
 class PassageSize:
-    """How text is split into passages: at most `tokens` tokens each, of the chunk tokenizer, the next beginning with
+    """How text is split into passages: at most `tokens` tokens each, of the tokenizer
+    passages are counted in, the next beginning with
     the last `overlap` of the one before."""
 
     tokens: int = PASSAGE_SIZE_TOKENS

@@ -60,6 +60,24 @@ describe("SecurityEventsPage", () => {
     expect(screen.queryByRole("columnheader", { name: /question|answer|text/i })).toBeNull();
   });
 
+  it("shows a setting's old or new value that is none as none", async () => {
+    renderWithApi(
+      <SecurityEventsPage />,
+      wiki([
+        event({
+          type: "remembered_browsers_period_set",
+          object_type: null,
+          object_id: null,
+          details: { remembered_browser_days_before: 7, remembered_browser_days_after: null },
+        }),
+      ])
+    );
+
+    expect(
+      await screen.findByText("remembered browser days before: 7, remembered browser days after: none")
+    ).toBeTruthy();
+  });
+
   it("asks for the page and the filters chosen, and shows the page the server answers", async () => {
     const api = wiki([]);
     // The server's answer to each page and filter: its page of events and how many there are.

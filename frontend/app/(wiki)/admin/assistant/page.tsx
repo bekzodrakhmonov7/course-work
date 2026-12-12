@@ -3,7 +3,7 @@
 import { AdminScreenFrame } from "@/components/shell";
 import { Loaded } from "@/components/ui/loaded";
 import { useResource } from "@/components/ui/use-resource";
-import { WholeNumbersForm, type WholeNumberField } from "@/components/ui/whole-numbers-form";
+import { WholeNumberSettingsForm, type WholeNumberField } from "@/components/whole-number-settings-form";
 import type { AssistantSettings } from "@/lib/api";
 
 const FIELDS: WholeNumberField<keyof AssistantSettings>[] = [
@@ -55,10 +55,11 @@ export default function AssistantPage() {
     >
       <Loaded resource={settingsRes}>
         {(settings) => (
-          <WholeNumbersForm
+          <WholeNumberSettingsForm
             values={settings}
             fields={FIELDS}
             save={(api, values) => api.assistant.set(values)}
+            savedSentence={() => "Saved. It holds from the next question."}
             fallback="Failed to save the assistant's settings"
           />
         )}

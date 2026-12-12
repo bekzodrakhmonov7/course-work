@@ -16,6 +16,7 @@ import {
   type InvitationAcceptPayload,
   type Me,
   type PasswordResetPayload,
+  type PasswordRule,
   type SignInPayload,
   type SignInResult,
 } from "@/lib/api";
@@ -49,6 +50,8 @@ interface AuthContextValue {
   unlock: (token: string) => Promise<void>;
   /** Sets a new password with the token of a reset link. Works signed out or in; every session of the link's user ends. */
   resetPassword: (payload: PasswordResetPayload) => Promise<void>;
+  /** The shortest and the longest password that may be set now. Works signed out. */
+  passwordRule: () => Promise<PasswordRule>;
   /** Ends the session on the server, then here; here also when the server could not be reached. */
   signOut: () => Promise<void>;
 }
@@ -183,6 +186,8 @@ export function AuthProvider({
     [api, user, clearSession],
   );
 
+  const passwordRule = useCallback(() => api.auth.passwordRule(), [api]);
+
   // Shown signed out only once the server has ended the session (or had none): otherwise it would go on for whoever
   // opens this browser next. Any other failure is thrown, and the user stays signed in to try again.
   const signOut = useCallback(async () => {
@@ -205,6 +210,7 @@ export function AuthProvider({
       requestUnlockLink,
       unlock,
       resetPassword,
+      passwordRule,
       signOut,
     }),
     [
@@ -217,6 +223,7 @@ export function AuthProvider({
       requestUnlockLink,
       unlock,
       resetPassword,
+      passwordRule,
       signOut,
     ],
   );

@@ -118,6 +118,7 @@ async def test_a_change_is_a_security_event_naming_the_old_and_new_values_and_ne
             "host_after": "mail.example.com",
             "tls_before": "none",
             "tls_after": "tls",
+            "username_before": None,
             "username_after": "wiki",
             "password_before": "not set",
             "password_after": "set",

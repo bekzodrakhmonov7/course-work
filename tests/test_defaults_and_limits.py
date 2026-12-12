@@ -11,6 +11,9 @@ Over the HTTP API, with the fake registry of tests/providers.toml.
 """
 
 import pytest
+from sqlalchemy import update
+
+from course_work.models import Hub
 
 from tests.answers import ask_in_hub
 from tests.api import add_user, auth_header, login, run_the_worker, security_events, token_of
@@ -145,16 +148,35 @@ async def test_more_than_one_on_premises_embedding_model_may_be_registered_and_o
     assert await embedding_model_of(client, coffee, hub.admin) == {"provider": "local", "name": "local-embedding-2"}
 
 
-async def test_naming_a_default_is_a_security_event_with_the_old_and_new_model(client):
+async def test_naming_a_default_is_a_security_event_with_the_old_and_new_model_and_each_hub_pinned(client, sessions):
     hub = await hub_with_editor(client)
+    await create_hub(client, token_of(hub.admin), "Coffee")
     await client.providers.register_model("local", "local-embedding-2", "embedding", dimensions=16)
+    # A hub created before hubs kept their embedding model by name follows the default: no request makes one now.
+    async with sessions() as session:
+        await session.execute(
+            update(Hub).where(Hub.id == hub.id).values(embedding_provider=None, embedding_model=None)
+        )
+        await session.commit()
 
     await name_default(client, hub.admin, "embedding", "local", "local-embedding-2")
 
     [event] = await security_events(client, type="default_model_set")
     assert (event["actor"]["email"], event["details"]) == (
         "admin@example.com",
-        {"purpose": "embedding", "model_before": "local/fake-embedding", "model_after": "local/local-embedding-2"},
+        {
+            "purpose": "embedding",
+            "model_before": "local/fake-embedding",
+            "model_after": "local/local-embedding-2",
+            "hubs_pinned": 1,
+        },
+    )
+    # The hub that followed the default is pinned to it by name, recorded as a change of its embedding model.
+    [pinned] = await security_events(client, type="hub_model_changed")
+    assert (pinned["actor"]["email"], pinned["hub"]["id"], pinned["details"]) == (
+        "admin@example.com",
+        hub.id,
+        {"setting": "embedding_model", "before": "installation_default", "after": "local/fake-embedding"},
     )
 
 

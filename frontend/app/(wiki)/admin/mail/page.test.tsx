@@ -18,6 +18,17 @@ const field = async (label: string) => (await screen.findByLabelText(label)) as 
 const save = () => fireEvent.click(screen.getByRole("button", { name: "Save" }));
 const systemAdministrator = () => fakeUser({ email: "root@example.com", role: "admin" });
 
+/** The change the first test types, as sent without the password, and as the server keeps it. */
+const SENT = {
+  host: "mail.example.com",
+  port: 587,
+  tls: "starttls" as const,
+  username: "wiki",
+  timeout_seconds: 10,
+  sender: "Wiki <wiki@localhost>",
+};
+const SAVED = { ...SENT, password_set: false };
+
 function render() {
   const { api } = signedInFakeApi({ currentUser: systemAdministrator() });
   renderWithApi(<MailSettingsPage />, api);
@@ -41,37 +52,36 @@ describe("MailSettingsPage", () => {
     fireEvent.change(await field("TLS mode"), { target: { value: "starttls" } });
     fireEvent.change(await field("User name"), { target: { value: "wiki" } });
     fireEvent.change(await field("New password"), { target: { value: "hunter22" } });
+    // The server answers that a password is set now.
+    const set = vi.spyOn(api.mailSettings, "set");
+    set.mockResolvedValueOnce({ ...SAVED, password_set: true });
     save();
 
     expect(await screen.findByText("Saved. The next mail is sent with these settings.")).toBeTruthy();
     expect(screen.getByText("The password is set.")).toBeTruthy();
     expect((await field("New password")).value).toBe("");
-    expect(api.state.mailSettings).toEqual({
-      host: "mail.example.com",
-      port: 587,
-      tls: "starttls",
-      username: "wiki",
-      password_set: true,
-      timeout_seconds: 10,
-      sender: "Wiki <wiki@localhost>",
-    });
+    expect(set).toHaveBeenCalledWith({ ...SENT, password: "hunter22" });
   });
 
-  it("keeps a set password when none is typed, and clears it when asked", async () => {
+  it("sends no password when none is typed, and none to clear it when asked", async () => {
     const api = render();
     api.state.mailSettings.password_set = true;
+    const set = vi.spyOn(api.mailSettings, "set");
 
     expect(await screen.findByText("The password is set.")).toBeTruthy();
     fireEvent.change(await field("Port"), { target: { value: "2525" } });
     save();
     expect(await screen.findByText("Saved. The next mail is sent with these settings.")).toBeTruthy();
-    expect(api.state.mailSettings.password_set).toBe(true);
+    expect(set).toHaveBeenLastCalledWith(expect.not.objectContaining({ password: expect.anything() }));
+    expect(screen.getByText("The password is set.")).toBeTruthy();
 
+    // The server answers that the password is cleared.
+    set.mockResolvedValueOnce({ ...api.state.mailSettings, password_set: false });
     fireEvent.click(screen.getByLabelText("Clear the password"));
     save();
 
     expect(await screen.findByText("The password is not set.")).toBeTruthy();
-    expect(api.state.mailSettings.password_set).toBe(false);
+    expect(set).toHaveBeenLastCalledWith(expect.objectContaining({ password: null }));
   });
 
   it("shows the server's sentence when it refuses a value, and changes nothing", async () => {

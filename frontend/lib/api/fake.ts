@@ -111,8 +111,6 @@ export interface FakeApiState {
   messages: ChatMessagePublic[];
   /** Events the assistant streams back for every sent message. */
   chatReplies: ChatStreamEvent[];
-  /** The longest question, in characters, as the installation sets it. */
-  questionMaxChars: number;
   /** The password a change or a reset of password last sent; null until one does. */
   password: string | null;
   /** What a sign-in answers besides the session: the recovery codes left, the token of a browser remembered. */
@@ -141,7 +139,7 @@ export interface FakeApiState {
   indexingSettings: IndexingSettings;
   /** What the assistant is given and waits for. */
   assistant: AssistantSettings;
-  /** The questions per minute and the daily token quotas. */
+  /** The questions per minute, a person's daily token quota and a hub's daily token budget. */
   usageLimits: UsageLimits;
   lockout: Lockout;
   passwordRule: PasswordRule;
@@ -500,7 +498,6 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     sessions: [],
     messages: [],
     chatReplies: quotedAnswer([["Hello.", [1], [fakeQuote(1, "Hello, newcomer.")]]]),
-    questionMaxChars: 2000,
     password: null,
     signInAnswer: {},
     authenticatorSecret: "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP",
@@ -731,6 +728,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
       resetPassword: async ({ password }) => {
         state.password = password;
       },
+      passwordRule: async () => ({ ...state.passwordRule }),
     },
     hubs: {
       list: async () => [...state.hubs],
@@ -982,21 +980,9 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
         const provider = providerNamed(name);
         provider.models = provider.models.filter((m) => m.name !== model || m.purpose !== purpose);
       },
-      nameDefault: async (purpose, { provider, name }) => {
-        for (const p of state.providers) {
-          for (const m of p.models) {
-            if (m.purpose === purpose) m.default = p.name === provider && m.name === name;
-          }
-        }
-        return structuredClone(state.providers);
-      },
-      setLimit: async (which, limit) => {
-        const purpose = which === "relevance" ? "reranking" : "verification";
-        for (const m of state.providers.flatMap((p) => p.models)) {
-          if (m.purpose === purpose) m.limit = limit;
-        }
-        return structuredClone(state.providers);
-      },
+      // Which model becomes the default, or holds the limit, is the server's rule: a test seeds the registry it answers.
+      nameDefault: async () => structuredClone(state.providers),
+      setLimit: async () => structuredClone(state.providers),
     },
     periodOfRestoring: {
       get: async () => ({ restorable_days: state.restorableDays }),
@@ -1072,11 +1058,10 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     },
     mailSettings: {
       get: async () => ({ ...state.mailSettings }),
-      set: async ({ password, ...settings }) => {
-        const password_set = password === undefined ? state.mailSettings.password_set : password !== null;
-        state.mailSettings = { ...settings, password_set };
-        return { ...state.mailSettings };
-      },
+      // Whether a password is set after the change is the server's to say: a test seeds it.
+      set: async ({ password: _password, ...settings }) => ({
+        ...(state.mailSettings = { ...settings, password_set: state.mailSettings.password_set }),
+      }),
       sendTestMail: async () => ({ ...state.testMail }),
     },
     securityEvents: {
@@ -1124,7 +1109,7 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
       },
     },
     chat: {
-      limits: async () => ({ question_max_chars: state.questionMaxChars }),
+      limits: async () => ({ question_max_chars: state.assistant.question_max_chars }),
       listSessions: async (hubId) => state.sessions.filter((s) => s.hub_id === hubId),
       createSession: async (payload) => {
         const session: ChatSessionPublic = {

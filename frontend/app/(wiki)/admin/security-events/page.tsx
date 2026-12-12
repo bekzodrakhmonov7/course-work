@@ -227,7 +227,7 @@ export default function SecurityEventsPage() {
 }
 
 function EventRow({ event }: { event: SecurityEventPublic }) {
-  const details = Object.entries(event.details).map(([name, value]) => `${name.replaceAll("_", " ")}: ${value}`);
+  const details = Object.entries(event.details).map(([name, value]) => `${name.replaceAll("_", " ")}: ${value ?? "none"}`);
   return (
     <Tr>
       <Td className="text-sm text-fg-muted">

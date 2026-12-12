@@ -160,6 +160,25 @@ async def test_a_providers_kind_and_location_never_change_its_address_and_access
     assert cleared.json()["access_key_set"] is False
 
 
+async def test_the_address_of_the_reranking_and_checking_models_provider_is_the_operators_and_never_changes(client):
+    admin = await _admin(client)
+
+    refused = [
+        await client.patch(f"/admin/providers/{name}", headers=admin, json={"address": "http://elsewhere:80"})
+        for name in ("reranking", "checking")
+    ]
+
+    assert [(r.status_code, r.json()["detail"]) for r in refused] == [
+        (422, f'Provider "{name}" serves the reranking or checking model: its address is the operator\'s.')
+        for name in ("reranking", "checking")
+    ]
+    providers = await _providers(client, admin)
+    assert [providers[name]["address"] for name in ("reranking", "checking")] == [
+        "http://127.0.0.1:8081",
+        "http://127.0.0.1:8082",
+    ]
+
+
 async def test_an_added_model_is_listed_with_its_marks_and_one_the_provider_serves_saves_without_a_warning(client):
     admin = await _admin(client)
     await _register(client, admin, name="gpu")
@@ -300,6 +319,7 @@ async def test_each_change_of_the_registry_is_a_security_event_with_no_access_ke
         access_key=SECRET,
     )
     await client.patch("/admin/providers/mistral", headers=admin, json={"access_key": "sk-another"})
+    await client.patch("/admin/providers/mistral", headers=admin, json={"address": "https://eu.mistral.example/v1"})
     await _add_model(client, admin, "mistral", name="mistral-large", purpose="answering")
     await _removing_model(client, admin, "mistral", "mistral-large", "answering")
     await client.delete("/admin/providers/mistral", headers=admin)
@@ -314,6 +334,13 @@ async def test_each_change_of_the_registry_is_a_security_event_with_no_access_ke
     ] == [
         ("provider_registered", "provider", "mistral", "admin@example.com", {}),
         ("provider_changed", "provider", "mistral", "admin@example.com", {"access_key_changed": True}),
+        (
+            "provider_changed",
+            "provider",
+            "mistral",
+            "admin@example.com",
+            {"address_before": "https://api.mistral.example/v1", "address_after": "https://eu.mistral.example/v1"},
+        ),
         ("model_added", "provider", "mistral", "admin@example.com", added),
         ("model_removed", "provider", "mistral", "admin@example.com", added),
         ("provider_removed", "provider", "mistral", "admin@example.com", {}),

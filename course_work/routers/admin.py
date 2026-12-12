@@ -436,7 +436,7 @@ async def change_provider(
     data_keys: DataKeys = Depends(get_data_keys),
 ) -> ProviderPublic:
     """Change a provider's address, access key, or both; a null access key removes it. Its kind and location are
-    refused with 422, whatever they name."""
+    refused with 422, whatever they name, and so is the address of the reranking or checking model's provider."""
     given = payload.model_fields_set
     if given & {"kind", "location"}:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=registering.NOT_CHANGEABLE)
@@ -445,15 +445,17 @@ async def change_provider(
         changes["address"] = payload.address or None
     if "access_key" in given:
         changes["key"] = payload.access_key or None
+    before = _provider(model_giver, name).address
     async with _registry_refusals():
         await registering.change_provider(session, data_keys, name, **changes)
+    moved = "address" in changes and changes["address"] != before
     await _record_registry_change(
         session,
         request,
         current_user,
         EventType.provider_changed,
         name,
-        address_changed="address" in given,
+        **({"address_before": before, "address_after": changes["address"]} if moved else {}),
         access_key_changed="access_key" in given,
     )
     return await _saved(session, model_giver, name)
@@ -831,7 +833,7 @@ async def read_usage_limits(
     _: User = Depends(require_admin),
     session: AsyncSession = Depends(get_db),
 ) -> UsageLimitsPublic:
-    """The questions per minute, and a person's and a hub's daily tokens."""
+    """The questions per minute, a person's daily token quota and a hub's daily token budget."""
     return UsageLimitsPublic(**await USAGE_LIMITS.get(session))
 
 
@@ -841,8 +843,8 @@ async def set_usage_limits(
     current_user: User = Depends(require_admin),
     session: AsyncSession = Depends(get_db),
 ) -> UsageLimitsPublic:
-    """Sets the questions per minute and the daily token quotas, each within its bounds; they hold from the next
-    question."""
+    """Sets the questions per minute, a person's daily token quota and a hub's daily token budget, each within its
+    bounds; they hold from the next question."""
     await USAGE_LIMITS.set(session, payload.model_dump(), by=current_user)
     return UsageLimitsPublic(**await USAGE_LIMITS.get(session))
 

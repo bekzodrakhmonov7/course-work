@@ -132,6 +132,28 @@
         }
       }
     },
+    "/auth/password-rule": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Read Password Rule",
+        "description": "The shortest and the longest password that may be set, in force now. Open to anyone: the forms that set a\npassword, an invitation's and a reset link's among them, show it before a session exists.",
+        "operationId": "read_password_rule_auth_password_rule_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasswordRulePublic"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/auth/me": {
       "get": {
         "tags": [
@@ -2351,7 +2373,7 @@
           "admin"
         ],
         "summary": "Change Provider",
-        "description": "Change a provider's address, access key, or both; a null access key removes it. Its kind and location are\nrefused with 422, whatever they name.",
+        "description": "Change a provider's address, access key, or both; a null access key removes it. Its kind and location are\nrefused with 422, whatever they name, and so is the address of the reranking or checking model's provider.",
         "operationId": "change_provider_admin_providers__name__patch",
         "parameters": [
           {
@@ -3105,7 +3127,7 @@
           "admin"
         ],
         "summary": "Read Usage Limits",
-        "description": "The questions per minute, and a person's and a hub's daily tokens.",
+        "description": "The questions per minute, a person's daily token quota and a hub's daily token budget.",
         "operationId": "read_usage_limits_admin_usage_limits_get",
         "responses": {
           "200": {
@@ -3125,7 +3147,7 @@
           "admin"
         ],
         "summary": "Set Usage Limits",
-        "description": "Sets the questions per minute and the daily token quotas, each within its bounds; they hold from the next\nquestion.",
+        "description": "Sets the questions per minute, a person's daily token quota and a hub's daily token budget, each within its\nbounds; they hold from the next question.",
         "operationId": "set_usage_limits_admin_usage_limits_put",
         "requestBody": {
           "content": {
@@ -9071,6 +9093,9 @@
                 },
                 {
                   "type": "boolean"
+                },
+                {
+                  "type": "null"
                 }
               ]
             },
