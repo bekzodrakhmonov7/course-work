@@ -1,0 +1,28 @@
+{
+  "all": {
+    "value": 0.975,
+    "n": 40,
+    "hits": 39,
+    "misses": [
+      "Q35"
+    ],
+    "exclusions": {
+      "record_missing_counted_as_miss": 0,
+      "refused_counted_as_miss": 0
+    },
+    "criterion": ">= 0.90",
+    "verdict": "met"
+  },
+  "lt": {
+    "value": 1.0,
+    "n": 8,
+    "hits": 8,
+    "misses": [],
+    "exclusions": {
+      "record_missing_counted_as_miss": 0,
+      "refused_counted_as_miss": 0
+    },
+    "criterion": ">= 0.90",
+    "verdict": "met"
+  }
+}

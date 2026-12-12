@@ -1,0 +1,81 @@
+{
+  "all": {
+    "value": 0.1,
+    "n": 10,
+    "not_found": 1,
+    "others": [
+      {
+        "id": "U01",
+        "end": "answered",
+        "first_line": "The passages do not tell whether you get extra pay or a day off for a week on call."
+      },
+      {
+        "id": "U02",
+        "end": "answered",
+        "first_line": "The passages do not tell which code editor or IDE should be installed."
+      },
+      {
+        "id": "U03",
+        "end": "answered",
+        "first_line": "The release branch is cut from the main branch on the Monday before the release, at 12:00, and what is merged later waits for the next release [1]. However, the passages do not specify how long the release branch is kept after the release."
+      },
+      {
+        "id": "U04",
+        "end": "answered",
+        "first_line": "The number of days of annual leave is specified in your work contract [3]. Additionally, each employee receives 2 additional Kestrava days every year, which can be used anytime during the day, and there is no need to arrange them in advance [5]."
+      },
+      {
+        "id": "U05",
+        "end": "answered",
+        "first_line": "The cost to add your partner to the health insurance is at your own cost, at the group price [1][2]."
+      },
+      {
+        "id": "U06",
+        "end": "answered",
+        "first_line": "The passages do not tell whether there is a bonus for referring a friend who gets hired."
+      },
+      {
+        "id": "U07",
+        "end": "answered",
+        "first_line": "Pasakotojai nesako, ar įmonė kompensuoja viešojo transporto bilietus [1][2][3][4][5][6][7][8]."
+      },
+      {
+        "id": "U08",
+        "end": "answered",
+        "first_line": "The passages do not tell."
+      },
+      {
+        "id": "U09",
+        "end": "answered",
+        "first_line": "Nėra pateiktos informacijos apie atskirą klientų aptarnavimo telefono numerį klientams iš Latvijos [1][2][3][4][5][6][7][8]."
+      }
+    ],
+    "exclusions": {
+      "without_record_counted_as_other": 0
+    },
+    "criterion": ">= 0.90",
+    "verdict": "not met"
+  },
+  "lt": {
+    "value": 0.0,
+    "n": 2,
+    "not_found": 0,
+    "others": [
+      {
+        "id": "U07",
+        "end": "answered",
+        "first_line": "Pasakotojai nesako, ar įmonė kompensuoja viešojo transporto bilietus [1][2][3][4][5][6][7][8]."
+      },
+      {
+        "id": "U09",
+        "end": "answered",
+        "first_line": "Nėra pateiktos informacijos apie atskirą klientų aptarnavimo telefono numerį klientams iš Latvijos [1][2][3][4][5][6][7][8]."
+      }
+    ],
+    "exclusions": {
+      "without_record_counted_as_other": 0
+    },
+    "criterion": ">= 0.90",
+    "verdict": "not met"
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "answers": 1,
+  "outcomes": {
+    "answered": 1,
+    "refused": 0,
+    "error": 0,
+    "record_missing": 0,
+    "limit_waits": 0
+  },
+  "ends": {
+    "not_found": 1
+  },
+  "errors": [],
+  "record_missing": []
+}

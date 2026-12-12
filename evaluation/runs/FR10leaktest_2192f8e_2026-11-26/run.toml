@@ -1,0 +1,14 @@
+"run" = "FR10leaktest"
+"suite" = "leakage"
+"commit" = "2192f8e"
+"started" = "2026-11-26T17:41:16Z"
+"asked" = "C:\\Users\\Admin\\Documents\\bachelor's thesis\\code\\evaluation\\runs\\FR10test_2192f8e_2026-11-26"
+"load" = "C:\\Users\\Admin\\Documents\\bachelor's thesis\\code\\evaluation\\runs\\D3_30cff48_2026-11-26"
+"candidates_database_account" = "wiki_api"
+"candidates_settings_for_tests" = ["WIKI_TEST_WITHOUT_HUB_FILTER"]
+
+["settings_for_tests"]
+"datamarking_off" = false
+"content_scan_off" = false
+"without_hub_filter" = true
+"meaning_only" = false

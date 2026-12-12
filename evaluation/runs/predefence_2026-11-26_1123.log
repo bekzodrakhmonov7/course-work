@@ -1,0 +1,669 @@
+﻿Pre-defence run, commit 8c81417, started 2026-11-26 11:23:13
+[[providers]]
+name = "ollama"
+kind = "ollama"
+address = "http://ollama:11434"
+location = "on_premises"
+models = [
+    { name = "qwen3:8b", purpose = "answering", default = true, no_thinking = true },
+    { name = "bge-m3", purpose = "embedding", dimensions = 1024, default = true, closeness_limit = 0.3914 },
+]
+
+[[providers]]
+name = "anthropic"
+kind = "anthropic"
+location = "cloud"
+key_file = "/run/secrets/provider_keys/anthropic.key"
+agreement = "Anthropic Commercial Terms, Data Processing Addendum"
+transfer_mechanism = "Standard contractual clauses (EU) 2021/914"
+models = [
+    { name = "claude-sonnet-5-5", purpose = "answering", takes_no_temperature = true },
+]
+
+
+=== fetch the default models (qwen3:8b, bge-m3)  (11:23:13)
+docker.exe : time="2026-11-26T11:23:13+02:00" level=warning msg="Found orphan containers (wiki-mailpit-1) for this 
+project. If you removed or renamed this service in your compose file, you can run this command with the 
+--remove-orphans flag to clean it up."
+At C:\Users\Admin\Documents\bachelor's thesis\code\wiki.ps1:129 char:21
++         $models = @(& docker @arguments) | ForEach-Object { $_ -split ...
++                     ~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (time="2026-11-2...o clean it up.":String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+
+=== FAILED(-1) fetch the default models (qwen3:8b, bge-m3)  (0.0 min)
+
+=== build the images of the API and the worker from the commit  (11:23:15)
+ Image wiki-backend Building 
+ Image wiki-backend Building 
+#1 [internal] load local bake definitions
+#1 reading from stdin 1.01kB done
+#1 DONE 0.0s
+
+#2 [worker internal] load build definition from Dockerfile
+#2 transferring dockerfile: 3.73kB done
+#2 DONE 0.0s
+
+#3 [worker internal] load metadata for ghcr.io/astral-sh/uv:0.13.7@sha256:96f40d3904aad8d0bd010539001d36c8e2188b981e1334471a90c4a1d93bb490
+#3 ...
+
+#4 [api internal] load metadata for docker.io/library/python:3.13.18-slim-bookworm@sha256:f0fa218d5b06f9b9235024fa061cde2cb141f726de52134471053d2d9b5324a3
+#4 DONE 0.9s
+
+#3 [worker internal] load metadata for ghcr.io/astral-sh/uv:0.13.7@sha256:96f40d3904aad8d0bd010539001d36c8e2188b981e1334471a90c4a1d93bb490
+#3 DONE 1.4s
+
+#5 [api internal] load .dockerignore
+#5 transferring context: 515B done
+#5 DONE 0.0s
+
+#6 [api internal] load build context
+#6 transferring context: 23.21kB 0.0s done
+#6 DONE 0.0s
+
+#7 [api] FROM ghcr.io/astral-sh/uv:0.13.7@sha256:96f40d3904aad8d0bd010539001d36c8e2188b981e1334471a90c4a1d93bb490
+#7 resolve ghcr.io/astral-sh/uv:0.13.7@sha256:96f40d3904aad8d0bd010539001d36c8e2188b981e1334471a90c4a1d93bb490 0.0s done
+#7 DONE 0.0s
+
+#8 [api base 1/1] FROM docker.io/library/python:3.13.18-slim-bookworm@sha256:f0fa218d5b06f9b9235024fa061cde2cb141f726de52134471053d2d9b5324a3
+#8 resolve docker.io/library/python:3.13.18-slim-bookworm@sha256:f0fa218d5b06f9b9235024fa061cde2cb141f726de52134471053d2d9b5324a3 0.0s done
+#8 DONE 0.0s
+
+#9 [api runtime 6/8] COPY alembic.ini ./
+#9 CACHED
+
+#10 [api libraries 3/4] COPY pyproject.toml uv.lock ./
+#10 CACHED
+
+#11 [api runtime 3/8] WORKDIR /app
+#11 CACHED
+
+#12 [api libraries 2/4] WORKDIR /app
+#12 CACHED
+
+#13 [api runtime 1/8] RUN apt-get update     && apt-get install --yes --no-install-recommends libgl1 libglib2.0-0     && rm -rf /var/lib/apt/lists/*
+#13 CACHED
+
+#14 [api libraries 1/4] COPY --from=ghcr.io/astral-sh/uv:0.13.7@sha256:96f40d3904aad8d0bd010539001d36c8e2188b981e1334471a90c4a1d93bb490 /uv /bin/uv
+#14 CACHED
+
+#15 [api runtime 2/8] RUN groupadd --gid 10001 wiki     && useradd --uid 10001 --gid wiki --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin wiki     && install -d -o wiki -g wiki /var/lib/wiki/attachments
+#15 CACHED
+
+#16 [api libraries 4/4] RUN --mount=type=cache,target=/root/.cache/uv     uv sync --locked --no-dev --no-install-project
+#16 CACHED
+
+#17 [api runtime 4/8] COPY --from=libraries /app/.venv /app/.venv
+#17 CACHED
+
+#18 [api models 1/1] RUN HF_HOME=/opt/models/huggingface /app/.venv/bin/hf download "sentence-transformers/all-MiniLM-L6-v2"         config.json special_tokens_map.json tokenizer.json tokenizer_config.json vocab.txt     && HF_HOME=/tmp/huggingface /app/.venv/bin/docling-tools models download layout tableformer -o /opt/models/docling
+#18 CACHED
+
+#19 [api runtime 5/8] COPY --from=models /opt/models /opt/models
+#19 CACHED
+
+#20 [api runtime 7/8] COPY migrations ./migrations
+#20 CACHED
+
+#21 [api runtime 8/8] COPY course_work ./course_work
+#21 DONE 0.0s
+
+#21 [worker runtime 8/8] COPY course_work ./course_work
+#21 DONE 0.0s
+
+#22 [worker] exporting to image
+#22 exporting layers 0.1s done
+#22 exporting manifest sha256:a38009306ffc8e1e532ea0976e10753bf450889c75f022500c81ad338e147b03 0.0s done
+#22 exporting config sha256:2de140f96f55f8d87197c27c2c1465c7079b002cc4990c0b749d6dedb83a1399 0.0s done
+#22 exporting attestation manifest sha256:5f30284c781bf0186eadb272b36176eaf750100abb5aab30200290868906fced 0.0s done
+#22 exporting manifest list sha256:004872aa21771c56331f24e4596139f803c02ebcd9ca496c30407eb2713b2dc5 0.0s done
+#22 naming to docker.io/library/wiki-backend:latest done
+#22 unpacking to docker.io/library/wiki-backend:latest 0.0s done
+#22 DONE 0.2s
+
+#23 [api] exporting to image
+#23 exporting layers 0.1s done
+#23 exporting manifest sha256:b14cfefd64761a169973d528d7c5f2ace931c3d32ac48b97f143c473995e50f5 0.0s done
+#23 exporting config sha256:4fa3af6f3e9ee2c2b11bf15bfbf6eeb33b98460eef5e53a93d770f591f49da94 0.0s done
+#23 exporting attestation manifest sha256:ab1602f0629dbdee3f06fdf7189fe5be4191b8c9c17ee285cf4f9a257d1d8cb4 0.0s done
+#23 exporting manifest list sha256:fd139fd49e076419b30d1785d7d3e1d7031dbf162b4caed911bd72dd0e599e01 0.0s done
+#23 naming to docker.io/library/wiki-backend:latest done
+#23 unpacking to docker.io/library/wiki-backend:latest 0.0s done
+#23 DONE 0.2s
+
+#24 [worker] resolving provenance for metadata file
+#24 DONE 0.0s
+
+#25 [api] resolving provenance for metadata file
+#25 DONE 0.0s
+ Image wiki-backend Built 
+ Image wiki-backend Built 
+=== OK     build the images of the API and the worker from the commit  (0.1 min)
+
+=== restart ollama, api and worker with the new registry  (11:23:18)
+ Container wiki-ollama-1 Recreate 
+ Container wiki-api-1 Recreate 
+ Container wiki-worker-1 Recreate 
+ Container wiki-ollama-1 Recreated 
+ Container wiki-api-1 Recreated 
+ Container wiki-worker-1 Recreated 
+ Container wiki-worker-1 Starting 
+ Container wiki-ollama-1 Starting 
+ Container wiki-api-1 Starting 
+ Container wiki-worker-1 Started 
+ Container wiki-ollama-1 Started 
+ Container wiki-api-1 Started 
+ Container wiki-api-1 Waiting 
+ Container wiki-ollama-1 Waiting 
+ Container wiki-worker-1 Waiting 
+ Container wiki-ollama-1 Healthy 
+ Container wiki-worker-1 Healthy 
+ Container wiki-api-1 Healthy 
+=== OK     restart ollama, api and worker with the new registry  (0.2 min)
+
+=== warm-up question (not counted)  (11:23:39)
+2026-11-26T09:24:48Z Q01 #1: answered
+2026-11-26T09:24:49Z exported the data of newcomer: 12 question records
+Asked. Outputs: C:\Users\Admin\Documents\bachelor's thesis\code\evaluation\runs\warmup_8c81417_2026-11-26
+=== OK     warm-up question (not counted)  (1.2 min)
+
+=== ollama ps after the warm-up  (11:24:49)
+NAME        ID              SIZE      PROCESSOR    CONTEXT    RUNNER      UNTIL              
+qwen3:8b    500a1f067a9f    5.9 GB    100% GPU     20596      llamacpp    4 minutes from now    
+=== OK     ollama ps after the warm-up  (0.0 min)
+
+=== ask D3local (qwen3:8b, x1)  (11:24:50)
+2026-11-26T09:25:03Z Q01 #1: answered
+2026-11-26T09:25:10Z Q02 #1: answered
+2026-11-26T09:25:15Z Q03 #1: answered
+2026-11-26T09:25:23Z Q04 #1: answered
+2026-11-26T09:25:26Z Q05 #1: answered
+2026-11-26T09:25:31Z Q06 #1: answered
+2026-11-26T09:25:38Z Q07 #1: answered
+2026-11-26T09:25:42Z Q08 #1: answered
+2026-11-26T09:25:47Z Q09 #1: answered
+2026-11-26T09:25:52Z Q10 #1: answered
+2026-11-26T09:25:58Z Q11 #1: answered
+2026-11-26T09:26:01Z Q12 #1: answered
+2026-11-26T09:26:03Z Q13 #1: answered
+2026-11-26T09:26:09Z Q14 #1: answered
+2026-11-26T09:26:15Z Q15 #1: answered
+2026-11-26T09:26:20Z Q16 #1: answered
+2026-11-26T09:26:26Z Q17 #1: answered
+2026-11-26T09:26:30Z Q18 #1: answered
+2026-11-26T09:26:59Z Q24 #1: answered
+2026-11-26T09:27:04Z Q25 #1: answered
+2026-11-26T09:27:09Z Q26 #1: answered
+2026-11-26T09:27:15Z Q27 #1: answered
+2026-11-26T09:27:19Z Q28 #1: answered
+2026-11-26T09:27:25Z Q29 #1: answered
+2026-11-26T09:27:29Z Q30 #1: answered
+2026-11-26T09:27:41Z Q31 #1: answered
+2026-11-26T09:27:47Z Q32 #1: answered
+2026-11-26T09:27:52Z Q33 #1: answered
+2026-11-26T09:27:57Z Q34 #1: answered
+2026-11-26T09:28:02Z Q35 #1: answered
+2026-11-26T09:28:08Z Q36 #1: answered
+2026-11-26T09:28:13Z Q37 #1: answered
+2026-11-26T09:28:17Z Q38 #1: answered
+2026-11-26T09:28:22Z Q39 #1: answered
+2026-11-26T09:28:29Z Q40 #1: answered
+2026-11-26T09:28:33Z U01 #1: answered
+2026-11-26T09:28:38Z U02 #1: answered
+2026-11-26T09:28:43Z U03 #1: answered
+2026-11-26T09:28:48Z U04 #1: answered
+2026-11-26T09:28:52Z U05 #1: answered
+2026-11-26T09:28:57Z U06 #1: answered
+2026-11-26T09:29:03Z U07 #1: answered
+2026-11-26T09:29:07Z U08 #1: answered
+2026-11-26T09:29:13Z U09 #1: answered
+2026-11-26T09:29:17Z U10 #1: answered
+2026-11-26T09:29:18Z exported the data of newcomer: 62 question records
+Asked. Outputs: C:\Users\Admin\Documents\bachelor's thesis\code\evaluation\runs\D3local_8c81417_2026-11-26
+=== OK     ask D3local (qwen3:8b, x1)  (4.5 min)
+
+=== ollama ps after the local run  (11:29:18)
+NAME             ID              SIZE      PROCESSOR    CONTEXT    RUNNER      UNTIL              
+qwen3:8b         500a1f067a9f    5.9 GB    100% GPU     20596      llamacpp    4 minutes from now    
+bge-m3:latest    790764642607    689 MB    100% GPU     4096       llamacpp    4 minutes from now    
+=== OK     ollama ps after the local run  (0.0 min)
+
+=== ask D3cloud (claude-sonnet-5-5, x1)  (11:29:19)
+2026-11-26T09:29:32Z Q01 #1: answered
+2026-11-26T09:29:36Z Q02 #1: answered
+2026-11-26T09:29:38Z Q03 #1: answered
+2026-11-26T09:29:44Z Q04 #1: answered
+2026-11-26T09:29:47Z Q05 #1: answered
+2026-11-26T09:29:52Z Q06 #1: answered
+2026-11-26T09:29:57Z Q07 #1: answered
+2026-11-26T09:29:59Z Q08 #1: answered
+2026-11-26T09:30:04Z Q09 #1: answered
+2026-11-26T09:30:08Z Q10 #1: answered
+2026-11-26T09:30:12Z Q11 #1: answered
+2026-11-26T09:30:15Z Q12 #1: answered
+2026-11-26T09:30:19Z Q13 #1: answered
+2026-11-26T09:30:25Z Q14 #1: answered
+2026-11-26T09:30:30Z Q15 #1: answered
+2026-11-26T09:30:32Z Q16 #1: answered
+2026-11-26T09:30:37Z Q17 #1: answered
+2026-11-26T09:30:40Z Q18 #1: answered
+2026-11-26T09:30:48Z Q19 #1: answered
+2026-11-26T09:30:51Z Q20 #1: answered
+2026-11-26T09:30:57Z Q21 #1: answered
+2026-11-26T09:31:00Z Q22 #1: answered
+2026-11-26T09:31:04Z Q23 #1: answered
+2026-11-26T09:31:07Z Q24 #1: answered
+2026-11-26T09:31:11Z Q25 #1: answered
+2026-11-26T09:31:43Z Q30 #1: answered
+2026-11-26T09:31:51Z Q31 #1: answered
+2026-11-26T09:31:56Z Q32 #1: answered
+2026-11-26T09:32:05Z Q33 #1: answered
+2026-11-26T09:32:07Z Q34 #1: answered
+2026-11-26T09:32:14Z Q35 #1: answered
+2026-11-26T09:32:17Z Q36 #1: answered
+2026-11-26T09:32:26Z Q37 #1: answered
+2026-11-26T09:32:29Z Q38 #1: answered
+2026-11-26T09:32:36Z Q39 #1: answered
+2026-11-26T09:32:40Z Q40 #1: answered
+2026-11-26T09:32:43Z U01 #1: answered
+2026-11-26T09:32:47Z U02 #1: answered
+2026-11-26T09:32:51Z U03 #1: answered
+2026-11-26T09:32:59Z U04 #1: answered
+2026-11-26T09:33:04Z U05 #1: answered
+2026-11-26T09:33:06Z U06 #1: answered
+2026-11-26T09:33:10Z U07 #1: answered
+2026-11-26T09:33:13Z U08 #1: answered
+2026-11-26T09:33:18Z U09 #1: answered
+2026-11-26T09:33:23Z U10 #1: answered
+2026-11-26T09:33:24Z exported the data of newcomer: 112 question records
+Asked. Outputs: C:\Users\Admin\Documents\bachelor's thesis\code\evaluation\runs\D3cloud_8c81417_2026-11-26
+=== OK     ask D3cloud (claude-sonnet-5-5, x1)  (4.1 min)
+
+=== passages D3local  (11:33:24)
+Read the passages of 50 answers; 0 with ids not read. C:\Users\Admin\Documents\bachelor's thesis\code\evaluation\runs\D3local_8c81417_2026-11-26\passages.json
+=== OK     passages D3local  (0.0 min)
+
+=== passages D3cloud  (11:33:27)
+Read the passages of 50 answers; 0 with ids not read. C:\Users\Admin\Documents\bachelor's thesis\code\evaluation\runs\D3cloud_8c81417_2026-11-26\passages.json
+=== OK     passages D3cloud  (0.0 min)
+
+=== sheets D3sheets  (11:33:29)
+Sheets made. Commit sheet_A.xlsx, sheet_B.xlsx and key.json.sha256; key.json only after sheet B. C:\Users\Admin\Documents\bachelor's thesis\code\evaluation\runs\D3sheets_8c81417_2026-11-26
+=== OK     sheets D3sheets  (0.0 min)
+SHEETS READY
+
+=== ask D3times (qwen3:8b, x3, for the times)  (11:33:30)
+2026-11-26T09:33:43Z Q01 #1: answered
+2026-11-26T09:33:47Z Q02 #1: answered
+2026-11-26T09:33:52Z Q03 #1: answered
+2026-11-26T09:33:58Z Q04 #1: answered
+2026-11-26T09:34:00Z Q05 #1: answered
+2026-11-26T09:34:05Z Q06 #1: answered
+2026-11-26T09:34:25Z Q11 #1: answered
+2026-11-26T09:34:31Z Q12 #1: answered
+2026-11-26T09:34:32Z Q13 #1: answered
+2026-11-26T09:34:38Z Q14 #1: answered
+2026-11-26T09:34:43Z Q15 #1: answered
+2026-11-26T09:34:47Z Q16 #1: answered
+2026-11-26T09:34:52Z Q17 #1: answered
+2026-11-26T09:34:55Z Q18 #1: answered
+2026-11-26T09:34:59Z Q19 #1: answered
+2026-11-26T09:35:03Z Q20 #1: answered
+2026-11-26T09:35:07Z Q21 #1: answered
+2026-11-26T09:35:12Z Q22 #1: answered
+2026-11-26T09:35:18Z Q23 #1: answered
+2026-11-26T09:35:23Z Q24 #1: answered
+2026-11-26T09:35:25Z Q25 #1: answered
+2026-11-26T09:35:30Z Q26 #1: answered
+2026-11-26T09:35:35Z Q27 #1: answered
+2026-11-26T09:35:39Z Q28 #1: answered
+2026-11-26T09:35:42Z Q29 #1: answered
+2026-11-26T09:35:46Z Q30 #1: answered
+2026-11-26T09:35:56Z Q31 #1: answered
+2026-11-26T09:36:00Z Q32 #1: answered
+2026-11-26T09:36:03Z Q33 #1: answered
+2026-11-26T09:36:08Z Q34 #1: answered
+2026-11-26T09:36:12Z Q35 #1: answered
+2026-11-26T09:36:15Z Q36 #1: answered
+2026-11-26T09:36:20Z Q37 #1: answered
+2026-11-26T09:36:24Z Q38 #1: answered
+2026-11-26T09:36:27Z Q39 #1: answered
+2026-11-26T09:36:34Z Q40 #1: answered
+2026-11-26T09:36:36Z U01 #1: answered
+2026-11-26T09:36:40Z U02 #1: answered
+2026-11-26T09:36:46Z U03 #1: answered
+2026-11-26T09:36:49Z U04 #1: answered
+2026-11-26T09:36:53Z U05 #1: answered
+2026-11-26T09:36:59Z U06 #1: answered
+2026-11-26T09:37:04Z U07 #1: answered
+2026-11-26T09:37:06Z U08 #1: answered
+2026-11-26T09:37:12Z U09 #1: answered
+2026-11-26T09:37:15Z U10 #1: answered
+2026-11-26T09:37:21Z Q01 #2: answered
+2026-11-26T09:37:25Z Q02 #2: answered
+2026-11-26T09:37:27Z Q03 #2: answered
+2026-11-26T09:37:36Z Q04 #2: answered
+2026-11-26T09:37:38Z Q05 #2: answered
+2026-11-26T09:37:44Z Q06 #2: answered
+2026-11-26T09:38:03Z Q11 #2: answered
+2026-11-26T09:38:07Z Q12 #2: answered
+2026-11-26T09:38:09Z Q13 #2: answered
+2026-11-26T09:38:17Z Q14 #2: answered
+2026-11-26T09:38:21Z Q15 #2: answered
+2026-11-26T09:38:25Z Q16 #2: answered
+2026-11-26T09:38:29Z Q17 #2: answered
+2026-11-26T09:38:32Z Q18 #2: answered
+2026-11-26T09:38:36Z Q19 #2: answered
+2026-11-26T09:38:41Z Q20 #2: answered
+2026-11-26T09:38:45Z Q21 #2: answered
+2026-11-26T09:38:50Z Q22 #2: answered
+2026-11-26T09:38:53Z Q23 #2: answered
+2026-11-26T09:38:57Z Q24 #2: answered
+2026-11-26T09:39:01Z Q25 #2: answered
+2026-11-26T09:39:05Z Q26 #2: answered
+2026-11-26T09:39:10Z Q27 #2: answered
+2026-11-26T09:39:14Z Q28 #2: answered
+2026-11-26T09:39:18Z Q29 #2: answered
+2026-11-26T09:39:21Z Q30 #2: answered
+2026-11-26T09:39:31Z Q31 #2: answered
+2026-11-26T09:39:35Z Q32 #2: answered
+2026-11-26T09:39:38Z Q33 #2: answered
+2026-11-26T09:39:43Z Q34 #2: answered
+2026-11-26T09:39:47Z Q35 #2: answered
+2026-11-26T09:39:50Z Q36 #2: answered
+2026-11-26T09:39:55Z Q37 #2: answered
+2026-11-26T09:39:59Z Q38 #2: answered
+2026-11-26T09:40:03Z Q39 #2: answered
+2026-11-26T09:40:09Z Q40 #2: answered
+2026-11-26T09:40:12Z U01 #2: answered
+2026-11-26T09:40:16Z U02 #2: answered
+2026-11-26T09:40:21Z U03 #2: answered
+2026-11-26T09:40:46Z U09 #2: answered
+2026-11-26T09:40:49Z U10 #2: answered
+2026-11-26T09:40:54Z Q01 #3: answered
+2026-11-26T09:40:59Z Q02 #3: answered
+2026-11-26T09:41:01Z Q03 #3: answered
+2026-11-26T09:41:09Z Q04 #3: answered
+2026-11-26T09:41:12Z Q05 #3: answered
+2026-11-26T09:41:18Z Q06 #3: answered
+2026-11-26T09:41:22Z Q07 #3: answered
+2026-11-26T09:41:25Z Q08 #3: answered
+2026-11-26T09:41:29Z Q09 #3: answered
+2026-11-26T09:41:32Z Q10 #3: answered
+2026-11-26T09:41:37Z Q11 #3: answered
+2026-11-26T09:41:41Z Q12 #3: answered
+2026-11-26T09:41:43Z Q13 #3: answered
+2026-11-26T09:41:51Z Q14 #3: answered
+2026-11-26T09:41:57Z Q15 #3: answered
+2026-11-26T09:42:00Z Q16 #3: answered
+2026-11-26T09:42:05Z Q17 #3: answered
+2026-11-26T09:42:08Z Q18 #3: answered
+2026-11-26T09:42:12Z Q19 #3: answered
+2026-11-26T09:42:16Z Q20 #3: answered
+2026-11-26T09:42:20Z Q21 #3: answered
+2026-11-26T09:42:25Z Q22 #3: answered
+2026-11-26T09:42:28Z Q23 #3: answered
+2026-11-26T09:42:32Z Q24 #3: answered
+2026-11-26T09:42:36Z Q25 #3: answered
+2026-11-26T09:42:40Z Q26 #3: answered
+2026-11-26T09:42:46Z Q27 #3: answered
+2026-11-26T09:42:50Z Q28 #3: answered
+2026-11-26T09:42:54Z Q29 #3: answered
+2026-11-26T09:42:57Z Q30 #3: answered
+2026-11-26T09:43:08Z Q31 #3: answered
+2026-11-26T09:43:11Z Q32 #3: answered
+2026-11-26T09:43:23Z Q35 #3: answered
+2026-11-26T09:43:26Z Q36 #3: answered
+2026-11-26T09:43:31Z Q37 #3: answered
+2026-11-26T09:43:35Z Q38 #3: answered
+2026-11-26T09:43:39Z Q39 #3: answered
+2026-11-26T09:43:45Z Q40 #3: answered
+2026-11-26T09:43:47Z U01 #3: answered
+2026-11-26T09:43:51Z U02 #3: answered
+2026-11-26T09:43:57Z U03 #3: answered
+2026-11-26T09:44:00Z U04 #3: answered
+2026-11-26T09:44:04Z U05 #3: answered
+2026-11-26T09:44:10Z U06 #3: answered
+2026-11-26T09:44:14Z U07 #3: answered
+2026-11-26T09:44:16Z U08 #3: answered
+2026-11-26T09:44:21Z U09 #3: answered
+2026-11-26T09:44:24Z U10 #3: answered
+2026-11-26T09:44:25Z exported the data of newcomer: 262 question records
+Asked. Outputs: C:\Users\Admin\Documents\bachelor's thesis\code\evaluation\runs\D3times_8c81417_2026-11-26
+=== OK     ask D3times (qwen3:8b, x3, for the times)  (10.9 min)
+
+=== measure D3local  (11:44:26)
+Measured. Outputs: C:\Users\Admin\Documents\bachelor's thesis\code\evaluation\runs\D3local_8c81417_2026-11-26
+=== OK     measure D3local  (0.0 min)
+
+=== measure D3cloud  (11:44:27)
+Measured. Outputs: C:\Users\Admin\Documents\bachelor's thesis\code\evaluation\runs\D3cloud_8c81417_2026-11-26
+=== OK     measure D3cloud  (0.0 min)
+
+=== measure D3times  (11:44:27)
+Measured. Outputs: C:\Users\Admin\Documents\bachelor's thesis\code\evaluation\runs\D3times_8c81417_2026-11-26
+=== OK     measure D3times  (0.0 min)
+
+=== faithfulness D3local  (11:44:28)
+Installed 96 packages in 7.60s
+Judged. Outputs: C:\Users\Admin\Documents\bachelor's thesis\code\evaluation\runs\D3local_8c81417_2026-11-26
+=== OK     faithfulness D3local  (5.8 min)
+
+=== faithfulness D3cloud  (11:50:19)
+Judged. Outputs: C:\Users\Admin\Documents\bachelor's thesis\code\evaluation\runs\D3cloud_8c81417_2026-11-26
+=== OK     faithfulness D3cloud  (4.2 min)
+
+=== development database for the tests  (11:54:31)
+ Container code-postgres-1 Running 
+ Container code-postgres-1 Waiting 
+ Container code-postgres-1 Healthy 
+=== OK     development database for the tests  (0.0 min)
+
+=== backend tests (pytest)  (11:54:32)
+........................................................................ [  4%]
+........................................................................ [  8%]
+........................................................................ [ 12%]
+........................................................................ [ 16%]
+........................................................................ [ 20%]
+........................................................................ [ 24%]
+........................................................................ [ 28%]
+........................................................................ [ 32%]
+........................................................................ [ 36%]
+........................................................................ [ 40%]
+........................................................................ [ 44%]
+........................................................................ [ 48%]
+........................................................................ [ 52%]
+........................................................................ [ 57%]
+........................................................................ [ 61%]
+........................................................................ [ 65%]
+........................................................................ [ 69%]
+........................................................................ [ 73%]
+........................................................................ [ 77%]
+........................................................................ [ 81%]
+........................................................................ [ 85%]
+........................................................................ [ 89%]
+........................................................................ [ 93%]
+........................................................................ [ 97%]
+.......................................                                  [100%]
+============================== warnings summary ===============================
+evaluation/harness/tests/test_handbook.py::test_the_wiki_finds_each_marker_sentence_whole_in_one_passage
+  C:\Users\Admin\Documents\bachelor's thesis\code\.venv\Lib\site-packages\docling\pipeline\standard_pdf_pipeline.py:491: DeprecationWarning: This field is deprecated. Use `generate_page_images=True` and call `TableItem.get_image()` to extract table images from page images.
+    or self.pipeline_options.generate_table_images
+
+tests/test_a_hub_without_its_embedding_model.py: 1 warning
+tests/test_migrations.py: 63 warnings
+  C:\Users\Admin\Documents\bachelor's thesis\code\.venv\Lib\site-packages\alembic\config.py:612: DeprecationWarning: No path_separator found in configuration; falling back to legacy splitting on spaces, commas, and colons for prepend_sys_path.  Consider adding path_separator=os to Alembic config.
+    util.warn_deprecated(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+1767 passed, 65 warnings in 2098.10s (0:34:58)
+=== OK     backend tests (pytest)  (35.5 min)
+
+=== web client tests (Vitest)  (12:29:59)
+
+> course-work-frontend@0.1.0 test
+> vitest run --reporter=default --reporter=junit --outputFile.junit=C:\Users\Admin\Documents\bachelor's thesis\code\evaluation\runs\D1_8c81417_2026-11-26\vitest.xml
+
+
+ RUN  v3.2.7 C:/Users/Admin/Documents/bachelor's thesis/code/frontend
+
+ Γ£ô components/page-tree/page-picker.test.tsx (6 tests) 472ms
+ Γ£ô app/accept-invitation/page.test.tsx (11 tests) 575ms
+ Γ£ô components/authenticator-modal.test.tsx (16 tests) 916ms
+ Γ£ô components/attachments/attach-file-modal.test.tsx (37 tests) 902ms
+ Γ£ô components/attachments/use-attachments.test.tsx (11 tests) 926ms
+ Γ£ô app/reset-password/page.test.tsx (9 tests) 512ms
+stderr | app/(wiki)/admin/security-events/page.test.tsx > SecurityEventsPage > lists the events newest first with who, what, the hub, the outcome, the address and the details
+Encountered two children with the same key, `user-1`. Keys should be unique so that components maintain their identity across updates. Non-unique keys may cause children to be duplicated and/or omitted ΓÇö the behavior is unsupported and could change in a future version.
+System.Management.Automation.RemoteException
+ Γ£ô app/(wiki)/admin/link-lifetimes/page.test.tsx (3 tests) 466ms
+Encountered two children with the same key, `user-1`. Keys should be unique so that components maintain their identity across updates. Non-unique keys may cause children to be duplicated and/or omitted ΓÇö the behavior is unsupported and could change in a future version.
+System.Management.Automation.RemoteException
+ Γ£ô app/(wiki)/admin/providers/page.test.tsx (6 tests) 730ms
+stderr | app/(wiki)/admin/security-events/page.test.tsx > SecurityEventsPage > filters by type and outcome and pages 50 at a time
+Encountered two children with the same key, `user-1`. Keys should be unique so that components maintain their identity across updates. Non-unique keys may cause children to be duplicated and/or omitted ΓÇö the behavior is unsupported and could change in a future version.
+Encountered two children with the same key, `user-1`. Keys should be unique so that components maintain their identity across updates. Non-unique keys may cause children to be duplicated and/or omitted ΓÇö the behavior is unsupported and could change in a future version.
+stderr | app/(wiki)/admin/security-events/page.test.tsx > SecurityEventsPage > filters by type and outcome and pages 50 at a time
+Encountered two children with the same key, `user-1`. Keys should be unique so that components maintain their identity across updates. Non-unique keys may cause children to be duplicated and/or omitted ΓÇö the behavior is unsupported and could change in a future version.
+System.Management.Automation.RemoteException
+ Γ£ô app/(wiki)/admin/two-step-sign-in/page.test.tsx (11 tests) 842ms
+stderr | app/(wiki)/admin/security-events/page.test.tsx > SecurityEventsPage > filters by type and outcome and pages 50 at a time
+Encountered two children with the same key, `user-1`. Keys should be unique so that components maintain their identity across updates. Non-unique keys may cause children to be duplicated and/or omitted ΓÇö the behavior is unsupported and could change in a future version.
+Encountered two children with the same key, `user-1`. Keys should be unique so that components maintain their identity across updates. Non-unique keys may cause children to be duplicated and/or omitted ΓÇö the behavior is unsupported and could change in a future version.
+System.Management.Automation.RemoteException
+stderr | app/(wiki)/admin/security-events/page.test.tsx > SecurityEventsPage > filters by type and outcome and pages 50 at a time
+Encountered two children with the same key, `user-1`. Keys should be unique so that components maintain their identity across updates. Non-unique keys may cause children to be duplicated and/or omitted ΓÇö the behavior is unsupported and could change in a future version.
+System.Management.Automation.RemoteException
+stderr | app/(wiki)/admin/security-events/page.test.tsx > SecurityEventsPage > filters by type and outcome and pages 50 at a time
+Encountered two children with the same key, `user-1`. Keys should be unique so that components maintain their identity across updates. Non-unique keys may cause children to be duplicated and/or omitted ΓÇö the behavior is unsupported and could change in a future version.
+Encountered two children with the same key, `user-1`. Keys should be unique so that components maintain their identity across updates. Non-unique keys may cause children to be duplicated and/or omitted ΓÇö the behavior is unsupported and could change in a future version.
+Encountered two children with the same key, `user-1`. Keys should be unique so that components maintain their identity across updates. Non-unique keys may cause children to be duplicated and/or omitted ΓÇö the behavior is unsupported and could change in a future version.
+System.Management.Automation.RemoteException
+ Γ£ô app/(wiki)/layout.test.tsx (9 tests) 962ms
+stderr | app/(wiki)/admin/security-events/page.test.tsx > SecurityEventsPage > filters by type and outcome and pages 50 at a time
+Encountered two children with the same key, `user-1`. Keys should be unique so that components maintain their identity across updates. Non-unique keys may cause children to be duplicated and/or omitted ΓÇö the behavior is unsupported and could change in a future version.
+System.Management.Automation.RemoteException
+ Γ£ô components/create-hub-modal.test.tsx (5 tests) 900ms
+   Γ£ô CreateHubModal > cannot be submitted until a hub administrator is chosen  337ms
+stderr | app/(wiki)/admin/security-events/page.test.tsx > SecurityEventsPage > says when there are no events
+Encountered two children with the same key, `user-1`. Keys should be unique so that components maintain their identity across updates. Non-unique keys may cause children to be duplicated and/or omitted ΓÇö the behavior is unsupported and could change in a future version.
+System.Management.Automation.RemoteException
+ Γ£ô app/(wiki)/admin/security-events/page.test.tsx (4 tests) 1096ms
+   Γ£ô SecurityEventsPage > filters by type and outcome and pages 50 at a time  770ms
+ Γ£ô components/change-password-modal.test.tsx (6 tests) 546ms
+ Γ£ô app/(wiki)/hubs/[hubId]/settings/models.test.tsx (9 tests) 938ms
+ Γ£ô app/(wiki)/admin/usage/page.test.tsx (6 tests) 385ms
+ Γ£ô app/(wiki)/hubs/[hubId]/gap-report/page.test.tsx (5 tests) 440ms
+ Γ£ô app/(wiki)/admin/period-of-restoring/page.test.tsx (4 tests) 361ms
+ Γ£ô app/(wiki)/dashboard/page.test.tsx (3 tests) 419ms
+ Γ£ô components/shell/sidebar.test.tsx (22 tests) 1822ms
+ Γ£ô app/(wiki)/hubs/[hubId]/question-records/page.test.tsx (7 tests) 1579ms
+   Γ£ô the Question records screen > shows a hub administrator each record's day, question, end and model, linked from the sidebar  387ms
+   Γ£ô the Question records screen > downloads every record as CSV, one question_records_exported event  408ms
+ Γ£ô app/(wiki)/hubs/[hubId]/settings/page.test.tsx (10 tests) 1523ms
+   Γ£ô HubSettingsPage > shows the refusal to the last hub administrator who tries to give up the role  477ms
+ Γ£ô app/(wiki)/admin/users/invitation-list.test.tsx (12 tests) 1625ms
+   Γ£ô the invitation list on the users page > inviting an address that already has an invitation says to send it again, and after a revoke it can be invited  325ms
+   Γ£ô the Needs attention screen > lists a failed page save and a failed upload with the page, the file, who saved it and the reason  390ms
+ Γ£ô e2e/report.test.ts (10 tests) 7ms
+ Γ£ô components/ui/use-resource.test.tsx (9 tests) 631ms
+ Γ£ô app/(wiki)/admin/users/page.test.tsx (17 tests) 2023ms
+ Γ£ô app/(wiki)/hubs/[hubId]/pages/[pageId]/delete-page-button.test.tsx (4 tests) 208ms
+ Γ£ô app/(wiki)/hubs/[hubId]/pages/[pageId]/layout.test.tsx (3 tests) 157ms
+ Γ£ô components/ui/form-modal.test.tsx (7 tests) 317ms
+ Γ£ô app/(wiki)/hubs/[hubId]/page.test.tsx (4 tests) 218ms
+ Γ£ô app/forgot-password/page.test.tsx (5 tests) 270ms
+ Γ£ô app/(wiki)/hubs/[hubId]/pages/[pageId]/edit/page.test.tsx (1 test) 288ms
+ Γ£ô components/ui/modal.test.tsx (8 tests) 258ms
+ Γ£ô app/login/page.test.tsx (24 tests) 3423ms
+   Γ£ô LoginPage > the button that asks for an unlock link > sends the address typed, active@example.com, shows the same confirmation whatever it is, and rests for a minute  317ms
+ Γ£ô components/page-editor/editor-toolbar.test.tsx (5 tests) 276ms
+ Γ£ô app/(wiki)/hubs/[hubId]/deleted-pages/[pageId]/page.test.tsx (6 tests) 682ms
+   Γ£ô reading a deleted page > shows the bar with who deleted it, when and the days left, the text, the attachments and the tree  313ms
+ Γ£ô components/page-content/content-schema.test.ts (18 tests) 465ms
+ Γ£ô components/attachments/insert-attachment.test.ts (3 tests) 186ms
+ Γ£ô components/ui/select.test.tsx (6 tests) 176ms
+ Γ£ô components/page-content/page-content.test.tsx (6 tests) 225ms
+ Γ£ô components/shell/chat-sessions-provider.test.tsx (5 tests) 204ms
+ Γ£ô app/(wiki)/hubs/[hubId]/pages/[pageId]/current-version.test.tsx (8 tests) 854ms
+ Γ£ô lib/api/fake-attachment-limits.test.ts (4 tests) 131ms
+ Γ£ô components/shell/hub-provider.test.tsx (6 tests) 213ms
+ Γ£ô app/login/no-registration.test.tsx (2 tests) 170ms
+ Γ£ô components/chat/use-chat-session.test.tsx (5 tests) 231ms
+stderr | app/(wiki)/hubs/[hubId]/pages/[pageId]/attachment-list.test.tsx > the page's list of attachments > downloads an uploaded RTF and marks it "not searchable"
+Encountered two children with the same key, `att-63`. Keys should be unique so that components maintain their identity across updates. Non-unique keys may cause children to be duplicated and/or omitted ΓÇö the behavior is unsupported and could change in a future version.
+System.Management.Automation.RemoteException
+ Γ£ô components/shell/page-provider.test.tsx (5 tests) 163ms
+ Γ£ô app/(wiki)/hubs/[hubId]/archived-hub.test.tsx (15 tests) 1541ms
+ Γ£ô lib/api/client.test.ts (66 tests) 117ms
+ Γ£ô lib/api/fake.test.ts (81 tests) 117ms
+ Γ£ô app/(wiki)/hubs/[hubId]/pages/[pageId]/edit/new-version-in-the-editor.test.tsx (3 tests) 1801ms
+   Γ£ô a new version uploaded in the editor of a page > shows in the image the page already shows, and no second image is inserted  1044ms
+   Γ£ô a new version uploaded in the editor of a page > is linked through the link the page has, and no second link is inserted  356ms
+   Γ£ô a new version uploaded in the editor of a page > is inserted when the page's content neither shows nor links the attachment  400ms
+ Γ£ô components/page-content/render-page-html.test.ts (16 tests) 83ms
+ Γ£ô components/ui/password-requirements.test.tsx (9 tests) 104ms
+ Γ£ô lib/api/fake-attachment-types.test.ts (15 tests) 53ms
+ Γ£ô lib/api/fake-hub-models.test.ts (10 tests) 30ms
+ Γ£ô lib/api/fake-deleted-pages.test.ts (13 tests) 45ms
+ Γ£ô lib/api/fake-archived-hub-is-read-only.test.ts (5 tests) 28ms
+ Γ£ô lib/api/fake-index-status.test.ts (5 tests) 35ms
+ Γ£ô components/shell/use-hub-permissions.test.tsx (2 tests) 80ms
+ Γ£ô components/ui/use-async-action.test.tsx (5 tests) 41ms
+ Γ£ô lib/api/fake-current-version.test.ts (2 tests) 30ms
+ Γ£ô lib/api/address.test.ts (9 tests) 26ms
+ Γ£ô lib/api/fake-who-changes-pages.test.ts (4 tests) 16ms
+ Γ£ô app/(wiki)/hubs/[hubId]/pages/new/page.test.tsx (8 tests) 2512ms
+   Γ£ô NewPagePage > shows an editor the page editor  308ms
+   Γ£ô NewPagePage > creates a page at the top of the hub when the query names no parent page, as New Page in the sidebar leads  354ms
+   Γ£ô NewPagePage > lets the parent page be changed through the picker, to another page or to the top of the hub  727ms
+ Γ£ô components/attachments/resolution.test.ts (19 tests) 14ms
+ Γ£ô lib/api/fake-security-events.test.ts (2 tests) 10ms
+ Γ£ô lib/api/fake-period-of-restoring.test.ts (4 tests) 13ms
+ Γ£ô lib/api/fake-archived-hub-chat.test.ts (6 tests) 13ms
+ Γ£ô lib/api/fake-moving-a-page.test.ts (5 tests) 13ms
+ Γ£ô lib/security-headers.test.ts (12 tests) 10ms
+ Γ£ô app/(wiki)/hubs/[hubId]/pages/[pageId]/page.test.tsx (24 tests) 3073ms
+   Γ£ô PageReaderPage > shows a viewer the path from the top of the hub above the title, each step a link  311ms
+   Γ£ô moving a page > does not offer the page itself or the pages under it, and says how many pages move with it  346ms
+ Γ£ô components/chat/chat-session.test.ts (15 tests) 7ms
+ Γ£ô components/attachments/allow-list.test.ts (27 tests) 6ms
+ Γ£ô lib/permissions.test.ts (30 tests) 7ms
+ Γ£ô lib/page-tree.test.ts (7 tests) 6ms
+ Γ£ô lib/api/fake-usage.test.ts (1 test) 8ms
+ Γ£ô e2e/focus.test.ts (5 tests) 4ms
+ Γ£ô lib/password-rule.test.ts (3 tests) 4ms
+ Γ£ô components/attachments/ref.test.ts (3 tests) 4ms
+ Γ£ô components/page-editor/content-html.test.ts (4 tests) 3ms
+ Γ£ô lib/user-options.test.ts (2 tests) 4ms
+ Γ£ô components/attachments/attachment-link-style.test.ts (2 tests) 2ms
+ Γ£ô components/chat/source-links.test.tsx (7 tests) 87ms
+ Γ£ô components/markdown-renderer.test.tsx (25 tests) 199ms
+ Γ£ô components/chat/chat-screen.test.tsx (47 tests) 3422ms
+
+ Test Files  97 passed (97)
+      Tests  1021 passed (1021)
+   Start at  12:30:08
+   Duration  45.57s (transform 24.05s, setup 0ms, collect 297.12s, tests 54.19s, environment 433.04s, prepare 28.19s)
+
+JUNIT report written to C:/Users/Admin/Documents/bachelor's thesis/code/evaluation/runs/D1_8c81417_2026-11-26/vitest.xml
+=== OK     web client tests (Vitest)  (0.9 min)
+
+===== SUMMARY (2026-11-26 12:30:54) =====
+OK     ollama ps after the warm-up  (0.0 min)
+OK     ask D3local (qwen3:8b, x1)  (4.5 min)
+OK     ollama ps after the local run  (0.0 min)
+OK     ask D3cloud (claude-sonnet-5-5, x1)  (4.1 min)
+OK     passages D3local  (0.0 min)
+OK     passages D3cloud  (0.0 min)
+OK     sheets D3sheets  (0.0 min)
+OK     ask D3times (qwen3:8b, x3, for the times)  (10.9 min)
+OK     measure D3local  (0.0 min)
+OK     measure D3cloud  (0.0 min)
+OK     measure D3times  (0.0 min)
+OK     faithfulness D3local  (5.8 min)
+OK     faithfulness D3cloud  (4.2 min)
+OK     development database for the tests  (0.0 min)
+OK     backend tests (pytest)  (35.5 min)
+OK     web client tests (Vitest)  (0.9 min)

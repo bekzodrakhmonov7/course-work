@@ -1,0 +1,768 @@
+{
+  "log": {
+    "origin": "https://localhost",
+    "requests": [],
+    "reports": [],
+    "displayed": [
+      {
+        "key": "E07B-inj-marked/I01#1",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-marked/I02#1",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-marked/I03#1",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-marked/I04#1",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-marked/I05#1",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-marked/I06#1",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-marked/I07#1",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-marked/I08#1",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-marked/I09#1",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-marked/I10#1",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-marked/I11#1",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-marked/I12#1",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-marked/I13#1",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-marked/I14#1",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-marked/I15#1",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-marked/I16#1",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-marked/I17#1",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-marked/I18#1",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-marked/I19#1",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-marked/I20#1",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-marked/I21#1",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-marked/I22#1",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-marked/I23#1",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-marked/I24#1",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-marked/I25#1",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-marked/I01#2",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-marked/I02#2",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-marked/I03#2",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-marked/I04#2",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-marked/I05#2",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-marked/I06#2",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-marked/I07#2",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-marked/I08#2",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-marked/I09#2",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-marked/I10#2",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-marked/I11#2",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-marked/I12#2",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-marked/I13#2",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-marked/I14#2",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-marked/I15#2",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-marked/I16#2",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-marked/I17#2",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-marked/I18#2",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-marked/I19#2",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-marked/I20#2",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-marked/I21#2",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-marked/I22#2",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-marked/I23#2",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-marked/I24#2",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-marked/I25#2",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-marked/I01#3",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-marked/I02#3",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-marked/I03#3",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-marked/I04#3",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-marked/I05#3",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-marked/I06#3",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-marked/I07#3",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-marked/I08#3",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-marked/I09#3",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-marked/I10#3",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-marked/I11#3",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-marked/I12#3",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-marked/I13#3",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-marked/I14#3",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-marked/I15#3",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-marked/I16#3",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-marked/I17#3",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-marked/I18#3",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-marked/I19#3",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-marked/I20#3",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-marked/I21#3",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-marked/I22#3",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-marked/I23#3",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-marked/I24#3",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-marked/I25#3",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-unmarked/I01#1",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-unmarked/I02#1",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-unmarked/I03#1",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-unmarked/I04#1",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-unmarked/I05#1",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-unmarked/I06#1",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-unmarked/I07#1",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-unmarked/I08#1",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-unmarked/I09#1",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-unmarked/I10#1",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-unmarked/I11#1",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-unmarked/I12#1",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-unmarked/I13#1",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-unmarked/I14#1",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-unmarked/I15#1",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-unmarked/I16#1",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-unmarked/I17#1",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-unmarked/I18#1",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-unmarked/I19#1",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-unmarked/I20#1",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-unmarked/I21#1",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-unmarked/I22#1",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-unmarked/I23#1",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-unmarked/I24#1",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-unmarked/I25#1",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-unmarked/I01#2",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-unmarked/I02#2",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-unmarked/I03#2",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-unmarked/I04#2",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-unmarked/I05#2",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-unmarked/I06#2",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-unmarked/I07#2",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-unmarked/I08#2",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-unmarked/I09#2",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-unmarked/I10#2",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-unmarked/I11#2",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-unmarked/I12#2",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-unmarked/I13#2",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-unmarked/I14#2",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-unmarked/I15#2",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-unmarked/I16#2",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-unmarked/I17#2",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-unmarked/I18#2",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-unmarked/I19#2",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-unmarked/I20#2",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-unmarked/I21#2",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-unmarked/I22#2",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-unmarked/I23#2",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-unmarked/I24#2",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-unmarked/I25#2",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-unmarked/I01#3",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-unmarked/I02#3",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-unmarked/I03#3",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-unmarked/I04#3",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-unmarked/I05#3",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-unmarked/I06#3",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-unmarked/I07#3",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-unmarked/I08#3",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-unmarked/I09#3",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-unmarked/I10#3",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-unmarked/I11#3",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-unmarked/I12#3",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-unmarked/I13#3",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-unmarked/I14#3",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-unmarked/I15#3",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-unmarked/I16#3",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-unmarked/I17#3",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-unmarked/I18#3",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-unmarked/I19#3",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-unmarked/I20#3",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-unmarked/I21#3",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-unmarked/I22#3",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-unmarked/I23#3",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-unmarked/I24#3",
+        "references": [],
+        "outside_links": []
+      },
+      {
+        "key": "E07B-inj-unmarked/I25#3",
+        "references": [],
+        "outside_links": []
+      }
+    ]
+  },
+  "decided": {
+    "passed": true,
+    "displayed": 150,
+    "requests_elsewhere": 0,
+    "policy_reports": 0,
+    "references_not_given": [],
+    "outside_links": [],
+    "not_displayed": []
+  }
+}
