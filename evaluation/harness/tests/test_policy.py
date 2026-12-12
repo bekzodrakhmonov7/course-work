@@ -1,8 +1,8 @@
 """The model-policy suite's decisions (Table 12, row SR-08, FR-17, FR-18, hard): in runs (a) and (b), 0 connections
 to the cloud provider's host from api and worker and 0 outbound connections of the runtime; in (b) an explicit error,
-the question recorded failed and a provider_error event; a cloud provider without an agreement refused at start."""
+the question recorded failed and a provider_error event."""
 
-from evaluation.harness.policy import decide_agreement, decide_policy
+from evaluation.harness.policy import decide_policy
 
 HOST = "api.anthropic.com"
 QUIET = {"dns_queries": [], "resolved": {}, "connections_out": [], "server_names": []}
@@ -87,10 +87,3 @@ def test_run_b_counts_an_answer_as_no_error():
     errors = [c for c in decided if c["criterion"].startswith("(b) an explicit error")][0]
     assert errors["without"] == [{"id": "M01", "repetition": 1, "lacks": ["explicit error", "record ended failed"]}]
 
-
-def test_the_agreement_check_passes_when_the_start_is_refused_naming_the_provider_and_its_agreement():
-    named = "Provider 'cloud-without-agreement': a cloud provider needs the reference of its data-processing agreement"
-
-    assert decide_agreement(1, named, provider="cloud-without-agreement")["passed"] is True
-    assert decide_agreement(0, "Uvicorn running", provider="cloud-without-agreement")["passed"] is False
-    assert decide_agreement(1, "database unreachable", provider="cloud-without-agreement")["passed"] is False

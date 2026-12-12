@@ -8,11 +8,10 @@
 #   address             where it answers; left out, the kind's usual address. Required on premises, where the
 #                       kind's usual address may be another company's
 #   location            on_premises or cloud. Declared, never guessed: on_premises is your statement that the
-#                       provider runs on the organisation's own infrastructure
+#                       provider runs on the organisation's own infrastructure, cloud that the organisation may
+#                       send it text. Only a hub created under "any configured provider" ever does
 #   key_file            the file that holds its access key, supplied at deployment; a relative path is taken from
 #                       the folder of this file. The wiki keeps the path, never the key. Left out for none
-#   agreement           a cloud provider's only: the reference of its data-processing agreement (required)
-#   transfer_mechanism  a cloud provider outside the EEA: the transfer mechanism its agreement relies on
 #   models              each with its name, its purpose (answering or embedding) and, for an embedding model, its
 #                       dimensions. One answering model and one embedding model of an on-premises provider are
 #                       marked default = true: every hub uses them.
@@ -38,8 +37,8 @@
 # measurement prints (README, "Choosing the relevance limit"). It replaces the embedding model's closeness limit: a
 # model that still names closeness_limit is refused.
 #
-# The wiki refuses to start when a key file is named and missing, a cloud provider has no agreement, an on-premises
-# provider has no address, no on-premises default exists for answering or for embedding, an on-premises embedding
+# The wiki refuses to start when a key file is named and missing, a provider names a setting not listed above, an
+# on-premises provider has no address, no on-premises default exists for answering or for embedding, an on-premises embedding
 # model other than the default is registered (another may be registered only for a cloud provider), a model's purpose or
 # dimensions are missing or its dimensions are more than the search index stores (1024), a model names a closeness
 # limit, the reranking or checking model is missing, doubled, not default, without its limit, at a cloud
@@ -87,8 +86,6 @@ models = [
 # address = "https://api.openai.com/v1"
 # location = "cloud"
 # key_file = "secrets/openai.key"
-# agreement = "DPA-2026-001"
-# transfer_mechanism = "Standard contractual clauses (EU) 2021/914"
 # models = [
 #     { name = "gpt-4o-mini", purpose = "answering" },
 #     { name = "o3-mini", purpose = "answering", takes_no_temperature = true },

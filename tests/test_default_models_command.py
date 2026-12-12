@@ -26,7 +26,6 @@ name = "openai"
 kind = "openai"
 address = "https://api.openai.com/v1"
 location = "cloud"
-agreement = "DPA-2026-001"
 models = [
     { name = "gpt-4o-mini", purpose = "answering" },
     { name = "text-embedding-3-small", purpose = "embedding", dimensions = 1024 },
