@@ -134,6 +134,33 @@ class LinkLifetimes(Base):
     reset_link_hours: Mapped[int] = mapped_column(Integer)
 
 
+class AssistantSettings(Base):
+    """What the assistant is given and waits for, wiki-wide (`services.assistant_settings`). One row at most, with id
+    1; none means they were never set."""
+
+    __tablename__ = "assistant_settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    chat_exchanges_sent: Mapped[int] = mapped_column(Integer)
+    sentences_given: Mapped[int] = mapped_column(Integer)
+    prompt_max_tokens: Mapped[int] = mapped_column(Integer)
+    question_max_chars: Mapped[int] = mapped_column(Integer)
+    answer_first_token_wait_seconds: Mapped[int] = mapped_column(Integer)
+    answer_between_tokens_wait_seconds: Mapped[int] = mapped_column(Integer)
+
+
+class UsageLimits(Base):
+    """How much the assistant may be used, wiki-wide (`services.usage_limits`). One row at most, with id 1; none means
+    they were never set."""
+
+    __tablename__ = "usage_limits"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    questions_per_minute: Mapped[int] = mapped_column(Integer)
+    user_daily_tokens: Mapped[int] = mapped_column(Integer)
+    hub_daily_tokens: Mapped[int] = mapped_column(Integer)
+
+
 class FailedSignIns(Base):
     """The failed sign-ins in a row for one email address, whether or not a user has it, and its lockout if any."""
 
@@ -1091,6 +1118,8 @@ class SecurityEventType(str, enum.Enum):
     restoring_period_set = "restoring_period_set"
     question_records_period_set = "question_records_period_set"
     link_lifetimes_set = "link_lifetimes_set"
+    assistant_set = "assistant_set"
+    usage_limits_set = "usage_limits_set"
     # A hub administrator reading the hub's question records.
     question_records_viewed = "question_records_viewed"
     # A hub administrator downloading the hub's question records.

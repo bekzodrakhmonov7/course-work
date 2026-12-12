@@ -150,6 +150,8 @@ describe("WikiSidebar", () => {
       ["Link lifetimes", "/admin/link-lifetimes"],
       ["Period of restoring", "/admin/period-of-restoring"],
       ["Question records", "/admin/question-records-period"],
+      ["Assistant", "/admin/assistant"],
+      ["Usage limits", "/admin/usage-limits"],
     ]) {
       const link = screen.getAllByTitle(title).find((el) => el.tagName === "A")!;
       expect(link.getAttribute("href")).toBe(href);
@@ -168,6 +170,8 @@ describe("WikiSidebar", () => {
       ["Link lifetimes", "/admin/link-lifetimes"],
       ["Period of restoring", "/admin/period-of-restoring"],
       ["Question records", "/admin/question-records-period"],
+      ["Assistant", "/admin/assistant"],
+      ["Usage limits", "/admin/usage-limits"],
     ]);
   });
 

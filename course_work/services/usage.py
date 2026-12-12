@@ -11,7 +11,7 @@ from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from course_work.database import upkeep
-from course_work.config import get_settings
+from course_work.services.usage_limits import USAGE_LIMITS
 from course_work.limits import utc_day
 from course_work.models import Hub, QuestionRecord, User
 from course_work.paging import in_period
@@ -42,11 +42,15 @@ async def usage(session: AsyncSession, now: datetime, from_: datetime | None, to
     """The usage of the period, from inclusive, to exclusive; every record kept when neither is given. Every hub is
     listed, by name, one without questions with 0; a person only once they asked, by name, each with their hubs.
     Sums over every hub's records, for a system administrator who is a member of none: as upkeep."""
+    # Read on the session's own account: upkeep does not read the wiki-wide settings.
+    limits = await USAGE_LIMITS.get(session)
     async with upkeep(session):
-        return await _usage(session, now, from_, to)
+        return await _usage(session, now, from_, to, limits)
 
 
-async def _usage(session: AsyncSession, now: datetime, from_: datetime | None, to: datetime | None) -> Usage:
+async def _usage(
+    session: AsyncSession, now: datetime, from_: datetime | None, to: datetime | None, limits: dict
+) -> Usage:
     in_the_period = in_period(QuestionRecord.asked_at, from_, to)
     hubs = await session.execute(
         select(Hub.id, Hub.name, QUESTIONS, TOKENS_IN, TOKENS_OUT)
@@ -83,11 +87,11 @@ async def _usage(session: AsyncSession, now: datetime, from_: datetime | None, t
             for hub_id, name, n, t_in, t_out in hubs
         ],
         people=list(people.values()),
-        today=await _usage_today(session, now),
+        today=await _usage_today(session, now, limits),
     )
 
 
-async def _usage_today(session: AsyncSession, now: datetime) -> UsageToday:
+async def _usage_today(session: AsyncSession, now: datetime, limits: dict) -> UsageToday:
     """Today's tokens (UTC) of every hub and of every person who asked today, most used first, as the daily limits
     count them."""
     hubs = await session.execute(
@@ -103,10 +107,9 @@ async def _usage_today(session: AsyncSession, now: datetime) -> UsageToday:
         .group_by(User.id)
         .order_by(TOKENS_USED.desc(), User.display_name, User.id)
     )
-    settings = get_settings()
     return UsageToday(
-        user_daily_tokens=settings.user_daily_tokens,
-        hub_daily_tokens=settings.hub_daily_tokens,
+        user_daily_tokens=limits["user_daily_tokens"],
+        hub_daily_tokens=limits["hub_daily_tokens"],
         resets_at=utc_day(now)[1],
         hubs=[TokensToday(id=hub_id, name=name, tokens=tokens) for hub_id, name, tokens in hubs],
         people=[TokensToday(id=user_id, name=name, email=email, tokens=tokens) for user_id, name, email, tokens in people],

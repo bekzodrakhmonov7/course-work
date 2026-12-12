@@ -33,6 +33,8 @@ from course_work.schemas import (
     IndexingOverviewHub,
     IndexingRebuildProgress,
     LinkLifetimesPublic,
+    AssistantSettingsPublic,
+    UsageLimitsPublic,
     ModelChoice,
     PeriodOfRestoringPublic,
     ProviderModelPublic,
@@ -58,6 +60,8 @@ from course_work.services.indexing import (
     indexing_by_hub,
     write_rebuild_work,
 )
+from course_work.services.assistant_settings import ASSISTANT
+from course_work.services.usage_limits import USAGE_LIMITS
 from course_work.services.link_lifetimes import LinkLifetimes, link_lifetimes, set_link_lifetimes
 from course_work.services.pages import restorable_days, set_restorable_days
 from course_work.services.question_records import kept_days, set_kept_days
@@ -479,3 +483,44 @@ async def change_link_lifetimes(
 async def _lifetimes_in_force(session: AsyncSession) -> LinkLifetimesPublic:
     lifetimes = await link_lifetimes(session)
     return LinkLifetimesPublic(invitation_hours=lifetimes.invitation_hours, reset_link_hours=lifetimes.reset_link_hours)
+
+
+@router.get("/admin/assistant", response_model=AssistantSettingsPublic)
+async def read_assistant_settings(
+    _: User = Depends(require_admin),
+    session: AsyncSession = Depends(get_db),
+) -> AssistantSettingsPublic:
+    """What the assistant is given and waits for."""
+    return AssistantSettingsPublic(**await ASSISTANT.get(session))
+
+
+@router.put("/admin/assistant", response_model=AssistantSettingsPublic)
+async def set_assistant_settings(
+    payload: AssistantSettingsPublic,
+    current_user: User = Depends(require_admin),
+    session: AsyncSession = Depends(get_db),
+) -> AssistantSettingsPublic:
+    """Sets what the assistant is given and waits for, each within its bounds; it holds from the next question."""
+    await ASSISTANT.set(session, payload.model_dump(), by=current_user)
+    return AssistantSettingsPublic(**await ASSISTANT.get(session))
+
+
+@router.get("/admin/usage-limits", response_model=UsageLimitsPublic)
+async def read_usage_limits(
+    _: User = Depends(require_admin),
+    session: AsyncSession = Depends(get_db),
+) -> UsageLimitsPublic:
+    """The questions per minute, and a person's and a hub's daily tokens."""
+    return UsageLimitsPublic(**await USAGE_LIMITS.get(session))
+
+
+@router.put("/admin/usage-limits", response_model=UsageLimitsPublic)
+async def set_usage_limits(
+    payload: UsageLimitsPublic,
+    current_user: User = Depends(require_admin),
+    session: AsyncSession = Depends(get_db),
+) -> UsageLimitsPublic:
+    """Sets the questions per minute and the daily token quotas, each within its bounds; they hold from the next
+    question."""
+    await USAGE_LIMITS.set(session, payload.model_dump(), by=current_user)
+    return UsageLimitsPublic(**await USAGE_LIMITS.get(session))

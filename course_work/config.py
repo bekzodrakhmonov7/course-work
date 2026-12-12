@@ -31,7 +31,18 @@ MAY_BE_EMPTY = ("smtp_password",)
 # The environment names of values that were settings of the installation and are now wiki-wide settings, set on the
 # administration page (GLOSSARY "Wiki-wide setting"). They are no longer read; one still set is warned of at start-up
 # (`warn_of_moved_settings`). Each group of settings moved to the page adds its names here.
-MOVED_TO_THE_PAGE: tuple[str, ...] = ()
+MOVED_TO_THE_PAGE: tuple[str, ...] = (
+    # The assistant and the usage limits.
+    "WIKI_CHAT_EXCHANGES_SENT",
+    "WIKI_SENTENCES_GIVEN",
+    "WIKI_PROMPT_MAX_TOKENS",
+    "WIKI_QUESTION_MAX_CHARS",
+    "WIKI_ANSWER_FIRST_TOKEN_WAIT_SECONDS",
+    "WIKI_ANSWER_BETWEEN_TOKENS_WAIT_SECONDS",
+    "WIKI_QUESTIONS_PER_MINUTE",
+    "WIKI_USER_DAILY_TOKENS",
+    "WIKI_HUB_DAILY_TOKENS",
+)
 
 logger = logging.getLogger(__name__)
 
@@ -115,33 +126,10 @@ class Settings(BaseSettings):
     # administrators see a notice of it.
     indexing_delay_notice_minutes: int = Field(default=15, gt=0)
 
-    # How many of the chat session's last exchanges the answering model receives with the question asked now.
-    chat_exchanges_sent: int = Field(default=3, ge=0)
-    # How many sentences of the passages found the answering model is given, the best by the reranking model, numbered
-    # from 1 as quote numbers (docs/adr/0023).
-    sentences_given: int = Field(default=10, gt=0)
-    # The most tokens the prompt sent to the answering model may be, estimated (SR-12): the oldest earlier exchanges,
-    # then the worst passages, are left out until it fits; nothing is refused. An Ollama model is given room for this
-    # and its answer. The default holds the system prompt and eight passages of the largest size the chunker makes
-    # (500 tokens of its tokenizer and the overlap, about 2,900 characters of English, some 1,700 tokens by the
-    # estimate each, 15,400 in all) with about 1,000 to spare, room for the question asked now.
-    prompt_max_tokens: int = Field(default=16_500, gt=0)
-    # The longest question, in characters; a longer one is refused before anything is searched (SR-12).
-    question_max_chars: int = Field(default=2000, gt=0)
-    # How many questions one person may post in 60 seconds, across hubs (SR-12).
-    questions_per_minute: int = Field(default=20, gt=0)
-    # How many tokens, in and out, one person and one hub may use a UTC day, summed from the question records
-    # (SR-12). Questions already running may pass them.
-    user_daily_tokens: int = Field(default=200_000, gt=0)
-    hub_daily_tokens: int = Field(default=2_000_000, gt=0)
     # How many versions of one hub may wait to be indexed (SR-12): with that many waiting, a save, a restore, a new page
     # or an upload that would write indexing work in the hub is refused until some are indexed. Saves at once may pass
     # it by a few.
     max_waiting_indexing_jobs: int = Field(default=100, gt=0)
-    # How long the answering model is waited for, in seconds: for its first token, and between one token and the
-    # next. Past either the question ends failed; the whole answer has no cap.
-    answer_first_token_wait_seconds: float = Field(default=120, gt=0)
-    answer_between_tokens_wait_seconds: float = Field(default=60, gt=0)
 
     # The settings for tests only (course_work/settings_for_tests.py): read only by the test build; a normal installation
     # with any of them set refuses to start.

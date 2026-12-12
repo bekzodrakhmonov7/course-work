@@ -26,6 +26,8 @@ import type {
   IndexStatusPublic,
   InvitationListed,
   LinkLifetimes,
+  AssistantSettings,
+  UsageLimits,
   Me,
   ModelChoice,
   ModelLabel,
@@ -122,6 +124,10 @@ export interface FakeApiState {
   questionRecordsKeptDays: number;
   /** How long an invitation link and a reset link work. */
   linkLifetimes: LinkLifetimes;
+  /** What the assistant is given and waits for. */
+  assistant: AssistantSettings;
+  /** The questions per minute and the daily token quotas. */
+  usageLimits: UsageLimits;
   /** The ids of the users who have not acknowledged the AI notice as it is now; acknowledging takes a user off. */
   aiNoticeNotAcknowledgedBy: string[];
   /** What the indexing overview says of each hub, by the hub's id; what an entry leaves out is nothing. */
@@ -483,6 +489,15 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
     restorableDays: RESTORABLE_DAYS,
     questionRecordsKeptDays: 365,
     linkLifetimes: { invitation_hours: 72, reset_link_hours: 1 },
+    assistant: {
+      chat_exchanges_sent: 3,
+      sentences_given: 10,
+      prompt_max_tokens: 16500,
+      question_max_chars: 2000,
+      answer_first_token_wait_seconds: 120,
+      answer_between_tokens_wait_seconds: 60,
+    },
+    usageLimits: { questions_per_minute: 20, user_daily_tokens: 200000, hub_daily_tokens: 2000000 },
     aiNoticeNotAcknowledgedBy: [],
     indexing: {},
     delayedTooLong: false,
@@ -919,6 +934,20 @@ export function createFakeApi(seed: Partial<FakeApiState> = {}): FakeApi {
       set: async (lifetimes) => {
         state.linkLifetimes = { ...lifetimes };
         return { ...state.linkLifetimes };
+      },
+    },
+    assistant: {
+      get: async () => ({ ...state.assistant }),
+      set: async (settings) => {
+        state.assistant = { ...settings };
+        return { ...state.assistant };
+      },
+    },
+    usageLimits: {
+      get: async () => ({ ...state.usageLimits }),
+      set: async (limits) => {
+        state.usageLimits = { ...limits };
+        return { ...state.usageLimits };
       },
     },
     securityEvents: {

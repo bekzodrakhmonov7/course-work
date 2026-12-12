@@ -10,9 +10,9 @@ from types import SimpleNamespace
 
 import limits.storage.memory
 
-from course_work.config import get_settings
 from tests.api import add_user, auth_header, login
 from tests.answers import handbook
+from tests.assistant import set_assistant
 from tests.chat import add_indexed_page, ask, limit_refused_events, sse_events, start_session
 from tests.hubs import add_member
 from tests.question_records import record_count
@@ -50,25 +50,14 @@ async def test_a_question_too_long_makes_no_record_asks_no_model_and_is_one_even
     assert "secret" not in str(event)
 
 
-async def test_the_longest_question_is_read_from_the_installation_settings(client, monkeypatch):
-    monkeypatch.setattr(get_settings(), "question_max_chars", 10)
-    token, _, session_id = await handbook(client)
-
-    refused = await ask(client, token, session_id, "x" * 11)
-
-    assert refused.status_code == 422
-    assert refused.json()["detail"] == "A question can be at most 10 characters long. This one is 11."
-    assert (await ask(client, token, session_id, "x" * 10)).status_code == 200
-
-
-async def test_the_question_box_reads_the_longest_question_from_the_installation_settings(client, monkeypatch):
-    monkeypatch.setattr(get_settings(), "question_max_chars", 10)
+async def test_the_question_box_reads_the_longest_question_in_force_and_only_signed_in(client):
     token, _, _ = await handbook(client)
+    await set_assistant(client, auth_header(token), question_max_chars=100)
 
     limits_read = await client.get("/chat/limits", headers=auth_header(token))
 
     assert limits_read.status_code == 200
-    assert limits_read.json() == {"question_max_chars": 10}
+    assert limits_read.json() == {"question_max_chars": 100}
     assert (await client.get("/chat/limits")).status_code == 401
 
 
@@ -156,12 +145,3 @@ async def test_the_rate_is_per_person_so_two_people_behind_one_address_each_get_
 
     for _ in range(20):
         assert (await ask(client, colleague, colleague_session, "Q?")).status_code == 200
-
-
-async def test_the_questions_per_minute_are_read_from_the_installation_settings(client, monkeypatch):
-    monkeypatch.setattr(get_settings(), "questions_per_minute", 2)
-    token, _, session_id = await handbook(client)
-
-    statuses = [(await ask(client, token, session_id, "Q?")).status_code for _ in range(3)]
-
-    assert statuses == [200, 200, 429]

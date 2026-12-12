@@ -7,7 +7,7 @@ import importlib
 from functools import cache
 from typing import Any
 
-from course_work.config import get_settings
+from course_work.services.assistant_settings import PROMPT_MAX_TOKENS
 
 from .providers import KINDS, Provider
 from .tei import CheckingClient, RerankingClient
@@ -75,5 +75,5 @@ def build_client(provider: Provider, model: str, use: Use | InstallationUse) -> 
     if use is not Use.embedding and kind.llm_asked_for_usage:
         kwargs["stream_usage"] = True
     if use is not Use.embedding and kind.llm_context_kwarg:
-        kwargs[kind.llm_context_kwarg] = get_settings().prompt_max_tokens + ANSWER_ROOM_TOKENS
+        kwargs[kind.llm_context_kwarg] = (provider.prompt_max_tokens or PROMPT_MAX_TOKENS) + ANSWER_ROOM_TOKENS
     return _resolve_class(class_path)(**kwargs)

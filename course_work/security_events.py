@@ -142,6 +142,15 @@ DETAILS: dict[EventType, dict[str, type]] = {
     EventType.restoring_period_set: changed(days=int),
     EventType.question_records_period_set: changed(days=int),
     EventType.link_lifetimes_set: changed(invitation_hours=int, reset_link_hours=int),
+    EventType.assistant_set: changed(
+        chat_exchanges_sent=int,
+        sentences_given=int,
+        prompt_max_tokens=int,
+        question_max_chars=int,
+        answer_first_token_wait_seconds=int,
+        answer_between_tokens_wait_seconds=int,
+    ),
+    EventType.usage_limits_set: changed(questions_per_minute=int, user_daily_tokens=int, hub_daily_tokens=int),
     # The filters of the page read, never more.
     EventType.question_records_viewed: {"end": QuestionEnd, "from": date, "to": date, "page": int},
     EventType.question_records_exported: {"format": ExportFormat},

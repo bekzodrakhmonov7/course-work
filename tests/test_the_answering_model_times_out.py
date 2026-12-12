@@ -1,5 +1,5 @@
 """An answering model that does not answer in time ends the question failed: it is given a wait for its first token
-and a wait between tokens, both installation settings, with no cap on the whole answer (spec question-records-complete,
+and a wait between tokens, both wiki-wide settings, with no cap on the whole answer (spec question-records-complete,
 decision 7).
 
 The waits are set to fractions of a second here; the model waits longer than them, or not, by sleeping. The question is
@@ -11,11 +11,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from course_work.config import Settings, get_settings
 from course_work.schemas import ModelLabel
 from course_work.services.rag.answering import TIMED_OUT, Event, Failed
 from tests.answers import answered, handbook, told
 from tests.api import WikiClient
+from tests.assistant import in_force
 from tests.models import LOCAL_LABEL
 from tests.question_records import records
 
@@ -27,8 +27,7 @@ def chunk(text: str):
 
 
 def set_waits(monkeypatch, first_token: float, between_tokens: float):
-    monkeypatch.setattr(get_settings(), "answer_first_token_wait_seconds", first_token)
-    monkeypatch.setattr(get_settings(), "answer_between_tokens_wait_seconds", between_tokens)
+    in_force(monkeypatch, answer_first_token_wait_seconds=first_token, answer_between_tokens_wait_seconds=between_tokens)
 
 
 @pytest.fixture
@@ -122,15 +121,3 @@ async def test_a_model_sending_only_chunks_without_text_past_the_first_token_wai
     assert events == [TIMED_OUT_FAILURE]
     [record] = await records(client)
     assert (record.end, record.answer) == ("failed", "")
-
-
-def test_the_model_waits_120_seconds_for_the_first_token_and_60_between_tokens_when_unset():
-    settings = Settings(_env_file=None)
-    assert (settings.answer_first_token_wait_seconds, settings.answer_between_tokens_wait_seconds) == (120, 60)
-
-
-def test_both_waits_are_read_from_the_installation_settings(monkeypatch):
-    monkeypatch.setenv("WIKI_ANSWER_FIRST_TOKEN_WAIT_SECONDS", "30")
-    monkeypatch.setenv("WIKI_ANSWER_BETWEEN_TOKENS_WAIT_SECONDS", "10")
-    settings = Settings(_env_file=None)
-    assert (settings.answer_first_token_wait_seconds, settings.answer_between_tokens_wait_seconds) == (30, 10)

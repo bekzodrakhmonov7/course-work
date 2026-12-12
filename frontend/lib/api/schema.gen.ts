@@ -1151,6 +1151,55 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/assistant": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Assistant Settings
+         * @description What the assistant is given and waits for.
+         */
+        get: operations["read_assistant_settings_admin_assistant_get"];
+        /**
+         * Set Assistant Settings
+         * @description Sets what the assistant is given and waits for, each within its bounds; it holds from the next question.
+         */
+        put: operations["set_assistant_settings_admin_assistant_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/usage-limits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Usage Limits
+         * @description The questions per minute, and a person's and a hub's daily tokens.
+         */
+        get: operations["read_usage_limits_admin_usage_limits_get"];
+        /**
+         * Set Usage Limits
+         * @description Sets the questions per minute and the daily token quotas, each within its bounds; they hold from the next
+         *     question.
+         */
+        put: operations["set_usage_limits_admin_usage_limits_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/hubs/{hub_id}/pages/{page_id}/attachments": {
         parameters: {
             query?: never;
@@ -1332,7 +1381,7 @@ export interface paths {
         };
         /**
          * Read Chat Limits
-         * @description The limits the question box keeps to, as the installation sets them.
+         * @description The limits the question box keeps to, as a system administrator set them.
          */
         get: operations["read_chat_limits_chat_limits_get"];
         put?: never;
@@ -1664,6 +1713,25 @@ export interface components {
             name: string;
             /** Installation Default */
             installation_default: boolean;
+        };
+        /**
+         * AssistantSettingsPublic
+         * @description What the assistant is given and waits for, as system administrators read and set them; each within its
+         *     bounds.
+         */
+        AssistantSettingsPublic: {
+            /** Chat Exchanges Sent */
+            chat_exchanges_sent: number;
+            /** Sentences Given */
+            sentences_given: number;
+            /** Prompt Max Tokens */
+            prompt_max_tokens: number;
+            /** Question Max Chars */
+            question_max_chars: number;
+            /** Answer First Token Wait Seconds */
+            answer_first_token_wait_seconds: number;
+            /** Answer Between Tokens Wait Seconds */
+            answer_between_tokens_wait_seconds: number;
         };
         /** AttachmentPublic */
         AttachmentPublic: {
@@ -3094,7 +3162,7 @@ export interface components {
          *     `course_work.security_events`.
          * @enum {string}
          */
-        SecurityEventType: "provider_switched_off" | "provider_switched_on" | "provider_error" | "sign_in_succeeded" | "sign_in_failed" | "lockout_started" | "unlock_link_sent" | "unlock_link_used" | "authenticator_set_up" | "authenticator_moved" | "authenticator_turned_off" | "authenticator_reset" | "recovery_code_used" | "recovery_codes_renewed" | "remembered_browsers_forgotten" | "two_step_sign_in_requirement_set" | "remembered_browsers_period_set" | "invitation_sent" | "invitation_resent" | "invitation_revoked" | "invitation_accepted" | "password_reset_link_sent" | "password_reset" | "password_changed" | "account_changed" | "account_pseudonymised" | "personal_data_exported" | "global_role_changed" | "hub_created" | "hub_archived" | "hub_brought_back" | "hub_role_given" | "member_removed" | "hub_model_changed" | "hub_access_refused" | "access_refused" | "content_flagged" | "held_version_approved" | "held_version_rejected" | "restoring_period_set" | "question_records_period_set" | "link_lifetimes_set" | "question_records_viewed" | "question_records_exported" | "gap_report_viewed" | "security_events_viewed" | "usage_viewed" | "attachment_downloaded" | "limit_refused" | "data_key_added" | "stored_data_re_encrypted";
+        SecurityEventType: "provider_switched_off" | "provider_switched_on" | "provider_error" | "sign_in_succeeded" | "sign_in_failed" | "lockout_started" | "unlock_link_sent" | "unlock_link_used" | "authenticator_set_up" | "authenticator_moved" | "authenticator_turned_off" | "authenticator_reset" | "recovery_code_used" | "recovery_codes_renewed" | "remembered_browsers_forgotten" | "two_step_sign_in_requirement_set" | "remembered_browsers_period_set" | "invitation_sent" | "invitation_resent" | "invitation_revoked" | "invitation_accepted" | "password_reset_link_sent" | "password_reset" | "password_changed" | "account_changed" | "account_pseudonymised" | "personal_data_exported" | "global_role_changed" | "hub_created" | "hub_archived" | "hub_brought_back" | "hub_role_given" | "member_removed" | "hub_model_changed" | "hub_access_refused" | "access_refused" | "content_flagged" | "held_version_approved" | "held_version_rejected" | "restoring_period_set" | "question_records_period_set" | "link_lifetimes_set" | "assistant_set" | "usage_limits_set" | "question_records_viewed" | "question_records_exported" | "gap_report_viewed" | "security_events_viewed" | "usage_viewed" | "attachment_downloaded" | "limit_refused" | "data_key_added" | "stored_data_re_encrypted";
         /**
          * SecurityEventsPage
          * @description A page of the security events, newest first; `pages` is 0 when there are none.
@@ -3256,6 +3324,18 @@ export interface components {
             /** People */
             people: components["schemas"]["PersonUsage"][];
             today: components["schemas"]["UsageToday"];
+        };
+        /**
+         * UsageLimitsPublic
+         * @description How much the assistant may be used, as system administrators read and set them; each within its bounds.
+         */
+        UsageLimitsPublic: {
+            /** Questions Per Minute */
+            questions_per_minute: number;
+            /** User Daily Tokens */
+            user_daily_tokens: number;
+            /** Hub Daily Tokens */
+            hub_daily_tokens: number;
         };
         /**
          * UsageToday
@@ -5188,6 +5268,112 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LinkLifetimesPublic"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_assistant_settings_admin_assistant_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssistantSettingsPublic"];
+                };
+            };
+        };
+    };
+    set_assistant_settings_admin_assistant_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssistantSettingsPublic"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssistantSettingsPublic"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_usage_limits_admin_usage_limits_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UsageLimitsPublic"];
+                };
+            };
+        };
+    };
+    set_usage_limits_admin_usage_limits_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UsageLimitsPublic"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UsageLimitsPublic"];
                 };
             };
             /** @description Validation Error */

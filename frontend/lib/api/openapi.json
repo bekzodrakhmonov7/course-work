@@ -2491,6 +2491,130 @@
         }
       }
     },
+    "/admin/assistant": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Read Assistant Settings",
+        "description": "What the assistant is given and waits for.",
+        "operationId": "read_assistant_settings_admin_assistant_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantSettingsPublic"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Set Assistant Settings",
+        "description": "Sets what the assistant is given and waits for, each within its bounds; it holds from the next question.",
+        "operationId": "set_assistant_settings_admin_assistant_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssistantSettingsPublic"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantSettingsPublic"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/usage-limits": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Read Usage Limits",
+        "description": "The questions per minute, and a person's and a hub's daily tokens.",
+        "operationId": "read_usage_limits_admin_usage_limits_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsageLimitsPublic"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Set Usage Limits",
+        "description": "Sets the questions per minute and the daily token quotas, each within its bounds; they hold from the next\nquestion.",
+        "operationId": "set_usage_limits_admin_usage_limits_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UsageLimitsPublic"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsageLimitsPublic"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/hubs/{hub_id}/pages/{page_id}/attachments": {
       "post": {
         "tags": [
@@ -3161,7 +3285,7 @@
           "chat"
         ],
         "summary": "Read Chat Limits",
-        "description": "The limits the question box keeps to, as the installation sets them.",
+        "description": "The limits the question box keeps to, as a system administrator set them.",
         "operationId": "read_chat_limits_chat_limits_get",
         "responses": {
           "200": {
@@ -4039,6 +4163,57 @@
         ],
         "title": "AnsweringModel",
         "description": "A hub's answering model, named as the model in use: whether the hub follows the installation's default, which\na change of the configuration's default then changes, or chose it by name, which stays."
+      },
+      "AssistantSettingsPublic": {
+        "properties": {
+          "chat_exchanges_sent": {
+            "type": "integer",
+            "maximum": 20.0,
+            "minimum": 0.0,
+            "title": "Chat Exchanges Sent"
+          },
+          "sentences_given": {
+            "type": "integer",
+            "maximum": 50.0,
+            "minimum": 1.0,
+            "title": "Sentences Given"
+          },
+          "prompt_max_tokens": {
+            "type": "integer",
+            "maximum": 200000.0,
+            "minimum": 1000.0,
+            "title": "Prompt Max Tokens"
+          },
+          "question_max_chars": {
+            "type": "integer",
+            "maximum": 20000.0,
+            "minimum": 100.0,
+            "title": "Question Max Chars"
+          },
+          "answer_first_token_wait_seconds": {
+            "type": "integer",
+            "maximum": 600.0,
+            "minimum": 5.0,
+            "title": "Answer First Token Wait Seconds"
+          },
+          "answer_between_tokens_wait_seconds": {
+            "type": "integer",
+            "maximum": 300.0,
+            "minimum": 5.0,
+            "title": "Answer Between Tokens Wait Seconds"
+          }
+        },
+        "type": "object",
+        "required": [
+          "chat_exchanges_sent",
+          "sentences_given",
+          "prompt_max_tokens",
+          "question_max_chars",
+          "answer_first_token_wait_seconds",
+          "answer_between_tokens_wait_seconds"
+        ],
+        "title": "AssistantSettingsPublic",
+        "description": "What the assistant is given and waits for, as system administrators read and set them; each within its\nbounds."
       },
       "AttachmentPublic": {
         "properties": {
@@ -7585,6 +7760,8 @@
           "restoring_period_set",
           "question_records_period_set",
           "link_lifetimes_set",
+          "assistant_set",
+          "usage_limits_set",
           "question_records_viewed",
           "question_records_exported",
           "gap_report_viewed",
@@ -7982,6 +8159,36 @@
         ],
         "title": "Usage",
         "description": "Usage for system administrators: numbers and names only, no text taken from a record (FR-21)."
+      },
+      "UsageLimitsPublic": {
+        "properties": {
+          "questions_per_minute": {
+            "type": "integer",
+            "maximum": 600.0,
+            "minimum": 1.0,
+            "title": "Questions Per Minute"
+          },
+          "user_daily_tokens": {
+            "type": "integer",
+            "maximum": 100000000.0,
+            "minimum": 1000.0,
+            "title": "User Daily Tokens"
+          },
+          "hub_daily_tokens": {
+            "type": "integer",
+            "maximum": 1000000000.0,
+            "minimum": 1000.0,
+            "title": "Hub Daily Tokens"
+          }
+        },
+        "type": "object",
+        "required": [
+          "questions_per_minute",
+          "user_daily_tokens",
+          "hub_daily_tokens"
+        ],
+        "title": "UsageLimitsPublic",
+        "description": "How much the assistant may be used, as system administrators read and set them; each within its bounds."
       },
       "UsageToday": {
         "properties": {
