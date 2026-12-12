@@ -12,12 +12,12 @@ import os
 from pathlib import Path
 
 import pytest
-from sqlalchemy import delete, update
+from sqlalchemy import delete
 
 from course_work.config import get_settings
 from course_work.data_keys import DataKeys
 from course_work.main import create_app
-from course_work.models import Hub, RegisteredProvider, SwitchedOffProvider
+from course_work.models import RegisteredProvider, SwitchedOffProvider
 from course_work.re_encrypt import missing_keys, re_encrypt
 from course_work.services.ai.factory import Use, build_client
 from course_work.services.ai.model_giver import NO_MODEL_REGISTERED, ModelGiver
@@ -27,6 +27,7 @@ from tests.accounts import sessions_as
 from tests.api import auth_header, signed_in_first_system_administrator
 from tests.data_keys import key_line
 from tests.hubs import hub_with_editor
+from tests.models import change_models
 
 OLLAMA = """
 [[providers]]
@@ -378,11 +379,8 @@ async def _key_a_client_is_built_with(client, data_keys: DataKeys) -> list[str |
     """The access key the client of the cloud provider's answering model is built with, for a hub that answers by it,
     by a module that gives a model under the worker's account and `data_keys`."""
     hub = await hub_with_editor(client, policy="any_configured_provider")
-    async with client.sessions() as session:
-        await session.execute(
-            update(Hub).where(Hub.id == hub.id).values(answering_provider="openai", answering_model="gpt-4o-mini")
-        )
-        await session.commit()
+    chosen = await change_models(hub, answering_model={"provider": "openai", "name": "gpt-4o-mini"})
+    assert chosen.status_code == 200, chosen.text
     built = []
 
     def build(provider, model, use):

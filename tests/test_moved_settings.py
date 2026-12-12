@@ -2,8 +2,8 @@
 ignored: the wiki starts, warning in its log of each such name, and the page is the one source of the value (GLOSSARY
 "Wiki-wide setting", "Setting of the installation").
 
-One name stands for `MOVED_TO_THE_PAGE` in the first two tests; the last checks that it names every environment
-setting that moved.
+The first two tests take one moved setting; the last checks that `MOVED_TO_THE_PAGE` names every environment setting
+that moved.
 """
 
 import logging
@@ -11,11 +11,10 @@ import logging
 from course_work import config
 from course_work.main import create_app
 
-MOVED = "WIKI_A_MOVED_SETTING"
+MOVED = "WIKI_SESSION_IDLE_MINUTES"
 
 
 def test_the_api_starts_warning_of_a_moved_setting_set_in_the_environment_naming_it(monkeypatch, caplog):
-    monkeypatch.setattr(config, "MOVED_TO_THE_PAGE", (MOVED,))
     monkeypatch.setenv(MOVED, "42")
 
     with caplog.at_level(logging.WARNING):
@@ -27,7 +26,6 @@ def test_the_api_starts_warning_of_a_moved_setting_set_in_the_environment_naming
 
 
 def test_a_moved_setting_not_set_is_not_warned_of(monkeypatch, caplog):
-    monkeypatch.setattr(config, "MOVED_TO_THE_PAGE", (MOVED,))
     monkeypatch.delenv(MOVED, raising=False)
 
     with caplog.at_level(logging.WARNING):
