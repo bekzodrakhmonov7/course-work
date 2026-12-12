@@ -54,7 +54,6 @@ name = "openai"
 kind = "openai"
 address = "https://api.openai.com/v1"
 location = "cloud"
-agreement = "DPA-2026-001"
 key_file = "{key_file}"
 models = [{{ name = "gpt-4o-mini", purpose = "answering" }}]
 """
@@ -96,8 +95,13 @@ def test_the_wiki_starts_with_the_example_configuration(configured):
             'Provider "openai": its key file',
         ),
         (
-            LOCAL + CLOUD.replace('agreement = "DPA-2026-001"', "").format(key_file=""),
-            'Provider "openai": a cloud provider needs the reference of its data-processing agreement',
+            LOCAL + CLOUD.replace('location = "cloud"', 'location = "cloud"\nagreement = "DPA-1"').format(key_file=""),
+            'Provider "openai": "agreement" is not a setting of a provider',
+        ),
+        (
+            LOCAL
+            + CLOUD.replace('location = "cloud"', 'location = "cloud"\ntransfer_mechanism = "SCC"').format(key_file=""),
+            'Provider "openai": "transfer_mechanism" is not a setting of a provider',
         ),
         (
             LOCAL.replace(", default = true }", " }", 1),
@@ -112,7 +116,7 @@ def test_the_wiki_starts_with_the_example_configuration(configured):
             'Provider "local": its model "qwen3:4b" has no purpose',
         ),
         (
-            OLLAMA.replace('location = "on_premises"', 'location = "cloud"\nagreement = "DPA-1"') + TEI,
+            OLLAMA.replace('location = "on_premises"', 'location = "cloud"') + TEI,
             "No on-premises default answering model",
         ),
         (
@@ -143,7 +147,8 @@ def test_the_wiki_starts_with_the_example_configuration(configured):
     ],
     ids=[
         "key file missing",
-        "no agreement",
+        "agreement named",
+        "transfer mechanism named",
         "no default",
         "no dimensions",
         "no purpose",
@@ -199,8 +204,7 @@ CHECKING = 'models = [{ name = "mdeberta-nli", purpose = "verification", default
             OLLAMA
             + TEI.replace(
                 'name = "reranking"\nkind = "tei"\naddress = "http://127.0.0.1:8081"\nlocation = "on_premises"',
-                'name = "reranking"\nkind = "tei"\naddress = "https://rerank.example.test"\nlocation = "cloud"\n'
-                'agreement = "DPA-1"',
+                'name = "reranking"\nkind = "tei"\naddress = "https://rerank.example.test"\nlocation = "cloud"',
             ),
             'Provider "reranking": its reranking model "BAAI/bge-reranker-v2-m3" is at a cloud provider; it must be '
             "on premises",
@@ -235,6 +239,12 @@ def test_the_wiki_refuses_to_start_unless_it_has_one_on_premises_reranking_and_c
         configured(providers)
 
     assert refusal in str(refused.value)
+
+
+def test_the_wiki_starts_with_a_cloud_provider_that_names_no_agreement(configured):
+    providers = configured(LOCAL + CLOUD.format(key_file="")).state.model_giver.providers
+
+    assert [p.name for p in providers if p.location == "cloud"] == ["openai"]
 
 
 def test_the_wiki_gives_the_reranking_and_checking_models_of_the_installation_with_their_limits(configured):
