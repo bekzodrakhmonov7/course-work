@@ -63,7 +63,7 @@ def report(results: list[tuple[Pair, float]], candidates: tuple[float, ...] = CA
     lines += [
         "",
         f"Highest limit that loses no correct sentence: {per_language}; both: limit = "
-        f"{the_limit(correct(*LANGUAGES)):.4f}, on the checking model's entry in providers.toml",
+        f"{the_limit(correct(*LANGUAGES)):.4f}, as the checking limit on the providers page",
     ]
     return "\n".join(lines)
 

@@ -333,8 +333,8 @@ class Trigger:
         self.admin().post(f"/admin/providers/{local}/switch-on")
         if not self.cloud_provider:
             self.reasons["provider_switched_off"] = (
-                "only a cloud provider can be switched off, and the installation's providers.toml has none "
-                "(the author's agreement and key are needed for one)"
+                "only a cloud provider can be switched off, and the installation registers none "
+                "(the author's key is needed for one)"
             )
             raise RuntimeError(self.reasons["provider_switched_off"])
         self.admin().post(f"/admin/providers/{self.cloud_provider}/switch-off")

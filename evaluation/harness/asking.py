@@ -24,7 +24,7 @@ from evaluation.harness.fixture import Fixture, load_fixture
 from evaluation.harness.state_check import DEFAULT_PSQL, PsqlFailed, run_psql
 
 REPOSITORY = Path(__file__).resolve().parents[2]
-# Below the API's default limit of questions per person, 20 a minute (WIKI_QUESTIONS_PER_MINUTE).
+# Below the default limit of questions per person, 20 a minute until set on the usage limits page.
 QUESTIONS_PER_MINUTE = 15
 # How ask.log marks a refusal by a limit that was waited out, so that the summary can count them.
 LIMIT_WAIT = "LIMIT-WAIT"
