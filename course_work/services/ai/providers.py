@@ -3,9 +3,10 @@
 A provider is registered with a name, its kind (which client the wiki uses for it), its address, its location
 (`on_premises` or `cloud`, declared, never guessed), the file that holds its access key, and its models, each with
 its purpose (`answering`, `embedding`, `reranking` or `verification`); an embedding model with its dimensions, an
-answering model with whether it refuses a request that names a temperature. A cloud provider also carries the
-reference of its data-processing agreement and, outside the EEA, its transfer mechanism. One on-premises answering model and one on-premises embedding model are marked `default = true`:
-the installation's defaults. The reranking model and the checking model (`verification`) are one each for the whole
+answering model with whether it refuses a request that names a temperature. Registering a cloud provider is the system
+administrator's statement that the organisation may send it text; a hub opts in only through its model policy
+(docs/adr/0027). One on-premises answering model and one on-premises embedding model are marked `default = true`: the
+installation's defaults. The reranking model and the checking model (`verification`) are one each for the whole
 installation, at an on-premises provider of kind `tei`, marked `default = true` and carrying their `limit`: the
 relevance limit and the checking limit (docs/adr/0022, docs/adr/0023).
 
@@ -117,8 +118,6 @@ class Provider:
     location: Location
     key_file: Path | None
     models: tuple[Model, ...]
-    agreement: str | None = None
-    transfer_mechanism: str | None = None
 
 
 class ProvidersRefused(Exception):
@@ -193,6 +192,9 @@ def load_providers(path: Path) -> tuple[Provider, ...]:
     return providers
 
 
+PROVIDER_KEYS = ("name", "kind", "address", "location", "key_file", "models")
+
+
 def _provider(entry: dict[str, Any], folder: Path) -> Provider:
     name = entry.get("name")
     if not name:
@@ -201,6 +203,10 @@ def _provider(entry: dict[str, Any], folder: Path) -> Provider:
     def refused(reason: str) -> ProvidersRefused:
         return ProvidersRefused(f'Provider "{name}": {reason}.')
 
+    for key in entry:
+        if key not in PROVIDER_KEYS:
+            # A setting the wiki does not know is never silently ignored.
+            raise refused(f'"{key}" is not a setting of a provider')
     if entry.get("kind") not in KINDS:
         raise refused(f"its kind {entry.get('kind')!r} is none of {', '.join(KINDS)}")
     if entry.get("location") not in LOCATIONS:
@@ -211,8 +217,6 @@ def _provider(entry: dict[str, Any], folder: Path) -> Provider:
         key_file = folder / entry["key_file"]
         if not key_file.is_file():
             raise refused(f"its key file {key_file} does not exist")
-    if entry["location"] == "cloud" and not entry.get("agreement"):
-        raise refused("a cloud provider needs the reference of its data-processing agreement (agreement)")
     if entry["location"] == "on_premises" and not entry.get("address"):
         # Left out, the address would be the kind's usual one, which may be another company's.
         raise refused("an on-premises provider needs its address")
@@ -271,6 +275,4 @@ def _provider(entry: dict[str, Any], folder: Path) -> Provider:
         location=entry["location"],
         key_file=key_file,
         models=tuple(models),
-        agreement=entry.get("agreement"),
-        transfer_mechanism=entry.get("transfer_mechanism"),
     )
