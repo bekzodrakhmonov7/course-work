@@ -13,7 +13,7 @@ from slowapi.middleware import SlowAPIMiddleware
 from starlette.background import BackgroundTask
 
 from course_work import __version__, refused_access
-from course_work.config import get_settings, origin_of
+from course_work.config import get_settings, origin_of, warn_of_moved_settings
 from course_work.deps import get_current_user, get_now
 from course_work.database import AsyncSessionLocal, refuse_an_unbound_account
 from course_work.hub_access import HubAccessRefused, HubNotFound
@@ -104,6 +104,7 @@ async def _record_limit_refused(sessions, session_token: str | None, now: dateti
 
 def create_app() -> FastAPI:
     settings = get_settings()
+    warn_of_moved_settings()
     # Without the data keys the API does not start, naming the setting of their file (ADR-0026).
     data_keys = settings.required_data_keys()
     # A normal installation with a setting for tests only refuses to start here, naming it.

@@ -1,3 +1,6 @@
+import logging
+import os
+from collections.abc import Mapping
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal
@@ -23,6 +26,25 @@ SECRET_SETTINGS = (
 
 # The mail server's password is empty where the mail server asks for none.
 MAY_BE_EMPTY = ("smtp_password",)
+
+
+# The environment names of values that were settings of the installation and are now wiki-wide settings, set on the
+# administration page (GLOSSARY "Wiki-wide setting"). They are no longer read; one still set is warned of at start-up
+# (`warn_of_moved_settings`). Each group of settings moved to the page adds its names here.
+MOVED_TO_THE_PAGE: tuple[str, ...] = ()
+
+logger = logging.getLogger(__name__)
+
+
+def warn_of_moved_settings(environment: Mapping[str, str] = os.environ) -> None:
+    """Log a warning naming each value of `MOVED_TO_THE_PAGE` set in `environment`, never its value: it is ignored."""
+    for name in MOVED_TO_THE_PAGE:
+        if name in environment:
+            logger.warning(
+                "%s is set in the environment, and is ignored: it is now a wiki-wide setting, set on the "
+                "administration page. Remove it from the environment file.",
+                name,
+            )
 
 
 class SecretFileUnreadable(RuntimeError):

@@ -88,6 +88,13 @@ class Name:
     class of a refusal. Given as a str."""
 
 
+def changed(**types: type) -> dict[str, type]:
+    """The details of a change of wiki-wide settings (`course_work.services.wiki_wide_settings`): the old and new value
+    of each one changed, `<name>_before` and `<name>_after`, each of its type; a secret's as "set" or "not set", a
+    `Name`."""
+    return {f"{name}_{when}": kind for name, kind in types.items() for when in ("before", "after")}
+
+
 _VERSION = {"version_number": int, "page_id": UUID, "attachment_id": UUID}
 
 # The details each type may hold, each with the type its value must be of.
@@ -132,9 +139,9 @@ DETAILS: dict[EventType, dict[str, type]] = {
     EventType.content_flagged: {**_VERSION, "saved_by": UUID},
     EventType.held_version_approved: _VERSION,
     EventType.held_version_rejected: _VERSION,
-    EventType.restoring_period_set: {"days": int},
-    EventType.question_records_period_set: {"days": int},
-    EventType.link_lifetimes_set: {"invitation_hours": int, "reset_link_hours": int},
+    EventType.restoring_period_set: changed(days=int),
+    EventType.question_records_period_set: changed(days=int),
+    EventType.link_lifetimes_set: changed(invitation_hours=int, reset_link_hours=int),
     # The filters of the page read, never more.
     EventType.question_records_viewed: {"end": QuestionEnd, "from": date, "to": date, "page": int},
     EventType.question_records_exported: {"format": ExportFormat},
@@ -156,7 +163,12 @@ DETAILS: dict[EventType, dict[str, type]] = {
     EventType.limit_refused: {"limit": Limit, "length": int},
     # The operator's: the number of the key, and of the items re-encrypted to it.
     EventType.data_key_added: {"key_number": int},
-    EventType.stored_data_re_encrypted: {"key_number": int, "attachment_files": int, "authenticator_secrets": int},
+    EventType.stored_data_re_encrypted: {
+        "key_number": int,
+        "attachment_files": int,
+        "authenticator_secrets": int,
+        "setting_secrets": int,
+    },
 }
 
 

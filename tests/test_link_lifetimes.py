@@ -55,13 +55,18 @@ async def test_an_invitation_lifetime_outside_1_to_720_hours_or_a_reset_one_outs
     assert (await client.get(LIFETIMES, headers=root)).json() == {"invitation_hours": 72, "reset_link_hours": 1}
 
 
-async def test_setting_the_lifetimes_is_a_security_event_naming_both(client):
+async def test_setting_the_lifetimes_is_a_security_event_naming_the_old_and_new_value_of_each_changed(client):
     root = await _root(client)
 
     await _set(client, root, 48, 3)
+    await _set(client, root, 48, 4)
 
-    [event] = await security_events(client, type="link_lifetimes_set")
-    assert (event["actor"]["email"], event["details"]) == ("root@example.com", {"invitation_hours": 48, "reset_link_hours": 3})
+    second, first = await security_events(client, type="link_lifetimes_set")
+    assert (first["actor"]["email"], first["details"]) == (
+        "root@example.com",
+        {"invitation_hours_before": 72, "invitation_hours_after": 48, "reset_link_hours_before": 1, "reset_link_hours_after": 3},
+    )
+    assert second["details"] == {"reset_link_hours_before": 3, "reset_link_hours_after": 4}
 
 
 async def test_an_invitation_sent_or_sent_again_after_a_change_expires_by_the_new_lifetime(client, mailer, clock):

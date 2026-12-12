@@ -15,14 +15,11 @@ import type { ApiClient } from "@/lib/api";
 /**
  * The period of restoring, for system administrators: for how many days a deleted page can be restored,
  * one for the whole wiki. It cannot be switched off, and a change holds for pages deleted after it.
- * Beside it, the same for how many days a question record is kept.
  */
 export default function PeriodOfRestoringPage() {
-  const periodRes = useResource(
-    (api) => Promise.all([api.periodOfRestoring.get(), api.questionRecordsPeriod.get()]),
-    [],
-    { fallback: "Failed to load the period of restoring" }
-  );
+  const periodRes = useResource((api) => api.periodOfRestoring.get(), [], {
+    fallback: "Failed to load the period of restoring",
+  });
 
   return (
     <AdminScreenFrame
@@ -31,35 +28,16 @@ export default function PeriodOfRestoringPage() {
     >
       <Loaded resource={periodRes}>
         {(period) => (
-          <>
-            <DaysForm
-              days={period[0].restorable_days}
-              most={365}
-              label="Days a deleted page can be restored"
-              hint="From 1 to 365. A page deleted before a change keeps the date it was given."
-              saveLabel="Save"
-              fallback="Failed to save the period of restoring"
-              save={async (api, days) => (await api.periodOfRestoring.set(days)).restorable_days}
-              said={(days) => `A page deleted from now on can be restored for ${howMany(days, "day")}.`}
-            />
-            <div className="mb-4 mt-8">
-              <h2 className="text-lg font-semibold text-fg">Question records</h2>
-              <p className="mt-1 text-sm text-fg-muted">
-                For how many days the wiki keeps the record of a question, whatever the asker does with their chat
-                session.
-              </p>
-            </div>
-            <DaysForm
-              days={period[1].kept_days}
-              most={3650}
-              label="Days a question record is kept"
-              hint="From 1 to 3650. A record made before a change keeps the time it was given."
-              saveLabel="Save the period of question records"
-              fallback="Failed to save the period of question records"
-              save={async (api, days) => (await api.questionRecordsPeriod.set(days)).kept_days}
-              said={(days) => `The record of a question asked from now on is kept for ${howMany(days, "day")}.`}
-            />
-          </>
+          <DaysForm
+            days={period.restorable_days}
+            most={365}
+            label="Days a deleted page can be restored"
+            hint="From 1 to 365. A page deleted before a change keeps the date it was given."
+            saveLabel="Save"
+            fallback="Failed to save the period of restoring"
+            save={async (api, days) => (await api.periodOfRestoring.set(days)).restorable_days}
+            said={(days) => `A page deleted from now on can be restored for ${howMany(days, "day")}.`}
+          />
         )}
       </Loaded>
     </AdminScreenFrame>
