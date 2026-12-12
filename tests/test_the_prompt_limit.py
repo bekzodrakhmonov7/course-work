@@ -9,16 +9,16 @@ import re
 from uuid import UUID
 
 import pytest
-from pydantic import ValidationError
 
-from course_work.config import Settings, get_settings
+from course_work.config import get_settings
 from course_work.services.ai.factory import ANSWER_ROOM_TOKENS, Use, build_client
-from course_work.services.ai.providers import load_providers
+from course_work.services.ai.model_giver import ModelGiver
 from course_work.services.rag.ai_retrieval import SYSTEM_PROMPT_TEMPLATE, datamarked, estimated_tokens
 from tests.answers import ask_writing, handbook
+from tests.accounts import sessions_as
 from tests.api import WikiClient, add_first_system_administrator, auth_header, login
+from tests.assistant import in_force, set_assistant
 from tests.chat import NAMING_EVERY_PASSAGE, add_indexed_page, sources_of, sse_events, start_session
-from tests.fakes import PROVIDERS_FILE
 from tests.question_records import records
 
 # A passage of about 800 tokens by the estimate.
@@ -46,7 +46,7 @@ async def test_long_sentences_are_left_out_from_the_worst_and_the_quotes_keep_th
     best_first = [p.text for p in found]
     # Room for the system prompt, the question and about three and a half passages.
     limit = estimated_tokens(SYSTEM_PROMPT_TEMPLATE + question) + int(3.5 * estimated_tokens(best_first[0]))
-    monkeypatch.setattr(get_settings(), "prompt_max_tokens", limit)
+    in_force(monkeypatch, prompt_max_tokens=limit)
     model = client.providers.local.answering
     model.answer = NAMING_EVERY_PASSAGE
 
@@ -89,7 +89,7 @@ async def test_the_oldest_earlier_exchanges_are_left_out_before_any_passage(clie
     kept = [datamarked(q2), datamarked(a2), "Q3", "Ac", "Q4"]
 
     # Room for all but the oldest exchange.
-    monkeypatch.setattr(get_settings(), "prompt_max_tokens", tokens_of([system, *kept]))
+    in_force(monkeypatch, prompt_max_tokens=tokens_of([system, *kept]))
     events, [messages] = await ask_writing(client, token, session_id, "Q4", ["Ad [1]"])
 
     assert [m.content for m in messages] == [system, *kept]
@@ -99,7 +99,7 @@ async def test_the_oldest_earlier_exchanges_are_left_out_before_any_passage(clie
     # One token less: the next oldest goes too, and the passage still stays.
     kept = ["Q3", "Ac", "Q4", "Ad", "Q5"]
     limit = tokens_of([system, datamarked(q2), datamarked(a2), *kept]) - 1
-    monkeypatch.setattr(get_settings(), "prompt_max_tokens", limit)
+    in_force(monkeypatch, prompt_max_tokens=limit)
     _, [messages] = await ask_writing(client, token, session_id, "Q5", ["Ae [1]"])
 
     assert [m.content for m in messages] == [system, *kept]
@@ -110,7 +110,7 @@ async def test_a_limit_below_the_system_prompt_and_the_question_still_sends_them
 ):
     token, _, session_id = await handbook(client)
     await ask_writing(client, token, session_id, "Q1", ["Aa [1]"])
-    monkeypatch.setattr(get_settings(), "prompt_max_tokens", 1)
+    in_force(monkeypatch, prompt_max_tokens=1)
 
     events, [messages] = await ask_writing(client, token, session_id, "handbook", ["It says [1]."])
 
@@ -147,22 +147,18 @@ def test_the_estimate_of_a_datamarked_passage_is_no_less_than_the_tokens_measure
     assert estimated_tokens(datamarked(passage)) >= max(counted.values())
 
 
-def test_the_prompt_is_limited_to_16500_tokens_when_the_setting_is_unset():
-    assert Settings(_env_file=None).prompt_max_tokens == 16_500
+async def test_an_ollama_answering_model_is_told_to_hold_the_prompt_budget_in_force_and_room_for_its_answer(
+    client: WikiClient,
+):
+    token, hub_id, _ = await handbook(client)
+    # As the worker's content scan is given it, and the api's answer alike.
+    giver = ModelGiver(
+        sessions_as(client.sessions, "worker"),
+        data_keys=get_settings().required_data_keys(),
+        build=build_client.__wrapped__,
+    )
+    assert (await giver.model(UUID(hub_id), Use.answering)).model.num_ctx == 16_500 + ANSWER_ROOM_TOKENS
 
+    await set_assistant(client, auth_header(token), prompt_max_tokens=6000)
 
-@pytest.mark.parametrize("value", ["0", "-1", "1.5", "many", ""])
-def test_the_wiki_refuses_to_start_when_the_prompt_limit_is_not_a_whole_number_above_zero(monkeypatch, value):
-    monkeypatch.setenv("WIKI_PROMPT_MAX_TOKENS", value)
-
-    with pytest.raises(ValidationError, match="prompt_max_tokens"):
-        Settings(_env_file=None)
-
-
-def test_an_ollama_answering_model_is_told_to_hold_the_longest_prompt_and_room_for_its_answer(monkeypatch):
-    monkeypatch.setattr(get_settings(), "prompt_max_tokens", 6000)
-    [local] = [provider for provider in load_providers(PROVIDERS_FILE) if provider.kind == "ollama"]
-
-    answering = build_client.__wrapped__(local, "local-answering", Use.answering)
-
-    assert answering.num_ctx == 6000 + ANSWER_ROOM_TOKENS
+    assert (await giver.model(UUID(hub_id), Use.answering)).model.num_ctx == 6000 + ANSWER_ROOM_TOKENS

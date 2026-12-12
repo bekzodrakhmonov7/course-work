@@ -41,6 +41,8 @@ from course_work.services.attachments import (
     is_image,
     is_searchable,
 )
+from course_work.services import assistant_settings as assistant
+from course_work.services import usage_limits
 from course_work.services.indexing import IndexStatus
 from course_work.services.indexing_settings import (
     DELAY_NOTICE_MINUTES_AT_LEAST,
@@ -300,6 +302,47 @@ class IndexingSettingsPublic(Schema):
         if self.passage_overlap_tokens >= self.passage_size_tokens:
             raise PydanticCustomError("overlap_too_large", "The overlap must be smaller than the passage size.")
         return self
+
+class AssistantSettingsPublic(Schema):
+    """What the assistant is given and waits for, as system administrators read and set them; each within its
+    bounds."""
+
+    chat_exchanges_sent: whole_number(
+        assistant.CHAT_EXCHANGES_SENT_AT_LEAST, assistant.CHAT_EXCHANGES_SENT_AT_MOST, "The exchanges sent with a question"
+    )
+    sentences_given: whole_number(
+        assistant.SENTENCES_GIVEN_AT_LEAST, assistant.SENTENCES_GIVEN_AT_MOST, "The sentences given"
+    )
+    prompt_max_tokens: whole_number(
+        assistant.PROMPT_MAX_TOKENS_AT_LEAST, assistant.PROMPT_MAX_TOKENS_AT_MOST, "The prompt's token budget"
+    )
+    question_max_chars: whole_number(
+        assistant.QUESTION_MAX_CHARS_AT_LEAST, assistant.QUESTION_MAX_CHARS_AT_MOST, "The longest question allowed"
+    )
+    answer_first_token_wait_seconds: whole_number(
+        assistant.ANSWER_FIRST_TOKEN_WAIT_SECONDS_AT_LEAST,
+        assistant.ANSWER_FIRST_TOKEN_WAIT_SECONDS_AT_MOST,
+        "The wait for the first token",
+    )
+    answer_between_tokens_wait_seconds: whole_number(
+        assistant.ANSWER_BETWEEN_TOKENS_WAIT_SECONDS_AT_LEAST,
+        assistant.ANSWER_BETWEEN_TOKENS_WAIT_SECONDS_AT_MOST,
+        "The wait between tokens",
+    )
+
+
+class UsageLimitsPublic(Schema):
+    """How much the assistant may be used, as system administrators read and set them; each within its bounds."""
+
+    questions_per_minute: whole_number(
+        usage_limits.QUESTIONS_PER_MINUTE_AT_LEAST, usage_limits.QUESTIONS_PER_MINUTE_AT_MOST, "The questions per minute"
+    )
+    user_daily_tokens: whole_number(
+        usage_limits.USER_DAILY_TOKENS_AT_LEAST, usage_limits.USER_DAILY_TOKENS_AT_MOST, "A person's daily tokens"
+    )
+    hub_daily_tokens: whole_number(
+        usage_limits.HUB_DAILY_TOKENS_AT_LEAST, usage_limits.HUB_DAILY_TOKENS_AT_MOST, "A hub's daily tokens"
+    )
 
 
 class InvitationCreate(Schema):
@@ -900,7 +943,7 @@ class ChatSessionPublic(Schema):
 
 
 class ChatMessageCreate(Schema):
-    # Its longest is the installation's `question_max_chars`, refused by the chat with its own sentence.
+    # Its longest is the wiki-wide `question_max_chars`, refused by the chat with its own sentence.
     content: str = Field(min_length=1)
 
 

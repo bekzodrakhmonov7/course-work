@@ -28,6 +28,7 @@ from course_work import security_events
 from course_work.data_keys import DataKeys
 from course_work.models import Hub, ModelPolicy, User
 from course_work.security_events import EventType, ObjectType
+from course_work.services.assistant_settings import ASSISTANT
 
 from . import registry
 from .factory import InstallationUse, Use, build_client
@@ -186,6 +187,11 @@ class ModelGiver:
     async def model(self, hub_id: UUID, use: Use) -> GivenModel:
         """The model the hub `hub_id` uses for `use`; `ModelRefused` when there is none it may use."""
         provider, registered = await self._given(hub_id, use)
+        if use is Use.answering:
+            # Built to hold the prompt's token budget in force, a client for each budget.
+            async with self._sessions() as session:
+                budget = (await ASSISTANT.get(session))["prompt_max_tokens"]
+            provider = replace(provider, prompt_max_tokens=budget)
         return GivenModel(
             model=self._client(provider, registered.name, use),
             provider=provider.name,

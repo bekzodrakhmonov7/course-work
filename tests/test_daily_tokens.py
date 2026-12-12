@@ -8,7 +8,7 @@ no model and is one `limit_refused` security event. The time to ask again is the
 from datetime import UTC, datetime
 
 
-from course_work.config import get_settings
+from tests.assistant import in_force
 from tests.api import WikiClient, add_user, auth_header, login, time_passes
 from tests.answers import handbook
 from tests.chat import add_indexed_page, ask, limit_refused_events, sse_events, start_session
@@ -52,7 +52,7 @@ async def test_a_person_past_200000_tokens_today_is_refused_until_the_next_utc_m
 
 
 async def test_a_question_past_the_quota_makes_no_record_asks_no_model_and_is_one_event(client, monkeypatch):
-    monkeypatch.setattr(get_settings(), "user_daily_tokens", 100)
+    in_force(monkeypatch, user_daily_tokens=100)
     token, _, session_id = await handbook(client)
     _reports(client, 80, 20)
     await ask(client, token, session_id, QUESTION)
@@ -72,7 +72,7 @@ async def test_a_question_past_the_quota_makes_no_record_asks_no_model_and_is_on
 
 
 async def test_a_hub_past_its_budget_refuses_every_member_and_other_hubs_still_answer(client, monkeypatch):
-    monkeypatch.setattr(get_settings(), "hub_daily_tokens", 100)
+    in_force(monkeypatch, hub_daily_tokens=100)
     token, hub_id, session_id = await handbook(client)
     other_hub, _ = await add_indexed_page(client, token, "Second", "handbook text")
     other_session = await start_session(client, token, other_hub)
@@ -100,18 +100,6 @@ async def test_a_hub_past_its_budget_refuses_every_member_and_other_hubs_still_a
         ("asker", "hub_daily_tokens", hub_id),
         ("colleague", "hub_daily_tokens", hub_id),
     ]
-
-
-async def test_the_quota_and_the_budget_are_read_from_the_installation_settings(client, monkeypatch):
-    settings = get_settings()
-    assert (settings.user_daily_tokens, settings.hub_daily_tokens) == (200_000, 2_000_000)
-    monkeypatch.setattr(settings, "user_daily_tokens", 10)
-    token, _, session_id = await handbook(client)
-    _reports(client, 5, 4)
-
-    statuses = [(await ask(client, token, session_id, QUESTION)).status_code for _ in range(3)]
-
-    assert statuses == [200, 200, 429]
 
 
 async def test_the_usage_screen_shows_todays_use_against_the_quota_and_the_budget(client):

@@ -153,6 +153,8 @@ describe("WikiSidebar", () => {
       ["Sessions", "/admin/sessions"],
       ["Attachment limits", "/admin/attachment-limits"],
       ["Indexing settings", "/admin/indexing-settings"],
+      ["Assistant", "/admin/assistant"],
+      ["Usage limits", "/admin/usage-limits"],
     ]) {
       const link = screen.getAllByTitle(title).find((el) => el.tagName === "A")!;
       expect(link.getAttribute("href")).toBe(href);
@@ -174,6 +176,8 @@ describe("WikiSidebar", () => {
       ["Sessions", "/admin/sessions"],
       ["Attachment limits", "/admin/attachment-limits"],
       ["Indexing settings", "/admin/indexing-settings"],
+      ["Assistant", "/admin/assistant"],
+      ["Usage limits", "/admin/usage-limits"],
     ]);
   });
 

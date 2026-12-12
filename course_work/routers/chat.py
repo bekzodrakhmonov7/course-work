@@ -14,7 +14,6 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from course_work.config import get_settings
 from course_work.deps import (
     get_current_user,
     get_db,
@@ -43,10 +42,12 @@ from course_work.security_events import EventType, Outcome
 from course_work.security_events import record as record_event
 from course_work.services.ai.model_giver import ModelGiver
 from course_work.services.ai_notice import ensure_acknowledged
+from course_work.services.assistant_settings import ASSISTANT
 from course_work.services.rag import answering
 from course_work.services.rag.served_sources import mark_outdated_and_gone
 from course_work.services.search_index import SearchIndex
 from course_work.services.usage import tokens_today
+from course_work.services.usage_limits import USAGE_LIMITS
 from course_work.settings_for_tests import SettingsForTests
 
 router = APIRouter(prefix="/chat", tags=["chat"])
@@ -193,31 +194,34 @@ async def delete_chat_session(
 
 
 @router.get("/limits", response_model=ChatLimits)
-async def read_chat_limits(_: User = Depends(get_current_user)) -> ChatLimits:
-    """The limits the question box keeps to, as the installation sets them."""
-    return ChatLimits(question_max_chars=get_settings().question_max_chars)
+async def read_chat_limits(
+    _: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)
+) -> ChatLimits:
+    """The limits the question box keeps to, as a system administrator set them."""
+    return ChatLimits(question_max_chars=(await ASSISTANT.get(db))["question_max_chars"])
 
 
 async def _past_a_limit(db: AsyncSession, user: User, hub_id: uuid.UUID, question: str, now: datetime) -> JSONResponse | None:
     """The refusal of `question` by the first limit it is past, length, questions per minute, the person's tokens
     today, then the hub's, recorded as a `limit_refused` event of the person in the hub; None when it is past none,
     and then it counts towards the person's questions per minute."""
-    settings = get_settings()
+    longest = (await ASSISTANT.get(db))["question_max_chars"]
+    usage = await USAGE_LIMITS.get(db)
     # The person's questions of the last 60 s, keyed by the person and not the address: people behind one address each
     # get theirs. A refused question is not counted. Kept by the limiter's clock.
-    per_minute = parse_limit(f"{settings.questions_per_minute}/minute")
+    per_minute = parse_limit(f"{usage['questions_per_minute']}/minute")
     keys = (Limit.question_rate.value, str(user.id))
     # The daily limits open again at the next UTC midnight.
     next_day = utc_day(now)[1]
-    if len(question) > settings.question_max_chars:
-        limit, given = Limit.question_length, {"longest": settings.question_max_chars, "length": len(question)}
+    if len(question) > longest:
+        limit, given = Limit.question_length, {"longest": longest, "length": len(question)}
     elif not questions_limiter.test(per_minute, *keys):
         oldest_ends_at, _ = questions_limiter.get_window_stats(per_minute, *keys)
         retry_at = datetime.fromtimestamp(oldest_ends_at, UTC)
         limit, given = Limit.question_rate, {"retry_at": retry_at, "now": datetime.now(UTC), "questions": per_minute.amount}
-    elif await tokens_today(db, now, asker_id=user.id) >= settings.user_daily_tokens:
+    elif await tokens_today(db, now, asker_id=user.id) >= usage["user_daily_tokens"]:
         limit, given = Limit.user_daily_tokens, {"retry_at": next_day, "now": now}
-    elif await tokens_today(db, now, hub_id=hub_id) >= settings.hub_daily_tokens:
+    elif await tokens_today(db, now, hub_id=hub_id) >= usage["hub_daily_tokens"]:
         limit, given = Limit.hub_daily_tokens, {"retry_at": next_day, "now": now}
     else:
         questions_limiter.hit(per_minute, *keys)

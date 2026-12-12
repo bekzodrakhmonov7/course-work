@@ -125,6 +125,10 @@ class Provider:
     models: tuple[Model, ...]
     key: str | None = field(default=None, repr=False)
     encrypted_key: str | None = field(default=None, repr=False)
+    # The prompt's token budget an answering model is built to hold, with room for its answer, where the provider must
+    # be told (an Ollama model): the wiki-wide one in force, given by the module that gives a model; the default
+    # budget when None. Not registered.
+    prompt_max_tokens: int | None = None
 
     @property
     def has_key(self) -> bool:

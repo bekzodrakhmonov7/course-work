@@ -43,6 +43,8 @@ import type {
   SessionTimes,
   AttachmentLimits,
   IndexingSettings,
+  AssistantSettings,
+  UsageLimits,
   Me,
   MyHubRole,
   NeedsAttentionEntry,
@@ -324,6 +326,18 @@ export interface ApiClient {
     get(): Promise<IndexingSettings>;
     /** Sets them; the passage size for versions indexed from now on. Resolves with the settings as they are now. */
     set(settings: IndexingSettings): Promise<IndexingSettings>;
+  };
+  assistant: {
+    /** What the assistant is given and waits for, for system administrators only. */
+    get(): Promise<AssistantSettings>;
+    /** Sets them all, for questions from now on. Resolves with them as they are now. */
+    set(settings: AssistantSettings): Promise<AssistantSettings>;
+  };
+  usageLimits: {
+    /** The questions per minute and the daily token quotas, for system administrators only. */
+    get(): Promise<UsageLimits>;
+    /** Sets them all, for questions from now on. Resolves with them as they are now. */
+    set(limits: UsageLimits): Promise<UsageLimits>;
   };
   securityEvents: {
     /** The security events, newest first, 50 a page, filtered; for system administrators only. */
@@ -682,6 +696,14 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
       get: () => request<IndexingSettings>("/admin/indexing-settings"),
       set: (settings) =>
         request<IndexingSettings>("/admin/indexing-settings", { method: "PUT", body: json(settings) }),
+    },
+    assistant: {
+      get: () => request<AssistantSettings>("/admin/assistant"),
+      set: (settings) => request<AssistantSettings>("/admin/assistant", { method: "PUT", body: json(settings) }),
+    },
+    usageLimits: {
+      get: () => request<UsageLimits>("/admin/usage-limits"),
+      set: (limits) => request<UsageLimits>("/admin/usage-limits", { method: "PUT", body: json(limits) }),
     },
     securityEvents: {
       list: (filters = {}) => {

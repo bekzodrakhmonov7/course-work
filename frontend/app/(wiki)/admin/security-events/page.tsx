@@ -65,6 +65,8 @@ const TYPES: Record<SecurityEventType, string> = {
   session_times_set: "Session times set",
   attachment_limits_set: "Attachment limits set",
   indexing_settings_set: "Indexing settings set",
+  assistant_set: "Assistant settings set",
+  usage_limits_set: "Usage limits set",
   question_records_viewed: "Question records viewed",
   question_records_exported: "Question records exported",
   gap_report_viewed: "Gap report viewed",
