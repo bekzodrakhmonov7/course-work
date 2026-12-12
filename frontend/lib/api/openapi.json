@@ -1882,7 +1882,7 @@
           "admin"
         ],
         "summary": "Indexing Overview",
-        "description": "The indexing overview: for every hub, in the order of the hub directory, how many versions wait, how many\nare delayed and why, how far a rebuild has come, whether the hub is without its embedding model, and how many\nversions wait for it.\nNumbers and causes only, nothing of a hub's content (ADR 0008); and whether a version has been delayed for longer\nthan the installation's setting since its save.",
+        "description": "The indexing overview: for every hub, in the order of the hub directory, how many versions wait, how many\nare delayed and why, how far a rebuild has come, whether the hub is without its embedding model, and how many\nversions wait for it.\nNumbers and causes only, nothing of a hub's content (ADR 0008); and whether a version has been delayed for longer\nthan the wiki-wide setting since its save.",
         "operationId": "indexing_overview_admin_indexing_get",
         "responses": {
           "200": {
@@ -2543,6 +2543,128 @@
         }
       }
     },
+    "/admin/default-models/{purpose}": {
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Name Default Model",
+        "description": "Name the installation's default answering or embedding model, an on-premises model of that purpose; anything\nelse is refused with 422. Hubs that follow the default answering model answer by the new one from their next\nquestion; a hub that chose one by name keeps it. Every hub keeps the embedding model it was created with, and only\nhubs created afterwards start with the new default; nothing is rebuilt. A security event. The registry as listed.",
+        "operationId": "name_default_model_admin_default_models__purpose__put",
+        "parameters": [
+          {
+            "name": "purpose",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "enum": [
+                "answering",
+                "embedding"
+              ],
+              "type": "string",
+              "title": "Purpose"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelChoice"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ProviderPublic"
+                  },
+                  "title": "Response Name Default Model Admin Default Models  Purpose  Put"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/limits/{which}": {
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Set Model Limit",
+        "description": "Set the relevance limit or the checking limit, a number from 0 to 1. The reranking and checking models are\notherwise the operator's. It holds from the next question, the relevance limit for the first question of a chat\nsession. A security event. The registry as listed.",
+        "operationId": "set_model_limit_admin_limits__which__put",
+        "parameters": [
+          {
+            "name": "which",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "enum": [
+                "relevance",
+                "checking"
+              ],
+              "type": "string",
+              "title": "Which"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LimitChange"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ProviderPublic"
+                  },
+                  "title": "Response Set Model Limit Admin Limits  Which  Put"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/admin/period-of-restoring": {
       "get": {
         "tags": [
@@ -2774,6 +2896,502 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/SessionTimesPublic"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/attachment-limits": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Read Attachment Limits",
+        "description": "The largest attachment and the largest an Office file may unpack to, in MB.",
+        "operationId": "read_attachment_limits_admin_attachment_limits_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttachmentLimitsPublic"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Change Attachment Limits",
+        "description": "Sets the largest attachment (1 to 1024 MB) and the largest an Office file may unpack to (1 to 4096 MB).\n\nThey apply to uploads from now on: an attachment already uploaded stays as it is.",
+        "operationId": "change_attachment_limits_admin_attachment_limits_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AttachmentLimitsPublic"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttachmentLimitsPublic"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/indexing-settings": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Read Indexing Settings",
+        "description": "After how many minutes a delayed version is noticed, how many versions of a hub may wait, and the passage size\nand overlap in tokens.",
+        "operationId": "read_indexing_settings_admin_indexing_settings_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IndexingSettingsPublic"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Change Indexing Settings",
+        "description": "Sets after how many minutes a delayed version is noticed (1 to 1440), how many versions of a hub may wait (1 to\n10000), and the passage size (100 to 1000 tokens) and overlap (0 to 500, smaller than the size).\n\nThe passage size and overlap apply to versions indexed from now on: passages already made stay, and nothing is\nrebuilt.",
+        "operationId": "change_indexing_settings_admin_indexing_settings_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IndexingSettingsPublic"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IndexingSettingsPublic"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/assistant": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Read Assistant Settings",
+        "description": "What the assistant is given and waits for.",
+        "operationId": "read_assistant_settings_admin_assistant_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantSettingsPublic"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Set Assistant Settings",
+        "description": "Sets what the assistant is given and waits for, each within its bounds; it holds from the next question.",
+        "operationId": "set_assistant_settings_admin_assistant_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssistantSettingsPublic"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantSettingsPublic"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/usage-limits": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Read Usage Limits",
+        "description": "The questions per minute, and a person's and a hub's daily tokens.",
+        "operationId": "read_usage_limits_admin_usage_limits_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsageLimitsPublic"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Set Usage Limits",
+        "description": "Sets the questions per minute and the daily token quotas, each within its bounds; they hold from the next\nquestion.",
+        "operationId": "set_usage_limits_admin_usage_limits_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UsageLimitsPublic"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsageLimitsPublic"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/lockout": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Read Lockout",
+        "description": "How many failed sign-ins in a row, inside which window, close sign-in for an address, for how long, and how\nmany unlock links one lockout allows.",
+        "operationId": "read_lockout_admin_lockout_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LockoutPublic"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Change Lockout",
+        "description": "Sets the lockout: 3 to 20 failed sign-ins inside 1 to 1440 minutes close sign-in for 1 to 1440 minutes, with 1\nto 10 unlock links. A lockout already started keeps its end.",
+        "operationId": "change_lockout_admin_lockout_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LockoutPublic"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LockoutPublic"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/password-rule": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Read Password Rule",
+        "description": "The shortest and the longest password that may be set, in characters.",
+        "operationId": "read_password_rule_admin_password_rule_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasswordRulePublic"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Change Password Rule",
+        "description": "Sets the shortest (8 to 64 characters) and the longest (64 to 1024) password that may be set. They apply when a\npassword is set from now on: a password set before keeps signing in.",
+        "operationId": "change_password_rule_admin_password_rule_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasswordRulePublic"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasswordRulePublic"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/request-limit": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Read Request Limit",
+        "description": "How many requests one network address may send a minute.",
+        "operationId": "read_request_limit_admin_request_limit_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestLimitPublic"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Change Request Limit",
+        "description": "Sets how many requests one network address may send a minute, 10 to 10000; it holds from the next request.",
+        "operationId": "change_request_limit_admin_request_limit_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RequestLimitPublic"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestLimitPublic"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/link-interval": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Read Link Interval",
+        "description": "The shortest time, in minutes, between two reset links or two unlock links emailed to one user.",
+        "operationId": "read_link_interval_admin_link_interval_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinkIntervalPublic"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Change Link Interval",
+        "description": "Sets the shortest time between two reset links or two unlock links emailed to one user, 1 to 60 minutes.",
+        "operationId": "change_link_interval_admin_link_interval_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LinkIntervalPublic"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinkIntervalPublic"
                 }
               }
             }
@@ -3461,7 +4079,7 @@
           "chat"
         ],
         "summary": "Read Chat Limits",
-        "description": "The limits the question box keeps to, as the installation sets them.",
+        "description": "The limits the question box keeps to, as a system administrator set them.",
         "operationId": "read_chat_limits_chat_limits_get",
         "responses": {
           "200": {
@@ -4207,6 +4825,90 @@
         }
       }
     },
+    "/admin/mail": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Read Mail Settings",
+        "description": "The mail server in force; of its password only whether one is set.",
+        "operationId": "read_mail_settings_admin_mail_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MailSettingsPublic"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Change Mail Settings",
+        "description": "Sets the mail server, from the next mail sent. The password is set when given, cleared when given as null, and\nkept when left out.",
+        "operationId": "change_mail_settings_admin_mail_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MailSettingsChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MailSettingsPublic"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/mail/test-mail": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Send Test Mail",
+        "description": "Sends a test mail to the caller's own address through the mail server in force, and answers whether the server\ntook it or the error it gave.",
+        "operationId": "send_test_mail_admin_mail_test_mail_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MailTestOutcome"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/health": {
       "get": {
         "tags": [
@@ -4339,6 +5041,80 @@
         ],
         "title": "AnsweringModel",
         "description": "A hub's answering model, named as the model in use: whether the hub follows the installation's default, which\na change of the configuration's default then changes, or chose it by name, which stays."
+      },
+      "AssistantSettingsPublic": {
+        "properties": {
+          "chat_exchanges_sent": {
+            "type": "integer",
+            "maximum": 20.0,
+            "minimum": 0.0,
+            "title": "Chat Exchanges Sent"
+          },
+          "sentences_given": {
+            "type": "integer",
+            "maximum": 50.0,
+            "minimum": 1.0,
+            "title": "Sentences Given"
+          },
+          "prompt_max_tokens": {
+            "type": "integer",
+            "maximum": 200000.0,
+            "minimum": 1000.0,
+            "title": "Prompt Max Tokens"
+          },
+          "question_max_chars": {
+            "type": "integer",
+            "maximum": 20000.0,
+            "minimum": 100.0,
+            "title": "Question Max Chars"
+          },
+          "answer_first_token_wait_seconds": {
+            "type": "integer",
+            "maximum": 600.0,
+            "minimum": 5.0,
+            "title": "Answer First Token Wait Seconds"
+          },
+          "answer_between_tokens_wait_seconds": {
+            "type": "integer",
+            "maximum": 300.0,
+            "minimum": 5.0,
+            "title": "Answer Between Tokens Wait Seconds"
+          }
+        },
+        "type": "object",
+        "required": [
+          "chat_exchanges_sent",
+          "sentences_given",
+          "prompt_max_tokens",
+          "question_max_chars",
+          "answer_first_token_wait_seconds",
+          "answer_between_tokens_wait_seconds"
+        ],
+        "title": "AssistantSettingsPublic",
+        "description": "What the assistant is given and waits for, as system administrators read and set them; each within its\nbounds."
+      },
+      "AttachmentLimitsPublic": {
+        "properties": {
+          "largest_attachment_mb": {
+            "type": "integer",
+            "maximum": 1024.0,
+            "minimum": 1.0,
+            "title": "Largest Attachment Mb"
+          },
+          "largest_unpacked_attachment_mb": {
+            "type": "integer",
+            "maximum": 4096.0,
+            "minimum": 1.0,
+            "title": "Largest Unpacked Attachment Mb"
+          }
+        },
+        "type": "object",
+        "required": [
+          "largest_attachment_mb",
+          "largest_unpacked_attachment_mb"
+        ],
+        "title": "AttachmentLimitsPublic",
+        "description": "The sizes no attachment uploaded from now on may exceed, as system administrators read and set them: the largest\nattachment 1 to 1024 whole MB, the largest an Office file may unpack to 1 to 4096."
       },
       "AttachmentPublic": {
         "properties": {
@@ -6122,6 +6898,43 @@
         ],
         "title": "IndexingRebuildProgress"
       },
+      "IndexingSettingsPublic": {
+        "properties": {
+          "delay_notice_minutes": {
+            "type": "integer",
+            "maximum": 1440.0,
+            "minimum": 1.0,
+            "title": "Delay Notice Minutes"
+          },
+          "most_waiting_versions": {
+            "type": "integer",
+            "maximum": 10000.0,
+            "minimum": 1.0,
+            "title": "Most Waiting Versions"
+          },
+          "passage_size_tokens": {
+            "type": "integer",
+            "maximum": 1000.0,
+            "minimum": 100.0,
+            "title": "Passage Size Tokens"
+          },
+          "passage_overlap_tokens": {
+            "type": "integer",
+            "maximum": 500.0,
+            "minimum": 0.0,
+            "title": "Passage Overlap Tokens"
+          }
+        },
+        "type": "object",
+        "required": [
+          "delay_notice_minutes",
+          "most_waiting_versions",
+          "passage_size_tokens",
+          "passage_overlap_tokens"
+        ],
+        "title": "IndexingSettingsPublic",
+        "description": "How indexing is tuned, as system administrators read and set it: after how many minutes a delayed version is\nnoticed (1 to 1440), how many versions of a hub may wait (1 to 10000), and the passage size (100 to 1000 tokens) and\noverlap (0 to 500 tokens, smaller than the size)."
+      },
       "InvitationAccept": {
         "properties": {
           "token": {
@@ -6273,6 +7086,39 @@
         ],
         "title": "InvitationStatus"
       },
+      "LimitChange": {
+        "properties": {
+          "limit": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Limit"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "limit"
+        ],
+        "title": "LimitChange",
+        "description": "The relevance limit or the checking limit as a system administrator sets it: a number from 0 to 1, and nothing\nelse of the reranking or checking model, which are the operator's."
+      },
+      "LinkIntervalPublic": {
+        "properties": {
+          "minutes": {
+            "type": "integer",
+            "maximum": 60.0,
+            "minimum": 1.0,
+            "title": "Minutes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "minutes"
+        ],
+        "title": "LinkIntervalPublic",
+        "description": "The shortest time between two emailed links of a kind to one user, as system administrators read and set it:\n1 to 60 whole minutes."
+      },
       "LinkLifetimesPublic": {
         "properties": {
           "invitation_hours": {
@@ -6295,6 +7141,197 @@
         ],
         "title": "LinkLifetimesPublic",
         "description": "How long an emailed link works, as system administrators read and set them: an invitation link 1 to 720 whole\nhours, a reset link 1 to 24."
+      },
+      "LockoutPublic": {
+        "properties": {
+          "failed_sign_ins": {
+            "type": "integer",
+            "maximum": 20.0,
+            "minimum": 3.0,
+            "title": "Failed Sign Ins"
+          },
+          "window_minutes": {
+            "type": "integer",
+            "maximum": 1440.0,
+            "minimum": 1.0,
+            "title": "Window Minutes"
+          },
+          "lockout_minutes": {
+            "type": "integer",
+            "maximum": 1440.0,
+            "minimum": 1.0,
+            "title": "Lockout Minutes"
+          },
+          "unlock_links_per_lockout": {
+            "type": "integer",
+            "maximum": 10.0,
+            "minimum": 1.0,
+            "title": "Unlock Links Per Lockout"
+          }
+        },
+        "type": "object",
+        "required": [
+          "failed_sign_ins",
+          "window_minutes",
+          "lockout_minutes",
+          "unlock_links_per_lockout"
+        ],
+        "title": "LockoutPublic",
+        "description": "The lockout as system administrators read and set it: 3 to 20 failed sign-ins in a row inside a window of 1 to\n1440 minutes close sign-in for 1 to 1440 minutes, and one lockout allows 1 to 10 unlock links."
+      },
+      "MailSettingsChange": {
+        "properties": {
+          "host": {
+            "type": "string",
+            "maxLength": 253,
+            "minLength": 1,
+            "title": "Host"
+          },
+          "port": {
+            "type": "integer",
+            "maximum": 65535.0,
+            "minimum": 1.0,
+            "title": "Port"
+          },
+          "tls": {
+            "$ref": "#/components/schemas/MailTls"
+          },
+          "username": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 254,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Username"
+          },
+          "password": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password"
+          },
+          "timeout_seconds": {
+            "type": "integer",
+            "maximum": 300.0,
+            "minimum": 1.0,
+            "title": "Timeout Seconds"
+          },
+          "sender": {
+            "type": "string",
+            "maxLength": 320,
+            "minLength": 3,
+            "title": "Sender"
+          }
+        },
+        "type": "object",
+        "required": [
+          "host",
+          "port",
+          "tls",
+          "username",
+          "timeout_seconds",
+          "sender"
+        ],
+        "title": "MailSettingsChange",
+        "description": "A change of the mail settings: every one but the password, which is given to set it, given as null to clear it,\nand left out to keep it."
+      },
+      "MailSettingsPublic": {
+        "properties": {
+          "host": {
+            "type": "string",
+            "title": "Host"
+          },
+          "port": {
+            "type": "integer",
+            "title": "Port"
+          },
+          "tls": {
+            "$ref": "#/components/schemas/MailTls"
+          },
+          "username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Username"
+          },
+          "password_set": {
+            "type": "boolean",
+            "title": "Password Set"
+          },
+          "timeout_seconds": {
+            "type": "integer",
+            "title": "Timeout Seconds"
+          },
+          "sender": {
+            "type": "string",
+            "title": "Sender"
+          }
+        },
+        "type": "object",
+        "required": [
+          "host",
+          "port",
+          "tls",
+          "username",
+          "password_set",
+          "timeout_seconds",
+          "sender"
+        ],
+        "title": "MailSettingsPublic",
+        "description": "The mail server the wiki sends through, as system administrators read it: never the password, only whether one\nis set."
+      },
+      "MailTestOutcome": {
+        "properties": {
+          "sent": {
+            "type": "boolean",
+            "title": "Sent"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          }
+        },
+        "type": "object",
+        "required": [
+          "sent",
+          "error"
+        ],
+        "title": "MailTestOutcome",
+        "description": "Whether the mail server took the test mail, and if not, the error it gave."
+      },
+      "MailTls": {
+        "type": "string",
+        "enum": [
+          "none",
+          "starttls",
+          "tls"
+        ],
+        "title": "MailTls",
+        "description": "How the wiki's connection to the mail server is encrypted: \"none\" sends in the clear, \"starttls\" upgrades the\nconnection after connecting (usually port 587), \"tls\" connects encrypted (usually port 465)."
       },
       "Me": {
         "properties": {
@@ -7013,6 +8050,29 @@
         ],
         "title": "PasswordResetRequest",
         "description": "What the \"forgot password\" form sends."
+      },
+      "PasswordRulePublic": {
+        "properties": {
+          "shortest": {
+            "type": "integer",
+            "maximum": 64.0,
+            "minimum": 8.0,
+            "title": "Shortest"
+          },
+          "longest": {
+            "type": "integer",
+            "maximum": 1024.0,
+            "minimum": 64.0,
+            "title": "Longest"
+          }
+        },
+        "type": "object",
+        "required": [
+          "shortest",
+          "longest"
+        ],
+        "title": "PasswordRulePublic",
+        "description": "The password lengths as system administrators read and set them: the shortest 8 to 64 characters, the longest\n64 to 1024."
       },
       "PeriodOfRestoringPublic": {
         "properties": {
@@ -7832,6 +8892,22 @@
         "title": "RemovedSentence",
         "description": "A sentence of an answer a question record keeps as removed: its text without its quote numbers, the quotes it\nnamed, why it was removed (\"number\": the number rule; \"checking\": the checking model; \"unchecked\": the checking\nmodel could not be reached) and the checking model's entailment probability, None but for \"checking\"."
       },
+      "RequestLimitPublic": {
+        "properties": {
+          "per_minute": {
+            "type": "integer",
+            "maximum": 10000.0,
+            "minimum": 10.0,
+            "title": "Per Minute"
+          }
+        },
+        "type": "object",
+        "required": [
+          "per_minute"
+        ],
+        "title": "RequestLimitPublic",
+        "description": "The requests one network address may send a minute, as system administrators read and set it: 10 to 10000."
+      },
       "SecurityEventActor": {
         "properties": {
           "id": {
@@ -8029,6 +9105,8 @@
           "provider_removed",
           "model_added",
           "model_removed",
+          "default_model_set",
+          "model_limit_set",
           "provider_error",
           "sign_in_succeeded",
           "sign_in_failed",
@@ -8070,6 +9148,16 @@
           "question_records_period_set",
           "link_lifetimes_set",
           "session_times_set",
+          "attachment_limits_set",
+          "indexing_settings_set",
+          "assistant_set",
+          "usage_limits_set",
+          "lockout_set",
+          "password_rule_set",
+          "request_limit_set",
+          "link_interval_set",
+          "mail_settings_set",
+          "test_mail_sent",
           "question_records_viewed",
           "question_records_exported",
           "gap_report_viewed",
@@ -8490,6 +9578,36 @@
         ],
         "title": "Usage",
         "description": "Usage for system administrators: numbers and names only, no text taken from a record (FR-21)."
+      },
+      "UsageLimitsPublic": {
+        "properties": {
+          "questions_per_minute": {
+            "type": "integer",
+            "maximum": 600.0,
+            "minimum": 1.0,
+            "title": "Questions Per Minute"
+          },
+          "user_daily_tokens": {
+            "type": "integer",
+            "maximum": 100000000.0,
+            "minimum": 1000.0,
+            "title": "User Daily Tokens"
+          },
+          "hub_daily_tokens": {
+            "type": "integer",
+            "maximum": 1000000000.0,
+            "minimum": 1000.0,
+            "title": "Hub Daily Tokens"
+          }
+        },
+        "type": "object",
+        "required": [
+          "questions_per_minute",
+          "user_daily_tokens",
+          "hub_daily_tokens"
+        ],
+        "title": "UsageLimitsPublic",
+        "description": "How much the assistant may be used, as system administrators read and set them; each within its bounds."
       },
       "UsageToday": {
         "properties": {
