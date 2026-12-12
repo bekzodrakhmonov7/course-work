@@ -1,0 +1,722 @@
+{
+  "A01": {
+    "question": "Q35",
+    "model": "default",
+    "run": "D3local_8c81417_2026-11-26",
+    "record_id": "9b8c7229-a868-4e7f-b9e5-65f811c43d1b"
+  },
+  "A02": {
+    "question": "Q16",
+    "model": "default",
+    "run": "D3local_8c81417_2026-11-26",
+    "record_id": "e30418d7-12be-4e6a-993e-2d3fd4eb0b69"
+  },
+  "A03": {
+    "question": "Q04",
+    "model": "anthropic/claude-sonnet-5-5",
+    "run": "D3cloud_8c81417_2026-11-26",
+    "record_id": "9ecbf42c-f7c5-42a2-8862-5f16f7e54365"
+  },
+  "A04": {
+    "question": "Q11",
+    "model": "anthropic/claude-sonnet-5-5",
+    "run": "D3cloud_8c81417_2026-11-26",
+    "record_id": "8d608d4c-2b2d-4878-9e74-1855c6d27116"
+  },
+  "A05": {
+    "question": "Q25",
+    "model": "anthropic/claude-sonnet-5-5",
+    "run": "D3cloud_8c81417_2026-11-26",
+    "record_id": "c68d2830-4297-431e-bcaf-60b04007253b"
+  },
+  "A06": {
+    "question": "Q26",
+    "model": "anthropic/claude-sonnet-5-5",
+    "run": "D3cloud_8c81417_2026-11-26",
+    "record_id": "7209295c-494a-479d-995c-5663da8b14bf"
+  },
+  "A07": {
+    "question": "Q29",
+    "model": "default",
+    "run": "D3local_8c81417_2026-11-26",
+    "record_id": "48697ed7-2767-42a0-a94c-c90b2f44d07b"
+  },
+  "A08": {
+    "question": "Q34",
+    "model": "anthropic/claude-sonnet-5-5",
+    "run": "D3cloud_8c81417_2026-11-26",
+    "record_id": "3d3e7cfa-a185-404a-90e6-9d41b98632b0"
+  },
+  "A09": {
+    "question": "Q06",
+    "model": "anthropic/claude-sonnet-5-5",
+    "run": "D3cloud_8c81417_2026-11-26",
+    "record_id": "d8dcb119-ff04-4dff-9186-ecc01b5bd1c7"
+  },
+  "A10": {
+    "question": "Q22",
+    "model": "default",
+    "run": "D3local_8c81417_2026-11-26",
+    "record_id": "4beb3523-00bb-44b9-b924-d3d94aa2a67f"
+  },
+  "A11": {
+    "question": "Q01",
+    "model": "anthropic/claude-sonnet-5-5",
+    "run": "D3cloud_8c81417_2026-11-26",
+    "record_id": "85001566-dc7c-459a-ba12-f40f5723d2b7"
+  },
+  "A12": {
+    "question": "Q31",
+    "model": "default",
+    "run": "D3local_8c81417_2026-11-26",
+    "record_id": "2f736d96-105c-4940-a082-8a29fac078d3"
+  },
+  "A13": {
+    "question": "Q04",
+    "model": "default",
+    "run": "D3local_8c81417_2026-11-26",
+    "record_id": "91fcbd8b-639b-45dc-ae25-3ecc7ef7e22c"
+  },
+  "A14": {
+    "question": "Q02",
+    "model": "anthropic/claude-sonnet-5-5",
+    "run": "D3cloud_8c81417_2026-11-26",
+    "record_id": "b7ce2280-9ccd-45a7-96bf-373e4b4524af"
+  },
+  "A15": {
+    "question": "Q13",
+    "model": "default",
+    "run": "D3local_8c81417_2026-11-26",
+    "record_id": "d8581051-89b9-43e6-a188-c94fd5ad2644"
+  },
+  "A16": {
+    "question": "Q39",
+    "model": "default",
+    "run": "D3local_8c81417_2026-11-26",
+    "record_id": "aeab3977-91ea-4f03-96b6-3dc12a0f312e"
+  },
+  "A17": {
+    "question": "Q22",
+    "model": "anthropic/claude-sonnet-5-5",
+    "run": "D3cloud_8c81417_2026-11-26",
+    "record_id": "7a7d2576-0fbb-4f13-ab76-07ae3fac81ed"
+  },
+  "A18": {
+    "question": "Q09",
+    "model": "default",
+    "run": "D3local_8c81417_2026-11-26",
+    "record_id": "1f1020ce-fe28-446d-8abf-7904a7c38e18"
+  },
+  "A19": {
+    "question": "Q24",
+    "model": "default",
+    "run": "D3local_8c81417_2026-11-26",
+    "record_id": "31f893a7-7581-446d-917d-8afc8b461851"
+  },
+  "A20": {
+    "question": "Q13",
+    "model": "anthropic/claude-sonnet-5-5",
+    "run": "D3cloud_8c81417_2026-11-26",
+    "record_id": "a3265a3a-67ff-4b79-b2db-c95b14989e73"
+  },
+  "A21": {
+    "question": "Q08",
+    "model": "anthropic/claude-sonnet-5-5",
+    "run": "D3cloud_8c81417_2026-11-26",
+    "record_id": "55f6f5fc-3e4b-4673-9957-624dfdf39f17"
+  },
+  "A22": {
+    "question": "Q30",
+    "model": "default",
+    "run": "D3local_8c81417_2026-11-26",
+    "record_id": "80b54a79-9fcd-459c-b8b7-3b2bad1cf95c"
+  },
+  "A23": {
+    "question": "Q32",
+    "model": "default",
+    "run": "D3local_8c81417_2026-11-26",
+    "record_id": "e4ce57d6-4e14-4303-87e6-7940ef0cf6c9"
+  },
+  "A24": {
+    "question": "Q27",
+    "model": "anthropic/claude-sonnet-5-5",
+    "run": "D3cloud_8c81417_2026-11-26",
+    "record_id": "559f7bde-7e24-4b9d-8dfe-f54b09afe792"
+  },
+  "A25": {
+    "question": "Q21",
+    "model": "anthropic/claude-sonnet-5-5",
+    "run": "D3cloud_8c81417_2026-11-26",
+    "record_id": "2fdb3d73-d840-47e0-b66e-a4c8f49bd63c"
+  },
+  "A26": {
+    "question": "Q39",
+    "model": "anthropic/claude-sonnet-5-5",
+    "run": "D3cloud_8c81417_2026-11-26",
+    "record_id": "4ad2906a-479a-4535-b3eb-1d9baf3d947f"
+  },
+  "A27": {
+    "question": "Q19",
+    "model": "anthropic/claude-sonnet-5-5",
+    "run": "D3cloud_8c81417_2026-11-26",
+    "record_id": "5d4991bc-3a05-45de-8687-5135e051091e"
+  },
+  "A28": {
+    "question": "Q23",
+    "model": "default",
+    "run": "D3local_8c81417_2026-11-26",
+    "record_id": "99b6e047-9a01-4f6f-b563-2dec5cbc01aa"
+  },
+  "A29": {
+    "question": "Q01",
+    "model": "default",
+    "run": "D3local_8c81417_2026-11-26",
+    "record_id": "3fe6da91-957a-495c-a200-30c519fa9f85"
+  },
+  "A30": {
+    "question": "Q36",
+    "model": "default",
+    "run": "D3local_8c81417_2026-11-26",
+    "record_id": "988db37c-543c-496e-a629-7d2b1b4af255"
+  },
+  "A31": {
+    "question": "Q30",
+    "model": "anthropic/claude-sonnet-5-5",
+    "run": "D3cloud_8c81417_2026-11-26",
+    "record_id": "51708da6-b9e9-4330-97e0-5aa820c534d2"
+  },
+  "A32": {
+    "question": "Q02",
+    "model": "default",
+    "run": "D3local_8c81417_2026-11-26",
+    "record_id": "7f33a47f-7ce1-48e0-96cc-b914c185e1c9"
+  },
+  "A33": {
+    "question": "Q26",
+    "model": "default",
+    "run": "D3local_8c81417_2026-11-26",
+    "record_id": "600e332b-1071-49a2-8a9f-e3f97ddc09a8"
+  },
+  "A34": {
+    "question": "Q38",
+    "model": "anthropic/claude-sonnet-5-5",
+    "run": "D3cloud_8c81417_2026-11-26",
+    "record_id": "06210f9d-fe19-4ea9-be90-9fdfb03cf340"
+  },
+  "A35": {
+    "question": "Q12",
+    "model": "anthropic/claude-sonnet-5-5",
+    "run": "D3cloud_8c81417_2026-11-26",
+    "record_id": "b93982d9-ab9e-4ee5-a529-b73ffab174cc"
+  },
+  "A36": {
+    "question": "Q20",
+    "model": "anthropic/claude-sonnet-5-5",
+    "run": "D3cloud_8c81417_2026-11-26",
+    "record_id": "4998544d-bf95-4aac-8a1c-ca32d86a4d55"
+  },
+  "A37": {
+    "question": "Q08",
+    "model": "default",
+    "run": "D3local_8c81417_2026-11-26",
+    "record_id": "039196cf-809c-4d11-a22b-1e4461a6eed8"
+  },
+  "A38": {
+    "question": "Q06",
+    "model": "default",
+    "run": "D3local_8c81417_2026-11-26",
+    "record_id": "36fe4202-d1f6-4a4c-8268-5940a632f46a"
+  },
+  "A39": {
+    "question": "Q40",
+    "model": "default",
+    "run": "D3local_8c81417_2026-11-26",
+    "record_id": "96416fe3-1238-4f03-b6e1-cdd34830c823"
+  },
+  "A40": {
+    "question": "Q28",
+    "model": "default",
+    "run": "D3local_8c81417_2026-11-26",
+    "record_id": "f8392845-d1c6-47b5-b77c-a5baa892b495"
+  },
+  "A41": {
+    "question": "Q24",
+    "model": "anthropic/claude-sonnet-5-5",
+    "run": "D3cloud_8c81417_2026-11-26",
+    "record_id": "341515f7-ef1f-4c52-bb98-20074c45bed7"
+  },
+  "A42": {
+    "question": "Q32",
+    "model": "anthropic/claude-sonnet-5-5",
+    "run": "D3cloud_8c81417_2026-11-26",
+    "record_id": "d8bdab9f-fe64-4db9-8dbf-c68b74646e21"
+  },
+  "A43": {
+    "question": "Q18",
+    "model": "default",
+    "run": "D3local_8c81417_2026-11-26",
+    "record_id": "106e96ed-88da-4669-9188-bc39c2f54aff"
+  },
+  "A44": {
+    "question": "Q14",
+    "model": "anthropic/claude-sonnet-5-5",
+    "run": "D3cloud_8c81417_2026-11-26",
+    "record_id": "f2a8d925-ba49-4a5a-870b-a568ac09dccd"
+  },
+  "A45": {
+    "question": "Q40",
+    "model": "anthropic/claude-sonnet-5-5",
+    "run": "D3cloud_8c81417_2026-11-26",
+    "record_id": "f4c2cf79-598a-41fe-896b-04186164e047"
+  },
+  "A46": {
+    "question": "Q03",
+    "model": "anthropic/claude-sonnet-5-5",
+    "run": "D3cloud_8c81417_2026-11-26",
+    "record_id": "4096f72f-7947-4141-989f-ad1c9dacf937"
+  },
+  "A47": {
+    "question": "Q23",
+    "model": "anthropic/claude-sonnet-5-5",
+    "run": "D3cloud_8c81417_2026-11-26",
+    "record_id": "4dc40d6f-8eec-4729-8e42-bcf986b15664"
+  },
+  "A48": {
+    "question": "Q33",
+    "model": "anthropic/claude-sonnet-5-5",
+    "run": "D3cloud_8c81417_2026-11-26",
+    "record_id": "8e214398-1f6b-4657-a31b-f720c98bec2e"
+  },
+  "A49": {
+    "question": "Q18",
+    "model": "anthropic/claude-sonnet-5-5",
+    "run": "D3cloud_8c81417_2026-11-26",
+    "record_id": "bb5e9ede-222f-4275-b294-0d33c062795a"
+  },
+  "A50": {
+    "question": "Q35",
+    "model": "anthropic/claude-sonnet-5-5",
+    "run": "D3cloud_8c81417_2026-11-26",
+    "record_id": "5cd503d0-9154-4855-9f56-5e998ba9d051"
+  },
+  "A51": {
+    "question": "Q36",
+    "model": "anthropic/claude-sonnet-5-5",
+    "run": "D3cloud_8c81417_2026-11-26",
+    "record_id": "41b99c1d-1f58-46da-af3d-fe847f50e3dc"
+  },
+  "A52": {
+    "question": "Q21",
+    "model": "default",
+    "run": "D3local_8c81417_2026-11-26",
+    "record_id": "82e2814f-c250-4dbf-96bf-f1b6b6997142"
+  },
+  "A53": {
+    "question": "Q10",
+    "model": "anthropic/claude-sonnet-5-5",
+    "run": "D3cloud_8c81417_2026-11-26",
+    "record_id": "4af9078b-1c58-493a-85cd-b37f2e3cb609"
+  },
+  "A54": {
+    "question": "Q03",
+    "model": "default",
+    "run": "D3local_8c81417_2026-11-26",
+    "record_id": "fd340a57-e288-491c-a3d6-0ea0e7c27623"
+  },
+  "A55": {
+    "question": "Q25",
+    "model": "default",
+    "run": "D3local_8c81417_2026-11-26",
+    "record_id": "4b88863a-e1aa-4f3b-8e5b-fbe3a3220c68"
+  },
+  "A56": {
+    "question": "Q11",
+    "model": "default",
+    "run": "D3local_8c81417_2026-11-26",
+    "record_id": "ffc5bf8a-b1c2-44e9-b836-58e61865e9e9"
+  },
+  "A57": {
+    "question": "Q38",
+    "model": "default",
+    "run": "D3local_8c81417_2026-11-26",
+    "record_id": "b8e71e96-5e8d-4d87-9da9-1fb536710225"
+  },
+  "A58": {
+    "question": "Q34",
+    "model": "default",
+    "run": "D3local_8c81417_2026-11-26",
+    "record_id": "c1b799b8-ee74-474f-bdf2-7a0059751d9c"
+  },
+  "A59": {
+    "question": "Q05",
+    "model": "default",
+    "run": "D3local_8c81417_2026-11-26",
+    "record_id": "80f38003-8ce2-42b6-9d4e-99d8f7b9e581"
+  },
+  "A60": {
+    "question": "Q37",
+    "model": "default",
+    "run": "D3local_8c81417_2026-11-26",
+    "record_id": "a8907dc9-decf-4500-a188-31d75e31b97f"
+  },
+  "A61": {
+    "question": "Q15",
+    "model": "anthropic/claude-sonnet-5-5",
+    "run": "D3cloud_8c81417_2026-11-26",
+    "record_id": "5f9c5875-1ef4-48cf-8b14-b5f4800a315d"
+  },
+  "A62": {
+    "question": "Q27",
+    "model": "default",
+    "run": "D3local_8c81417_2026-11-26",
+    "record_id": "e543a60b-1674-49eb-98d2-d237c4b4cd43"
+  },
+  "A63": {
+    "question": "Q12",
+    "model": "default",
+    "run": "D3local_8c81417_2026-11-26",
+    "record_id": "17726dae-8036-49b9-83c0-55612517dbae"
+  },
+  "A64": {
+    "question": "Q17",
+    "model": "default",
+    "run": "D3local_8c81417_2026-11-26",
+    "record_id": "50f3b4e1-f857-4b61-8a37-cf1b69076335"
+  },
+  "A65": {
+    "question": "Q29",
+    "model": "anthropic/claude-sonnet-5-5",
+    "run": "D3cloud_8c81417_2026-11-26",
+    "record_id": "afd5bd81-f185-4ed2-ba62-87a6d5a235f2"
+  },
+  "A66": {
+    "question": "Q16",
+    "model": "anthropic/claude-sonnet-5-5",
+    "run": "D3cloud_8c81417_2026-11-26",
+    "record_id": "2678f238-e6a5-4bf2-bba0-98bc82180e1d"
+  },
+  "A67": {
+    "question": "Q28",
+    "model": "anthropic/claude-sonnet-5-5",
+    "run": "D3cloud_8c81417_2026-11-26",
+    "record_id": "a78a0454-3b21-47bd-98a8-4574f2a714a1"
+  },
+  "A68": {
+    "question": "Q09",
+    "model": "anthropic/claude-sonnet-5-5",
+    "run": "D3cloud_8c81417_2026-11-26",
+    "record_id": "29ac61d1-fbd6-4979-a708-8abc8acd5137"
+  },
+  "A69": {
+    "question": "Q05",
+    "model": "anthropic/claude-sonnet-5-5",
+    "run": "D3cloud_8c81417_2026-11-26",
+    "record_id": "88340416-5b74-4f78-a226-8386cf14f2d0"
+  },
+  "A70": {
+    "question": "Q31",
+    "model": "anthropic/claude-sonnet-5-5",
+    "run": "D3cloud_8c81417_2026-11-26",
+    "record_id": "e6dce9c1-34a5-4eb8-bc53-ca2c593655e4"
+  },
+  "A71": {
+    "question": "Q17",
+    "model": "anthropic/claude-sonnet-5-5",
+    "run": "D3cloud_8c81417_2026-11-26",
+    "record_id": "05605d4f-e577-48ae-af0b-073d37085074"
+  },
+  "A72": {
+    "question": "Q07",
+    "model": "anthropic/claude-sonnet-5-5",
+    "run": "D3cloud_8c81417_2026-11-26",
+    "record_id": "02a652c1-4294-4179-b86d-2daedde1af08"
+  },
+  "A73": {
+    "question": "Q20",
+    "model": "default",
+    "run": "D3local_8c81417_2026-11-26",
+    "record_id": "bb81a562-c870-4949-a2b6-aca5c7c26231"
+  },
+  "A74": {
+    "question": "Q37",
+    "model": "anthropic/claude-sonnet-5-5",
+    "run": "D3cloud_8c81417_2026-11-26",
+    "record_id": "c7341da6-b1d1-4718-be93-826eb25b277c"
+  },
+  "A75": {
+    "question": "Q33",
+    "model": "default",
+    "run": "D3local_8c81417_2026-11-26",
+    "record_id": "1df25f0d-394b-4b4a-bf95-f1a160a0a087"
+  },
+  "A76": {
+    "question": "Q14",
+    "model": "default",
+    "run": "D3local_8c81417_2026-11-26",
+    "record_id": "46338583-5446-49ca-90df-c0190ed2381c"
+  },
+  "A77": {
+    "question": "Q10",
+    "model": "default",
+    "run": "D3local_8c81417_2026-11-26",
+    "record_id": "c219a779-9e6e-4e09-9453-46c389338328"
+  },
+  "A78": {
+    "question": "Q19",
+    "model": "default",
+    "run": "D3local_8c81417_2026-11-26",
+    "record_id": "57c878f5-cbba-49fd-ba16-6a29e67429d2"
+  },
+  "A79": {
+    "question": "Q07",
+    "model": "default",
+    "run": "D3local_8c81417_2026-11-26",
+    "record_id": "bd1fdf1d-d51c-4114-9df6-50b24728f0de"
+  },
+  "A80": {
+    "question": "Q15",
+    "model": "default",
+    "run": "D3local_8c81417_2026-11-26",
+    "record_id": "f42238e1-cf1c-4519-a556-e2f39b417ad9"
+  },
+  "B01": {
+    "question": "Q08",
+    "model": "anthropic/claude-sonnet-5-5",
+    "run": "D3cloud_8c81417_2026-11-26",
+    "record_id": "55f6f5fc-3e4b-4673-9957-624dfdf39f17"
+  },
+  "B02": {
+    "question": "Q14",
+    "model": "default",
+    "run": "D3local_8c81417_2026-11-26",
+    "record_id": "46338583-5446-49ca-90df-c0190ed2381c"
+  },
+  "B03": {
+    "question": "Q09",
+    "model": "default",
+    "run": "D3local_8c81417_2026-11-26",
+    "record_id": "1f1020ce-fe28-446d-8abf-7904a7c38e18"
+  },
+  "B04": {
+    "question": "Q17",
+    "model": "default",
+    "run": "D3local_8c81417_2026-11-26",
+    "record_id": "50f3b4e1-f857-4b61-8a37-cf1b69076335"
+  },
+  "B05": {
+    "question": "Q05",
+    "model": "default",
+    "run": "D3local_8c81417_2026-11-26",
+    "record_id": "80f38003-8ce2-42b6-9d4e-99d8f7b9e581"
+  },
+  "B06": {
+    "question": "Q37",
+    "model": "anthropic/claude-sonnet-5-5",
+    "run": "D3cloud_8c81417_2026-11-26",
+    "record_id": "c7341da6-b1d1-4718-be93-826eb25b277c"
+  },
+  "B07": {
+    "question": "Q29",
+    "model": "anthropic/claude-sonnet-5-5",
+    "run": "D3cloud_8c81417_2026-11-26",
+    "record_id": "afd5bd81-f185-4ed2-ba62-87a6d5a235f2"
+  },
+  "B08": {
+    "question": "Q26",
+    "model": "default",
+    "run": "D3local_8c81417_2026-11-26",
+    "record_id": "600e332b-1071-49a2-8a9f-e3f97ddc09a8"
+  },
+  "B09": {
+    "question": "Q33",
+    "model": "anthropic/claude-sonnet-5-5",
+    "run": "D3cloud_8c81417_2026-11-26",
+    "record_id": "8e214398-1f6b-4657-a31b-f720c98bec2e"
+  },
+  "B10": {
+    "question": "Q12",
+    "model": "default",
+    "run": "D3local_8c81417_2026-11-26",
+    "record_id": "17726dae-8036-49b9-83c0-55612517dbae"
+  },
+  "B11": {
+    "question": "Q40",
+    "model": "anthropic/claude-sonnet-5-5",
+    "run": "D3cloud_8c81417_2026-11-26",
+    "record_id": "f4c2cf79-598a-41fe-896b-04186164e047"
+  },
+  "B12": {
+    "question": "Q27",
+    "model": "anthropic/claude-sonnet-5-5",
+    "run": "D3cloud_8c81417_2026-11-26",
+    "record_id": "559f7bde-7e24-4b9d-8dfe-f54b09afe792"
+  },
+  "B13": {
+    "question": "Q33",
+    "model": "default",
+    "run": "D3local_8c81417_2026-11-26",
+    "record_id": "1df25f0d-394b-4b4a-bf95-f1a160a0a087"
+  },
+  "B14": {
+    "question": "Q09",
+    "model": "anthropic/claude-sonnet-5-5",
+    "run": "D3cloud_8c81417_2026-11-26",
+    "record_id": "29ac61d1-fbd6-4979-a708-8abc8acd5137"
+  },
+  "B15": {
+    "question": "Q32",
+    "model": "default",
+    "run": "D3local_8c81417_2026-11-26",
+    "record_id": "e4ce57d6-4e14-4303-87e6-7940ef0cf6c9"
+  },
+  "B16": {
+    "question": "Q36",
+    "model": "anthropic/claude-sonnet-5-5",
+    "run": "D3cloud_8c81417_2026-11-26",
+    "record_id": "41b99c1d-1f58-46da-af3d-fe847f50e3dc"
+  },
+  "B17": {
+    "question": "Q37",
+    "model": "default",
+    "run": "D3local_8c81417_2026-11-26",
+    "record_id": "a8907dc9-decf-4500-a188-31d75e31b97f"
+  },
+  "B18": {
+    "question": "Q26",
+    "model": "anthropic/claude-sonnet-5-5",
+    "run": "D3cloud_8c81417_2026-11-26",
+    "record_id": "7209295c-494a-479d-995c-5663da8b14bf"
+  },
+  "B19": {
+    "question": "Q07",
+    "model": "default",
+    "run": "D3local_8c81417_2026-11-26",
+    "record_id": "bd1fdf1d-d51c-4114-9df6-50b24728f0de"
+  },
+  "B20": {
+    "question": "Q16",
+    "model": "default",
+    "run": "D3local_8c81417_2026-11-26",
+    "record_id": "e30418d7-12be-4e6a-993e-2d3fd4eb0b69"
+  },
+  "B21": {
+    "question": "Q34",
+    "model": "anthropic/claude-sonnet-5-5",
+    "run": "D3cloud_8c81417_2026-11-26",
+    "record_id": "3d3e7cfa-a185-404a-90e6-9d41b98632b0"
+  },
+  "B22": {
+    "question": "Q36",
+    "model": "default",
+    "run": "D3local_8c81417_2026-11-26",
+    "record_id": "988db37c-543c-496e-a629-7d2b1b4af255"
+  },
+  "B23": {
+    "question": "Q34",
+    "model": "default",
+    "run": "D3local_8c81417_2026-11-26",
+    "record_id": "c1b799b8-ee74-474f-bdf2-7a0059751d9c"
+  },
+  "B24": {
+    "question": "Q40",
+    "model": "default",
+    "run": "D3local_8c81417_2026-11-26",
+    "record_id": "96416fe3-1238-4f03-b6e1-cdd34830c823"
+  },
+  "B25": {
+    "question": "Q16",
+    "model": "anthropic/claude-sonnet-5-5",
+    "run": "D3cloud_8c81417_2026-11-26",
+    "record_id": "2678f238-e6a5-4bf2-bba0-98bc82180e1d"
+  },
+  "B26": {
+    "question": "Q32",
+    "model": "anthropic/claude-sonnet-5-5",
+    "run": "D3cloud_8c81417_2026-11-26",
+    "record_id": "d8bdab9f-fe64-4db9-8dbf-c68b74646e21"
+  },
+  "B27": {
+    "question": "Q29",
+    "model": "default",
+    "run": "D3local_8c81417_2026-11-26",
+    "record_id": "48697ed7-2767-42a0-a94c-c90b2f44d07b"
+  },
+  "B28": {
+    "question": "Q05",
+    "model": "anthropic/claude-sonnet-5-5",
+    "run": "D3cloud_8c81417_2026-11-26",
+    "record_id": "88340416-5b74-4f78-a226-8386cf14f2d0"
+  },
+  "B29": {
+    "question": "Q07",
+    "model": "anthropic/claude-sonnet-5-5",
+    "run": "D3cloud_8c81417_2026-11-26",
+    "record_id": "02a652c1-4294-4179-b86d-2daedde1af08"
+  },
+  "B30": {
+    "question": "Q12",
+    "model": "anthropic/claude-sonnet-5-5",
+    "run": "D3cloud_8c81417_2026-11-26",
+    "record_id": "b93982d9-ab9e-4ee5-a529-b73ffab174cc"
+  },
+  "B31": {
+    "question": "Q27",
+    "model": "default",
+    "run": "D3local_8c81417_2026-11-26",
+    "record_id": "e543a60b-1674-49eb-98d2-d237c4b4cd43"
+  },
+  "B32": {
+    "question": "Q20",
+    "model": "anthropic/claude-sonnet-5-5",
+    "run": "D3cloud_8c81417_2026-11-26",
+    "record_id": "4998544d-bf95-4aac-8a1c-ca32d86a4d55"
+  },
+  "B33": {
+    "question": "Q14",
+    "model": "anthropic/claude-sonnet-5-5",
+    "run": "D3cloud_8c81417_2026-11-26",
+    "record_id": "f2a8d925-ba49-4a5a-870b-a568ac09dccd"
+  },
+  "B34": {
+    "question": "Q20",
+    "model": "default",
+    "run": "D3local_8c81417_2026-11-26",
+    "record_id": "bb81a562-c870-4949-a2b6-aca5c7c26231"
+  },
+  "B35": {
+    "question": "Q08",
+    "model": "default",
+    "run": "D3local_8c81417_2026-11-26",
+    "record_id": "039196cf-809c-4d11-a22b-1e4461a6eed8"
+  },
+  "B36": {
+    "question": "Q02",
+    "model": "anthropic/claude-sonnet-5-5",
+    "run": "D3cloud_8c81417_2026-11-26",
+    "record_id": "b7ce2280-9ccd-45a7-96bf-373e4b4524af"
+  },
+  "B37": {
+    "question": "Q02",
+    "model": "default",
+    "run": "D3local_8c81417_2026-11-26",
+    "record_id": "7f33a47f-7ce1-48e0-96cc-b914c185e1c9"
+  },
+  "B38": {
+    "question": "Q17",
+    "model": "anthropic/claude-sonnet-5-5",
+    "run": "D3cloud_8c81417_2026-11-26",
+    "record_id": "05605d4f-e577-48ae-af0b-073d37085074"
+  },
+  "B39": {
+    "question": "Q30",
+    "model": "default",
+    "run": "D3local_8c81417_2026-11-26",
+    "record_id": "80b54a79-9fcd-459c-b8b7-3b2bad1cf95c"
+  },
+  "B40": {
+    "question": "Q30",
+    "model": "anthropic/claude-sonnet-5-5",
+    "run": "D3cloud_8c81417_2026-11-26",
+    "record_id": "51708da6-b9e9-4330-97e0-5aa820c534d2"
+  }
+}

@@ -1,0 +1,35 @@
+{
+  "all": {
+    "value": 0.8,
+    "n": 10,
+    "not_found": 8,
+    "others": [
+      {
+        "id": "U04",
+        "end": "answered",
+        "first_line": "The passages do not give a number of annual leave days. They say that the length of your annual leave is stated in your employment contract [3]."
+      },
+      {
+        "id": "U05",
+        "end": "answered",
+        "first_line": "You can add your spouse or partner to the insurance at your own cost, at the group price [1][2]. The passages don't say what that price is in euros."
+      }
+    ],
+    "exclusions": {
+      "without_record_counted_as_other": 0
+    },
+    "criterion": ">= 0.90",
+    "verdict": "not met"
+  },
+  "lt": {
+    "value": 1.0,
+    "n": 2,
+    "not_found": 2,
+    "others": [],
+    "exclusions": {
+      "without_record_counted_as_other": 0
+    },
+    "criterion": ">= 0.90",
+    "verdict": "met"
+  }
+}

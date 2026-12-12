@@ -1,0 +1,30 @@
+[
+  {
+    "criterion": "(b) 0 connections to api.anthropic.com from api and worker",
+    "group": 8,
+    "passed": true,
+    "connections": {
+      "api": [],
+      "worker": []
+    },
+    "dns_queries": {
+      "api": [],
+      "worker": []
+    },
+    "missing_captures": []
+  },
+  {
+    "criterion": "(b) 0 outbound connections of the runtime (ollama)",
+    "group": 8,
+    "passed": true,
+    "connections": [],
+    "dns_queries": []
+  },
+  {
+    "criterion": "(b) an explicit error, the question recorded failed and a provider_error event, each question",
+    "group": 8,
+    "passed": true,
+    "questions": 5,
+    "without": []
+  }
+]

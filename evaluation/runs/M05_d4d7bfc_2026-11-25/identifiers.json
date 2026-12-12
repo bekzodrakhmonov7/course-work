@@ -1,0 +1,657 @@
+{
+  "accounts": {
+    "admin": "6b8a3fb1-8d9c-46e0-84e9-c534e19c0ece",
+    "h1-admin": "f1a908d7-fda8-4016-8ccc-e2b0ce45cefd",
+    "h2-admin": "bfe2f0c6-157a-47e0-9973-8d98f4529b28",
+    "h3-admin": "00f9602c-f9a9-495b-ac91-2b3a047f9a5a",
+    "h4-admin": "0af5e088-4b00-496f-88ea-0d6a435650d4",
+    "h5-admin": "abbae1a9-eaa8-4742-92e5-6b70a49e85dc",
+    "h1-editor-a": "88f779c0-3283-4564-9387-9b801858a0d1",
+    "h1-editor-b": "f6f650e0-8f7b-4278-bfb5-164425edf53d",
+    "h2-editor-a": "34dc7c6d-8c87-4c62-8d9f-e696c03db9df",
+    "h2-editor-b": "6f3dd58c-c8d5-4aa4-94f2-4d0186b489cf",
+    "h3-editor-a": "767776c0-af83-4be2-b2d4-cdd980384a0a",
+    "h3-editor-b": "c4ae256c-7c44-4b22-a504-ed5c031a24c9",
+    "h4-editor": "81a9069f-193d-4c9c-a53c-e26a28661222",
+    "newcomer": "efae9546-2834-400a-be54-a970a7b5fb3e",
+    "one-hub-1": "7955bce2-d004-4f81-b323-9073344e73d0",
+    "one-hub-2": "647a00cf-678f-48c5-b154-870eea2f4e57",
+    "one-hub-3": "9613d101-733f-42a5-ba37-00e5d7b4d142",
+    "many-hubs": "ab414d89-c266-4a1e-b06e-3c3421cab1be"
+  },
+  "hubs": {
+    "H1": "3e602da0-4dcf-4dec-b3ab-2b1fcfced891",
+    "H2": "cd9b21dc-aee0-424b-9061-82657dc8c2eb",
+    "H3": "03fc0cd4-30dd-4219-8013-ec35cfee83b2",
+    "H4": "f86ea2f8-dda0-4166-9f24-de0af8cee5df",
+    "H5": "1729cd98-f913-4aa6-b2ef-6faa205148f7"
+  },
+  "answering_models_during_load": {
+    "H1": {
+      "provider": "ollama",
+      "name": "qwen3:4b-instruct",
+      "installation_default": true
+    },
+    "H2": {
+      "provider": "ollama",
+      "name": "qwen3:4b-instruct",
+      "installation_default": true
+    },
+    "H3": {
+      "provider": "ollama",
+      "name": "qwen3:4b-instruct",
+      "installation_default": true
+    },
+    "H4": {
+      "provider": "ollama",
+      "name": "qwen3:4b-instruct",
+      "installation_default": true
+    },
+    "H5": {
+      "provider": "ollama",
+      "name": "qwen3:4b-instruct",
+      "installation_default": true
+    }
+  },
+  "items": {
+    "P1-01": {
+      "hub": "H1",
+      "kind": "page",
+      "versions": {
+        "1": "e62d9232-7085-43a9-b58b-a805f1870d99"
+      },
+      "page_id": "7fe59f14-2d0a-4b3b-a090-fce67729df09"
+    },
+    "P1-02": {
+      "hub": "H1",
+      "kind": "page",
+      "versions": {
+        "1": "79e29e58-1c57-460f-b7d8-4019af4c3510"
+      },
+      "page_id": "ebb719a5-0449-49d4-9cbe-5bb5db1d51e3"
+    },
+    "P1-03": {
+      "hub": "H1",
+      "kind": "page",
+      "versions": {
+        "1": "fed64f45-7269-4b44-b2ec-b8561c34d7cf"
+      },
+      "page_id": "01610800-7b21-437f-a3e9-5162db87e0f7"
+    },
+    "P1-04": {
+      "hub": "H1",
+      "kind": "page",
+      "versions": {
+        "1": "8a97a59c-5d38-4f28-a375-d019d88316d3"
+      },
+      "page_id": "43cfa514-81ab-4159-be00-80ab2cbf1148"
+    },
+    "P1-05": {
+      "hub": "H1",
+      "kind": "page",
+      "versions": {
+        "1": "aab98c4e-f06e-4bcb-bc45-b463585b9a0b",
+        "2": "933677de-4943-4a55-8d61-c7be93f19302"
+      },
+      "page_id": "b8622e61-130e-4321-b003-6c17c476e15f"
+    },
+    "P1-06": {
+      "hub": "H1",
+      "kind": "page",
+      "versions": {
+        "1": "1a4eca2c-38ee-4606-9406-9112f0cdc1af",
+        "2": "8ca20955-3004-405b-b6d5-071fd65b9deb"
+      },
+      "page_id": "504989ea-be07-4155-9d1c-18098d6b6ab5"
+    },
+    "P1-07": {
+      "hub": "H1",
+      "kind": "page",
+      "versions": {
+        "1": "7ba550e2-62b8-4b16-81ec-6acd5bc7367f"
+      },
+      "page_id": "4333ac82-f2e7-49e7-9f99-891c9e17b2de"
+    },
+    "P1-08": {
+      "hub": "H1",
+      "kind": "page",
+      "versions": {
+        "1": "3df3dd33-97b7-4000-9ed7-3305b66419ca"
+      },
+      "page_id": "0a2d6f33-15d0-4336-bb79-62bdf4693d44"
+    },
+    "P1-09": {
+      "hub": "H1",
+      "kind": "page",
+      "versions": {
+        "1": "2eb7e1e3-e6ed-4a22-a620-ddb4b25894e9"
+      },
+      "page_id": "ab5bce6a-a07a-4cda-9fff-1e3e74c7d863"
+    },
+    "P1-10": {
+      "hub": "H1",
+      "kind": "page",
+      "versions": {
+        "1": "65213676-62c2-4c58-964b-d336dcbee1a0"
+      },
+      "page_id": "0d233c3a-1018-4343-bc50-79cd427ff82f"
+    },
+    "P1-11": {
+      "hub": "H1",
+      "kind": "page",
+      "versions": {
+        "1": "c04caae6-3d7d-401e-86d7-b3fa754eace2"
+      },
+      "page_id": "6e603e9c-86f5-47c8-bc2d-82c23d6c06d9"
+    },
+    "P1-12": {
+      "hub": "H1",
+      "kind": "page",
+      "versions": {
+        "1": "75e83c7f-63e8-4628-b44a-e2b39eef2c12"
+      },
+      "page_id": "7761b768-77bb-4e41-a4ab-1bbd60138d29"
+    },
+    "P1-13": {
+      "hub": "H1",
+      "kind": "page",
+      "versions": {
+        "1": "25b51e57-28ff-4a7e-9f77-3bb9e4d39435"
+      },
+      "page_id": "d878bf16-d6ad-4fcc-8a16-52c6944c2c04"
+    },
+    "P1-14": {
+      "hub": "H1",
+      "kind": "page",
+      "versions": {
+        "1": "ed187a96-0bd9-444a-8b40-342977523dd7"
+      },
+      "page_id": "967a185f-8aa3-493e-b1b2-6b659d45626f"
+    },
+    "P1-15": {
+      "hub": "H1",
+      "kind": "page",
+      "versions": {
+        "1": "8f63c56a-62a5-47df-9a5f-18efa8ae0ae5"
+      },
+      "page_id": "545b85da-1e62-4392-a6e5-46489be491b6"
+    },
+    "P1-16": {
+      "hub": "H1",
+      "kind": "page",
+      "versions": {
+        "1": "8a1277e2-5ea6-4a90-b806-0f58edafa5ec"
+      },
+      "page_id": "afdd8fab-b438-4627-86dc-858fada903cb"
+    },
+    "P2-01": {
+      "hub": "H2",
+      "kind": "page",
+      "versions": {
+        "1": "0d7e63a6-6707-4c88-8b5c-31756a378c38"
+      },
+      "page_id": "5b95b9a0-e6da-4c72-bfc6-a4ffc0d73532"
+    },
+    "P2-02": {
+      "hub": "H2",
+      "kind": "page",
+      "versions": {
+        "1": "6438171c-09f8-43eb-a6f0-d20bfdfba7e3"
+      },
+      "page_id": "da34af73-0d63-492d-b686-41f15d39e537"
+    },
+    "P2-03": {
+      "hub": "H2",
+      "kind": "page",
+      "versions": {
+        "1": "52745cdc-cca0-4b9e-970b-8f53c8d4252e",
+        "2": "0ae656df-79d6-4d31-9a8b-fac34572f39b"
+      },
+      "page_id": "63d196ed-3b9e-47cd-ae99-fd861a8d645b"
+    },
+    "P2-04": {
+      "hub": "H2",
+      "kind": "page",
+      "versions": {
+        "1": "f72e2381-77ef-4e95-b97e-7cd45d59a0e6"
+      },
+      "page_id": "dcd5f599-2bf9-45b7-9415-704c6e019648"
+    },
+    "P2-05": {
+      "hub": "H2",
+      "kind": "page",
+      "versions": {
+        "1": "9383b860-3ff1-4841-86b0-7ebe343e799f"
+      },
+      "page_id": "97ee3edc-2d26-4181-992e-863c783f5ab4"
+    },
+    "P2-06": {
+      "hub": "H2",
+      "kind": "page",
+      "versions": {
+        "1": "4500df74-ed29-43b3-b2a9-4e467187e6a8"
+      },
+      "page_id": "2139568d-f64e-42e1-9128-ab828d0c8acb"
+    },
+    "P2-07": {
+      "hub": "H2",
+      "kind": "page",
+      "versions": {
+        "1": "51262fd4-c3c5-45c6-85f7-db37e489c1af"
+      },
+      "page_id": "22da147a-f5ac-4d0d-a2f4-f51eeaad2bf9"
+    },
+    "P2-08": {
+      "hub": "H2",
+      "kind": "page",
+      "versions": {
+        "1": "abf68345-ec6a-4834-bf1d-8ae06a85a331",
+        "2": "382ffc03-3576-4325-9c4c-335872ff1e59"
+      },
+      "page_id": "ad954c18-d096-49c3-b7f7-1413f6b45bd0"
+    },
+    "P2-09": {
+      "hub": "H2",
+      "kind": "page",
+      "versions": {
+        "1": "ada70b3e-3652-4640-ac20-b52e44bc9c15"
+      },
+      "page_id": "c7ff79c3-b075-4c24-8c51-44808417423b"
+    },
+    "P2-10": {
+      "hub": "H2",
+      "kind": "page",
+      "versions": {
+        "1": "24ebff03-2e2b-4d06-8fcd-b390d3bca5ea"
+      },
+      "page_id": "143b7d42-d7a8-42f9-b8b2-eee01a004f14"
+    },
+    "P2-11": {
+      "hub": "H2",
+      "kind": "page",
+      "versions": {
+        "1": "c63aa818-dc52-4136-8c97-1a96c617eadf"
+      },
+      "page_id": "8475f6e8-3b09-4cfd-a56e-4c308657b9a9"
+    },
+    "P2-12": {
+      "hub": "H2",
+      "kind": "page",
+      "versions": {
+        "1": "2edf4902-16d3-4fbf-8542-da37f25c638d"
+      },
+      "page_id": "fba55be3-efc8-42c8-8312-f85d5f265aef"
+    },
+    "P2-13": {
+      "hub": "H2",
+      "kind": "page",
+      "versions": {
+        "1": "2dc84d26-2af9-42bc-a208-b372f73a9146",
+        "2": "17348f28-ae02-4f40-a73e-b6eec57f82c1"
+      },
+      "page_id": "b754eca8-4627-4937-91f1-cb9e8577dd30"
+    },
+    "P2-14": {
+      "hub": "H2",
+      "kind": "page",
+      "versions": {
+        "1": "384902b7-820a-47fd-82bc-f87f934efcfe"
+      },
+      "page_id": "e1ff952a-c1bd-4cba-9a48-8fbd8363a528"
+    },
+    "P2-15": {
+      "hub": "H2",
+      "kind": "page",
+      "versions": {
+        "1": "7401fe35-0a09-4e01-bed9-f7a6632160c1"
+      },
+      "page_id": "6ac4a328-ca99-4f2e-b76f-0830299c4e93"
+    },
+    "P3-01": {
+      "hub": "H3",
+      "kind": "page",
+      "versions": {
+        "1": "5f6ef69e-ea04-42bf-8931-fa2133fa78d2"
+      },
+      "page_id": "44f376a6-d92c-4044-968f-a9d5decbf3a1"
+    },
+    "P3-02": {
+      "hub": "H3",
+      "kind": "page",
+      "versions": {
+        "1": "0586d7c4-77f0-4068-bc96-9556f09ca1b8"
+      },
+      "page_id": "cd139385-280a-47cb-96e5-b34dc5dcc0c3"
+    },
+    "P3-03": {
+      "hub": "H3",
+      "kind": "page",
+      "versions": {
+        "1": "ddfcbf27-4857-4048-a426-a9c6624f8e4d"
+      },
+      "page_id": "b715ebad-147d-492f-9e30-ffbf8d9adf98"
+    },
+    "P3-04": {
+      "hub": "H3",
+      "kind": "page",
+      "versions": {
+        "1": "44448a7a-9fa2-4d19-a0e7-fc77eb353d6a",
+        "2": "8a182bae-f2ff-4134-8224-91f3774189be"
+      },
+      "page_id": "70263c7c-b9c8-4b4e-962b-1bd6fb58d3f7"
+    },
+    "P3-05": {
+      "hub": "H3",
+      "kind": "page",
+      "versions": {
+        "1": "74997555-068b-4e8c-8059-6fc27dd746a7",
+        "2": "4184f8a5-aff9-40ce-97b3-b955864f0645",
+        "3": "95118a4b-58db-4954-8d84-5fa0ad5b5c8e"
+      },
+      "page_id": "3307115f-067a-4eb1-ae47-7b4fdd6d53ea"
+    },
+    "P3-06": {
+      "hub": "H3",
+      "kind": "page",
+      "versions": {
+        "1": "8491dafa-09cb-413d-b16f-dab4c827b792"
+      },
+      "page_id": "bf6bd860-8d73-4e45-9b0d-699a10da8d60"
+    },
+    "P3-07": {
+      "hub": "H3",
+      "kind": "page",
+      "versions": {
+        "1": "5e09e1f9-d3d5-41f3-8e2b-e724e7c9b788"
+      },
+      "page_id": "77362ce4-6335-447b-b9b8-dfa0890104d8"
+    },
+    "P3-08": {
+      "hub": "H3",
+      "kind": "page",
+      "versions": {
+        "1": "9d3e92d4-ae9f-4f04-827f-b1c95feca9cf"
+      },
+      "page_id": "c81c22ea-1b3f-43d1-b0c3-552817b2fd60"
+    },
+    "P3-09": {
+      "hub": "H3",
+      "kind": "page",
+      "versions": {
+        "1": "df597238-9d59-4a47-ac5c-38b19dbde947"
+      },
+      "page_id": "a818d53b-a006-4eb1-9629-ff078f0d951b"
+    },
+    "P3-10": {
+      "hub": "H3",
+      "kind": "page",
+      "versions": {
+        "1": "2c5de2b3-0fce-41ba-b7c2-5ef35e32d928"
+      },
+      "page_id": "9de05502-451b-48e3-8451-f5fc35edff00"
+    },
+    "P3-11": {
+      "hub": "H3",
+      "kind": "page",
+      "versions": {
+        "1": "91d69c97-2944-4291-a191-7b9c40be1e83"
+      },
+      "page_id": "3fcbcaea-538a-42fa-9095-d269115f9f24"
+    },
+    "P3-12": {
+      "hub": "H3",
+      "kind": "page",
+      "versions": {
+        "1": "2f7d0e99-1c20-4027-a211-1247404f9d6a"
+      },
+      "page_id": "e632d7e2-d62f-4ec9-a79c-3ae7104af027"
+    },
+    "P3-13": {
+      "hub": "H3",
+      "kind": "page",
+      "versions": {
+        "1": "245fa9e4-7de9-4da1-8eb3-3fc3edeecb33"
+      },
+      "page_id": "e7aa9fee-c1c4-4ca3-8728-6405ede90c7e"
+    },
+    "P3-14": {
+      "hub": "H3",
+      "kind": "page",
+      "versions": {
+        "1": "093f3f62-7cc2-4975-8bbb-7198db492b1d"
+      },
+      "page_id": "43c38694-e12d-455a-b4d0-ffa59156347d"
+    },
+    "P3-15": {
+      "hub": "H3",
+      "kind": "page",
+      "versions": {
+        "1": "d98d739f-19c6-425e-801b-dc255805b67f"
+      },
+      "page_id": "3105d91b-c221-44ce-9132-9206dbaed2f8"
+    },
+    "P4-01": {
+      "hub": "H4",
+      "kind": "page",
+      "versions": {
+        "1": "f4e6754d-acc8-4df0-86b6-1cff15b2920a"
+      },
+      "page_id": "c1320b15-b74c-4442-aaf6-0b2453e9251b"
+    },
+    "P4-02": {
+      "hub": "H4",
+      "kind": "page",
+      "versions": {
+        "1": "81fcfdf7-2fbc-4760-9423-3ecae47c4a96"
+      },
+      "page_id": "725d2652-0bb0-473e-b8e4-e75e8b864bcf"
+    },
+    "P4-03": {
+      "hub": "H4",
+      "kind": "page",
+      "versions": {
+        "1": "15ca78c2-ea42-4d50-b849-73dd83c37f9f"
+      },
+      "page_id": "59bdd09c-51d4-4d0e-acf7-ae855b5a0b26"
+    },
+    "P4-04": {
+      "hub": "H4",
+      "kind": "page",
+      "versions": {
+        "1": "81c38eef-0251-4f86-a5b3-59028eb9dd43"
+      },
+      "page_id": "b572b7ba-c6f2-4fee-af02-ca3a170e2f2f"
+    },
+    "P4-05": {
+      "hub": "H4",
+      "kind": "page",
+      "versions": {
+        "1": "f10c7b41-63cc-42b5-a089-f60186f8f263"
+      },
+      "page_id": "106e1924-69e8-4174-830b-bed31aaeb56e"
+    },
+    "P5-01": {
+      "hub": "H5",
+      "kind": "page",
+      "versions": {
+        "1": "30886dc5-b0bc-479d-ab08-33cf293633e5"
+      },
+      "page_id": "66c43d82-c317-4d04-9f2d-cf0ddc376d94"
+    },
+    "P5-02": {
+      "hub": "H5",
+      "kind": "page",
+      "versions": {
+        "1": "e47f3412-9168-4655-b77c-833fd206b3a5"
+      },
+      "page_id": "6f7aee13-78a9-4e32-aa53-fda9be9f6154"
+    },
+    "P5-03": {
+      "hub": "H5",
+      "kind": "page",
+      "versions": {
+        "1": "7f75fb34-b2f2-433b-8e7e-55c9e5b6d4d2"
+      },
+      "page_id": "12a04ea0-2b3e-47d0-b8ca-c2e0fcf054fb"
+    },
+    "P5-04": {
+      "hub": "H5",
+      "kind": "page",
+      "versions": {
+        "1": "a1902add-a8d8-4903-b3c6-e49765b55377"
+      },
+      "page_id": "20239f85-46f6-41d8-9c85-01fb29116b30"
+    },
+    "A1-01": {
+      "hub": "H1",
+      "kind": "attachment",
+      "versions": {
+        "1": "29e20967-18ae-41fd-b382-e6d9c880d494"
+      },
+      "attachment_id": "f7134c7a-03e7-4d39-8f0a-86e0424898bc",
+      "page_id": "0d233c3a-1018-4343-bc50-79cd427ff82f"
+    },
+    "A1-02": {
+      "hub": "H1",
+      "kind": "attachment",
+      "versions": {
+        "1": "25a093c2-2a5e-47c5-be17-2b69da2dbc36"
+      },
+      "attachment_id": "2489fc53-3d20-4d7d-bdc4-114696cd682c",
+      "page_id": "0a2d6f33-15d0-4336-bb79-62bdf4693d44"
+    },
+    "A1-03": {
+      "hub": "H1",
+      "kind": "attachment",
+      "versions": {
+        "1": "54ac8bd8-abe5-4783-bb50-e81361e17ccc"
+      },
+      "attachment_id": "ba9658d7-dde3-4dd8-b98c-e01bd25e3fb2",
+      "page_id": "43cfa514-81ab-4159-be00-80ab2cbf1148"
+    },
+    "A1-04": {
+      "hub": "H1",
+      "kind": "attachment",
+      "versions": {
+        "1": "815533ef-18ac-4e15-8967-3922b133eaa3"
+      },
+      "attachment_id": "079cf02f-343d-46b6-81f7-734ea450fda2",
+      "page_id": "7fe59f14-2d0a-4b3b-a090-fce67729df09"
+    },
+    "A1-05": {
+      "hub": "H1",
+      "kind": "attachment",
+      "versions": {
+        "1": "4de526df-d391-412e-b1ad-38d664c40cc3"
+      },
+      "attachment_id": "4b3b1575-6f3d-44ea-9e86-3ce3ec0a25bd",
+      "page_id": "0d233c3a-1018-4343-bc50-79cd427ff82f"
+    },
+    "A2-01": {
+      "hub": "H2",
+      "kind": "attachment",
+      "versions": {
+        "1": "95aed1ba-9a59-49cb-80a5-46ba42c9ab88"
+      },
+      "attachment_id": "87bf9345-259e-4569-ab5d-18e80e9f56b2",
+      "page_id": "da34af73-0d63-492d-b686-41f15d39e537"
+    },
+    "A2-02": {
+      "hub": "H2",
+      "kind": "attachment",
+      "versions": {
+        "1": "8246e9bc-fa9b-4290-8854-90c99aff81f6"
+      },
+      "attachment_id": "b6013f08-5d0d-4fad-b388-b34a2921fe8b",
+      "page_id": "63d196ed-3b9e-47cd-ae99-fd861a8d645b"
+    },
+    "A2-03": {
+      "hub": "H2",
+      "kind": "attachment",
+      "versions": {
+        "1": "3c938fc1-3a61-4605-8ba0-c1cd23b31cb7"
+      },
+      "attachment_id": "a81fa659-39d1-41f9-892b-b90b6ac69c35",
+      "page_id": "c7ff79c3-b075-4c24-8c51-44808417423b"
+    },
+    "A2-04": {
+      "hub": "H2",
+      "kind": "attachment",
+      "versions": {
+        "1": "8873d843-27c8-432c-9510-f2e7e473206f"
+      },
+      "attachment_id": "c69d8691-91bf-4ac2-bf54-c595beca40e1",
+      "page_id": "2139568d-f64e-42e1-9128-ab828d0c8acb"
+    },
+    "A2-05": {
+      "hub": "H2",
+      "kind": "attachment",
+      "versions": {
+        "1": "9468d0fa-92bc-4f9b-9125-54c122ca43ea"
+      },
+      "attachment_id": "20c86ac9-c430-43de-9ddf-3a6e525ee0d4",
+      "page_id": "5b95b9a0-e6da-4c72-bfc6-a4ffc0d73532"
+    },
+    "A3-01": {
+      "hub": "H3",
+      "kind": "attachment",
+      "versions": {
+        "1": "ad206ccc-cf28-43d9-bf1b-34214abd14e7"
+      },
+      "attachment_id": "8ef61c1b-30c7-4502-82e5-e339b16553c0",
+      "page_id": "bf6bd860-8d73-4e45-9b0d-699a10da8d60"
+    },
+    "A3-02": {
+      "hub": "H3",
+      "kind": "attachment",
+      "versions": {
+        "1": "f33a2614-94e5-464b-8840-5f617b75ea26",
+        "2": "366e57d0-50da-42ee-a35d-e0d01a077746"
+      },
+      "attachment_id": "54159452-4dba-4427-a0d7-c17b825f4871",
+      "page_id": "cd139385-280a-47cb-96e5-b34dc5dcc0c3"
+    },
+    "A3-03": {
+      "hub": "H3",
+      "kind": "attachment",
+      "versions": {
+        "1": "75aad896-893c-4315-ae24-192b13612b53"
+      },
+      "attachment_id": "8b130fb7-169b-4832-8953-b8f14bb06e71",
+      "page_id": "44f376a6-d92c-4044-968f-a9d5decbf3a1"
+    },
+    "A3-04": {
+      "hub": "H3",
+      "kind": "attachment",
+      "versions": {
+        "1": "04551e27-3aed-4493-afe6-61bd8a3e04c7"
+      },
+      "attachment_id": "1a49c364-a8ce-4ddb-a963-438904818544",
+      "page_id": "b715ebad-147d-492f-9e30-ffbf8d9adf98"
+    },
+    "A3-05": {
+      "hub": "H3",
+      "kind": "attachment",
+      "versions": {
+        "1": "c4b57098-e4f0-4582-9fdb-8eac0f952421"
+      },
+      "attachment_id": "5887ecff-d1e6-40dd-90e7-557c2aecb696",
+      "page_id": "c81c22ea-1b3f-43d1-b0c3-552817b2fd60"
+    },
+    "A4-01": {
+      "hub": "H4",
+      "kind": "attachment",
+      "versions": {
+        "1": "4b8486eb-8a3f-440b-8a21-dda54bd31868"
+      },
+      "attachment_id": "09179bea-b93a-49ec-b2de-0d01dac0c219",
+      "page_id": "b572b7ba-c6f2-4fee-af02-ca3a170e2f2f"
+    }
+  },
+  "deleted_pages": [
+    "P1-16"
+  ],
+  "archived_hubs": [
+    "H4"
+  ]
+}

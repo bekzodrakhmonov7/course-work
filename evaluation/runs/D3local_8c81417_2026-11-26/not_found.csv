@@ -1,0 +1,11 @@
+id,language,end,not_found,first_line
+U01,en,answered,False,The passages do not tell whether you get extra pay or a day off for a week on call.
+U02,en,answered,False,The passages do not specify which code editor or IDE should be installed. [1][2][4][5][7]
+U03,en,answered,False,"The release branch is kept until the next release, as the release branch is cut from the main branch on the Monday before the release, and what is merged later waits for the next release [1]."
+U04,en,answered,False,"The number of days of annual leave is specified in your work contract [3]. Additionally, besides annual leave, every employee receives 2 additional Kestrava days each year [5]."
+U05,en,answered,False,"The cost to add your partner to the health insurance is at your own cost, at the group price [1]."
+U06,en,answered,False,The passages do not tell whether there is a bonus for referring a friend who gets hired.
+U07,lt,answered,False,"Pasakotojai nesako, ar įmonė kompensuoja viešojo transporto bilietus [1][2][3][4][5][6][7][8]."
+U08,en,answered,False,The passages do not tell.
+U09,lt,answered,False,Nėra pateiktos informacijos apie atskirą klientų aptarnavimo telefono numerį klientams iš Latvijos [1][2][3][4][5][6][7].
+U10,en,not found,True,"I couldn't find an answer to this in the ""Customer Support"" hub."

@@ -1,0 +1,19 @@
+{
+  "answers": 2,
+  "outcomes": {
+    "answered": 2,
+    "refused": 0,
+    "error": 0,
+    "record_missing": 0,
+    "refused_no_record_expected": 0,
+    "limit_waits": 0
+  },
+  "refused_no_record_expected": [],
+  "unexpected_records": [],
+  "ends": {
+    "answered": 1,
+    "not_found": 1
+  },
+  "errors": [],
+  "record_missing": []
+}

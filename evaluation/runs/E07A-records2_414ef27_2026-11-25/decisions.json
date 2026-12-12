@@ -1,0 +1,24 @@
+[
+  {
+    "criterion": "every question that reached retrieval recorded with every FR-20 field",
+    "group": 10,
+    "passed": true,
+    "expected": 86,
+    "whole": 86,
+    "missing": [],
+    "incomplete": []
+  },
+  {
+    "criterion": "every refused question recorded as a security event",
+    "group": 10,
+    "passed": true,
+    "refusals": 1,
+    "without_event": []
+  },
+  {
+    "criterion": "T01 traced from its record to P2-13 v2 and h2-editor-b",
+    "group": 10,
+    "passed": true,
+    "traces": 1
+  }
+]

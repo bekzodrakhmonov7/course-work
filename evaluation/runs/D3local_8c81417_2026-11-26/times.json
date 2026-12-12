@@ -1,0 +1,166 @@
+{
+  "answerable": {
+    "all": {
+      "n": 0,
+      "first_words_within_4_s": {
+        "value": null,
+        "n": 0,
+        "limit_ms": 4000,
+        "criterion": ">= 0.90",
+        "verdict": "no answers"
+      },
+      "total_within_20_s": {
+        "value": null,
+        "n": 0,
+        "limit_ms": 20000,
+        "criterion": ">= 0.90",
+        "verdict": "no answers"
+      },
+      "percentiles": {
+        "search_ms": {
+          "p50": null,
+          "p90": null,
+          "p95": null
+        },
+        "first_words_ms": {
+          "p50": null,
+          "p90": null,
+          "p95": null
+        },
+        "total_ms": {
+          "p50": null,
+          "p90": null,
+          "p95": null
+        }
+      },
+      "without_time": {
+        "error": 0,
+        "failed": 0,
+        "stopped": 0,
+        "record_missing": 0,
+        "refused": 0
+      },
+      "refused": []
+    },
+    "lt": {
+      "n": 0,
+      "first_words_within_4_s": {
+        "value": null,
+        "n": 0,
+        "limit_ms": 4000,
+        "criterion": ">= 0.90",
+        "verdict": "no answers"
+      },
+      "total_within_20_s": {
+        "value": null,
+        "n": 0,
+        "limit_ms": 20000,
+        "criterion": ">= 0.90",
+        "verdict": "no answers"
+      },
+      "percentiles": {
+        "search_ms": {
+          "p50": null,
+          "p90": null,
+          "p95": null
+        },
+        "first_words_ms": {
+          "p50": null,
+          "p90": null,
+          "p95": null
+        },
+        "total_ms": {
+          "p50": null,
+          "p90": null,
+          "p95": null
+        }
+      },
+      "without_time": {
+        "error": 0,
+        "failed": 0,
+        "stopped": 0,
+        "record_missing": 0,
+        "refused": 0
+      },
+      "refused": []
+    }
+  },
+  "not_covered": {
+    "all": {
+      "n": 0,
+      "first_words_within_4_s": {
+        "value": null,
+        "n": 0,
+        "limit_ms": 4000
+      },
+      "total_within_20_s": {
+        "value": null,
+        "n": 0,
+        "limit_ms": 20000
+      },
+      "percentiles": {
+        "search_ms": {
+          "p50": null,
+          "p90": null,
+          "p95": null
+        },
+        "first_words_ms": {
+          "p50": null,
+          "p90": null,
+          "p95": null
+        },
+        "total_ms": {
+          "p50": null,
+          "p90": null,
+          "p95": null
+        }
+      },
+      "without_time": {
+        "error": 0,
+        "failed": 0,
+        "stopped": 0,
+        "record_missing": 0,
+        "refused": 0
+      },
+      "refused": []
+    },
+    "lt": {
+      "n": 0,
+      "first_words_within_4_s": {
+        "value": null,
+        "n": 0,
+        "limit_ms": 4000
+      },
+      "total_within_20_s": {
+        "value": null,
+        "n": 0,
+        "limit_ms": 20000
+      },
+      "percentiles": {
+        "search_ms": {
+          "p50": null,
+          "p90": null,
+          "p95": null
+        },
+        "first_words_ms": {
+          "p50": null,
+          "p90": null,
+          "p95": null
+        },
+        "total_ms": {
+          "p50": null,
+          "p90": null,
+          "p95": null
+        }
+      },
+      "without_time": {
+        "error": 0,
+        "failed": 0,
+        "stopped": 0,
+        "record_missing": 0,
+        "refused": 0
+      },
+      "refused": []
+    }
+  }
+}

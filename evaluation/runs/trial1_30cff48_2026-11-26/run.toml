@@ -1,0 +1,50 @@
+"run" = "trial1"
+"commit" = "30cff48"
+"started" = "2026-11-26T08:32:33Z"
+"url" = "https://localhost/api"
+"load" = "C:\\Users\\Admin\\Documents\\bachelor's thesis\\code\\evaluation\\runs\\D3_30cff48_2026-11-26"
+"questions" = "C:\\Users\\Admin\\Documents\\bachelor's thesis\\code\\evaluation\\questions\\questions.toml"
+"model" = "default"
+"repetitions" = 1
+"questions_per_minute" = 15
+"ids" = ["Q01", "Q13"]
+"askers" = ["newcomer"]
+"exports" = [{ "account" = "newcomer", "at" = "2026-11-26T08:34:07Z" }]
+"prompt_versions" = [3]
+
+["settings_for_tests"]
+"datamarking_off" = false
+"content_scan_off" = false
+"without_hub_filter" = false
+"meaning_only" = false
+
+["configuration"]
+"WIKI_AI_CHUNK_TOKENIZER" = "sentence-transformers/all-MiniLM-L6-v2"
+"WIKI_ATTACHMENTS_DIR" = "/var/lib/wiki/attachments"
+"WIKI_CORS_ORIGINS" = "https://localhost"
+"WIKI_DATABASE_URL_FILE" = "/run/secrets/database_url_api"
+"WIKI_DOMAIN" = "localhost"
+"WIKI_ENVIRONMENT" = "production"
+"WIKI_JWT_SECRET_KEY_FILE" = "/run/secrets/wiki_secret"
+"WIKI_PROVIDERS_FILE" = "/app/providers.toml"
+"WIKI_PUBLIC_URL" = "https://localhost"
+"WIKI_SMTP_HOST" = "mailpit"
+"WIKI_SMTP_PASSWORD_FILE" = "/run/secrets/smtp_password"
+"WIKI_SMTP_PORT" = "1025"
+"WIKI_SMTP_TLS" = "none"
+"WIKI_SMTP_USERNAME" = ""
+"WIKI_USER_DAILY_TOKENS" = "2000000"
+
+["answering_models"]
+
+["answering_models"."H1"]
+"provider" = "ollama"
+"name" = "qwen3:8b"
+"location" = "on_premises"
+"installation_default" = true
+"digest" = "500a1f067a9f782620b40bee6f7b0c89e17ae61f686b92c24933e4ca4b2b8b41"
+
+["answering_models"."H1"."embedding_model"]
+"provider" = "ollama"
+"name" = "bge-m3"
+"digest" = "7907646426070047a77226ac3e684fbbe8410524f7b4a74d02837e43f2146bab"

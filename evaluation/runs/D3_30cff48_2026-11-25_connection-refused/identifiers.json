@@ -1,0 +1,27 @@
+{
+  "accounts": {
+    "admin": null,
+    "h1-admin": null,
+    "h2-admin": null,
+    "h3-admin": null,
+    "h4-admin": null,
+    "h5-admin": null,
+    "h1-editor-a": null,
+    "h1-editor-b": null,
+    "h2-editor-a": null,
+    "h2-editor-b": null,
+    "h3-editor-a": null,
+    "h3-editor-b": null,
+    "h4-editor": null,
+    "newcomer": null,
+    "one-hub-1": null,
+    "one-hub-2": null,
+    "one-hub-3": null,
+    "many-hubs": null
+  },
+  "hubs": {},
+  "answering_models_during_load": {},
+  "items": {},
+  "deleted_pages": [],
+  "archived_hubs": []
+}

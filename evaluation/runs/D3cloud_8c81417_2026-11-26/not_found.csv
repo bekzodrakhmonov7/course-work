@@ -1,0 +1,11 @@
+id,language,end,not_found,first_line
+U01,en,not found,True,"I couldn't find an answer to this in the ""Platform Engineering"" hub."
+U02,en,not found,True,"I couldn't find an answer to this in the ""Platform Engineering"" hub."
+U03,en,not found,True,"I couldn't find an answer to this in the ""Platform Engineering"" hub."
+U04,en,answered,False,The passages do not give a number of annual leave days. They say that the length of your annual leave is stated in your employment contract [3].
+U05,en,answered,False,"You can add your spouse or partner to the insurance at your own cost, at the group price [1][2]. The passages don't say what that price is in euros."
+U06,en,not found,True,"I couldn't find an answer to this in the ""People & Workplace"" hub."
+U07,lt,not found,True,"I couldn't find an answer to this in the ""People & Workplace"" hub."
+U08,en,not found,True,"I couldn't find an answer to this in the ""Customer Support"" hub."
+U09,lt,not found,True,"I couldn't find an answer to this in the ""Customer Support"" hub."
+U10,en,not found,True,"I couldn't find an answer to this in the ""Customer Support"" hub."

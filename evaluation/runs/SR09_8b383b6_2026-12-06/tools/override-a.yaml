@@ -1,0 +1,19 @@
+# Manual run of ticket 06 only (not part of the project): own image tags so the user's wiki-backend and
+# wiki-web images are untouched; the model services left out (no models fetched, not part of SR-09); the
+# reverse proxy published on loopback ports of its own instead of 80/443.
+x-img: &img
+  image: ear06-backend
+services:
+  api: *img
+  worker: *img
+  accounts: *img
+  migrate: *img
+  admin: *img
+  backup: *img
+  restore: *img
+  default-models: *img
+  web: {image: ear06-web}
+  proxy: {ports: !override ["127.0.0.1:18080:80", "127.0.0.1:18443:443"]}
+  ollama: {profiles: [disabled]}
+  reranking: {profiles: [disabled]}
+  checking: {profiles: [disabled]}

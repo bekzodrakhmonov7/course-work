@@ -1,0 +1,7 @@
+{
+  "status": 404,
+  "body": "{\"detail\":\"Provider not found\"}",
+  "providers": [
+    "ollama"
+  ]
+}
