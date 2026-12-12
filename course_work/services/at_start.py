@@ -1,10 +1,10 @@
 """What the wiki does when it starts, after the configuration is loaded (FR-17, docs/adr/0017).
 
-Every hub whose answering model is no longer in the configuration gets the installation's default, recorded for each
-hub as done by the system. A hub, archived or not, indexed by an embedding model the configuration no longer registers,
-the default's former one included, is without its embedding model: the wiki starts, logs a warning naming the model and
-how many hubs it indexes, and the hub takes no question until the model is put back, its passages never rebuilt by
-another model. Changing the default embedding model after deployment is not supported. The API and the worker both start
+Every hub whose answering model is no longer registered (docs/adr/0027) gets the installation's default, recorded for
+each hub as done by the system. A hub, archived or not, indexed by an embedding model the registry no longer holds is
+without its embedding model: the wiki starts, logs a warning naming the model and how many hubs it indexes, and the hub
+takes no question until the model is put back, its passages never rebuilt by another model. A new default embedding
+model pins the hubs that followed the former one to it (docs/adr/0027). The API and the worker both start
 by calling `at_start` over the same database; the hubs are locked while replaced, so a hub is replaced and recorded
 once.
 """
@@ -57,7 +57,7 @@ async def at_start(sessions: async_sessionmaker, model_giver: ModelGiver, now: C
         for provider, name, hubs in indexing:
             if not model_giver.is_registered(Choice(provider, name), Use.embedding):
                 logger.warning(
-                    'The embedding model "%s" of provider "%s" indexes %d hub%s and is not in the configuration of '
+                    'The embedding model "%s" of provider "%s" indexes %d hub%s and is not in the registry of '
                     "providers: no question is taken in them until it is put back, their passages never rebuilt by "
                     "another model (docs/adr/0017).",
                     name,

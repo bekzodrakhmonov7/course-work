@@ -2,7 +2,7 @@
 
 Run by hand, with the embedding and answering models of the "not found" measurement, BGE-M3 and qwen3:4b-instruct
 on the development setup's Ollama (`measurement.not_found.whole_way`), and the relevance limit of the reranking
-model's entry in providers.toml (leave it out to have the answering model answer every question):
+model, as set on the providers page (leave it out to have the answering model answer every question):
 
     uv run python -m measurement.grounded_answer.right_passages 0.25
 

@@ -26,8 +26,9 @@ SECRET_SETTINGS = (
 
 # The environment names of values that were settings of the installation and are now wiki-wide settings, set on the
 # administration page (GLOSSARY "Wiki-wide setting"). They are no longer read; one still set is warned of at start-up
-# (`warn_of_moved_settings`). Each group of settings moved to the page adds its names here.
+# (`warn_of_moved_settings`).
 MOVED_TO_THE_PAGE: tuple[str, ...] = (
+    # Session times.
     "WIKI_SESSION_IDLE_MINUTES",
     "WIKI_SESSION_LIFETIME_HOURS",
     # Attachments and indexing.

@@ -70,8 +70,8 @@ def report(results: list[tuple[Question, float | None]], candidates: tuple[float
     limit = the_limit([best for question, best in results if question.kind == "answered"])
     lines += [
         "",
-        f"Highest limit that ends no question with an answer: limit = {limit:.4f}, on the reranking model's entry in "
-        "providers.toml",
+        f"Highest limit that ends no question with an answer: limit = {limit:.4f}, as the relevance limit on the "
+        "providers page",
     ]
     return "\n".join(lines)
 
