@@ -93,6 +93,10 @@ export type HubMembershipPublic = S["HubMembershipPublic"];
 export type HubMemberPublic = S["HubMemberPublic"];
 export type HubsByUse = S["HubsByUse"];
 export type ProviderPublic = S["ProviderPublic"];
+export type ProviderRegistration = S["ProviderRegistration"];
+export type ProviderChange = S["ProviderChange"];
+export type ModelRegistration = S["ModelRegistration"];
+export type ModelSaved = S["ModelSaved"];
 
 /** A hub role for one user, named by id or by their exact email address: one of the two, which the document cannot
  * say. */

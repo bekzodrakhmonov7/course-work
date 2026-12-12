@@ -10,6 +10,7 @@ from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, AIMessageChunk
 from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
 from langchain_core.utils.function_calling import convert_to_openai_tool
+import httpx
 from pydantic import Field
 
 from sqlalchemy import and_, delete, select, update
@@ -92,6 +93,35 @@ class _RecordingThrough:
     async def send(self, email: Email) -> None:
         await self.recorder.send(email)
         self.recorder.servers.append(self.server)
+
+
+class FakeProviderServices:
+    """The providers' services as the network answers the wiki asking which models they serve: each lists `served`,
+    in its kind's own way, or none answers while `unreachable`. `asked` holds each request: its address and headers."""
+
+    def __init__(self):
+        self.served: list[str] = []
+        self.unreachable = False
+        self.asked: list[httpx.Request] = []
+
+    @property
+    def transport(self) -> httpx.MockTransport:
+        return httpx.MockTransport(self._answer)
+
+    def _answer(self, request: httpx.Request) -> httpx.Response:
+        self.asked.append(request)
+        if self.unreachable:
+            raise httpx.ConnectError("connection refused", request=request)
+        path = request.url.path
+        if path.endswith("/api/tags"):
+            return httpx.Response(200, json={"models": [{"name": name} for name in self.served]})
+        if path.endswith("/info"):
+            return httpx.Response(200, json={"model_id": self.served[0] if self.served else ""})
+        if path.endswith("/models"):
+            if "/v1beta/" in path:
+                return httpx.Response(200, json={"models": [{"name": f"models/{name}"} for name in self.served]})
+            return httpx.Response(200, json={"data": [{"id": name} for name in self.served]})
+        return httpx.Response(404)
 
 
 class Clock:

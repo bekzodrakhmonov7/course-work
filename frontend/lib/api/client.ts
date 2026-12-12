@@ -64,6 +64,10 @@ import type {
   PasswordResetPayload,
   PeriodOfRestoring,
   ProviderPublic,
+  ProviderRegistration,
+  ProviderChange,
+  ModelRegistration,
+  ModelSaved,
   QuestionRecordsPeriod,
   SignInAnswer,
   SignInPayload,
@@ -296,6 +300,22 @@ export interface ApiClient {
     switchOff(name: string): Promise<ProviderPublic>;
     /** Switches a provider on again; no hub changes. Resolves with the provider's entry as it is now. */
     switchOn(name: string): Promise<ProviderPublic>;
+    /**
+     * Registers a provider, with no models yet; refused with the rule's sentence. Its kind and location never change
+     * afterwards; the access key is never shown again.
+     */
+    register(provider: ProviderRegistration): Promise<ProviderPublic>;
+    /** Changes a provider's address, access key, or both; a null access key removes it. */
+    change(name: string, change: ProviderChange): Promise<ProviderPublic>;
+    /** Removes a provider with its models; refused, naming the hubs, while a hub uses any of them. */
+    remove(name: string): Promise<void>;
+    /**
+     * Adds a model to a provider; refused with the rule's sentence. Resolves with the provider and a warning when the
+     * provider does not serve the model or could not be asked: the model is saved all the same.
+     */
+    addModel(name: string, model: ModelRegistration): Promise<ModelSaved>;
+    /** Removes a model of a provider; refused, naming the hubs, while a hub uses it. */
+    removeModel(name: string, model: string, purpose: ModelRegistration["purpose"]): Promise<void>;
   };
   periodOfRestoring: {
     /** For how many days a deleted page can be restored, for system administrators only. */
@@ -681,6 +701,16 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
         request<ProviderPublic>(`/admin/providers/${encodeURIComponent(name)}/switch-off`, { method: "POST" }),
       switchOn: (name) =>
         request<ProviderPublic>(`/admin/providers/${encodeURIComponent(name)}/switch-on`, { method: "POST" }),
+      register: (provider) => request<ProviderPublic>("/admin/providers", { method: "POST", body: json(provider) }),
+      change: (name, change) =>
+        request<ProviderPublic>(`/admin/providers/${encodeURIComponent(name)}`, { method: "PATCH", body: json(change) }),
+      remove: (name) => request<void>(`/admin/providers/${encodeURIComponent(name)}`, { method: "DELETE" }),
+      addModel: (name, model) =>
+        request<ModelSaved>(`/admin/providers/${encodeURIComponent(name)}/models`, { method: "POST", body: json(model) }),
+      removeModel: (name, model, purpose) =>
+        request<void>(`/admin/providers/${encodeURIComponent(name)}/models?${new URLSearchParams({ model, purpose })}`, {
+          method: "DELETE",
+        }),
     },
     periodOfRestoring: {
       get: () => request<PeriodOfRestoring>("/admin/period-of-restoring"),

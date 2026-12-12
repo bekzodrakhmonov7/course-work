@@ -22,6 +22,11 @@ import { displayName, parseApiDate } from "@/lib/utils";
 const TYPES: Record<SecurityEventType, string> = {
   provider_switched_off: "Provider switched off",
   provider_switched_on: "Provider switched on",
+  provider_registered: "Provider registered",
+  provider_changed: "Provider changed",
+  provider_removed: "Provider removed",
+  model_added: "Model added",
+  model_removed: "Model removed",
   provider_error: "Provider error",
   sign_in_succeeded: "Signed in",
   sign_in_failed: "Sign-in failed",

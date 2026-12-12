@@ -584,6 +584,44 @@ class ProviderPublic(Schema):
     hubs: HubsByUse
 
 
+class ProviderRegistration(Schema):
+    """A provider to register: its kind and location never change afterwards. The access key is never given back."""
+
+    name: str = Field(min_length=1, max_length=200)
+    kind: str = Field(max_length=40)
+    address: str | None = Field(default=None, max_length=500)
+    location: Location
+    access_key: str | None = None
+
+
+class ProviderChange(Schema):
+    """A change of a provider's address, access key, or both; what is left out stays. A null access key removes it.
+    A kind or location is refused, whatever it names."""
+
+    address: str | None = Field(default=None, max_length=500)
+    access_key: str | None = None
+    kind: str | None = None
+    location: str | None = None
+
+
+class ModelRegistration(Schema):
+    """A model to add to a provider: an embedding model with its dimensions, an answering model with its marks."""
+
+    name: str = Field(min_length=1, max_length=200)
+    purpose: Purpose
+    dimensions: int | None = None
+    takes_no_temperature: bool = False
+    no_thinking: bool = False
+
+
+class ModelSaved(Schema):
+    """The provider a model was added to, and a warning when the provider does not serve the model or could not be
+    asked; it was saved all the same."""
+
+    provider: ProviderPublic
+    warning: str | None
+
+
 class HubDirectoryEntry(Schema):
     """A hub as the hub directory shows it to system administrators: no content, no members."""
 

@@ -1172,6 +1172,12 @@ class SecurityEventType(str, enum.Enum):
 
     provider_switched_off = "provider_switched_off"
     provider_switched_on = "provider_switched_on"
+    # The registry changed on the administration page (docs/adr/0027).
+    provider_registered = "provider_registered"
+    provider_changed = "provider_changed"
+    provider_removed = "provider_removed"
+    model_added = "model_added"
+    model_removed = "model_removed"
     # The answering model failed or did not answer in time.
     provider_error = "provider_error"
     # Signing in, lockouts and unlock links.
