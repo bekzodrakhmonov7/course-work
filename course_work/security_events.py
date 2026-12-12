@@ -105,12 +105,15 @@ DETAILS: dict[EventType, dict[str, type]] = {
     EventType.provider_switched_off: {"hubs_given_the_default": int},
     EventType.provider_switched_on: {},
     EventType.provider_registered: {},
-    EventType.provider_changed: {"address_changed": Flag, "access_key_changed": Flag},
+    # The old and new address, never the access key.
+    EventType.provider_changed: {**changed(address=Name), "access_key_changed": Flag},
     EventType.provider_removed: {},
     EventType.model_added: {"model": Name, "purpose": Name},
     EventType.model_removed: {"model": Name, "purpose": Name},
     # The purpose is answering or embedding; each model by its provider and name.
-    EventType.default_model_set: {"purpose": Name, **changed(model=Name)},
+    # For embedding, how many hubs that followed the default were pinned to the former one, each recorded as a change of
+    # its embedding model.
+    EventType.default_model_set: {"purpose": Name, **changed(model=Name), "hubs_pinned": int},
     # The limit is relevance or checking.
     EventType.model_limit_set: {"limit": Name, **changed(limit=float)},
     EventType.provider_error: {"model": Name, "timed_out": Flag},

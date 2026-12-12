@@ -445,15 +445,17 @@ async def change_provider(
         changes["address"] = payload.address or None
     if "access_key" in given:
         changes["key"] = payload.access_key or None
+    before = _provider(model_giver, name).address
     async with _registry_refusals():
         await registering.change_provider(session, data_keys, name, **changes)
+    moved = "address" in changes and changes["address"] != before
     await _record_registry_change(
         session,
         request,
         current_user,
         EventType.provider_changed,
         name,
-        address_changed="address" in given,
+        **({"address_before": before, "address_after": changes["address"]} if moved else {}),
         access_key_changed="access_key" in given,
     )
     return await _saved(session, model_giver, name)

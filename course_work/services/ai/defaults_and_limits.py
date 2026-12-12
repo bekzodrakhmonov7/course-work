@@ -20,7 +20,15 @@ from course_work.security_events import EventType, ObjectType
 
 from . import registry
 from .factory import Use
-from .model_giver import Choice, store_choice, stored_choice
+from .model_giver import (
+    EMBEDDING_MODEL,
+    INSTALLATION_DEFAULT,
+    Choice,
+    record_change,
+    store_choice,
+    stored_choice,
+    stored_name,
+)
 from .providers import Purpose
 
 DefaultPurpose = Literal["answering", "embedding"]
@@ -59,10 +67,15 @@ async def name_default(session: AsyncSession, purpose: DefaultPurpose, choice: C
     )
     if former == choice:
         return
+    pinned = 0
     if purpose == "embedding" and former is not None:
         for hub in await session.scalars(select(Hub).order_by(Hub.id).with_for_update()):
             if stored_choice(hub, Use.embedding) is None:
                 store_choice(hub, Use.embedding, former)
+                await record_change(
+                    session, hub.id, EMBEDDING_MODEL, INSTALLATION_DEFAULT, stored_name(hub, Use.embedding), by=by
+                )
+                pinned += 1
     # One default per purpose: the former is unmarked before the new one is marked.
     await session.execute(
         update(RegisteredModel).where(RegisteredModel.purpose == purpose).values(is_default=False)
@@ -86,6 +99,7 @@ async def name_default(session: AsyncSession, purpose: DefaultPurpose, choice: C
             "purpose": purpose,
             "model_before": None if former is None else f"{former.provider}/{former.name}",
             "model_after": f"{choice.provider}/{choice.name}",
+            "hubs_pinned": pinned if purpose == "embedding" else None,
         },
     )
 

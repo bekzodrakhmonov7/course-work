@@ -319,6 +319,7 @@ async def test_each_change_of_the_registry_is_a_security_event_with_no_access_ke
         access_key=SECRET,
     )
     await client.patch("/admin/providers/mistral", headers=admin, json={"access_key": "sk-another"})
+    await client.patch("/admin/providers/mistral", headers=admin, json={"address": "https://eu.mistral.example/v1"})
     await _add_model(client, admin, "mistral", name="mistral-large", purpose="answering")
     await _removing_model(client, admin, "mistral", "mistral-large", "answering")
     await client.delete("/admin/providers/mistral", headers=admin)
@@ -333,6 +334,13 @@ async def test_each_change_of_the_registry_is_a_security_event_with_no_access_ke
     ] == [
         ("provider_registered", "provider", "mistral", "admin@example.com", {}),
         ("provider_changed", "provider", "mistral", "admin@example.com", {"access_key_changed": True}),
+        (
+            "provider_changed",
+            "provider",
+            "mistral",
+            "admin@example.com",
+            {"address_before": "https://api.mistral.example/v1", "address_after": "https://eu.mistral.example/v1"},
+        ),
         ("model_added", "provider", "mistral", "admin@example.com", added),
         ("model_removed", "provider", "mistral", "admin@example.com", added),
         ("provider_removed", "provider", "mistral", "admin@example.com", {}),
