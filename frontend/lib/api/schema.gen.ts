@@ -1073,6 +1073,51 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/default-models/{purpose}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Name Default Model
+         * @description Name the installation's default answering or embedding model, an on-premises model of that purpose; anything
+         *     else is refused with 422. Hubs that follow the default answering model answer by the new one from their next
+         *     question; a hub that chose one by name keeps it. Every hub keeps the embedding model it was created with, and only
+         *     hubs created afterwards start with the new default; nothing is rebuilt. A security event. The registry as listed.
+         */
+        put: operations["name_default_model_admin_default_models__purpose__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/limits/{which}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Model Limit
+         * @description Set the relevance limit or the checking limit, a number from 0 to 1. The reranking and checking models are
+         *     otherwise the operator's. It holds from the next question, the relevance limit for the first question of a chat
+         *     session. A security event. The registry as listed.
+         */
+        put: operations["set_model_limit_admin_limits__which__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/period-of-restoring": {
         parameters: {
             query?: never;
@@ -2500,6 +2545,15 @@ export interface components {
          */
         InvitationStatus: "pending" | "accepted" | "revoked";
         /**
+         * LimitChange
+         * @description The relevance limit or the checking limit as a system administrator sets it: a number from 0 to 1, and nothing
+         *     else of the reranking or checking model, which are the operator's.
+         */
+        LimitChange: {
+            /** Limit */
+            limit: number;
+        };
+        /**
          * LinkLifetimesPublic
          * @description How long an emailed link works, as system administrators read and set them: an invitation link 1 to 720 whole
          *     hours, a reset link 1 to 24.
@@ -3094,7 +3148,7 @@ export interface components {
          *     `course_work.security_events`.
          * @enum {string}
          */
-        SecurityEventType: "provider_switched_off" | "provider_switched_on" | "provider_error" | "sign_in_succeeded" | "sign_in_failed" | "lockout_started" | "unlock_link_sent" | "unlock_link_used" | "authenticator_set_up" | "authenticator_moved" | "authenticator_turned_off" | "authenticator_reset" | "recovery_code_used" | "recovery_codes_renewed" | "remembered_browsers_forgotten" | "two_step_sign_in_requirement_set" | "remembered_browsers_period_set" | "invitation_sent" | "invitation_resent" | "invitation_revoked" | "invitation_accepted" | "password_reset_link_sent" | "password_reset" | "password_changed" | "account_changed" | "account_pseudonymised" | "personal_data_exported" | "global_role_changed" | "hub_created" | "hub_archived" | "hub_brought_back" | "hub_role_given" | "member_removed" | "hub_model_changed" | "hub_access_refused" | "access_refused" | "content_flagged" | "held_version_approved" | "held_version_rejected" | "restoring_period_set" | "question_records_period_set" | "link_lifetimes_set" | "question_records_viewed" | "question_records_exported" | "gap_report_viewed" | "security_events_viewed" | "usage_viewed" | "attachment_downloaded" | "limit_refused" | "data_key_added" | "stored_data_re_encrypted";
+        SecurityEventType: "provider_switched_off" | "provider_switched_on" | "default_model_set" | "model_limit_set" | "provider_error" | "sign_in_succeeded" | "sign_in_failed" | "lockout_started" | "unlock_link_sent" | "unlock_link_used" | "authenticator_set_up" | "authenticator_moved" | "authenticator_turned_off" | "authenticator_reset" | "recovery_code_used" | "recovery_codes_renewed" | "remembered_browsers_forgotten" | "two_step_sign_in_requirement_set" | "remembered_browsers_period_set" | "invitation_sent" | "invitation_resent" | "invitation_revoked" | "invitation_accepted" | "password_reset_link_sent" | "password_reset" | "password_changed" | "account_changed" | "account_pseudonymised" | "personal_data_exported" | "global_role_changed" | "hub_created" | "hub_archived" | "hub_brought_back" | "hub_role_given" | "member_removed" | "hub_model_changed" | "hub_access_refused" | "access_refused" | "content_flagged" | "held_version_approved" | "held_version_rejected" | "restoring_period_set" | "question_records_period_set" | "link_lifetimes_set" | "question_records_viewed" | "question_records_exported" | "gap_report_viewed" | "security_events_viewed" | "usage_viewed" | "attachment_downloaded" | "limit_refused" | "data_key_added" | "stored_data_re_encrypted";
         /**
          * SecurityEventsPage
          * @description A page of the security events, newest first; `pages` is 0 when there are none.
@@ -5029,6 +5083,76 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProviderPublic"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    name_default_model_admin_default_models__purpose__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                purpose: "answering" | "embedding";
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ModelChoice"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderPublic"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_model_limit_admin_limits__which__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                which: "relevance" | "checking";
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LimitChange"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderPublic"][];
                 };
             };
             /** @description Validation Error */

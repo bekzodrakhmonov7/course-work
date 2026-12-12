@@ -1,11 +1,15 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type FormEvent } from "react";
 import { useApi } from "@/components/auth-provider";
 import { AdminScreenFrame } from "@/components/shell";
+import { useApiClient } from "@/components/shell/use-api-client";
 import { Button } from "@/components/ui/button";
 import { ErrorBanner } from "@/components/ui/error-banner";
 import { FormModal } from "@/components/ui/form-modal";
+import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
+import { useAsyncAction } from "@/components/ui/use-async-action";
 import { Spinner } from "@/components/ui/spinner";
 import { Table, Tbody, Td, Th, Thead, Tr } from "@/components/ui/table";
 import { Loaded } from "@/components/ui/loaded";
@@ -105,6 +109,9 @@ export default function ProvidersPage() {
             )
           }
         </Loaded>
+        {providersRes.data && providersRes.data.length > 0 && (
+          <DefaultsAndLimits providers={providersRes.data} onSaved={() => void providersRes.reload()} />
+        )}
       </AdminScreenFrame>
 
       {switchingOff && (
@@ -145,6 +152,146 @@ function described(model: RegisteredModel): string {
     model.no_thinking && "no thinking",
   ].filter(Boolean);
   return `${model.name} (${marks.join(", ")})`;
+}
+
+type DefaultPurpose = "answering" | "embedding";
+type LimitName = "relevance" | "checking";
+
+const HINTS: Record<DefaultPurpose, string> = {
+  answering:
+    "Hubs that follow the default answer by it from their next question; a hub whose administrator chose a model by name keeps it.",
+  embedding:
+    "Hubs created from now on start with it; every existing hub keeps its own, and nothing is rebuilt.",
+};
+
+/**
+ * The installation's default answering and embedding models, each among the on-premises models of its purpose, and
+ * the relevance and checking limits, from 0 to 1. The reranking and checking models are otherwise the operator's:
+ * their name and address are shown in the table, read-only.
+ */
+function DefaultsAndLimits({ providers, onSaved }: { providers: ProviderPublic[]; onSaved: () => void }) {
+  const limitOf = (purpose: RegisteredModel["purpose"]) =>
+    providers.flatMap((p) => p.models).find((m) => m.purpose === purpose && m.default)?.limit ?? null;
+  const relevance = limitOf("reranking");
+  const checking = limitOf("verification");
+  return (
+    <section className="mt-6 space-y-4">
+      <h2 className="text-base font-semibold text-fg">Defaults and limits</h2>
+      <div className="grid max-w-3xl gap-4 sm:grid-cols-2">
+        <DefaultForm purpose="answering" providers={providers} onSaved={onSaved} />
+        <DefaultForm purpose="embedding" providers={providers} onSaved={onSaved} />
+        {relevance !== null && <LimitForm which="relevance" limit={relevance} onSaved={onSaved} />}
+        {checking !== null && <LimitForm which="checking" limit={checking} onSaved={onSaved} />}
+      </div>
+      <p className="text-sm text-fg-muted">
+        The reranking and checking models are the operator&apos;s: their name and address are set where they are
+        deployed. Only their limits are set here, from the numbers the measurement prints.
+      </p>
+    </section>
+  );
+}
+
+function DefaultForm({
+  purpose,
+  providers,
+  onSaved,
+}: {
+  purpose: DefaultPurpose;
+  providers: ProviderPublic[];
+  onSaved: () => void;
+}) {
+  const api = useApiClient();
+  const choices = providers
+    .filter((p) => p.location === "on_premises")
+    .flatMap((p) => p.models.filter((m) => m.purpose === purpose).map((m) => ({ provider: p.name, model: m })));
+  const current = choices.find((c) => c.model.default);
+  const [chosen, setChosen] = useState(current ? `${current.provider}/${current.model.name}` : "");
+  const save = useAsyncAction(
+    async () => {
+      const choice = choices.find((c) => `${c.provider}/${c.model.name}` === chosen);
+      if (!choice) throw new Error(`Choose the default ${purpose} model.`);
+      await api.providers.nameDefault(purpose, { provider: choice.provider, name: choice.model.name });
+      onSaved();
+    },
+    { fallback: `Failed to name the default ${purpose} model` }
+  );
+  const label = `Default ${purpose} model`;
+
+  function onSubmit(e: FormEvent) {
+    e.preventDefault();
+    void save.run();
+  }
+
+  return (
+    <form
+      aria-label={`Name the default ${purpose} model`}
+      onSubmit={onSubmit}
+      noValidate
+      className="space-y-3 rounded-lg border border-line bg-white p-4"
+    >
+      <ErrorBanner message={save.error} />
+      <Select
+        label={label}
+        value={chosen}
+        onChange={(e) => setChosen(e.target.value)}
+        placeholder={choices.length === 0 ? `No on-premises ${purpose} model is registered` : undefined}
+        options={choices.map((c) => ({ value: `${c.provider}/${c.model.name}`, label: `${c.model.name} (${c.provider})` }))}
+        hint={HINTS[purpose]}
+      />
+      <Button type="submit" size="sm" disabled={save.pending || choices.length === 0}>
+        Save
+      </Button>
+    </form>
+  );
+}
+
+function LimitForm({ which, limit, onSaved }: { which: LimitName; limit: number; onSaved: () => void }) {
+  const api = useApiClient();
+  const [typed, setTyped] = useState(String(limit));
+  const save = useAsyncAction(
+    async () => {
+      const value = typed.trim() === "" ? NaN : Number(typed);
+      if (!(Number.isFinite(value) && value >= 0 && value <= 1)) {
+        throw new Error(`Enter a number from 0 to 1 for the ${which} limit.`);
+      }
+      await api.providers.setLimit(which, value);
+      onSaved();
+    },
+    { fallback: `Failed to set the ${which} limit` }
+  );
+
+  function onSubmit(e: FormEvent) {
+    e.preventDefault();
+    void save.run();
+  }
+
+  return (
+    <form
+      aria-label={`Set the ${which} limit`}
+      onSubmit={onSubmit}
+      noValidate
+      className="space-y-3 rounded-lg border border-line bg-white p-4"
+    >
+      <ErrorBanner message={save.error} />
+      <Input
+        label={which === "relevance" ? "Relevance limit" : "Checking limit"}
+        type="number"
+        min={0}
+        max={1}
+        step="any"
+        value={typed}
+        onChange={(e) => setTyped(e.target.value)}
+        hint={
+          which === "relevance"
+            ? "From 0 to 1. Holds from the next first question of a chat session."
+            : "From 0 to 1. Holds from the next answer checked."
+        }
+      />
+      <Button type="submit" size="sm" disabled={save.pending}>
+        Save
+      </Button>
+    </form>
+  );
 }
 
 /** What switching the provider off would do, in the two counts, sent only once confirmed. */

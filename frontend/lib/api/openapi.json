@@ -2305,6 +2305,128 @@
         }
       }
     },
+    "/admin/default-models/{purpose}": {
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Name Default Model",
+        "description": "Name the installation's default answering or embedding model, an on-premises model of that purpose; anything\nelse is refused with 422. Hubs that follow the default answering model answer by the new one from their next\nquestion; a hub that chose one by name keeps it. Every hub keeps the embedding model it was created with, and only\nhubs created afterwards start with the new default; nothing is rebuilt. A security event. The registry as listed.",
+        "operationId": "name_default_model_admin_default_models__purpose__put",
+        "parameters": [
+          {
+            "name": "purpose",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "enum": [
+                "answering",
+                "embedding"
+              ],
+              "type": "string",
+              "title": "Purpose"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelChoice"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ProviderPublic"
+                  },
+                  "title": "Response Name Default Model Admin Default Models  Purpose  Put"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/limits/{which}": {
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Set Model Limit",
+        "description": "Set the relevance limit or the checking limit, a number from 0 to 1. The reranking and checking models are\notherwise the operator's. It holds from the next question, the relevance limit for the first question of a chat\nsession. A security event. The registry as listed.",
+        "operationId": "set_model_limit_admin_limits__which__put",
+        "parameters": [
+          {
+            "name": "which",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "enum": [
+                "relevance",
+                "checking"
+              ],
+              "type": "string",
+              "title": "Which"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LimitChange"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ProviderPublic"
+                  },
+                  "title": "Response Set Model Limit Admin Limits  Which  Put"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/admin/period-of-restoring": {
       "get": {
         "tags": [
@@ -5973,6 +6095,23 @@
         ],
         "title": "InvitationStatus"
       },
+      "LimitChange": {
+        "properties": {
+          "limit": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Limit"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "limit"
+        ],
+        "title": "LimitChange",
+        "description": "The relevance limit or the checking limit as a system administrator sets it: a number from 0 to 1, and nothing\nelse of the reranking or checking model, which are the operator's."
+      },
       "LinkLifetimesPublic": {
         "properties": {
           "invitation_hours": {
@@ -7545,6 +7684,8 @@
         "enum": [
           "provider_switched_off",
           "provider_switched_on",
+          "default_model_set",
+          "model_limit_set",
           "provider_error",
           "sign_in_succeeded",
           "sign_in_failed",

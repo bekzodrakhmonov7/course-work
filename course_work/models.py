@@ -1040,6 +1040,9 @@ class SecurityEventType(str, enum.Enum):
 
     provider_switched_off = "provider_switched_off"
     provider_switched_on = "provider_switched_on"
+    # The installation's default answering or embedding model named, the relevance or checking limit set.
+    default_model_set = "default_model_set"
+    model_limit_set = "model_limit_set"
     # The answering model failed or did not answer in time.
     provider_error = "provider_error"
     # Signing in, lockouts and unlock links.

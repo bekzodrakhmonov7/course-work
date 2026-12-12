@@ -110,6 +110,38 @@ describe("CreateHubModal", () => {
     expect(screen.getByText(/indexed by the installation's default embedding model/)).toBeTruthy();
   });
 
+  it("offers the other on-premises embedding models under local only, the default named first", async () => {
+    const providers = [
+      fakeProvider({
+        name: "local",
+        models: [
+          fakeProviderModel("nomic-embed-text", "embedding"),
+          fakeProviderModel("bge-m3", "embedding", { default: true }),
+        ],
+      }),
+      ...PROVIDERS.slice(1),
+    ];
+    const { api } = signedInFakeApi({ currentUser: systemAdministrator(), providers });
+    const create = vi.spyOn(api.hubs, "create");
+    const onClose = vi.fn();
+    renderDialog(api, { onClose });
+    fireEvent.change(await loadedAdministratorPicker(), { target: { value: api.state.currentUser!.id } });
+    fireEvent.change(nameField(), { target: { value: "Sales" } });
+
+    const embedding = (await screen.findByLabelText("Embedding model")) as HTMLSelectElement;
+    expect([...embedding.options].map((o) => o.textContent)).toEqual([
+      "The installation's default: bge-m3 (local, on-premises)",
+      "nomic-embed-text (local, on-premises)",
+    ]);
+    fireEvent.change(embedding, { target: { value: embedding.options[1].value } });
+    fireEvent.click(submitButton());
+
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({ policy: "local_only", embedding_model: { provider: "local", name: "nomic-embed-text" } })
+    );
+  });
+
   it("warns before any configured provider, and only once it is confirmed offers the registered embedding models", async () => {
     const { api } = signedInFakeApi({ currentUser: systemAdministrator(), providers: PROVIDERS });
     const create = vi.spyOn(api.hubs, "create");
@@ -129,7 +161,7 @@ describe("CreateHubModal", () => {
     fireEvent.click(screen.getByRole("button", { name: "Allow any configured provider" }));
     expect(policyPicker().value).toBe("any_configured_provider");
     const embedding = (await screen.findByLabelText("Embedding model")) as HTMLSelectElement;
-    // The default, the only on-premises embedding model, is listed once.
+    // The default is listed once.
     expect([...embedding.options].map((o) => o.textContent)).toEqual([
       "The installation's default: bge-m3 (local, on-premises)",
       "cloud-embedding (cloud, cloud)",

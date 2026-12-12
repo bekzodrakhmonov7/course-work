@@ -101,6 +101,10 @@ _VERSION = {"version_number": int, "page_id": UUID, "attachment_id": UUID}
 DETAILS: dict[EventType, dict[str, type]] = {
     EventType.provider_switched_off: {"hubs_given_the_default": int},
     EventType.provider_switched_on: {},
+    # The purpose is answering or embedding; each model by its provider and name.
+    EventType.default_model_set: {"purpose": Name, **changed(model=Name)},
+    # The limit is relevance or checking.
+    EventType.model_limit_set: {"limit": Name, **changed(limit=float)},
     EventType.provider_error: {"model": Name, "timed_out": Flag},
     EventType.sign_in_succeeded: {"recovery_code": Flag, "remembered_browser": Flag},
     EventType.sign_in_failed: {"reason": SignInFailure, "in_session": Flag},

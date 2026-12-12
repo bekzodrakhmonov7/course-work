@@ -420,6 +420,15 @@ class FakeProviders:
             update(RegisteredModel).where(RegisteredModel.purpose == "answering", named).values(is_default=True),
         )
 
+    async def register_model(self, provider: str, name: str, purpose: str, dimensions: int | None = None) -> None:
+        """As a system administrator adding the model `name` for `purpose` to `provider`; it is served by the same fake
+        as the provider's other model of its use."""
+        await self._change(
+            RegisteredModel.__table__.insert().values(
+                provider_id=_provider_id(provider), name=name, purpose=purpose, dimensions=dimensions
+            )
+        )
+
     async def unregister(self, provider: str, name: str) -> None:
         """As a registry with the model `name` of `provider` no longer in it; `restore` brings it back."""
         await self._change(

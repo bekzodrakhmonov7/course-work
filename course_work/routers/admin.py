@@ -32,6 +32,7 @@ from course_work.schemas import (
     IndexingOverview,
     IndexingOverviewHub,
     IndexingRebuildProgress,
+    LimitChange,
     LinkLifetimesPublic,
     ModelChoice,
     PeriodOfRestoringPublic,
@@ -46,10 +47,13 @@ from course_work.services.ai.factory import Use
 from course_work.services.ai.model_giver import (
     ANSWERING_MODEL,
     INSTALLATION_DEFAULT,
+    Choice,
     ModelGiver,
     record_change,
     switched_off,
 )
+from course_work.services.ai import defaults_and_limits
+from course_work.services.ai.defaults_and_limits import DefaultPurpose, DefaultRefused, LimitName
 from course_work.services.ai.providers import Provider
 from course_work.services.indexing import (
     HubIndexing,
@@ -360,6 +364,53 @@ async def switch_provider_on(
     )
     await session.commit()
     return await _provider_entry(session, model_giver, name)
+
+
+@router.put("/admin/default-models/{purpose}", response_model=list[ProviderPublic])
+async def name_default_model(
+    purpose: DefaultPurpose,
+    payload: ModelChoice,
+    current_user: User = Depends(require_admin),
+    session: AsyncSession = Depends(get_db),
+    model_giver: ModelGiver = Depends(get_model_giver),
+) -> list[ProviderPublic]:
+    """Name the installation's default answering or embedding model, an on-premises model of that purpose; anything
+    else is refused with 422. Hubs that follow the default answering model answer by the new one from their next
+    question; a hub that chose one by name keeps it. Every hub keeps the embedding model it was created with, and only
+    hubs created afterwards start with the new default; nothing is rebuilt. A security event. The registry as listed."""
+    try:
+        await defaults_and_limits.name_default(
+            session, purpose, Choice(payload.provider, payload.name), by=current_user
+        )
+    except DefaultRefused as refused:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(refused)) from None
+    await session.commit()
+    return await _registry_entries(session, model_giver)
+
+
+@router.put("/admin/limits/{which}", response_model=list[ProviderPublic])
+async def set_model_limit(
+    which: LimitName,
+    payload: LimitChange,
+    current_user: User = Depends(require_admin),
+    session: AsyncSession = Depends(get_db),
+    model_giver: ModelGiver = Depends(get_model_giver),
+) -> list[ProviderPublic]:
+    """Set the relevance limit or the checking limit, a number from 0 to 1. The reranking and checking models are
+    otherwise the operator's. It holds from the next question, the relevance limit for the first question of a chat
+    session. A security event. The registry as listed."""
+    try:
+        await defaults_and_limits.set_limit(session, which, payload.limit, by=current_user)
+    except DefaultRefused as refused:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(refused)) from None
+    await session.commit()
+    return await _registry_entries(session, model_giver)
+
+
+async def _registry_entries(session: AsyncSession, model_giver: ModelGiver) -> list[ProviderPublic]:
+    """The registry as listed, read afresh after a change."""
+    await model_giver.refresh(session)
+    return await _provider_entries(session, model_giver, model_giver.providers)
 
 
 def _provider(model_giver: ModelGiver, name: str) -> Provider:

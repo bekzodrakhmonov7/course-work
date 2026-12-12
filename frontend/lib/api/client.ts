@@ -33,6 +33,7 @@ import type {
   HubPublic,
   HubRead,
   HubsByUse,
+  ModelChoice,
   IndexStatusPublic,
   IndexingOverview,
   InvitationAcceptPayload,
@@ -284,6 +285,14 @@ export interface ApiClient {
     switchOff(name: string): Promise<ProviderPublic>;
     /** Switches a provider on again; no hub changes. Resolves with the provider's entry as it is now. */
     switchOn(name: string): Promise<ProviderPublic>;
+    /**
+     * Names the installation's default answering or embedding model, an on-premises model of that purpose. Hubs that
+     * follow the default answering model answer by the new one; every hub keeps its embedding model, and only hubs
+     * created afterwards start with the new one. Resolves with the registry as it is now.
+     */
+    nameDefault(purpose: "answering" | "embedding", model: ModelChoice): Promise<ProviderPublic[]>;
+    /** Sets the relevance or the checking limit, from 0 to 1. Resolves with the registry as it is now. */
+    setLimit(which: "relevance" | "checking", limit: number): Promise<ProviderPublic[]>;
   };
   periodOfRestoring: {
     /** For how many days a deleted page can be restored, for system administrators only. */
@@ -622,6 +631,10 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
         request<ProviderPublic>(`/admin/providers/${encodeURIComponent(name)}/switch-off`, { method: "POST" }),
       switchOn: (name) =>
         request<ProviderPublic>(`/admin/providers/${encodeURIComponent(name)}/switch-on`, { method: "POST" }),
+      nameDefault: (purpose, model) =>
+        request<ProviderPublic[]>(`/admin/default-models/${purpose}`, { method: "PUT", body: json(model) }),
+      setLimit: (which, limit) =>
+        request<ProviderPublic[]>(`/admin/limits/${which}`, { method: "PUT", body: json({ limit }) }),
     },
     periodOfRestoring: {
       get: () => request<PeriodOfRestoring>("/admin/period-of-restoring"),
