@@ -182,17 +182,6 @@ async def test_the_wiki_starts_with_the_example_configuration(configured, client
             'Provider "local": its model "bge-m3" names a closeness limit, which the relevance limit replaces: '
             "remove closeness_limit and give the reranking model its limit",
         ),
-        (
-            LOCAL.replace(
-                "default = true },\n]",
-                'default = true },\n    { name = "nomic-embed-text", purpose = "embedding", dimensions = 768 },\n]',
-            ),
-            'Provider "local": its embedding model "nomic-embed-text" is a second on-premises embedding model',
-        ),
-        (
-            LOCAL + OLLAMA.replace('name = "local"', 'name = "local-too"').replace(", default = true", ""),
-            'Provider "local-too": its embedding model "bge-m3" is a second on-premises embedding model',
-        ),
     ],
     ids=[
         "key file missing",
@@ -205,8 +194,6 @@ async def test_the_wiki_starts_with_the_example_configuration(configured, client
         "too many dimensions",
         "on premises without an address",
         "closeness limit named",
-        "second on-premises embedding model",
-        "second on-premises embedding model of another provider",
     ],
 )
 async def test_an_inconsistent_file_is_refused_on_import_naming_the_problem_and_nothing_is_registered(
@@ -217,6 +204,31 @@ async def test_an_inconsistent_file_is_refused_on_import_naming_the_problem_and_
 
     assert refusal in str(refused.value)
     assert await listed(client, admin) == {}
+
+
+@pytest.mark.parametrize(
+    "providers, registered",
+    [
+        (
+            LOCAL.replace(
+                "default = true },\n]",
+                'default = true },\n    { name = "nomic-embed-text", purpose = "embedding", dimensions = 768 },\n]',
+            ),
+            ["local", "reranking", "checking"],
+        ),
+        (
+            LOCAL + OLLAMA.replace('name = "local"', 'name = "local-too"').replace(", default = true", ""),
+            ["local", "reranking", "checking", "local-too"],
+        ),
+    ],
+    ids=["of one provider", "of another provider"],
+)
+async def test_a_file_with_a_second_on_premises_embedding_model_is_imported(
+    configured, client, admin, providers, registered
+):
+    await configured(providers)
+
+    assert list(await listed(client, admin)) == registered
 
 
 RERANKING = 'models = [{ name = "BAAI/bge-reranker-v2-m3", purpose = "reranking", default = true, limit = 0.25 }]'

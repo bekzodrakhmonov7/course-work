@@ -362,3 +362,104 @@ describe("ProvidersPage", () => {
     });
   });
 });
+
+/** The registry of `wikiWithProviders`, with a second on-premises answering and embedding model and a checking model. */
+function wikiWithTwoOfEach() {
+  const api = wikiWithProviders();
+  api.state.providers[0].models.push(model("llama3:8b", "answering"), model("nomic-embed-text", "embedding", { dimensions: 768 }));
+  api.state.providers.splice(2, 0, {
+    name: "checking",
+    kind: "tei",
+    address: "http://checking:80",
+    location: "on_premises",
+    access_key_set: false,
+    models: [model("mdeberta-nli", "verification", { default: true, limit: 0.75 })],
+    switched_on: true,
+    hubs: { answering: 0, embedding: 0 },
+  });
+  return api;
+}
+
+const select = async (label: string) => (await screen.findByLabelText(label)) as HTMLSelectElement;
+const saveIn = (label: string) =>
+  fireEvent.click(within(screen.getByRole("form", { name: label })).getByRole("button", { name: "Save" }));
+
+describe("ProvidersPage defaults and limits", () => {
+  it("offers only on-premises models of each purpose as the default, the default in force selected", async () => {
+    renderWithApi(<ProvidersPage />, wikiWithTwoOfEach());
+
+    const answering = await select("Default answering model");
+    const embedding = await select("Default embedding model");
+    expect(answering.value).toBe("local/qwen3:8b");
+    expect([...answering.options].map((o) => o.textContent)).toEqual(["qwen3:8b (local)", "llama3:8b (local)"]);
+    expect(embedding.value).toBe("local/bge-m3");
+    expect([...embedding.options].map((o) => o.textContent)).toEqual(["bge-m3 (local)", "nomic-embed-text (local)"]);
+    expect(screen.getByText(/Hubs created from now on start with it; every existing hub keeps its own/)).toBeTruthy();
+  });
+
+  it("names a new default answering model and shows it as the default", async () => {
+    const api = wikiWithTwoOfEach();
+    const nameDefault = vi.spyOn(api.providers, "nameDefault");
+    renderWithApi(<ProvidersPage />, api);
+
+    fireEvent.change(await select("Default answering model"), { target: { value: "local/llama3:8b" } });
+    saveIn("Name the default answering model");
+
+    const local = await rowOf("local");
+    await vi.waitFor(() => expect(within(local).getByText("llama3:8b (answering, default)")).toBeTruthy());
+    expect(within(local).getByText("qwen3:8b (answering, no thinking)")).toBeTruthy();
+    expect(nameDefault).toHaveBeenCalledWith("answering", { provider: "local", name: "llama3:8b" });
+  });
+
+  it("shows the server's refusal of a default", async () => {
+    const api = wikiWithTwoOfEach();
+    vi.spyOn(api.providers, "nameDefault").mockRejectedValue(
+      new ApiError('"nomic-embed-text" of provider "local" is not a registered embedding model.', 422)
+    );
+    renderWithApi(<ProvidersPage />, api);
+
+    fireEvent.change(await select("Default embedding model"), { target: { value: "local/nomic-embed-text" } });
+    saveIn("Name the default embedding model");
+
+    expect(await screen.findByText('"nomic-embed-text" of provider "local" is not a registered embedding model.')).toBeTruthy();
+  });
+
+  it("shows the relevance and checking limits in force and saves a new one", async () => {
+    const api = wikiWithTwoOfEach();
+    renderWithApi(<ProvidersPage />, api);
+
+    const relevance = (await screen.findByLabelText("Relevance limit")) as HTMLInputElement;
+    expect([relevance.value, (screen.getByLabelText("Checking limit") as HTMLInputElement).value]).toEqual(["0.42", "0.75"]);
+    fireEvent.change(relevance, { target: { value: "0.3" } });
+    saveIn("Set the relevance limit");
+
+    await vi.waitFor(() =>
+      expect(within(screen.getByText("reranking").closest("tr")!).getByText("bge-reranker-v2-m3 (reranking, limit 0.3)")).toBeTruthy()
+    );
+    expect(api.state.providers[1].models[0].limit).toBe(0.3);
+  });
+
+  it("refuses a limit outside 0 to 1 or empty without sending it", async () => {
+    const api = wikiWithTwoOfEach();
+    const setLimit = vi.spyOn(api.providers, "setLimit");
+    renderWithApi(<ProvidersPage />, api);
+
+    for (const typed of ["-0.1", "1.5", "", "a"]) {
+      fireEvent.change(await screen.findByLabelText("Checking limit"), { target: { value: typed } });
+      saveIn("Set the checking limit");
+      expect(await screen.findByText("Enter a number from 0 to 1 for the checking limit.")).toBeTruthy();
+    }
+    expect(setLimit).not.toHaveBeenCalled();
+  });
+
+  it("shows the reranking and checking models' name and address read-only, with no way to change them", async () => {
+    renderWithApi(<ProvidersPage />, wikiWithTwoOfEach());
+
+    const checking = await rowOf("checking");
+    expect(within(checking).getByText("http://checking:80")).toBeTruthy();
+    expect(within(checking).getByText("mdeberta-nli (verification, limit 0.75)")).toBeTruthy();
+    expect(within(checking).queryByRole("button")).toBeNull();
+    expect(within(checking).queryByRole("textbox")).toBeNull();
+    expect(screen.getByText(/The reranking and checking models are the operator's/)).toBeTruthy();
+  });
+});

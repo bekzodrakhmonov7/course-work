@@ -27,6 +27,8 @@ const TYPES: Record<SecurityEventType, string> = {
   provider_removed: "Provider removed",
   model_added: "Model added",
   model_removed: "Model removed",
+  default_model_set: "Default model named",
+  model_limit_set: "Model limit set",
   provider_error: "Provider error",
   sign_in_succeeded: "Signed in",
   sign_in_failed: "Sign-in failed",

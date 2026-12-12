@@ -190,7 +190,8 @@ def load_providers(path: Path) -> tuple[Provider, ...]:
 def check(providers: tuple[Provider, ...]) -> None:
     """`ProvidersRefused`, naming the provider and the reason, unless the registry `providers` keeps every rule: each
     provider's own (`check_provider`), one name per provider, an on-premises default answering and embedding model,
-    exactly one reranking and one checking model, and no on-premises embedding model besides the default."""
+    exactly one reranking and one checking model. More than one on-premises embedding model may be registered
+    (docs/adr/0027)."""
     names = [provider.name for provider in providers]
     for name in names:
         if names.count(name) > 1:
@@ -217,16 +218,6 @@ def check(providers: tuple[Provider, ...]) -> None:
                 f'Provider "{provider.name}": its {purpose} model "{model.name}" is not marked default = true; it is '
                 "the installation's only one."
             )
-    # The default embedding model is the only on-premises one (docs/adr/0017): another may be registered only for a
-    # cloud provider.
-    for provider in providers:
-        for model in provider.models:
-            if provider.location == "on_premises" and model.purpose == "embedding" and not model.default:
-                raise ProvidersRefused(
-                    f'Provider "{provider.name}": its embedding model "{model.name}" is a second on-premises '
-                    "embedding model; the default is the only one, another may be registered only for a cloud "
-                    "provider."
-                )
 
 
 def check_provider(provider: Provider) -> None:

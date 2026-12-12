@@ -622,6 +622,22 @@ class ModelSaved(Schema):
     warning: str | None
 
 
+def _limit_from_0_to_1(value, handler):
+    try:
+        return handler(value)
+    except ValidationError:
+        raise PydanticCustomError("out_of_bounds", "The limit must be a number from 0 to 1.") from None
+
+
+class LimitChange(Schema):
+    """The relevance limit or the checking limit as a system administrator sets it: a number from 0 to 1, and nothing
+    else of the reranking or checking model, which are the operator's."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    limit: Annotated[float, Field(strict=True, ge=0, le=1), WrapValidator(_limit_from_0_to_1)]
+
+
 class HubDirectoryEntry(Schema):
     """A hub as the hub directory shows it to system administrators: no content, no members."""
 

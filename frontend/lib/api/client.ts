@@ -33,6 +33,7 @@ import type {
   HubPublic,
   HubRead,
   HubsByUse,
+  ModelChoice,
   IndexStatusPublic,
   IndexingOverview,
   InvitationAcceptPayload,
@@ -316,6 +317,14 @@ export interface ApiClient {
     addModel(name: string, model: ModelRegistration): Promise<ModelSaved>;
     /** Removes a model of a provider; refused, naming the hubs, while a hub uses it. */
     removeModel(name: string, model: string, purpose: ModelRegistration["purpose"]): Promise<void>;
+    /**
+     * Names the installation's default answering or embedding model, an on-premises model of that purpose. Hubs that
+     * follow the default answering model answer by the new one; every hub keeps its embedding model, and only hubs
+     * created afterwards start with the new one. Resolves with the registry as it is now.
+     */
+    nameDefault(purpose: "answering" | "embedding", model: ModelChoice): Promise<ProviderPublic[]>;
+    /** Sets the relevance or the checking limit, from 0 to 1. Resolves with the registry as it is now. */
+    setLimit(which: "relevance" | "checking", limit: number): Promise<ProviderPublic[]>;
   };
   periodOfRestoring: {
     /** For how many days a deleted page can be restored, for system administrators only. */
@@ -711,6 +720,10 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
         request<void>(`/admin/providers/${encodeURIComponent(name)}/models?${new URLSearchParams({ model, purpose })}`, {
           method: "DELETE",
         }),
+      nameDefault: (purpose, model) =>
+        request<ProviderPublic[]>(`/admin/default-models/${purpose}`, { method: "PUT", body: json(model) }),
+      setLimit: (which, limit) =>
+        request<ProviderPublic[]>(`/admin/limits/${which}`, { method: "PUT", body: json({ limit }) }),
     },
     periodOfRestoring: {
       get: () => request<PeriodOfRestoring>("/admin/period-of-restoring"),

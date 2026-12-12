@@ -3,7 +3,8 @@
 Each source is read back through the system administrator's route, newest first, as `test_security_events` reads the
 first one. The sources tested elsewhere read it there: lockouts, unlock links and the two-step sign-in events in their
 own tests, the content scan's in `test_content_scan`, a hub's model changes in `test_a_hubs_model_policy` and
-`test_at_start`, a member removed in `test_removing_a_member`.
+`test_at_start`, a member removed in `test_removing_a_member`, a default model named and a limit set in
+`test_defaults_and_limits`.
 """
 
 import os
