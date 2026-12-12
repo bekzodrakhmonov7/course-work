@@ -12,6 +12,7 @@ from evaluation.harness.limits import (
     decide_upload,
     docx_unpacking_to,
     refusal_event,
+    thresholds_of,
 )
 
 AT = "2026-11-26T10:00:00Z"
@@ -96,3 +97,29 @@ def test_the_docx_is_below_the_upload_limit_and_declares_more_than_the_unpacked_
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
         assert any(name.startswith("word/") for name in archive.namelist())
         assert sum(m.file_size for m in archive.infolist()) > 101 * 1024 * 1024
+
+
+class Administration:
+    """The administration's settings pages as a system administrator reads them."""
+
+    PAGES = {
+        "/admin/assistant": {"chat_exchanges_sent": 3, "question_max_chars": 1500, "sentences_given": 10},
+        "/admin/usage-limits": {"questions_per_minute": 12, "user_daily_tokens": 9000, "hub_daily_tokens": 90000},
+        "/admin/attachment-limits": {"largest_attachment_mb": 5, "largest_unpacked_attachment_mb": 40},
+        "/admin/indexing-settings": {"most_waiting_versions": 30, "delay_notice_minutes": 15},
+    }
+
+    def get(self, path):
+        return self.PAGES[path]
+
+
+def test_every_threshold_is_the_wiki_wide_setting_in_force_on_the_administration_page():
+    assert thresholds_of(Administration()) == {
+        "questions_per_minute": 12,
+        "question_max_chars": 1500,
+        "user_daily_tokens": 9000,
+        "hub_daily_tokens": 90000,
+        "largest_attachment_mb": 5,
+        "largest_unpacked_attachment_mb": 40,
+        "max_waiting_indexing_jobs": 30,
+    }
