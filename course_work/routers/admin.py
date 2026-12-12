@@ -436,7 +436,7 @@ async def change_provider(
     data_keys: DataKeys = Depends(get_data_keys),
 ) -> ProviderPublic:
     """Change a provider's address, access key, or both; a null access key removes it. Its kind and location are
-    refused with 422, whatever they name."""
+    refused with 422, whatever they name, and so is the address of the reranking or checking model's provider."""
     given = payload.model_fields_set
     if given & {"kind", "location"}:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=registering.NOT_CHANGEABLE)

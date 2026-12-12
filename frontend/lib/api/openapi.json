@@ -2373,7 +2373,7 @@
           "admin"
         ],
         "summary": "Change Provider",
-        "description": "Change a provider's address, access key, or both; a null access key removes it. Its kind and location are\nrefused with 422, whatever they name.",
+        "description": "Change a provider's address, access key, or both; a null access key removes it. Its kind and location are\nrefused with 422, whatever they name, and so is the address of the reranking or checking model's provider.",
         "operationId": "change_provider_admin_providers__name__patch",
         "parameters": [
           {

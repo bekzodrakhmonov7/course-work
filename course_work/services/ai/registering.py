@@ -1,7 +1,8 @@
 """A system administrator registers providers and their models on the administration page (FR-17, docs/adr/0027).
 
 A provider is registered with its name, kind, address, location and access key; afterwards only its address and access
-key change, its kind and location never. A model is added to a provider and removed from it, a provider removed. Each
+key change, its kind and location never; the address of a TEI provider, which serves the reranking or checking model,
+is the operator's and never changes either. A model is added to a provider and removed from it, a provider removed. Each
 save keeps the rules of `providers.check`, each refusal its sentence; a registry that already broke a rule before the
 save, an empty one being set up, is refused only a breach the save itself makes. Nothing a hub uses is removed: its
 answering model, the installation's default included while the hub follows it, its embedding model, or the model of
@@ -52,6 +53,8 @@ async def change_provider(
     """Change the address, the access key, or both, of the provider `name`; a key of None removes it."""
     row = await _row(session, name)
     if address is not UNCHANGED:
+        if row.kind == "tei":
+            raise Refused(f'Provider "{name}" serves the reranking or checking model: its address is the operator\'s.')
         await _keeps_the_rules(
             session, lambda providers: tuple(replace(p, address=address) if p.name == name else p for p in providers)
         )

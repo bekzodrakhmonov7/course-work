@@ -1120,7 +1120,7 @@ export interface paths {
         /**
          * Change Provider
          * @description Change a provider's address, access key, or both; a null access key removes it. Its kind and location are
-         *     refused with 422, whatever they name.
+         *     refused with 422, whatever they name, and so is the address of the reranking or checking model's provider.
          */
         patch: operations["change_provider_admin_providers__name__patch"];
         trace?: never;
