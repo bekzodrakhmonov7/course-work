@@ -27,7 +27,8 @@ from course_work.services import ai_notice as ai_notice_rules
 from course_work.services import attachments as attachment_rules
 from course_work.services import invitations as invitation_rules
 from course_work.services.ai.model_giver import ModelGiver
-from course_work.services.ai.providers import installation_providers
+from course_work.services.ai.providers import providers_file, refuse_tracing
+from course_work.services.ai.registry import import_at_start
 from course_work.services.at_start import at_start, record_a_newer_data_key
 from course_work.services.email_links import LinkNotValid
 from course_work.services.indexing_queue import IndexingQueueFull
@@ -108,12 +109,16 @@ def create_app() -> FastAPI:
     data_keys = settings.required_data_keys()
     # A normal installation with a setting for tests only refuses to start here, naming it.
     for_tests = settings_for_tests(settings)
-    model_giver = ModelGiver(installation_providers(), AsyncSessionLocal)
+    # Request tracing to an outside service would send every prompt past the model policy: the api does not start.
+    refuse_tracing()
+    model_giver = ModelGiver(AsyncSessionLocal, data_keys=data_keys)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         # Read from the state when the API starts: tests put their own database and fakes there.
         await refuse_an_unbound_account(app.state.sessions)
+        # The providers file, on the first start with an empty registry; ignored, with a warning, afterwards.
+        await import_at_start(app.state.sessions, providers_file(), app.state.data_keys)
         await at_start(app.state.sessions, app.state.model_giver, app.state.now)
         await record_a_newer_data_key(app.state.sessions, app.state.data_keys)
         yield

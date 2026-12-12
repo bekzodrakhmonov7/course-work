@@ -50,7 +50,6 @@ from sqlalchemy import text
 from course_work.config import get_settings
 from course_work.database import AsyncSessionLocal
 from course_work.services.ai.model_giver import ModelGiver
-from course_work.services.ai.providers import installation_providers
 from course_work.services.rag.quotes import sentences_given
 from course_work.services.search_index import DoclingExtractor, SearchIndex
 from course_work.services.storage import get_storage_service
@@ -61,7 +60,9 @@ REQUESTS = json.loads(__REQUESTS__)
 
 async def main():
     settings = get_settings()
-    giver = ModelGiver(installation_providers(), AsyncSessionLocal)
+    # The registry as the database holds it (docs/adr/0027).
+    giver = ModelGiver(AsyncSessionLocal, data_keys=settings.required_data_keys())
+    await giver.refresh()
     index = SearchIndex(
         session_factory=AsyncSessionLocal,
         extractor=DoclingExtractor(),

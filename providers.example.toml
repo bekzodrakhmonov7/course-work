@@ -1,5 +1,7 @@
 # The providers of models the wiki may use, and their models. Copy this file to providers.toml (or wherever
-# WIKI_PROVIDERS_FILE points) and restart the API and the worker after every change.
+# WIKI_PROVIDERS_FILE points) before the first start: the API imports it into the registry, kept in the database, on its
+# first start with an empty registry, and ignores it after that, warning that it does (docs/adr/0027). Each access key
+# is read from its key file then and stored encrypted with the data keys.
 #
 # For each provider:
 #   name                its name in the wiki
@@ -37,7 +39,7 @@
 # measurement prints (README, "Choosing the relevance limit"). It replaces the embedding model's closeness limit: a
 # model that still names closeness_limit is refused.
 #
-# The wiki refuses to start when a key file is named and missing, a provider names a setting not listed above, an
+# The import refuses the file, and the API does not start, when a key file is named and missing, a provider names a setting not listed above, an
 # on-premises provider has no address, no on-premises default exists for answering or for embedding, an on-premises embedding
 # model other than the default is registered (another may be registered only for a cloud provider), a model's purpose or
 # dimensions are missing or its dimensions are more than the search index stores (1024), a model names a closeness

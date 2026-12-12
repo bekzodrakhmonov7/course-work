@@ -461,6 +461,6 @@ async def test_a_newer_data_key_seen_at_the_apis_start_and_the_stored_data_re_en
     await re_encrypt(sessions_as(client.sessions, "api"), storage=FileStorage(tmp_path, keys), data_keys=keys)
 
     assert await _events(client) == [
-        _event("stored_data_re_encrypted", by_operator=True, key_number=2, attachment_files=1, authenticator_secrets=0),
+        _event("stored_data_re_encrypted", by_operator=True, key_number=2, attachment_files=1, authenticator_secrets=0, access_keys=0),
         _event("data_key_added", by_operator=True, key_number=2),
     ]

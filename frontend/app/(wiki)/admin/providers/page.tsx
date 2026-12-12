@@ -14,10 +14,11 @@ import type { ProviderPublic } from "@/lib/api";
 import { howMany } from "@/lib/deleted-pages";
 
 /**
- * The providers registered in the installation's configuration, for system administrators: each with its location,
- * its models and whether it is switched on, and how many hubs answer by it and how many are indexed by it.
- * Counts only, nothing of a hub (ADR-0008); no key and no path. A cloud provider is switched off, after its counts
- * are shown and confirmed, and on again; the on-premises provider stays on.
+ * The registry of providers, kept in the database (ADR-0027), read-only for system administrators: each provider with
+ * its kind, address, location, whether it has an access key (never the key), its models, whether it is switched on,
+ * and how many hubs answer by it and how many are indexed by it. Counts only, nothing of a hub (ADR-0008). With no
+ * model registered it says that no question can be answered. A cloud provider is switched off, after its counts are
+ * shown and confirmed, and on again; the on-premises provider stays on.
  */
 export default function ProvidersPage() {
   const providersRes = useResource((api) => api.providers.list(), [], {
@@ -30,15 +31,21 @@ export default function ProvidersPage() {
     <>
       <AdminScreenFrame
         segment="providers"
-        intro="Providers, their models and their access keys are registered in the installation's configuration. A cloud provider switched off is used by no hub from the next request; the on-premises provider stays on."
+        intro="The providers the wiki may use and their models. A cloud provider switched off is used by no hub from the next request; the on-premises provider stays on."
       >
         <Loaded resource={providersRes}>
-          {(providers) => (
+          {(providers) =>
+            noModelRegistered(providers) ? (
+              <ErrorBanner message="No model is registered, so no question can be answered. Register the providers and their models." />
+            ) : (
             <Table>
               <Thead>
                 <Tr>
                   <Th>Provider</Th>
+                  <Th>Kind</Th>
+                  <Th>Address</Th>
                   <Th>Location</Th>
+                  <Th>Access key</Th>
                   <Th>Models</Th>
                   <Th>Hubs answering by it</Th>
                   <Th>Hubs indexed by it</Th>
@@ -51,11 +58,14 @@ export default function ProvidersPage() {
                     <Td>
                       <span className="text-sm font-medium text-fg">{provider.name}</span>
                     </Td>
+                    <Td className="text-fg-muted">{provider.kind}</Td>
+                    <Td className="text-sm text-fg-muted">{provider.address ?? "The kind's usual address"}</Td>
                     <Td className="text-fg-muted">{provider.location === "cloud" ? "Cloud" : "On-premises"}</Td>
+                    <Td className="text-fg-muted">{provider.access_key_set ? "Access key set" : "No access key"}</Td>
                     <Td className="text-sm text-fg-muted">
                       <ul>
                         {provider.models.map((model) => (
-                          <li key={`${model.purpose}/${model.name}`}>{`${model.name} (${model.purpose})`}</li>
+                          <li key={`${model.purpose}/${model.name}`}>{described(model)}</li>
                         ))}
                       </ul>
                     </Td>
@@ -92,7 +102,8 @@ export default function ProvidersPage() {
                 ))}
               </Tbody>
             </Table>
-          )}
+            )
+          }
         </Loaded>
       </AdminScreenFrame>
 
@@ -112,6 +123,28 @@ export default function ProvidersPage() {
       )}
     </>
   );
+}
+
+type RegisteredModel = ProviderPublic["models"][number];
+
+/** No question is answered without a default answering and a default embedding model. */
+function noModelRegistered(providers: ProviderPublic[]): boolean {
+  const defaults = new Set(providers.flatMap((p) => p.models.filter((m) => m.default).map((m) => m.purpose)));
+  return !defaults.has("answering") || !defaults.has("embedding");
+}
+
+/** A model with its purpose and what is registered of it: "bge-m3 (embedding, default, 1024 dimensions)". */
+function described(model: RegisteredModel): string {
+  const installations = model.purpose === "reranking" || model.purpose === "verification";
+  const marks = [
+    model.purpose,
+    model.default && !installations && "default",
+    model.dimensions != null && `${model.dimensions} dimensions`,
+    model.limit != null && `limit ${model.limit}`,
+    model.takes_no_temperature && "takes no temperature",
+    model.no_thinking && "no thinking",
+  ].filter(Boolean);
+  return `${model.name} (${marks.join(", ")})`;
 }
 
 /** What switching the provider off would do, in the two counts, sent only once confirmed. */

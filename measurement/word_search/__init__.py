@@ -38,6 +38,7 @@ from course_work.config import get_settings
 from course_work.database import Base
 from course_work.models import Hub, Page, PageChunk, PageVersion
 from course_work.services.ai.factory import InstallationUse, Use, build_client
+from course_work.services.ai import registry
 from course_work.services.ai.model_giver import ModelGiver
 from course_work.services.ai.providers import Model, Provider
 from course_work.services.search_index import DoclingExtractor, SearchIndex, words
@@ -52,7 +53,6 @@ PROVIDER = Provider(
     kind="ollama",
     address="http://127.0.0.1:11434",
     location="on_premises",
-    key_file=None,
     models=(EMBEDDING_MODEL,),
 )
 # The installation's reranking model and checking model, at the two TEI services of the development setup, without
@@ -63,7 +63,6 @@ TEI_PROVIDERS = (
         kind="tei",
         address="http://127.0.0.1:8081",
         location="on_premises",
-        key_file=None,
         models=(Model("BAAI/bge-reranker-v2-m3", "reranking", default=True, limit=0.5),),
     ),
     Provider(
@@ -71,7 +70,6 @@ TEI_PROVIDERS = (
         kind="tei",
         address="http://127.0.0.1:8082",
         location="on_premises",
-        key_file=None,
         models=(
             Model("MoritzLaurer/mDeBERTa-v3-base-xnli-multilingual-nli-2mil7", "verification", default=True, limit=0.5),
         ),
@@ -225,7 +223,13 @@ async def indexed_corpus(
                 return build_client(given, name, use)
             return model if use is Use.embedding else answering
 
-        model_giver = ModelGiver((provider, *with_relevance_limit(relevance_limit)), sessions, build=build)
+        # The registry of the measurement's own database (docs/adr/0027).
+        data_keys = get_settings().required_data_keys()
+        async with sessions() as session:
+            await registry.register(session, (provider, *with_relevance_limit(relevance_limit)), data_keys)
+            await session.commit()
+        model_giver = ModelGiver(sessions, data_keys=data_keys, build=build)
+        await model_giver.refresh()
         index = SearchIndex(
             session_factory=sessions, extractor=DoclingExtractor(), model_giver=model_giver, storage=storage
         )

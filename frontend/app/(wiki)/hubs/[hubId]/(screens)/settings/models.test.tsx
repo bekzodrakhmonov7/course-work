@@ -2,7 +2,7 @@ import "@/test/dialog-polyfills";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import type { HubRole, RegisteredModel } from "@/lib/api";
-import { fakeHub, fakeHubModels, fakeMembership, fakePage, type FakeHubModels } from "@/lib/api/fake";
+import { fakeHub, fakeHubModels, fakeMembership, fakePage, fakeProvider, type FakeHubModels } from "@/lib/api/fake";
 import { renderWithApi, signedInFakeApi } from "@/test/render-with-api";
 import { WikiProviders } from "@/components/shell";
 import HubLayout from "../../layout";
@@ -134,7 +134,7 @@ describe("the Models section of the hub's settings", () => {
   it("offers what the server permits while a provider is switched off, and marks no model as replaced", async () => {
     const { api } = renderSettings({ models: fakeHubModels({ policy: "any_configured_provider" }) });
     api.state.providers = [
-      { name: "cloud", location: "cloud", models: [], switched_on: false, hubs: { answering: 0, embedding: 0 } },
+      fakeProvider({ name: "cloud", location: "cloud", switched_on: false }),
     ];
     // The server offers no model of a switched-off provider.
     api.state.registeredModels = onPremises(api.state.registeredModels);

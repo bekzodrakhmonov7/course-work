@@ -2156,7 +2156,7 @@
           "admin"
         ],
         "summary": "List Providers",
-        "description": "The registered providers in the order of their configuration: location, models, whether switched on, and how\nmany hubs answer by each, scan by it and are indexed by it. Counts only, nothing of a hub (ADR 0008); no key, no\npath.",
+        "description": "The registry, in the order registered: each provider's kind, address, location, whether it has an access key\n(never the key), its models, whether switched on, and how many hubs answer by it, scan by it and are indexed by\nit. Counts only, nothing of a hub (ADR 0008). Empty while no model is registered, when no question is answered.",
         "operationId": "list_providers_admin_providers_get",
         "responses": {
           "200": {
@@ -6721,20 +6721,75 @@
               "verification"
             ],
             "title": "Purpose"
+          },
+          "dimensions": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dimensions"
+          },
+          "default": {
+            "type": "boolean",
+            "title": "Default"
+          },
+          "limit": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Limit"
+          },
+          "takes_no_temperature": {
+            "type": "boolean",
+            "title": "Takes No Temperature"
+          },
+          "no_thinking": {
+            "type": "boolean",
+            "title": "No Thinking"
           }
         },
         "type": "object",
         "required": [
           "name",
-          "purpose"
+          "purpose",
+          "dimensions",
+          "default",
+          "limit",
+          "takes_no_temperature",
+          "no_thinking"
         ],
-        "title": "ProviderModelPublic"
+        "title": "ProviderModelPublic",
+        "description": "A registered model: an embedding model's dimensions, the reranking or checking model's limit, and its marks."
       },
       "ProviderPublic": {
         "properties": {
           "name": {
             "type": "string",
             "title": "Name"
+          },
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          },
+          "address": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Address"
           },
           "location": {
             "type": "string",
@@ -6743,6 +6798,10 @@
               "cloud"
             ],
             "title": "Location"
+          },
+          "access_key_set": {
+            "type": "boolean",
+            "title": "Access Key Set"
           },
           "models": {
             "items": {
@@ -6762,13 +6821,16 @@
         "type": "object",
         "required": [
           "name",
+          "kind",
+          "address",
           "location",
+          "access_key_set",
           "models",
           "switched_on",
           "hubs"
         ],
         "title": "ProviderPublic",
-        "description": "A registered provider as system administrators see it: never its key, the path of its key file or its address."
+        "description": "A registered provider as system administrators see it: whether it has an access key, never the key."
       },
       "QuestionEnd": {
         "type": "string",

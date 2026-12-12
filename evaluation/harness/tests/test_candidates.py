@@ -61,10 +61,11 @@ def fake_wiki(monkeypatch, searched):
     for_tests = types.SimpleNamespace(names_on=lambda: ["WIKI_TEST_WITHOUT_HUB_FILTER"])
     modules = {
         "sqlalchemy": types.SimpleNamespace(text=lambda sql: sql),
-        "course_work.config": types.SimpleNamespace(get_settings=lambda: None),
+        "course_work.config": types.SimpleNamespace(
+            get_settings=lambda: types.SimpleNamespace(required_data_keys=lambda: None)
+        ),
         "course_work.database": types.SimpleNamespace(AsyncSessionLocal=Session),
-        "course_work.services.ai.model_giver": types.SimpleNamespace(ModelGiver=lambda *a: None),
-        "course_work.services.ai.providers": types.SimpleNamespace(installation_providers=lambda: None),
+        "course_work.services.ai.model_giver": types.SimpleNamespace(ModelGiver=lambda *a, **k: None),
         "course_work.services.search_index": types.SimpleNamespace(DoclingExtractor=lambda: None, SearchIndex=Index),
         "course_work.services.search_index._index": types.SimpleNamespace(CANDIDATES=20),
         "course_work.services.storage": types.SimpleNamespace(get_storage_service=lambda: None),

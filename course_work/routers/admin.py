@@ -285,9 +285,9 @@ async def list_providers(
     session: AsyncSession = Depends(get_db),
     model_giver: ModelGiver = Depends(get_model_giver),
 ) -> list[ProviderPublic]:
-    """The registered providers in the order of their configuration: location, models, whether switched on, and how
-    many hubs answer by each, scan by it and are indexed by it. Counts only, nothing of a hub (ADR 0008); no key, no
-    path."""
+    """The registry, in the order registered: each provider's kind, address, location, whether it has an access key
+    (never the key), its models, whether switched on, and how many hubs answer by it, scan by it and are indexed by
+    it. Counts only, nothing of a hub (ADR 0008). Empty while no model is registered, when no question is answered."""
     return await _provider_entries(session, model_giver, model_giver.providers)
 
 
@@ -383,7 +383,21 @@ async def _provider_entries(
         ProviderPublic(
             name=provider.name,
             location=provider.location,
-            models=[ProviderModelPublic(name=model.name, purpose=model.purpose) for model in provider.models],
+            kind=provider.kind,
+            address=provider.address,
+            access_key_set=provider.has_key,
+            models=[
+                ProviderModelPublic(
+                    name=model.name,
+                    purpose=model.purpose,
+                    dimensions=model.dimensions,
+                    default=model.default,
+                    limit=model.limit,
+                    takes_no_temperature=model.takes_no_temperature,
+                    no_thinking=model.no_thinking,
+                )
+                for model in provider.models
+            ],
             switched_on=provider.name not in off,
             hubs=HubsByUse.of(hubs[provider.name]),
         )

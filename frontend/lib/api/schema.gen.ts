@@ -995,9 +995,9 @@ export interface paths {
         };
         /**
          * List Providers
-         * @description The registered providers in the order of their configuration: location, models, whether switched on, and how
-         *     many hubs answer by each, scan by it and are indexed by it. Counts only, nothing of a hub (ADR 0008); no key, no
-         *     path.
+         * @description The registry, in the order registered: each provider's kind, address, location, whether it has an access key
+         *     (never the key), its models, whether switched on, and how many hubs answer by it, scan by it and are indexed by
+         *     it. Counts only, nothing of a hub (ADR 0008). Empty while no model is registered, when no question is answered.
          */
         get: operations["list_providers_admin_providers_get"];
         put?: never;
@@ -2798,7 +2798,10 @@ export interface components {
              */
             per_hub: components["schemas"]["HubUsage"][];
         };
-        /** ProviderModelPublic */
+        /**
+         * ProviderModelPublic
+         * @description A registered model: an embedding model's dimensions, the reranking or checking model's limit, and its marks.
+         */
         ProviderModelPublic: {
             /** Name */
             name: string;
@@ -2807,19 +2810,35 @@ export interface components {
              * @enum {string}
              */
             purpose: "answering" | "embedding" | "reranking" | "verification";
+            /** Dimensions */
+            dimensions: number | null;
+            /** Default */
+            default: boolean;
+            /** Limit */
+            limit: number | null;
+            /** Takes No Temperature */
+            takes_no_temperature: boolean;
+            /** No Thinking */
+            no_thinking: boolean;
         };
         /**
          * ProviderPublic
-         * @description A registered provider as system administrators see it: never its key, the path of its key file or its address.
+         * @description A registered provider as system administrators see it: whether it has an access key, never the key.
          */
         ProviderPublic: {
             /** Name */
             name: string;
+            /** Kind */
+            kind: string;
+            /** Address */
+            address: string | null;
             /**
              * Location
              * @enum {string}
              */
             location: "on_premises" | "cloud";
+            /** Access Key Set */
+            access_key_set: boolean;
             /** Models */
             models: components["schemas"]["ProviderModelPublic"][];
             /** Switched On */

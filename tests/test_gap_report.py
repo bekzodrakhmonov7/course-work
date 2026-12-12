@@ -211,10 +211,10 @@ async def test_the_report_is_read_in_a_hub_without_its_embedding_model_and_in_an
     token, hub_id, session_id = await handbook(client)
     await ask_writing(client, token, session_id, "What about holidays?", UNANSWERED)
 
-    client.providers.unregister("local", "fake-embedding")
+    await client.providers.unregister("local", "fake-embedding")
     assert (await client.get(f"/hubs/{hub_id}", headers=auth_header(token))).json()["without_embedding_model"] is True
     assert [g["question"] for g in await gap_report(client, hub_id, auth_header(token))] == ["What about holidays?"]
-    client.providers.restore()
+    await client.providers.restore()
 
     assert [g["question"] for g in await gap_report(client, hub_id, auth_header(token))] == ["What about holidays?"]
 

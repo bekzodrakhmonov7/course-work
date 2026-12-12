@@ -337,15 +337,25 @@ class HubsByUse(Schema):
 
 
 class ProviderModelPublic(Schema):
+    """A registered model: an embedding model's dimensions, the reranking or checking model's limit, and its marks."""
+
     name: str
     purpose: Purpose
+    dimensions: int | None
+    default: bool
+    limit: float | None
+    takes_no_temperature: bool
+    no_thinking: bool
 
 
 class ProviderPublic(Schema):
-    """A registered provider as system administrators see it: never its key, the path of its key file or its address."""
+    """A registered provider as system administrators see it: whether it has an access key, never the key."""
 
     name: str
+    kind: str
+    address: str | None
     location: Location
+    access_key_set: bool
     models: list[ProviderModelPublic]
     switched_on: bool
     hubs: HubsByUse

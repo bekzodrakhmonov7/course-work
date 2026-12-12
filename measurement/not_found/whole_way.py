@@ -68,7 +68,7 @@ def provider(answering: str = ANSWERING_MODEL.name) -> Provider:
     return replace(PROVIDER, models=(EMBEDDING_MODEL, replace(ANSWERING_MODEL, name=answering)))
 
 
-def cloud_provider(model: str, key_file: Path, takes_no_temperature: bool = False) -> Provider:
+def cloud_provider(model: str, key_file: Path | None, takes_no_temperature: bool = False) -> Provider:
     """Anthropic with the answering model `model`, its key in `key_file`: the cloud model of the comparison. A model
     that refuses a temperature is declared so, as on its entry in providers.toml."""
     return Provider(
@@ -76,7 +76,7 @@ def cloud_provider(model: str, key_file: Path, takes_no_temperature: bool = Fals
         kind="anthropic",
         address=None,
         location="cloud",
-        key_file=key_file,
+        key=key_file and key_file.read_text(encoding="utf-8").strip(),
         models=(Model(model, "answering", takes_no_temperature=takes_no_temperature),),
     )
 

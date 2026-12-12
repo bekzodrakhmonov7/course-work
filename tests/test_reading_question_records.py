@@ -165,10 +165,10 @@ async def test_the_records_are_read_in_a_hub_without_its_embedding_model_and_in_
     token, hub_id, session_id = await handbook(client)
     await ask_writing(client, token, session_id, "handbook", ["The handbook says so [1]."])
 
-    client.providers.unregister("local", "fake-embedding")
+    await client.providers.unregister("local", "fake-embedding")
     assert (await client.get(f"/hubs/{hub_id}", headers=auth_header(token))).json()["without_embedding_model"] is True
     assert (await read(client, hub_id, auth_header(token)))["total"] == 1
-    client.providers.restore()
+    await client.providers.restore()
 
     assert (await archive(client, token, hub_id)).status_code == 200
     assert (await read(client, hub_id, auth_header(token)))["total"] == 1

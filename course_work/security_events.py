@@ -156,7 +156,7 @@ DETAILS: dict[EventType, dict[str, type]] = {
     EventType.limit_refused: {"limit": Limit, "length": int},
     # The operator's: the number of the key, and of the items re-encrypted to it.
     EventType.data_key_added: {"key_number": int},
-    EventType.stored_data_re_encrypted: {"key_number": int, "attachment_files": int, "authenticator_secrets": int},
+    EventType.stored_data_re_encrypted: {"key_number": int, "attachment_files": int, "authenticator_secrets": int, "access_keys": int},
 }
 
 

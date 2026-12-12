@@ -193,9 +193,9 @@ async def test_the_records_are_exported_in_a_hub_without_its_embedding_model_and
     token, hub_id, session_id = await handbook(client)
     await ask_writing(client, token, session_id, "handbook", ["The handbook says so [1]."])
 
-    client.providers.unregister("local", "fake-embedding")
+    await client.providers.unregister("local", "fake-embedding")
     assert len((await export(client, hub_id, auth_header(token), "json")).json()) == 1
-    client.providers.restore()
+    await client.providers.restore()
 
     assert (await archive(client, token, hub_id)).status_code == 200
     assert len(rows(await export(client, hub_id, auth_header(token), "csv"))) == 1

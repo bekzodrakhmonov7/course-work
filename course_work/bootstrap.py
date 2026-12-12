@@ -3,8 +3,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from course_work.models import Hub, HubMembership, HubRole, Page, User
 from course_work.services.ai.factory import Use
-from course_work.services.ai.model_giver import default_choice
-from course_work.services.ai.providers import installation_providers
+from course_work.services.ai import registry
+from course_work.services.ai.model_giver import NoModelRegistered, default_choice
 from course_work.services.pages import Pages
 
 STARTER_PAGE_TITLE = "Getting Started"
@@ -33,12 +33,16 @@ async def bootstrap_starter_hub(session: AsyncSession, user: User, pages: Pages)
         return None
 
     # "Local only", indexed by the installation's default embedding model, named as every hub's is (docs/adr/0017).
-    embedding = default_choice(installation_providers(), Use.embedding)
+    # With no model registered yet, it follows the default embedding model registered later.
+    try:
+        embedding = default_choice(await registry.read(session), Use.embedding)
+    except NoModelRegistered:
+        embedding = None
     hub = Hub(
         name="Starter Hub",
         description="This is the default starter hub populated with an introductory guide.",
-        embedding_provider=embedding.provider,
-        embedding_model=embedding.name,
+        embedding_provider=embedding and embedding.provider,
+        embedding_model=embedding and embedding.name,
     )
     session.add(hub)
     await session.flush()

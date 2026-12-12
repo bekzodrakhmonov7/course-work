@@ -122,7 +122,12 @@ async def wiki_client(
     app.state.sessions = api_sessions
     app.state.settings_for_tests = settings_for_tests
     app.dependency_overrides[get_search_index] = lambda: api_search_index
-    app.dependency_overrides[get_model_giver] = lambda: providers.model_giver
+    async def model_giver():
+        await providers.model_giver.refresh()
+        return providers.model_giver
+
+    app.dependency_overrides[get_model_giver] = model_giver
+    app.state.model_giver = providers.model_giver
     app.dependency_overrides[get_storage] = lambda: storage
     # Email is recorded, never sent: read it from `client.mailer.sent`.
     mailer = RecordingMailer()
